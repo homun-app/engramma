@@ -780,6 +780,9 @@ fn materialize_note_with(
         }
     }
     let id_str = id.to_string();
+    // v0.6.21 (F2, B): what the note carries before the delete step — the
+    // candidates of the tag prune at the exit
+    let carried = ops::tags_carried_by(tx, id)?;
     tx.execute("DELETE FROM notes WHERE id = ?1", [&id_str])?;
     // only the versions the above-cut writers recorded: the ones at or
     // below the cut are the frozen history the cut state came from
@@ -1113,14 +1116,10 @@ fn materialize_note_with(
     // no note at all) must not leave orphans behind. The redacted
     // replay never creates them; the live state must not keep them (the
     // hunt's seed 13144595116571598162: the tags of a note whose line
-    // died survived every path that deleted its rows)
-    tx.execute(
-        "DELETE FROM tags WHERE NOT EXISTS (
-             SELECT 1 FROM note_tags nt
-             WHERE nt.tag = tags.name OR nt.tag LIKE tags.name || '/%'
-         )",
-        [],
-    )?;
+    // died survived every path that deleted its rows). v0.6.21 (F2, B):
+    // the candidates are the tags the note carried before the delete
+    // step — the whole-table comparison was quadratic
+    ops::prune_tags(tx, &ops::with_prefixes(&carried))?;
     // v0.6.12 (L1, rule 4): **the anchor does not age.** The delete step
     // and the replay above may have taken the anchor row away or
     // replaced it under another op id (a header-only first writer
@@ -1642,6 +1641,8 @@ pub(crate) fn delete_note_state(
             )?;
         }
     }
+    // v0.6.21 (F2, B): the tags the note carries, read before its rows go
+    let carried = ops::tags_carried_by(tx, id)?;
     let id_str = id.to_string();
     tx.execute("DELETE FROM notes WHERE id = ?1", [&id_str])?;
     tx.execute("DELETE FROM note_versions WHERE note_id = ?1", [&id_str])?;
@@ -1656,14 +1657,8 @@ pub(crate) fn delete_note_state(
     // a removed conflict copy leaves its tags orphaned in the global table:
     // the tags are a function of note_tags (the purge's own rule), and a
     // copy that never existed on some copies must not leave its name
-    // behind on others
-    tx.execute(
-        "DELETE FROM tags WHERE NOT EXISTS (
-             SELECT 1 FROM note_tags nt
-             WHERE nt.tag = tags.name OR nt.tag LIKE tags.name || '/%'
-         )",
-        [],
-    )?;
+    // behind on others. v0.6.21 (F2, B): only the tags THIS note carried
+    ops::prune_tags(tx, &ops::with_prefixes(&carried))?;
     Ok(())
 }
 
@@ -1997,14 +1992,8 @@ pub(crate) fn purge_conflict_copies(
     // anymore must go too — the same prune `purge_state` runs for the
     // purged note itself. Without it the live keeps orphan tags the
     // reconstruction never creates (a copy's rows die here, not in a
-    // materialization that prunes)
-    tx.execute(
-        "DELETE FROM tags WHERE NOT EXISTS (
-             SELECT 1 FROM note_tags nt
-             WHERE nt.tag = tags.name OR nt.tag LIKE tags.name || '/%'
-         )",
-        [],
-    )?;
+    // materialization that prunes). v0.6.21 (F2, B): `delete_note_state`
+    // prunes the tags of each note it empties, as it goes
     Ok(())
 }
 

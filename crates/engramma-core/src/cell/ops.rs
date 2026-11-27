@@ -1546,6 +1546,84 @@ pub(crate) fn restore_note(
     Ok(rowid)
 }
 
+/// v0.6.21 (F2, B): a tag and every '/' prefix of it — `a/b/c` gives
+/// `a/b/c`, `a/b` and `a` — the outermost last.
+fn tag_prefixes(tag: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(tag), |rest| rest.rfind('/').map(|i| &rest[..i]))
+}
+
+/// v0.6.21 (F2, B): the tags a note carries, to be read BEFORE its
+/// `note_tags` rows go: they are the input of [`prune_tags`].
+///
+/// # Errors
+/// [`CellError::Db`] on SQL failure.
+pub(crate) fn tags_carried_by(tx: &Transaction<'_>, id: &Ulid) -> Result<Vec<String>, CellError> {
+    let mut stmt = tx.prepare("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?;
+    let tags = stmt
+        .query_map([id.to_string()], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(tags)
+}
+
+/// v0.6.21 (F2, B): the candidates of [`prune_tags`] for a list of tags the
+/// note carried: each one and every '/' prefix of it, sorted, without
+/// repeats. A prefix can be orphaned too: `a/b/c` is what keeps `a/b` and
+/// `a` alive.
+pub(crate) fn with_prefixes(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = tags
+        .iter()
+        .flat_map(|tag| tag_prefixes(tag).map(str::to_string))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// v0.6.21 (F2, B): the prune of the `tags` table, PROPORTIONAL TO THE NOTE.
+///
+/// The table is DERIVED from `note_tags` (v0.6.10, J1): a tag lives while a
+/// note carries it or a descendant of it. Until now every prune compared the
+/// WHOLE table with EVERY `note_tags` row, under a `LIKE` that no index
+/// serves — T × N rows visited for each materialization, quadratic in a cell
+/// where each note has a tag of its own: 2.5 s for one rewrite at 10 000
+/// notes in the story cell (REPORT, v0.6.21).
+///
+/// Only a road that DELETES `note_tags` rows can orphan a tag, and only the
+/// tags THOSE rows carried, with their prefixes. Every such road reads them
+/// first ([`tags_carried_by`]) and, once its rows are gone, hands them here:
+/// each candidate costs one lookup on `idx_note_tags_tag`
+/// ([`TAG_STILL_CARRIED`]) — O(k log N), k the tags of the note.
+///
+/// The comparison is the index's, BINARY — like `note_tags.tag = ?` and the
+/// unique `tags.name` everywhere else. The `LIKE` it replaces was
+/// case-insensitive for ASCII: after the purge of a note tagged `Arg/x`, a
+/// note tagged `arg/y` kept `Arg` alive in the live state while the replay
+/// of the redacted log, which never recreates the purged note's tags, had
+/// it not — and `verify` failed (tests/tags_derived.rs).
+///
+/// # Errors
+/// [`CellError::Db`] on SQL failure.
+pub(crate) fn prune_tags(tx: &Transaction<'_>, candidates: &[String]) -> Result<(), CellError> {
+    for tag in candidates {
+        let still: i64 = tx
+            .prepare_cached(TAG_STILL_CARRIED)?
+            .query_row([tag], |r| r.get(0))?;
+        if still == 0 {
+            tx.execute("DELETE FROM tags WHERE name = ?1", [tag])?;
+        }
+    }
+    Ok(())
+}
+
+/// v0.6.21 (F2, B): does any note carry `?1`, or a descendant of it? One
+/// lookup on `idx_note_tags_tag`, in its two halves: the exact tag, and the
+/// descendants by range — `'/'` comes right before `'0'`, so every
+/// `tag/…` sorts inside `[tag || '/', tag || '0')` and the index serves
+/// it (`MULTI-INDEX OR`: two searches, no scan).
+const TAG_STILL_CARRIED: &str = "SELECT EXISTS(
+    SELECT 1 FROM note_tags nt
+    WHERE nt.tag = ?1 OR (nt.tag >= ?1 || '/' AND nt.tag < ?1 || '0'))";
+
 /// The materializer's reindex: for a note whose FTS row was just DELETED
 /// (the rematerialization's delete-first), so there is no old row whose
 /// exact values an external-content delete would have to repeat.
@@ -1598,6 +1676,9 @@ pub(crate) fn reindex_note(
     };
     let analysis = body::analyze(&row.note.body)
         .map_err(|e| CellError::Invalid(format!("note {id} body: {e}")))?;
+    // v0.6.21 (F2, B): what the note carries NOW, read before its
+    // `note_tags` rows go — a tag this reindex drops may be nobody's
+    let carried = tags_carried_by(tx, id)?;
 
     // --- FTS: drop the old row first (values as inserted), then rebuild.
     // Each index holds exactly the notes its side of the status split owns:
@@ -1714,6 +1795,17 @@ pub(crate) fn reindex_note(
             e.status,
         ])?;
     }
+    // v0.6.21 (F2, B): the tags the note no longer carries — nobody's,
+    // unless another note has them or a descendant of them
+    let still_here: std::collections::HashSet<String> = all_tags
+        .iter()
+        .flat_map(|tag| tag_prefixes(tag).map(str::to_string))
+        .collect();
+    let gone: Vec<String> = with_prefixes(&carried)
+        .into_iter()
+        .filter(|tag| !still_here.contains(tag))
+        .collect();
+    prune_tags(tx, &gone)?;
     Ok(())
 }
 
@@ -2623,6 +2715,9 @@ pub(crate) fn purge_state(tx: &Transaction<'_>, id: &Ulid) -> Result<(), CellErr
             }
         }
     }
+    // v0.6.21 (F2, B): the tags the note carries, read before its rows
+    // go — the candidates of the prune below
+    let carried = tags_carried_by(tx, id)?;
     tx.execute("DELETE FROM notes WHERE id = ?1", [&id_str])?;
     tx.execute("DELETE FROM note_versions WHERE note_id = ?1", [&id_str])?;
     tx.execute("DELETE FROM note_tags WHERE note_id = ?1", [&id_str])?;
@@ -2645,14 +2740,9 @@ pub(crate) fn purge_state(tx: &Transaction<'_>, id: &Ulid) -> Result<(), CellErr
     }
     // tags no note carries anymore (directly or through a descendant): the
     // redacted replay never creates them, so the live state must not keep
-    // them either
-    tx.execute(
-        "DELETE FROM tags WHERE NOT EXISTS (
-             SELECT 1 FROM note_tags nt
-             WHERE nt.tag = tags.name OR nt.tag LIKE tags.name || '/%'
-         )",
-        [],
-    )?;
+    // them either. v0.6.21 (F2, B): only the tags THIS note carried — the
+    // whole-table comparison was quadratic
+    prune_tags(tx, &with_prefixes(&carried))?;
     // v0.6.13 (M1): the old sides of the rows this purge is about to
     // take — read BEFORE the delete, so the reopenings below know who
     // the note closed
@@ -4089,6 +4179,99 @@ mod merkle_proof_tests {
         assert_ne!(
             merkle_root_with(&target, &path).as_deref(),
             Some(root.as_str())
+        );
+    }
+}
+
+#[cfg(test)]
+mod tag_prune_cost {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::format::{At, Lang, Note, NoteType};
+    use crate::{Cell, Confidence, Status};
+    use time::OffsetDateTime;
+    use ulid::Ulid;
+
+    fn note(i: u64, body: &str) -> Note {
+        let at = At(OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* t */));
+        Note {
+            id: Ulid::from_parts(1_800_000_000_000, u128::from(i + 1)),
+            note_type: NoteType::Fact,
+            title: None,
+            body: body.to_string(),
+            tags: vec![format!("t/{i}")],
+            scope: None,
+            lang: Some(Lang::It),
+            source: "test".into(),
+            confidence: Confidence::Stated,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: at,
+            updated_at: at,
+            extensions: vec![],
+        }
+    }
+
+    /// A cell of `n` notes, a tag of their own each (the story cell of
+    /// Homun), and the VM instructions of ONE rewrite that changes a body:
+    /// the road that materializes the note and ends with the prune of the
+    /// tags. Read through SQLite's own progress handler: the count does not
+    /// depend on the machine.
+    fn steps_of_a_rewrite(n: u64) -> u64 {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* test-only */);
+        let cell = Cell::create(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
+        for i in 0..n {
+            cell.put_note(&note(i, "il corpo"), "user")
+                .expect(/* t */ "put");
+        }
+        let steps = Arc::new(AtomicU64::new(0));
+        {
+            let mut inner = cell.lock().expect(/* t */ "the lock");
+            let counter = Arc::clone(&steps);
+            inner
+                .conn
+                .progress_handler(
+                    1,
+                    Some(move || {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                        false
+                    }),
+                )
+                .expect(/* t */ "the handler");
+        }
+        cell.put_note(&note(0, "un altro corpo"), "user")
+            .expect(/* t */ "the rewrite");
+        let mut inner = cell.lock().expect(/* t */ "the lock");
+        inner
+            .conn
+            .progress_handler(0, None::<fn() -> bool>)
+            .expect(/* t */ "no handler");
+        drop(inner);
+        steps.load(Ordering::Relaxed)
+    }
+
+    /// v0.6.21 (F2, B): the prune of the `tags` table is PROPORTIONAL TO
+    /// THE NOTE. Until B every materialization compared the whole table
+    /// with every `note_tags` row, T × N: with eight times the notes the
+    /// one rewrite cost sixty-four times the instructions (726 316 at 400
+    /// notes, 2 889 716 at 800, measured before the correction). Now the
+    /// cost of a rewrite does not follow the size of the cell: it looks at
+    /// the tags the note carried, one indexed lookup each.
+    #[test]
+    fn the_rewrite_of_a_tagged_note_does_not_follow_the_size_of_the_cell() {
+        let small = steps_of_a_rewrite(200);
+        let big = steps_of_a_rewrite(1_600);
+        assert!(
+            big * 2 < small * 3,
+            "eight times the notes, {} instructions against {}: the prune follows the size of the cell",
+            big,
+            small
         );
     }
 }
