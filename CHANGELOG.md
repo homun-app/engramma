@@ -29,9 +29,9 @@ change; the binding's API grows by one method.
 
   | | 0.6.20 | 0.6.21 |
   |---|---:|---:|
-  | new notes | +10% | +12% |
-  | re-index, same body | +69% | +49% |
-  | rewrite, changed body | ×9 104 | +48% |
+  | new notes | +15% | +12% |
+  | re-index, same body | +73% | +49% |
+  | rewrite, changed body | ×9 220 | +48% |
 
   The two were measured in different sessions, and the machine's load
   moves these figures by a few points. Two changes: a body write on a
