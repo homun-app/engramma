@@ -23,6 +23,9 @@ ring.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+# v0.6.22: the catch_up example forgets the row of `meta` that says under
+# which rules the state was derived — the cell an older engine left
+rusqlite.workspace = true
 # the longmemeval example builds its one-cell-per-question tree in a
 # tempdir, gone at the end of the run
 tempfile.workspace = true

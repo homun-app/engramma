@@ -1280,6 +1280,7 @@ dependencies = [
  "engramma-embed",
  "engramma-sync",
  "ring",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
