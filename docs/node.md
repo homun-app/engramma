@@ -120,6 +120,7 @@ export class Engine {
 export class Cell {
   readonly name: string
   put(note: NoteInput): Promise<NoteView>
+  putNotes(notes: NoteInput[]): Promise<PutReport>   // v0.6.21: un lotto, una transazione
   patch(id: string, patch: NotePatchInput): Promise<NoteView>
   get(id: string): Promise<NoteView | null>       // id corto (8) come la CLI
   list(f?: { tags?: string[]; noteType?: string; status?: string[]; limit?: number; offset?: number }): Promise<NoteView[]>
@@ -176,6 +177,11 @@ export interface SearchHit {
 export interface PurgeView {
   forgottenPayloads: number; scrubbed: boolean; pending: string[]
   views: Array<{ viewId: string | null; root: string; reason: string }>
+}
+export interface PutReport {                     // v0.6.21 (F3)
+  notes: number                                 // le note del lotto: un'operazione ciascuna
+  created: number                               // nate nel lotto (l'id non c'era)
+  rewritten: number                             // riscritte (l'id c'era: mai un duplicato)
 }
 export interface DropView {                     // v0.4.2
   notes: number                                 // le note dimenticate, lapidi comprese
@@ -657,6 +663,34 @@ sopra.)
   nota (una storia scritta dalla v0.6.17). Il messaggio nomina la nota
   ferma e quella che porta il fatto; la proposta resta in coda. Nessun
   codice nuovo: la scheda della proposta è la stessa.
+
+## L'import in blocco: `putNotes` (v0.6.21, F3)
+
+- **`cell.putNotes(notes)`** scrive un lotto di note in **una transazione
+  sola**: il backfill di una storia (Homun: `backfillStory`, diecimila
+  messaggi che prima facevano una `put` alla volta). Un'operazione per
+  nota, con la sua identità e la sua firma; la derivazione dei conflitti
+  gira una volta per nota, non dopo ogni operazione.
+- **Il contratto è quello di `put`**, nota per nota: un id deterministico
+  nomina la nota (la stessa nota si riscrive, mai si duplica — un lotto
+  rifatto è un re-index); una nota che esiste tiene il suo stato e la sua
+  data di nascita, e l'ora dell'edizione è quella del lotto; le date
+  d'importo valgono per una nota nuova e mai nel futuro.
+- **Una nota non valida fa fallire il lotto intero**: non si scrive
+  niente, e l'errore è quello che `put` darebbe per quella nota
+  (`INVALID_NOTE`; `NOT_FOUND` per un id che non è un ULID), con la
+  posizione della nota nel lotto e il suo id, quando c'è, davanti alle
+  parole.
+- **Lo stesso id due volte in un lotto**: ogni nota è giudicata sulla
+  cella com'era prima del lotto, e vince l'ultima stesura.
+- **Cosa risponde:** `{ notes, created, rewritten }` — quante note ha
+  scritto il lotto, quante ne ha create e quante riscritte. Un lotto
+  vuoto non scrive niente e risponde con tre zeri.
+- **La prova:** la proprietà «un lotto è uguale alla sequenza delle sue
+  `put`» (`crates/engramma-core/tests/put_notes.rs`) — stesso stato,
+  stesso `verify`, lo stesso registro, operazione per operazione, con
+  una storia alle spalle dove alcune note hanno un conflitto — e il test
+  del contratto in `__test__/engine.test.js`.
 
 ## Un assistente che ricorda
 

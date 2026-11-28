@@ -693,6 +693,7 @@ test('after close, everything answers CLOSED (P1.7)', async () => {
     }
   };
   await closed(() => cell.put({ body: 'y', source: 's', confidence: 'stated' }));
+  await closed(() => cell.putNotes([{ body: 'y', source: 's', confidence: 'stated' }]));
   await closed(() => cell.get(n.id));
   await closed(() => cell.search({ text: 'x' }));
   await closed(() => cell.list({}));
@@ -1710,4 +1711,78 @@ test('the bench refuses a CLI that is not the addon\'s own build (J3)', async ()
   const parsed = assertCliMatchesAddon(good, info);
   assert.equal(parsed.commit, info.commit);
   assert.equal(parsed.schema, info.schema);
+});
+
+// v0.6.21 (F3): putNotes — a lot in ONE transaction, with `put`'s contract.
+// Homun's backfill of a history: ten thousand messages, one `put` at a
+// time before; from here the lot. The ids are deterministic (an entry's
+// id is a function of the entry, as in history-store.ts): a lot run again
+// REWRITES, never duplicates — the same guarantee the single `put` gives.
+test('putNotes(): the lot writes, rewrites, never duplicates, and reports', async () => {
+  const e = await engine();
+  const cell = await e.cell('lotto', { actor: 'homun:story' });
+  const idOf = (i) => `01${'0'.repeat(16)}${String(i).padStart(8, '0')}`;
+  const lot = (from, to, text) =>
+    Array.from({ length: to - from + 1 }, (_, k) => ({
+      id: idOf(from + k),
+      noteType: 'event',
+      body: `${text} ${from + k}`,
+      tags: [`entry/${from + k}`],
+      source: 'homun:chat/1',
+      confidence: 'stated',
+      extensions: { 'x-homun': { entryId: from + k } },
+    }));
+  let r = await cell.putNotes(lot(1, 500, 'il primo indice'));
+  assert.deepEqual({ ...r }, { notes: 500, created: 500, rewritten: 0 });
+  r = await cell.putNotes(lot(1, 500, 'il re-index'));
+  assert.deepEqual({ ...r }, { notes: 500, created: 0, rewritten: 500 });
+  r = await cell.putNotes(lot(498, 502, 'ancora'));
+  assert.deepEqual({ ...r }, { notes: 5, created: 2, rewritten: 3 });
+  assert.equal((await cell.list({ limit: 1000 })).length, 502, 'no duplicate was born');
+  const one = await cell.get(idOf(1));
+  assert.equal(one.body, 'il re-index 1');
+  assert.equal(one.version, 2, 'a rewrite, not a new note');
+  assert.equal(one.tags[0], 'entry/1', "the rewrite keeps the entry's tag");
+  // the note the third lot rewrote again
+  const five = await cell.get(idOf(500));
+  assert.equal(five.body, 'ancora 500');
+  assert.equal(five.version, 3);
+  const v = await cell.verify();
+  assert.equal(v.ok, true, v.mismatch);
+  await e.close();
+});
+
+// An invalid note fails the WHOLE lot — nothing is written — and the error
+// is the one `put` gives for that note (INVALID_NOTE), with the note's
+// position in the lot in front of its words (and its id, when given; an
+// id that is not a ULID is NOT_FOUND, as for `put`). The empty lot is
+// nothing: no operation, a report of zeros.
+test('putNotes(): an invalid note fails the whole lot and nothing is written', async () => {
+  const e = await engine();
+  const cell = await e.cell('lotto-invalido', { actor: 'homun:story' });
+  const good = (i) => ({ body: `nota ${i}`, source: 's', confidence: 'stated' });
+  await cell.putNotes([good(1), good(2)]);
+  const refused = async (lot, code, ...words) => {
+    await assert.rejects(cell.putNotes(lot), (err) => {
+      assert.equal(err.code, code, `message: ${err.message}`);
+      for (const w of words) assert.ok(err.message.includes(w), `"${err.message}" does not say "${w}"`);
+      return err instanceof Error;
+    });
+  };
+  await refused(
+    [good(3), { body: 'x', source: 's', confidence: 'boh' }, good(4)],
+    'INVALID_NOTE',
+    'note 2 of the lot',
+  );
+  await refused(
+    [{ ...good(3), id: 'non-e-un-ulid' }],
+    'NOT_FOUND',
+    'note 1 of the lot',
+    'id non-e-un-ulid',
+  );
+  assert.equal((await cell.list()).length, 2, 'nothing of the lot was written');
+  const before = (await cell.verify()).ops;
+  assert.deepEqual({ ...(await cell.putNotes([])) }, { notes: 0, created: 0, rewritten: 0 });
+  assert.equal((await cell.verify()).ops, before, 'the empty lot writes no operation');
+  await e.close();
 });

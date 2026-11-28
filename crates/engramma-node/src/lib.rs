@@ -392,6 +392,17 @@ pub struct PurgeView {
     pub views: Vec<PurgeProblemView>,
 }
 
+/// v0.6.21 (F3): what `putNotes` wrote.
+#[napi(object)]
+pub struct PutReport {
+    /// The notes of the lot — one operation each.
+    pub notes: u32,
+    /// The notes the lot created (their id was not in the cell).
+    pub created: u32,
+    /// The notes the lot rewrote (the id was there: never a duplicate).
+    pub rewritten: u32,
+}
+
 #[napi(object)]
 pub struct PurgeProblemView {
     /// The view's ULID, `null` when the cell could not even list its views.
@@ -2002,39 +2013,7 @@ impl Task for PutTask {
     type JsValue = NoteView;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let id = match &self.input.id {
-            Some(s) => parse_ulid(s)?,
-            None => engramma_core::id::new_ulid().map_err(cell_error)?,
-        };
-        let existing = self.cell.get(&id).ok();
-        // v0.4.1 (P1.4): the import dates are for a NEW note (never in the
-        // future); a rewrite ignores both — the birth date is the note's own
-        if existing.is_none() {
-            reject_future_import_dates(&self.input)?;
-        }
-        let mut note = build_note(&self.input, id)?;
-        // v0.4.1 (P0.1): a rewrite PRESERVES the note's state. The caller
-        // that does not ask for a status gets the preserved one (the core
-        // recomputes and enforces it); an explicit request that disagrees
-        // with the preserved state is the caller's CONFLICT to hear about.
-        if let Some(old) = &existing
-            && old.status != NoteStatus::Deleted
-        {
-            if self.input.status.is_none() {
-                note.status = if old.status == NoteStatus::Active
-                    && note.confidence == Confidence::External
-                {
-                    NoteStatus::Quarantined
-                } else {
-                    old.status
-                };
-                if note.status == NoteStatus::Superseded && note.valid_to.is_none() {
-                    note.valid_to = old.valid_to;
-                }
-            }
-            note.created_at = old.created_at;
-            note.updated_at = At(OffsetDateTime::now_utc());
-        }
+        let note = the_note_to_write(&self.cell, &self.input, At(OffsetDateTime::now_utc()))?;
         self.cell.put_note(&note, &self.actor).map_err(cell_error)?;
         // the view comes from the cell, the single source of truth (the
         // state a rewrite preserves, the dates, the version)
@@ -2043,6 +2022,108 @@ impl Task for PutTask {
 
     fn resolve(&mut self, _env: Env, note: Note) -> Result<NoteView> {
         note_view(&self.cell, &note)
+    }
+
+    reject_recode!();
+}
+
+/// The note a `put` writes for an input — ONE road (v0.6.21, F3: `putNotes`
+/// takes it too, so the lot has `put`'s contract). The id is the caller's
+/// when given (deterministic: the same note is rewritten, never duplicated)
+/// and minted otherwise; the import dates are for a NEW note (never in the
+/// future), a rewrite ignores both; a rewrite PRESERVES the note's state
+/// (v0.4.1, P0.1: the caller that does not ask for a status gets the
+/// preserved one; an explicit request that disagrees with it is the
+/// caller's CONFLICT to hear about) and its birth date, and the edit time
+/// is `now`.
+fn the_note_to_write(cell: &CoreCell, input: &NoteInput, now: At) -> Result<Note> {
+    let id = match &input.id {
+        Some(s) => parse_ulid(s)?,
+        None => engramma_core::id::new_ulid().map_err(cell_error)?,
+    };
+    let existing = cell.get(&id).ok();
+    // v0.4.1 (P1.4): the import dates are for a NEW note (never in the
+    // future); a rewrite ignores both — the birth date is the note's own
+    if existing.is_none() {
+        reject_future_import_dates(input)?;
+    }
+    let mut note = build_note(input, id)?;
+    // v0.4.1 (P0.1): a rewrite PRESERVES the note's state. The caller
+    // that does not ask for a status gets the preserved one (the core
+    // recomputes and enforces it); an explicit request that disagrees
+    // with the preserved state is the caller's CONFLICT to hear about.
+    if let Some(old) = &existing
+        && old.status != NoteStatus::Deleted
+    {
+        if input.status.is_none() {
+            note.status =
+                if old.status == NoteStatus::Active && note.confidence == Confidence::External {
+                    NoteStatus::Quarantined
+                } else {
+                    old.status
+                };
+            if note.status == NoteStatus::Superseded && note.valid_to.is_none() {
+                note.valid_to = old.valid_to;
+            }
+        }
+        note.created_at = old.created_at;
+        note.updated_at = now;
+    }
+    Ok(note)
+}
+
+/// The lot fails whole, and the binding's own refusal says WHICH note
+/// (the core names the note of its own refusals: `the_note_at_fault`).
+/// The code stays the one `put` gives for that note — `INVALID_NOTE`, or
+/// `NOT_FOUND` for an id that is not a ULID — and the position in the lot
+/// and the id, when the caller gave one, come in front of its words.
+fn the_input_at_fault(e: Error, position: usize, input: &NoteInput) -> Error {
+    let (code, message) = split_transport(&e);
+    let id = input
+        .id
+        .as_deref()
+        .map(|s| format!(" (id {s})"))
+        .unwrap_or_default();
+    transport_err(code, format!("note {position} of the lot{id}: {message}"))
+}
+
+/// v0.6.21 (F3): the lot — `putNotes`, the backfill of a history. Every
+/// note takes `put`'s own road ([`the_note_to_write`]), each judged on
+/// the cell as it was BEFORE the lot (the same id twice in a lot: the
+/// last writing wins, and the second is a new note as much as the first);
+/// the core writes them in ONE transaction and derives once per note.
+pub struct PutNotesTask {
+    cell: CoreCell,
+    actor: String,
+    inputs: Vec<NoteInput>,
+    _open: CellPermits,
+}
+
+impl Task for PutNotesTask {
+    type Output = PutReport;
+    type JsValue = PutReport;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let now = At(OffsetDateTime::now_utc());
+        let mut notes: Vec<Note> = Vec::with_capacity(self.inputs.len());
+        for (position, input) in self.inputs.iter().enumerate() {
+            let note = the_note_to_write(&self.cell, input, now)
+                .map_err(|e| the_input_at_fault(e, position + 1, input))?;
+            notes.push(note);
+        }
+        let report = self
+            .cell
+            .put_notes(&notes, &self.actor)
+            .map_err(cell_error)?;
+        Ok(PutReport {
+            notes: u32::try_from(report.notes).unwrap_or(u32::MAX),
+            created: u32::try_from(report.created).unwrap_or(u32::MAX),
+            rewritten: u32::try_from(report.rewritten).unwrap_or(u32::MAX),
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, report: PutReport) -> Result<Self::JsValue> {
+        Ok(report)
     }
 
     reject_recode!();
@@ -3157,6 +3238,24 @@ impl Cell {
             cell: self.cell.clone(),
             actor: self.actor.clone(),
             input: note,
+            _open: self.enter(env)?,
+        }))
+    }
+
+    /// v0.6.21 (F3): write a LOT of notes in one transaction — the backfill
+    /// of a history. The contract is `put`'s for every note of the lot: a
+    /// deterministic id, a note that exists is rewritten and never
+    /// duplicated, one operation per note. An invalid note fails the WHOLE
+    /// lot — nothing is written — and the error is the one `put` gives for
+    /// that note, with the note's position in the lot in front of its
+    /// words. The conflict derivation runs once per note, not after every
+    /// operation.
+    #[napi(ts_return_type = "Promise<PutReport>")]
+    pub fn put_notes(&self, env: Env, notes: Vec<NoteInput>) -> Result<AsyncTask<PutNotesTask>> {
+        Ok(AsyncTask::new(PutNotesTask {
+            cell: self.cell.clone(),
+            actor: self.actor.clone(),
+            inputs: notes,
             _open: self.enter(env)?,
         }))
     }
