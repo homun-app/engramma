@@ -1895,3 +1895,174 @@ fn a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word() {
         );
     }
 }
+
+/// A proposal that would correct a note, refused. The refusal closes the
+/// PROPOSAL; the note it named is not touched — so the refusal is no
+/// lapide of the note. v0.6.22 (tappa 4): the rule of the lapide first
+/// took it for one, because the refusal stands in the log of both, the
+/// proposal and its target. Then the hand that holds the note's own
+/// lapide rewrote the body: the rewrite leaned on the refusal and was
+/// held — `patch_note` answered Ok, the note stayed in the bin, `verify`
+/// stayed green, and every device agreed on a write the writer could
+/// not see. The caccia found the twin defect on `export_import_equality`
+/// (seed `14431486236926282838`: two rewrites made one after the other
+/// became «concurrent», and a copy was born).
+#[test]
+fn a_refused_proposal_is_no_lapide_of_its_target() {
+    let d = two_devices("rifber");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let n = common::base_note(9401, "il corpo");
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    // the note goes to the bin; a correction of it is proposed, refused
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.delete_note(&n.id, "user@a")
+        .expect(/* t */ "the lapide on A");
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let x = propose_a_correction(&d.a, 9402, &n.id, "la correzione", "mcp:a");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the proposal lands on B");
+    d.wa.store(K + 40, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A")
+            .to_string();
+    assert_eq!(
+        status(&d.a, &n.id),
+        "deleted",
+        "a refusal does not touch the target"
+    );
+    // the hand that holds the lapide rewrites the body: the note reopens
+    d.wa.store(K + 50, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("il corpo riscritto".into()),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(/* t */ "the rewrite over the lapide the writer holds");
+    assert_eq!(
+        status(&d.a, &n.id),
+        "active",
+        "the refusal is no lapide of the target: the note comes back"
+    );
+    assert_eq!(
+        body(&d.a, &n.id),
+        "il corpo riscritto",
+        "and the body written is the body shown"
+    );
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a refused proposal is no lapide of its target");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(status(c, &n.id), "active", "device {who}: the note is back");
+        assert_eq!(body(c, &n.id), "il corpo riscritto", "device {who}");
+        assert_eq!(
+            status(c, &x),
+            "deleted",
+            "device {who}: the proposal is in the bin"
+        );
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue says it"
+        );
+        assert!(
+            c.conflicts().expect(/* t */ "the copies").is_empty(),
+            "device {who}: no copy of a note rewritten once"
+        );
+    }
+}
+
+/// Two rewrites of a note, one after the other on the same device, with
+/// a refused proposal in between: the second saw the first — no copy is
+/// born. With the refusal taken for a lapide of the target, the delete
+/// written after it leaned on the refusal, the note's chain broke there
+/// (the refusal's base is the proposal's), and the two rewrites looked
+/// concurrent: the shape of the seed `14431486236926282838`.
+#[test]
+fn two_rewrites_of_a_note_separated_by_a_refusal_are_no_conflict() {
+    let d = two_devices("rifcat");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let n = common::base_note(9403, "il corpo");
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    // the first rewrite, over a lapide the writer holds
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.delete_note(&n.id, "user@a")
+        .expect(/* t */ "the lapide");
+    d.wa.store(K + 30, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("il primo corpo riscritto".into()),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(/* t */ "the first rewrite");
+    // the bin again; a correction proposed and refused; the bin once more
+    d.wa.store(K + 40, Ordering::SeqCst);
+    d.a.delete_note(&n.id, "user@a")
+        .expect(/* t */ "the lapide");
+    d.wa.store(K + 50, Ordering::SeqCst);
+    let x = propose_a_correction(&d.a, 9404, &n.id, "la correzione", "mcp:a");
+    d.wa.store(K + 60, Ordering::SeqCst);
+    d.a.decide(&x, &a_reject(), "user@a")
+        .expect(/* t */ "the refusal: the proposal is in the queue");
+    d.wa.store(K + 70, Ordering::SeqCst);
+    d.a.delete_note(&n.id, "user@a")
+        .expect(/* t */ "the lapide, over the bin");
+    // the second rewrite, over the lapide the writer holds
+    d.wa.store(K + 80, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("il secondo corpo riscritto".into()),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(/* t */ "the second rewrite");
+    assert_eq!(
+        body(&d.a, &n.id),
+        "il secondo corpo riscritto",
+        "the second rewrite is the body shown"
+    );
+    assert!(
+        d.a.conflicts().expect(/* t */ "the copies").is_empty(),
+        "the second rewrite saw the first: no copy {:?}",
+        d.a.conflicts().expect(/* t */ "the copies")
+    );
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "two rewrites separated by a refusal");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(status(c, &n.id), "active", "device {who}: the note is back");
+        assert_eq!(body(c, &n.id), "il secondo corpo riscritto", "device {who}");
+        assert!(
+            c.conflicts().expect(/* t */ "the copies").is_empty(),
+            "device {who}: no copy"
+        );
+    }
+}
+
+/// A proposal that would correct `target`, in the queue of the cell.
+fn propose_a_correction(c: &Cell, id: u32, target: &Ulid, text: &str, actor: &str) -> Ulid {
+    c.propose(
+        &ProposalInput {
+            note: common::base_note(id, text),
+            mode: ProposalMode::Supersede(*target),
+            client: Some("test".into()),
+            reason: Some("why".into()),
+        },
+        actor,
+        &ProposeContext::default(),
+    )
+    .expect(/* t */ "the proposal")
+    .id
+    .expect(/* t */ "the proposed note")
+}

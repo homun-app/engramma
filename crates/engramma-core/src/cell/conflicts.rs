@@ -410,7 +410,7 @@ struct PlannedCopy {
 }
 
 /// One raw scan row: `(op_id, hlc, actor, kind, base, content_hash,
-/// payload body, signing device)`.
+/// payload body, signing device, the operation's own note)`.
 type ScanRow = (
     String,
     String,
@@ -418,6 +418,7 @@ type ScanRow = (
     String,
     Option<String>,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
 );
@@ -486,7 +487,8 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
     #[cfg(test)]
     DERIVATION_SCANS.with(|n| n.set(n.get() + 1));
     let mut stmt = tx.prepare(
-        "SELECT o.op_id, o.hlc, o.actor, o.kind, o.base, o.content_hash, p.body, o.device
+        "SELECT o.op_id, o.hlc, o.actor, o.kind, o.base, o.content_hash, p.body, o.device,
+                o.note_id
          FROM ops o
          JOIN op_objects oo ON oo.op_id = o.op_id
          LEFT JOIN op_payloads p ON p.op_id = o.op_id
@@ -504,11 +506,13 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
+                r.get(8)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
     let unsigned_era = holds_unsigned_era(tx)?;
+    let original_s = original.to_string();
     let by_hash: HashMap<String, usize> = raw
         .iter()
         .enumerate()
@@ -518,7 +522,7 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
         .into_iter()
         .enumerate()
         .map(
-            |(i, (op_id, hlc, actor, kind, base, hash, body_json, device))| {
+            |(i, (op_id, hlc, actor, kind, base, hash, body_json, device, own_note))| {
                 let op_id = Ulid::from_string(&op_id)
                     .map_err(|_| CellError::Db(format!("bad op id {op_id}")))?;
                 let kind = OpKind::parse(&kind)?;
@@ -534,8 +538,18 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
                 // Rare before K1 — a supersede-born note whose old side was
                 // purged did not materialize at all under the whole-operation
                 // dominance — and common now: the new note lives
+                // v0.6.22 (tappa 4): the refusal is the lapide of the
+                // PROPOSAL it closes — the operation's own note — never of
+                // the target the proposal names: a `decide` stands in the
+                // log of both, and a refusal does not touch the target.
+                // Taken for the target's, it rooted the target's closed
+                // line on an operation whose base is the proposal's: the
+                // chain broke there, two body writes made one after the
+                // other looked concurrent, and a body write over the
+                // target's own lapide was held
                 let lapide = kind == OpKind::DeleteNote
                     || (kind == OpKind::Decide
+                        && own_note.as_deref() == Some(original_s.as_str())
                         && body_json.as_deref().is_none_or(|b| {
                             serde_json::from_str::<serde_json::Value>(b)
                                 .ok()

@@ -1509,7 +1509,12 @@ enum TombstoneOutcome {
 /// v0.6.22 — ONE rule, exact, for every write that asks it. A LAPIDE is a
 /// `delete_note`, or the REJECT of a proposal (read from the body; a
 /// `decide` whose body the compaction cut forgot is taken for one — while
-/// the note is deleted an accept is never the newest closing). The writer
+/// the note is deleted an accept is never the newest closing). The
+/// refusal is the lapide of the PROPOSAL it closes, never of the target
+/// the proposal names: a `decide` stands in the log of both, and a
+/// refusal does not touch the target (tappa 4: taken for the target's
+/// too, it held the body write of the hand that held the target's own
+/// lapide, and made two sequential rewrites «concurrent»). The writer
 /// saw the lapide iff its `base` chain passes through the NEWEST lapide
 /// before the write: the line is rooted THERE, not at every lapide. From
 /// an older root the chain ran through an annulment, an accept and the
@@ -1558,6 +1563,7 @@ fn tombstone_rule(
              WHERE oo.object = ?1
                AND (o.kind = 'delete_note'
                     OR (o.kind = 'decide'
+                        AND o.note_id = ?4
                         AND (p.body IS NULL
                              OR json_extract(p.body, '$.decision') = 'reject')))
                AND (o.hlc < ?2 OR (o.hlc = ?2 AND o.op_id < ?3))
@@ -1565,7 +1571,8 @@ fn tombstone_rule(
             rusqlite::params![
                 format!("note:{id}"),
                 op.hlc.to_string(),
-                op.op_id.to_string()
+                op.op_id.to_string(),
+                id.to_string()
             ],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

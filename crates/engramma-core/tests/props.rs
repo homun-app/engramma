@@ -1155,6 +1155,22 @@ fn purge_family_defect_seeds_of_v0613_run_clean() {
 /// then put back `superseded` by the user's restore with no closing row,
 /// turned `Active` at the purge of an unrelated note. RED on the v0.6.13
 /// base.
+/// v0.6.22 (tappa 4): the seed the caccia of the tappa 3 met in
+/// `export_import_equality`, deterministic — read from its log
+/// (`target/caccia/20261128-215335`). After export and import the cell
+/// held a conflict copy the import had no edge for: a copy that never
+/// should have been. The lapide rule of the phase took the REFUSAL of a
+/// proposal for a lapide of its TARGET too, so the delete written after
+/// the refusal leaned on it, and two body writes made one after the
+/// other on one device looked concurrent. A refusal is the lapide of the
+/// proposal it closes, never of the target: the copy is not born.
+/// RED on `5a3a9f5`.
+#[test]
+fn export_import_seed_of_v0622_runs_clean() {
+    export_import_equality_body(14_431_486_236_926_282_838)
+        .unwrap_or_else(|e| panic!("export_import_equality (seed 14431486236926282838): {e:?}"));
+}
+
 #[test]
 fn purge_family_restore_seed_of_v0613_runs_clean() {
     purge_takes_only_its_family_body(11895058361907748327);
