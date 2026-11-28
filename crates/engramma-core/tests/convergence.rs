@@ -2747,23 +2747,50 @@ fn the_fleet_with_decisions_converges_with(
     Ok(())
 }
 
-/// v0.6.22: the seeds of this property that history recorded — the red of
-/// the tappa 1 on the engine of the v0.6.21, fixed cases from here (the
-/// pattern of `the_fast_path_seeds_stay_green`). They fall until the
-/// correction lands: an operation that finds another context on arrival
-/// stays in the log, without effect. Each seed replays through the body,
-/// as `scripts/seme-sul-tag.sh` does.
+/// v0.6.22: the seeds this property's history recorded, fixed cases
+/// from here (the pattern of `the_fast_path_seeds_stay_green`). Three
+/// BITE — each one found by a dente (`v0622-dente.sh` in the notes out
+/// of the repo): a piece of the correction switched off in a worktree,
+/// and the property fell there, with that seed. On the good code they
+/// are green; with the piece off they fall again. Each seed replays
+/// through the body, as `scripts/seme-sul-tag.sh` does.
 #[test]
 fn the_decisions_fleet_seeds_stay_green() {
+    for (seed, bites) in the_decisions_fleet_dente_seeds() {
+        the_fleet_with_decisions_converges_body(seed).unwrap_or_else(|e| {
+            panic!("the_fleet_with_decisions_converges (seed {seed}, the dente of {bites}): {e:?}")
+        });
+    }
+    // …and the red of the tappa 1 stays: green here, as it turned with
+    // the correction
     for seed in the_decisions_fleet_red_seeds() {
         the_fleet_with_decisions_converges_body(seed)
             .unwrap_or_else(|e| panic!("the_fleet_with_decisions_converges (seed {seed}): {e:?}"));
     }
 }
 
-/// The seeds of the red of the tappa 1 (v0.6.22): the four the hunt of the
-/// v0.6.21 met in `the_fast_path_equals_the_derivation` — the same story
-/// of the decisions — where the settle refused a `confirm` (the REPORT).
+/// The seeds that BITE (v0.6.22, tappa 2): one per dente, the minimal
+/// failing input of a 2 048-case run of the mutated engine with the
+/// generator's seed 20261124 — `confirm`, the refusal of the v0.6.21
+/// back in `apply_confirm`; `lapide`, a header patch or a status that
+/// no longer asks the lapide; `accetto`, an accept over a proposal in
+/// the bin refused again (the REPORT).
+fn the_decisions_fleet_dente_seeds() -> Vec<(u64, &'static str)> {
+    vec![
+        (5_745_981_099_630_526_568, "confirm"),
+        (17_263_832_391_460_775_066, "lapide"),
+        (9_150_555_582_333_298_029, "accetto"),
+    ]
+}
+
+/// The seeds of the red of the tappa 1 (v0.6.22): the four the hunt of
+/// the v0.6.21 met in `the_fast_path_equals_the_derivation` — the same
+/// story of the decisions — where the settle refused a `confirm` (the
+/// REPORT). They were recorded with nine stories in `decision_round`;
+/// the tenth (the lapide against a hand that did not see it) redraws
+/// their rounds, so they no longer meet the refusal under the dente of
+/// `confirm`: they stay as the history of the tappa, and the three that
+/// bite are above.
 fn the_decisions_fleet_red_seeds() -> Vec<u64> {
     vec![
         18_352_608_293_549_994_975,
