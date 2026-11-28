@@ -72,8 +72,8 @@ proptest, e la proprietà ha la storia del cestino in coda.
 **Trovato e dichiarato.** Una nota `external` confermata non si può né
 patch-are né supersede-are, nemmeno su un dispositivo solo (Known issues).
 Una patch di intestazione o uno stato scritti sopra un rifiuto che lo
-scrittore tiene lo riaprono: la nota è attiva, la coda dice «rifiutata» —
-com'era nella v0.6.21. La stortura del banco della flotta è nell'inventario.
+scrittore tiene lo riaprono, com'era nella v0.6.21. Il resto è
+nell'inventario.
 
 **La lapide è un cambio della derivazione — decide il revisore.** La regola
 della lapide cambia quello che il motore deriva da un insieme che il motore
@@ -108,14 +108,12 @@ del CI: verde. **La caccia** (`CACCIABASE=e770b49`, budget di default,
 **32 verdi**; la flotta con le decisioni 1 661 casi.
 
 **Il rosso della caccia.** `quarantine_exits_only_by_decision`, seme
-`2691478090437543704` (al 516° caso; la suite a 2 048 cade sullo stesso):
-«state differs around». Lo smistamento: cade anche su `fase-v0.6.21` e su
-`v0.6.20-beta.1` (`seme-sul-tag.sh`, motore verificato). È la **famiglia
-del taglio** dichiarata dalla v0.6.14, forma B — una nota chiusa da un
-`supersede` sul taglio non riapre quando, sopra il taglio, viene purgato il
-suo chiudente —, con un seme nuovo: non della fase. Aggiunto alla sua riga
-in `open-defects.txt`, fuori dalle regressioni (`6b85de1`). Non
-raggiungibile senza l'opzione sperimentale della compattazione.
+`2691478090437543704` (al 516° caso; la suite a 2 048 sullo stesso): cade
+anche su `fase-v0.6.21` e su `v0.6.20-beta.1` (`seme-sul-tag.sh`, motore
+verificato) — la **famiglia del taglio** dichiarata dalla v0.6.14, forma B
+(un `supersede` sul taglio la cui purga, sopra il taglio, non riapre la
+nota chiusa), con un seme nuovo: non della fase. Aggiunto alla sua riga in
+`open-defects.txt`, fuori dalle regressioni (`6b85de1`).
 
 **Per il revisore: la sequenza del rilascio.** (0) Prima di pubblicare,
 decidere la lapide (sopra): con (A) si esce così, leggendo i due Known
@@ -126,9 +124,19 @@ REPORT (`git tag -a … && git push origin v0.6.22-beta.1`): fa partire
 (4) Per Homun: agganciare `0.6.22-beta.1` (gli SHA qui sotto e in cima a
 `per-homun.md`); nessuna API nuova; aggiornare i dispositivi insieme.
 
-**La build sul tag.** @@BUILD@@
+**La build sul tag.** Il tag `fase-v0.6.22`, annotato e solo locale, punta
+a `57838c4`. `scripts/build-sha.sh` col repo sul tag (costruisce su
+`57838c4`): `engramma.darwin-arm64.node` 51 221 752 B, `39a336f1…68c2ad`;
+`index.js` 36 463 B, `5406ae62…ba4189`; `index.d.ts` 33 689 B,
+`ef15b80f…a6ded` (invariato dalla v0.6.21). Contratto JS sull'addon del
+tag: **69 pass**.
 
-**Il disco.** @@DISCO@@
+**Il disco.** All'inizio 31 GB liberi; il minimo in fase 16 GB, quattro
+`sweep` a metà corsa (4,3 + 3,9 + 0,5 + 0,6 GiB). A fine fase 16 GB liberi, `target`
+14 GB: `cargo sweep --maxsize 15GB` (punto 7) non aveva più niente da
+togliere. Restano da togliere a mano, perché la shell nega la cancellazione
+ricorsiva: le due cartelle di build di `relay_cli.rs` in `$TMPDIR` (4,3 GB)
+e la cache incrementale di debug (4,5 GB), che `sweep` non conta.
 
 ## v0.6.21 — l'inserimento torna vicino alla v0.4.3, e il lotto
 
