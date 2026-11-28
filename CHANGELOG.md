@@ -4,6 +4,56 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.21-beta.1] - 2026-11-28
+
+For the beta developers — the insert is fast again, and a history can go
+in as one lot. The schema, the MCP contract and the sync protocol do not
+change; the binding's API grows by one method.
+
+### Added
+
+- **`cell.putNotes(notes)`** writes a lot of notes in ONE transaction —
+  the backfill of a history. One operation per note, with `put`'s
+  contract: a deterministic id, and a note that exists is rewritten, never
+  duplicated. An invalid note, or an id the lot carries twice, fails the
+  WHOLE lot — nothing is written — and the error says which note, or the
+  id and its two positions. It answers `{ notes, created, rewritten }`.
+  On the 10 000-note bench a lot writes 8 333 new notes a second, against
+  3 492 one `put` at a time.
+
+### Changed
+
+- **The insert is fast again.** On `bench/examples/put_bench.rs` (10 000
+  notes, no embedding, median of three runs), the time per note against
+  0.4.3:
+
+  | | 0.6.20 | 0.6.21 |
+  |---|---:|---:|
+  | new notes | +10% | +12% |
+  | re-index, same body | +69% | +49% |
+  | rewrite, changed body | ×9 104 | +48% |
+
+  The two were measured in different sessions, and the machine's load
+  moves these figures by a few points. Two changes: a body write on a
+  note whose operations are all `put_note` or `patch_note` and form one
+  chain no longer pays the whole conflict derivation, and the tag prune
+  looks up the note's tags on the index instead of scanning `note_tags` —
+  the quadratic cost behind a rewrite of a changed body (2.5 s a `put`).
+
+### Fixed
+
+- **`engramma verify` no longer fails after a purge** when a tag of the
+  purged note has a descendant in another letter case on another note
+  (`Arg/x` against `arg/y`): the prune asked the table with `LIKE`, which
+  SQLite matches without case.
+
+### Known issues
+
+- A body write that does not take the fast path — a note with more heads,
+  waiting objects or heavy operations — still replays the whole note
+  (`needs_replay`, a false positive). The state is right; only the time
+  is.
+
 ## [0.6.20-beta.1] - 2026-11-27
 
 For the beta developers — one fix to the engine: a cell written before
