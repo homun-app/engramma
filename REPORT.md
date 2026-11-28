@@ -5,28 +5,26 @@ fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-a
 
 ## v0.6.21 — l'inserimento torna vicino alla v0.4.3, e il lotto
 
-Data: 2026-11-28. Base `main` @ `5d59762` (la `0.6.20-beta.1` più gli SHA
-della build). Uscirà come `0.6.21-beta.1`; schema, registro e sync non
-cambiano (schema 24, `sync/9`). Le misure per intera sono in
-`v0621-misure.md` (la cartella di progetto). Codice, misura e prove sono
-fatti; la fase si ferma a un rosso della caccia, nato da questa fase e non
-corretto (sotto): versione, CHANGELOG, tag e build aspettano il revisore.
+Data: 2026-11-28. Base `main` @ `5d59762`. Esce come `0.6.21-beta.1`;
+schema, formato del registro e protocollo della sync non cambiano
+(schema 24, `sync/9`). Le misure per intera sono in `v0621-misure.md`.
 
-**Le misure** (`put_bench`, 10 000 note alla Homun, release, `nice -n 19`,
-mediana di tre corse; in parentesi il tempo per nota contro la v0.4.3; la
-`put` una alla volta su `9f33d97`, il lotto su `822d60c`):
+**Le misure** (`put_bench`, mediana di tre corse, load sotto 4; in
+parentesi il tempo per nota contro la v0.4.3; il lotto su `822d60c`):
 
 | | nuove | riindice (stesso corpo) | riscritture (corpo cambiato) |
 |---|---:|---:|---:|
 | `fase-v0.4.3` | 3 929 | 3 664 | 3 603 |
 | `fase-v0.6.20` | 3 414 (+15%) | 2 120 (+73%) | 0,39 (×9 220) |
-| **codice di oggi** | **3 591 (+9%)** | **2 438 (+50,3%)** | **2 425 (+48,6%)** |
+| **`0.6.21-beta.1`** | **3 492 (+12%)** | **2 453 (+49%)** | **2 443 (+48%)** |
 | in un lotto (`putNotes`) | 8 333 (−53%) | 4 379 (−16%) | 4 341 (−17%) |
 
 Obiettivi: nuove entro il +30% — **entro**; riscritture entro il +50% —
-**entro** per il corpo cambiato, **tre decimi oltre** per la
-ri-indicizzazione. (La v0.6.20 rimisurata col codice di oggi dà 3 571, 2 166
-e 0,40: il confronto nella stessa sessione è nel banco, § 7.)
+**entro in questa misura, sull'orlo**: le tre misure del codice finale,
+col carico dell'altra sessione, vanno da +48% a +56% (corpo cambiato) e
+da +49% a +57% (ri-indicizzazione). Il commit di prima della lista
+bianca, misurato subito dopo, dà le stesse cifre: la correzione non muove
+niente.
 
 **Profilo e diagnosi.** Sulla `fase-v0.6.20`: nuove — il commit 57%,
 `detect_lang` 21%, il prezzo accettato della v0.6.1; ri-indicizzazione —
@@ -34,69 +32,71 @@ commit 42%, **derivazione 17,5%** (83 µs a nota, pagati da ogni scrittura
 locale dalla v0.6.4 anche su una nota con una testa sola); riscritture —
 **2,5 s a `put`**, dalla v0.6.4 (`needs_replay` rifà il replay intero) e
 dalla v0.6.10 (la potatura dei tag quadratica in ogni replay). Il costo sta
-in quelle due fasi; sul codice finale restano il commit (47%) e `apply_put`
-(38%). Il «3×» di Homun non sta nel `put` del motore: la sua sessione
-ricontrolla la sua misura.
+in quelle due fasi; sul codice finale resta soprattutto il commit (47%).
+Il «3×» di Homun non sta nel `put` del motore: la sua sessione ricontrolla
+la sua misura.
 
 **Le correzioni.** La **potatura dei tag** (`4025938`): i tag della nota e
 i loro prefissi, cercati sull'indice per intervallo; chiude anche un
 difetto di `verify` dopo una purga (`Arg/x` contro `arg/y`). La **strada
-veloce** (`44c074c`, `96de265`): la scrittura del corpo su una nota le cui
-operazioni fanno una catena sola, di cui è la punta, non paga la
-derivazione. Il **lotto** (`d9abae9`, `f9c2180`, `822d60c`):
-`Cell::put_notes` e `cell.putNotes(notes)`, una transazione, un'operazione
-per nota col contratto di `put`; una nota non valida o un id ripetuto
-rifiutano il lotto intero.
+veloce** (`44c074c`, `96de265`, `3be61a0`): la scrittura del corpo su una
+nota le cui operazioni formano una catena sola, di cui è la punta, non
+paga la derivazione — e dal `3be61a0` solo se **ogni** operazione della
+nota è `put_note` o `patch_note`: la lista è bianca. Il **lotto**
+(`d9abae9`, `f9c2180`, `822d60c`): `Cell::put_notes` e
+`cell.putNotes(notes)`, una transazione, un'operazione per nota col
+contratto di `put`; una nota non valida o un id ripetuto rifiutano il lotto.
 
-**I denti** (ogni seme verde sul codice buono): strada veloce, catena e
-copie aperte spenta insieme, `4753599254001964332` — le due condizioni da
-sole non la fanno cadere in 256 casi: la catena le implica, restano come
-difesa; lotto, senza la derivazione in fondo `80942368539777860`, con le
-operazioni in ordine contrario `34250377`; potatura, il seme
+**I denti** (ogni seme verde sul codice buono): strada veloce, la lista
+nera al posto della bianca `2260491530756164319`, catena e copie aperte
+spenta insieme `18208743157142274220`; le due condizioni da sole non la
+fanno cadere in 128 casi: la catena le implica, restano come difesa.
+Lotto, senza la derivazione in fondo `80942368539777860`, con le
+operazioni in ordine contrario `34250377`. Potatura: il seme
 `13144595116571598162` resta verde anche con ogni potatura spenta — i
 testimoni sono i nove test di `tags_derived.rs`.
 
-**Le prove.** Suite del workspace col seme del CI: verde, 91 binari, 746
+**Le prove.** Suite del workspace col seme del CI: verde, 91 binari, 748
 test, 0 caduti (12 ignorati). `golden_cell` verde; la `v043` è di
-`migration_v043`, verde. Contratto JS sull'addon ricostruito da `822d60c`:
-69 pass. `fmt` e `clippy` puliti.
+`migration_v043`, verde. Contratto JS sull'addon ricostruito da
+`3be61a0`: 69 pass. `fmt` e `clippy` puliti. **La caccia** (`CACCIABASE=
+5d59762`, budget di default): 6 954 s, 32 proprietà, **0 rossi**, la
+suite a 2 048 casi verde.
 
-**La caccia, e il suo rosso.** `CACCIABASE=5d59762`, budget di default:
-6 064 s, 32 proprietà, 31 verdi (le due nuove con 1 407 e 5 939 casi).
-`quarantine_exits_only_by_decision` è **caduta** al seme
-`15701806038083772180` (579 casi), e con lei la suite a 2 048: sul
-ricevente una nota nata da una proposta è `active` senza un'uscita
-legittima. Smistamento (docs/caccia.md): il seme ricade su `822d60c`,
-**non cade** su `fase-v0.6.19` — il tag prima dell'ultima fase che ha
-toccato i suoi moduli — né su `fase-v0.6.20`, né su `4025938`; cade da
-`44c074c` in poi. **Nasce da questa fase: dalla strada veloce.**
-
-La forma: lo scrittore fa `propose`, `decide` rifiuto, `revert_decision`,
-`decide` accetto, poi una `patch`; al ricevente arrivano solo `propose`, il
-rifiuto e la `patch`, che si appoggia al rifiuto (le decisioni non spostano
-la testa visibile): una catena sola, di cui la `patch` è la punta. La
-`patch` rianima la nota, la sonda `deleted` non vede più niente, un
-`decide` non è fra le operazioni pesanti: la strada veloce salta la
-derivazione che l'avrebbe rimessa a `deleted`. La proprietà della strada
-veloce non genera questa forma. Non corretto: decide il revisore.
+**Il rosso della caccia.** La prima caccia lo trovò:
+`quarantine_exits_only_by_decision`, seme `15701806038083772180`, nato da
+`44c074c`. La radice: la condizione sulle operazioni «pesanti» era una
+lista nera, e ogni tipo che cambia lo stato fuori dal corpo — `decide`
+sopra tutti — passava dalla strada veloce senza giudizio; la sonda della
+lapide leggeva la riga dopo la scrittura, quando la patch aveva già
+rianimato la nota. La forma: una proposta rifiutata qui, la patch del suo
+corpo scritta là dove solo il rifiuto era arrivato. La correzione è la
+lista bianca; la proprietà della strada veloce genera ora decisioni e
+consegne interrotte, e quel seme è un caso fisso.
 
 **Da non dimenticare.** `needs_replay` ha ancora un falso positivo: una
 scrittura col corpo cambiato fuori dalla strada veloce rifà il replay
-intero (lo stato è giusto, il tempo no). E un caso aperto per la caccia: se
-la mano concorrente arriva dopo lapide e riapertura scritte alla cieca, dal
-merge non nasce nessuna copia, e quel testo non sta da nessuna parte
-(identico su `fase-v0.6.20`; scenario in `v0621-h1-scenari.rs`, nella
-cartella di progetto).
+intero (lo stato è giusto, il tempo no). Un caso aperto per la caccia: se
+la mano concorrente arriva dopo lapide e riapertura scritte alla cieca,
+dal merge non nasce nessuna copia, e quel testo non sta da nessuna parte
+(identico su `fase-v0.6.20`; scenario in `v0621-h1-scenari.rs`). E, dal
+generatore nuovo: una `confirm` può essere rifiutata all'arrivo dove la
+nota non è in quarantena, e non atterra mai lì.
 
-**Cosa aspetta.** Dopo il giudizio: la correzione, e la caccia rifatta
-sulle proprietà che tocca; la versione `0.6.21-beta.1` con CHANGELOG e
-DESIGN § 11; il tag `fase-v0.6.21` sul commit della REPORT,
-`scripts/build-sha.sh`, gli SHA qui e in cima a `per-homun.md`. Il disco
-era sceso a 16 GB liberi: `cargo sweep --maxsize 15GB` e le due cartelle
-di `relay_cli` (punto 7) ne hanno liberati 11,6; la caccia ne ha presi
-due per la sua build in release. Ora 20 GB liberi, `target` 28 GB, di cui
-20 di cache incrementale in `target/debug/incremental`, che `sweep` non
-conta.
+**Per il revisore: la sequenza del rilascio.** (1) Push di `main`, il
+commit della REPORT in coda. (2) Tag `v0.6.21-beta.1` sullo stesso commit
+(`git tag -a … && git push origin v0.6.21-beta.1`): fa partire
+`release.yml`. (3) La GitHub Release come le prima, corpo dal CHANGELOG.
+(4) Per Homun: agganciare `0.6.21-beta.1` (gli SHA nel commit che segue
+il tag, e in cima a `per-homun.md`); il backfill prende `cell.putNotes`.
+
+**La build sul tag.** Il tag `fase-v0.6.21`, annotato e solo locale, punta
+a questo commit; `scripts/build-sha.sh` col repo sul tag, e gli SHA nel
+commit di sola documentazione che segue.
+
+**Il disco.** In fase era sceso a 12 GB liberi: `cargo sweep --maxsize
+15GB` (punto 7), tre volte, ha tolto 18 GiB, e a mano la cache incrementale
+di debug (20 GB), che `sweep` non conta. `target` era 34 GB, ora 7; 36 liberi.
 
 ## v0.6.20 — la storia di prima della v0.6 migra come una sequenza
 

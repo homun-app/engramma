@@ -687,6 +687,17 @@ segreti client, mai token nella query string.
 
   Gli obiettivi della bozza (≥ 2 000/s, p95 ≤ 30 e ≤ 50 ms) sono dunque raggiunti con margine.
 - **Il costo della convergenza (v0.6.1, banco 10k, contro `fase-v0.5.3`):** l'inserimento costa il **26–30% di tempo in più** (3192 → 2523 note/s), sopra il tetto del +10% della spec: **NON raggiunta, accettata dall'utente** il 2026-11-16 come prezzo della convergenza. Il tempo va nel commit (riga `ops` più larga, due indici e `op_objects` per operazione), non nella firma (5–12 µs). La ricerca testo+grafo non cambia. Le misure di sola scrittura si lanciano con `ENGRAMMA_SKIP_MODEL_TESTS=1`, che salta i modelli semantici.
+- **L'inserimento, tag per tag (v0.6.21, `bench/examples/put_bench.rs`: 10 000 note alla Homun, un tag per nota, senza embedding; mediana di tre corse; in parentesi il tempo per nota contro la `fase-v0.4.3` sullo stesso banco — un banco diverso da quello dei due punti sopra, e sessioni diverse: il carico della macchina muove le cifre di qualche punto):**
+
+  | | nuove | ri-indicizzazione (stesso corpo) | riscrittura (corpo cambiato) |
+  |---|---:|---:|---:|
+  | `fase-v0.4.3` | 3 929 note/s | 3 664 | 3 603 |
+  | `fase-v0.6.1` | 3 718 (+6%) | 2 812 (+30%) | 2 769 (+30%) |
+  | `fase-v0.6.20` | 3 414 (+15%) | 2 120 (+73%) | 0,39 (×9 220) |
+  | `0.6.21-beta.1` | 3 492 (+12%) | 2 453 (+49%) | 2 443 (+48%) |
+  | `0.6.21-beta.1`, un lotto (`put_notes`) | 8 333 (−53%) | 4 379 (−16%) | 4 341 (−17%) |
+
+  Il sovrappiù della v0.6.4–v0.6.10 (la derivazione a ogni scrittura locale, il replay a ogni corpo cambiato, la potatura quadratica dei tag) è tolto: le note nuove restano dentro il prezzo accettato, e le riscritture tornano intorno al +50% — il tempo che resta è il commit (47%) e `apply_put` (38%). Un lotto in una transazione (`Cell::put_notes`) dimezza il tempo di una nota nuova. La strada veloce ha una **lista bianca**: si prende solo se ogni operazione della nota è `put_note` o `patch_note`.
 - **Engramma è multilingua:** ogni banco e ogni modello si misura per lingua, almeno sulle sei lingue dello stemmer; nessuna soglia vale solo per l'italiano.
 - **Correttezza:**
   - test di proprietà (giro del formato senza perdite; registro rigiocato = stesso stato; esportazione → importazione = stesso stato);
