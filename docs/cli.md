@@ -205,8 +205,8 @@ The cell opens as it is (`Cell::open_as_is`): when its state was last
 derived under older rules, the command says so and exits non-zero —
 `derived_with_rules` (0: no numbered rules) and `awaits_catch_up` in
 JSON, a human line — until the cell is opened for writing once (any
-command that writes, or Homun), which rebuilds the notes the change
-touched (DESIGN § 4.3.1). **(v0.6.10, J2) verify is read-only**:
+command that writes, or Homun), which rebuilds every note of the cell
+from its operations (DESIGN § 4.3.1). **(v0.6.10, J2) verify is read-only**:
 it runs inside a deferred transaction that always rolls back, and when the
 cell holds «phantom» notes — a living row on a purged id, written by the
 v0.6.7/v0.6.8 engines — it NAMES them (`phantom_purged`), the outcome says

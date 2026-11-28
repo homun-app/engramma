@@ -32,10 +32,10 @@ also carries 0.6.21, which was not published on its own:
   The derived state is a cache of the log under the rules of a version;
   a cell that an older engine derived is rebuilt from its own operations
   the first time this version opens it for writing (any command that
-  writes, or Homun) — the notes the changed rule touched, one after the
-  other (79 ms on a cell of ten thousand notes). `engramma verify` never
-  writes: on a cell that still awaits that rebuild it says so
-  (`awaits_catch_up`) instead of failing silently.
+  writes, or Homun) — every note of the cell, one after the other (about
+  three seconds on a cell of ten thousand notes, once). `engramma
+  verify` never writes: on a cell that still awaits that rebuild it says
+  so (`awaits_catch_up`) instead of failing silently.
 
 ### Fixed
 
