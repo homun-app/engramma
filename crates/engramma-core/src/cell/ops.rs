@@ -3785,50 +3785,58 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
             // v0.6.22: an accept over a proposal that is IN THE BIN here —
             // a `delete_note` this decision did not see (who saw it is
             // refused at creation, with these words). The decision was
-            // valid where it was written: it lands and stays in the log,
-            // without effect, in BOTH halves — neither the proposal nor
-            // its target moves. It used to be refused (the check below
-            // read the tombstone of the row as an edited one), and the
-            // arrival with it.
-            let in_the_bin = read_note(tx, &id)?.is_some_and(|r| r.note.status == Status::Deleted);
-            if in_the_bin {
-                return Ok(Applied::Held {
-                    words: "an edited proposal cannot be a tombstone".into(),
-                });
-            }
+            // valid where it was written: it lands and stays in the log.
+            // The PROPOSAL does not move: the lapide wins. It used to be
+            // refused (the check read the tombstone of the row as an
+            // edited one), and the arrival with it.
+            //
+            // The proposal's row is read by the proposal's HALF alone.
+            // The target's half never reads it: a copy that
+            // rematerializes the target alone holds the proposal's row
+            // from ANOTHER time — on the seed 11895058361907748327 of
+            // `purge_takes_only_its_family` a reject written LATER had
+            // left it deleted, and the accept that came first closed
+            // nothing. The target closes as it always did, whenever it
+            // lives: one rule on every scope.
+            let mut proposal_held = false;
             // the proposal side: the note is accepted (its text may be edited)
             if scope.wants(&id) {
                 let Some(old) = read_note(tx, &id)? else {
                     return Err(CellError::NoteNotFound(id.to_string()));
                 };
-                // accept-with-edit: the human fixed the text while accepting
-                let mut note = match body.get("edited").filter(|v| !v.is_null()) {
-                    Some(v) => {
-                        let n = Note::from_json(v).map_err(|e| {
-                            CellError::Invalid(format!("op {}: bad edited note: {e}", op.op_id))
-                        })?;
-                        if n.id != id {
-                            return Err(CellError::Invalid(format!(
-                                "op {}: the edited note changes the proposal's id",
-                                op.op_id
-                            )));
+                let edited = body.get("edited").filter(|v| !v.is_null());
+                if edited.is_none() && old.note.status == Status::Deleted {
+                    proposal_held = true;
+                } else {
+                    // accept-with-edit: the human fixed the text while accepting
+                    let mut note = match edited {
+                        Some(v) => {
+                            let n = Note::from_json(v).map_err(|e| {
+                                CellError::Invalid(format!("op {}: bad edited note: {e}", op.op_id))
+                            })?;
+                            if n.id != id {
+                                return Err(CellError::Invalid(format!(
+                                    "op {}: the edited note changes the proposal's id",
+                                    op.op_id
+                                )));
+                            }
+                            // the edit is the payload's: a tombstone in it is
+                            // refused everywhere (what is not valid in itself)
+                            if n.status == Status::Deleted {
+                                return Err(CellError::Invalid(
+                                    "an edited proposal cannot be a tombstone".into(),
+                                ));
+                            }
+                            n
                         }
-                        // the edit is the payload's: a tombstone in it is
-                        // refused everywhere (what is not valid in itself)
-                        if n.status == Status::Deleted {
-                            return Err(CellError::Invalid(
-                                "an edited proposal cannot be a tombstone".into(),
-                            ));
-                        }
-                        n
-                    }
-                    None => old.note.clone(),
-                };
-                note.status = Status::Active;
-                note.updated_at = decided_at;
-                snapshot(tx, &id, old.version, &op.op_id)?;
-                write_note(tx, &note, true, true)?;
-                reindex_note(tx, &id, Some(&old))?;
+                        None => old.note.clone(),
+                    };
+                    note.status = Status::Active;
+                    note.updated_at = decided_at;
+                    snapshot(tx, &id, old.version, &op.op_id)?;
+                    write_note(tx, &note, true, true)?;
+                    reindex_note(tx, &id, Some(&old))?;
+                }
             }
             // the target side: the supersede closes the target when it still
             // exists (a purge may have taken it — then there is nothing to
@@ -3894,6 +3902,13 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                         rusqlite::params![id.to_string(), target.to_string()],
                     )?;
                 }
+            }
+            // in the bin: the proposal's half moved nothing, and the
+            // queue and the registry stay as the lapide left them
+            if proposal_held {
+                return Ok(Applied::Held {
+                    words: "an edited proposal cannot be a tombstone".into(),
+                });
             }
         }
         "reject" => {

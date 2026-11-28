@@ -927,10 +927,9 @@ fn a_decision_over_a_note_that_is_no_proposal_there_lands_without_effect() {
 }
 
 /// A proposal is in the bin on B — deleted there — and A, which did
-/// not see it, accepts it. The accept has no effect, in both halves:
-/// neither the proposal nor a target moves. It used to be refused (`the
-/// edited proposal cannot be a tombstone`, read on a row that carried
-/// no edit at all), and the arrival with it.
+/// not see it, accepts it. The proposal does not move: the lapide wins.
+/// It used to be refused (`the edited proposal cannot be a tombstone`,
+/// read on a row that carried no edit at all), and the arrival with it.
 #[test]
 fn an_accept_over_a_proposal_in_the_bin_lands_without_effect() {
     let d = two_devices("accbin");
@@ -972,6 +971,69 @@ fn an_accept_over_a_proposal_in_the_bin_lands_without_effect() {
         || d.b.decide(&x, &an_accept(), "user@b").map(|_| ()),
         "cannot be a tombstone",
     );
+}
+
+/// The same accept, on a proposal that has a TARGET. The proposal does
+/// not move — and its target closes, as the target of every accept
+/// does: each half reads its own object, never the other's row. A copy
+/// that rematerializes the target ALONE holds the proposal's row from
+/// another time — the seed `11895058361907748327` of
+/// `purge_takes_only_its_family` found it: a reject written later had
+/// left that row deleted, and the accept that came first closed
+/// nothing, on that copy only. One rule on every scope.
+#[test]
+fn an_accept_over_a_proposal_in_the_bin_closes_its_target_on_every_copy() {
+    let d = two_devices("accbint");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let n = common::base_note(9206, "the body");
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    d.wa.store(K + 15, Ordering::SeqCst);
+    let x =
+        d.a.propose(
+            &ProposalInput {
+                note: common::base_note(9207, "the correction"),
+                mode: ProposalMode::Supersede(n.id),
+                client: Some("test".into()),
+                reason: Some("why".into()),
+            },
+            "mcp:a",
+            &ProposeContext::default(),
+        )
+        .expect(/* t */ "the proposal")
+        .id
+        .expect(/* t */ "the proposed note");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the note and the proposal land on B"
+    );
+    d.wb.store(K + 20, Ordering::SeqCst);
+    d.b.delete_note(&x, "user@b")
+        .expect(/* t */ "the lapide on B");
+    d.wa.store(K + 30, Ordering::SeqCst);
+    d.a.decide(&x, &an_accept(), "user@a").expect(
+        /* t */ "the accept on A: there the proposal is in the queue",
+    );
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "an accept over a proposal in the bin, with a target");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &x),
+            "deleted",
+            "device {who}: the lapide stands on the proposal"
+        );
+        assert_eq!(
+            queue(c, &x),
+            "pending/-",
+            "device {who}: the accept decided nothing"
+        );
+        assert_eq!(
+            status(c, &n.id),
+            "superseded",
+            "device {who}: the target closes — its own half"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
