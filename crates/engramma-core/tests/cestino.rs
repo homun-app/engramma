@@ -946,6 +946,10 @@ const INTERNAL: &[(&str, &str)] = &[
     ("ops_marker", "bookkeeping del registro"),
     ("data_version", "bookkeeping della cache"),
     ("stable_frontier", "bookkeeping della sync"),
+    (
+        "waiting",
+        "v0.6.22: ciò che aspetta, bookkeeping della sync (id, nessun testo)",
+    ),
 ];
 
 /// Writes and local bookkeeping that mutate: no reason needed, but the

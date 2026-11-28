@@ -298,6 +298,16 @@ pub enum Replay {
     ChainOnly { since_seq: i64 },
 }
 
+/// v0.6.22: an object that WAITS ([`Cell::waiting`]) — with the operation
+/// that first could not apply to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// `note:<ulid>` or `edge:<id>`: the object the operation leans on.
+    pub object: String,
+    /// The first operation that leaned on what is not here yet.
+    pub since_op: String,
+}
+
 /// Report of [`Cell::verify`].
 #[derive(Debug, Clone)]
 pub struct VerifyReport {
@@ -3998,6 +4008,30 @@ impl Cell {
         ops::read_ops(&inner.conn)
     }
 
+    /// v0.6.22: the objects that WAIT. An operation arrived that leans on
+    /// what is not here yet — a patch before its put, a link before its
+    /// notes, a `restore` before the photograph of its version, a decide
+    /// before its proposal: it is stored, and it applies when what it
+    /// leans on lands. Local bookkeeping (`pending_objects`), never
+    /// replicated; `engramma sync status` shows it, so a wait is never
+    /// mute. Oldest wait first.
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQL failure.
+    pub fn waiting(&self) -> Result<Vec<Waiting>, CellError> {
+        let inner = self.lock()?;
+        let mut stmt = inner
+            .conn
+            .prepare("SELECT object, since_op FROM pending_objects ORDER BY since_op, object")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Waiting {
+                object: r.get(0)?,
+                since_op: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     // ------------------------------------------------------------------
     // verification
     // ------------------------------------------------------------------
@@ -4872,7 +4906,18 @@ fn append_local_op(
     }
     op.seq = prev_seq + 1;
     op.seal(&prev_hash);
-    ops::apply(tx, &op)?;
+    // v0.6.22: THE PRECONDITION IS CHECKED HERE, once, before the
+    // operation exists anywhere but this transaction. `apply` is one
+    // function for the creation, the arrival and the replay: where the
+    // context does not allow the whole operation it keeps the operation
+    // and trims or holds its effect (`ops::Applied`) — an operation valid
+    // where it was written lands on every device. A LOCAL creation
+    // refuses it instead, with the same words the context found: the
+    // caller reads them (the binding, by substring), and nothing is
+    // written — the transaction rolls back with this error.
+    if let Some(words) = ops::apply(tx, &op)?.words() {
+        return Err(CellError::Invalid(words.to_string()));
+    }
     Ok((op, existed))
 }
 

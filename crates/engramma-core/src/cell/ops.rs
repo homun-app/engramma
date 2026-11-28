@@ -818,6 +818,69 @@ impl Scope {
     }
 }
 
+/// What the application of one operation — or of one of its halves —
+/// found in the state (v0.6.22). The state of a copy is a function of the
+/// SET of its operations: an operation valid where it was written lands
+/// everywhere, and where the context does not allow it, it stays in the
+/// log without the effect the context refuses — never refused, since a
+/// refusal leaves two devices with two logs. The precondition is checked
+/// ONCE, at CREATION, before anything is written, through this very
+/// application: what the context would not allow there is what the
+/// creation answers, with `words`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Applied {
+    /// The context allowed all of it.
+    Whole,
+    /// Nothing moved: the context does not allow this operation here (a
+    /// confirm over a note that is not in quarantine, a status an
+    /// `external` note reaches only through `confirm`, the half of an
+    /// operation that closes what does not close).
+    Held {
+        /// The refusal a LOCAL creation answers.
+        words: String,
+    },
+    /// Part of its effect stayed out and the rest landed — never the
+    /// text: a rewrite over a state that moved keeps the state it finds,
+    /// a patch keeps the closing of a closed note or the state of a
+    /// confirmed `external` one.
+    Trimmed {
+        /// The refusal a LOCAL creation answers.
+        words: String,
+    },
+}
+
+impl Applied {
+    /// The refusal a LOCAL creation answers: `None` when the context
+    /// allowed the whole application.
+    #[must_use]
+    pub fn words(&self) -> Option<&str> {
+        match self {
+            Self::Whole => None,
+            Self::Held { words } | Self::Trimmed { words } => Some(words),
+        }
+    }
+
+    /// From the first word the application found, when it found one.
+    fn trimmed(words: Option<String>) -> Self {
+        match words {
+            None => Self::Whole,
+            Some(words) => Self::Trimmed { words },
+        }
+    }
+
+    /// Half of an operation that closes or reopens another note: held when
+    /// that note does not allow it (it is `external`), whole otherwise.
+    fn closes(held: bool) -> Self {
+        if held {
+            Self::Held {
+                words: EXTERNAL_WORDS.to_string(),
+            }
+        } else {
+            Self::Whole
+        }
+    }
+}
+
 /// Store the LOG side of one operation: the `ops` row (the local chain of
 /// arrival), the payload with its salt, the object index. No state. Every
 /// statement is CACHED (v0.6.1-ciclo, K4): a `put_note` pays this whole
@@ -898,11 +961,17 @@ pub fn store_op(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
 /// skeleton row and the HLC tick, which is only ever correct for purged
 /// notes or ops under a compaction snapshot.
 ///
+/// v0.6.22: what the application found comes back as [`Applied`] — whole,
+/// held or trimmed by the context it met. The arrival and the replay keep
+/// the operation either way; a LOCAL creation refuses it with the same
+/// words ([`Applied::words`]).
+///
 /// # Errors
-/// [`CellError`] on invariant violations (missing note, illegal transition,
-/// malformed payload) or SQL failures.
-pub fn apply_scoped(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellError> {
-    if op.body.is_some() {
+/// [`CellError`] on what is not valid in itself (a malformed payload), on
+/// a missing note or version — which WAITS, see `material.rs` — or on SQL
+/// failure.
+pub fn apply_scoped(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, CellError> {
+    let applied = if op.body.is_some() {
         match op.kind {
             OpKind::Init => apply_init(tx, op)?,
             OpKind::PutNote => apply_put(tx, op, &note_from_body(op, "note")?)?,
@@ -921,23 +990,27 @@ pub fn apply_scoped(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), C
             OpKind::SetPolicy => apply_set_policy(tx, op)?,
             OpKind::Adopt => apply_adopt(tx, op)?,
         }
-    }
+    } else {
+        Applied::Whole
+    };
     // The cell HLC always advances to the op's HLC (ops apply in order).
     tx.prepare_cached(
         "INSERT INTO meta (key, value) VALUES ('hlc', ?1)
          ON CONFLICT(key) DO UPDATE SET value = ?1",
     )?
     .execute([op.hlc.to_string()])?;
-    Ok(())
+    Ok(applied)
 }
 
 /// Apply one operation inside an open transaction: the log side and the
 /// whole state side. The local fast path — an operation created here is
 /// always the newest of its objects, so no rematerialization is needed.
+/// Back comes what the application found ([`Applied`]): a local creation
+/// refuses an operation the context did not allow whole.
 ///
 /// # Errors
-/// [`CellError`] on invariant violations or SQL failures.
-pub fn apply(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+/// [`CellError`] on what is not valid in itself or on SQL failure.
+pub fn apply(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     store_op(tx, op)?;
     apply_scoped(tx, op, Scope::Full)
 }
@@ -963,7 +1036,7 @@ fn note_from_body(op: &Op, key: &str) -> Result<Note, CellError> {
     Ok(n)
 }
 
-fn apply_init(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_init(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let cell_id = body_str(op, "cell_id")?;
     let name = body_str(op, "name")?;
     for (k, v) in [("cell_id", cell_id), ("cell_name", name)] {
@@ -973,7 +1046,7 @@ fn apply_init(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
             rusqlite::params![k, v],
         )?;
     }
-    Ok(())
+    Ok(Applied::Whole)
 }
 
 /// Full column set of `notes` (FTS twin columns included).
@@ -1400,6 +1473,11 @@ pub(crate) fn restore_derived_anchor(
     Ok(())
 }
 
+/// The words of the row's first rule, `write_note` below: the same for the
+/// creation, the arrival and the binding (which reads them).
+pub(crate) const EXTERNAL_WORDS: &str =
+    "an `external` note can only be `quarantined` (only `confirm` promotes it)";
+
 /// Write a note row (insert or full update), bumping the version; returns the
 /// rowid and the new version. `allow_external_active` is set only by
 /// `confirm`, the single operation that can bring an `external` note to
@@ -1415,9 +1493,7 @@ fn write_note(
         && !matches!(note.status, Status::Quarantined | Status::Deleted)
         && !(allow_external_active && note.status == Status::Active)
     {
-        return Err(CellError::Invalid(
-            "an `external` note can only be `quarantined` (only `confirm` promotes it)".into(),
-        ));
+        return Err(CellError::Invalid(EXTERNAL_WORDS.into()));
     }
     // The cell-level twin of the format rule: a superseded note always has a
     // closed validity. The format rejects it on parse and the import closes
@@ -1902,7 +1978,7 @@ fn ensure_entity(tx: &Transaction<'_>, name: &str) -> Result<(), CellError> {
     Ok(())
 }
 
-fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<(), CellError> {
+fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<Applied, CellError> {
     if note.status == Status::Deleted {
         return Err(CellError::Invalid(
             "use delete_note for tombstones, not put".into(),
@@ -1910,6 +1986,8 @@ fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<(), CellError
     }
     let old = read_note(tx, &note.id)?;
     let mut note = note.clone();
+    // v0.6.22: the first word of what the context did not allow
+    let mut found = None;
     if let Some(row) = &old {
         // v0.4.1 (P0.1): a rewrite PRESERVES the note's state — the state
         // changes only through `set_status`, `confirm`, `delete` (and the
@@ -1927,6 +2005,11 @@ fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<(), CellError
         // tombstone is not resurrected (restore it first). The reopen rule
         // of v0.6 (P1) lives in the materializer, for the arriving write
         // whose `base` is the lapide.
+        //
+        // v0.6.22: a rewrite that asks for another state lands with its
+        // TEXT and keeps the state it finds — an operation loses the
+        // effect the context does not allow, never the text. The word of
+        // the refusal a LOCAL creation answers comes back with it.
         let preserved = if row.note.status == Status::Active
             && note.confidence == crate::format::Confidence::External
         {
@@ -1935,18 +2018,27 @@ fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<(), CellError
             row.note.status
         };
         if note.status != preserved {
-            return Err(CellError::Invalid(format!(
+            found = Some(format!(
                 "a rewrite preserves the note's state (`{}` requested, `{}` is \
                  the state): use `setStatus`, `confirm` or `delete` to change it",
                 note.status.as_str(),
                 preserved.as_str(),
-            )));
+            ));
         }
         note.status = preserved;
         // a superseded note must keep a closed validity, and the rewrite of
         // one does not carry it: keep the closing the old version had
         if row.note.status == Status::Superseded && note.valid_to.is_none() {
             note.valid_to = row.note.valid_to;
+        }
+        // v0.6.22: the rewrite makes a closed note `external`, and a
+        // closed note is never `external` (the rule of `write_note`): the
+        // confidence stays the row's, the text is the rewrite's
+        if note.confidence == crate::format::Confidence::External
+            && !matches!(note.status, Status::Quarantined | Status::Deleted)
+        {
+            note.confidence = row.note.confidence;
+            found = found.or_else(|| Some(EXTERNAL_WORDS.to_string()));
         }
         // v0.4.1 (P1.4): the birth date belongs to the NOTE, not to the
         // version — a rewrite keeps it; the edit time (`updated_at`) moves
@@ -1961,10 +2053,10 @@ fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<(), CellError
             rusqlite::params![note.id.to_string(), old_id.to_string()],
         )?;
     }
-    Ok(())
+    Ok(Applied::trimmed(found))
 }
 
-fn apply_patch(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_patch(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let id = Ulid::from_string(&body_str(op, "id")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad id", op.op_id)))?;
     let Some(old) = read_note(tx, &id)? else {
@@ -1997,6 +2089,8 @@ fn apply_patch(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
         .ok_or_else(|| CellError::Invalid(format!("op {} misses `set`", op.op_id)))?;
     let get_s = |k: &str| set.get(k).and_then(Value::as_str);
     let mut note = old.note.clone();
+    // v0.6.22: the words of what the context did not allow
+    let mut found = None;
     if let Some(v) = set.get("title") {
         note.title = v.as_str().map(String::from);
     }
@@ -2068,12 +2162,41 @@ fn apply_patch(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
     }
     note.updated_at = crate::format::At::parse(&body_str(op, "updated_at")?)
         .map_err(|e| CellError::Invalid(format!("bad `updated_at`: {e}")))?;
-    write_note(tx, &note, true, false)?;
+    // v0.6.22: the two rules of the row (`write_note`), met by a patch
+    // that did not see the state. The operation loses the effect the
+    // context does not allow, never the text: the fields land, and —
+    //   • a CONFIRMED `external` note (active, and the patch leaves it
+    //     `external`) keeps its state, as a `restore` does since v0.6.14:
+    //     it promotes nothing. (A patch that makes a note `external`
+    //     quarantines it above, whatever it was.)
+    //   • a CLOSED note keeps its closing: a validity the patch clears
+    //     stays, as a rewrite's does.
+    // A LOCAL creation answers the words of `write_note` for the same
+    // patch: they come back with the application.
+    let confirmed_external = old.note.status == Status::Active
+        && old.note.confidence == crate::format::Confidence::External
+        && note.confidence == crate::format::Confidence::External;
+    if confirmed_external {
+        found = Some(EXTERNAL_WORDS.to_string());
+    }
+    if note.status == Status::Superseded && note.valid_to.is_none() {
+        let Some(closing) = old.note.valid_to else {
+            // a closed row without a closing: no engine writes one
+            return Err(CellError::Invalid(
+                "a `superseded` note must have `valid_to` (use `supersede`)".into(),
+            ));
+        };
+        note.valid_to = Some(closing);
+        found = found.or_else(|| {
+            Some("a `superseded` note must have `valid_to` (use `supersede`)".to_string())
+        });
+    }
+    write_note(tx, &note, true, confirmed_external)?;
     reindex_note(tx, &id, if reopened { None } else { Some(&old) })?;
-    Ok(())
+    Ok(Applied::trimmed(found))
 }
 
-fn apply_set_status(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_set_status(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let id = Ulid::from_string(&body_str(op, "id")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad id", op.op_id)))?;
     let status = Status::parse(&body_str(op, "status")?)
@@ -2084,10 +2207,12 @@ fn apply_set_status(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
         return Err(CellError::NoteNotFound(id.to_string()));
     };
     match status {
+        // v0.6.22: where the note is `external` the status has no effect —
+        // it stays in the log; a LOCAL creation answers the words
         Status::Active if old.note.confidence == crate::format::Confidence::External => {
-            return Err(CellError::Invalid(
-                "an `external` note reaches `active` only through `confirm`".into(),
-            ));
+            return Ok(Applied::Held {
+                words: "an `external` note reaches `active` only through `confirm`".into(),
+            });
         }
         Status::Superseded => {
             return Err(CellError::Invalid(
@@ -2107,10 +2232,10 @@ fn apply_set_status(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
     note.updated_at = updated_at;
     write_note(tx, &note, true, false)?;
     reindex_note(tx, &id, Some(&old))?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
-fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellError> {
+fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, CellError> {
     let old_id = Ulid::from_string(&body_str(op, "old_id")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad old_id", op.op_id)))?;
     // A `purge` of the new note censors this body: the new note's content
@@ -2130,14 +2255,14 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), Ce
         .is_some_and(|b| b.get("note") == Some(&Value::Null))
     {
         if !scope.wants(&old_id) {
-            return Ok(());
+            return Ok(Applied::Whole);
         }
         let valid_to = Validity::parse(&body_str(op, "valid_to")?)
             .map_err(|e| CellError::Invalid(format!("bad `valid_to`: {e}")))?;
         let old_updated_at = crate::format::At::parse(&body_str(op, "old_updated_at")?)
             .map_err(|e| CellError::Invalid(format!("bad `old_updated_at`: {e}")))?;
         let Some(old_row) = read_note(tx, &old_id)? else {
-            return Ok(()); // the old note is gone too (both purged)
+            return Ok(Applied::Whole); // the old note is gone too (both purged)
         };
         snapshot(tx, &old_id, old_row.version, &op.op_id)?;
         let mut old = old_row.note.clone();
@@ -2146,7 +2271,7 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), Ce
         old.updated_at = old_updated_at;
         write_note(tx, &old, true, false)?;
         reindex_note(tx, &old_id, Some(&old_row))?;
-        return Ok(());
+        return Ok(Applied::Whole);
     }
     let new = note_from_body(op, "note")?;
     let valid_to = Validity::parse(&body_str(op, "valid_to")?)
@@ -2160,7 +2285,7 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), Ce
     let old_row = read_note(tx, &old_id)?;
     if old_row.is_none() {
         if !scope.wants(&new.id) {
-            return Ok(());
+            return Ok(Applied::Whole);
         }
         let new_old = read_note(tx, &new.id)?;
         if let Some(r) = &new_old {
@@ -2168,12 +2293,19 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), Ce
         }
         write_note(tx, &new, new_old.is_some(), false)?;
         reindex_note(tx, &new.id, new_old.as_ref())?;
-        return Ok(());
+        return Ok(Applied::Whole);
     }
     let old_row = old_row.unwrap(/* checked above */);
     if new.id == old_id {
         return Err(CellError::Invalid("a note cannot supersede itself".into()));
     }
+    // v0.6.22, PER HALF: an `external` note does not close (the rule of
+    // `write_note`: only `confirm` takes it out of quarantine). The
+    // closing — and the `supersedes` row, which was its work — is held;
+    // the new note is its own content, and lives (the rule the purge
+    // already follows, K1: another note's context never touches it). A
+    // LOCAL creation answers the words of the rule.
+    let closing_held = old_row.note.confidence == crate::format::Confidence::External;
     // 1. the new note — the new side. The link row is owned here, and the
     //    OLD side writes it too (INSERT OR IGNORE): whichever half a copy
     //    rematerializes, the row lands the same.
@@ -2184,13 +2316,24 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), Ce
         }
         write_note(tx, &new, new_old.is_some(), false)?;
         reindex_note(tx, &new.id, new_old.as_ref())?;
-        tx.execute(
-            "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
-            rusqlite::params![new.id.to_string(), old_id.to_string()],
-        )?;
+        if !closing_held {
+            tx.execute(
+                "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
+                rusqlite::params![new.id.to_string(), old_id.to_string()],
+            )?;
+        }
     }
     // 2. the old note closes — the old side
     if scope.wants(&old_id) {
+        if closing_held {
+            // a copy may hold the row from an application that ran before
+            // the note became `external`: the old side's replay takes it
+            // back, so the row is a function of the set
+            take_back_the_row(tx, &new.id, &old_id)?;
+            return Ok(Applied::Held {
+                words: EXTERNAL_WORDS.to_string(),
+            });
+        }
         snapshot(tx, &old_id, old_row.version, &op.op_id)?;
         let mut old = old_row.note.clone();
         old.status = Status::Superseded;
@@ -2203,10 +2346,10 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), Ce
             rusqlite::params![new.id.to_string(), old_id.to_string()],
         )?;
     }
-    Ok(())
+    Ok(Applied::Whole)
 }
 
-fn apply_delete(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_delete(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let id = Ulid::from_string(&body_str(op, "id")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad id", op.op_id)))?;
     let updated_at = crate::format::At::parse(&body_str(op, "updated_at")?)
@@ -2223,7 +2366,7 @@ fn apply_delete(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
     // A tombstone has no vectors, in any model (derived data: the delete is
     // the single authority, no later sweep needed).
     super::vectors::delete_note_vectors(tx, &id)?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
 /// v0.6.14 (N2): the fields of [`Note`] the `restore` brings back — the
@@ -2316,7 +2459,7 @@ fn apply_restored_content(note: &mut Note, version: &Note) {
     note.extensions = version.extensions.clone();
 }
 
-fn apply_restore(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_restore(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let id = Ulid::from_string(&body_str(op, "id")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad id", op.op_id)))?;
     let version: i64 = op
@@ -2356,10 +2499,10 @@ fn apply_restore(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
         && old.note.confidence == crate::format::Confidence::External;
     write_note(tx, &note, true, promoted)?;
     reindex_note(tx, &id, Some(&old))?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
-fn apply_link(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_link(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let e = op
         .body
         .as_ref()
@@ -2418,16 +2561,23 @@ fn apply_link(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
             status,
         ],
     )?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
-fn apply_unlink(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_unlink(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let id = body_str(op, "edge_id")?;
     let n = tx.execute("DELETE FROM edges WHERE id = ?1", [&id])?;
     if n == 0 {
-        return Err(CellError::Invalid(format!("edge `{id}` not found")));
+        // v0.6.22: the edge is not here to be removed — it is gone
+        // already (a hand removed it first), and the operation stays in
+        // the log without effect. An edge that has not ARRIVED yet never
+        // reaches this line: the materializer keeps the unlink waiting
+        // (`material.rs`). A LOCAL creation answers the words.
+        return Ok(Applied::Held {
+            words: format!("edge `{id}` not found"),
+        });
     }
-    Ok(())
+    Ok(Applied::Whole)
 }
 
 /// (v0.6.6, F3; v0.6.7, G1) How many rows of the note's family — itself
@@ -2660,7 +2810,7 @@ pub(crate) fn dominated_comaterialize(tx: &Transaction<'_>, id: &Ulid) -> Result
     Ok(())
 }
 
-fn apply_purge(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_purge(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let Some(id) = op.note_id else {
         return Err(CellError::Invalid(format!(
             "op {}: purge needs `note_id`",
@@ -2673,7 +2823,7 @@ fn apply_purge(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
     // conflict copies go with it
     super::material::purge_conflict_copies(tx, &id)?;
     dominated_comaterialize(tx, &id)?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
 /// The state side of the right to be forgotten: everything the note touched —
@@ -3321,7 +3471,7 @@ pub fn censor_shape_ok(op: &Op) -> bool {
     }
 }
 
-fn apply_confirm(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_confirm(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let id = Ulid::from_string(&body_str(op, "id")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad id", op.op_id)))?;
     let updated_at = crate::format::At::parse(&body_str(op, "updated_at")?)
@@ -3330,9 +3480,17 @@ fn apply_confirm(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
         return Err(CellError::NoteNotFound(id.to_string()));
     };
     if old.note.status != Status::Quarantined {
-        return Err(CellError::Invalid(format!(
-            "note {id} is not quarantined; nothing to confirm"
-        )));
+        // v0.6.22: the case the phase is about. A confirm promotes; where
+        // the note is already out of the queue — another hand accepted,
+        // rejected or confirmed it — there is nothing to promote. The
+        // operation was valid where it was written, so it lands and stays
+        // in the log, without effect (like a «decisione superata»); it
+        // used to be REFUSED here, and the transaction with it: the
+        // operation never entered this device's log, and two devices held
+        // two logs for ever. A LOCAL creation answers the words.
+        return Ok(Applied::Held {
+            words: format!("note {id} is not quarantined; nothing to confirm"),
+        });
     }
     snapshot(tx, &id, old.version, &op.op_id)?;
     let mut note = old.note.clone();
@@ -3340,7 +3498,7 @@ fn apply_confirm(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
     note.updated_at = updated_at;
     write_note(tx, &note, true, true)?;
     reindex_note(tx, &id, Some(&old))?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
 // ---------------------------------------------------------------------------
@@ -3350,7 +3508,7 @@ fn apply_confirm(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
 /// An assistant proposes a fact: the note is born quarantined — in the
 /// queue, invisible to the search — and the derived `proposals` row carries
 /// the queue metadata (proposer, declared client, motivation, mode).
-fn apply_propose(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_propose(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let note = note_from_body(op, "note")?;
     if note.status != Status::Quarantined {
         return Err(CellError::Invalid(format!(
@@ -3360,10 +3518,14 @@ fn apply_propose(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
         )));
     }
     if read_note(tx, &note.id)?.is_some() {
-        return Err(CellError::Invalid(format!(
-            "op {}: the proposal note already exists",
-            op.op_id
-        )));
+        // v0.6.22: a note with this id lives here — two devices gave two
+        // notes the same id, and the first in the total order is the
+        // note. The second proposal stays in the log without effect; it
+        // used to be refused, and with it the arrival. A LOCAL creation
+        // answers the words.
+        return Ok(Applied::Held {
+            words: format!("op {}: the proposal note already exists", op.op_id),
+        });
     }
     let mode = body_str(op, "mode")?;
     let target = match mode.as_str() {
@@ -3408,7 +3570,7 @@ fn apply_propose(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
                 .unwrap_or(false),
         ],
     )?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
 /// The proposal metadata the decide/revert applications read: `(mode,
@@ -3503,13 +3665,15 @@ pub(crate) fn read_note_status(
 /// note — the text stays, so the decision can be reverted. A **censored**
 /// body (the proposal was purged later) replays only the closing of the
 /// target: everything about the proposal itself is gone on both sides.
-fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellError> {
+fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, CellError> {
     let id = Ulid::from_string(&body_str(op, "proposal")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad proposal id", op.op_id)))?;
     let decision = body_str(op, "decision")?;
     let decided_at = crate::format::At::parse(&body_str(op, "decided_at")?)
         .map_err(|e| CellError::Invalid(format!("bad `decided_at`: {e}")))?;
     let body = op.body.as_ref().unwrap_or(&Value::Null);
+    // v0.6.22: the target's half, when the target does not close
+    let mut closing_held = false;
 
     if body.get("censored").and_then(Value::as_bool) == Some(true) {
         // the purge of the proposal kept only what survives it: the closing
@@ -3531,35 +3695,47 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
         ) && scope.wants(&target)
             && let Some(trow) = read_note(tx, &target)?
         {
-            let closing = body
-                .get("target_closing")
-                .and_then(Value::as_str)
-                .and_then(|s| Validity::parse(s).ok());
-            snapshot(tx, &target, trow.version, &op.op_id)?;
-            let mut t = trow.note.clone();
-            t.status = Status::Superseded;
-            t.valid_to = closing.or(t.valid_to);
-            t.updated_at = decided_at;
-            write_note(tx, &t, true, false)?;
-            reindex_note(tx, &target, Some(&trow))?;
-            // v0.6.10 (J1): same rule as the whole body — the row only
-            // when the target lives (the censored body keeps the target
-            // id; the note may be long gone)
-            if read_note(tx, &target)?.is_some() {
-                tx.execute(
-                    "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
-                    rusqlite::params![id.to_string(), target.to_string()],
-                )?;
+            if trow.note.confidence == crate::format::Confidence::External {
+                // v0.6.22, PER HALF: an `external` target does not close
+                // (the rule of `write_note`) — the half is held, and the
+                // row that was the closing's goes with it
+                closing_held = true;
+                take_back_the_row(tx, &id, &target)?;
+            } else {
+                let closing = body
+                    .get("target_closing")
+                    .and_then(Value::as_str)
+                    .and_then(|s| Validity::parse(s).ok());
+                snapshot(tx, &target, trow.version, &op.op_id)?;
+                let mut t = trow.note.clone();
+                t.status = Status::Superseded;
+                t.valid_to = closing.or(t.valid_to);
+                t.updated_at = decided_at;
+                write_note(tx, &t, true, false)?;
+                reindex_note(tx, &target, Some(&trow))?;
+                // v0.6.10 (J1): same rule as the whole body — the row only
+                // when the target lives (the censored body keeps the target
+                // id; the note may be long gone)
+                if read_note(tx, &target)?.is_some() {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
+                        rusqlite::params![id.to_string(), target.to_string()],
+                    )?;
+                }
             }
         }
-        return Ok(());
+        return Ok(Applied::closes(closing_held));
     }
 
     let Some((mode, target, state)) = proposal_meta(tx, &id)? else {
-        return Err(CellError::Invalid(format!(
-            "op {}: note {id} is not a proposal",
-            op.op_id
-        )));
+        // v0.6.22: no proposal to decide here — the note lives under this
+        // id and is no proposal (two devices, one id), or its queue row is
+        // gone. The decision was valid where it was written: it lands and
+        // stays in the log, without effect. A LOCAL creation answers the
+        // words.
+        return Ok(Applied::Held {
+            words: format!("op {}: note {id} is not a proposal", op.op_id),
+        });
     };
     let reason = body.get("reason").and_then(Value::as_str);
     let review = body
@@ -3594,7 +3770,9 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
                     review,
                 ],
             )?;
-            return Ok(());
+            // the registry row IS its effect — the precedent this phase
+            // follows: a decision that lost the total order stays recorded
+            return Ok(Applied::Whole);
         }
         return Err(CellError::Invalid(format!(
             "op {}: the proposal is `{state}`; revert the decision before deciding again",
@@ -3604,6 +3782,20 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
 
     match decision.as_str() {
         "accept" => {
+            // v0.6.22: an accept over a proposal that is IN THE BIN here —
+            // a `delete_note` this decision did not see (who saw it is
+            // refused at creation, with these words). The decision was
+            // valid where it was written: it lands and stays in the log,
+            // without effect, in BOTH halves — neither the proposal nor
+            // its target moves. It used to be refused (the check below
+            // read the tombstone of the row as an edited one), and the
+            // arrival with it.
+            let in_the_bin = read_note(tx, &id)?.is_some_and(|r| r.note.status == Status::Deleted);
+            if in_the_bin {
+                return Ok(Applied::Held {
+                    words: "an edited proposal cannot be a tombstone".into(),
+                });
+            }
             // the proposal side: the note is accepted (its text may be edited)
             if scope.wants(&id) {
                 let Some(old) = read_note(tx, &id)? else {
@@ -3621,15 +3813,17 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
                                 op.op_id
                             )));
                         }
+                        // the edit is the payload's: a tombstone in it is
+                        // refused everywhere (what is not valid in itself)
+                        if n.status == Status::Deleted {
+                            return Err(CellError::Invalid(
+                                "an edited proposal cannot be a tombstone".into(),
+                            ));
+                        }
                         n
                     }
                     None => old.note.clone(),
                 };
-                if note.status == Status::Deleted {
-                    return Err(CellError::Invalid(
-                        "an edited proposal cannot be a tombstone".into(),
-                    ));
-                }
                 note.status = Status::Active;
                 note.updated_at = decided_at;
                 snapshot(tx, &id, old.version, &op.op_id)?;
@@ -3649,6 +3843,12 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
                 && let Some(target) = target
             {
                 let trow = read_note(tx, &target)?;
+                // v0.6.22, PER HALF: an `external` target does not close.
+                // Both halves read the same word — the row was the
+                // closing's work, and it is not written either
+                let held = trow
+                    .as_ref()
+                    .is_some_and(|t| t.note.confidence == crate::format::Confidence::External);
                 // the CLOSE belongs to the target's half alone; the link
                 // row is written by BOTH halves (INSERT OR IGNORE), like a
                 // supersede's: whichever half a copy rematerializes, the
@@ -3657,30 +3857,38 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
                 if scope.wants(&target)
                     && let Some(trow) = &trow
                 {
-                    // the closing the creator recorded wins; the fallback
-                    // is a function of the op content alone (the decision
-                    // date), never of another note's CURRENT state — a
-                    // copy that materializes this half alone must close
-                    // exactly like one that ran the whole operation
-                    let computed = crate::format::Validity(decided_at.get().date(), None);
-                    let closing = body
-                        .get("target_closing")
-                        .and_then(Value::as_str)
-                        .and_then(|s| Validity::parse(s).ok())
-                        .unwrap_or(computed);
-                    snapshot(tx, &target, trow.version, &op.op_id)?;
-                    let mut t = trow.note.clone();
-                    t.status = Status::Superseded;
-                    t.valid_to = Some(closing);
-                    t.updated_at = decided_at;
-                    write_note(tx, &t, true, false)?;
-                    reindex_note(tx, &target, Some(trow))?;
+                    if held {
+                        closing_held = true;
+                        take_back_the_row(tx, &id, &target)?;
+                    } else {
+                        // the closing the creator recorded wins; the fallback
+                        // is a function of the op content alone (the decision
+                        // date), never of another note's CURRENT state — a
+                        // copy that materializes this half alone must close
+                        // exactly like one that ran the whole operation
+                        let computed = crate::format::Validity(decided_at.get().date(), None);
+                        let closing = body
+                            .get("target_closing")
+                            .and_then(Value::as_str)
+                            .and_then(|s| Validity::parse(s).ok())
+                            .unwrap_or(computed);
+                        snapshot(tx, &target, trow.version, &op.op_id)?;
+                        let mut t = trow.note.clone();
+                        t.status = Status::Superseded;
+                        t.valid_to = Some(closing);
+                        t.updated_at = decided_at;
+                        write_note(tx, &t, true, false)?;
+                        reindex_note(tx, &target, Some(trow))?;
+                    }
                 }
                 // v0.6.10 (J1): the row is written only when the target
                 // LIVES — a decide whose target's creation was dominated
                 // (the note will never materialize) must not leave a
                 // phantom pointer behind, whatever half materializes
-                if (scope.wants(&id) || scope.wants(&target)) && read_note(tx, &target)?.is_some() {
+                if !held
+                    && (scope.wants(&id) || scope.wants(&target))
+                    && read_note(tx, &target)?.is_some()
+                {
                     tx.execute(
                         "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
                         rusqlite::params![id.to_string(), target.to_string()],
@@ -3690,7 +3898,7 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
         }
         "reject" => {
             if !scope.wants(&id) {
-                return Ok(());
+                return Ok(Applied::Whole);
             }
             let Some(old) = read_note(tx, &id)? else {
                 return Err(CellError::NoteNotFound(id.to_string()));
@@ -3711,7 +3919,7 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
         }
     }
     if !scope.wants(&id) {
-        return Ok(());
+        return Ok(Applied::closes(closing_held));
     }
     tx.execute(
         "UPDATE proposals SET state = ?2, decision_op = ?3, decided_by = ?4, decided_at = ?5,
@@ -3744,6 +3952,19 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
             review,
         ],
     )?;
+    Ok(Applied::closes(closing_held))
+}
+
+/// v0.6.22: the `supersedes` row of a closing that did not happen — the
+/// target is `external` and does not close. A copy may hold the row from
+/// an application that ran before the target became `external` (the
+/// closing's own half, or the new note's); the target's replay in total
+/// order takes it back, so the row is a function of the set.
+fn take_back_the_row(tx: &Transaction<'_>, new_id: &Ulid, old_id: &Ulid) -> Result<(), CellError> {
+    tx.execute(
+        "DELETE FROM supersedes WHERE new_id = ?1 AND old_id = ?2",
+        rusqlite::params![new_id.to_string(), old_id.to_string()],
+    )?;
     Ok(())
 }
 
@@ -3753,7 +3974,11 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellE
 /// the log. A `purged` body (the content was purged after the decision)
 /// changes no state: the op row is the audit that the decision was
 /// cancelled, nothing more.
-fn apply_revert_decision(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<(), CellError> {
+fn apply_revert_decision(
+    tx: &Transaction<'_>,
+    op: &Op,
+    scope: Scope,
+) -> Result<Applied, CellError> {
     let decision_op = Ulid::from_string(&body_str(op, "decision")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad decision id", op.op_id)))?;
     let decided_at = crate::format::At::parse(&body_str(op, "decided_at")?)
@@ -3764,11 +3989,10 @@ fn apply_revert_decision(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<
         // reopened stays reopened. The registry rows it touched are gone on
         // both sides (the live purge deleted them; this replay never wrote
         // them — the decide op is censored too). The target side alone.
-        reopen_target(tx, op, body, decided_at, scope)?;
-        return Ok(());
+        return reopen_target(tx, op, body, decided_at, scope);
     }
     if body.get("purged").and_then(Value::as_bool) == Some(true) {
-        return Ok(()); // nothing survives the purge: audit only
+        return Ok(Applied::Whole); // nothing survives the purge: audit only
     }
     // the target a revert reopens belongs to another object's half; the
     // registry and the proposal note are the proposal's own
@@ -3779,8 +4003,7 @@ fn apply_revert_decision(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<
         )));
     };
     if !scope.wants(&id) {
-        reopen_target(tx, op, body, decided_at, scope)?;
-        return Ok(());
+        return reopen_target(tx, op, body, decided_at, scope);
     }
     // the proposal note goes back to the queue — the photograph comes
     // FIRST (v0.6.13, M1): the whole-object anchor holds the state this
@@ -3798,7 +4021,7 @@ fn apply_revert_decision(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<
         rusqlite::params![decision_op.to_string(), op.op_id.to_string()],
     )?;
     if n == 0 {
-        return Ok(());
+        return Ok(Applied::Whole);
     }
     let n = tx.execute(
         "UPDATE proposals SET state = 'reverted', decision_op = NULL, decided_by = NULL,
@@ -3807,16 +4030,20 @@ fn apply_revert_decision(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<
         [id.to_string()],
     )?;
     if n == 0 {
-        return Err(CellError::Invalid(format!(
-            "op {}: note {id} is not a proposal",
-            op.op_id
-        )));
+        // v0.6.22: no queue row under this id — unreachable as far as the
+        // inventory goes (the note's row, its queue row and its registry
+        // rows are written and removed together); held, never refused
+        return Ok(Applied::Held {
+            words: format!("op {}: note {id} is not a proposal", op.op_id),
+        });
     }
     let Some(old) = old else {
-        return Err(CellError::Invalid(format!(
-            "op {}: the proposal note {id} is gone",
-            op.op_id
-        )));
+        // v0.6.22: the queue row and the registry are there, the note's
+        // row is not — unreachable as far as the inventory goes; the
+        // cancellation is recorded, the note has no queue to go back to
+        return Ok(Applied::Held {
+            words: format!("op {}: the proposal note {id} is gone", op.op_id),
+        });
     };
     let mut note = old.note.clone();
     note.status = Status::Quarantined;
@@ -3825,8 +4052,7 @@ fn apply_revert_decision(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<
     reindex_note(tx, &id, Some(&old))?;
     // a closed supersede target reopens exactly as it was (the restore
     // values were recorded in the decide body when the decision was taken)
-    reopen_target(tx, op, body, decided_at, scope)?;
-    Ok(())
+    reopen_target(tx, op, body, decided_at, scope)
 }
 
 /// Reopen the supersede target a revert restores, when the recorded state is
@@ -3840,9 +4066,9 @@ fn reopen_target(
     body: &Value,
     decided_at: crate::format::At,
     scope: Scope,
-) -> Result<(), CellError> {
+) -> Result<Applied, CellError> {
     let Some(v) = body.get("restore_target").filter(|v| !v.is_null()) else {
-        return Ok(());
+        return Ok(Applied::Whole);
     };
     let t_id = v
         .get("id")
@@ -3860,7 +4086,7 @@ fn reopen_target(
         ],
     )?;
     if !scope.wants(&t_id) {
-        return Ok(());
+        return Ok(Applied::Whole);
     }
     let status = Status::parse(v.get("status").and_then(Value::as_str).unwrap_or("active"))
         .map_err(|e| CellError::Invalid(format!("op {}: bad restore status: {e}", op.op_id)))?;
@@ -3870,16 +4096,28 @@ fn reopen_target(
         .map(Validity::parse)
         .transpose()
         .map_err(|e| CellError::Invalid(format!("op {}: bad restore valid_to: {e}", op.op_id)))?;
-    if let Some(trow) = read_note(tx, &t_id)? {
-        snapshot(tx, &t_id, trow.version, &op.op_id)?;
-        let mut t = trow.note.clone();
-        t.status = status;
-        t.valid_to = valid_to;
-        t.updated_at = decided_at;
-        write_note(tx, &t, true, false)?;
-        reindex_note(tx, &t_id, Some(&trow))?;
+    let Some(trow) = read_note(tx, &t_id)? else {
+        return Ok(Applied::Whole);
+    };
+    // v0.6.22, PER HALF: the target became `external` since the decision,
+    // and the recorded state would take it out of quarantine — the half
+    // is held, like the closing it undoes (the row above still goes: the
+    // cancellation stands)
+    if trow.note.confidence == crate::format::Confidence::External
+        && !matches!(status, Status::Quarantined | Status::Deleted)
+    {
+        return Ok(Applied::Held {
+            words: EXTERNAL_WORDS.to_string(),
+        });
     }
-    Ok(())
+    snapshot(tx, &t_id, trow.version, &op.op_id)?;
+    let mut t = trow.note.clone();
+    t.status = status;
+    t.valid_to = valid_to;
+    t.updated_at = decided_at;
+    write_note(tx, &t, true, false)?;
+    reindex_note(tx, &t_id, Some(&trow))?;
+    Ok(Applied::Whole)
 }
 
 /// The cell's policy, an operation of the log (P2 owns the semantics; P1
@@ -3930,7 +4168,7 @@ pub fn merkle_root(content_hashes: &mut [String]) -> String {
 /// Merkle root of everything written before the sync era, so an unsigned
 /// operation is accepted only under the root that covers it — the
 /// signatures of P2 hang the device's key on this very op.
-fn apply_adopt(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_adopt(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let root = body_str(op, "root")?;
     let count = op
         .body
@@ -3948,19 +4186,19 @@ fn apply_adopt(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
          ON CONFLICT(key) DO UPDATE SET value = ?1",
         [count.to_string()],
     )?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
-fn apply_set_policy(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
+fn apply_set_policy(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let Some(body) = op.body.as_ref() else {
-        return Ok(());
+        return Ok(Applied::Whole);
     };
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('policy', ?1)
          ON CONFLICT(key) DO UPDATE SET value = ?1",
         [canonical_json(body)],
     )?;
-    Ok(())
+    Ok(Applied::Whole)
 }
 
 /// Read every op row in sequence order (for replay and verification), with

@@ -1279,8 +1279,15 @@ impl Fleet {
     /// rejected here, delivered whole to another device, the revert and
     /// the accept written here afterwards, and there a hand patching the
     /// rejected note before they land.
+    ///
+    /// v0.6.22 (tappa 2): a tenth — THE LAPIDE AGAINST A HAND THAT DID NOT
+    /// SEE IT. One device deletes a note; another, which still holds it
+    /// alive, retouches its header or its status; nothing travels yet.
+    /// On the engine of the v0.6.21 the second write brought the note
+    /// back on every copy (the lapide rule covered the body alone); the
+    /// judge `judge_the_lapide` reads the end of the story.
     fn decision_round(&mut self, dev: usize, rng: &mut Rng, partial_to: &mut Option<usize>) {
-        match rng.below(9) {
+        match rng.below(10) {
             0 => self.write(dev, &Write::Propose, rng),
             1 => self.write(dev, &Write::Decide, rng),
             2 => self.write(dev, &Write::Reject, rng),
@@ -1311,7 +1318,7 @@ impl Fleet {
                     &human,
                 );
             }
-            _ => {
+            8 => {
                 let before = self.proposals.len();
                 self.write(dev, &Write::Propose, rng);
                 if self.proposals.len() == before {
@@ -1357,6 +1364,58 @@ impl Fleet {
                     *partial_to = Some(to);
                 }
             }
+            // v0.6.22 (tappa 2): THE LAPIDE AGAINST A HAND THAT DID NOT SEE
+            // IT — one device deletes a note, another (which still holds it
+            // alive) retouches its header or asks a status for it, and
+            // nothing travels: the two words meet at the next sync
+            9 => {
+                let n = self.cells.len();
+                if n < 2 {
+                    return;
+                }
+                let alive_on = |c: &Cell| -> Vec<Ulid> {
+                    c.debug_column("SELECT id FROM notes WHERE status != 'deleted' ORDER BY id")
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|id| Ulid::from_string(&id).ok())
+                        .collect()
+                };
+                let alive = alive_on(&self.cells[dev]);
+                if alive.is_empty() {
+                    return;
+                }
+                let id = alive[rng.below(alive.len() as u64) as usize];
+                // the fleet's writes ignore their errors (see `write`)
+                if self.cells[dev]
+                    .delete_note(&id, &actor_of(dev, rng))
+                    .is_err()
+                {
+                    return;
+                }
+                let hand = (dev + 1 + rng.below((n - 1) as u64) as usize) % n;
+                if !alive_on(&self.cells[hand]).contains(&id) {
+                    return;
+                }
+                if rng.below(2) == 0 {
+                    let _ = self.cells[hand].patch_note(
+                        &id,
+                        &NotePatch {
+                            title: Some(Some(format!("the title from {hand}"))),
+                            ..Default::default()
+                        },
+                        &actor_of(hand, rng),
+                    );
+                } else {
+                    let status = if rng.below(2) == 0 {
+                        engramma_core::format::Status::Quarantined
+                    } else {
+                        engramma_core::format::Status::Active
+                    };
+                    let _ = self.cells[hand].set_status(&id, status, &actor_of(hand, rng));
+                }
+            }
+            // `below(10)` answers 0..=9: nothing else exists
+            _ => {}
         }
     }
 
@@ -2439,6 +2498,134 @@ proptest! {
     }
 }
 
+/// v0.6.22 (tappa 2): THE LAPIDE RULE, read from the set — the judge of
+/// the story 9. For every note whose last lapide — a `delete_note`, or
+/// the REJECT of a proposal — no later operation SAW, the note is in the
+/// bin. «Saw»: an operation's `base` chain passes through that lapide —
+/// the writer held it (the engine's own `closed_line`, written here from
+/// scratch). A header-only patch or a status that did not see the lapide
+/// moves nothing: the lapide wins (DESIGN §4.3.1).
+///
+/// Outside the rule, by declaration: the operations that are a
+/// DECISION or a CLOSING — `decide`, `revert_decision`, and a `supersede`
+/// of the note (its old side): they are words on the lifecycle, and
+/// this judge does not read them. A `restore` keeps the state it finds;
+/// a purged note has no row to read.
+fn judge_the_lapide(cell: &Cell, ctx: &str) -> Result<(), proptest::test_runner::TestCaseError> {
+    use engramma_core::cell::ops::OpKind;
+    let ops = cell.ops().expect(/* t */ "the log");
+    let mut by_hash: std::collections::HashMap<&str, &Op> = std::collections::HashMap::new();
+    for op in &ops {
+        by_hash.insert(op.content_hash.as_str(), op);
+    }
+    let mut by_note: std::collections::BTreeMap<Ulid, Vec<&Op>> = std::collections::BTreeMap::new();
+    for op in &ops {
+        if let Some(id) = op.note_id {
+            by_note.entry(id).or_default().push(op);
+        }
+    }
+    let statuses: std::collections::HashMap<String, String> = cell
+        .debug_column("SELECT id || ' ' || status FROM notes")
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            row.split_once(' ')
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+        })
+        .collect();
+    for (note, mut note_ops) in by_note {
+        if note_ops.iter().any(|o| o.kind == OpKind::Purge) {
+            continue;
+        }
+        note_ops.sort_by(|p, q| p.hlc.cmp(&q.hlc).then(p.op_id.cmp(&q.op_id)));
+        // the lapidi, from the set: a `delete_note`, or the REJECT of a
+        // proposal that TOOK EFFECT — the queue's state is read here as
+        // the engine derives it: a decision over a pending proposal is
+        // the effective one, a concurrent one that sorts later is
+        // «decisione superata» (no effect, a registry row), and a revert
+        // that names the effective decision opens the queue again
+        let mut decided: Option<&Op> = None;
+        let mut lapidi: Vec<&Op> = Vec::new();
+        fn word_of<'a>(op: &'a Op, key: &str) -> Option<&'a str> {
+            op.body
+                .as_ref()
+                .and_then(|b| b.get(key))
+                .and_then(serde_json::Value::as_str)
+        }
+        for op in &note_ops {
+            match op.kind {
+                OpKind::DeleteNote => lapidi.push(op),
+                // the first decision over a pending proposal is the
+                // effective one; a later one is «decisione superata»
+                OpKind::Decide if decided.is_none() => {
+                    decided = Some(op);
+                    if word_of(op, "decision") == Some("reject") {
+                        lapidi.push(op);
+                    }
+                }
+                OpKind::Decide => {}
+                // a revert opens the queue again when it names the
+                // effective decision
+                OpKind::RevertDecision => {
+                    let effective = decided.map(|d| d.op_id.to_string());
+                    if word_of(op, "decision").is_some_and(|d| Some(d) == effective.as_deref()) {
+                        decided = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(lapide) = lapidi.last().copied() else {
+            continue;
+        };
+        let after: Vec<&Op> = note_ops
+            .iter()
+            .filter(|o| o.hlc > lapide.hlc || (o.hlc == lapide.hlc && o.op_id > lapide.op_id))
+            .copied()
+            .collect();
+        if after.iter().any(|o| {
+            matches!(
+                o.kind,
+                OpKind::Decide | OpKind::RevertDecision | OpKind::Supersede
+            )
+        }) {
+            continue;
+        }
+        // did one of them SEE the lapide? (its base chain passes through it)
+        let saw = after.iter().any(|o| {
+            let mut cur = o.base.as_deref();
+            let mut steps = 0_usize;
+            while let Some(hash) = cur {
+                if hash == lapide.content_hash {
+                    return true;
+                }
+                cur = by_hash.get(hash).and_then(|seen| seen.base.as_deref());
+                steps += 1;
+                if steps > ops.len() {
+                    break;
+                }
+            }
+            false
+        });
+        if saw {
+            continue;
+        }
+        let status = statuses
+            .get(&note.to_string())
+            .map(String::as_str)
+            .unwrap_or("<no row>");
+        // gone (`<no row>`: a conflict copy whose derivation left) is
+        // not alive either
+        prop_assert!(
+            matches!(status, "deleted" | "<no row>"),
+            "{ctx}: note {note} is `{status}` with a lapide ({}) no later operation saw — \
+             the lapide wins",
+            lapide.op_id
+        );
+    }
+    Ok(())
+}
+
 /// v0.6.22: the body of `the_fleet_with_decisions_converges` in ONE case —
 /// the seed derives every input through the property's own strategies
 /// (`seeded_runner`), the shape of the classic fleet.
@@ -2551,6 +2738,11 @@ fn the_fleet_with_decisions_converges_with(
     for (d, cell) in fleet.cells.iter().enumerate() {
         let vr = cell.verify().unwrap(/* test-only */);
         prop_assert!(vr.ok(), "{ctx}: device {d} fails verify: {vr:?}");
+    }
+    // v0.6.22 (tappa 2): and the LAPIDE — a hand that did not see it does
+    // not bring a deleted note back (the story 9 of `decision_round`)
+    for (d, cell) in fleet.cells.iter().enumerate() {
+        judge_the_lapide(cell, &format!("{ctx}: device {d}"))?;
     }
     Ok(())
 }

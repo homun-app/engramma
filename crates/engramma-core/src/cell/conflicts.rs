@@ -443,7 +443,7 @@ macro_rules! unsigned_era {
 }
 
 /// Does this copy hold an UNSIGNED ERA? (the fragment above)
-fn holds_unsigned_era(tx: &Transaction<'_>) -> Result<bool, CellError> {
+pub(crate) fn holds_unsigned_era(tx: &Transaction<'_>) -> Result<bool, CellError> {
     Ok(tx.query_row(concat!("SELECT ", unsigned_era!()), [], |r| r.get(0))?)
 }
 

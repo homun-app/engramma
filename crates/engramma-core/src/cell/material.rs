@@ -258,7 +258,10 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
         }
     }
     // an unlink whose link has not arrived waits like a patch before its
-    // put: the edge object goes pending, and the link's arrival replays
+    // put: the edge object goes pending, and the link's arrival replays.
+    // v0.6.22: with no edge row AND the link already here, the
+    // edge is gone — a hand removed it first — and the unlink lands
+    // without effect: a pending row that nothing can wake is not a wait
     let mut unlink_waits = false;
     if op.kind == OpKind::Unlink
         && !edge_dominated
@@ -268,7 +271,7 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
         let n: i64 = tx.query_row("SELECT COUNT(*) FROM edges WHERE id = ?1", [edge_id], |r| {
             r.get(0)
         })?;
-        if n == 0 {
+        if n == 0 && !the_link_is_here(tx, edge)? {
             mark_pending(tx, edge, &op.op_id.to_string())?;
             unlink_waits = true;
         }
@@ -294,9 +297,9 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
                 if let Some(nid) = object.strip_prefix("note:")
                     && let Ok(nid) = Ulid::from_string(nid)
                     && !dominated
-                    && is_body_write(op, &nid)
+                    && questions_the_lapide(tx, op, &nid)?
                 {
-                    match tombstone_rule(tx, op, &nid)? {
+                    match tombstone_rule(tx, op, &nid, is_body_write(op, &nid))? {
                         TombstoneOutcome::Wins => {
                             // v0.6.12 (L1): a write the lapide holds still
                             // records its photograph and consumes its
@@ -312,13 +315,28 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
                             }
                             continue;
                         }
-                        TombstoneOutcome::Reopens => ops::reopen_tombstone(tx, &nid)?,
+                        // v0.6.22: a header-only patch reopens the lapide by
+                        // itself (`apply_patch` photographs the state it
+                        // reopened to — on every path alike), and a status
+                        // photographs the lapide it finds, as its writer
+                        // did. Neither is reopened here: only a body write
+                        // is, as it always was — reopened first, the
+                        // photograph would say «active» here and
+                        // «deleted» on the writer and in the replay
+                        TombstoneOutcome::Reopens => {
+                            if is_body_write(op, &nid) {
+                                ops::reopen_tombstone(tx, &nid)?;
+                            }
+                        }
                         TombstoneOutcome::NoTombstone => {}
                     }
                 }
                 match apply_half(tx, op, object, dominated) {
                     Ok(()) => {}
-                    Err(CellError::NoteNotFound(_)) => {
+                    // v0.6.22: the note, or the VERSION a restore
+                    // names, is not here yet: the object waits for
+                    // what it leans on, and applies when it lands
+                    Err(CellError::NoteNotFound(_) | CellError::VersionNotFound(..)) => {
                         mark_pending(tx, object, &op.op_id.to_string())?;
                     }
                     Err(e) => return Err(e),
@@ -425,14 +443,17 @@ fn apply_half(
         }
         return Ok(());
     }
+    // v0.6.22: what the application found (`ops::Applied`) stays here —
+    // on arrival an operation is kept whatever the context allowed, held
+    // or trimmed; only a LOCAL creation refuses it
     let Some(id) = object.strip_prefix("note:") else {
         // an edge or the policy: the operation's whole state step is that
         // object's half
-        return ops::apply_scoped(tx, op, Scope::Full);
+        return ops::apply_scoped(tx, op, Scope::Full).map(|_| ());
     };
     let id = Ulid::from_string(id)
         .map_err(|_| CellError::Invalid(format!("bad object key `{object}`")))?;
-    ops::apply_scoped(tx, op, Scope::Note(id))
+    ops::apply_scoped(tx, op, Scope::Note(id)).map(|_| ())
 }
 
 /// Rematerialize one object from the whole set of its operations.
@@ -916,7 +937,7 @@ fn materialize_note_with(
             continue;
         }
         if is_body_write(op, id) {
-            match tombstone_rule(tx, op, id)? {
+            match tombstone_rule(tx, op, id, true)? {
                 TombstoneOutcome::Wins => {
                     // the tombstone wins: the write is stored, without
                     // effect. v0.6.12 (L1): the photograph of the pre-state
@@ -943,8 +964,8 @@ fn materialize_note_with(
                 TombstoneOutcome::NoTombstone => {}
             }
             match ops::apply_scoped(tx, op, Scope::Note(*id)) {
-                Ok(()) => {}
-                Err(CellError::NoteNotFound(_)) => {
+                Ok(_) => {}
+                Err(CellError::NoteNotFound(_) | CellError::VersionNotFound(..)) => {
                     pending_since = Some(op.op_id.to_string());
                 }
                 Err(e) => return Err(e),
@@ -957,6 +978,25 @@ fn materialize_note_with(
                 });
             }
         } else {
+            // v0.6.22: a HEADER-only patch, or a status, that did not see
+            // the lapide is held like a body write — the lapide wins. The
+            // body's rule rode the writes of the body alone (D1); these
+            // reopen a lapide they find, and one they never saw brought
+            // a deleted note back on every copy. The photograph and the
+            // version slot stay, as for a write the lapide holds (L1).
+            if questions_the_lapide(tx, op, id)?
+                && matches!(tombstone_rule(tx, op, id, false)?, TombstoneOutcome::Wins)
+            {
+                if !purged && let Some(row) = ops::read_note_row(tx, id)? {
+                    ops::snapshot(tx, id, row.version, &op.op_id)?;
+                    consume_version_slot(tx, id)?;
+                }
+                events.push(ReplayEvent {
+                    hash: op.content_hash.clone(),
+                    body: None,
+                });
+                continue;
+            }
             if op.kind == OpKind::DeleteNote
                 && let Some(base) = op.base.as_deref()
                 && let Some(pos) = events.iter().position(|e| e.hash == base)
@@ -986,9 +1026,9 @@ fn materialize_note_with(
                 }
             }
             match ops::apply_scoped(tx, op, Scope::Note(*id)) {
-                Ok(()) => {}
+                Ok(_) => {}
                 // the object the operation leans on is not here yet: it waits
-                Err(CellError::NoteNotFound(_)) => {
+                Err(CellError::NoteNotFound(_) | CellError::VersionNotFound(..)) => {
                     pending_since = Some(op.op_id.to_string());
                 }
                 Err(e) => return Err(e),
@@ -1322,6 +1362,54 @@ fn is_body_write(op: &Op, id: &Ulid) -> bool {
     }
 }
 
+/// v0.6.22: does this operation ask the LAPIDE whether it may move the
+/// note? A body write always did (`is_body_write`); so does, now, a
+/// HEADER-only patch or a status — `apply_patch` reopens whatever lapide
+/// it finds, and a status writes over it.
+///
+/// Whether the writer SAW a lapide is read from the `base` (the rule
+/// below). One write carries none: a note that lives without operations
+/// gives nothing to lean on. In a cell BORN in the v0.6 the only such
+/// note is a pure conflict copy, and a hand that writes on it saw none
+/// of the note's other words — the lapide included. In an UNSIGNED ERA
+/// (a history from before the v0.6, or adopted from one device's
+/// pre-sync log) a write without a base is that device's sequence: its
+/// author had seen everything before it, the lapide included — the way
+/// out of the bin was a status, and still is (a LOCAL one, written over
+/// the lapide the writer holds).
+fn questions_the_lapide(
+    tx: &rusqlite::Transaction<'_>,
+    op: &Op,
+    id: &Ulid,
+) -> Result<bool, CellError> {
+    if is_body_write(op, id) {
+        return Ok(true);
+    }
+    if !(op.note_id.is_some_and(|n| n == *id)
+        && matches!(op.kind, OpKind::PatchNote | OpKind::SetStatus))
+    {
+        return Ok(false);
+    }
+    if op.base.is_some() {
+        return Ok(true);
+    }
+    Ok(!super::conflicts::holds_unsigned_era(tx)?)
+}
+
+/// v0.6.22: is the LINK of an edge stored here? With no edge row and the
+/// link here, the edge is gone — removed by an unlink, taken by a purge
+/// — and a later unlink of it has nothing to wait for.
+fn the_link_is_here(tx: &rusqlite::Transaction<'_>, edge: &str) -> Result<bool, CellError> {
+    let n: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM ops o
+         JOIN op_objects oo ON oo.op_id = o.op_id
+         WHERE oo.object = ?1 AND o.kind = 'link'",
+        [edge],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 /// The tombstone rule on a body write: a note deleted at the write's
 /// position reopens ONLY for a writer whose `base` is the newest operation
 /// of the note at that point — whoever chained onto the state that is
@@ -1335,10 +1423,30 @@ enum TombstoneOutcome {
     Reopens,
 }
 
+///
+/// v0.6.22 — ONE rule, exact, for every write that asks it. A LAPIDE is a
+/// `delete_note`, or the REJECT of a proposal (read from the body; a
+/// `decide` whose body the compaction cut forgot is taken for one — while
+/// the note is deleted an accept is never the newest closing). The writer
+/// saw the lapide iff its `base` chain passes through the NEWEST lapide
+/// before the write: the line is rooted THERE, not at every lapide. From
+/// an older root the chain ran through an annulment, an accept and the
+/// patches of a hand that never saw the new lapide (each link on the one
+/// before): its last link became the head, and the next one «saw» a
+/// lapide it never saw — a header patch, a status, and a body patch
+/// written over a `delete` that a concurrent reject had replaced all
+/// brought a deleted note back, on every copy alike.
+///
+/// `body_write`: the way back from a REJECT is the revert, which returns
+/// the proposal to the queue — never a text. A body write over a rejected
+/// proposal is held, as it always was. A header-only patch or a status
+/// written over the reject the writer HOLDS applied always: they still
+/// do, and one that did not see the reject is held, like over any lapide.
 fn tombstone_rule(
     tx: &rusqlite::Transaction<'_>,
     op: &Op,
     id: &Ulid,
+    body_write: bool,
 ) -> Result<TombstoneOutcome, CellError> {
     let Some(row) = ops::read_note_row(tx, id)? else {
         return Ok(TombstoneOutcome::NoTombstone);
@@ -1355,16 +1463,44 @@ fn tombstone_rule(
     // NEWEST operation is not that: a concurrent loser newer than the
     // lapide never saw it, and demanding its hash kept the note closed
     // for every writer that had (the reviewer's shape, on the lapide).
-    // The walk is over the SET (a recursive descent of the lapides
-    // before this write), so the answer never depends on the arrival
-    // order — the replay asks it at any position
+    // The walk is over the SET (a recursive descent of the lapide), so
+    // the answer never depends on the arrival order — the replay asks it
+    // at any position
+    //
+    // the NEWEST lapide before this write
+    let newest: Option<(String, bool)> = tx
+        .query_row(
+            "SELECT o.content_hash, o.kind = 'decide' FROM ops o
+             JOIN op_objects oo ON oo.op_id = o.op_id
+             LEFT JOIN op_payloads p ON p.op_id = o.op_id
+             WHERE oo.object = ?1
+               AND (o.kind = 'delete_note'
+                    OR (o.kind = 'decide'
+                        AND (p.body IS NULL
+                             OR json_extract(p.body, '$.decision') = 'reject')))
+               AND (o.hlc < ?2 OR (o.hlc = ?2 AND o.op_id < ?3))
+             ORDER BY o.hlc DESC, o.op_id DESC LIMIT 1",
+            rusqlite::params![
+                format!("note:{id}"),
+                op.hlc.to_string(),
+                op.op_id.to_string()
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((root, is_a_reject)) = newest else {
+        // the note is deleted and no operation here says who closed it:
+        // nothing proves the writer saw it
+        return Ok(TombstoneOutcome::Wins);
+    };
+    if is_a_reject && body_write {
+        return Ok(TombstoneOutcome::Wins);
+    }
+    // the line rooted there: the lapide, and whatever chained onto it
     let head: Option<String> = tx
         .query_row(
             "WITH RECURSIVE closed_line(hash) AS (
-                 SELECT o.content_hash FROM ops o
-                 JOIN op_objects oo ON oo.op_id = o.op_id
-                 WHERE oo.object = ?1 AND o.kind = 'delete_note'
-                   AND (o.hlc < ?2 OR (o.hlc = ?2 AND o.op_id < ?3))
+                 SELECT ?4
                  UNION
                  SELECT o2.content_hash FROM ops o2
                  JOIN op_objects oo2 ON oo2.op_id = o2.op_id
@@ -1379,7 +1515,8 @@ fn tombstone_rule(
             rusqlite::params![
                 format!("note:{id}"),
                 op.hlc.to_string(),
-                op.op_id.to_string()
+                op.op_id.to_string(),
+                root
             ],
             |r| r.get(0),
         )
@@ -2087,7 +2224,7 @@ fn materialize_edge_with(
         match op.kind {
             OpKind::Link => {
                 match ops::apply_scoped(tx, op, Scope::Full) {
-                    Ok(()) => {}
+                    Ok(_) => {}
                     // a cited note has not arrived yet: the edge waits
                     Err(CellError::NoteNotFound(_)) => {
                         pending_since = Some(op.op_id.to_string());
@@ -2100,7 +2237,10 @@ fn materialize_edge_with(
                     tx.query_row("SELECT COUNT(*) FROM edges WHERE id = ?1", [edge_id], |r| {
                         r.get(0)
                     })?;
-                if n == 0 {
+                // v0.6.22: no row and the link not here yet — it waits;
+                // no row and the link here — the edge is gone, and the
+                // unlink stays as an operation without effect
+                if n == 0 && !the_link_is_here(tx, object)? {
                     pending_since = Some(op.op_id.to_string());
                 } else {
                     ops::apply_scoped(tx, op, Scope::Full)?;
