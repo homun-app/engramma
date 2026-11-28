@@ -29,6 +29,7 @@ use crate::error::CellError;
 use crate::format::{At, Note, Status, Validity};
 use crate::hlc::{Hlc, HlcClock};
 use crate::vector::VectorIndex;
+pub use material::DERIVED_RULES;
 use ops::{Op, OpKind};
 pub use vectors::{EmbedPendingReport, ModelCoverage, ModelRow, ModelState};
 
@@ -348,9 +349,25 @@ pub struct VerifyReport {
     /// objects from (their rows stay as the migration found them). Empty
     /// on every other cell; `ok()` does not look at it.
     pub declared_corners: Vec<String>,
+    /// v0.6.22: under which rules ([`DERIVED_RULES`]) this file's state
+    /// was derived — 0 when no row says, a cell an engine before the
+    /// versioned projection derived. The audit never writes: when the
+    /// number is below today's, the cell awaits the rebuild that its
+    /// first open for writing performs ([`Cell::catch_up`]), and this
+    /// says so instead of a mute red ([`VerifyReport::awaits_catch_up`]).
+    pub derived_with_rules: u32,
 }
 
 impl VerifyReport {
+    /// v0.6.22: does the cell await the rebuild of its derived state? It
+    /// does when the state was last derived under rules older than this
+    /// engine's — an audit opened as the cell is ([`Cell::open_as_is`])
+    /// answers true until a writer opens the cell once.
+    #[must_use]
+    pub fn awaits_catch_up(&self) -> bool {
+        self.derived_with_rules < DERIVED_RULES
+    }
+
     /// Everything passed. `ChainOnly` can pass: it checked the chain, the
     /// surviving payloads and the derived indexes. A phantom is never a
     /// pass: the cell needs repair, and the repair is explicit (J2).
@@ -803,6 +820,47 @@ fn per_cell_lock(path: &Path) -> Arc<Mutex<()>> {
         .unwrap_or_else(|_| Arc::new(Mutex::new(())))
 }
 
+/// v0.6.22: rematerialize each object, ONE TRANSACTION PER OBJECT. An
+/// interruption (the process dies, the injection of the tests) leaves
+/// every note either as it was or whole, and whatever the caches held of
+/// those notes goes with their rows. Back come how many were rebuilt and
+/// whether the walk was interrupted.
+fn rebuild_the_projection(
+    inner: &mut Inner,
+    objects: &[String],
+) -> Result<(usize, bool), CellError> {
+    // v0.6.22 (tests only): the injection stops the walk after N notes —
+    // the interruption is part of the contract, and the test of its own
+    // binary proves the relaunch ends clean. It can never change what a
+    // complete rebuild does.
+    let stop_after: Option<usize> = std::env::var("ENGRAMMA_TEST_CATCH_UP_STOP_AFTER")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let mut done = 0_usize;
+    let mut interrupted = false;
+    for object in objects {
+        let tx = inner
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        material::materialize(&tx, object)?;
+        tx.commit()?;
+        done += 1;
+        if stop_after == Some(done) {
+            interrupted = true;
+            break;
+        }
+    }
+    if done > 0 {
+        inner.index = None;
+        inner.graph = None;
+        inner.graph_dirt = GraphDirt::default();
+        inner.lang_hist = None;
+        inner.lang_hist_dirty = false;
+        inner.query_cache.clear();
+    }
+    Ok((done, interrupted))
+}
+
 /// v0.5 (P1): one-time adjustment of the compaction rows the schema-v13
 /// digest widening made stale — the recorded digests were computed WITHOUT
 /// the queue and the registry tables, so they can never match the new
@@ -946,7 +1004,7 @@ impl Cell {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let cell = Self::open_raw(path, false)?;
+        let cell = Self::open_raw(path, false, true)?;
         // init op
         let cell_id = crate::id::new_ulid()?;
         let mut payload = serde_json::Map::new();
@@ -965,10 +1023,13 @@ impl Cell {
     /// # Errors
     /// [`CellError::Db`] on SQL or I/O failure.
     pub fn open_bare(path: &Path) -> Result<Cell, CellError> {
-        Self::open_raw(path, false)
+        Self::open_raw(path, false, true)
     }
 
-    /// Open an existing cell (runs pending migrations, restores the HLC).
+    /// Open an existing cell for writing (runs pending migrations,
+    /// restores the HLC, and — v0.6.22 — rebuilds the projection when an
+    /// older engine derived the state under other rules:
+    /// [`Cell::catch_up`]).
     ///
     /// # Errors
     /// [`CellError::NotACell`] when the file is not a cell;
@@ -980,7 +1041,30 @@ impl Cell {
                 format!("cell file {} not found", path.display()),
             )));
         }
-        Self::open_raw(path, true)
+        Self::open_raw(path, true, true)
+    }
+
+    /// v0.6.22: open a cell AS IT IS — to read it and to audit it. What
+    /// a writer owes the cell is left undone: the one-time rebuild of the
+    /// projection, when an older engine derived the state under other
+    /// rules ([`Cell::catch_up`]). The connection is the one [`Cell::open`]
+    /// uses — the audit of [`Cell::verify`] needs a connection that CAN
+    /// write (its FTS integrity-check opens a write transaction by
+    /// construction) and always rolls back — and a caller must not write
+    /// on a cell opened this way. [`Cell::verify`] says whether the cell
+    /// awaits the rebuild ([`VerifyReport::awaits_catch_up`]).
+    ///
+    /// # Errors
+    /// [`CellError::NotACell`] when the file is not a cell;
+    /// [`CellError::Db`] on SQL failure.
+    pub fn open_as_is(path: &Path) -> Result<Cell, CellError> {
+        if !path.exists() {
+            return Err(CellError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("cell file {} not found", path.display()),
+            )));
+        }
+        Self::open_raw(path, true, false)
     }
 
     /// v0.4.3 (P1.2): close this cell's real connection NOW, not when the
@@ -1015,7 +1099,7 @@ impl Cell {
         Ok(())
     }
 
-    fn open_raw(path: &Path, expect_init: bool) -> Result<Cell, CellError> {
+    fn open_raw(path: &Path, expect_init: bool, catch_up: bool) -> Result<Cell, CellError> {
         let mut conn = Connection::open(path)?;
         configure(&conn)?;
         {
@@ -1055,7 +1139,7 @@ impl Cell {
                 clock.restore(&h);
             }
         }
-        Ok(Cell {
+        let cell = Cell {
             path: path.to_path_buf(),
             inner: Arc::new(Mutex::new(Inner {
                 conn,
@@ -1073,7 +1157,72 @@ impl Cell {
                 minter: None,
             })),
             write_lock: per_cell_lock(path),
-        })
+        };
+        // v0.6.22: a writer owes the cell the rules of this engine
+        if catch_up {
+            cell.catch_up()?;
+        }
+        Ok(cell)
+    }
+
+    /// v0.6.22: bring the derived state of this cell to the rules of this
+    /// engine, when an older engine derived it and the cell still owes
+    /// the rebuild ([`DERIVED_RULES`]). The state of a cell is a cache of
+    /// its log: the rules of v0.6.22 changed on one shape — a lapide
+    /// (`delete_note`, or the refusal of a proposal) that another
+    /// operation on the same note follows — and the notes of that shape
+    /// are rebuilt from their operations, ONE TRANSACTION PER NOTE: a
+    /// rebuild that stops leaves every note either as it was or whole.
+    /// The row of `meta` that says «derived under these rules» is written
+    /// LAST, so a stopped rebuild is simply done again at the next open.
+    /// Every open for writing calls it ([`Cell::open`], [`Cell::open_bare`],
+    /// [`Cell::create`]); an audit opened as the cell is
+    /// ([`Cell::open_as_is`]) never does. Back comes how many notes were
+    /// rebuilt — 0 when the cell owed nothing.
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQL failure.
+    pub fn catch_up(&self) -> Result<usize, CellError> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .map_err(|_| CellError::Db("write lock poisoned".into()))?;
+        let mut inner = self.lock()?;
+        if material::derived_rules_of(&inner.conn)? >= DERIVED_RULES {
+            return Ok(0);
+        }
+        let objects = material::objects_under_a_lapide(&inner.conn)?;
+        let (done, interrupted) = rebuild_the_projection(&mut inner, &objects)?;
+        if interrupted {
+            // no row — the next open for writing does the work again
+            // (what was already whole, for nothing)
+            return Ok(done);
+        }
+        let tx = inner
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        material::mark_derived_rules(&tx)?;
+        tx.commit()?;
+        Ok(done)
+    }
+
+    /// v0.6.22: rebuild the projection of these notes from their
+    /// operations, one transaction per note — the step [`Cell::catch_up`]
+    /// is made of. The row of `meta` is not touched: a caller that stops
+    /// in the middle leaves the cell saying it still awaits. Back comes
+    /// how many notes were rebuilt.
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQL failure.
+    pub fn rederive_notes(&self, ids: &[Ulid]) -> Result<usize, CellError> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .map_err(|_| CellError::Db("write lock poisoned".into()))?;
+        let mut inner = self.lock()?;
+        let objects: Vec<String> = ids.iter().map(|id| format!("note:{id}")).collect();
+        let (done, _) = rebuild_the_projection(&mut inner, &objects)?;
+        Ok(done)
     }
 
     /// The cell file path.
@@ -4076,6 +4225,10 @@ impl Cell {
         // v0.6.14 (N1.3): the corners the migration DECLARED (local
         // bookkeeping, `meta.cut_repair_corner`) — reported, never judged
         let declared_corners: Vec<String> = declared_corners(&audit)?;
+        // v0.6.22: under which rules this file's state was derived — said,
+        // never judged (a cell that awaits the rebuild is not a corrupt
+        // cell: its first open for writing brings it here)
+        let derived_with_rules = material::derived_rules_of(&audit)?;
         let source_ops = match ops::read_ops(&audit) {
             Ok(ops) => ops,
             Err(e) => {
@@ -4090,6 +4243,7 @@ impl Cell {
                     coverage: Vec::new(),
                     phantom_purged,
                     declared_corners: declared_corners.clone(),
+                    derived_with_rules,
                 });
             }
         };
@@ -4386,6 +4540,7 @@ impl Cell {
                 coverage: Vec::new(),
                 phantom_purged,
                 declared_corners: declared_corners.clone(),
+                derived_with_rules,
             });
         }
         if chain_only {
@@ -4429,6 +4584,7 @@ impl Cell {
             coverage,
             phantom_purged,
             declared_corners,
+            derived_with_rules,
         })
     }
 
@@ -5103,18 +5259,22 @@ fn state_dump_tables(replicated: bool) -> Vec<(&'static str, &'static str)> {
     // device decides which cells IT syncs): it never rides with the state,
     // or a copy that joined would fail verify against its own replay
     // (v0.6.1, found by the two-device loopback session). So is
-    // `fts_hidden_dirty` (v0.6.7, G1): it remembers THIS file's physical
+    // `derived_rules` (v0.6.22: under which rules THIS file's state was
+    // derived — each file rebuilds at its own first open for writing).
+    // So is `fts_hidden_dirty` (v0.6.7, G1): it remembers THIS file's physical
     // index history — which deletes reached which segments — and two
     // copies holding the same op set may differ in it without diverging.
     let meta_sql = if replicated {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13', 'hlc',
-                           'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner')
+                           'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
+                           'derived_rules')
          ORDER BY key"
     } else {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13',
-                           'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner')
+                           'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
+                           'derived_rules')
          ORDER BY key"
     };
     vec![

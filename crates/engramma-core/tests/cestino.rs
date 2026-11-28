@@ -961,6 +961,11 @@ const WRITES: &[&str] = &[
     // v0.6.10 (J2): the explicit repair — a write, the diagnosis stays
     // read-only (verify)
     "repair",
+    // v0.6.22: the rebuild of the projection a cell derived under older
+    // rules — a write, like the repair; the audit stays read-only
+    // (`open_as_is` + `verify`)
+    "catch_up",
+    "rederive_notes",
     "checkpoint",
     "set_query_cache_capacity",
     "build_graph",

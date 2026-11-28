@@ -456,6 +456,88 @@ fn apply_half(
     ops::apply_scoped(tx, op, Scope::Note(id)).map(|_| ())
 }
 
+// ---------------------------------------------------------------------------
+// v0.6.22 (tappa 3): the projection and the version of its rules
+// ---------------------------------------------------------------------------
+
+/// v0.6.22: the version of the RULES the derived state is a projection of
+/// (DESIGN § 4.3.1, D4). The state of a cell is a cache of its log under
+/// these rules; when the rules change, a cell that an older engine
+/// derived keeps rows the new replay would not write — and the first open
+/// for writing rebuilds them ([`super::Cell::catch_up`]). The number
+/// rides with the sync ALPN (`engramma/sync/<n>`: a peer with other rules
+/// must not exchange an operation — the test of `protocol_version` holds
+/// the two together), and the row of `meta` that says under which rules
+/// a cell was derived carries it.
+pub const DERIVED_RULES: u32 = 10;
+
+/// The `meta` row that says under which rules the state of THIS file was
+/// derived. Local bookkeeping, like `sync_shared`: it never rides with
+/// the state (every dump leaves it out), and an older engine's cell has
+/// no row at all — which reads as «never under a numbered version».
+pub(crate) const DERIVED_RULES_KEY: &str = "derived_rules";
+
+/// Under which rules this file's state was derived: 0 when no row says.
+pub(crate) fn derived_rules_of(conn: &rusqlite::Connection) -> Result<u32, CellError> {
+    let said: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            [DERIVED_RULES_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(said.and_then(|s| s.parse().ok()).unwrap_or(0))
+}
+
+/// Write the row: the state is derived under [`DERIVED_RULES`]. It goes
+/// LAST, when the rebuild is over — a rebuild that stops leaves no row,
+/// and the next open for writing does the work again.
+pub(crate) fn mark_derived_rules(tx: &rusqlite::Transaction<'_>) -> Result<(), CellError> {
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = ?2",
+        rusqlite::params![DERIVED_RULES_KEY, DERIVED_RULES.to_string()],
+    )?;
+    Ok(())
+}
+
+/// The objects whose state the rules of v0.6.22 changed on: a note whose
+/// log has a LAPIDE — a `delete_note`, or the refusal of a proposal (a
+/// `decide` whose body the cut forgot is taken for one, as
+/// [`tombstone_rule`] takes it) — followed by ANOTHER operation on the
+/// same note, in the total order. The lapide rule is the one that
+/// changed: it now holds a header-only patch and a status that did not
+/// see the newest lapide, where the rules before let them reopen the
+/// note. The rest of the change (an operation that arrives loses only the
+/// effect the context does not allow) never left a row behind: those
+/// operations were refused on arrival, and no older engine ever derived a
+/// state from a set that holds one.
+pub(crate) fn objects_under_a_lapide(
+    conn: &rusqlite::Connection,
+) -> Result<Vec<String>, CellError> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT oo.object
+         FROM ops o
+         JOIN op_objects oo ON oo.op_id = o.op_id
+         WHERE oo.object LIKE 'note:%'
+           AND EXISTS (
+             SELECT 1 FROM ops l
+             JOIN op_objects lo ON lo.op_id = l.op_id
+             LEFT JOIN op_payloads lp ON lp.op_id = l.op_id
+             WHERE lo.object = oo.object
+               AND (l.kind = 'delete_note'
+                    OR (l.kind = 'decide'
+                        AND (lp.body IS NULL
+                             OR json_extract(lp.body, '$.decision') = 'reject')))
+               AND (l.hlc < o.hlc OR (l.hlc = o.hlc AND l.op_id < o.op_id)))
+         ORDER BY oo.object",
+    )?;
+    let objects = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(objects)
+}
+
 /// Rematerialize one object from the whole set of its operations.
 pub(crate) fn materialize(tx: &rusqlite::Transaction<'_>, object: &str) -> Result<(), CellError> {
     if let Some(id) = object.strip_prefix("note:") {

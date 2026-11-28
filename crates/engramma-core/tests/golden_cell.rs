@@ -10,7 +10,9 @@
 //! and checks the facts it must find — every version to come opens and
 //! migrates it without losses (DESIGN § 8: each schema-changing phase
 //! adds its own golden and never touches the old ones; this test opens
-//! them ALL).
+//! them ALL). The golden of a phase that changes no schema lands where
+//! its rule is judged: `v0621-lapide` (v0.6.22, written by the engine of
+//! the v0.6.21, with no compaction) is `catch_up.rs`'s.
 
 use engramma_core::search::Query;
 use engramma_core::{Cell, Status};

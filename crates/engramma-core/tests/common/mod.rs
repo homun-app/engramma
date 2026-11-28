@@ -7,7 +7,7 @@
 
 use engramma_core::cell::ops::Op;
 use engramma_core::format::{At, Note, NoteType};
-use engramma_core::{Cell, Confidence, Status};
+use engramma_core::{Cell, Confidence, NotePatch, Status};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -993,6 +993,119 @@ pub fn ref_lcs_matches(base: &[&str], side: &[&str]) -> Vec<(usize, usize)> {
         }
     }
     out
+}
+
+/// v0.6.22 (tappa 3): the notes of the LAPIDE shapes, as
+/// [`cell_with_the_lapide_shapes`] builds them.
+pub struct LapideShapes {
+    /// A lapide, then a retouch from a device that had not seen it — the
+    /// shape the rules of the phase changed on. Three notes: a body
+    /// retouch, a title retouch, a body retouch.
+    pub under_a_lapide: Vec<Ulid>,
+    /// A lapide, and nothing after it.
+    pub in_the_bin_only: Ulid,
+    /// No lapide at all.
+    pub no_lapide: Ulid,
+}
+
+/// v0.6.22 (tappa 3): the cell of the lapide shapes, built by TODAY'S
+/// engine at `path` — it stays where it is, to be opened again. Two other
+/// devices mint the words: `td` deletes, `tb` retouches without having
+/// seen the lapide (it holds the note, not the deletion). Every clock is
+/// the stage's, or the arrivals would be beyond the drift cap.
+pub fn cell_with_the_lapide_shapes(path: &std::path::Path) -> LapideShapes {
+    let cell = Cell::open_bare(path).expect(/* t */ "a cell at a known path");
+    cell.inject_clock(engramma_core::hlc::HlcClock::new("testa000000x", || K))
+        .expect(/* t */ "the clock");
+    let (deleter, wd) = cell_with("td");
+    let (blind, wb) = cell_with("tb");
+    let mut under_a_lapide = Vec::new();
+    let (mut in_the_bin_only, mut no_lapide) = (None, None);
+    for i in 0..5_u32 {
+        wd.store(K + 10 + u64::from(i) * 100, Ordering::SeqCst);
+        let n = base_note(i + 1, "il corpo");
+        deleter.put_note(&n, "user@d").expect(/* t */ "the note");
+        deliver(&deleter, &cell);
+        deliver(&deleter, &blind);
+        match i {
+            // 0: a lapide, and nothing after it
+            0 => {
+                wd.store(K + 20, Ordering::SeqCst);
+                deleter
+                    .delete_note(&n.id, "user@d")
+                    .expect(/* t */ "the lapide");
+                deliver(&deleter, &cell);
+                in_the_bin_only = Some(n.id);
+            }
+            // 1: no lapide at all
+            1 => {
+                wb.store(K + 20, Ordering::SeqCst);
+                blind
+                    .patch_note(
+                        &n.id,
+                        &NotePatch {
+                            title: Some(Some("ritoccato".into())),
+                            ..Default::default()
+                        },
+                        "user@b",
+                    )
+                    .expect(/* t */ "the retouch");
+                deliver(&blind, &cell);
+                no_lapide = Some(n.id);
+            }
+            // 2, 3, 4: a lapide, then a retouch from the device that had
+            // not seen it — the shape
+            _ => {
+                wd.store(K + 20 + u64::from(i) * 100, Ordering::SeqCst);
+                deleter
+                    .delete_note(&n.id, "user@d")
+                    .expect(/* t */ "the lapide");
+                deliver(&deleter, &cell);
+                wb.store(K + 30 + u64::from(i) * 100, Ordering::SeqCst);
+                let retouch = if i % 2 == 0 {
+                    NotePatch {
+                        body: Some("il corpo alla cieca".into()),
+                        ..Default::default()
+                    }
+                } else {
+                    NotePatch {
+                        title: Some(Some("il titolo alla cieca".into())),
+                        ..Default::default()
+                    }
+                };
+                blind
+                    .patch_note(&n.id, &retouch, "user@b")
+                    .expect(/* t */ "the blind retouch: there the note is alive");
+                deliver(&blind, &cell);
+                under_a_lapide.push(n.id);
+            }
+        }
+    }
+    drop(cell);
+    drop(blind);
+    drop(deleter);
+    LapideShapes {
+        under_a_lapide,
+        in_the_bin_only: in_the_bin_only.expect(/* t */ "built"),
+        no_lapide: no_lapide.expect(/* t */ "built"),
+    }
+}
+
+/// v0.6.22: one delivery, `from` → `to`: everything `from` holds and
+/// `to` lacks.
+fn deliver(from: &Cell, to: &Cell) {
+    let held: BTreeMap<String, ()> = to
+        .debug_column("SELECT op_id FROM ops")
+        .expect(/* t */ "the log")
+        .into_iter()
+        .map(|id| (id, ()))
+        .collect();
+    for op in from.ops().expect(/* t */ "the log") {
+        if held.contains_key(&op.op_id.to_string()) {
+            continue;
+        }
+        to.ingest_op(&op).expect(/* t */ "it lands");
+    }
 }
 
 #[cfg(test)]

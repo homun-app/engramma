@@ -18,8 +18,8 @@ pub mod text;
 pub mod vector;
 
 pub use cell::{
-    Cell, NotePatch, PurgeReport, PutReport, ResolveKeep, VaultFile, VaultView, VerifyReport,
-    Waiting, snapshot_of,
+    Cell, DERIVED_RULES, NotePatch, PurgeReport, PutReport, ResolveKeep, VaultFile, VaultView,
+    VerifyReport, Waiting, snapshot_of,
 };
 pub use cell::{EmbedPendingReport, ModelCoverage, ModelRow, ModelState};
 // v0.5 (P1): proposals, decisions, rollback.
