@@ -2779,19 +2779,37 @@ fn the_fleet_with_decisions_converges_with(
 /// never copied by eye — two were, and were wrong.
 #[test]
 fn the_decisions_fleet_seeds_stay_green() {
-    // the seed in play is said BEFORE it runs: a refusal at a settle is
-    // a panic inside the body, and the line under it names the case
-    for (seed, bites) in the_decisions_fleet_dente_seeds() {
-        eprintln!("the_decisions_fleet_seeds: seed {seed} (the dente of {bites})");
-        the_fleet_with_decisions_converges_body(seed).unwrap_or_else(|e| {
-            panic!("the_fleet_with_decisions_converges (seed {seed}, the dente of {bites}): {e:?}")
-        });
+    // every seed runs ALONE, inside a catch: a refusal at a settle is a
+    // panic inside the body, and one fallen seed must not hide the
+    // others — under a dente the report says exactly which ones fell
+    let mut cases: Vec<(u64, String)> = the_decisions_fleet_dente_seeds()
+        .into_iter()
+        .map(|(seed, bites)| (seed, format!("the dente of {bites}")))
+        .collect();
+    cases.extend(
+        the_decisions_fleet_red_seeds()
+            .into_iter()
+            .map(|seed| (seed, "the red of the phase".to_string())),
+    );
+    let mut fallen = Vec::new();
+    for (seed, why) in &cases {
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            the_fleet_with_decisions_converges_body(*seed)
+        }));
+        let said = match run {
+            Ok(Ok(())) => continue,
+            Ok(Err(e)) => format!("{e:?}"),
+            Err(_) => "a panic in the body — the fleet's settle refused an operation".to_string(),
+        };
+        fallen.push(format!("  seed {seed} ({why}): {said}"));
     }
-    for seed in the_decisions_fleet_red_seeds() {
-        eprintln!("the_decisions_fleet_seeds: seed {seed} (the red of the phase)");
-        the_fleet_with_decisions_converges_body(seed)
-            .unwrap_or_else(|e| panic!("the_fleet_with_decisions_converges (seed {seed}): {e:?}"));
-    }
+    assert!(
+        fallen.is_empty(),
+        "{} of {} seeds fell:\n{}",
+        fallen.len(),
+        cases.len(),
+        fallen.join("\n")
+    );
 }
 
 /// The seeds that BITE (v0.6.22, tappa 2): the minimal failing input of
