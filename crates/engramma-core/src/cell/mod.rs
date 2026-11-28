@@ -1168,11 +1168,14 @@ impl Cell {
     /// v0.6.22: bring the derived state of this cell to the rules of this
     /// engine, when an older engine derived it and the cell still owes
     /// the rebuild ([`DERIVED_RULES`]). The state of a cell is a cache of
-    /// its log: the rules of v0.6.22 changed on one shape — a lapide
-    /// (`delete_note`, or the refusal of a proposal) that another
-    /// operation on the same note follows — and the notes of that shape
-    /// are rebuilt from their operations, ONE TRANSACTION PER NOTE: a
-    /// rebuild that stops leaves every note either as it was or whole.
+    /// its log, and EVERY note of the cell is rebuilt from its operations
+    /// — not the notes of a shape: a selection by shape is one more rule
+    /// to keep right, and the one this phase wrote was wrong twice. The
+    /// price is paid once, at the first open for writing after the rules
+    /// changed (a third of a millisecond a note, without an embedding
+    /// model: `bench/examples/catch_up_bench.rs`), ONE TRANSACTION PER
+    /// NOTE: a rebuild that stops leaves every note either as it was or
+    /// whole.
     /// The row of `meta` that says «derived under these rules» is written
     /// LAST, so a stopped rebuild is simply done again at the next open.
     /// Every open for writing calls it ([`Cell::open`], [`Cell::open_bare`],
@@ -1191,7 +1194,13 @@ impl Cell {
         if material::derived_rules_of(&inner.conn)? >= DERIVED_RULES {
             return Ok(0);
         }
-        let objects = material::objects_under_a_lapide(&inner.conn)?;
+        // every note that holds a row, in order of id: the walk is the
+        // same on every device, and an interruption resumes where it was
+        let objects: Vec<String> = inner
+            .conn
+            .prepare_cached("SELECT 'note:' || id FROM notes ORDER BY id")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
         let (done, interrupted) = rebuild_the_projection(&mut inner, &objects)?;
         if interrupted {
             // no row — the next open for writing does the work again

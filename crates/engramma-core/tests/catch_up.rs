@@ -147,15 +147,22 @@ fn a_cell_born_today_never_awaits() {
     assert_eq!(cell.catch_up().expect(/* t */ "nothing to do"), 0);
 }
 
-/// The rebuild selects the notes whose log has a lapide followed by
-/// another operation on the same note — a `delete_note` or a refusal —
-/// and nothing else: not the note whose lapide nothing follows, not the
-/// note with no lapide.
+/// The rebuild takes EVERY note of the cell — not the notes of a shape:
+/// the selection by shape is the code where two defects of the phase
+/// were born, and one rule less is one rule less to keep right (the
+/// reviewer's decision). So even a row no shape would have named — a
+/// lapide nothing follows, left `active` by an older engine — is healed.
 #[test]
-fn the_rebuild_selects_the_notes_under_a_lapide_and_no_other() {
+fn the_rebuild_takes_every_note_of_the_cell() {
     let dir = common::test_dir();
     let path = dir.path().join("celle.sqlite");
     let shapes = common::cell_with_the_lapide_shapes(&path);
+    let notes_of = |cell: &Cell| -> usize {
+        cell.debug_column("SELECT CAST(COUNT(*) AS TEXT) FROM notes")
+            .expect(/* t */ "the count")[0]
+            .parse()
+            .expect(/* t */ "a number")
+    };
     let leave_an_old_row = |ids: &[Ulid]| {
         // the rows an older engine would leave, and no row saying under
         // which rules the state was derived (the golden cell holds the
@@ -171,46 +178,39 @@ fn the_rebuild_selects_the_notes_under_a_lapide_and_no_other() {
         conn.execute("DELETE FROM meta WHERE key = 'derived_rules'", [])
             .expect(/* t */ "no row");
     };
+    let whole = |cell: &Cell| {
+        let vr = cell.verify().expect(/* t */ "verify");
+        assert!(vr.ok(), "{:?}", vr.mismatch);
+        assert!(!vr.awaits_catch_up());
+        let (rebuilt, _) = cell.rematerialize_for_test().expect(/* t */ "the oracle");
+        assert_eq!(
+            cell.replicated_digest().expect(/* t */ "the digest"),
+            rebuilt
+        );
+    };
     // today's engine, before any old row: nothing awaits
     let cell = Cell::open_as_is(&path).expect(/* t */ "as it is");
+    let every = notes_of(&cell);
+    assert_eq!(every, 5, "the five notes of the shapes");
     let vr = cell.verify().expect(/* t */ "verify");
     assert!(vr.ok() && !vr.awaits_catch_up(), "{vr:?}");
-    for id in &shapes.under_a_lapide {
-        assert_eq!(status_of(&cell, id), "deleted", "today's rules: in the bin");
-    }
     drop(cell);
-    // under the three lapidi: the first open for writing rebuilds them
-    leave_an_old_row(&shapes.under_a_lapide);
-    let cell = Cell::open(&path).expect(/* t */ "opens for writing");
-    let vr = cell.verify().expect(/* t */ "verify");
-    assert!(vr.ok(), "{:?}", vr.mismatch);
-    assert!(!vr.awaits_catch_up());
-    let (rebuilt, _) = cell.rematerialize_for_test().expect(/* t */ "the oracle");
-    assert_eq!(
-        cell.replicated_digest().expect(/* t */ "the digest"),
-        rebuilt
-    );
-    for id in &shapes.under_a_lapide {
-        assert_eq!(
-            status_of(&cell, id),
-            "deleted",
-            "under a lapide: in the bin"
-        );
-    }
-    drop(cell);
-    // the selection, counted: an old row under EVERY note, and the work
-    // asked by hand — the three notes under a lapide, and no other
-    let mut every = shapes.under_a_lapide.clone();
-    every.push(shapes.in_the_bin_only);
-    every.push(shapes.no_lapide);
-    leave_an_old_row(&every);
+    // an old row under EVERY note: the three under a lapide, the lapide
+    // nothing follows, the note with no lapide. The work asked by hand
+    // takes them all — and heals the one no shape would have named
+    leave_an_old_row(&[
+        shapes.under_a_lapide[0],
+        shapes.under_a_lapide[1],
+        shapes.under_a_lapide[2],
+        shapes.in_the_bin_only,
+        shapes.no_lapide,
+    ]);
     let cell = Cell::open_as_is(&path).expect(/* t */ "as it is");
     assert_eq!(
         cell.catch_up().expect(/* t */ "the rebuild"),
-        shapes.under_a_lapide.len(),
-        "the notes under a lapide, and no other"
+        every,
+        "every note of the cell, one after the other"
     );
-    assert!(!cell.verify().expect(/* t */ "verify").awaits_catch_up());
     for id in &shapes.under_a_lapide {
         assert_eq!(
             status_of(&cell, id),
@@ -220,12 +220,18 @@ fn the_rebuild_selects_the_notes_under_a_lapide_and_no_other() {
     }
     assert_eq!(
         status_of(&cell, &shapes.in_the_bin_only),
-        "active",
-        "a lapide nothing follows is no shape of this change: not named"
+        "deleted",
+        "a lapide nothing follows, left alive by an older engine: healed too"
     );
     assert_eq!(
         status_of(&cell, &shapes.no_lapide),
         "active",
-        "no lapide, no shape: not named"
+        "no lapide: its true state, rebuilt"
     );
+    whole(&cell);
+    // …and the first open for writing is that same work
+    drop(cell);
+    leave_an_old_row(&shapes.under_a_lapide);
+    let cell = Cell::open(&path).expect(/* t */ "opens for writing");
+    whole(&cell);
 }

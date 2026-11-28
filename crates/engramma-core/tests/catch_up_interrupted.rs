@@ -63,28 +63,49 @@ fn an_interrupted_rebuild_leaves_every_note_whole_and_the_relaunch_ends_clean() 
     let path = dir.path().join("celle.sqlite");
     let shapes = common::cell_with_the_lapide_shapes(&path);
     assert_eq!(shapes.under_a_lapide.len(), 3, "three notes under a lapide");
+    // the walk takes every note, in order of id: the five of the shapes
+    // are notes 1 to 5 — the lapide nothing follows, the note with no
+    // lapide, then the three under a lapide
+    let all: Vec<Ulid> = (1..=5_u32)
+        .map(|i| {
+            Ulid::from_string(&format!("01{}{i:08}", "0".repeat(16)))
+                .expect(/* ours */ "the id of a note of the shapes")
+        })
+        .collect();
+    assert_eq!(
+        &all[2..],
+        shapes.under_a_lapide.as_slice(),
+        "the notes under a lapide are the last three"
+    );
     leave_an_old_row(&path, &shapes.under_a_lapide);
 
-    // the interruption: the first note rebuilt, the others as they were
-    let stopped = open_stopping_after(&path, 1);
-    let first = shapes.under_a_lapide[0];
-    assert_eq!(status_of(&stopped, &first), "deleted", "the first is whole");
-    for id in &shapes.under_a_lapide[1..] {
-        assert_eq!(
-            status_of(&stopped, id),
-            "active",
-            "the others wait, untouched"
-        );
-    }
+    // the interruption: four notes rebuilt — two of the three that waited
+    // — the fifth as it was
+    let stopped = open_stopping_after(&path, 4);
+    assert_eq!(
+        status_of(&stopped, &all[2]),
+        "deleted",
+        "the third is whole"
+    );
+    assert_eq!(
+        status_of(&stopped, &all[3]),
+        "deleted",
+        "the fourth is whole"
+    );
+    assert_eq!(
+        status_of(&stopped, &all[4]),
+        "active",
+        "the fifth waits, untouched"
+    );
     // the row is written LAST: nothing says the cell is up to date
     let vr = stopped.verify().expect(/* t */ "verify");
     assert!(vr.awaits_catch_up(), "the row was not written yet");
-    assert!(!vr.ok(), "and the audit still sees the notes that wait");
+    assert!(!vr.ok(), "and the audit still sees the note that waits");
     drop(stopped);
 
     // the relaunch — interrupted again, after the last note and BEFORE
     // the row: every note whole, and still the cell awaits
-    let stopped = open_stopping_after(&path, 3);
+    let stopped = open_stopping_after(&path, 5);
     for id in &shapes.under_a_lapide {
         assert_eq!(status_of(&stopped, id), "deleted", "whole");
     }

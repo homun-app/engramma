@@ -3,11 +3,12 @@
 //! v0.6.22 (tappa 3): what the REBUILD of the projection costs. The
 //! derived state of a cell is a cache of its log under the rules of a
 //! version; the first open for writing after the rules change rebuilds
-//! the notes the change touched (`Cell::catch_up`). This measures that
-//! rebuild on a cell of N notes — the notes the shape names (one in a
-//! hundred here: a lapide, then another operation on the same note) and,
-//! for comparison, EVERY note of the cell — plus what the open pays when
-//! the cell owes nothing (one read of `meta`).
+//! EVERY note of the cell from its operations (`Cell::catch_up` — not
+//! the notes of a shape: a selection by shape is one more rule to keep
+//! right). This measures that rebuild on a cell of N notes — one in a
+//! hundred under a lapide followed by another operation, the rest plain
+//! — plus what the open pays when the cell owes nothing (one read of
+//! `meta`).
 //!
 //! No embedding model: the vectors are nobody's here, as in `put_bench`.
 //!
@@ -181,26 +182,17 @@ fn main() {
     }
     let probe_ns_per_call: u128 = median(&probes).as_nanos() / 1_000;
 
-    // the rebuild of the notes the shape names — the first open for
-    // writing after the rules changed: the row of `meta` goes, and the
-    // cell is opened as it is (the rebuild is `catch_up`'s own, timed)
-    let mut selected = Vec::new();
-    let mut selected_count = 0;
+    // the rebuild — the first open for writing after the rules changed:
+    // the row of `meta` goes, the cell is opened as it is, and the work
+    // is `catch_up`'s own, timed (every note of the cell)
+    let mut rebuilds = Vec::new();
+    let mut rebuilt = 0;
     for _ in 0..3 {
         forget_the_row(&path);
         let cell = Cell::open_as_is(&path).expect(/* bench */ "as it is");
         let (count, took) = timed(|| cell.catch_up().expect(/* bench */ "the rebuild"));
-        selected_count = count;
-        selected.push(took);
-        drop(cell);
-    }
-    // …and EVERY note of the cell, for comparison (the same walk, on all
-    // of them: what a «rebuild everything» rule would cost)
-    let mut every = Vec::new();
-    for _ in 0..3 {
-        let cell = Cell::open_as_is(&path).expect(/* bench */ "as it is");
-        let (_, took) = timed(|| cell.rederive_notes(&ids).expect(/* bench */ "the walk"));
-        every.push(took);
+        rebuilt = count;
+        rebuilds.push(took);
         drop(cell);
     }
 
@@ -210,8 +202,7 @@ fn main() {
     let _ = std::fs::remove_dir_all(&work);
 
     let plain_median = median(&plain_opens);
-    let selected_median = median(&selected);
-    let every_median = median(&every);
+    let rebuild_median = median(&rebuilds);
     let line = serde_json::json!({
         "notes": n,
         "under_a_lapide": under_a_lapide.len(),
@@ -219,26 +210,20 @@ fn main() {
         "shaped_s": shaped.as_secs_f64(),
         "plain_open_ms": ms(plain_median),
         "meta_read_us": probe_ns_per_call as f64 / 1_000.0,
-        "rebuild_selected_notes": selected_count,
-        "rebuild_selected_ms": ms(selected_median),
-        "rebuild_selected_us_per_note": selected_median.as_micros() as f64
-            / selected_count.max(1) as f64,
-        "rebuild_every_ms": ms(every_median),
-        "rebuild_every_us_per_note": every_median.as_micros() as f64 / n as f64,
+        "rebuilt_notes": rebuilt,
+        "rebuild_ms": ms(rebuild_median),
+        "rebuild_us_per_note": rebuild_median.as_micros() as f64 / rebuilt.max(1) as f64,
         "verify_ok": verified,
     });
     println!("{line}");
     eprintln!(
-        "{} note ({} con una lapide seguita da un'altra operazione): la ricostruzione di quelle \
-         {} prende {:.1} ms ({:.0} µs a nota), di TUTTE {:.0} ms ({:.0} µs a nota); \
+        "{} note ({} con una lapide seguita da un'altra operazione): la ricostruzione di tutte \
+         al primo accesso in scrittura prende {:.0} ms ({:.0} µs a nota, mediana di tre); \
          l'apertura che non deve nulla {:.2} ms, la lettura di `meta` {:.0} µs; verify {}",
         n,
         under_a_lapide.len(),
-        selected_count,
-        ms(selected_median),
-        selected_median.as_micros() as f64 / selected_count.max(1) as f64,
-        ms(every_median),
-        every_median.as_micros() as f64 / n as f64,
+        ms(rebuild_median),
+        rebuild_median.as_micros() as f64 / rebuilt.max(1) as f64,
         ms(plain_median),
         probe_ns_per_call as f64 / 1_000.0,
         if verified { "verde" } else { "ROSSO" },
