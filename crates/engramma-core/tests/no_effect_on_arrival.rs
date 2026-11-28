@@ -1,0 +1,1188 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! v0.6.22: an operation valid where it was written LANDS EVERYWHERE.
+//!
+//! The state of a copy is a function of the SET of its operations
+//! (DESIGN §4.3.1), and an operation that finds another context on
+//! arrival — a note another device accepted, a state that moved, an edge
+//! already gone — becomes an operation WITHOUT EFFECT: it stays in the
+//! log, nothing moves. It is never REFUSED: a refusal leaves two devices
+//! with two logs, and `verify` is green on both, because each log
+//! verifies against its own replay.
+//!
+//! On the engine of the v0.6.21 the arrival refused exactly those
+//! operations — `apply_*` answers `Invalid`, `Cell::ingest_op` rolls the
+//! whole transaction back, the operation never enters that device's log
+//! — and the device that wrote it keeps sending it at every sync. The
+//! cases below are the class (b) of the phase's inventory (REPORT): each
+//! one is two devices written by hand, and each one falls until the
+//! correction lands. What every case demands:
+//!
+//! 1. the arrival lands (`refused` is empty) — the precondition is
+//!    checked at CREATION, on the device that writes, with today's error;
+//! 2. the two devices hold the same operations and the same state, which
+//!    is the state of a copy that received everything in total order,
+//!    and `verify` is green on both;
+//! 3. the operation has no effect (or only the half its context allows);
+//! 4. a NEW operation of the same kind, written where the context moved,
+//!    is refused at creation with today's words — the binding reads them
+//!    (`lib.rs`: «the note is not in quarantine», `CONFLICT`).
+//!
+//! The second group is the class (c): what waits, because its note, its
+//! edge or its proposal is not here yet. Those tests are green today and
+//! guard the correction: a missing object waits, it never becomes «an
+//! operation without effect». The one that does not wait yet — a
+//! `restore` whose photograph did not arrive — is in the first group.
+//!
+//! The last test is another finding, outside the theme: a header patch
+//! that brings back a lapide it did not see. It is ignored until the
+//! reviewer decides.
+
+mod common;
+
+use engramma_core::cell::ops::{Op, OpKind};
+use engramma_core::cell::proposals::{
+    DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext,
+};
+use engramma_core::{Cell, CellError, Confidence, NotePatch, Status};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use ulid::Ulid;
+
+/// The common stage's fixed clock.
+use common::K;
+
+/// Two devices, one cell: the shared init on both, and on A the policy
+/// that takes proposals — B receives it. Every clock and every id is
+/// chosen by the case (`common::cell_with`): a write at `K + n` sorts,
+/// in the total order, after every write at `K + m` with `m < n`,
+/// whoever wrote it.
+struct Devices {
+    a: common::Kept,
+    b: common::Kept,
+    wa: Arc<AtomicU64>,
+    wb: Arc<AtomicU64>,
+}
+
+fn two_devices(tag: &str) -> Devices {
+    let init = common::shared_init(tag);
+    let (a, wa) = common::cell_with(&format!("{tag}a"));
+    let (b, wb) = common::cell_with(&format!("{tag}b"));
+    for d in [&a, &b] {
+        d.ingest_op(&init).expect(/* t */ "the init");
+    }
+    a.set_policy(serde_json::json!({ "write": "propose" }), "user")
+        .expect(/* t */ "the policy");
+    assert!(deliver(&a, &b).is_empty(), "the policy lands on B");
+    Devices { a, b, wa, wb }
+}
+
+/// One delivery, `from` → `to`: everything `from` holds and `to` lacks.
+/// Back come the refusals, one line each — empty when all landed.
+fn deliver(from: &Cell, to: &Cell) -> Vec<String> {
+    let held: BTreeSet<String> = to
+        .debug_column("SELECT op_id FROM ops")
+        .expect(/* t */ "the log")
+        .into_iter()
+        .collect();
+    let mut refused = Vec::new();
+    for op in from.ops().expect(/* t */ "the log") {
+        if held.contains(&op.op_id.to_string()) {
+            continue;
+        }
+        if let Err(e) = to.ingest_op(&op) {
+            refused.push(format!("`{}` {}: {e}", op.kind.as_str(), op.op_id));
+        }
+    }
+    refused
+}
+
+/// A sync of the two devices, both ways; each refusal names its device.
+fn sync(d: &Devices) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in deliver(&d.a, &d.b) {
+        out.push(format!("device B refused {r}"));
+    }
+    for r in deliver(&d.b, &d.a) {
+        out.push(format!("device A refused {r}"));
+    }
+    out
+}
+
+fn op_set(c: &Cell) -> BTreeSet<String> {
+    c.debug_column("SELECT op_id FROM ops")
+        .expect(/* t */ "the log")
+        .into_iter()
+        .collect()
+}
+
+/// The two devices hold ONE state: the same operations, the same
+/// replicated state — the state of a copy that received everything in
+/// total order — and `verify` green on both.
+fn one_state(d: &Devices, what: &str) {
+    assert_eq!(
+        op_set(&d.a),
+        op_set(&d.b),
+        "{what}: the two devices hold different sets of operations"
+    );
+    let da = d.a.replicated_digest().expect(/* t */ "the digest");
+    let db = d.b.replicated_digest().expect(/* t */ "the digest");
+    assert_eq!(da, db, "{what}: the two devices hold different states");
+    let mut union: BTreeMap<String, Op> = BTreeMap::new();
+    for op in d.a.ops().expect(/* t */ "the log") {
+        union.insert(op.op_id.to_string(), op);
+    }
+    let mut by_total: Vec<Op> = union.into_values().collect();
+    by_total.sort_by(|p, q| p.hlc.cmp(&q.hlc).then(p.op_id.cmp(&q.op_id)));
+    let reference = {
+        let dir = common::test_dir();
+        let cell = Cell::open_bare(&dir.path().join("ref.sqlite")).expect(/* t */ "a copy");
+        cell.inject_clock(engramma_core::hlc::HlcClock::new("ref00000000x", || K))
+            .expect(/* t */ "the clock");
+        for op in &by_total {
+            cell.ingest_op(op).unwrap_or_else(|e| {
+                panic!(
+                    "{what}: the total-order reference refuses `{}` {}: {e}",
+                    op.kind.as_str(),
+                    op.op_id
+                )
+            });
+        }
+        cell.replicated_digest().expect(/* t */ "the digest")
+        // `cell` closes first, then its folder goes with it
+    };
+    assert_eq!(
+        reference, da,
+        "{what}: the total-order reference disagrees with the devices"
+    );
+    for (who, c) in [("A", &d.a), ("B", &d.b)] {
+        let vr = c.verify().expect(/* t */ "verify");
+        assert!(
+            vr.ok(),
+            "{what}: device {who} fails verify: {:?}",
+            vr.mismatch
+        );
+    }
+}
+
+/// The creation-time check stays where it is: `write` is refused with
+/// today's words, and nothing is written.
+fn refuses_at_creation(
+    what: &str,
+    c: &Cell,
+    write: impl FnOnce() -> Result<(), CellError>,
+    words: &str,
+) {
+    let before = op_set(c).len();
+    let err = write().expect_err(/* t */ "the creation refuses it");
+    let CellError::Invalid(message) = &err else {
+        panic!("{what}: the creation answers {err:?}, not `Invalid`");
+    };
+    assert!(
+        message.contains(words),
+        "{what}: the creation says «{message}», not «{words}»"
+    );
+    assert_eq!(
+        op_set(c).len(),
+        before,
+        "{what}: a refused write writes nothing"
+    );
+}
+
+fn status(c: &Cell, id: &Ulid) -> String {
+    c.debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
+        .expect(/* t */ "the read")
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "<no row>".into())
+}
+
+fn body(c: &Cell, id: &Ulid) -> String {
+    c.debug_column(&format!("SELECT body FROM notes WHERE id = '{id}'"))
+        .expect(/* t */ "the read")
+        .first()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn title(c: &Cell, id: &Ulid) -> String {
+    c.debug_column(&format!(
+        "SELECT COALESCE(title, '<none>') FROM notes WHERE id = '{id}'"
+    ))
+    .expect(/* t */ "the read")
+    .first()
+    .cloned()
+    .unwrap_or_else(|| "<no row>".into())
+}
+
+/// `(status, valid_to)` of a row, as text.
+fn validity(c: &Cell, id: &Ulid) -> String {
+    c.debug_column(&format!(
+        "SELECT status || '/' || COALESCE(valid_to, '<none>') FROM notes WHERE id = '{id}'"
+    ))
+    .expect(/* t */ "the read")
+    .first()
+    .cloned()
+    .unwrap_or_else(|| "<no row>".into())
+}
+
+/// The queue row of a proposal: `state/decision_op`.
+fn queue(c: &Cell, id: &Ulid) -> String {
+    c.debug_column(&format!(
+        "SELECT state || '/' || COALESCE(decision_op, '-') FROM proposals WHERE note_id = '{id}'"
+    ))
+    .expect(/* t */ "the read")
+    .first()
+    .cloned()
+    .unwrap_or_else(|| "<no row>".into())
+}
+
+fn the_op(c: &Cell, kind: OpKind) -> Op {
+    c.ops()
+        .expect(/* t */ "the log")
+        .into_iter()
+        .find(|o| o.kind == kind)
+        .unwrap_or_else(|| panic!("one `{}` in the log", kind.as_str()))
+}
+
+fn count(c: &Cell, sql: &str) -> usize {
+    c.debug_column(&format!("SELECT CAST(COUNT(*) AS TEXT) FROM {sql}"))
+        .expect(/* t */ "the read")
+        .first()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+fn pending(c: &Cell) -> Vec<String> {
+    c.debug_column("SELECT object FROM pending_objects")
+        .expect(/* t */ "the read")
+}
+
+fn an_accept() -> DecisionInput {
+    DecisionInput {
+        action: DecisionAction::Accept { edited: None },
+        reason: Some("yes".into()),
+        review: None,
+    }
+}
+
+fn a_reject() -> DecisionInput {
+    DecisionInput {
+        action: DecisionAction::Reject,
+        reason: Some("no".into()),
+        review: None,
+    }
+}
+
+fn propose(c: &Cell, id: u32, body: &str, actor: &str) -> Ulid {
+    c.propose(
+        &ProposalInput {
+            note: common::base_note(id, body),
+            mode: ProposalMode::New,
+            client: Some("test".into()),
+            reason: Some("why".into()),
+        },
+        actor,
+        &ProposeContext::default(),
+    )
+    .expect(/* t */ "the proposal")
+    .id
+    .expect(/* t */ "the proposed note")
+}
+
+// ---------------------------------------------------------------------------
+// (b) `confirm` — over a note that is not in quarantine there
+// (`apply_confirm`: «note {id} is not quarantined; nothing to confirm»).
+// A confirm promotes; where the note is already out of the queue —
+// accepted, rejected, promoted by another hand — there is nothing to
+// promote.
+// ---------------------------------------------------------------------------
+
+/// The case the phase is about: two devices approve the same proposal,
+/// one with `confirm` and the other with `decide`. The accept comes
+/// first in the total order; the confirm, written where the note was
+/// still in the queue, finds it active.
+#[test]
+fn a_confirm_after_an_accept_lands_without_effect() {
+    let d = two_devices("cfmacc");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9201, "the proposal", "mcp:a");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the proposal lands on B");
+    // B accepts; A has not seen it, and there the note is still in the
+    // queue: A confirms
+    d.wb.store(K + 20, Ordering::SeqCst);
+    let accept =
+        d.b.decide(&x, &an_accept(), "user@b")
+            .expect(/* t */ "the accept on B: the proposal is in the queue");
+    d.wa.store(K + 30, Ordering::SeqCst);
+    d.a.confirm(&x, "user@a").expect(
+        /* t */ "the confirm on A: the note is in quarantine here",
+    );
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a confirm after an accept");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &x),
+            "active",
+            "device {who}: the note is out of the queue"
+        );
+        assert_eq!(
+            queue(c, &x),
+            format!("accepted/{accept}"),
+            "device {who}: the decision is the accept's — the confirm promoted nothing"
+        );
+    }
+    refuses_at_creation(
+        "a second confirm over an active note",
+        &d.a,
+        || d.a.confirm(&x, "user@a"),
+        "is not quarantined",
+    );
+}
+
+/// A confirm that arrives after a reject: the lapide stands.
+#[test]
+fn a_confirm_after_a_reject_lands_without_effect() {
+    let d = two_devices("cfmrej");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9202, "the proposal", "mcp:a");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the proposal lands on B");
+    d.wb.store(K + 20, Ordering::SeqCst);
+    let reject =
+        d.b.decide(&x, &a_reject(), "user@b")
+            .expect(/* t */ "the reject on B: the proposal is in the queue");
+    d.wa.store(K + 30, Ordering::SeqCst);
+    d.a.confirm(&x, "user@a").expect(
+        /* t */ "the confirm on A: the note is in quarantine here",
+    );
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a confirm after a reject");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(status(c, &x), "deleted", "device {who}: the lapide stands");
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the reject is the decision"
+        );
+    }
+    refuses_at_creation(
+        "a confirm over a lapide",
+        &d.a,
+        || d.a.confirm(&x, "user@a"),
+        "is not quarantined",
+    );
+}
+
+/// Two hands confirm the same proposal. The first in the total order
+/// promotes it; the second stays in the log as the record of a hand that
+/// saw the note in the queue.
+#[test]
+fn a_second_confirm_lands_without_effect() {
+    let d = two_devices("duecfm");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9203, "the proposal", "mcp:a");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the proposal lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.confirm(&x, "user@a").expect(/* t */ "the confirm on A");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    d.b.confirm(&x, "user@b").expect(
+        /* t */ "the confirm on B: the note is in quarantine here",
+    );
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "two confirms of one proposal");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &x),
+            "active",
+            "device {who}: the note is out of the queue"
+        );
+        // a confirm is not a decision: the queue keeps its row, pending
+        assert_eq!(
+            queue(c, &x),
+            "pending/-",
+            "device {who}: the queue row is the propose's"
+        );
+    }
+    refuses_at_creation(
+        "a third confirm over an active note",
+        &d.b,
+        || d.b.confirm(&x, "user@b"),
+        "is not quarantined",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// (b) `set_status` — to `active` over a note that is `external` there
+// (`apply_set_status`: «an `external` note reaches `active` only through
+// `confirm`»).
+// ---------------------------------------------------------------------------
+
+/// A makes the note `external` (it stays in quarantine there); B, which
+/// has not seen it, activates the note — stated, on B.
+#[test]
+fn a_status_to_active_over_an_external_note_lands_without_effect() {
+    let d = two_devices("staext");
+    let mut n = common::base_note(9211, "a note");
+    n.status = Status::Quarantined;
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            confidence: Some(Confidence::External),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(/* t */ "the note becomes external");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    d.b.set_status(&n.id, Status::Active, "user@b")
+        .expect(/* t */ "on B the note is stated: the status moves");
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a status to active over an external note");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &n.id),
+            "quarantined",
+            "device {who}: an external note leaves the queue only through `confirm`"
+        );
+    }
+    refuses_at_creation(
+        "a status to active over an external note",
+        &d.b,
+        || d.b.set_status(&n.id, Status::Active, "user@b"),
+        "reaches `active` only through `confirm`",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// (b) `put` — a rewrite over a state that moved (`apply_put`: «a rewrite
+// preserves the note's state»). The other doors to the same words: a
+// rewrite concurrent with a `supersede` of the note, with the accept or
+// the revert of a proposal.
+// ---------------------------------------------------------------------------
+
+/// A quarantines the note; B, which has not seen it, rewrites the text.
+/// The rewrite is the body's: it lands, and keeps the state it finds —
+/// a rewrite preserves the note's state, says its own contract
+/// (docs/node.md), and a body write never vanishes.
+#[test]
+fn a_rewrite_after_the_note_moved_lands_and_keeps_the_state() {
+    let d = two_devices("putquar");
+    let n = common::base_note(9221, "the first body");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.set_status(&n.id, Status::Quarantined, "user@a")
+        .expect(/* t */ "the note goes to quarantine on A");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    let mut rewritten = n.clone();
+    rewritten.body = "rewritten on B".into();
+    d.b.put_note(&rewritten, "user@b")
+        .expect(/* t */ "on B the note is active: the rewrite is valid");
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a rewrite after the note moved to quarantine");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &n.id),
+            "quarantined",
+            "device {who}: the state is the lifecycle's"
+        );
+        assert_eq!(
+            body(c, &n.id),
+            "rewritten on B",
+            "device {who}: the text is the rewrite's"
+        );
+    }
+    refuses_at_creation(
+        "a rewrite that asks for another state",
+        &d.b,
+        || d.b.put_note(&rewritten, "user@b"),
+        "a rewrite preserves",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// (b) the row's own rules (`write_note`), reached from `patch`: «an
+// `external` note can only be `quarantined`» and «a `superseded` note
+// must have `valid_to`».
+// ---------------------------------------------------------------------------
+
+/// A confirms an external note; B, which has not seen it, retouches the
+/// title of the note — in quarantine, there.
+#[test]
+fn a_patch_after_the_confirm_of_an_external_note_lands_without_effect() {
+    let d = two_devices("paxcfm");
+    let mut e = common::base_note(9231, "from the web");
+    e.confidence = Confidence::External;
+    e.status = Status::Quarantined;
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&e, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.confirm(&e.id, "user@a")
+        .expect(/* t */ "the confirm on A");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    d.b.patch_note(
+        &e.id,
+        &NotePatch {
+            title: Some(Some("the title from B".into())),
+            ..Default::default()
+        },
+        "user@b",
+    )
+    .expect(
+        /* t */ "on B the note is in quarantine: the patch is valid",
+    );
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a patch after the confirm of an external note");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &e.id),
+            "active",
+            "device {who}: the confirm stands"
+        );
+        assert_eq!(
+            title(c, &e.id),
+            "il titolo di partenza",
+            "device {who}: the patch had no effect"
+        );
+    }
+    refuses_at_creation(
+        "a patch over a confirmed external note",
+        &d.b,
+        || {
+            d.b.patch_note(
+                &e.id,
+                &NotePatch {
+                    title: Some(Some("once more".into())),
+                    ..Default::default()
+                },
+                "user@b",
+            )
+        },
+        "can only be `quarantined`",
+    );
+}
+
+/// A closes the note with a supersede; B, which has not seen it, clears
+/// the note's `valid_to`.
+#[test]
+fn a_patch_that_clears_valid_to_over_a_closed_note_lands_without_effect() {
+    let d = two_devices("paxvt");
+    let n = common::base_note(9241, "a note");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.supersede(
+        &n.id,
+        &common::base_note(9242, "the new one"),
+        None,
+        "user@a",
+    )
+    .expect(/* t */ "the supersede on A");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    d.b.patch_note(
+        &n.id,
+        &NotePatch {
+            valid_to: Some(None),
+            ..Default::default()
+        },
+        "user@b",
+    )
+    .expect(/* t */ "on B the note is active: the patch is valid");
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a patch that clears valid_to over a closed note");
+    let closed = validity(&d.a, &n.id);
+    assert!(
+        closed.starts_with("superseded/"),
+        "A: the note is closed: {closed}"
+    );
+    assert!(
+        !closed.ends_with("<none>"),
+        "A: a closed note keeps its closing: {closed}"
+    );
+    assert_eq!(validity(&d.b, &n.id), closed, "B: the same closing");
+    refuses_at_creation(
+        "a patch that clears the closing of a closed note",
+        &d.b,
+        || {
+            d.b.patch_note(
+                &n.id,
+                &NotePatch {
+                    valid_to: Some(None),
+                    ..Default::default()
+                },
+                "user@b",
+            )
+        },
+        "must have `valid_to`",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// (b) the row's own rules, reached from `supersede`: the OLD side of the
+// operation is a closing, and an external note does not close. The
+// operation has two halves: the new note is its own content, and lives.
+// ---------------------------------------------------------------------------
+
+/// A makes the note `external`; B, which has not seen it, corrects the
+/// note with a new one.
+#[test]
+fn a_supersede_over_an_external_note_keeps_its_new_note_and_closes_nothing() {
+    let d = two_devices("supext");
+    let n = common::base_note(9251, "a note");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            confidence: Some(Confidence::External),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(/* t */ "the note becomes external");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    let m = common::base_note(9252, "the correction");
+    d.b.supersede(&n.id, &m, None, "user@b").expect(
+        /* t */ "on B the note is stated: the supersede is valid",
+    );
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a supersede over an external note");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &m.id),
+            "active",
+            "device {who}: the new note is its own content: it lives"
+        );
+        assert_eq!(
+            status(c, &n.id),
+            "quarantined",
+            "device {who}: an external note does not close"
+        );
+        assert_eq!(
+            count(c, &format!("supersedes WHERE old_id = '{}'", n.id)),
+            0,
+            "device {who}: no closing, no row"
+        );
+    }
+    refuses_at_creation(
+        "a supersede over an external note",
+        &d.a,
+        || {
+            d.a.supersede(&n.id, &common::base_note(9253, "once more"), None, "user@a")
+        },
+        "can only be `quarantined`",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// (b) the proposals: `apply_propose` («the proposal note already
+// exists») and `apply_decide` («note {id} is not a proposal»). Two
+// devices reach them only by giving a note the same id — the fleet's
+// generator does (`the_fleet_with_decisions_converges`), a client by
+// restoring a backup beside its source.
+// ---------------------------------------------------------------------------
+
+/// Two devices propose a note with the same id. The first in the total
+/// order is the note; the second is the record of a proposal that never
+/// had a note.
+#[test]
+fn a_second_proposal_of_the_same_id_lands_without_effect() {
+    let d = two_devices("duepro");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9261, "the proposal of A", "mcp:a");
+    d.wb.store(K + 20, Ordering::SeqCst);
+    let y = propose(&d.b, 9261, "the proposal of B", "mcp:b");
+    assert_eq!(x, y, "the same id on both devices");
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "two proposals with the same id");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            body(c, &x),
+            "the proposal of A",
+            "device {who}: the first proposal in total order is the note"
+        );
+        assert_eq!(status(c, &x), "quarantined", "device {who}: in the queue");
+    }
+    refuses_at_creation(
+        "a proposal over an existing id",
+        &d.b,
+        || {
+            d.b.propose(
+                &ProposalInput {
+                    note: common::base_note(9261, "once more"),
+                    mode: ProposalMode::New,
+                    client: None,
+                    reason: None,
+                },
+                "mcp:b",
+                &ProposeContext::default(),
+            )
+            .map(|_| ())
+        },
+        "already exists",
+    );
+}
+
+/// A writes a plain note; B, which has not seen it, gives a proposal the
+/// same id and accepts it. There the decision finds no proposal to
+/// decide. On the engine of the v0.6.21 this case falls one step before
+/// the decision — the proposal itself is refused (the case above) — and
+/// the decision's door opens exactly when that one closes.
+#[test]
+fn a_decision_over_a_note_that_is_no_proposal_there_lands_without_effect() {
+    let d = two_devices("decnop");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&common::base_note(9271, "the plain note"), "user@a")
+        .expect(/* t */ "the note");
+    d.wb.store(K + 20, Ordering::SeqCst);
+    let x = propose(&d.b, 9271, "the proposal of B", "mcp:b");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    d.b.decide(&x, &an_accept(), "user@b")
+        .expect(/* t */ "the accept on B: there the note is a proposal");
+    let refused = sync(&d);
+    assert!(
+        refused.is_empty(),
+        "an operation valid where it was written lands on the other device:\n{}",
+        refused.join("\n")
+    );
+    one_state(&d, "a decision over a note that is no proposal there");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            body(c, &x),
+            "the plain note",
+            "device {who}: the first write in total order is the note"
+        );
+        assert_eq!(
+            status(c, &x),
+            "active",
+            "device {who}: a plain, active note"
+        );
+        assert_eq!(
+            queue(c, &x),
+            "<no row>",
+            "device {who}: no queue row was ever due"
+        );
+    }
+    refuses_at_creation(
+        "a decision over a note that is no proposal",
+        &d.a,
+        || d.a.decide(&x, &an_accept(), "user@a").map(|_| ()),
+        "is not a proposal",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// (c) what WAITS — and the one that does not wait yet. A `restore` names
+// a version whose photograph another operation took: when that
+// operation is not here, the version is missing — it is on its way, like
+// a patch before its put. The engine answers `VersionNotFound`, and the
+// arrival refuses the restore: it lands only at the delivery after.
+// ---------------------------------------------------------------------------
+
+/// B receives the second patch of a note, then a restore of version 2 —
+/// whose photograph the FIRST patch took, and the first patch is not
+/// here. The restore waits; with the first patch the note replays whole.
+#[test]
+fn a_restore_waits_for_the_photograph_of_its_version() {
+    let d = two_devices("reswait");
+    let n = common::base_note(9281, "v1");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("v2".into()),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(
+        /* t */ "the second version: the patch photographs version 1",
+    );
+    d.wa.store(K + 30, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("v3".into()),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(
+        /* t */ "the third version: the patch photographs version 2",
+    );
+    d.wa.store(K + 40, Ordering::SeqCst);
+    d.a.restore(&n.id, 2, "user@a").expect(
+        /* t */ "the restore of version 2: its base is the second patch",
+    );
+    let ops = d.a.ops().expect(/* t */ "the log");
+    let of = |kind: OpKind, at: u64| {
+        ops.iter()
+            .find(|o| o.kind == kind && o.hlc.physical_ms == K + at)
+            .cloned()
+            .unwrap_or_else(|| panic!("`{}` at K + {at}", kind.as_str()))
+    };
+    let (first, second, restore) = (
+        of(OpKind::PatchNote, 20),
+        of(OpKind::PatchNote, 30),
+        of(OpKind::Restore, 40),
+    );
+    // out of order: the second patch parks (its base is not here), the
+    // restore does not (its base — the second patch — is in the log)
+    assert!(
+        d.b.ingest_op(&second)
+            .expect(/* t */ "the second patch lands and waits"),
+        "new to B"
+    );
+    let landed = d.b.ingest_op(&restore).expect(
+        /* t */
+        "a restore whose version is not here WAITS: it is stored, like a patch before its put",
+    );
+    assert!(landed, "the restore is new to B");
+    assert_eq!(
+        pending(&d.b),
+        vec![format!("note:{}", n.id)],
+        "the note waits for the first patch"
+    );
+    assert_eq!(body(&d.b, &n.id), "v1", "for now B shows the first version");
+    // the first patch arrives: the note replays whole, the restore with it
+    assert!(
+        d.b.ingest_op(&first)
+            .expect(/* t */ "the first patch lands"),
+        "new to B"
+    );
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a restore that waited for its photograph");
+    assert_eq!(
+        body(&d.a, &n.id),
+        "v2",
+        "A: the restore brought version 2 back"
+    );
+    assert_eq!(body(&d.b, &n.id), "v2", "B: the same");
+    assert!(pending(&d.b).is_empty(), "nothing waits any more");
+}
+
+// ---------------------------------------------------------------------------
+// (c) what waits, today: the object the operation leans on is not here
+// yet. Green on the engine of the v0.6.21, and they must stay green:
+// a missing note, edge or proposal WAITS — the correction must never
+// turn a wait into «an operation without effect».
+// ---------------------------------------------------------------------------
+
+/// A patch arrives before its put.
+#[test]
+fn a_patch_before_its_put_waits_and_lands_with_it() {
+    let d = two_devices("patwait");
+    let n = common::base_note(9291, "v1");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("v2".into()),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(/* t */ "the patch");
+    let (put, patch) = (
+        the_op(&d.a, OpKind::PutNote),
+        the_op(&d.a, OpKind::PatchNote),
+    );
+    assert!(
+        d.b.ingest_op(&patch).expect(/* t */ "the patch is stored"),
+        "new to B"
+    );
+    assert_eq!(status(&d.b, &n.id), "<no row>", "no note yet");
+    assert_eq!(
+        pending(&d.b),
+        vec![format!("note:{}", n.id)],
+        "the note waits"
+    );
+    assert!(
+        d.b.ingest_op(&put).expect(/* t */ "the put lands"),
+        "new to B"
+    );
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a patch before its put");
+    assert_eq!(body(&d.b, &n.id), "v2", "B: the patch landed with the note");
+    assert!(pending(&d.b).is_empty(), "nothing waits any more");
+}
+
+/// A decision arrives before its proposal.
+#[test]
+fn a_decision_before_its_proposal_waits_and_lands_with_it() {
+    let d = two_devices("decwait");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9292, "the proposal", "mcp:a");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    let accept =
+        d.a.decide(&x, &an_accept(), "user@a")
+            .expect(/* t */ "the accept");
+    let (proposal, decide) = (the_op(&d.a, OpKind::Propose), the_op(&d.a, OpKind::Decide));
+    assert_eq!(
+        decide.op_id, accept,
+        "the decide op is the one `decide` returned"
+    );
+    assert!(
+        d.b.ingest_op(&decide)
+            .expect(/* t */ "the decision is stored"),
+        "new to B"
+    );
+    assert_eq!(status(&d.b, &x), "<no row>", "no note yet");
+    assert_eq!(queue(&d.b, &x), "<no row>", "no queue row yet");
+    assert_eq!(
+        pending(&d.b),
+        vec![format!("note:{x}")],
+        "the proposal waits"
+    );
+    assert!(
+        d.b.ingest_op(&proposal)
+            .expect(/* t */ "the proposal lands"),
+        "new to B"
+    );
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a decision before its proposal");
+    assert_eq!(
+        status(&d.b, &x),
+        "active",
+        "B: the decision landed with the proposal"
+    );
+    assert_eq!(
+        queue(&d.b, &x),
+        format!("accepted/{accept}"),
+        "B: the queue says who decided"
+    );
+    assert!(pending(&d.b).is_empty(), "nothing waits any more");
+}
+
+/// A link arrives before the notes it cites.
+#[test]
+fn a_link_before_its_notes_waits_and_lands_with_them() {
+    let d = two_devices("lnkwait");
+    let (n, m) = (
+        common::base_note(9293, "one"),
+        common::base_note(9294, "the other"),
+    );
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.put_note(&m, "user@a").expect(/* t */ "the note");
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let edge =
+        d.a.link(
+            &engramma_core::cell::EdgeInput {
+                src: format!("note:{}", n.id),
+                rel: "vicino".into(),
+                dst: format!("note:{}", m.id),
+                note_id: Some(n.id),
+                valid_from: None,
+                valid_to: None,
+                confidence: Confidence::Stated,
+            },
+            "user@a",
+        )
+        .expect(/* t */ "the link");
+    let ops = d.a.ops().expect(/* t */ "the log");
+    let link = ops
+        .iter()
+        .find(|o| o.kind == OpKind::Link)
+        .expect(/* t */ "the link op");
+    assert!(
+        d.b.ingest_op(link).expect(/* t */ "the link is stored"),
+        "new to B"
+    );
+    assert_eq!(count(&d.b, "edges"), 0, "no edge yet");
+    assert_eq!(
+        pending(&d.b),
+        vec![format!("edge:{edge}")],
+        "the edge waits"
+    );
+    for op in ops.iter().filter(|o| o.kind == OpKind::PutNote) {
+        assert!(d.b.ingest_op(op).expect(/* t */ "a note lands"), "new to B");
+    }
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a link before its notes");
+    assert_eq!(
+        count(&d.b, &format!("edges WHERE id = '{edge}'")),
+        1,
+        "B: the edge landed with its notes"
+    );
+    assert!(pending(&d.b).is_empty(), "nothing waits any more");
+}
+
+/// Two devices remove the same edge. The second unlink finds no edge: it
+/// is stored and waits (the edge object goes pending, as a patch before
+/// its put) — it is never refused.
+#[test]
+fn an_unlink_of_an_edge_already_gone_is_never_refused() {
+    let d = two_devices("unlwait");
+    let (n, m) = (
+        common::base_note(9295, "one"),
+        common::base_note(9296, "the other"),
+    );
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.put_note(&m, "user@a").expect(/* t */ "the note");
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let edge =
+        d.a.link(
+            &engramma_core::cell::EdgeInput {
+                src: format!("note:{}", n.id),
+                rel: "vicino".into(),
+                dst: format!("note:{}", m.id),
+                note_id: Some(n.id),
+                valid_from: None,
+                valid_to: None,
+                confidence: Confidence::Stated,
+            },
+            "user@a",
+        )
+        .expect(/* t */ "the link");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the link lands on B");
+    d.wa.store(K + 40, Ordering::SeqCst);
+    d.a.unlink(&edge, "user@a")
+        .expect(/* t */ "the unlink on A");
+    d.wb.store(K + 50, Ordering::SeqCst);
+    d.b.unlink(&edge, "user@b").expect(
+        /* t */ "the unlink on B: there the edge is still there",
+    );
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "two unlinks of one edge");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(count(c, "edges"), 0, "device {who}: the edge is gone");
+    }
+    // …and the creation check is where it was
+    refuses_at_creation(
+        "an unlink of an edge that is gone",
+        &d.a,
+        || d.a.unlink(&edge, "user@a"),
+        "not found",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// OUTSIDE THE THEME, found while writing the inventory — not a refusal,
+// and this phase does not touch it: the reviewer decides whether to fix
+// it or to declare it. Ignored until then; `--ignored` shows it red.
+//
+// A deletes the note; B, which has not seen the lapide, retouches the
+// title. The lapide rule (DESIGN §4.3.1) says the lapide beats every
+// modification except one whose base it is — and a BODY write that did
+// not see it is held, exactly so (`TombstoneOutcome::Wins`). A
+// HEADER-only patch is not a body write (v0.6.4, D1), skips the rule,
+// and `apply_patch` reopens the lapide unconditionally: the note is
+// ACTIVE again on both devices — one state everywhere, `verify` green,
+// nothing to see it. The same door for `setStatus`: a status written
+// where the note was still alive brings it back where it was deleted.
+// The comment of `apply_patch` still says «a patch that did not see it
+// never reaches this line on the arrival path»: true until D1 made the
+// rule a body-write rule.
+// ---------------------------------------------------------------------------
+#[test]
+#[ignore = "v0.6.22: found while writing the inventory, outside the theme — the reviewer decides"]
+fn a_header_patch_after_a_lapide_it_did_not_see_brings_the_note_back() {
+    let d = two_devices("lappat");
+    let n = common::base_note(9297, "the body");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "user@a").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.delete_note(&n.id, "user@a")
+        .expect(/* t */ "the lapide on A");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    d.b.patch_note(
+        &n.id,
+        &NotePatch {
+            title: Some(Some("the title from B".into())),
+            ..Default::default()
+        },
+        "user@b",
+    )
+    .expect(/* t */ "on B the note is alive: the patch is valid");
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a header patch after a lapide it did not see");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &n.id),
+            "deleted",
+            "device {who}: the lapide beats a modification that did not see it"
+        );
+    }
+}
