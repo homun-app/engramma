@@ -686,6 +686,10 @@ sopra.)
 - **Cosa risponde:** `{ notes, created, rewritten }` — quante note ha
   scritto il lotto, quante ne ha create e quante riscritte. Un lotto
   vuoto non scrive niente e risponde con tre zeri.
+- **Quanto fa:** sul commit `9f33d97`, 10 000 note in un lotto solo —
+  nuove 8 052 note/s, ri-indicizzazione 4 335, riscritture 4 287; la
+  `put` una alla volta sullo stesso commit: 3 591, 2 438, 2 425. Il tempo
+  di una nota nuova si dimezza contro la v0.4.3.
 - **La prova:** la proprietà «un lotto è uguale alla sequenza delle sue
   `put`» (`crates/engramma-core/tests/put_notes.rs`) — stesso stato,
   stesso `verify`, lo stesso registro, operazione per operazione, con
