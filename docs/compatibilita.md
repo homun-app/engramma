@@ -40,10 +40,10 @@ leggibile, uscita 6, file identico byte per byte).
 
 Due dispositivi con versioni diverse del protocollo **si rifiutano a
 vicenda**, prima che una sola operazione si muova. Il rifiuto è doppio:
-l'ALPN della connessione è `engramma/sync/9` (il numero è la versione
+l'ALPN della connessione è `engramma/sync/10` (il numero è la versione
 delle regole di materializzazione) e l'handshake muore lì; e l'`hello`
 dentro `engramma-sync/src/protocol.rs` rifiuta ogni versione che non sia
-`PROTOCOL_VERSION` (9). Le regole diverse derivano stati diversi dalle
+`PROTOCOL_VERSION` (10). Le regole diverse derivano stati diversi dalle
 stesse operazioni: rifiutarsi è l'unica risposta sicura.
 
 Cosa vede l'utente (il servizio dice chi aggiornare):
@@ -61,7 +61,11 @@ regole vecchie rifiuta il dialer nuovo, l'errore è `PeerOutdated` e
 nomina il dispositivo; nessun frame si è mosso.
 
 **Si aggiornano tutti e due i dispositivi** (o nessuno): la sync riprende
-da dove era, perché le celle non sono state toccate.
+da dove era, perché le celle non sono state toccate. (Dalla v0.6.22 lo
+stato derivato è una proiezione versionata: al primo accesso in scrittura
+una cella derivata dalle regole della 0.6.20 ricostruisce dalle sue
+operazioni le note della forma cambiata — una volta, una transazione per
+nota; `engramma verify` lo dice e non scrive.)
 
 ## L'export
 

@@ -99,10 +99,10 @@ Un estraneo che si finge un dispositivo: la connessione si chiude **prima di qua
 
 **Quello che il dispositivo aveva già lo tiene**: la revoca non cancella i dischi altrui. Le sei cifre e il biglietto monouso sono le difese dell'**abbinamento**; la rotazione è la difesa del **dopo**.
 
-## La versione delle regole (v0.6.5; la 4 in v0.6.7; la 5 in v0.6.10; la 6 in v0.6.11; la 7 in v0.6.12; la 8 in v0.6.13; la 9 in v0.6.14)
+## La versione delle regole (v0.6.5; la 4 in v0.6.7; la 5 in v0.6.10; la 6 in v0.6.11; la 7 in v0.6.12; la 8 in v0.6.13; la 9 in v0.6.14; la 10 in v0.6.22)
 
 L'ALPN **è** la versione delle regole di materializzazione:
-`engramma/sync/9` (e `engramma/mailbox/9` per la casella postale).
+`engramma/sync/10` (e `engramma/mailbox/10` per la casella postale).
 La v0.6.12 porta la `7`: **il prefisso congelato è immutabile** — le
 righe di versione nate a o sotto il taglio di compattazione non si
 toccano, le metà dominate dalla purga (e le scritture battute dalla
@@ -139,17 +139,21 @@ lo stato (le regole 8 scrivevano anche lo stato: una nota chiusa senza
 la riga di chi l'ha chiusa), e il taglio di compattazione va solo avanti
 (sopra un taglio tornato indietro, com'era possibile prima, la
 ricostruzione derivava un altro stato). Il test `protocol_version`
-parla di 9 contro 8: l'handshake muore sull'ALPN, `PEER_OUTDATED` nomina
+parla di 10 contro 9: l'handshake muore sull'ALPN, `PEER_OUTDATED` nomina
 il dispositivo, e non uno scambio si muove.
 
-**La v0.6.22 tiene la `9`** cambiando una regola della derivazione — la
-lapide (DESIGN § 4.3) — ed è un'eccezione dichiarata, non un precedente:
-su quella forma un pari fermo sulla 0.6.20 deriva un altro stato dallo
-stesso insieme per il tempo dell'aggiornamento (aggiornare i dispositivi
-insieme), e una cella che la contiene si apre con lo stato di ieri finché
-la nota non viene rimaterializzata — `verify` lo dice (CHANGELOG, Known
-issues). Un cambio della derivazione esce con la versione dell'ALPN o non
-esce.
+**La v0.6.22 porta la `10`** per un cambio della derivazione, la lapide
+(DESIGN § 4.3): una patch di sola intestazione o uno `set_status` che non
+hanno visto l'ultima lapide non riaprono più la nota, e un'operazione che
+arriva perde solo l'effetto che il contesto non consente, mai il testo.
+Le regole 9 contro le 10 derivano stati diversi dallo stesso insieme e si
+rifiutano a vicenda: **tutti i dispositivi si aggiornano insieme**. Il
+numero è del motore (`engramma_core::DERIVED_RULES`), e il test tiene
+insieme ALPN, `hello` e mailbox. Lo stato derivato è una proiezione
+versionata (DESIGN § 4.3.1): al primo accesso in scrittura una cella
+derivata sotto le regole vecchie ricostruisce dalle sue operazioni le
+note della forma cambiata, una volta; `engramma verify` non scrive e dice
+se la cella aspetta quella ricostruzione.
 
 ## I conflitti
 

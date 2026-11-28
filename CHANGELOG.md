@@ -8,9 +8,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 For the beta developers — an operation written on one device lands on
 every device. The schema, the binding's API and the MCP contract do not
-change. This release also carries 0.6.21, which was not published on its
-own: `cell.putNotes(notes)` and the insert fixes are in the section
-below.
+change; the sync protocol goes to version 10 (see Changed). This release
+also carries 0.6.21, which was not published on its own:
+`cell.putNotes(notes)` and the insert fixes are in the section below.
+
+### Added
+
+- **`engramma sync status` says what waits.** An operation that arrived
+  before what it leans on — a patch before its `put`, a restore before
+  the photograph of its version — is stored and applied when that
+  arrives; it now shows: `waiting` for each cell, and `waiting_objects`
+  in `--json`.
+
+### Changed
+
+- **The sync speaks `engramma/sync/10` (and `mailbox/10`).** The rules
+  that derive a cell's state from its operations changed (below), and a
+  device still on 0.6.20 derives another state from the same operations:
+  the two do not exchange any more (`PEER_OUTDATED`, as ever). **Update
+  every device together**; the sync resumes where it was, because the
+  cells are not touched by the refusal.
+- **A cell re-derives its state once, at its first open for writing.**
+  The derived state is a cache of the log under the rules of a version;
+  a cell that an older engine derived is rebuilt from its own operations
+  the first time this version opens it for writing (any command that
+  writes, or Homun) — the notes the changed rule touched, one after the
+  other (79 ms on a cell of ten thousand notes). `engramma verify` never
+  writes: on a cell that still awaits that rebuild it says so
+  (`awaits_catch_up`) instead of failing silently.
 
 ### Fixed
 
@@ -38,26 +63,17 @@ below.
   put in the bin no longer refuses the sync: the proposal stays in the
   bin.
 
-### Added
-
-- **`engramma sync status` says what waits.** An operation that arrived
-  before what it leans on — a patch before its `put`, a restore before
-  the photograph of its version — is stored and applied when that
-  arrives; it now shows: `waiting` for each cell, and `waiting_objects`
-  in `--json`.
-
 ### Known issues
 
-- **A note that 0.6.20 brought back from the bin** — deleted, or a
-  proposal rejected, on one device and retitled or set back to `active`
-  on another that had not seen it — stays out of the bin after the
-  upgrade, and `verify` reports it (`state differs around …`). No text
-  is lost: the operation is in the log of every device. Update every
-  device together: a device still on 0.6.20 and an updated one show that
-  note differently.
+- **A cell compacted by an earlier version** keeps, at its compaction
+  cut, the state that version derived: on it a note that version had
+  brought back from the bin stays out of the bin, and the one-time
+  rebuild above does not reach it. Compaction is experimental and off
+  by default; the cell stays consistent with its own snapshot.
 - A note marked `external` and then confirmed can be neither patched nor
   superseded, even on one device: both answer «an `external` note can
   only be `quarantined`». No data is lost; the error is loud.
+
 ## [0.6.21-beta.1] - 2026-11-28
 
 For the beta developers — the insert is fast again, and a history can go

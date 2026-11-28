@@ -192,14 +192,21 @@ operation whose payload the cut removed sits at or below the registered
 cut — one above it is a broken cell (a cut that went back, as engines
 before v0.6.14 accepted), and `mismatch` names it.
 JSON: `{ops, replay, hash_chain_ok, replay_ok, fts_ok, mismatch,
-phantom_purged, declared_corners, coverage, ok}` — `declared_corners`
+phantom_purged, declared_corners, derived_with_rules, awaits_catch_up,
+coverage, ok}` — `declared_corners`
 (v0.6.14, N1.3) is prose, never a failure: the corners a migration
 declared (today one kind: a cut that went back under the v0.6.13 engine,
 with no copy file to rebuild some objects from); the human output prints
 one line each — `coverage` lists the vector coverage per
 model (`{model, state, covered, living}`; embeddings are derived data,
 their absence is never a verification failure). The human output prints one
-`vector coverage` line per model. **(v0.6.10, J2) verify is read-only**:
+`vector coverage` line per model. **(v0.6.22) The audit never writes.**
+The cell opens as it is (`Cell::open_as_is`): when its state was last
+derived under older rules, the command says so and exits non-zero —
+`derived_with_rules` (0: no numbered rules) and `awaits_catch_up` in
+JSON, a human line — until the cell is opened for writing once (any
+command that writes, or Homun), which rebuilds the notes the change
+touched (DESIGN § 4.3.1). **(v0.6.10, J2) verify is read-only**:
 it runs inside a deferred transaction that always rolls back, and when the
 cell holds «phantom» notes — a living row on a purged id, written by the
 v0.6.7/v0.6.8 engines — it NAMES them (`phantom_purged`), the outcome says
@@ -536,7 +543,7 @@ Un solo servizio per radice (v0.6.2): un lucchetto esclusivo (`<radice>/sync.loc
 - `share <cell>` — `adopt` + epoca 0; dopo la conferma la cella viaggia verso tutti i dispositivi
 - `unshare <cell>` — smette da qui; le copie altrove restano (e lo dice)
 - `run [--relay <url>|--no-relay]` — una passata con ogni dispositivo vivo raggiungibile e il nodo cieco configurato, poi esce; il riepilogo JSON dice inviate/ricevute/rifiuti/conflitti/frontiera per cella, e per dispositivo se la sessione è avvenuta e per quale strada (`diretta` o `relay` in JSON — valori stabili, restano italiani; sulla riga per umani `direct`) — un irraggiungibile è una riga, non un errore
-- `serve [--relay <url>|--no-relay]` — in ascolto (ALPN `engramma/sync/9`), cancello all'accettazione, sincronizza a ogni scrittura locale (rimbalzo 2 s) e ogni 5 minuti; stop pulito su SIGINT/SIGTERM; convive con un altro processo che scrive sulla stessa radice. La scelta del relay si salva nella radice: la si dà una volta, non a ogni avvio (un flag esplicito vince)
+- `serve [--relay <url>|--no-relay]` — in ascolto (ALPN `engramma/sync/10`), cancello all'accettazione, sincronizza a ogni scrittura locale (rimbalzo 2 s) e ogni 5 minuti; stop pulito su SIGINT/SIGTERM; convive con un altro processo che scrive sulla stessa radice. La scelta del relay si salva nella radice: la si dà una volta, non a ogni avvio (un flag esplicito vince)
 - `status` — per cella: dispositivi, ultima sessione, operazioni non ancora confermate altrove, frontiera stabile, epoca; e (v0.6.22) gli oggetti che **aspettano** (`waiting`): un'operazione arrivata che poggia su ciò che un altro dispositivo non ha ancora mandato — una patch prima della sua put, un ripristino prima della fotografia della sua versione — è registrata e si applica quando quella arriva; sulla riga compare solo se ce ne sono, in `--json` sempre (`waiting` per cella, e `waiting_objects` con oggetto e operazione)
 
 ## `engramma conflicts` (v0.6.4)
