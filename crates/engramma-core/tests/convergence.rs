@@ -748,6 +748,15 @@ fn an_accept() -> engramma_core::cell::proposals::DecisionInput {
     }
 }
 
+/// v0.6.22: one arrival the engine refused — a device, the operation, and
+/// the engine's word.
+struct Refusal {
+    device: usize,
+    kind: &'static str,
+    op_id: Ulid,
+    word: String,
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -801,8 +810,13 @@ struct Fleet {
     /// v0.6.21 (tappa 4): the operations a sync REFUSED on arrival, counted
     /// — where the decisions travel, an operation valid where it was
     /// written can be refused on another device (a confirm over a note
-    /// that is not quarantined there)
+    /// that is not quarantined there). v0.6.22: it counts every delivery
+    /// of the rounds, and the property with the decisions demands zero.
     refused: std::cell::Cell<usize>,
+    /// v0.6.22: WHAT was refused — device, kind, op and the engine's word,
+    /// one per refused delivery — so a red says which operations never
+    /// landed (`Fleet::refusals_report`).
+    refusals: std::cell::RefCell<Vec<Refusal>>,
     /// v0.6.5 (E4): the model — what each author had in front of them.
     /// OUTSIDE the cells: the judge's own truth, never the engine's.
     model: FleetModel,
@@ -1182,8 +1196,56 @@ impl Fleet {
         }
         for &i in idx.iter().take(take) {
             // an ingest of an op already held is a DUPLICATE: harmless
-            let _ = self.cells[to].ingest_op(&missing[i]);
+            self.arrive(to, &missing[i]);
         }
+    }
+
+    /// v0.6.22: one delivery, never a `let _`. An operation the engine
+    /// REFUSES on arrival is counted and recorded: the rounds used to drop
+    /// the refusal in silence, and the settle — where the panic was — met
+    /// it again only if the context had not changed meanwhile. An
+    /// operation valid where it was written lands everywhere, whatever
+    /// the device it reaches holds: a refusal is a fleet that does not
+    /// converge, and the properties with the decisions read this count.
+    fn arrive(&self, to: usize, op: &Op) -> bool {
+        match self.cells[to].ingest_op(op) {
+            Ok(fresh) => fresh,
+            Err(e) => {
+                self.refused.set(self.refused.get() + 1);
+                self.refusals.borrow_mut().push(Refusal {
+                    device: to,
+                    kind: op.kind.as_str(),
+                    op_id: op.op_id,
+                    word: e.to_string(),
+                });
+                false
+            }
+        }
+    }
+
+    /// v0.6.22: the refusals as a red prints them — one line per refused
+    /// operation and device, with how many deliveries met it (a partial
+    /// delivery meets the same refusal again at every round).
+    fn refusals_report(&self) -> String {
+        let mut lines: BTreeMap<(Ulid, String, usize), (String, usize)> = BTreeMap::new();
+        for r in self.refusals.borrow().iter() {
+            let line = lines
+                .entry((r.op_id, r.word.clone(), r.device))
+                .or_insert_with(|| (r.kind.to_string(), 0));
+            line.1 += 1;
+        }
+        lines
+            .into_iter()
+            .map(|((op_id, word, device), (kind, n))| {
+                let times = if n == 1 {
+                    String::new()
+                } else {
+                    format!(" ({n} deliveries)")
+                };
+                format!("device {device} refused `{kind}` {op_id}{times}: {word}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// v0.6.21 (tappa 4): a sync that STOPS midway — a prefix of the
@@ -1203,7 +1265,7 @@ impl Fleet {
         // at least one, never all: a prefix that ended before the end
         let take = (rng.below(missing.len() as u64) as usize).saturating_add(1);
         for op in missing.iter().take(take) {
-            let _ = self.cells[to].ingest_op(op);
+            self.arrive(to, op);
         }
     }
 
@@ -1323,11 +1385,11 @@ impl Fleet {
                     match cell.ingest_op(op) {
                         Ok(true) => moved = true,
                         Ok(false) => {}
-                        // v0.6.21 (tappa 4): the sync refuses it — it never lands there
-                        Err(e) if self.many_proposals => {
-                            self.refused.set(self.refused.get() + 1);
-                            eprintln!("REFUSED on device: {e}");
-                        }
+                        // v0.6.22: the panic is back, for EVERY fleet. The
+                        // counter of the v0.6.21 (tappa 4) tolerated, in the
+                        // fleets with the decisions, what the engine refused
+                        // at the settle — and the tolerance hid a fleet whose
+                        // devices held different logs
                         Err(e) => panic!("the fleet's sync refuses an operation: {e}"),
                     }
                 }
@@ -1489,6 +1551,7 @@ impl FleetRunner {
             decisions: Vec::new(),
             many_proposals: false,
             refused: std::cell::Cell::new(0),
+            refusals: std::cell::RefCell::new(Vec::new()),
             model: FleetModel::default(),
             _dirs: dirs,
         };
@@ -2340,6 +2403,182 @@ fn the_fleet_converges_with(
     let vr = fleet.cells[0].verify().unwrap(/* test-only */);
     prop_assert!(vr.ok(), "a converged copy fails verify: {vr:?}");
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// v0.6.22: THE FLEET WITH THE DECISIONS CONVERGES — AND REFUSES NOTHING.
+// The twin of `the_fleet_converges` on the stream of the decisions
+// (`FleetRunner::with_decisions`: proposals, accepts, rejects, reverts,
+// statuses, confirms, a hand over a lapide, and the syncs that stop
+// midway). A property of its own, not a second run inside the classic
+// body: `scripts/seme-sul-tag.sh` replays `<name>_body` from the TAG's
+// file, and a seed the old body never ran would answer «it does not fall
+// on the tag» about a defect that was already there.
+//
+// The claim, in four demands:
+// 1. NO ARRIVAL IS REFUSED — an operation valid where it was written
+//    lands on every device, whatever context it finds there (a confirm
+//    over a note another device accepted, a status over a note that
+//    became external elsewhere, a rewrite over a state that moved):
+//    without effect, never refused. The counter `refused` reads the
+//    rounds; at the settles the panic of `Fleet::settle` is the demand.
+// 2. every device holds the SAME set of operations;
+// 3. the same state, which is the state of a copy that received
+//    everything in total order;
+// 4. `verify` is green on EVERY device.
+//
+// On the engine of the v0.6.21 the fleet refused: the devices held
+// different logs and different queues, and `verify` saw nothing on
+// either (`no_effect_on_arrival.rs` has each case by hand, two devices).
+// ---------------------------------------------------------------------------
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+    #[test]
+    fn the_fleet_with_decisions_converges(seed in any::<u64>()) {
+        the_fleet_with_decisions_converges_body(seed)?;
+    }
+}
+
+/// v0.6.22: the body of `the_fleet_with_decisions_converges` in ONE case —
+/// the seed derives every input through the property's own strategies
+/// (`seeded_runner`), the shape of the classic fleet.
+fn the_fleet_with_decisions_converges_body(
+    seed: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let mut runner = seeded_runner(seed);
+    let (seed, devices, rounds) = ((any::<u64>()), (2_u32..=4), (12_u32..=28))
+        .new_tree(&mut runner)
+        .expect(/* t */ "the strategy builds its tree")
+        .current();
+    the_fleet_with_decisions_converges_with(seed, devices, rounds)
+}
+
+/// v0.6.22: the property's story on its inputs explicit, as the other
+/// fleet bodies do (`FleetRunner::with_decisions`'s stream: `new`, the
+/// rounds, `finish`).
+fn the_fleet_with_decisions_converges_with(
+    seed: u64,
+    devices: u32,
+    rounds: u32,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let ctx = format!(
+        "the_fleet_with_decisions_converges (seed {seed}, {devices} devices, {rounds} rounds)"
+    );
+    let mut runner = FleetRunner::with_decisions(seed, devices);
+    runner.rounds(rounds);
+    // 1. the rounds: every delivery landed, the partial ones too
+    prop_assert_eq!(
+        runner.fleet.refused.get(),
+        0,
+        "{ctx}: the sync refused {n} arrival(s) in the rounds:\n{list}",
+        ctx = ctx,
+        n = runner.fleet.refused.get(),
+        list = runner.fleet.refusals_report()
+    );
+    // the tail — the queue, the decision, maybe a purge, two settles. A
+    // refusal here is the panic of `Fleet::settle`: the same demand
+    runner.finish();
+    let fleet = &runner.fleet;
+    // 2. the same set of operations on every device
+    let logs: Vec<std::collections::BTreeSet<String>> = fleet
+        .cells
+        .iter()
+        .map(|c| {
+            c.debug_column("SELECT op_id FROM ops")
+                .unwrap(/* test-only */)
+                .into_iter()
+                .collect()
+        })
+        .collect();
+    for (d, log) in logs.iter().enumerate().skip(1) {
+        let missing: Vec<&String> = logs[0].difference(log).collect();
+        let extra: Vec<&String> = log.difference(&logs[0]).collect();
+        prop_assert!(
+            missing.is_empty() && extra.is_empty(),
+            "{ctx}: device {d} holds another set of operations — it lacks {m} of \
+             device 0's ({missing:?}) and holds {e} of its own ({extra:?})",
+            ctx = ctx,
+            m = missing.len(),
+            e = extra.len()
+        );
+    }
+    // 3. the same state on every device…
+    let digests: Vec<String> = fleet
+        .cells
+        .iter()
+        .map(|c| c.replicated_digest().unwrap(/* test-only */))
+        .collect();
+    let first = digests[0].clone();
+    prop_assert!(
+        digests.iter().all(|d| *d == first),
+        "{ctx}: the fleet did not converge: {digests:?}"
+    );
+    // …which is the state of a copy that received everything in total
+    // order (the reference shares the fleet's frozen clock: the drift cap
+    // reads the injected wall)
+    let mut union: std::collections::BTreeMap<String, Op> = std::collections::BTreeMap::new();
+    for cell in &fleet.cells {
+        for op in cell.ops().unwrap(/* test-only */) {
+            union.insert(op.op_id.to_string(), op);
+        }
+    }
+    let mut by_total: Vec<Op> = union.into_values().collect();
+    by_total.sort_by(|p, q| p.hlc.cmp(&q.hlc).then(p.op_id.cmp(&q.op_id)));
+    let reference = {
+        let dir = common::test_dir();
+        let cell = Cell::open_bare(&dir.path().join("ref-decisions.sqlite")).unwrap(/* t */);
+        cell.inject_clock(engramma_core::hlc::HlcClock::new("ref00000000x", || FLEET_BASE_MS))
+            .unwrap(/* test-only */);
+        for op in &by_total {
+            cell.ingest_op(op).unwrap_or_else(|e| {
+                panic!(
+                    "the total-order reference refuses `{}` {}: {e}",
+                    op.kind.as_str(),
+                    op.op_id
+                )
+            });
+        }
+        Kept { cell, _dir: dir }
+    };
+    prop_assert_eq!(
+        reference.replicated_digest().unwrap(/* test-only */),
+        first,
+        "{ctx}: the total-order reference disagrees with the fleet",
+        ctx = ctx
+    );
+    // 4. verify on EVERY device — a refusal leaves two logs that each
+    // verify against their own replay, and nothing else sees them
+    for (d, cell) in fleet.cells.iter().enumerate() {
+        let vr = cell.verify().unwrap(/* test-only */);
+        prop_assert!(vr.ok(), "{ctx}: device {d} fails verify: {vr:?}");
+    }
+    Ok(())
+}
+
+/// v0.6.22: the seeds of this property that history recorded — the red of
+/// the tappa 1 on the engine of the v0.6.21, fixed cases from here (the
+/// pattern of `the_fast_path_seeds_stay_green`). They fall until the
+/// correction lands: an operation that finds another context on arrival
+/// stays in the log, without effect. Each seed replays through the body,
+/// as `scripts/seme-sul-tag.sh` does.
+#[test]
+fn the_decisions_fleet_seeds_stay_green() {
+    for seed in the_decisions_fleet_red_seeds() {
+        the_fleet_with_decisions_converges_body(seed)
+            .unwrap_or_else(|e| panic!("the_fleet_with_decisions_converges (seed {seed}): {e:?}"));
+    }
+}
+
+/// The seeds of the red of the tappa 1 (v0.6.22): the four the hunt of the
+/// v0.6.21 met in `the_fast_path_equals_the_derivation` — the same story
+/// of the decisions — where the settle refused a `confirm` (the REPORT).
+fn the_decisions_fleet_red_seeds() -> Vec<u64> {
+    vec![
+        18_352_608_293_549_994_975,
+        11_978_694_565_083_664_457,
+        5_382_033_571_426_912_732,
+        5_595_883_564_534_321_555,
+    ]
 }
 
 /// v0.6.14 (N3): the body of `every_copy_equals_its_reconstruction` in ONE case — the seed
