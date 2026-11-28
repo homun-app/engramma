@@ -2665,6 +2665,27 @@ fn the_fleet_with_decisions_converges_with(
     // the tail — the queue, the decision, maybe a purge, two settles. A
     // refusal here is the panic of `Fleet::settle`: the same demand
     runner.finish();
+    // v0.6.22 (tappa 2): the story the rounds may never meet — under the
+    // dente «accetto» 2 048 cases stayed green, and the hand tests were
+    // the only witnesses. A proposal is written and reaches everyone;
+    // one device puts it in the bin and ANOTHER, which has not seen
+    // that, accepts it — nothing travels in between — then two settles.
+    // It rides AFTER the tail: every seed keeps the story it had up to
+    // here, and gains this one. (The accept lands without effect on the
+    // proposal: the lapide wins. It bites when the accept is the later
+    // of the two in the total order.)
+    let n = devices as usize;
+    let author = runner.rng.below(n as u64) as usize;
+    runner.fleet.write(author, &Write::Propose, &mut runner.rng);
+    runner.fleet.settle();
+    if let Some(p) = runner.fleet.proposals.last().copied() {
+        let closer = runner.rng.below(n as u64) as usize;
+        let _ = runner.fleet.cells[closer].delete_note(&p, &format!("user@{closer}"));
+        let other = runner.rng.below(n as u64) as usize;
+        let _ = runner.fleet.cells[other].decide(&p, &an_accept(), &format!("device-{other}"));
+        runner.fleet.settle();
+        runner.fleet.settle();
+    }
     let fleet = &runner.fleet;
     // 2. the same set of operations on every device
     let logs: Vec<std::collections::BTreeSet<String>> = fleet
