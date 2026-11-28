@@ -418,10 +418,69 @@ type ScanRow = (
     Option<String>,
 );
 
+// v0.6.21 (tests only): per thread, how many times a derivation went the
+// long way (a scan with the payloads) and how many writes took the fast
+// path — the tests that pin WHICH writes take it read these.
+#[cfg(test)]
+thread_local! {
+    static DERIVATION_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FAST_PATH_TAKEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// v0.6.20: does this copy hold an UNSIGNED ERA — a history written
+/// before v0.6 (the v15 migration marks it) or adopted under a root (the
+/// sharing device's pre-sync log)? Only there is an unsigned operation
+/// known to be one device's sequence; a cell born in v0.6 has none, and
+/// its base-less writes stay roots, whoever ingested them.
+///
+/// v0.6.21 (A): the question is ONE text — a literal fragment, so the
+/// scan ([`holds_unsigned_era`]) and the fast path of
+/// [`after_body_write`] ([`FAST_PATH_PROBES`]) ask it alike.
+macro_rules! unsigned_era {
+    () => {
+        "(SELECT EXISTS (SELECT 1 FROM meta WHERE key IN ('pre_v06_seq', 'adopted_root')))"
+    };
+}
+
+/// Does this copy hold an UNSIGNED ERA? (the fragment above)
+fn holds_unsigned_era(tx: &Transaction<'_>) -> Result<bool, CellError> {
+    Ok(tx.query_row(concat!("SELECT ", unsigned_era!()), [], |r| r.get(0))?)
+}
+
+/// The parent of a row in a note's scan: THE rule of the graph (v0.6.21,
+/// A — one function for the scan and for the fast path, never two).
+///
+/// A write with a `base` leans on the operation that base names, when that
+/// operation is in the scan. v0.6.20: a write WITHOUT `base` is a root (the
+/// same import on two machines) — except in an UNSIGNED ERA
+/// ([`holds_unsigned_era`]): a log written before v0.6, or adopted from one
+/// device's pre-sync log, is that device's sequence, as the v15 migration
+/// declared, and a local writer of v0.6 always names its base when the note
+/// exists. There an unsigned base-less write past the note's first operation
+/// leans on the one before it in the total order. Without this, every
+/// rewrite of a pre-sync cell was a root: a conflict copy, the human hand
+/// winning back over a newer agent body (Homun's hook of v0.6.19).
+fn parent_of(
+    base: Option<&str>,
+    by_hash: &HashMap<String, usize>,
+    unsigned_era: bool,
+    device: Option<&str>,
+    i: usize,
+) -> Option<usize> {
+    match base {
+        Some(b) => by_hash.get(b).copied(),
+        None if unsigned_era && device.is_none() && i > 0 => Some(i - 1),
+        None => None,
+    }
+}
+
 /// Read every operation of the note — above the compaction cut AND
 /// below it (the skeletons still carry hash, hlc and base, which is all
 /// the graph asks of them) — in total order.
 fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellError> {
+    // v0.6.21 (tests only): this thread paid a scan — the long way
+    #[cfg(test)]
+    DERIVATION_SCANS.with(|n| n.set(n.get() + 1));
     let mut stmt = tx.prepare(
         "SELECT o.op_id, o.hlc, o.actor, o.kind, o.base, o.content_hash, p.body, o.device
          FROM ops o
@@ -445,17 +504,7 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    // v0.6.20: does this copy hold an UNSIGNED ERA — a history written
-    // before v0.6 (the v15 migration marks it) or adopted under a root
-    // (the sharing device's pre-sync log)? Only there is an unsigned
-    // operation known to be one device's sequence; a cell born in v0.6
-    // has none, and its base-less writes stay roots, whoever ingested
-    // them.
-    let unsigned_era: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM meta WHERE key IN ('pre_v06_seq', 'adopted_root'))",
-        [],
-        |r| r.get(0),
-    )?;
+    let unsigned_era = holds_unsigned_era(tx)?;
     let by_hash: HashMap<String, usize> = raw
         .iter()
         .enumerate()
@@ -511,21 +560,15 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
                         }
                         body_facts(&kind, b.as_str())
                     });
-                // v0.6.20: a write without `base` is a root (the same import on
-                // two machines) — except in an UNSIGNED ERA (`unsigned_era`): a log
-                // written before v0.6, or adopted from one device's pre-sync log,
-                // is that device's sequence, as the v15 migration declared, and a
-                // local writer of v0.6 always names its base when the note exists.
-                // There an unsigned base-less write past the note's first
-                // operation leans on the one before it in the total order. Without
-                // this, every rewrite of a pre-sync cell was a root: a conflict
-                // copy, the human hand winning back over a newer agent body
-                // (Homun's hook of v0.6.19).
-                let parent = match &base {
-                    Some(b) => by_hash.get(b).copied(),
-                    None if unsigned_era && device.is_none() && i > 0 => Some(i - 1),
-                    None => None,
-                };
+                // the graph's one rule (v0.6.21, A: `parent_of`, shared
+                // with the fast path of `after_body_write`)
+                let parent = parent_of(
+                    base.as_deref(),
+                    &by_hash,
+                    unsigned_era,
+                    device.as_deref(),
+                    i,
+                );
                 Ok(NoteOpRow {
                     hash,
                     op_id,
@@ -812,20 +855,29 @@ fn write_note_head(
     let deleted = ops::read_note_row(tx, original)?
         .is_some_and(|row| row.note.status == crate::format::Status::Deleted);
     match visible_head_index(rows, winner, deleted) {
-        Some(h) => {
-            tx.execute(
-                "INSERT INTO note_heads (note_id, content_hash) VALUES (?1, ?2)
-                 ON CONFLICT(note_id) DO UPDATE SET content_hash = ?2",
-                rusqlite::params![original.to_string(), rows[h].hash],
-            )?;
-        }
-        None => {
-            tx.execute(
-                "DELETE FROM note_heads WHERE note_id = ?1",
-                [original.to_string()],
-            )?;
-        }
+        Some(h) => put_note_head(tx, original, Some(&rows[h].hash)),
+        None => put_note_head(tx, original, None),
     }
+}
+
+/// The head row itself (v0.6.21, A: on its own — the fast path writes the
+/// head without a scan). `None` drops the row: nothing is the head.
+fn put_note_head(
+    tx: &Transaction<'_>,
+    original: &Ulid,
+    hash: Option<&str>,
+) -> Result<(), CellError> {
+    match hash {
+        Some(hash) => tx.execute(
+            "INSERT INTO note_heads (note_id, content_hash) VALUES (?1, ?2)
+             ON CONFLICT(note_id) DO UPDATE SET content_hash = ?2",
+            rusqlite::params![original.to_string(), hash],
+        ),
+        None => tx.execute(
+            "DELETE FROM note_heads WHERE note_id = ?1",
+            [original.to_string()],
+        ),
+    }?;
     Ok(())
 }
 
@@ -1299,6 +1351,32 @@ fn single_op_note(tx: &Transaction<'_>, original: &Ulid) -> Result<bool, CellErr
     Ok(n <= 1)
 }
 
+/// The operations of a note, above the compaction cut, that the derivation
+/// reads only through a replay — a delete, a restore, a supersede, a
+/// purge. v0.6.21 (A): one text, two readers — `needs_replay` asks it
+/// through [`has_heavy_ops_above_cut`], the fast path of
+/// [`after_body_write`] inside [`FAST_PATH_PROBES`] (`?1` the object,
+/// `?2` the cut: the same words, the same numbers).
+macro_rules! heavy_above_cut {
+    () => {
+        "(SELECT COUNT(*) FROM ops o
+         JOIN op_objects oo ON oo.op_id = o.op_id
+         WHERE oo.object = ?1 AND o.seq > ?2
+           AND o.kind IN ('delete_note', 'restore', 'supersede', 'purge'))"
+    };
+}
+
+/// Does the note hold one of them, above the registered cut?
+fn has_heavy_ops_above_cut(tx: &Transaction<'_>, original: &Ulid) -> Result<bool, CellError> {
+    let cut = super::registered_cut(tx)?;
+    let heavy: i64 = tx.query_row(
+        concat!("SELECT ", heavy_above_cut!()),
+        rusqlite::params![format!("note:{original}"), cut],
+        |r| r.get(0),
+    )?;
+    Ok(heavy > 0)
+}
+
 /// Does the note's op set above the cut need the full replay for the
 /// derivation? Deletes, restores, supersedes and purges move state in
 /// ways only the replay can see, and a pending object has operations
@@ -1352,16 +1430,144 @@ fn needs_replay(
             return Ok(true);
         }
     }
-    let cut = super::registered_cut(tx)?;
-    let heavy: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM ops o
+    has_heavy_ops_above_cut(tx, original)
+}
+
+/// One bare bone of the graph (v0.6.21, A): `(content_hash, base, device)`.
+type Bone = (String, Option<String>, Option<String>);
+
+/// v0.6.21 (F2, A): the note's operations WITHOUT their payloads — the
+/// bare bones of the graph, in the order of `scan`, so the last row is
+/// the newest operation of the note.
+fn scan_bones(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<Bone>, CellError> {
+    let mut stmt = tx.prepare(
+        "SELECT o.content_hash, o.base, o.device
+         FROM ops o
          JOIN op_objects oo ON oo.op_id = o.op_id
-         WHERE oo.object = ?1 AND o.seq > ?2
-           AND o.kind IN ('delete_note', 'restore', 'supersede', 'purge')",
-        rusqlite::params![format!("note:{original}"), cut],
-        |r| r.get(0),
+         WHERE oo.object = ?1
+         ORDER BY o.hlc, o.op_id",
     )?;
-    Ok(heavy > 0)
+    let bones = stmt
+        .query_map([format!("note:{original}")], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(bones)
+}
+
+/// v0.6.21 (F2, A): everything the fast path asks the cell about a note,
+/// in one statement: the objects of the note that wait, the heavy
+/// operations above the cut ([`has_heavy_ops_above_cut`]: `?1` the
+/// object, `?2` the cut), the unsigned era ([`holds_unsigned_era`]), the
+/// lapide and the open copies (`?3`: the note).
+const FAST_PATH_PROBES: &str = concat!(
+    "SELECT (SELECT COUNT(*) FROM pending_objects WHERE object = ?1), ",
+    heavy_above_cut!(),
+    ", ",
+    unsigned_era!(),
+    ",
+     (SELECT COUNT(*) FROM notes WHERE id = ?3 AND status = 'deleted'),
+     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?3 AND open = 1)"
+);
+
+/// v0.6.21 (F2, A): THE FAST PATH — the generalization of the
+/// single-operation shortcut: a body write on a note whose operations form
+/// ONE chain and whose tip is the write itself. There the derivation has
+/// one outcome only — the write is the visible head, and no copy is born
+/// nor closes — and the whole scan of the note (three times over, with the
+/// payloads: 83 µs on a re-index, REPORT v0.6.21) says nothing new.
+///
+/// Five conditions, and each one is a case where only the derivation can
+/// answer. When one fails the path answers `false` and the derivation
+/// below runs exactly as it did.
+///
+/// 1. **Nothing waits for the note** (`pending_objects`): a pending object
+///    holds operations the state does not reflect yet — their replay is
+///    the only thing that settles them.
+/// 2. **No copy of the note is OPEN** (`conflict_copies`): an open copy is
+///    the derivation's living word — a new write can close it (its author
+///    merged the loser in, or built on the winner) or move the window of
+///    the visible ones (`a_local_write_rederives_the_conflict_set`: the
+///    copy of E must GO when the writer's own hand lands on T). A copy
+///    stays open only while nobody closed it, and then its loser is still
+///    a tip of the graph: the chain below refuses the note too. The
+///    condition stays explicit all the same — the path never leans on
+///    that argument. A CLOSED copy stays: it is a note that lives on,
+///    its row is the replay base, and the derivation only confirms it —
+///    [`apply`] with an empty plan.
+/// 3. **No heavy operation above the cut** ([`has_heavy_ops_above_cut`]):
+///    a delete, a restore, a supersede or a purge moves state in ways only
+///    the replay sees.
+/// 4. **One chain, one tip, and the tip is the write.** The parents are
+///    read with the rule of the scan ([`parent_of`]: the `base`, and the
+///    unsigned era of v0.6.20). Every operation has one parent at most,
+///    so the graph is a forest: one tip is one root and one path. No
+///    second tip, no fork, no loser — and no loser, no copy.
+/// 5. **The write is the NEWEST operation of the note in the total order**
+///    (the last row of a scan ordered by `(hlc, op_id)`): the winner-body
+///    correction of v0.6.4 cannot be in effect — the live body IS the
+///    newest write's. A clock that observed the log never goes backwards,
+///    so a write is newer than its base; the condition stays explicit all
+///    the same.
+///
+/// A lapide is left to the derivation: its head follows its own rule.
+/// What the path writes is what the derivation would: the head is the
+/// write, and the copies nobody wants any more go.
+fn one_chain_ending_here(
+    tx: &Transaction<'_>,
+    original: &Ulid,
+    arriving: &Op,
+) -> Result<bool, CellError> {
+    let cut = super::registered_cut(tx)?;
+    let (pending, heavy, unsigned_era, deleted, open): (i64, i64, bool, i64, i64) = tx.query_row(
+        FAST_PATH_PROBES,
+        rusqlite::params![format!("note:{original}"), cut, original.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )?;
+    if pending > 0 || heavy > 0 || deleted > 0 || open > 0 {
+        return Ok(false);
+    }
+    let bones = scan_bones(tx, original)?;
+    let by_hash: HashMap<String, usize> = bones
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.0.clone(), i))
+        .collect();
+    let mut children = vec![0_usize; bones.len()];
+    for (i, (_, base, device)) in bones.iter().enumerate() {
+        if let Some(p) = parent_of(
+            base.as_deref(),
+            &by_hash,
+            unsigned_era,
+            device.as_deref(),
+            i,
+        ) {
+            children[p] += 1;
+        }
+    }
+    let mut tips = (0..bones.len()).filter(|&i| children[i] == 0);
+    let Some(tip) = tips.next() else {
+        return Ok(false);
+    };
+    if tips.next().is_some() || bones[tip].0 != arriving.content_hash {
+        return Ok(false);
+    }
+    if tip + 1 != bones.len() {
+        return Ok(false);
+    }
+    put_note_head(tx, original, Some(&arriving.content_hash))?;
+    apply(
+        tx,
+        original,
+        &Plan {
+            winner_body: None,
+            yield_to_restore: false,
+            copies: Vec::new(),
+        },
+    )?;
+    #[cfg(test)]
+    FAST_PATH_TAKEN.with(|n| n.set(n.get() + 1));
+    Ok(true)
 }
 
 /// After a body write took the ARRIVAL fast path (or was written
@@ -1384,6 +1590,11 @@ pub(crate) fn after_body_write(
     // insert path (every note fresh) paid the whole derivation here —
     // measured −14% on 10k puts against v0.6.3
     if single_op_note(tx, original)? {
+        return Ok(());
+    }
+    // v0.6.21 (F2, A): the same step, wider — the note is ONE chain and
+    // this write is its tip (`one_chain_ending_here` says when)
+    if one_chain_ending_here(tx, original, arriving)? {
         return Ok(());
     }
     // the snapshot this op just wrote holds the PRE-arrival body — the
@@ -2132,5 +2343,70 @@ mod tests {
             "9".into(),
         );
         assert!(human > agent, "the class outranks the clock");
+    }
+}
+
+#[cfg(test)]
+mod fast_path_route {
+    use super::{DERIVATION_SCANS, FAST_PATH_TAKEN};
+    use crate::cell::testkit::note;
+
+    /// A fresh cell in a folder of ours.
+    fn cell() -> (crate::Cell, tempfile::TempDir) {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* test-only */);
+        let cell = crate::Cell::create(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
+        (cell, dir)
+    }
+
+    /// The long derivations and the fast paths this thread spent on the
+    /// cell since the last read.
+    fn took() -> (u64, u64) {
+        (
+            DERIVATION_SCANS.with(std::cell::Cell::get),
+            FAST_PATH_TAKEN.with(std::cell::Cell::get),
+        )
+    }
+
+    /// v0.6.21 (F2, A): the two writes of Homun's backfill on a note
+    /// nobody else touched — the re-index (the same body) and the rewrite
+    /// (another one) — take the fast path: one head, no copy to be born,
+    /// nothing to scan.
+    #[test]
+    fn an_uncontested_rewrite_takes_the_fast_path() {
+        let (cell, _dir) = cell();
+        cell.put_note(&note(1, "il corpo"), "user")
+            .expect(/* t */ "the first write");
+        assert_eq!(
+            took(),
+            (0, 0),
+            "the first write of a note needs no derivation at all"
+        );
+
+        cell.put_note(&note(1, "il corpo"), "user")
+            .expect(/* t */ "the re-index");
+        assert_eq!(took(), (0, 1), "the re-index takes the fast path");
+
+        cell.put_note(&note(1, "un altro corpo"), "user")
+            .expect(/* t */ "the rewrite");
+        assert_eq!(took(), (0, 2), "the rewrite takes the fast path");
+        let id = note(1, "il corpo").id.to_string();
+        let head: String = cell
+            .debug_column(&format!(
+                "SELECT content_hash FROM note_heads WHERE note_id = '{id}'"
+            ))
+            .expect(/* t */ "the head")
+            .first()
+            .cloned()
+            .expect(/* t */ "the head is written");
+        let newest: String = cell
+            .debug_column("SELECT content_hash FROM ops ORDER BY hlc DESC, op_id DESC LIMIT 1")
+            .expect(/* t */ "the log")
+            .first()
+            .cloned()
+            .expect(/* t */ "the log");
+        assert_eq!(head, newest, "the visible head is the last write");
     }
 }

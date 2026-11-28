@@ -4185,75 +4185,26 @@ mod merkle_proof_tests {
 
 #[cfg(test)]
 mod tag_prune_cost {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    use crate::format::{At, Lang, Note, NoteType};
-    use crate::{Cell, Confidence, Status};
-    use time::OffsetDateTime;
-    use ulid::Ulid;
-
-    fn note(i: u64, body: &str) -> Note {
-        let at = At(OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* t */));
-        Note {
-            id: Ulid::from_parts(1_800_000_000_000, u128::from(i + 1)),
-            note_type: NoteType::Fact,
-            title: None,
-            body: body.to_string(),
-            tags: vec![format!("t/{i}")],
-            scope: None,
-            lang: Some(Lang::It),
-            source: "test".into(),
-            confidence: Confidence::Stated,
-            status: Status::Active,
-            valid_from: None,
-            valid_to: None,
-            supersedes: vec![],
-            created_at: at,
-            updated_at: at,
-            extensions: vec![],
-        }
-    }
+    use crate::cell::testkit::{note, vm_steps};
 
     /// A cell of `n` notes, a tag of their own each (the story cell of
     /// Homun), and the VM instructions of ONE rewrite that changes a body:
     /// the road that materializes the note and ends with the prune of the
-    /// tags. Read through SQLite's own progress handler: the count does not
-    /// depend on the machine.
+    /// tags.
     fn steps_of_a_rewrite(n: u64) -> u64 {
         let dir = tempfile::Builder::new()
             .prefix("engramma-test-")
             .tempdir()
             .unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
+        let cell = crate::Cell::create(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
         for i in 0..n {
             cell.put_note(&note(i, "il corpo"), "user")
                 .expect(/* t */ "put");
         }
-        let steps = Arc::new(AtomicU64::new(0));
-        {
-            let mut inner = cell.lock().expect(/* t */ "the lock");
-            let counter = Arc::clone(&steps);
-            inner
-                .conn
-                .progress_handler(
-                    1,
-                    Some(move || {
-                        counter.fetch_add(1, Ordering::Relaxed);
-                        false
-                    }),
-                )
-                .expect(/* t */ "the handler");
-        }
-        cell.put_note(&note(0, "un altro corpo"), "user")
-            .expect(/* t */ "the rewrite");
-        let mut inner = cell.lock().expect(/* t */ "the lock");
-        inner
-            .conn
-            .progress_handler(0, None::<fn() -> bool>)
-            .expect(/* t */ "no handler");
-        drop(inner);
-        steps.load(Ordering::Relaxed)
+        vm_steps(&cell, || {
+            cell.put_note(&note(0, "un altro corpo"), "user")
+                .expect(/* t */ "the rewrite");
+        })
     }
 
     /// v0.6.21 (F2, B): the prune of the `tags` table is PROPORTIONAL TO
@@ -4262,7 +4213,8 @@ mod tag_prune_cost {
     /// one rewrite cost sixty-four times the instructions (726 316 at 400
     /// notes, 2 889 716 at 800, measured before the correction). Now the
     /// cost of a rewrite does not follow the size of the cell: it looks at
-    /// the tags the note carried, one indexed lookup each.
+    /// the tags the note carried, one indexed lookup each (3 014 at 200
+    /// notes and at 1 600 alike).
     #[test]
     fn the_rewrite_of_a_tagged_note_does_not_follow_the_size_of_the_cell() {
         let small = steps_of_a_rewrite(200);

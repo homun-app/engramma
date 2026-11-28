@@ -6211,3 +6211,69 @@ mod tests {
         assert!(!report.fts_ok, "{report:?}");
     }
 }
+
+/// v0.6.21 (F2): what the cost tests of the cell share — a note with a
+/// tag of its own, and the VM instructions a closure spends on a cell.
+#[cfg(test)]
+pub(super) mod testkit {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::Cell;
+    use crate::format::{At, Lang, Note, NoteType};
+    use crate::{Confidence, Status};
+    use time::OffsetDateTime;
+    use ulid::Ulid;
+
+    /// A fact with a tag of its own (`t/<i>`) and a fixed time; the
+    /// language is declared, so no write pays the detection.
+    pub(super) fn note(i: u64, body: &str) -> Note {
+        let at = At(OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* t */));
+        Note {
+            id: Ulid::from_parts(1_800_000_000_000, u128::from(i + 1)),
+            note_type: NoteType::Fact,
+            title: None,
+            body: body.to_string(),
+            tags: vec![format!("t/{i}")],
+            scope: None,
+            lang: Some(Lang::It),
+            source: "test".into(),
+            confidence: Confidence::Stated,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: at,
+            updated_at: at,
+            extensions: vec![],
+        }
+    }
+
+    /// The VM instructions `work` spends on the cell's connection, read
+    /// through SQLite's own progress handler: the count does not depend
+    /// on the machine.
+    pub(super) fn vm_steps(cell: &Cell, work: impl FnOnce()) -> u64 {
+        let steps = Arc::new(AtomicU64::new(0));
+        {
+            let mut inner = cell.lock().expect(/* t */ "the lock");
+            let counter = Arc::clone(&steps);
+            inner
+                .conn
+                .progress_handler(
+                    1,
+                    Some(move || {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                        false
+                    }),
+                )
+                .expect(/* t */ "the handler");
+        }
+        work();
+        let mut inner = cell.lock().expect(/* t */ "the lock");
+        inner
+            .conn
+            .progress_handler(0, None::<fn() -> bool>)
+            .expect(/* t */ "no handler");
+        steps.load(Ordering::Relaxed)
+    }
+}

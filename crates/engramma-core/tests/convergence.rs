@@ -2141,6 +2141,118 @@ fn every_copy_equals_its_reconstruction_with(
     Ok(())
 }
 
+// v0.6.21 (F2, A): «THE FAST PATH AND THE WHOLE DERIVATION GIVE THE SAME
+// STATE». From this phase a body write on a note whose operations form
+// one chain — the write its tip, nobody waiting, no copy open, no heavy
+// operation above the cut — skips the derivation: the outcome is known
+// (`conflicts::one_chain_ending_here`). This property is the proof that
+// the skip changes nothing: on the fleet's stories (local writes, arrivals
+// out of order, open copies and their closures, a purge) every device is
+// put, round after round, against the two oracles — its reconstruction
+// from the log alone (every object materialized from its whole set, the
+// derivation entire) and the replay of the log into a fresh cell. Then,
+// on every device, the backfill of Homun: the notes the fleet wrote, each
+// one again as it is (the re-index) and once more with another body — a
+// local write at a time, the oracles after each.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+    #[test]
+    fn the_fast_path_equals_the_derivation(seed in any::<u64>()) {
+        the_fast_path_equals_the_derivation_body(seed)?;
+    }
+}
+
+/// v0.6.21 (N3): the body of `the_fast_path_equals_the_derivation` in ONE
+/// case — the seed derives every input through the property's own
+/// strategies (`seeded_runner`). The property in the `proptest!` block
+/// hands its seed to this function; a failing seed replays here.
+fn the_fast_path_equals_the_derivation_body(
+    seed: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let mut runner = seeded_runner(seed);
+    let (seed, devices, rounds) = ((any::<u64>()), (2_u32..=4), (12_u32..=28))
+        .new_tree(&mut runner)
+        .expect(/* t */ "the strategy builds its tree")
+        .current();
+    the_fast_path_equals_the_derivation_with(seed, devices, rounds)
+}
+
+/// One device against the oracle: its live state — the incremental paths,
+/// the fast path included — equals its reconstruction from the log alone
+/// (every object materialized from its whole set). With `replay`, the
+/// whole log replayed into a fresh cell verifies too: the dear half, kept
+/// for the ends of the story.
+fn the_derivation_agrees(
+    cell: &Cell,
+    ctx: &str,
+    replay: bool,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let (rebuilt, rebuilt_dump) = cell
+        .rematerialize_for_test()
+        .expect(/* t */ "a fleet never compacts");
+    let live = cell.replicated_digest().expect(/* t */ "the digest");
+    if live != rebuilt {
+        eprintln!("CASE {ctx}");
+    }
+    prop_assert_eq!(
+        live,
+        rebuilt,
+        "{}: the live state diverged from its reconstruction\n--- live ---\n{}\n--- rebuilt ---\n{}",
+        ctx,
+        cell.replicated_dump().expect(/* t */ "the dump"),
+        rebuilt_dump
+    );
+    if replay {
+        let report = cell.verify().expect(/* t */ "verify");
+        prop_assert!(report.ok(), "{ctx}: verify failed: {:?}", report.mismatch);
+    }
+    Ok(())
+}
+
+/// v0.6.21: the property's story on its inputs explicit, as the other
+/// fleet bodies do (`fleet_run`'s stream: `new`, the rounds, `finish`).
+fn the_fast_path_equals_the_derivation_with(
+    seed: u64,
+    devices: u32,
+    rounds: u32,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let mut runner = FleetRunner::new(seed, devices);
+    for round in 1..=rounds {
+        runner.one_round();
+        if round.is_multiple_of(6) {
+            for (d, cell) in runner.fleet.cells.iter().enumerate() {
+                the_derivation_agrees(
+                    cell,
+                    &format!("seed {seed} device {d} round {round}"),
+                    false,
+                )?;
+            }
+        }
+    }
+    runner.finish();
+    for (d, cell) in runner.fleet.cells.iter().enumerate() {
+        the_derivation_agrees(cell, &format!("seed {seed} device {d} settled"), true)?;
+    }
+    // the backfill of Homun on every device: the first notes of the fleet,
+    // each one again as it is, and once more with another body
+    let notes: Vec<Ulid> = runner.fleet.notes.iter().take(3).copied().collect();
+    for (d, cell) in runner.fleet.cells.iter().enumerate() {
+        for (i, id) in notes.iter().enumerate() {
+            let Ok(mut note) = cell.get(id) else {
+                // purged, or never landed here
+                continue;
+            };
+            let _ = cell.put_note(&note, "user");
+            the_derivation_agrees(cell, &format!("seed {seed} device {d} re-index {i}"), false)?;
+            note.body = format!("{}\nriscritto", note.body);
+            let _ = cell.put_note(&note, "user");
+            let last = d + 1 == runner.fleet.cells.len() && i + 1 == notes.len();
+            the_derivation_agrees(cell, &format!("seed {seed} device {d} rewrite {i}"), last)?;
+        }
+    }
+    Ok(())
+}
+
 /// v0.6.14 (N3): the body of `no_body_text_is_lost` in ONE case — the seed
 /// derives every input through the property's own strategies
 /// (`seeded_runner`). The property in the `proptest!` block
