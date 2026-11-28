@@ -1353,10 +1353,10 @@ fn single_op_note(tx: &Transaction<'_>, original: &Ulid) -> Result<bool, CellErr
 
 /// The operations of a note, above the compaction cut, that the derivation
 /// reads only through a replay — a delete, a restore, a supersede, a
-/// purge. v0.6.21 (A): one text, two readers — `needs_replay` asks it
-/// through [`has_heavy_ops_above_cut`], the fast path of
-/// [`after_body_write`] inside [`FAST_PATH_PROBES`] (`?1` the object,
-/// `?2` the cut: the same words, the same numbers).
+/// purge. v0.6.21: `needs_replay` asks it through
+/// [`has_heavy_ops_above_cut`] (`?1` the object, `?2` the cut). The fast
+/// path read it too, until the white list ([`FAST_PATH_KINDS`]) implied
+/// it: none of these kinds is white.
 macro_rules! heavy_above_cut {
     () => {
         "(SELECT COUNT(*) FROM ops o
@@ -1433,15 +1433,57 @@ fn needs_replay(
     has_heavy_ops_above_cut(tx, original)
 }
 
-/// One bare bone of the graph (v0.6.21, A): `(content_hash, base, device)`.
-type Bone = (String, Option<String>, Option<String>);
+/// v0.6.21 (tappa 4): THE WHITE LIST of the fast path. The path is taken
+/// only when EVERY operation of the note — the ones under the cut
+/// included — is of one of these kinds: a `put_note` and a `patch_note`
+/// change the body and nothing else, and the outcome of the derivation
+/// over a chain of them is known (the write is the head, no copy is born
+/// nor closes). One operation of any other kind, anywhere in the note's
+/// log, and the whole derivation decides.
+///
+/// The list was black until the hunt's seed `15701806038083772180`
+/// (`quarantine_exits_only_by_decision`): `delete_note`, `restore`,
+/// `supersede` and `purge` stopped the path, and every other kind that
+/// changes the state outside the body passed unjudged — a `decide` above
+/// all. A rejected proposal is a lapide; a body patch written over it
+/// reanimates the note, and only the derivation puts it back. A kind
+/// enters this list after it has been judged against the derivation, by
+/// the property «the fast path and the whole derivation give the same
+/// state»; a new kind never enters it unjudged.
+///
+/// Two of the old conditions are implied by the list, and are gone: the
+/// heavy operations above the cut (none of those kinds is white) and the
+/// lapide (a `deleted` note is the work of a `delete_note` or of a
+/// rejected `decide`; and that probe read the live row after the write
+/// applied, when a patch had already reanimated the note). Not implied,
+/// and still asked: an object that waits (a `patch_note` that arrived
+/// before its note is white, and cannot be applied yet) and an open copy
+/// (a fork of two `put_note` is all white).
+const FAST_PATH_KINDS: &[OpKind] = &[OpKind::PutNote, OpKind::PatchNote];
+
+/// Is every operation of the note of a white kind?
+fn all_white(bones: &[Bone]) -> bool {
+    bones
+        .iter()
+        .all(|bone| FAST_PATH_KINDS.iter().any(|k| k.as_str() == bone.kind))
+}
+
+/// One bare bone of the graph (v0.6.21, A): the content hash, the base,
+/// the device — and the kind, for the white list (tappa 4).
+struct Bone {
+    hash: String,
+    base: Option<String>,
+    device: Option<String>,
+    kind: String,
+}
 
 /// v0.6.21 (F2, A): the note's operations WITHOUT their payloads — the
 /// bare bones of the graph, in the order of `scan`, so the last row is
-/// the newest operation of the note.
+/// the newest operation of the note. Every operation of the note, under
+/// the cut included: the rows stay when the payloads go.
 fn scan_bones(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<Bone>, CellError> {
     let mut stmt = tx.prepare(
-        "SELECT o.content_hash, o.base, o.device
+        "SELECT o.content_hash, o.base, o.device, o.kind
          FROM ops o
          JOIN op_objects oo ON oo.op_id = o.op_id
          WHERE oo.object = ?1
@@ -1449,51 +1491,55 @@ fn scan_bones(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<Bone>, CellEr
     )?;
     let bones = stmt
         .query_map([format!("note:{original}")], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok(Bone {
+                hash: r.get(0)?,
+                base: r.get(1)?,
+                device: r.get(2)?,
+                kind: r.get(3)?,
+            })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(bones)
 }
 
 /// v0.6.21 (F2, A): everything the fast path asks the cell about a note,
-/// in one statement: the objects of the note that wait, the heavy
-/// operations above the cut ([`has_heavy_ops_above_cut`]: `?1` the
-/// object, `?2` the cut), the unsigned era ([`holds_unsigned_era`]), the
-/// lapide, the OPEN copies and ALL the copies of the note (`?3`: the
-/// note — with no copy row at all, there is nothing to confirm or to
-/// close, and [`apply`] is not called).
+/// in one statement: the objects of the note that wait, the unsigned era
+/// ([`holds_unsigned_era`]), the OPEN copies and ALL the copies of the
+/// note (`?2`: the note — with no copy row at all, there is nothing to
+/// confirm or to close, and [`apply`] is not called).
 const FAST_PATH_PROBES: &str = concat!(
     "SELECT (SELECT COUNT(*) FROM pending_objects WHERE object = ?1), ",
-    heavy_above_cut!(),
-    ", ",
     unsigned_era!(),
     ",
-     (SELECT COUNT(*) FROM notes WHERE id = ?3 AND status = 'deleted'),
-     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?3 AND open = 1),
-     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?3)"
+     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?2 AND open = 1),
+     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?2)"
 );
 
 /// v0.6.21 (F2, A): THE FAST PATH — the generalization of the
-/// single-operation shortcut: a body write on a note whose operations form
-/// ONE chain and whose tip is the write itself. There the derivation has
-/// one outcome only — the write is the visible head, and no copy is born
-/// nor closes — and the whole scan of the note (three times over, with the
-/// payloads: 83 µs on a re-index, REPORT v0.6.21) says nothing new.
+/// single-operation shortcut: a body write on a note whose operations are
+/// all of the white kinds ([`FAST_PATH_KINDS`]) and form ONE chain whose
+/// tip is the write itself. There the derivation has one outcome only —
+/// the write is the visible head, and no copy is born nor closes — and
+/// the whole scan of the note (three times over, with the payloads:
+/// 83 µs on a re-index, REPORT v0.6.21) says nothing new.
 ///
 /// The operations are read first, without their payloads ([`scan_bones`]):
+/// one of another kind, and the derivation decides (the white list). Then
 /// ONE — the write that just applied — and there is nothing to derive at
 /// all (the shortcut of v0.6.4, which `rederive_note` keeps for the
 /// writes that are not of the body: `single_op_note`). More than one, and
-/// the five conditions below are asked, in one statement.
+/// the rest is asked below.
 ///
 /// Five conditions, and each one is a case where only the derivation can
 /// answer. When one fails the path answers `false` and the derivation
 /// below runs exactly as it did.
 ///
-/// 1. **Nothing waits for the note** (`pending_objects`): a pending object
+/// 1. **Every operation of the note is of a white kind**
+///    ([`FAST_PATH_KINDS`]): under the cut included.
+/// 2. **Nothing waits for the note** (`pending_objects`): a pending object
 ///    holds operations the state does not reflect yet — their replay is
 ///    the only thing that settles them.
-/// 2. **No copy of the note is OPEN** (`conflict_copies`): an open copy is
+/// 3. **No copy of the note is OPEN** (`conflict_copies`): an open copy is
 ///    the derivation's living word — a new write can close it (its author
 ///    merged the loser in, or built on the winner) or move the window of
 ///    the visible ones (`a_local_write_rederives_the_conflict_set`: the
@@ -1504,9 +1550,6 @@ const FAST_PATH_PROBES: &str = concat!(
 ///    that argument. A CLOSED copy stays: it is a note that lives on,
 ///    its row is the replay base, and the derivation only confirms it —
 ///    [`apply`] with an empty plan.
-/// 3. **No heavy operation above the cut** ([`has_heavy_ops_above_cut`]):
-///    a delete, a restore, a supersede or a purge moves state in ways only
-///    the replay sees.
 /// 4. **One chain, one tip, and the tip is the write.** The parents are
 ///    read with the rule of the scan ([`parent_of`]: the `base`, and the
 ///    unsigned era of v0.6.20). Every operation has one parent at most,
@@ -1519,7 +1562,6 @@ const FAST_PATH_PROBES: &str = concat!(
 ///    so a write is newer than its base; the condition stays explicit all
 ///    the same.
 ///
-/// A lapide is left to the derivation: its head follows its own rule.
 /// What the path writes is what the derivation would: the head is the
 /// write, and the copies nobody wants any more go.
 fn one_chain_ending_here(
@@ -1528,40 +1570,33 @@ fn one_chain_ending_here(
     arriving: &Op,
 ) -> Result<bool, CellError> {
     let bones = scan_bones(tx, original)?;
+    // the white list, before anything else
+    if !all_white(&bones) {
+        return Ok(false);
+    }
     if bones.len() <= 1 {
         return Ok(true);
     }
-    let cut = super::registered_cut(tx)?;
-    let (pending, heavy, unsigned_era, deleted, open, copies): (i64, i64, bool, i64, i64, i64) = tx
-        .query_row(
-            FAST_PATH_PROBES,
-            rusqlite::params![format!("note:{original}"), cut, original.to_string()],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
-        )?;
-    if pending > 0 || heavy > 0 || deleted > 0 || open > 0 {
+    let (pending, unsigned_era, open, copies): (i64, bool, i64, i64) = tx.query_row(
+        FAST_PATH_PROBES,
+        rusqlite::params![format!("note:{original}"), original.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    if pending > 0 || open > 0 {
         return Ok(false);
     }
     let by_hash: HashMap<String, usize> = bones
         .iter()
         .enumerate()
-        .map(|(i, b)| (b.0.clone(), i))
+        .map(|(i, b)| (b.hash.clone(), i))
         .collect();
     let mut children = vec![0_usize; bones.len()];
-    for (i, (_, base, device)) in bones.iter().enumerate() {
+    for (i, bone) in bones.iter().enumerate() {
         if let Some(p) = parent_of(
-            base.as_deref(),
+            bone.base.as_deref(),
             &by_hash,
             unsigned_era,
-            device.as_deref(),
+            bone.device.as_deref(),
             i,
         ) {
             children[p] += 1;
@@ -1571,7 +1606,7 @@ fn one_chain_ending_here(
     let Some(tip) = tips.next() else {
         return Ok(false);
     };
-    if tips.next().is_some() || bones[tip].0 != arriving.content_hash {
+    if tips.next().is_some() || bones[tip].hash != arriving.content_hash {
         return Ok(false);
     }
     if tip + 1 != bones.len() {
@@ -2443,5 +2478,60 @@ mod fast_path_route {
             .cloned()
             .expect(/* t */ "the log");
         assert_eq!(head, newest, "the visible head is the last write");
+    }
+
+    /// v0.6.21 (tappa 4): the white list. A note with a decision in its
+    /// log never takes the fast path, whatever the write: here a rejected
+    /// proposal and a body patch over it — the hunt's seed
+    /// `15701806038083772180`, in one cell.
+    #[test]
+    fn a_write_after_a_decision_takes_the_derivation() {
+        use crate::cell::proposals::{
+            DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext,
+        };
+        let (cell, _dir) = cell();
+        cell.set_policy(serde_json::json!({ "write": "propose" }), "user")
+            .expect(/* t */ "the policy");
+        let out = cell
+            .propose(
+                &ProposalInput {
+                    note: note(7, "la proposta"),
+                    mode: ProposalMode::New,
+                    client: Some("test".into()),
+                    reason: Some("perché".into()),
+                },
+                "mcp:prop",
+                &ProposeContext::default(),
+            )
+            .expect(/* t */ "the proposal");
+        let id = out.id.expect(/* t */ "the proposed note");
+        cell.decide(
+            &id,
+            &DecisionInput {
+                action: DecisionAction::Reject,
+                reason: None,
+                review: None,
+            },
+            "user",
+        )
+        .expect(/* t */ "the reject");
+        let before = took();
+        cell.patch_note(
+            &id,
+            &crate::cell::NotePatch {
+                body: Some("un altro corpo".into()),
+                ..Default::default()
+            },
+            "user",
+        )
+        .expect(/* t */ "the patch");
+        let (scans, fast) = took();
+        assert_eq!(fast, before.1, "a decision in the log: no fast path");
+        assert!(scans > before.0, "the derivation ran");
+        assert_ne!(
+            cell.get(&id).expect(/* t */ "the note").status,
+            crate::format::Status::Active,
+            "a rejected proposal is not back without a decision"
+        );
     }
 }

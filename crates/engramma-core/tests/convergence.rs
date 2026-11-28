@@ -720,6 +720,32 @@ enum Write {
     /// v0.6.4: delete an OPEN COPY the device can see — the witness (a)
     /// of a resolution
     CloseCopy,
+    /// v0.6.21 (tappa 4): the decisions, for the property of the fast path
+    /// — a reject, the revert of a decision, a status, a confirm, and a
+    /// hand patching the body of a lapide the device holds
+    Reject,
+    Revert,
+    SetStatus,
+    Confirm,
+    PatchLapide,
+}
+
+/// v0.6.21 (tappa 4): what a human hand decides — the input of a reject.
+fn a_reject() -> engramma_core::cell::proposals::DecisionInput {
+    engramma_core::cell::proposals::DecisionInput {
+        action: engramma_core::cell::proposals::DecisionAction::Reject,
+        reason: Some("no".into()),
+        review: None,
+    }
+}
+
+/// … and of an accept.
+fn an_accept() -> engramma_core::cell::proposals::DecisionInput {
+    engramma_core::cell::proposals::DecisionInput {
+        action: engramma_core::cell::proposals::DecisionAction::Accept { edited: None },
+        reason: Some("va bene".into()),
+        review: None,
+    }
 }
 
 struct Rng(u64);
@@ -765,6 +791,18 @@ struct Fleet {
     notes: Vec<Ulid>,
     edges: Vec<String>,
     proposals: Vec<Ulid>,
+    /// v0.6.21 (tappa 4): the decision operations the fleet took — what
+    /// a revert leans on.
+    decisions: Vec<Ulid>,
+    /// v0.6.21 (tappa 4): many proposals, from many devices — they take
+    /// their ids from a room of their own (two devices proposing with the
+    /// same count would name the same note)
+    many_proposals: bool,
+    /// v0.6.21 (tappa 4): the operations a sync REFUSED on arrival, counted
+    /// — where the decisions travel, an operation valid where it was
+    /// written can be refused on another device (a confirm over a note
+    /// that is not quarantined there)
+    refused: std::cell::Cell<usize>,
     /// v0.6.5 (E4): the model — what each author had in front of them.
     /// OUTSIDE the cells: the judge's own truth, never the engine's.
     model: FleetModel,
@@ -1023,10 +1061,17 @@ impl Fleet {
                 }
             }
             Write::Propose => {
-                let i = self.notes.len() as u32 + 1;
+                // the number of the proposed note: the fleet's count of
+                // notes in the classic stream (one proposal, in the tail),
+                // the count of proposals where they are many (tappa 4)
+                let k = if self.many_proposals {
+                    9000 + self.proposals.len() as u32 + 1
+                } else {
+                    90 + self.notes.len() as u32 + 1
+                };
                 let out = cell.propose(
                     &engramma_core::cell::proposals::ProposalInput {
-                        note: base_note(90 + i, &format!("la proposta di {dev}")),
+                        note: base_note(k, &format!("la proposta di {dev}")),
                         mode: engramma_core::cell::proposals::ProposalMode::New,
                         client: Some("test".into()),
                         reason: Some("perché".into()),
@@ -1043,17 +1088,59 @@ impl Fleet {
                 }
             }
             Write::Decide => {
-                if let Some(id) = pick(&self.proposals, rng) {
-                    let _ = cell.decide(
+                if let Some(id) = pick(&self.proposals, rng)
+                    && let Ok(op) = cell.decide(&id, &an_accept(), &format!("device-{dev}"))
+                {
+                    self.decisions.push(op);
+                }
+            }
+            Write::Reject => {
+                if let Some(id) = pick(&self.proposals, rng)
+                    && let Ok(op) = cell.decide(&id, &a_reject(), &format!("user@{dev}"))
+                {
+                    self.decisions.push(op);
+                }
+            }
+            Write::Revert => {
+                if let Some(op) = pick(&self.decisions, rng) {
+                    let _ = cell.revert_decision(&op, "ripensato", &format!("user@{dev}"));
+                }
+            }
+            Write::SetStatus | Write::Confirm => {
+                let mut pool = self.notes.clone();
+                pool.extend(self.proposals.iter().copied());
+                if let Some(id) = pick(&pool, rng) {
+                    if matches!(w, Write::SetStatus) {
+                        let status = if rng.below(2) == 0 {
+                            engramma_core::format::Status::Quarantined
+                        } else {
+                            engramma_core::format::Status::Active
+                        };
+                        let _ = cell.set_status(&id, status, &actor_of(dev, rng));
+                    } else {
+                        let _ = cell.confirm(&id, &actor_of(dev, rng));
+                    }
+                }
+            }
+            Write::PatchLapide => {
+                // a hand over a lapide the device holds: the body of a
+                // deleted note, patched
+                let lapidi: Vec<Ulid> = cell
+                    .debug_column(
+                        "SELECT id FROM notes WHERE status = 'deleted' ORDER BY id LIMIT 5",
+                    )
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|id| Ulid::from_string(&id).ok())
+                    .collect();
+                if let Some(id) = pick(&lapidi, rng) {
+                    let _ = cell.patch_note(
                         &id,
-                        &engramma_core::cell::proposals::DecisionInput {
-                            action: engramma_core::cell::proposals::DecisionAction::Accept {
-                                edited: None,
-                            },
-                            reason: Some("va bene".into()),
-                            review: None,
+                        &NotePatch {
+                            body: Some(format!("il corpo riscritto su una lapide da {dev}")),
+                            ..Default::default()
                         },
-                        &format!("device-{dev}"),
+                        &actor_of(dev, rng),
                     );
                 }
             }
@@ -1099,6 +1186,118 @@ impl Fleet {
         }
     }
 
+    /// v0.6.21 (tappa 4): a sync that STOPS midway — a prefix of the
+    /// operations the receiver lacks, in the sender's order (the session
+    /// interrupted: what came first lands, the rest waits).
+    fn deliver_prefix(&self, from: usize, to: usize, rng: &mut Rng) {
+        let sender_ops = self.cells[from].ops().unwrap(/* test-only */);
+        let held: std::collections::HashSet<String> = self.cells[to]
+            .debug_column("SELECT op_id FROM ops")
+            .unwrap(/* test-only */)
+            .into_iter()
+            .collect();
+        let missing: Vec<Op> = sender_ops
+            .into_iter()
+            .filter(|op| !held.contains(&op.op_id.to_string()))
+            .collect();
+        // at least one, never all: a prefix that ended before the end
+        let take = (rng.below(missing.len() as u64) as usize).saturating_add(1);
+        for op in missing.iter().take(take) {
+            let _ = self.cells[to].ingest_op(op);
+        }
+    }
+
+    /// v0.6.21 (tappa 4): a DECISION on a device — for the property of the
+    /// fast path, whose stories had the proposals and their decisions only
+    /// in the tail, after every delivery. Nine stories: a proposal; an
+    /// accept; a reject; the revert of a decision; a status; a confirm; a
+    /// hand patching the body of a lapide it holds; the hunt's seed as a
+    /// chain (a proposal, rejected, the reject reverted, accepted, and a
+    /// body patch over it); and the hunt's shape whole — a proposal
+    /// rejected here, delivered whole to another device, the revert and
+    /// the accept written here afterwards, and there a hand patching the
+    /// rejected note before they land.
+    fn decision_round(&mut self, dev: usize, rng: &mut Rng, partial_to: &mut Option<usize>) {
+        match rng.below(9) {
+            0 => self.write(dev, &Write::Propose, rng),
+            1 => self.write(dev, &Write::Decide, rng),
+            2 => self.write(dev, &Write::Reject, rng),
+            3 => self.write(dev, &Write::Revert, rng),
+            4 => self.write(dev, &Write::SetStatus, rng),
+            5 => self.write(dev, &Write::Confirm, rng),
+            6 => self.write(dev, &Write::PatchLapide, rng),
+            7 => {
+                let before = self.proposals.len();
+                self.write(dev, &Write::Propose, rng);
+                if self.proposals.len() == before {
+                    return;
+                }
+                let id = *self.proposals.last().expect(/* t */ "pushed");
+                let human = format!("user@{dev}");
+                let cell = &self.cells[dev];
+                if let Ok(reject) = cell.decide(&id, &a_reject(), &human) {
+                    self.decisions.push(reject);
+                    let _ = cell.revert_decision(&reject, "ripensato", &human);
+                }
+                let _ = cell.decide(&id, &an_accept(), &human);
+                let _ = cell.patch_note(
+                    &id,
+                    &NotePatch {
+                        body: Some(format!("il corpo corretto da {dev}")),
+                        ..Default::default()
+                    },
+                    &human,
+                );
+            }
+            _ => {
+                let before = self.proposals.len();
+                self.write(dev, &Write::Propose, rng);
+                if self.proposals.len() == before {
+                    return;
+                }
+                let id = *self.proposals.last().expect(/* t */ "pushed");
+                let human = format!("user@{dev}");
+                let rejected = self.cells[dev].decide(&id, &a_reject(), &human).ok();
+                if let Some(reject) = rejected {
+                    self.decisions.push(reject);
+                }
+                let n = self.cells.len();
+                if n < 2 {
+                    return;
+                }
+                let to = (dev + 1 + rng.below((n - 1) as u64) as usize) % n;
+                // everything the writer holds lands there — the proposal
+                // and the reject included
+                self.deliver(dev, to, 4, rng);
+                // the story goes on where it was written, and nothing of
+                // it travels
+                let cell = &self.cells[dev];
+                if let Some(reject) = rejected {
+                    let _ = cell.revert_decision(&reject, "ripensato", &human);
+                }
+                let _ = cell.decide(&id, &an_accept(), &human);
+                // and there a hand patches the rejected note
+                let landed = self.cells[to]
+                    .debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
+                    .unwrap_or_default()
+                    == vec!["deleted".to_string()];
+                if landed {
+                    let _ = self.cells[to].patch_note(
+                        &id,
+                        &NotePatch {
+                            body: Some(format!(
+                                "il corpo corretto da {to}, che ha visto solo il rifiuto"
+                            )),
+                            ..Default::default()
+                        },
+                        &format!("prop:user-{to}"),
+                    );
+                    *partial_to = Some(to);
+                }
+            }
+        }
+    }
+
     /// Full sync: the union of everyone's operations, pushed to everyone,
     /// until nothing new flows.
     fn settle(&self) {
@@ -1118,10 +1317,18 @@ impl Fleet {
                     .into_iter()
                     .collect();
                 for op in union.values() {
-                    if !held.contains(&op.op_id.to_string())
-                        && cell.ingest_op(op).unwrap(/* test-only */)
-                    {
-                        moved = true;
+                    if held.contains(&op.op_id.to_string()) {
+                        continue;
+                    }
+                    match cell.ingest_op(op) {
+                        Ok(true) => moved = true,
+                        Ok(false) => {}
+                        // v0.6.21 (tappa 4): the sync refuses it — it never lands there
+                        Err(e) if self.many_proposals => {
+                            self.refused.set(self.refused.get() + 1);
+                            eprintln!("REFUSED on device: {e}");
+                        }
+                        Err(e) => panic!("the fleet's sync refuses an operation: {e}"),
                     }
                 }
             }
@@ -1199,6 +1406,12 @@ struct FleetRunner {
     rng: Rng,
     n: usize,
     round: u64,
+    /// v0.6.21 (tappa 4): the decisions in the rounds — the property of
+    /// the fast path alone turns them on; every other property keeps the
+    /// stream it always had
+    decisions: bool,
+    /// the device that received PART of a story in the last round
+    partial_to: Option<usize>,
 }
 
 impl FleetRunner {
@@ -1273,6 +1486,9 @@ impl FleetRunner {
             notes: Vec::new(),
             edges: Vec::new(),
             proposals: Vec::new(),
+            decisions: Vec::new(),
+            many_proposals: false,
+            refused: std::cell::Cell::new(0),
             model: FleetModel::default(),
             _dirs: dirs,
         };
@@ -1285,7 +1501,22 @@ impl FleetRunner {
             rng,
             n,
             round: 0,
+            decisions: false,
+            partial_to: None,
         }
+    }
+
+    /// v0.6.21 (tappa 4): the fleet with the DECISIONS in its rounds. Every
+    /// device takes proposals from the start (the policy of device 0
+    /// travels only with the first sync).
+    fn with_decisions(seed: u64, devices: u32) -> Self {
+        let mut runner = Self::new(seed, devices);
+        runner.decisions = true;
+        runner.fleet.many_proposals = true;
+        for (d, cell) in runner.fleet.cells.iter().enumerate().skip(1) {
+            let _ = cell.set_policy(serde_json::json!({ "write": "propose" }), &format!("u{d}"));
+        }
+        runner
     }
 
     /// One round. v0.6.4: the schedule is PHASED — four write rounds
@@ -1298,6 +1529,7 @@ impl FleetRunner {
     fn one_round(&mut self) {
         let n = self.n;
         self.round += 1;
+        self.partial_to = None;
         if self.round.is_multiple_of(5) {
             // the sync round: everything flows, nothing stays unsynced
             self.fleet.model.unsynced.clear();
@@ -1308,6 +1540,13 @@ impl FleetRunner {
                     }
                 }
             }
+            return;
+        }
+        // v0.6.21 (tappa 4): with the decisions on, one round in four is one
+        if self.decisions && self.rng.below(4) == 0 {
+            let dev = self.rng.below(n as u64) as usize;
+            self.fleet
+                .decision_round(dev, &mut self.rng, &mut self.partial_to);
             return;
         }
         match self.rng.below(3) {
@@ -1347,7 +1586,13 @@ impl FleetRunner {
                 let from = self.rng.below(n as u64) as usize;
                 let to = self.rng.below(n as u64) as usize;
                 if from != to {
-                    self.fleet.deliver(from, to, 0, &mut self.rng);
+                    if self.decisions && self.rng.below(2) == 0 {
+                        // the interrupted sync, too
+                        self.fleet.deliver_prefix(from, to, &mut self.rng);
+                    } else {
+                        self.fleet.deliver(from, to, 0, &mut self.rng);
+                    }
+                    self.partial_to = Some(to);
                 }
             }
         }
@@ -2154,6 +2399,14 @@ fn every_copy_equals_its_reconstruction_with(
 // on every device, the backfill of Homun: the notes the fleet wrote, each
 // one again as it is (the re-index) and once more with another body — a
 // local write at a time, the oracles after each.
+//
+// v0.6.21 (tappa 4): the stories carry the DECISIONS too, in their
+// rounds — proposals, accepts, rejects, reverts, statuses, confirms, a
+// hand over a lapide — and the syncs that stop midway; and right after a
+// partial delivery the device that received part of the story goes
+// against its reconstruction. The hunt found the fast path taking a
+// write it had never judged (`decide` was not in its black list:
+// `the_fast_path_seeds_stay_green` is that seed).
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
     #[test]
@@ -2216,7 +2469,7 @@ fn the_fast_path_equals_the_derivation_with(
     devices: u32,
     rounds: u32,
 ) -> Result<(), proptest::test_runner::TestCaseError> {
-    let mut runner = FleetRunner::new(seed, devices);
+    let mut runner = FleetRunner::with_decisions(seed, devices);
     for round in 1..=rounds {
         runner.one_round();
         if round.is_multiple_of(6) {
@@ -2227,6 +2480,13 @@ fn the_fast_path_equals_the_derivation_with(
                     false,
                 )?;
             }
+        } else if let Some(to) = runner.partial_to {
+            // the device that received PART of a story, before the rest lands
+            the_derivation_agrees(
+                &runner.fleet.cells[to],
+                &format!("seed {seed} device {to} round {round}: a partial delivery"),
+                false,
+            )?;
         }
     }
     runner.finish();
@@ -2251,6 +2511,125 @@ fn the_fast_path_equals_the_derivation_with(
         }
     }
     Ok(())
+}
+
+/// v0.6.21 (tappa 4): the hunt's seed `15701806038083772180`, a FIXED CASE
+/// of this property — the pattern of `the_revert_family_seeds_stay_green`.
+/// The hunt found it in `quarantine_exits_only_by_decision`: on one
+/// device, a note born from a proposal was `active` with no decision that
+/// explained it. The story, read from the logs. One device proposes (the
+/// note is born `quarantined`), rejects, reverts the reject and accepts:
+/// there the note is `active`, and the accept says why. The other device
+/// is delivered the proposal and the reject only — not the revert, not
+/// the accept: for it the reject stands, and the note is `deleted`. And
+/// there a hand patches the body of the rejected note: a LOCAL write, on
+/// the device that received part of the story. The patch leans on the
+/// reject (the newest operation that device holds), so the operations
+/// are ONE chain with the patch as the tip; the patch reanimates the
+/// note, as a patch on a lapide does. With a black list of the kinds that
+/// stop the fast path, `decide` was not in it: the path was taken, and
+/// the note stayed `active`. The property falls on this case without the
+/// white list (`FAST_PATH_KINDS`): the live state and the reconstruction
+/// from the log alone disagree.
+fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::TestCaseError> {
+    use engramma_core::cell::ops::OpKind;
+    use engramma_core::cell::proposals::{
+        DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext,
+    };
+    let init = common::shared_init("fast-path-seed");
+    let (writer, _ww) = common::cell_with("fpsw");
+    let (receiver, _rw) = common::cell_with("fpsr");
+    writer.ingest_op(&init).expect(/* t */ "init");
+    receiver.ingest_op(&init).expect(/* t */ "init");
+    // the cell takes proposals (the fleet's own policy)
+    writer
+        .set_policy(serde_json::json!({ "write": "propose" }), "user")
+        .expect(/* t */ "the policy");
+    let out = writer
+        .propose(
+            &ProposalInput {
+                note: common::base_note(9301, "la proposta del seme"),
+                mode: ProposalMode::New,
+                client: Some("test".into()),
+                reason: Some("perché".into()),
+            },
+            "mcp:prop",
+            &ProposeContext::default(),
+        )
+        .expect(/* t */ "the proposal");
+    let id = out.id.expect(/* t */ "the proposed note");
+    let reject = writer
+        .decide(
+            &id,
+            &DecisionInput {
+                action: DecisionAction::Reject,
+                reason: Some("no".into()),
+                review: None,
+            },
+            "user@prop",
+        )
+        .expect(/* t */ "the reject");
+    writer
+        .revert_decision(&reject, "ripensato", "user@prop")
+        .expect(/* t */ "the revert");
+    writer
+        .decide(
+            &id,
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: Some("va bene".into()),
+                review: None,
+            },
+            "user@prop",
+        )
+        .expect(/* t */ "the accept");
+    // the partial delivery: the proposal and the reject
+    let ops = writer.ops().expect(/* t */ "the log");
+    let proposal = ops.iter().find(|o| o.kind == OpKind::Propose);
+    let reject_op = ops.iter().find(|o| o.op_id == reject);
+    for op in [proposal, reject_op].into_iter().flatten() {
+        receiver.ingest_op(op).expect(/* t */ "the arrival");
+    }
+    assert_eq!(
+        receiver
+            .debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
+            .expect(/* t */ "the status"),
+        vec!["deleted".to_string()],
+        "for the receiver the reject stands"
+    );
+    // and there a hand patches the body of the rejected note
+    receiver
+        .patch_note(
+            &id,
+            &NotePatch {
+                body: Some("il corpo corretto da chi ha visto solo il rifiuto".into()),
+                ..Default::default()
+            },
+            "prop:user",
+        )
+        .expect(/* t */ "the patch");
+    the_derivation_agrees(
+        &receiver,
+        "seed 15701806038083772180: the receiver saw the proposal and the reject, and patched",
+        true,
+    )?;
+    // then everything else lands, on both sides, and the two devices
+    // read the same
+    for op in writer.ops().expect(/* t */ "the log") {
+        let _ = receiver.ingest_op(&op);
+    }
+    for op in receiver.ops().expect(/* t */ "the log") {
+        let _ = writer.ingest_op(&op);
+    }
+    the_derivation_agrees(&receiver, "seed 15701806038083772180: settled", true)?;
+    the_derivation_agrees(&writer, "seed 15701806038083772180: the writer", true)
+}
+
+/// v0.6.21 (tappa 4): the seeds of this property that history recorded,
+/// fixed cases from here (the pattern of `the_revert_family_seeds_stay_green`).
+#[test]
+fn the_fast_path_seeds_stay_green() {
+    the_hunt_seed_15701806038083772180().expect(/* t */ "the hunt's seed stays green");
 }
 
 /// v0.6.14 (N3): the body of `no_body_text_is_lost` in ONE case — the seed
