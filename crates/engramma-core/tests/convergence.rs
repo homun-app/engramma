@@ -2799,6 +2799,8 @@ fn the_decisions_fleet_dente_seeds() -> Vec<(u64, &'static str)> {
         (5_745_981_099_630_526_568, "confirm"),
         // `lapide`: a header patch or a status that no longer asks the lapide
         (17_263_832_391_460_775_066, "lapide"),
+        // `accetto`: an accept over a proposal in the bin refused again
+        (6_991_418_184_079_849_320, "accetto"),
     ]
 }
 
