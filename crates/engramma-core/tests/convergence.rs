@@ -2976,9 +2976,10 @@ fn the_decisions_fleet_seeds_stay_green() {
     );
 }
 
-/// The seeds that BITE (v0.6.22, tappa 2): the minimal failing input of
-/// a 2 048-case run of the mutated engine with the generator's seed
-/// 20261124 — green on the good code, red with the piece off.
+/// The seeds that BITE (v0.6.22, tappe 2 and 4): the minimal failing
+/// input of a 2 048-case run of the mutated engine with the generator's
+/// seed 20261124 — green on the good code, red with the piece off. Read
+/// from the dente's own output, never copied by eye.
 fn the_decisions_fleet_dente_seeds() -> Vec<(u64, &'static str)> {
     vec![
         // `confirm`: the refusal of the v0.6.21 back in `apply_confirm`
@@ -2987,6 +2988,9 @@ fn the_decisions_fleet_dente_seeds() -> Vec<(u64, &'static str)> {
         (17_263_832_391_460_775_066, "lapide"),
         // `accetto`: an accept over a proposal in the bin refused again
         (6_991_418_184_079_849_320, "accetto"),
+        // `bersaglio` (tappa 4): the refusal a lapide of its target again
+        // — the judge of the local write sees the rewrite that never lands
+        (4_904_906_985_079_235, "bersaglio"),
     ]
 }
 
@@ -3330,6 +3334,15 @@ fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::Tes
 #[test]
 fn the_fast_path_seeds_stay_green() {
     the_hunt_seed_15701806038083772180().expect(/* t */ "the hunt's seed stays green");
+    // v0.6.22 (tappa 4): the dente «bersaglio» — the refusal a lapide of
+    // its target again, and the body write of the hand that holds the
+    // target's lapide never lands: the judge of the local write falls
+    // here (read from the dente's output)
+    the_fast_path_equals_the_derivation_body(4_904_906_985_650_800).unwrap_or_else(|e| {
+        panic!(
+            "the_fast_path_equals_the_derivation (seed 4_904_906_985_650_800, the dente of bersaglio): {e:?}"
+        )
+    });
 }
 
 /// v0.6.14 (N3): the body of `no_body_text_is_lost` in ONE case — the seed
