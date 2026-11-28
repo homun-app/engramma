@@ -817,6 +817,13 @@ struct Fleet {
     /// one per refused delivery — so a red says which operations never
     /// landed (`Fleet::refusals_report`).
     refusals: std::cell::RefCell<Vec<Refusal>>,
+    /// v0.6.22 (tappa 4): the LOCAL body writes that answered Ok and did
+    /// not LAND — right after the write, on the device that wrote it,
+    /// the body written is neither the note's nor an open copy's. Always
+    /// a defect: the second defect of the refusal-as-lapide was mute
+    /// (`verify` green, one state on every device), and only a hand test
+    /// saw it (`Fleet::the_body_write_landed`).
+    vanished: std::cell::RefCell<Vec<String>>,
     /// v0.6.5 (E4): the model — what each author had in front of them.
     /// OUTSIDE the cells: the judge's own truth, never the engine's.
     model: FleetModel,
@@ -839,7 +846,9 @@ impl Fleet {
                 );
                 let n = base_note(90 + i, &body);
                 self.notes.push(n.id);
-                let _ = cell.put_note(&n, &actor_of(dev, rng));
+                if cell.put_note(&n, &actor_of(dev, rng)).is_ok() {
+                    self.the_body_write_landed(dev, &n.id, &body, "a put");
+                }
                 self.model
                     .record(dev, cell, &n.id, vec![(String::new(), None)]);
             }
@@ -914,14 +923,19 @@ impl Fleet {
                         let body_visible = cell.get(&original).map(|n| n.body).unwrap_or_default();
                         let token = ["rosso", "blu", "verde", "giallo"][rng.below(4) as usize];
                         let rewritten = middle_replaced(&body_visible, dev, token);
-                        let _ = cell.patch_note(
-                            &original,
-                            &NotePatch {
-                                body: Some(rewritten),
-                                ..Default::default()
-                            },
-                            &actor_of(dev, rng),
-                        );
+                        if cell
+                            .patch_note(
+                                &original,
+                                &NotePatch {
+                                    body: Some(rewritten.clone()),
+                                    ..Default::default()
+                                },
+                                &actor_of(dev, rng),
+                            )
+                            .is_ok()
+                        {
+                            self.the_body_write_landed(dev, &original, &rewritten, "a patch");
+                        }
                         self.model.record(dev, cell, &original, read);
                         return;
                     }
@@ -954,14 +968,19 @@ impl Fleet {
                             vec![(copy_body.clone(), hash)]
                         };
                         let merged = format!("{}\nfuso da {dev}", copy_body);
-                        let _ = cell.patch_note(
-                            &original,
-                            &NotePatch {
-                                body: Some(merged),
-                                ..Default::default()
-                            },
-                            &actor_of(dev, rng),
-                        );
+                        if cell
+                            .patch_note(
+                                &original,
+                                &NotePatch {
+                                    body: Some(merged.clone()),
+                                    ..Default::default()
+                                },
+                                &actor_of(dev, rng),
+                            )
+                            .is_ok()
+                        {
+                            self.the_body_write_landed(dev, &original, &merged, "the hand merge");
+                        }
                         let mut reads = note_read;
                         reads.extend(copy_read);
                         self.model.record(dev, cell, &original, reads);
@@ -1011,14 +1030,19 @@ impl Fleet {
                     let fixed = format!("prima riga\ncorpo di {dev} su {id}: {token}\nterza riga");
                     (fixed, (on_screen, on_screen_hash))
                 };
-                let _ = cell.patch_note(
-                    &id,
-                    &NotePatch {
-                        body: Some(body),
-                        ..Default::default()
-                    },
-                    &actor,
-                );
+                if cell
+                    .patch_note(
+                        &id,
+                        &NotePatch {
+                            body: Some(body.clone()),
+                            ..Default::default()
+                        },
+                        &actor,
+                    )
+                    .is_ok()
+                {
+                    self.the_body_write_landed(dev, &id, &body, "a patch of the body");
+                }
                 let _written_id = self.model.record(dev, cell, &id, vec![read]);
             }
             Write::CloseCopy => {
@@ -1138,23 +1162,33 @@ impl Fleet {
             }
             Write::PatchLapide => {
                 // a hand over a lapide the device holds: the body of a
-                // deleted note, patched
+                // deleted note, patched. v0.6.22 (tappa 4): two deleted
+                // notes stay out of the pool, because a body write on
+                // them is held BY RULE — the way back is another: a
+                // REFUSED proposal (its lapide is the refusal; the
+                // revert reopens it) and a conflict COPY that follows its
+                // original's lapide (no operation of its own: nothing to
+                // lean on). Every other deleted note has its own
+                // `delete_note`, and the hand that holds it reopens it:
+                // there the judge of the local write asks its due.
                 let lapidi: Vec<Ulid> = cell
                     .debug_column(
-                        "SELECT id FROM notes WHERE status = 'deleted' ORDER BY id LIMIT 5",
+                        "SELECT id FROM notes WHERE status = 'deleted'
+                         AND id NOT IN (SELECT note_id FROM proposals WHERE state = 'rejected')
+                         AND id NOT IN (SELECT copy_id FROM conflict_copies)
+                         ORDER BY id LIMIT 5",
                     )
                     .unwrap_or_default()
                     .into_iter()
                     .filter_map(|id| Ulid::from_string(&id).ok())
                     .collect();
                 if let Some(id) = pick(&lapidi, rng) {
-                    let _ = cell.patch_note(
+                    self.write_body(
+                        dev,
                         &id,
-                        &NotePatch {
-                            body: Some(format!("il corpo riscritto su una lapide da {dev}")),
-                            ..Default::default()
-                        },
+                        &format!("il corpo riscritto su una lapide da {dev}"),
                         &actor_of(dev, rng),
+                        "a body write over a lapide the device holds",
                     );
                 }
             }
@@ -1246,6 +1280,58 @@ impl Fleet {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+    /// v0.6.22 (tappa 4): THE JUDGE OF THE LOCAL WRITE. A write the
+    /// device itself made, that answered Ok, must be visible on that
+    /// device the moment after: the body a `put` or a `patch` wrote is
+    /// the body of the note — or of an OPEN copy of it, when the
+    /// derivation moves a losing text there — never nowhere. The engine
+    /// derives `verify` from its own rules: a wrong rule that holds a
+    /// write leaves one state on every device and a green audit, and
+    /// only this judge — which asks what the writer wrote, not what the
+    /// engine derived — sees it.
+    fn the_body_write_landed(&self, dev: usize, id: &Ulid, written: &str, what: &str) {
+        let cell = &self.cells[dev];
+        let shown = cell.get(id).map(|n| n.body).unwrap_or_default();
+        if shown == written {
+            return;
+        }
+        let in_an_open_copy = cell
+            .conflicts()
+            .map(|open| {
+                open.iter().any(|c| {
+                    c.original_id == *id && cell.get(&c.copy_id).is_ok_and(|n| n.body == written)
+                })
+            })
+            .unwrap_or(false);
+        if in_an_open_copy {
+            return;
+        }
+        self.vanished.borrow_mut().push(format!(
+            "device {dev}, {what} on {id}: the body written is nowhere on the device — \
+             the note shows «{shown}»"
+        ));
+    }
+
+    /// A local body write through the public API, judged as it answers.
+    fn write_body(&self, dev: usize, id: &Ulid, body: &str, actor: &str, what: &str) {
+        let cell = &self.cells[dev];
+        let written = cell.patch_note(
+            id,
+            &NotePatch {
+                body: Some(body.to_string()),
+                ..Default::default()
+            },
+            actor,
+        );
+        if written.is_ok() {
+            self.the_body_write_landed(dev, id, body, what);
+        }
+    }
+
+    /// What the judge of the local write recorded, one line each.
+    fn vanished_report(&self) -> String {
+        self.vanished.borrow().join("\n")
     }
 
     /// v0.6.21 (tappa 4): a sync that STOPS midway — a prefix of the
@@ -1611,6 +1697,7 @@ impl FleetRunner {
             many_proposals: false,
             refused: std::cell::Cell::new(0),
             refusals: std::cell::RefCell::new(Vec::new()),
+            vanished: std::cell::RefCell::new(Vec::new()),
             model: FleetModel::default(),
             _dirs: dirs,
         };
@@ -2461,7 +2548,8 @@ fn the_fleet_converges_with(
     // one copy's own log still verifies against its own replay
     let vr = fleet.cells[0].verify().unwrap(/* test-only */);
     prop_assert!(vr.ok(), "a converged copy fails verify: {vr:?}");
-    Ok(())
+    // v0.6.22 (tappa 4): and no local write answered Ok without landing
+    no_local_write_vanished(&fleet, "the_fleet_converges")
 }
 
 // ---------------------------------------------------------------------------
@@ -2511,6 +2599,77 @@ proptest! {
 /// of the note (its old side): they are words on the lifecycle, and
 /// this judge does not read them. A `restore` keeps the state it finds;
 /// a purged note has no row to read.
+/// v0.6.22 (tappa 4): the story of the TARGET of a refused proposal, at
+/// the very end of a fleet's story — after every other tail, so that
+/// every seed keeps the story it had. A note is written and reaches
+/// everyone; a correction of it is proposed and reaches everyone; then
+/// ONE device puts the note in the bin, refuses the correction, and
+/// rewrites the note's body. The refusal closes the proposal, not the
+/// note: the hand holds the note's lapide, and its rewrite must reopen
+/// the note — the judge of the local write (`Fleet::write_body`) asks
+/// it on that device, the moment after. The lapide rule of the phase
+/// first took the refusal for a lapide of the target too: the rewrite
+/// leaned on it, was held, and nothing said so — `verify` green, every
+/// device agreeing on the note the writer could not see.
+fn the_refused_proposal_is_no_lapide_of_its_target(runner: &mut FleetRunner) {
+    use engramma_core::cell::proposals::{ProposalInput, ProposalMode, ProposeContext};
+    let n = runner.fleet.cells.len();
+    let author = runner.rng.below(n as u64) as usize;
+    runner.fleet.write(author, &Write::Put, &mut runner.rng);
+    runner.fleet.settle();
+    let Some(&target) = runner.fleet.notes.last() else {
+        return;
+    };
+    // a correction of the note is proposed, and reaches everyone
+    let proposer = runner.rng.below(n as u64) as usize;
+    let k = 7000 + runner.fleet.proposals.len() as u32 + 1;
+    let proposed = runner.fleet.cells[proposer].propose(
+        &ProposalInput {
+            note: base_note(k, "la correzione di una nota chiusa"),
+            mode: ProposalMode::Supersede(target),
+            client: Some("test".into()),
+            reason: Some("perché".into()),
+        },
+        &format!("device-{proposer}"),
+        &ProposeContext::default(),
+    );
+    runner.fleet.settle();
+    let Ok(out) = proposed else {
+        return;
+    };
+    let Some(x) = out.id else {
+        return;
+    };
+    // one device closes the note, refuses the correction, and rewrites
+    let hand = runner.rng.below(n as u64) as usize;
+    let cell = runner.fleet.cells[hand].clone();
+    let _ = cell.delete_note(&target, &format!("user@{hand}"));
+    let _ = cell.decide(&x, &a_reject(), &format!("user@{hand}"));
+    runner.fleet.write_body(
+        hand,
+        &target,
+        &format!("il corpo riscritto dopo il rifiuto da {hand}"),
+        &format!("user@{hand}"),
+        "a body write over a note whose proposal was refused",
+    );
+    runner.fleet.settle();
+    runner.fleet.settle();
+}
+
+/// v0.6.22 (tappa 4): the demand of the judge of the local write, for
+/// every fleet property.
+fn no_local_write_vanished(
+    fleet: &Fleet,
+    ctx: &str,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    prop_assert!(
+        fleet.vanished.borrow().is_empty(),
+        "{ctx}: a local write answered Ok and did not land:\n{}",
+        fleet.vanished_report()
+    );
+    Ok(())
+}
+
 fn judge_the_lapide(cell: &Cell, ctx: &str) -> Result<(), proptest::test_runner::TestCaseError> {
     use engramma_core::cell::ops::OpKind;
     let ops = cell.ops().expect(/* t */ "the log");
@@ -2686,6 +2845,10 @@ fn the_fleet_with_decisions_converges_with(
         runner.fleet.settle();
         runner.fleet.settle();
     }
+    // v0.6.22 (tappa 4): the target of a refused proposal, rewritten by
+    // the hand that holds its lapide (`the_refused_proposal_is_no_lapide_
+    // of_its_target`) — last of all
+    the_refused_proposal_is_no_lapide_of_its_target(&mut runner);
     let fleet = &runner.fleet;
     // 2. the same set of operations on every device
     let logs: Vec<std::collections::BTreeSet<String>> = fleet
@@ -2765,7 +2928,8 @@ fn the_fleet_with_decisions_converges_with(
     for (d, cell) in fleet.cells.iter().enumerate() {
         judge_the_lapide(cell, &format!("{ctx}: device {d}"))?;
     }
-    Ok(())
+    // v0.6.22 (tappa 4): and no local write answered Ok without landing
+    no_local_write_vanished(fleet, &ctx)
 }
 
 /// v0.6.22: the seeds this property's history recorded, fixed cases
@@ -3003,21 +3167,50 @@ fn the_fast_path_equals_the_derivation_with(
     // the backfill of Homun on every device: the first notes of the fleet,
     // each one again as it is, and once more with another body
     let notes: Vec<Ulid> = runner.fleet.notes.iter().take(3).copied().collect();
-    for (d, cell) in runner.fleet.cells.iter().enumerate() {
+    for d in 0..runner.fleet.cells.len() {
         for (i, id) in notes.iter().enumerate() {
+            let cell = runner.fleet.cells[d].clone();
             let Ok(mut note) = cell.get(id) else {
                 // purged, or never landed here
                 continue;
             };
-            let _ = cell.put_note(&note, "user");
-            the_derivation_agrees(cell, &format!("seed {seed} device {d} re-index {i}"), false)?;
+            let again = note.body.clone();
+            if cell.put_note(&note, "user").is_ok() {
+                runner
+                    .fleet
+                    .the_body_write_landed(d, id, &again, "the re-index");
+            }
+            the_derivation_agrees(
+                &cell,
+                &format!("seed {seed} device {d} re-index {i}"),
+                false,
+            )?;
             note.body = format!("{}\nriscritto", note.body);
-            let _ = cell.put_note(&note, "user");
+            let rewritten = note.body.clone();
+            if cell.put_note(&note, "user").is_ok() {
+                runner
+                    .fleet
+                    .the_body_write_landed(d, id, &rewritten, "the rewrite");
+            }
             let last = d + 1 == runner.fleet.cells.len() && i + 1 == notes.len();
-            the_derivation_agrees(cell, &format!("seed {seed} device {d} rewrite {i}"), last)?;
+            the_derivation_agrees(&cell, &format!("seed {seed} device {d} rewrite {i}"), last)?;
         }
     }
-    Ok(())
+    // v0.6.22 (tappa 4): the target of a refused proposal, rewritten by
+    // the hand that holds its lapide — last of all; then every device
+    // against its reconstruction, the whole log replayed
+    the_refused_proposal_is_no_lapide_of_its_target(&mut runner);
+    for (d, cell) in runner.fleet.cells.iter().enumerate() {
+        the_derivation_agrees(
+            cell,
+            &format!("seed {seed} device {d} after the refusal"),
+            true,
+        )?;
+    }
+    no_local_write_vanished(
+        &runner.fleet,
+        &format!("the_fast_path_equals_the_derivation (seed {seed})"),
+    )
 }
 
 /// v0.6.21 (tappa 4): the hunt's seed `15701806038083772180`, a FIXED CASE
