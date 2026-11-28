@@ -4,6 +4,60 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.22-beta.1] - 2026-11-28
+
+For the beta developers — an operation written on one device lands on
+every device. The schema, the binding's API and the MCP contract do not
+change. This release also carries 0.6.21, which was not published on its
+own: `cell.putNotes(notes)` and the insert fixes are in the section
+below.
+
+### Fixed
+
+- **A sync no longer refuses an operation because the note moved on
+  another device.** Two devices deciding the same proposal — one with
+  `confirm`, one with `decide` — each refused the other's word at every
+  sync: two logs, two queues, and `verify` green on both. The same for a
+  status, a rewrite or a patch that arrived after another device had
+  changed the note. An operation valid where it was written now lands
+  everywhere: where the context no longer allows its effect, it stays in
+  the log without that effect, and it never loses the text — a rewrite
+  brings its body, the new note of a `supersede` is born. The error at
+  creation is the one of today. **Cells heal at the next sync**: the
+  refused operation is still on the device that wrote it, the sync sends
+  it again, and it lands. No migration.
+- **A deleted note no longer comes back when another device retouches
+  its title or changes its status without having seen the deletion.**
+  The rule the body always had is now one rule for every write: a write
+  takes a note out of the bin only if its author saw the latest
+  deletion — a `delete`, or the rejection of a proposal. The bug had
+  been there since 0.6.4.
+- **A `restore` waits** for the operation that photographed its
+  version, instead of being refused until the sync after.
+- An `accept` written on a proposal that another device had already
+  put in the bin no longer refuses the sync: the proposal stays in the
+  bin.
+
+### Added
+
+- **`engramma sync status` says what waits.** An operation that arrived
+  before what it leans on — a patch before its `put`, a restore before
+  the photograph of its version — is stored and applied when that
+  arrives; it now shows: `waiting` for each cell, and `waiting_objects`
+  in `--json`.
+
+### Known issues
+
+- **A note that 0.6.20 brought back from the bin** — deleted, or a
+  proposal rejected, on one device and retitled or set back to `active`
+  on another that had not seen it — stays out of the bin after the
+  upgrade, and `verify` reports it (`state differs around …`). No text
+  is lost: the operation is in the log of every device. Update every
+  device together: a device still on 0.6.20 and an updated one show that
+  note differently.
+- A note marked `external` and then confirmed can be neither patched nor
+  superseded, even on one device: both answer «an `external` note can
+  only be `quarantined`». No data is lost; the error is loud.
 ## [0.6.21-beta.1] - 2026-11-28
 
 For the beta developers — the insert is fast again, and a history can go
