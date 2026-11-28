@@ -800,8 +800,13 @@ test('H1: list() and get() speak the bin; the reopen brings the copy back', asyn
     await b.cmd('runOnce');
     await b.cmd('cell', { cell: 'memoria' });
 
-    // the conflict: A's EARLIER human hand loses, B's later wins — the
-    // copy is active and visible, and list() counts it before the delete
+    // the conflict: two concurrent human hands. Which one loses is the
+    // total order's word — B's later hand, as a rule; but when the two
+    // patches fall in the SAME millisecond the device id decides, and
+    // A's can win (v0.6.21: the test once presumed B's win, and went red
+    // about once in ten on a fast machine — the engine was converging on
+    // both devices, with the other hand's text in the copy). The copy is
+    // active and visible, and list() counts it before the delete
     await a.cmd('patch', { cell: 'memoria', id: put.id, body: 'occhiello turchino' });
     await b.cmd('patch', { cell: 'memoria', id: put.id, body: 'la mano umana al lavoro' });
     for (const peer of [a, b]) await peer.cmd('runOnce');
@@ -809,6 +814,13 @@ test('H1: list() and get() speak the bin; the reopen brings the copy back', asyn
     const list = await a.cmd('conflicts', { cell: 'memoria' });
     assert.equal(list.length, 1, `one open copy: ${JSON.stringify(list)}`);
     const copyId = list[0].copyId;
+    // WHOLE means the body the copy had before the bin: the loser's,
+    // whoever the loser is
+    const whole = (await a.cmd('get', { cell: 'memoria', id: copyId })).body;
+    assert.ok(
+      whole === 'occhiello turchino' || whole === 'la mano umana al lavoro',
+      `the copy carries one hand's text: ${whole}`,
+    );
     const before = await a.cmd('list', { cell: 'memoria' });
     assert.ok(
       before.some((n) => n.id === copyId && n.status === 'active'),
@@ -855,7 +867,7 @@ test('H1: list() and get() speak the bin; the reopen brings the copy back', asyn
     );
     const again = await b.cmd('get', { cell: 'memoria', id: copyId });
     assert.equal(again.there, true, 'the copy reads again by id');
-    assert.equal(again.body, 'occhiello turchino', 'the copy reads whole');
+    assert.equal(again.body, whole, 'the copy reads whole');
   } finally {
     await a.quit();
     await b.quit();
