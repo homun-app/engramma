@@ -3,182 +3,100 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
-## v0.6.21 — l'inserimento: la potatura dei tag, la strada veloce, il lotto
+## v0.6.21 — l'inserimento torna vicino alla v0.4.3, e il lotto
 
-Data: 2026-11-28. Base: `main` @ `5d59762` (la `0.6.20-beta.1` più gli
-SHA della build sul tag). Nessun commit tocca lo schema, il formato del
-registro o il protocollo della sync: restano lo schema 24 e `sync/9`. La
-caccia, la versione e il tag vengono dopo: questa pagina copre fin qui.
+Data: 2026-11-28. Base `main` @ `5d59762` (la `0.6.20-beta.1` più gli SHA
+della build). Uscirà come `0.6.21-beta.1`; schema, registro e sync non
+cambiano (schema 24, `sync/9`). Le misure per intera sono in
+`v0621-misure.md` (la cartella di progetto). Codice, misura e prove sono
+fatti; la fase si ferma a un rosso della caccia, nato da questa fase e non
+corretto (sotto): versione, CHANGELOG, tag e build aspettano il revisore.
 
-### Il problema, misurato
+**Le misure** (`put_bench`, 10 000 note alla Homun, release, `nice -n 19`,
+mediana di tre corse; in parentesi il tempo per nota contro la v0.4.3; la
+`put` una alla volta su `9f33d97`, il lotto su `822d60c`):
 
-La misura è in `v0621-misure.md` (la cartella di progetto), fatta con
-`bench/examples/put_bench.rs` (`0a4394d`), tag per tag, sullo stesso
-file. Contro la `fase-v0.4.3`, a 10 000 note:
+| | nuove | riindice (stesso corpo) | riscritture (corpo cambiato) |
+|---|---:|---:|---:|
+| `fase-v0.4.3` | 3 929 | 3 664 | 3 603 |
+| `fase-v0.6.20` | 3 414 (+15%) | 2 120 (+73%) | 0,39 (×9 220) |
+| **codice di oggi** | **3 591 (+9%)** | **2 438 (+50,3%)** | **2 425 (+48,6%)** |
+| in un lotto (`putNotes`) | 8 333 (−53%) | 4 379 (−16%) | 4 341 (−17%) |
 
-- **le note nuove** pagano il prezzo accettato della convergenza e
-  niente di più: 254 → 293 µs per nota (+15%), entro l'obiettivo del
-  +30%;
-- **la ri-indicizzazione** (la stessa nota riscritta com'è: il re-index
-  di una storia) costa +73% (273 → 472 µs): la derivazione dei conflitti
-  che ogni scrittura locale paga dalla v0.6.4 anche quando la nota ha una
-  testa sola (83 µs: tre scansioni delle operazioni e una ventina di
-  sonde);
-- **la riscrittura col corpo cambiato** costa 2,5 secondi a `put`, ×9 220
-  il tempo della v0.4.3, e cresce col quadrato delle note: dalla v0.6.4
-  ogni riscrittura rifà il replay intero (`needs_replay`, un falso
-  positivo), e dalla v0.6.10 ogni replay finisce con una potatura dei tag
-  che, per ogni tag della nota, scorre tutta `note_tags`.
+Obiettivi: nuove entro il +30% — **entro**; riscritture entro il +50% —
+**entro** per il corpo cambiato, **tre decimi oltre** per la
+ri-indicizzazione. (La v0.6.20 rimisurata col codice di oggi dà 3 571, 2 166
+e 0,40: il confronto nella stessa sessione è nel banco, § 7.)
 
-Il «3×» che Homun vede non sta nel `put` del motore: col binding vero una
-nota nuova passa da 227 a 285 µs. Nel percorso di Homun c'è una lettura
-dello schema a **ogni** `put` (`memoryCell` → `readCellSchema`, dal suo
-`ac3f89b79`): 3,4–3,7 ms per nota. Lo verifica la sua sessione.
+**Profilo e diagnosi.** Sulla `fase-v0.6.20`: nuove — il commit 57%,
+`detect_lang` 21%, il prezzo accettato della v0.6.1; ri-indicizzazione —
+commit 42%, **derivazione 17,5%** (83 µs a nota, pagati da ogni scrittura
+locale dalla v0.6.4 anche su una nota con una testa sola); riscritture —
+**2,5 s a `put`**, dalla v0.6.4 (`needs_replay` rifà il replay intero) e
+dalla v0.6.10 (la potatura dei tag quadratica in ogni replay). Il costo sta
+in quelle due fasi; sul codice finale restano il commit (47%) e `apply_put`
+(38%). Il «3×» di Homun non sta nel `put` del motore: la sua sessione
+ricontrolla la sua misura.
 
-### La potatura dei tag (`4025938`)
+**Le correzioni.** La **potatura dei tag** (`4025938`): i tag della nota e
+i loro prefissi, cercati sull'indice per intervallo; chiude anche un
+difetto di `verify` dopo una purga (`Arg/x` contro `arg/y`). La **strada
+veloce** (`44c074c`, `96de265`): la scrittura del corpo su una nota le cui
+operazioni fanno una catena sola, di cui è la punta, non paga la
+derivazione. Il **lotto** (`d9abae9`, `f9c2180`, `822d60c`):
+`Cell::put_notes` e `cell.putNotes(notes)`, una transazione, un'operazione
+per nota col contratto di `put`; una nota non valida o un id ripetuto
+rifiutano il lotto intero.
 
-`prune_tags` non guarda più tutta la tabella: i candidati sono i tag che
-la nota portava e i loro prefissi fino a `/`, e l'esistenza si chiede
-all'indice `idx_note_tags_tag` con un intervallo, `BINARY`. Prima un
-`LIKE`, che in SQLite non distingue maiuscole e minuscole: `verify`
-falliva dopo una purga se un tag del purgato aveva un discendente scritto
-in un altro modo su un'altra nota (`Arg/x` contro `arg/y`). Vale su ogni
-strada che cancella righe di `note_tags`: la ri-indicizzazione di una
-scrittura, la fine di una materializzazione, la chiusura di una copia,
-`purge_state`. Il conto dell'unità: 2 889 716 → 3 014 istruzioni della
-macchina SQLite su una cella di 800 note; con 50 tag per nota su 10 000
-note, 2 179 note/s (72 sulla `fase-v0.6.20`).
+**I denti** (ogni seme verde sul codice buono): strada veloce, catena e
+copie aperte spenta insieme, `4753599254001964332` — le due condizioni da
+sole non la fanno cadere in 256 casi: la catena le implica, restano come
+difesa; lotto, senza la derivazione in fondo `80942368539777860`, con le
+operazioni in ordine contrario `34250377`; potatura, il seme
+`13144595116571598162` resta verde anche con ogni potatura spenta — i
+testimoni sono i nove test di `tags_derived.rs`.
 
-### La strada veloce (`44c074c`, `96de265`)
+**Le prove.** Suite del workspace col seme del CI: verde, 91 binari, 746
+test, 0 caduti (12 ignorati). `golden_cell` verde; la `v043` è di
+`migration_v043`, verde. Contratto JS sull'addon ricostruito da `822d60c`:
+69 pass. `fmt` e `clippy` puliti.
 
-`one_chain_ending_here`, la scorciatoia di `single_op_note` venuta più
-larga: una scrittura del corpo su una nota le cui operazioni fanno **una
-catena sola** e di cui la scrittura è la punta e la più recente non paga
-la derivazione intera. Le condizioni sono nel codice, col loro perché:
-nessun oggetto in attesa, nessuna copia aperta, nessuna operazione pesante
-sopra il taglio, la catena con la stessa regola dei genitori di `scan`
-(l'era senza firma della v0.6.20 compresa: una funzione sola,
-`parent_of`). Quando una manca, la derivazione gira come prima.
+**La caccia, e il suo rosso.** `CACCIABASE=5d59762`, budget di default:
+6 064 s, 32 proprietà, 31 verdi (le due nuove con 1 407 e 5 939 casi).
+`quarantine_exits_only_by_decision` è **caduta** al seme
+`15701806038083772180` (579 casi), e con lei la suite a 2 048: sul
+ricevente una nota nata da una proposta è `active` senza un'uscita
+legittima. Smistamento (docs/caccia.md): il seme ricade su `822d60c`,
+**non cade** su `fase-v0.6.19` — il tag prima dell'ultima fase che ha
+toccato i suoi moduli — né su `fase-v0.6.20`, né su `4025938`; cade da
+`44c074c` in poi. **Nasce da questa fase: dalla strada veloce.**
 
-Il profilo dopo `44c074c` diceva che la strada veloce spendeva ancora
-sette istruzioni (34 µs su una ri-indicizzazione). `96de265` ne toglie
-tre: le ossa della nota si leggono prima delle sonde (una operazione sola,
-e non si chiede più niente), `apply` si salta se la nota non ha una riga
-di copia, e la scrittura locale non richiede la purga, che
-`refuse_purged_objects` ha già respinto.
+La forma: lo scrittore fa `propose`, `decide` rifiuto, `revert_decision`,
+`decide` accetto, poi una `patch`; al ricevente arrivano solo `propose`, il
+rifiuto e la `patch`, che si appoggia al rifiuto (le decisioni non spostano
+la testa visibile): una catena sola, di cui la `patch` è la punta. La
+`patch` rianima la nota, la sonda `deleted` non vede più niente, un
+`decide` non è fra le operazioni pesanti: la strada veloce salta la
+derivazione che l'avrebbe rimessa a `deleted`. La proprietà della strada
+veloce non genera questa forma. Non corretto: decide il revisore.
 
-### Il lotto (`d9abae9`, `f9c2180`)
+**Da non dimenticare.** `needs_replay` ha ancora un falso positivo: una
+scrittura col corpo cambiato fuori dalla strada veloce rifà il replay
+intero (lo stato è giusto, il tempo no). E un caso aperto per la caccia: se
+la mano concorrente arriva dopo lapide e riapertura scritte alla cieca, dal
+merge non nasce nessuna copia, e quel testo non sta da nessuna parte
+(identico su `fase-v0.6.20`; scenario in `v0621-h1-scenari.rs`, nella
+cartella di progetto).
 
-`Cell::put_notes(&[Note], actor) -> PutReport`: un lotto in **una
-transazione**, un'operazione per nota col contratto di `put_note`; una
-nota non valida fa fallire il lotto intero, e l'errore dice quale. La
-derivazione gira una volta per nota, alla fine. Una nota che il lotto
-scrive più di una volta deriva subito, come farebbe la sequenza: sopra una
-nota con un conflitto alle spalle la testa visibile non è l'operazione
-più recente, e la seconda stesura senza la derivazione in mezzo si
-appoggerebbe alla stessa testa della prima — due scritture concorrenti
-dove la sequenza ha una catena.
-
-Nel binding, `cell.putNotes(notes)`: ogni nota prende la strada di `put`
-(stato conservato, date d'importo, mai un duplicato), il rifiuto porta il
-codice che `put` darebbe per quella nota, con la posizione nel lotto e
-l'id davanti alle parole. Il contratto sta in `docs/node.md`.
-
-### Le misure
-
-`put_bench` e `lotto_bench`, 10 000 note, release, `nice -n 19`, mediana
-di tre corse, load sotto 4 in ogni corsa. Nella stessa sessione: la
-`fase-v0.6.20`, `0a4394d` (potatura e strada veloce) e `9f33d97` (il
-codice finale), uno dopo l'altro.
-
-| | v0.4.3 | v0.6.20 | `0a4394d` | `9f33d97` |
-|---|---:|---:|---:|---:|
-| nuove, note/s | 3 929 | 3 571 | 3 550 | 3 591 |
-| riindice, note/s | 3 664 | 2 166 | 2 406 | 2 438 |
-| riscritture, note/s | 3 603 | 0,40 | 2 365 | 2 425 |
-| tempo per nota, nuove | +0% | +10% | +11% | +9% |
-| tempo per nota, riindice | +0% | +69% | +52% | +50,3% |
-| tempo per nota, riscritture | +0% | ×9 104 | +52% | +48,6% |
-
-Le cifre della v0.4.3 vengono dalla prima misura (un'altra sessione):
-il confronto che conta, `fase-v0.6.20` contro il codice di oggi, sta
-nella stessa.
-
-Gli obiettivi della fase: nuove entro il +30%, riscritture entro il
-+50%. **Nuove entro** (+9%). **La riscrittura col corpo cambiato
-entro** (+48,6%, da ×9 104). **La ri-indicizzazione no di tre decimi**:
-2 438 note/s contro le 2 443 che servivano — sull'orlo, dentro il rumore
-di una corsa, ma non oltre. La rifinitura ha tolto meno di quanto
-promettevano le tre istruzioni: −10 µs per nota sulle riscritture e −5
-sulla ri-indicizzazione, ai limiti del rumore. Dove resta il tempo lo
-dice il profilo della ri-indicizzazione: il commit (47%), `apply_put`
-(38%, di cui la lingua 14%), la derivazione (8%).
-
-Il lotto, sullo stesso corpus: un lotto solo di 10 000 note fa **8 052
-note/s** sulle nuove (×2,24 contro la `put` una alla volta; 124 µs per
-nota, la metà della v0.4.3), 4 335 sulla ri-indicizzazione (×1,78; −15%
-contro la v0.4.3) e 4 287 sulle riscritture (×1,77; −16%). Diecimila
-note nuove in 1,24 secondi.
-
-### Le prove
-
-Suite del core sul codice finale, col seme del CI e 128 casi: **verde, 43
-binari, 418 test, 0 caduti** (8 ignorati). `fmt` e `clippy` puliti su
-ogni bersaglio. Contratto JS sull'addon finale: **69 pass**.
-
-I denti, ciascuno in un worktree con la sua cartella di build, e ogni
-seme verde sul codice buono:
-
-- **la strada veloce**: catena e copie aperte spenta insieme, seme minimo
-  `4753599254001964332` (ripetuto sul codice finale: stesso seme). La
-  condizione sulle copie aperte da sola e quella sull'ordine totale da
-  sola non la fanno cadere in 256 casi: la catena le implica. Restano nel
-  codice, col perché; decide il revisore se tenerle.
-- **il lotto**: «ogni nota deriva alla fine», seme minimo
-  `294207929560168450` (con la prova che il codice mutato era quello che
-  girava: la funzione mutata dice il suo nome a ogni chiamata); «solo
-  l'ultima stesura di una nota ripetuta», seme `1149273292672070`. Il
-  primo generatore (una storia senza conflitti) non vedeva il primo dente
-  in 256 casi: la proprietà ora ha alle spalle note con un conflitto.
-- **la potatura**: il seme `13144595116571598162` della caccia resta
-  verde, ma è una prova vuota: resta verde anche con ogni potatura
-  spenta. I testimoni sono i nove test di `tags_derived.rs`, uno per
-  strada, ciascuno rosso quando quella strada non pota.
-- **il commit della rifinitura, da solo** (`96de265`, senza il lotto):
-  verde — 177 test fra libreria, convergenza e `tags_derived`, seme del
-  CI.
-
-### Un test del contratto che ballava, e non per questa fase
-
-`H1: list() and get() speak the bin; the reopen brings the copy back` è
-andato rosso nei primi giri, poi dieci volte su cento in un ciclo a
-processi caldi. Non era il motore. Le due patch concorrenti del test
-cadevano nello **stesso millisecondo**, e l'ordine totale `(hlc, op_id)`
-— uguale su ogni dispositivo — faceva vincere la mano di A per via del
-nodo: stessa copia, col testo dell'altra mano, su A e su B; `verify`
-verde; e la copia tornava dal cestino intera, com'era prima. Il test
-presumeva che perdesse A. Stesso scenario, deterministico, sul tag
-`fase-v0.6.20`: identico. `9f33d97` fa dire al test quel che voleva
-dire: con la correzione, 0 rossi su 100 nello stesso ciclo.
-
-**Per la caccia, due osservazioni che questa fase non giudica.** Se la
-mano concorrente di B arriva ad A solo dopo che A ha messo la lapide e
-riaperto la nota alla cieca, dal merge non nasce nessuna copia: il testo
-di B non sta né nella nota né in una copia (identico sul tag). E il
-pareggio per nodo — due mani nello stesso millisecondo — non ha nessun
-testimone nel repo: la proprietà di convergenza lo evita apposta. Gli
-scenari sono in `v0621-h1-scenari.rs`, nella cartella di progetto.
-
-### Cosa resta
-
-- `needs_replay` ha ancora il falso positivo: una scrittura col corpo
-  cambiato che non prende la strada veloce (nota con più teste, oggetti in
-  attesa, operazioni pesanti) rifà il replay intero.
-- Per le note nuove il costo è il commit (57% sul profilo della
-  v0.6.20); il lotto lo paga una volta sola: 124 µs per nota contro 278.
-- Il «3×» di Homun sta nel suo `memoryCell`: lo verifica la sua sessione.
-- La caccia, la versione, il tag e la build sui tag: ai passi che li
-  fanno.
+**Cosa aspetta.** Dopo il giudizio: la correzione, e la caccia rifatta
+sulle proprietà che tocca; la versione `0.6.21-beta.1` con CHANGELOG e
+DESIGN § 11; il tag `fase-v0.6.21` sul commit della REPORT,
+`scripts/build-sha.sh`, gli SHA qui e in cima a `per-homun.md`. Il disco
+era sceso a 16 GB liberi: `cargo sweep --maxsize 15GB` e le due cartelle
+di `relay_cli` (punto 7) ne hanno liberati 11,6; la caccia ne ha presi
+due per la sua build in release. Ora 20 GB liberi, `target` 28 GB, di cui
+20 di cache incrementale in `target/debug/incremental`, che `sweep` non
+conta.
 
 ## v0.6.20 — la storia di prima della v0.6 migra come una sequenza
 
