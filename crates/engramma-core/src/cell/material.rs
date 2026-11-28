@@ -2017,7 +2017,7 @@ pub(crate) fn reconcile_after_local_write(
             continue;
         };
         if is_body_write(op, &nid) {
-            super::conflicts::after_body_write(tx, &nid, op)?;
+            super::conflicts::derive_after_body_write(tx, &nid, op)?;
         } else {
             super::conflicts::rederive_note(tx, &nid)?;
         }

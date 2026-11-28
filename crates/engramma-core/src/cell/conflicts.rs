@@ -1459,7 +1459,9 @@ fn scan_bones(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<Bone>, CellEr
 /// in one statement: the objects of the note that wait, the heavy
 /// operations above the cut ([`has_heavy_ops_above_cut`]: `?1` the
 /// object, `?2` the cut), the unsigned era ([`holds_unsigned_era`]), the
-/// lapide and the open copies (`?3`: the note).
+/// lapide, the OPEN copies and ALL the copies of the note (`?3`: the
+/// note — with no copy row at all, there is nothing to confirm or to
+/// close, and [`apply`] is not called).
 const FAST_PATH_PROBES: &str = concat!(
     "SELECT (SELECT COUNT(*) FROM pending_objects WHERE object = ?1), ",
     heavy_above_cut!(),
@@ -1467,7 +1469,8 @@ const FAST_PATH_PROBES: &str = concat!(
     unsigned_era!(),
     ",
      (SELECT COUNT(*) FROM notes WHERE id = ?3 AND status = 'deleted'),
-     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?3 AND open = 1)"
+     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?3 AND open = 1),
+     (SELECT COUNT(*) FROM conflict_copies WHERE original_id = ?3)"
 );
 
 /// v0.6.21 (F2, A): THE FAST PATH — the generalization of the
@@ -1476,6 +1479,12 @@ const FAST_PATH_PROBES: &str = concat!(
 /// one outcome only — the write is the visible head, and no copy is born
 /// nor closes — and the whole scan of the note (three times over, with the
 /// payloads: 83 µs on a re-index, REPORT v0.6.21) says nothing new.
+///
+/// The operations are read first, without their payloads ([`scan_bones`]):
+/// ONE — the write that just applied — and there is nothing to derive at
+/// all (the shortcut of v0.6.4, which `rederive_note` keeps for the
+/// writes that are not of the body: `single_op_note`). More than one, and
+/// the five conditions below are asked, in one statement.
 ///
 /// Five conditions, and each one is a case where only the derivation can
 /// answer. When one fails the path answers `false` and the derivation
@@ -1518,16 +1527,29 @@ fn one_chain_ending_here(
     original: &Ulid,
     arriving: &Op,
 ) -> Result<bool, CellError> {
+    let bones = scan_bones(tx, original)?;
+    if bones.len() <= 1 {
+        return Ok(true);
+    }
     let cut = super::registered_cut(tx)?;
-    let (pending, heavy, unsigned_era, deleted, open): (i64, i64, bool, i64, i64) = tx.query_row(
-        FAST_PATH_PROBES,
-        rusqlite::params![format!("note:{original}"), cut, original.to_string()],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-    )?;
+    let (pending, heavy, unsigned_era, deleted, open, copies): (i64, i64, bool, i64, i64, i64) = tx
+        .query_row(
+            FAST_PATH_PROBES,
+            rusqlite::params![format!("note:{original}"), cut, original.to_string()],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
     if pending > 0 || heavy > 0 || deleted > 0 || open > 0 {
         return Ok(false);
     }
-    let bones = scan_bones(tx, original)?;
     let by_hash: HashMap<String, usize> = bones
         .iter()
         .enumerate()
@@ -1556,25 +1578,29 @@ fn one_chain_ending_here(
         return Ok(false);
     }
     put_note_head(tx, original, Some(&arriving.content_hash))?;
-    apply(
-        tx,
-        original,
-        &Plan {
-            winner_body: None,
-            yield_to_restore: false,
-            copies: Vec::new(),
-        },
-    )?;
+    // the copies nobody wants any more go — when the note has a copy row
+    // at all; with none, `apply` would find nothing and write nothing
+    if copies > 0 {
+        apply(
+            tx,
+            original,
+            &Plan {
+                winner_body: None,
+                yield_to_restore: false,
+                copies: Vec::new(),
+            },
+        )?;
+    }
     #[cfg(test)]
     FAST_PATH_TAKEN.with(|n| n.set(n.get() + 1));
     Ok(true)
 }
 
-/// After a body write took the ARRIVAL fast path (or was written
-/// LOCALLY): the same derivation the replay pays. When the note needs
-/// the replay — or the derivation wants a state only the replay has —
-/// the object rematerializes from the whole set, and the derivation
-/// runs there.
+/// After a body write took the ARRIVAL fast path: the same derivation
+/// the replay pays. When the note needs the replay — or the derivation
+/// wants a state only the replay has — the object rematerializes from
+/// the whole set, and the derivation runs there. A LOCAL write enters
+/// the same road through [`derive_after_body_write`].
 pub(crate) fn after_body_write(
     tx: &Transaction<'_>,
     original: &Ulid,
@@ -1584,16 +1610,25 @@ pub(crate) fn after_body_write(
     if material::note_purged_in_set(tx, original)? {
         return Ok(());
     }
-    // ONE operation, the one that just applied: it is the only tip, the
-    // winner by construction, no loser exists to open a copy and no
-    // correction can differ (the note's body IS this write's). The bulk
-    // insert path (every note fresh) paid the whole derivation here —
-    // measured −14% on 10k puts against v0.6.3
-    if single_op_note(tx, original)? {
-        return Ok(());
-    }
-    // v0.6.21 (F2, A): the same step, wider — the note is ONE chain and
-    // this write is its tip (`one_chain_ending_here` says when)
+    derive_after_body_write(tx, original, arriving)
+}
+
+/// The derivation after a body write, the local one included
+/// (v0.6.21, A: on its own). A local write skips the question about the
+/// purge: `refuse_purged_objects` answered it for every object of the
+/// write before anything was minted (v0.6.9, I1), and asking it again
+/// was one of the seven statements a re-index paid to learn nothing.
+pub(crate) fn derive_after_body_write(
+    tx: &Transaction<'_>,
+    original: &Ulid,
+    arriving: &Op,
+) -> Result<(), CellError> {
+    // v0.6.21 (F2, A): the shortcut of the single operation, grown — ONE
+    // operation and there is nothing to derive (the bulk insert path paid
+    // the whole derivation here, measured −14% on 10k puts against
+    // v0.6.3); more, and the note is ONE chain with this write as its tip
+    // (`one_chain_ending_here` says when). The derivation below runs
+    // exactly as it did whenever the path answers false
     if one_chain_ending_here(tx, original, arriving)? {
         return Ok(());
     }
