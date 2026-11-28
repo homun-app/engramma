@@ -3986,6 +3986,22 @@ fn sync_run(cli: &Cli, action: &SyncAction) -> Result<(), CliError> {
             // no note text)
             let unsent = engramma_sync::sharedcell::unsent_events(&r)
                 .map_err(|e| CliError::internal(e.to_string()))?;
+            // v0.6.22: the objects that WAIT in each cell — an operation
+            // arrived that leans on what another device has not sent yet
+            // (a patch before its put, a restore before its version). It
+            // applies when that lands; until then it is counted here, so
+            // a wait is never mute
+            let waiting: Vec<(String, engramma_core::Waiting)> = cells
+                .iter()
+                .flat_map(|c| {
+                    let name = engramma_sync::serve::cell_name(&r, c.sync_id()).unwrap_or_default();
+                    c.cell()
+                        .waiting()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(move |w| (name.clone(), w))
+                })
+                .collect();
             if cli.json {
                 let rows: Vec<serde_json::Value> = cells
                     .iter()
@@ -4002,10 +4018,22 @@ fn sync_run(cli: &Cli, action: &SyncAction) -> Result<(), CliError> {
                             "epoch": epoch,
                             "unsent": unsent.iter()
                                 .filter(|(cell, ..)| *cell == name).count(),
+                            "waiting": waiting.iter()
+                                .filter(|(cell, ..)| *cell == name).count(),
                         })
                     })
                     .collect();
                 let mut v = serde_json::json!({ "devices": devices, "cells": rows });
+                if !waiting.is_empty() {
+                    v["waiting_objects"] = serde_json::json!(
+                        waiting
+                            .iter()
+                            .map(|(cell, w)| serde_json::json!({
+                                "cell": cell, "object": w.object, "since_op": w.since_op,
+                            }))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 if !unsent.is_empty() {
                     v["unsent_events"] = serde_json::json!(
                         unsent
@@ -4024,12 +4052,28 @@ fn sync_run(cli: &Cli, action: &SyncAction) -> Result<(), CliError> {
                     let head = engramma_sync::protocol::SyncedCell::head_seq(c);
                     let frontier = c.cell().stable_frontier().unwrap_or(0);
                     let epoch = c.current_epoch().unwrap_or(0);
+                    let name = engramma_sync::serve::cell_name(&r, c.sync_id()).unwrap_or_default();
                     println!(
-                        "cell \"{}\": head {head}, stable frontier {frontier}, \
+                        "cell \"{name}\": head {head}, stable frontier {frontier}, \
                          pending {}, epoch {epoch}",
-                        engramma_sync::serve::cell_name(&r, c.sync_id()).unwrap_or_default(),
                         (head - frontier).max(0)
                     );
+                    let here: Vec<&str> = waiting
+                        .iter()
+                        .filter(|(cell, ..)| *cell == name)
+                        .map(|(_, w)| w.object.as_str())
+                        .collect();
+                    if !here.is_empty() {
+                        let mut shown: Vec<&str> = here.iter().take(5).copied().collect();
+                        if here.len() > shown.len() {
+                            shown.push("…");
+                        }
+                        println!(
+                            "  waiting {} for operations that have not arrived yet: {}",
+                            here.len(),
+                            shown.join(", ")
+                        );
+                    }
                 }
             }
             Ok(())

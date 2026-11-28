@@ -11,8 +11,9 @@ mod common;
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 
+use engramma_core::cell::ops::OpKind;
 use engramma_core::format::{At, Lang, Note, NoteType};
-use engramma_core::{Cell, Confidence, Status};
+use engramma_core::{Cell, Confidence, NotePatch, Status};
 
 fn note(n: u16, body: &str) -> Note {
     let t = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* fixed */);
@@ -207,6 +208,105 @@ fn invite_and_join_share_the_cells() {
 }
 
 /// A REFUSED SAS on one side leaves no add anywhere.
+/// v0.6.22: what WAITS is not mute. An operation that leans on what has
+/// not arrived yet — a patch before its put — is stored, and `sync
+/// status` counts it: on the line of its cell, and in `--json` (with
+/// the object and the operation that waits). The count goes when the put
+/// lands.
+#[test]
+fn sync_status_shows_what_waits() {
+    let a = Root::new("root-waiting");
+    let cell = Cell::create(
+        &a.root.join("cells").join("memoria.sqlite"),
+        "memoria",
+        "cli",
+    )
+    .unwrap(/* t */);
+    cell.put_note(&note(1, "la prima nota"), "cli")
+        .unwrap(/* t */);
+    drop(cell);
+    let (ok, _, err) = run(&a.root, &["sync", "share", "memoria"], b"");
+    assert!(ok, "sync share: {err}");
+    // nothing waits
+    let (ok, out, err) = run(&a.root, &["--json", "sync", "status"], b"");
+    assert!(ok, "sync status: {err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect(/* t */ "json");
+    assert_eq!(v["cells"][0]["waiting"], 0, "nothing waits: {out}");
+    assert!(v.get("waiting_objects").is_none(), "{out}");
+
+    // another device's patch arrives before its put: the patch alone
+    let scratch = common::test_dir();
+    let other = Cell::create(
+        &scratch.path().join("altrove.sqlite"),
+        "altrove",
+        "altro",
+    )
+    .unwrap(/* t */);
+    let theirs = note(2, "la nota di un altro dispositivo");
+    other.put_note(&theirs, "altro").unwrap(/* t */);
+    other
+        .patch_note(
+            &theirs.id,
+            &NotePatch {
+                title: Some(Some("il titolo ritoccato".into())),
+                ..Default::default()
+            },
+            "altro",
+        )
+        .unwrap(/* t */);
+    let ops = other.ops().unwrap(/* t */);
+    let of = |kind: OpKind| {
+        ops.iter()
+            .find(|o| o.kind == kind)
+            .cloned()
+            .expect(/* t */ "the op")
+    };
+    let (put, patch) = (of(OpKind::PutNote), of(OpKind::PatchNote));
+    let cell = a.cell("memoria");
+    assert!(
+        cell.ingest_op(&patch).expect(/* t */ "the patch is stored"),
+        "new to the cell"
+    );
+    assert_eq!(cell.waiting().expect(/* t */ "what waits").len(), 1);
+    drop(cell);
+
+    let (ok, out, err) = run(&a.root, &["sync", "status"], b"");
+    assert!(ok, "sync status: {err}");
+    assert!(
+        out.contains("waiting 1 for operations that have not arrived yet: note:"),
+        "the line says what waits: {out}"
+    );
+    let (ok, out, err) = run(&a.root, &["--json", "sync", "status"], b"");
+    assert!(ok, "sync status: {err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect(/* t */ "json");
+    assert_eq!(v["cells"][0]["waiting"], 1, "{out}");
+    assert_eq!(
+        v["waiting_objects"][0]["object"],
+        format!("note:{}", theirs.id),
+        "{out}"
+    );
+    assert_eq!(v["waiting_objects"][0]["cell"], "memoria", "{out}");
+    assert_eq!(
+        v["waiting_objects"][0]["since_op"],
+        patch.op_id.to_string(),
+        "{out}"
+    );
+
+    // the put lands: nothing waits any more
+    let cell = a.cell("memoria");
+    cell.ingest_op(&put).expect(/* t */ "the put lands");
+    assert!(cell.waiting().expect(/* t */ "what waits").is_empty());
+    drop(cell);
+    let (ok, out, err) = run(&a.root, &["sync", "status"], b"");
+    assert!(ok, "sync status: {err}");
+    assert!(!out.contains("waiting"), "nothing waits: {out}");
+    let (ok, out, err) = run(&a.root, &["--json", "sync", "status"], b"");
+    assert!(ok, "sync status: {err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect(/* t */ "json");
+    assert_eq!(v["cells"][0]["waiting"], 0, "{out}");
+    assert!(v.get("waiting_objects").is_none(), "{out}");
+}
+
 #[test]
 fn a_refused_sas_leaves_no_add() {
     let a = Root::new("root-c");
