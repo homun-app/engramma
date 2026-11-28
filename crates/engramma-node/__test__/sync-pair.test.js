@@ -725,8 +725,10 @@ test('G2: a deleted note hides its copies; conflict(copyId) says originalDeleted
     await b.cmd('runOnce');
     await b.cmd('cell', { cell: 'memoria' });
 
-    // the conflict: A's EARLIER human hand loses, B's later wins — the
-    // copy is active and visible
+    // the conflict: two concurrent human hands — which one loses is the
+    // total order's word (B's later hand, as a rule; in the same
+    // millisecond the device id decides: see H1, below). The copy is
+    // active and visible
     await a.cmd('patch', { cell: 'memoria', id: put.id, body: 'occhiello turchino' });
     await b.cmd('patch', { cell: 'memoria', id: put.id, body: 'la mano umana al lavoro' });
     await a.cmd('runOnce');
@@ -736,7 +738,14 @@ test('G2: a deleted note hides its copies; conflict(copyId) says originalDeleted
     const list = await a.cmd('conflicts', { cell: 'memoria' });
     assert.equal(list.length, 1, `one open copy: ${JSON.stringify(list)}`);
     const copyId = list[0].copyId;
-    const found = await a.cmd('search', { cell: 'memoria', text: 'occhiello turchino' });
+    // the copy's text is the LOSER's, whoever the loser is (v0.6.21: the
+    // test once presumed B's win, and went red about once in twenty)
+    const whole = (await a.cmd('get', { cell: 'memoria', id: copyId })).body;
+    assert.ok(
+      whole === 'occhiello turchino' || whole === 'la mano umana al lavoro',
+      `the copy carries one hand's text: ${whole}`,
+    );
+    const found = await a.cmd('search', { cell: 'memoria', text: whole });
     assert.ok(found.some((h) => h.id === copyId), 'before the delete the copy is searchable');
 
     // the bin: the original goes, and its copy follows the lapide
@@ -748,11 +757,11 @@ test('G2: a deleted note hides its copies; conflict(copyId) says originalDeleted
     for (const peer of [a, b]) {
       const hidden = await peer.cmd('conflicts', { cell: 'memoria' });
       assert.equal(hidden.length, 0, `the bin hides the copy: ${JSON.stringify(hidden)}`);
-      const hits = await peer.cmd('search', { cell: 'memoria', text: 'occhiello turchino' });
+      const hits = await peer.cmd('search', { cell: 'memoria', text: whole });
       assert.ok(hits.every((h) => h.id !== copyId), 'the bin answers no search');
       const wide = await peer.cmd('search', {
         cell: 'memoria',
-        text: 'occhiello turchino',
+        text: whole,
         wide: true,
       });
       assert.ok(wide.every((h) => h.id !== copyId), 'not even the owner wide view searches the bin');
@@ -761,7 +770,7 @@ test('G2: a deleted note hides its copies; conflict(copyId) says originalDeleted
       assert.equal(detail.copyId, copyId);
       assert.equal(detail.originalId, put.id);
       assert.equal(detail.originalDeleted, true, 'the lapide is named');
-      assert.equal(detail.copyBody, 'occhiello turchino', 'the text is still a choice');
+      assert.equal(detail.copyBody, whole, 'the text is still a choice');
     }
   } finally {
     await a.quit();
