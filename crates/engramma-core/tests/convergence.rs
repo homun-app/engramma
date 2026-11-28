@@ -2748,12 +2748,14 @@ fn the_fleet_with_decisions_converges_with(
 }
 
 /// v0.6.22: the seeds this property's history recorded, fixed cases
-/// from here (the pattern of `the_fast_path_seeds_stay_green`). Three
-/// BITE — each one found by a dente (`v0622-dente.sh` in the notes out
-/// of the repo): a piece of the correction switched off in a worktree,
-/// and the property fell there, with that seed. On the good code they
-/// are green; with the piece off they fall again. Each seed replays
-/// through the body, as `scripts/seme-sul-tag.sh` does.
+/// from here (the pattern of `the_fast_path_seeds_stay_green`). Each one
+/// replays through the body, as `scripts/seme-sul-tag.sh` does: the red
+/// of the tappa 1 and of the tappa 2 (`the_decisions_fleet_red_seeds`),
+/// and the seeds that BITE under a dente (`the_decisions_fleet_dente_seeds`,
+/// `v0622-dente.sh` in the notes out of the repo: a piece of the
+/// correction switched off in a worktree, and the property falls there).
+/// Every number here was read from a log or from proptest's own output,
+/// never copied by eye — two were, and were wrong.
 #[test]
 fn the_decisions_fleet_seeds_stay_green() {
     for (seed, bites) in the_decisions_fleet_dente_seeds() {
@@ -2761,42 +2763,44 @@ fn the_decisions_fleet_seeds_stay_green() {
             panic!("the_fleet_with_decisions_converges (seed {seed}, the dente of {bites}): {e:?}")
         });
     }
-    // …and the red of the tappa 1 stays: green here, as it turned with
-    // the correction
     for seed in the_decisions_fleet_red_seeds() {
         the_fleet_with_decisions_converges_body(seed)
             .unwrap_or_else(|e| panic!("the_fleet_with_decisions_converges (seed {seed}): {e:?}"));
     }
 }
 
-/// The seeds that BITE (v0.6.22, tappa 2): one per dente, the minimal
-/// failing input of a 2 048-case run of the mutated engine with the
-/// generator's seed 20261124 — `confirm`, the refusal of the v0.6.21
-/// back in `apply_confirm`; `lapide`, a header patch or a status that
-/// no longer asks the lapide; `accetto`, an accept over a proposal in
-/// the bin refused again (the REPORT).
+/// The seeds that BITE (v0.6.22, tappa 2): the minimal failing input of
+/// a 2 048-case run of the mutated engine with the generator's seed
+/// 20261124 — green on the good code, red with the piece off.
 fn the_decisions_fleet_dente_seeds() -> Vec<(u64, &'static str)> {
     vec![
+        // `confirm`: the refusal of the v0.6.21 back in `apply_confirm`
         (5_745_981_099_630_526_568, "confirm"),
+        // `lapide`: a header patch or a status that no longer asks the lapide
         (17_263_832_391_460_775_066, "lapide"),
-        (9_150_555_582_332_980_295, "accetto"),
     ]
 }
 
-/// The seeds of the red of the tappa 1 (v0.6.22): the four the hunt of
-/// the v0.6.21 met in `the_fast_path_equals_the_derivation` — the same
-/// story of the decisions — where the settle refused a `confirm` (the
-/// REPORT). They were recorded with nine stories in `decision_round`;
-/// the tenth (the lapide against a hand that did not see it) redraws
-/// their rounds, so they no longer meet the refusal under the dente of
-/// `confirm`: they stay as the history of the tappa, and the three that
-/// bite are above.
+/// The seeds of the red of this phase (v0.6.22). The tappa 1, on the
+/// engine of the v0.6.21: the four the hunt of the v0.6.21 met in
+/// `the_fast_path_equals_the_derivation` — the same story of the
+/// decisions —, where the settle refused a `confirm` (read from
+/// `target/caccia/20261128-075947`, the rows that print `REFUSED on
+/// device`); and the minimum of the 128 cases of the CI seed. They were
+/// recorded with nine stories in `decision_round`; the tenth (the lapide
+/// against a hand that did not see it) redraws their rounds. The tappa
+/// 2: the fleet found one more past its 512th case, on the corrected
+/// engine — the HEAD of a note closed by a reject leaned on a word the
+/// lapide held (`conflicts::visible_head_index`; by hand in
+/// `a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word`).
 fn the_decisions_fleet_red_seeds() -> Vec<u64> {
     vec![
         18_352_608_293_549_994_975,
         11_978_694_565_083_664_457,
         5_382_033_571_426_912_732,
         5_595_883_564_553_432_155,
+        18_352_573_288_727_657_730,
+        9_150_555_582_332_980_295,
     ]
 }
 

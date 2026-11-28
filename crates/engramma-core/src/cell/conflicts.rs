@@ -369,6 +369,10 @@ struct NoteOpRow {
     parent: Option<usize>,
     /// `Some` iff this op is a body write whose payload is here.
     body: Option<BodyFacts>,
+    /// v0.6.22: is this op a LAPIDE — a `delete_note`, or the reject of a
+    /// proposal (a `decide` whose body the cut forgot is taken for one,
+    /// as `material::tombstone_rule` takes it)?
+    lapide: bool,
 }
 
 struct BodyFacts {
@@ -530,6 +534,15 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
                 // Rare before K1 — a supersede-born note whose old side was
                 // purged did not materialize at all under the whole-operation
                 // dominance — and common now: the new note lives
+                let lapide = kind == OpKind::DeleteNote
+                    || (kind == OpKind::Decide
+                        && body_json.as_deref().is_none_or(|b| {
+                            serde_json::from_str::<serde_json::Value>(b)
+                                .ok()
+                                .is_some_and(|v| {
+                                    v.get("decision").and_then(|d| d.as_str()) == Some("reject")
+                                })
+                        }));
                 let body = body_json
                     .filter(|_| {
                         matches!(
@@ -577,6 +590,7 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
                     kind,
                     parent,
                     body,
+                    lapide,
                 })
             },
         )
@@ -818,12 +832,35 @@ fn inherits_flag(rows: &[NoteOpRow], seeds: &[bool]) -> Vec<bool> {
 /// lapide, or on whoever after it left it closed (its own rule, kept).
 /// No applied body write at all (the degenerate note, or a lapide that
 /// erased them): today's rule, the newest operation of the note.
+///
+/// v0.6.22: the line a closed note leans on is the ONE `tombstone_rule`
+/// judges — rooted at the NEWEST lapide, which is a `delete_note` or the
+/// reject of a proposal. It was rooted at every `delete_note`, and knew
+/// no reject: a proposal refused and then retouched by a hand that had
+/// not seen the refusal stayed in the bin with NO head, the local write
+/// fell back on «the newest operation» — the retouch, a word the lapide
+/// holds — leaned on it, and applied where every other copy held it (the
+/// fleet with the decisions, seed `9150555582332980295`: three devices in
+/// the bin, the writer's out).
 fn visible_head_index(rows: &[NoteOpRow], winner: Option<usize>, deleted: bool) -> Option<usize> {
     if rows.is_empty() {
         return None;
     }
+    let newest = |a: &(usize, &NoteOpRow), b: &(usize, &NoteOpRow)| {
+        (a.1.hlc.as_str(), a.1.op_id.to_string())
+            .cmp(&(b.1.hlc.as_str(), b.1.op_id.to_string()))
+            .then(a.0.cmp(&b.0))
+    };
     let qualifies: Vec<bool> = if deleted {
-        let seeds: Vec<bool> = rows.iter().map(|r| r.kind == OpKind::DeleteNote).collect();
+        let mut seeds = vec![false; rows.len()];
+        if let Some((l, _)) = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.lapide)
+            .max_by(newest)
+        {
+            seeds[l] = true;
+        }
         inherits_flag(rows, &seeds)
     } else if let Some(w) = winner {
         let mut seeds = vec![false; rows.len()];

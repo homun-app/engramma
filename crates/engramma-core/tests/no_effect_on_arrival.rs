@@ -1779,3 +1779,119 @@ fn a_status_on_a_pure_conflict_copy_after_its_lapide_is_held() {
         );
     }
 }
+
+/// v0.6.22 (tappa 2; the fleet found it past its 512th case, seed
+/// `9150555582332980295`): the HEAD of a closed note. A proposal is
+/// refused; a third device, which had not seen the refusal, retouches
+/// the title — a word the lapide holds. When the refusal reaches that
+/// device the proposal is in the bin, and a local write there must lean
+/// on the LAPIDE. The head derivation rooted the closed line at every
+/// `delete_note` and knew no reject: the note had no head, the local
+/// write fell back on «the newest operation» — the retouch —, leaned
+/// on it, and applied on the writer ALONE, where every other copy held
+/// it: three devices in the bin, the writer's out, and no refusal
+/// anywhere. One rule now: the line a closed note leans on is the one
+/// `tombstone_rule` judges.
+#[test]
+fn a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word() {
+    let d = two_devices("testa");
+    let (c, wc) = common::cell_with("testac");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9401, "la proposta di 1", "mcp:a");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the proposal lands on B");
+    assert!(
+        deliver(&d.a, &c).is_empty(),
+        "the init, the policy and the proposal land on C"
+    );
+    // B refuses; C, which did not see it, retouches the title; then the
+    // refusal reaches C — out of order there: the proposal goes to the bin
+    d.wb.store(K + 20, Ordering::SeqCst);
+    let reject =
+        d.b.decide(&x, &a_reject(), "user@b")
+            .expect(/* t */ "the reject on B")
+            .to_string();
+    wc.store(K + 30, Ordering::SeqCst);
+    c.patch_note(
+        &x,
+        &NotePatch {
+            title: Some(Some("il titolo di 3".into())),
+            ..Default::default()
+        },
+        "user",
+    )
+    .expect(
+        /* t */ "on C the proposal is in the queue: the retouch is valid",
+    );
+    assert!(deliver(&d.b, &c).is_empty(), "the refusal lands on C");
+    assert_eq!(status(&c, &x), "deleted", "C: in the bin, the retouch held");
+    let lapide = the_op(&d.b, OpKind::Decide)
+        .content_hash
+        .get(..8)
+        .expect(/* t */ "a hash")
+        .to_string();
+    let head = |cell: &Cell| -> Option<String> {
+        cell.debug_column(&format!(
+            "SELECT substr(content_hash, 1, 8) FROM note_heads WHERE note_id = '{x}'"
+        ))
+        .expect(/* t */ "the head")
+        .first()
+        .cloned()
+    };
+    assert_eq!(
+        head(&c).as_deref(),
+        Some(lapide.as_str()),
+        "C: the head of the closed proposal is the lapide — not the retouch it holds"
+    );
+    // C, which holds the lapide, takes the proposal out with a status:
+    // the write leans on the LAPIDE — never on the retouch it holds
+    wc.store(K + 40, Ordering::SeqCst);
+    c.set_status(&x, Status::Active, "user")
+        .expect(/* t */ "a status over the lapide the writer holds");
+    let status_op = the_op(&c, OpKind::SetStatus);
+    assert_eq!(
+        status_op.base.as_deref().map(|b| b.get(..8).unwrap_or(b)),
+        Some(lapide.as_str()),
+        "C: the local write leaned on the lapide"
+    );
+    // everything travels: ONE state on the three devices, `verify` green
+    let mut refused = Vec::new();
+    for _ in 0..2 {
+        for r in deliver(&d.a, &c) {
+            refused.push(format!("device C refused {r}"));
+        }
+        for r in deliver(&d.b, &c) {
+            refused.push(format!("device C refused {r}"));
+        }
+        for r in deliver(&c, &d.a) {
+            refused.push(format!("device A refused {r}"));
+        }
+        for r in deliver(&c, &d.b) {
+            refused.push(format!("device B refused {r}"));
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    let digest = d.a.replicated_digest().expect(/* t */ "the digest");
+    for (who, cell) in [("A", &d.a), ("B", &d.b), ("C", &c)] {
+        assert_eq!(
+            cell.replicated_digest().expect(/* t */ "the digest"),
+            digest,
+            "device {who}: another state"
+        );
+        assert_eq!(
+            status(cell, &x),
+            "active",
+            "device {who}: the status reopened it — the writer holds the lapide"
+        );
+        assert_eq!(
+            queue(cell, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue keeps its word"
+        );
+        let vr = cell.verify().expect(/* t */ "verify");
+        assert!(
+            vr.ok(),
+            "device {who}: verify sees something: {:?}",
+            vr.mismatch
+        );
+    }
+}
