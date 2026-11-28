@@ -228,6 +228,17 @@ pub struct PurgeReport {
     pub pending: Vec<String>,
 }
 
+/// v0.6.21 (F3): what a lot of [`Cell::put_notes`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PutReport {
+    /// The notes of the lot — one operation each.
+    pub notes: usize,
+    /// The notes the lot created (their id was not in the cell).
+    pub created: usize,
+    /// The notes the lot rewrote (the id was there: never a duplicate).
+    pub rewritten: usize,
+}
+
 /// How a compaction keeps its restart point (v0.3.2, P0.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CompactOptions {
@@ -2077,6 +2088,98 @@ impl Cell {
             actor,
             Value::Object([("note".to_string(), note.to_json())].into_iter().collect()),
         )
+    }
+
+    /// v0.6.21 (F3): write a LOT of notes — the backfill of a history — in
+    /// ONE transaction. The contract is [`Cell::put_note`]'s for every note
+    /// of the lot: a deterministic id, a note that exists is rewritten and
+    /// never duplicated, one operation per note with its own identity and
+    /// its own signature. An invalid note fails the WHOLE lot — nothing is
+    /// written — and the error says which note it was.
+    ///
+    /// The conflict derivation runs once per note, not after every
+    /// operation: it is the expensive part of a write that is not the
+    /// note's own step, and a lot of fresh notes has nothing to derive
+    /// until its end. A note the lot writes more than once derives as it
+    /// goes, exactly as a sequence of `put_note` would: its later
+    /// operations lean on what the derivation of the earlier ones wrote.
+    ///
+    /// # Errors
+    /// [`CellError::Invalid`] for a note `put_note` would refuse (the lot
+    /// names it); [`CellError::NotePurged`] for a note the set forgot;
+    /// [`CellError::Db`] on SQL failure. Nothing is written on any of them.
+    pub fn put_notes(&self, notes: &[Note], actor: &str) -> Result<PutReport, CellError> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .map_err(|_| CellError::Db("write lock poisoned".into()))?;
+        // a plain `&mut Inner`: the transaction borrows the connection
+        // while the clock and the signer are read beside it
+        let mut inner = self.lock()?;
+        let inner = &mut *inner;
+        // v0.6.3 (C5.3): the gate answers before the write — under the
+        // write lock, so the arm and the write are one step
+        if let Some(gate) = inner.signer_gate.clone()
+            && let Some(signer) = gate()
+        {
+            inner.signer = Some(signer);
+        }
+        let mut report = PutReport::default();
+        if notes.is_empty() {
+            return Ok(report);
+        }
+        // the ids and the salts are minted BEFORE the transaction opens
+        // (the minter never leans on it, and the borrow stays split by
+        // field), one pair per note
+        let minted: Vec<(Ulid, [u8; 16])> = notes
+            .iter()
+            .map(|_| mint_ids(inner))
+            .collect::<Result<_, _>>()?;
+        // how many times the lot writes each note
+        let mut times: HashMap<Ulid, usize> = HashMap::new();
+        for note in notes {
+            *times.entry(note.id).or_default() += 1;
+        }
+        let tx = inner
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut appended: Vec<Op> = Vec::with_capacity(notes.len());
+        // the operation of each note the lot writes once: the derivation
+        // runs on it, at the end
+        let mut last_of: Vec<Op> = Vec::new();
+        for (note, minted) in notes.iter().zip(minted) {
+            let (op, existed) = append_local_op(
+                &tx,
+                &mut inner.clock,
+                inner.signer.as_ref(),
+                LocalWrite {
+                    kind: OpKind::PutNote,
+                    note_id: Some(note.id),
+                    actor,
+                    payload: serde_json::json!({ "note": note.to_json() }),
+                },
+                minted,
+            )
+            .map_err(|e| the_note_at_fault(e, &note.id))?;
+            if existed {
+                report.rewritten += 1;
+            } else {
+                report.created += 1;
+            }
+            if times[&note.id] > 1 {
+                material::reconcile_after_local_write(&tx, &op)?;
+            } else {
+                last_of.push(op.clone());
+            }
+            appended.push(op);
+        }
+        for op in &last_of {
+            material::reconcile_after_local_write(&tx, op)?;
+        }
+        tx.commit()?;
+        report.notes = notes.len();
+        local_write_committed(inner, &appended);
+        Ok(report)
     }
 
     /// Apply a partial update to a note.
@@ -4639,21 +4742,41 @@ fn refuse_purged_objects(
     Ok(())
 }
 
-fn execute_op(
-    inner: &mut Inner,
+/// What a LOCAL write is before it has an identity (v0.6.21, F3): the
+/// kind, the note it is about, the author and the payload. The identity
+/// — the id, the HLC, the salt, the signature — is minted and sealed by
+/// [`append_local_op`], whoever calls it.
+struct LocalWrite<'a> {
     kind: OpKind,
     note_id: Option<Ulid>,
-    actor: &str,
+    actor: &'a str,
     payload: Value,
-) -> Result<Ulid, CellError> {
-    let (op_id, salt) = mint_ids(inner)?;
-    let tx = inner
-        .conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+}
+
+/// Build and append one LOCAL operation inside an open transaction, and
+/// apply it: the write's own step, before the derivation and before the
+/// commit. `minted` — the id and the salt — was minted BEFORE the
+/// transaction opened. Back come the operation and whether its note was
+/// already there. (v0.6.21, F3: `execute_op` and `put_notes` share this
+/// step — one operation, one identity, one signature, whoever calls.)
+fn append_local_op(
+    tx: &rusqlite::Transaction<'_>,
+    clock: &mut HlcClock,
+    signer: Option<&Arc<dyn ops::Signer>>,
+    write: LocalWrite<'_>,
+    minted: (Ulid, [u8; 16]),
+) -> Result<(Op, bool), CellError> {
+    let LocalWrite {
+        kind,
+        note_id,
+        actor,
+        payload,
+    } = write;
+    let (op_id, salt) = minted;
     // v0.6.9 (I1): before anything is minted or leaned on, the purged-id
     // rule has its word — every note this write holds as its object must
     // be one the set did not forget
-    refuse_purged_objects(&tx, kind, note_id, &payload)?;
+    refuse_purged_objects(tx, kind, note_id, &payload)?;
     // Inside the write transaction: align with the newest HLC in the log
     // before ticking. Another process may have written since we opened
     // (the daemon and the CLI share a cell); without this, an operation
@@ -4665,15 +4788,15 @@ fn execute_op(
     if let Some(s) = logged
         && let Ok(h) = Hlc::parse(&s)
     {
-        inner.clock.observe(&h);
+        clock.observe(&h);
     }
-    let mut hlc = inner.clock.tick();
+    let mut hlc = clock.tick();
     // the author enters the identity (v0.6.1, R1): when the signer is
     // armed, the HLC node of a LOCAL operation is the DEVICE id — the
     // clock keeps its physical part and counter, only the node changes.
     // The gate demands `device == hlc.node` on every signed operation;
     // the machine id would name the wrong author forever.
-    if let Some(signer) = &inner.signer {
+    if let Some(signer) = signer {
         hlc.node = signer.device_id();
     }
     let (prev_seq, prev_hash): (i64, String) = tx
@@ -4690,6 +4813,7 @@ fn execute_op(
     // loser's copy close without its text living anywhere: the reviewer's
     // R4 and R1). The derivation writes the head (schema 22); the write
     // reads it with one indexed probe.
+    let mut existed = false;
     let base = if let Some(id) = note_id {
         // a note that does not exist yet has nothing to lean on: the
         // indexed probe skips the join for every fresh note (the common
@@ -4698,7 +4822,8 @@ fn execute_op(
         let exists: i64 = tx
             .prepare_cached("SELECT COUNT(*) FROM notes WHERE id = ?1")?
             .query_row([id.to_string()], |r| r.get(0))?;
-        if exists == 0 {
+        existed = exists > 0;
+        if !existed {
             None
         } else {
             let head: Option<String> = tx
@@ -4736,15 +4861,91 @@ fn execute_op(
         base,
         body: payload,
         salt: salt.to_vec(),
-        device: inner.signer.as_ref().map(|s| s.device_id()),
+        device: signer.map(|s| s.device_id()),
         sig: None,
     })?;
-    if let Some(signer) = &inner.signer {
+    if let Some(signer) = signer {
         op.sig = Some(signer.sign(op.content_hash.as_bytes()));
     }
     op.seq = prev_seq + 1;
     op.seal(&prev_hash);
-    ops::apply(&tx, &op)?;
+    ops::apply(tx, &op)?;
+    Ok((op, existed))
+}
+
+/// The bookkeeping of a committed local write (v0.6.21, F3: on its own —
+/// `execute_op` does it for one operation, `put_notes` for a lot).
+fn local_write_committed(inner: &mut Inner, ops: &[Op]) {
+    // The graph index follows the same writes (v0.3): manual edges and
+    // anything that reshapes entities need a rebuild, a note write only
+    // patches that note's declared edges into the overlay.
+    // The language histogram (v0.5.3, P0) is cheaper to invalidate than to
+    // patch: any write may have changed a note's language or status.
+    inner.lang_hist_dirty = true;
+    for op in ops {
+        match op.kind {
+            OpKind::Link | OpKind::Unlink | OpKind::Purge => inner.graph_dirt.global = true,
+            _ => {
+                if let Some(id) = op.note_id {
+                    inner.graph_dirt.notes.push(id);
+                }
+                if op.kind == OpKind::Supersede
+                    && let Some(new_id) = op
+                        .body
+                        .as_ref()
+                        .and_then(|b| b.get("note"))
+                        .and_then(|n| n.get("id"))
+                        .and_then(Value::as_str)
+                        .and_then(|s| Ulid::from_string(s).ok())
+                {
+                    inner.graph_dirt.notes.push(new_id);
+                }
+            }
+        }
+    }
+    // v0.3.1 (P0.2): a pending purge scrub retries its checkpoint on every
+    // write. Best effort by design: a busy checkpoint must not fail an
+    // unrelated write — it simply stays pending.
+    if !inner.pending_scrub.is_empty() && wal_checkpoint(&inner.conn).unwrap_or(false) {
+        inner.pending_scrub.clear();
+    }
+}
+
+/// The lot fails whole, and the error says WHICH note: a refusal gets the
+/// note's id in front of its words. What already names it, and what is not
+/// the note's own (`NotePurged`, the database), stays as it is.
+fn the_note_at_fault(e: CellError, id: &Ulid) -> CellError {
+    match e {
+        CellError::Invalid(msg) if !msg.contains(&id.to_string()) => {
+            CellError::Invalid(format!("note {id}: {msg}"))
+        }
+        other => other,
+    }
+}
+
+fn execute_op(
+    inner: &mut Inner,
+    kind: OpKind,
+    note_id: Option<Ulid>,
+    actor: &str,
+    payload: Value,
+) -> Result<Ulid, CellError> {
+    let minted = mint_ids(inner)?;
+    let tx = inner
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (op, _) = append_local_op(
+        &tx,
+        &mut inner.clock,
+        inner.signer.as_ref(),
+        LocalWrite {
+            kind,
+            note_id,
+            actor,
+            payload,
+        },
+        minted,
+    )?;
     // v0.6.3 (C1): the conflict set re-derives on a LOCAL write too — the
     // same reconciliation the arrival fast path pays, under the same
     // premise (newest of its note, base at the head). Without this, a
@@ -4761,38 +4962,8 @@ fn execute_op(
     {
         st.idx.remove(&id.to_string());
     }
-    // The graph index follows the same writes (v0.3): manual edges and
-    // anything that reshapes entities need a rebuild, a note write only
-    // patches that note's declared edges into the overlay.
-    // The language histogram (v0.5.3, P0) is cheaper to invalidate than to
-    // patch: any write may have changed a note's language or status.
-    inner.lang_hist_dirty = true;
-    match kind {
-        OpKind::Link | OpKind::Unlink | OpKind::Purge => inner.graph_dirt.global = true,
-        _ => {
-            if let Some(id) = note_id {
-                inner.graph_dirt.notes.push(id);
-            }
-            if kind == OpKind::Supersede
-                && let Some(new_id) = op
-                    .body
-                    .as_ref()
-                    .and_then(|b| b.get("note"))
-                    .and_then(|n| n.get("id"))
-                    .and_then(Value::as_str)
-                    .and_then(|s| Ulid::from_string(s).ok())
-            {
-                inner.graph_dirt.notes.push(new_id);
-            }
-        }
-    }
-    // v0.3.1 (P0.2): a pending purge scrub retries its checkpoint on every
-    // write. Best effort by design: a busy checkpoint must not fail an
-    // unrelated write — it simply stays pending.
-    if !inner.pending_scrub.is_empty() && wal_checkpoint(&inner.conn).unwrap_or(false) {
-        inner.pending_scrub.clear();
-    }
-    Ok(op_id)
+    local_write_committed(inner, std::slice::from_ref(&op));
+    Ok(op.op_id)
 }
 
 /// Read a note through any transaction-ish handle.
