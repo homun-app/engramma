@@ -2779,12 +2779,16 @@ fn the_fleet_with_decisions_converges_with(
 /// never copied by eye — two were, and were wrong.
 #[test]
 fn the_decisions_fleet_seeds_stay_green() {
+    // the seed in play is said BEFORE it runs: a refusal at a settle is
+    // a panic inside the body, and the line under it names the case
     for (seed, bites) in the_decisions_fleet_dente_seeds() {
+        eprintln!("the_decisions_fleet_seeds: seed {seed} (the dente of {bites})");
         the_fleet_with_decisions_converges_body(seed).unwrap_or_else(|e| {
             panic!("the_fleet_with_decisions_converges (seed {seed}, the dente of {bites}): {e:?}")
         });
     }
     for seed in the_decisions_fleet_red_seeds() {
+        eprintln!("the_decisions_fleet_seeds: seed {seed} (the red of the phase)");
         the_fleet_with_decisions_converges_body(seed)
             .unwrap_or_else(|e| panic!("the_fleet_with_decisions_converges (seed {seed}): {e:?}"));
     }
