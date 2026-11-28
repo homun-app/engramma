@@ -208,3 +208,68 @@ fn cli_purge_reaches_the_view_or_exits_five() {
         }
     }
 }
+
+/// v0.6.22 (tappa 3): `engramma verify` is an audit — it never writes. On
+/// a cell an OLDER engine derived (the core's golden `v0621-lapide`,
+/// written by the engine of the v0.6.21) it says that the cell awaits
+/// the rebuild of its derived state, and leaves the file as it found it.
+/// One open for writing later, the same command is green.
+#[test]
+fn verify_of_a_cell_an_old_engine_derived_says_it_awaits_the_rebuild() {
+    let dir = common::test_dir();
+    let root = dir.path().join("root");
+    std::fs::create_dir_all(root.join("cells")).expect(/* t */ "the root");
+    let cell_path = root.join("cells/default.sqlite");
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engramma-core/tests/golden/v0621-lapide.sqlite");
+    std::fs::copy(golden, &cell_path).expect(/* t */ "the copy");
+    let before = std::fs::read(&cell_path).expect(/* t */ "the file");
+    let verify = |json: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_engramma"));
+        cmd.arg("--root").arg(&root);
+        if json {
+            cmd.arg("--json");
+        }
+        cmd.arg("verify");
+        let out = cmd.output().expect(/* t */ "spawn engramma");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+
+    // the audit of the old rows: not green, and it says why
+    let (ok, out, err) = verify(false);
+    assert!(!ok, "the old rows are not today's derivation");
+    assert!(
+        out.contains("awaits the rebuild of its derived state"),
+        "the human line says what awaits: {out}{err}"
+    );
+    assert!(
+        out.contains("verify changes nothing"),
+        "and that the audit wrote nothing: {out}{err}"
+    );
+    // (`--json verify` answers 0 and says everything in the object: the
+    // contract of every audit, not of this one)
+    let (_, out, _) = verify(true);
+    let v: serde_json::Value = serde_json::from_str(&out).expect(/* t */ "json");
+    assert_eq!(v["awaits_catch_up"], true, "{out}");
+    assert_eq!(v["derived_with_rules"], 0, "{out}");
+    assert_eq!(v["ok"], false, "{out}");
+    assert_eq!(
+        std::fs::read(&cell_path).expect(/* t */ "the file"),
+        before,
+        "the audit writes nothing: the cell is as it was"
+    );
+
+    // one open for writing, and the same audit is green
+    drop(Cell::open(&cell_path).expect(/* t */ "opens for writing"));
+    let (ok, out, err) = verify(false);
+    assert!(ok, "after one open for writing: {out}{err}");
+    assert!(out.contains("log verified"), "{out}");
+    let (_, out, _) = verify(true);
+    let v: serde_json::Value = serde_json::from_str(&out).expect(/* t */ "json");
+    assert_eq!(v["awaits_catch_up"], false, "{out}");
+    assert_eq!(v["derived_with_rules"], 10, "{out}");
+}

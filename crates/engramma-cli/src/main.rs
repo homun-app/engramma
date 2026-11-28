@@ -26,7 +26,7 @@ use clap::{Parser, Subcommand};
 use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::port::{export, import_cell, import_obsidian};
 use engramma_core::search::Query;
-use engramma_core::{Cell, CellError, Confidence, NotePatch, Status, Validity};
+use engramma_core::{Cell, CellError, Confidence, DERIVED_RULES, NotePatch, Status, Validity};
 use output::{CliError, hit_human, hit_json, note_json, said_yes};
 use ulid::Ulid;
 
@@ -698,6 +698,26 @@ fn open_cell(cli: &Cli) -> Result<Cell, CliError> {
     let path = cell_path(cli, &cli.cell)?;
     let cell = open_cell_armed(&path)?;
     Ok(cell)
+}
+
+/// v0.6.22: open a cell to AUDIT it — as it is ([`Cell::open_as_is`]).
+/// The audit never writes: what a writer owes the cell (the rebuild of
+/// its derived state under today's rules) is left to a writer, and no
+/// signer is armed — a key is never created for an audit.
+fn open_cell_to_audit(cli: &Cli) -> Result<Cell, CliError> {
+    let path = cell_path(cli, &cli.cell)?;
+    Cell::open_as_is(&path).map_err(|e| {
+        if matches!(e, CellError::SchemaTooNew { .. }) {
+            CliError::from(e)
+        } else {
+            CliError::internal(format!(
+                "cell `{}`: {e} (run `engramma init` first?)",
+                path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            ))
+        }
+    })
 }
 
 /// Open a cell and arm the sync era's signer when this root has a device
@@ -1553,7 +1573,10 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Sync { action } => sync_run(cli, action),
         Command::Mailbox { action } => mailbox_run(cli, action),
         Command::Verify => {
-            let cell = open_cell(cli)?;
+            // v0.6.22: an audit never writes. The cell opens as it is,
+            // and the report says whether it awaits the rebuild of its
+            // derived state (`awaits_catch_up`)
+            let cell = open_cell_to_audit(cli)?;
             let report = cell.verify()?;
             // Vector coverage per model (derived data: reported, never a
             // verification failure) — v0.2.1: the REPORT v0.2 claimed it,
@@ -1592,6 +1615,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "mismatch": report.mismatch,
                     "phantom_purged": report.phantom_purged,
                     "declared_corners": report.declared_corners,
+                    "derived_with_rules": report.derived_with_rules,
+                    "awaits_catch_up": report.awaits_catch_up(),
                     "coverage": coverage,
                     "ok": report.ok(),
                 }));
@@ -1649,6 +1674,31 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 for corner in &report.declared_corners {
                     println!("{corner}");
                 }
+            } else if report.awaits_catch_up() {
+                // v0.6.22: the state was derived under other rules. Its
+                // first open for writing rebuilds it; until then this
+                // says so, instead of a mute red
+                let under = if report.derived_with_rules == 0 {
+                    "no numbered rules (an engine before the v0.6.22)".to_string()
+                } else {
+                    format!("rules {}", report.derived_with_rules)
+                };
+                println!(
+                    "the cell awaits the rebuild of its derived state: it was last derived \
+                     under {under}, and this engine derives under rules {DERIVED_RULES}"
+                );
+                println!(
+                    "open the cell for writing once — any command that writes, or Homun — \
+                     and verify again"
+                );
+                println!("verify changes nothing");
+                for corner in &report.declared_corners {
+                    println!("{corner}");
+                }
+                return Err(CliError::internal(format!(
+                    "the cell awaits the rebuild of its derived state: {}",
+                    report.mismatch.unwrap_or_default()
+                )));
             } else {
                 return Err(CliError::internal(format!(
                     "verification failed: chain={} replay={} {}",
