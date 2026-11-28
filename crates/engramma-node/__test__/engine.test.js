@@ -1755,8 +1755,9 @@ test('putNotes(): the lot writes, rewrites, never duplicates, and reports', asyn
 // An invalid note fails the WHOLE lot — nothing is written — and the error
 // is the one `put` gives for that note (INVALID_NOTE), with the note's
 // position in the lot in front of its words (and its id, when given; an
-// id that is not a ULID is NOT_FOUND, as for `put`). The empty lot is
-// nothing: no operation, a report of zeros.
+// id that is not a ULID is NOT_FOUND, as for `put`). So does an id the lot
+// carries twice: one id, one writing. The empty lot is nothing: no
+// operation, a report of zeros.
 test('putNotes(): an invalid note fails the whole lot and nothing is written', async () => {
   const e = await engine();
   const cell = await e.cell('lotto-invalido', { actor: 'homun:story' });
@@ -1779,6 +1780,21 @@ test('putNotes(): an invalid note fails the whole lot and nothing is written', a
     'NOT_FOUND',
     'note 1 of the lot',
     'id non-e-un-ulid',
+  );
+  // the same id twice in the lot: refused before a note is built, with
+  // the id and the two positions (counted from 1)
+  const twice = '01AAAAAAAAAAAAAAAAAAAAAAAA';
+  await refused(
+    [{ ...good(3), id: twice }, { ...good(4), id: twice }],
+    'INVALID_NOTE',
+    twice,
+    'positions 1 and 2',
+  );
+  await refused(
+    [good(3), { ...good(4), id: twice }, good(5), { ...good(6), id: twice }],
+    'INVALID_NOTE',
+    twice,
+    'positions 2 and 4',
   );
   assert.equal((await cell.list()).length, 2, 'nothing of the lot was written');
   const before = (await cell.verify()).ops;

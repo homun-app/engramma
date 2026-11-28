@@ -2097,16 +2097,24 @@ impl Cell {
     /// its own signature. An invalid note fails the WHOLE lot — nothing is
     /// written — and the error says which note it was.
     ///
-    /// The conflict derivation runs once per note, not after every
-    /// operation: it is the expensive part of a write that is not the
-    /// note's own step, and a lot of fresh notes has nothing to derive
-    /// until its end. A note the lot writes more than once derives as it
-    /// goes, exactly as a sequence of `put_note` would: its later
-    /// operations lean on what the derivation of the earlier ones wrote.
+    /// An id the lot carries TWICE refuses the lot the same way, naming the
+    /// id and its two positions. Such a lot could not keep `put`'s
+    /// contract: the second writing would be one more operation on a note
+    /// the first one just created — and which state the note keeps would
+    /// be the lot's word, not the caller's, where a sequence of `put_note`
+    /// rewrites it from the caller's own second writing. One id, one
+    /// writing: who wants a rewrite sends the sequence.
+    ///
+    /// The conflict derivation runs once per note at the END, not after
+    /// every operation: it is the expensive part of a write that is not
+    /// the note's own step, a lot of fresh notes has nothing to derive
+    /// until its end, and the derivation of a note leans on that note's
+    /// operations alone.
     ///
     /// # Errors
     /// [`CellError::Invalid`] for a note `put_note` would refuse (the lot
-    /// names it); [`CellError::NotePurged`] for a note the set forgot;
+    /// names it), and for an id the lot carries twice (the positions);
+    /// [`CellError::NotePurged`] for a note the set forgot;
     /// [`CellError::Db`] on SQL failure. Nothing is written on any of them.
     pub fn put_notes(&self, notes: &[Note], actor: &str) -> Result<PutReport, CellError> {
         let _guard = self
@@ -2128,6 +2136,13 @@ impl Cell {
         if notes.is_empty() {
             return Ok(report);
         }
+        // v0.6.21: an id twice in the lot refuses it — before anything is
+        // minted and before the transaction opens (see the doc comment)
+        if let Some((id, first, second)) = an_id_twice(notes) {
+            return Err(CellError::Invalid(format!(
+                "note {id} is in the lot twice: positions {first} and {second}"
+            )));
+        }
         // the ids and the salts are minted BEFORE the transaction opens
         // (the minter never leans on it, and the borrow stays split by
         // field), one pair per note
@@ -2135,18 +2150,10 @@ impl Cell {
             .iter()
             .map(|_| mint_ids(inner))
             .collect::<Result<_, _>>()?;
-        // how many times the lot writes each note
-        let mut times: HashMap<Ulid, usize> = HashMap::new();
-        for note in notes {
-            *times.entry(note.id).or_default() += 1;
-        }
         let tx = inner
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut appended: Vec<Op> = Vec::with_capacity(notes.len());
-        // the operation of each note the lot writes once: the derivation
-        // runs on it, at the end
-        let mut last_of: Vec<Op> = Vec::new();
         for (note, minted) in notes.iter().zip(minted) {
             let (op, existed) = append_local_op(
                 &tx,
@@ -2166,14 +2173,10 @@ impl Cell {
             } else {
                 report.created += 1;
             }
-            if times[&note.id] > 1 {
-                material::reconcile_after_local_write(&tx, &op)?;
-            } else {
-                last_of.push(op.clone());
-            }
             appended.push(op);
         }
-        for op in &last_of {
+        // the derivation, once per note, at the end
+        for op in &appended {
             material::reconcile_after_local_write(&tx, op)?;
         }
         tx.commit()?;
@@ -4909,6 +4912,16 @@ fn local_write_committed(inner: &mut Inner, ops: &[Op]) {
     if !inner.pending_scrub.is_empty() && wal_checkpoint(&inner.conn).unwrap_or(false) {
         inner.pending_scrub.clear();
     }
+}
+
+/// v0.6.21 (F3): the first id a lot carries twice, with its two
+/// positions (counted from 1) — `None` when every id comes once.
+fn an_id_twice(notes: &[Note]) -> Option<(Ulid, usize, usize)> {
+    let mut seen: HashMap<Ulid, usize> = HashMap::with_capacity(notes.len());
+    notes.iter().enumerate().find_map(|(position, note)| {
+        seen.insert(note.id, position + 1)
+            .map(|first| (note.id, first, position + 1))
+    })
 }
 
 /// The lot fails whole, and the error says WHICH note: a refusal gets the

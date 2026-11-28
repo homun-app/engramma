@@ -2087,11 +2087,34 @@ fn the_input_at_fault(e: Error, position: usize, input: &NoteInput) -> Error {
     transport_err(code, format!("note {position} of the lot{id}: {message}"))
 }
 
+/// v0.6.21 (F3): an id the lot carries twice refuses the lot — here,
+/// before any note is built, with the core's own words
+/// (`Cell::put_notes` refuses it the same way): such a lot could not keep
+/// `put`'s contract, the second writing being one more operation on a
+/// note the first one just created. An id that is not a ULID is left to
+/// `put`'s own refusal, note by note.
+fn refuse_an_id_twice(inputs: &[NoteInput]) -> Result<()> {
+    let mut seen: std::collections::HashMap<Ulid, usize> = std::collections::HashMap::new();
+    for (position, input) in inputs.iter().enumerate() {
+        let Some(raw) = input.id.as_deref() else {
+            continue;
+        };
+        let Ok(id) = Ulid::from_string(raw.trim()) else {
+            continue;
+        };
+        if let Some(first) = seen.insert(id, position + 1) {
+            return Err(invalid(format!(
+                "note {id} is in the lot twice: positions {first} and {}",
+                position + 1
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// v0.6.21 (F3): the lot — `putNotes`, the backfill of a history. Every
-/// note takes `put`'s own road ([`the_note_to_write`]), each judged on
-/// the cell as it was BEFORE the lot (the same id twice in a lot: the
-/// last writing wins, and the second is a new note as much as the first);
-/// the core writes them in ONE transaction and derives once per note.
+/// note takes `put`'s own road ([`the_note_to_write`]); the core writes
+/// them in ONE transaction and derives once per note.
 pub struct PutNotesTask {
     cell: CoreCell,
     actor: String,
@@ -2104,6 +2127,8 @@ impl Task for PutNotesTask {
     type JsValue = PutReport;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        // an id twice in the lot refuses it before a single note is built
+        refuse_an_id_twice(&self.inputs)?;
         let now = At(OffsetDateTime::now_utc());
         let mut notes: Vec<Note> = Vec::with_capacity(self.inputs.len());
         for (position, input) in self.inputs.iter().enumerate() {
@@ -3248,8 +3273,9 @@ impl Cell {
     /// duplicated, one operation per note. An invalid note fails the WHOLE
     /// lot — nothing is written — and the error is the one `put` gives for
     /// that note, with the note's position in the lot in front of its
-    /// words. The conflict derivation runs once per note, not after every
-    /// operation.
+    /// words. An id the lot carries twice refuses it as well:
+    /// `INVALID_NOTE`, with the id and the two positions. The conflict
+    /// derivation runs once per note, not after every operation.
     #[napi(ts_return_type = "Promise<PutReport>")]
     pub fn put_notes(&self, env: Env, notes: Vec<NoteInput>) -> Result<AsyncTask<PutNotesTask>> {
         Ok(AsyncTask::new(PutNotesTask {

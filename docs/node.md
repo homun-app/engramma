@@ -681,8 +681,9 @@ sopra.)
   (`INVALID_NOTE`; `NOT_FOUND` per un id che non è un ULID), con la
   posizione della nota nel lotto e il suo id, quando c'è, davanti alle
   parole.
-- **Lo stesso id due volte in un lotto**: ogni nota è giudicata sulla
-  cella com'era prima del lotto, e vince l'ultima stesura.
+- **Lo stesso id due volte in un lotto lo fa rifiutare**: non si scrive
+  niente, e l'errore è `INVALID_NOTE` con l'id e le due posizioni. Un id,
+  una stesura: chi vuole una riscrittura manda la sequenza.
 - **Cosa risponde:** `{ notes, created, rewritten }` — quante note ha
   scritto il lotto, quante ne ha create e quante riscritte. Un lotto
   vuoto non scrive niente e risponde con tre zeri.

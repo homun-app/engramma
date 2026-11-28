@@ -7,7 +7,8 @@
 //! The contract is `put`'s for every note of the lot: a deterministic id, a
 //! note that exists is rewritten and never duplicated, one operation per
 //! note with its own identity. An invalid note fails the WHOLE lot and
-//! nothing is written; the error says which note it was.
+//! nothing is written; the error says which note it was. An id the lot
+//! carries twice refuses it too: one id, one writing.
 //!
 //! And the property «a lot equals the sequence of its `put`»: two cells
 //! with the same init and the same clock, a signer armed on both, one fed
@@ -18,10 +19,10 @@
 //! wrote them at the same time.
 
 use common::{K, base_note, cell_with, shared_init};
-use engramma_core::PutReport;
 use engramma_core::cell::ops::{Op, OpKind, OpParts, Signer, make_op};
 use engramma_core::format::{Note, Status};
 use engramma_core::hlc::Hlc;
+use engramma_core::{CellError, PutReport};
 use proptest::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -167,29 +168,48 @@ fn a_lot_rewrites_and_never_duplicates() {
     the_cell_verifies(&a);
 }
 
+/// v0.6.21, tappa 3: a lot that carries an id twice is REFUSED, whole —
+/// the error names the id and the two positions, and nothing is written.
+/// Such a lot could not keep `put`'s contract: the second writing is one
+/// operation on a note the first one just created, and the note would
+/// keep what the lot decides, not what the caller wrote second. The same
+/// id in TWO lots is a rewrite, as `put` writes it.
 #[test]
-fn the_same_note_twice_in_a_lot_keeps_the_last() {
-    let (a, b) = two_cells("lot-doppia");
-    let lot = [lot_note(1, "alpha", &[]), lot_note(1, "beta", &[])];
-    let report = a.put_notes(&lot, "user").expect(/* t */ "the lot");
+fn an_id_twice_in_a_lot_refuses_the_lot_and_nothing_is_written() {
+    let (a, _) = two_cells("lot-doppia");
+    let good = lot_note(1, "alpha", &[]);
+    a.put_note(&good, "user")
+        .expect(/* t */ "one note, to count from");
+    let notes_before = how_many_notes(&a);
+    let ops_before = how_many_ops(&a);
+    // the positions count from 1: here the second and the fourth
+    let lot = [
+        lot_note(2, "gamma", &[]),
+        lot_note(3, "beta", &[]),
+        lot_note(4, "delta", &[]),
+        lot_note(3, "beta di nuovo", &[]),
+    ];
+    let err = a
+        .put_notes(&lot, "user")
+        .expect_err(/* t */ "the lot fails");
+    let CellError::Invalid(said) = &err else {
+        panic!("the refusal is Invalid: {err:?}");
+    };
     assert_eq!(
-        report,
-        PutReport {
-            notes: 2,
-            created: 1,
-            rewritten: 1
-        }
+        said,
+        &format!("note {} is in the lot twice: positions 2 and 4", lot[1].id)
     );
-    assert_eq!(how_many_notes(&a), 1);
-    assert_eq!(a.get(&lot[0].id).expect(/* t */ "1").body, "beta");
-    assert_eq!(version_of(&a, &lot[0].id), 2);
-    // and the sequence says the same
-    b.put_note(&lot[0], "user").expect(/* t */ "1");
-    b.put_note(&lot[1], "user").expect(/* t */ "2");
-    assert_eq!(
-        a.replicated_digest().expect(/* t */ "A"),
-        b.replicated_digest().expect(/* t */ "B")
-    );
+    assert_eq!(how_many_notes(&a), notes_before, "nothing was written");
+    assert_eq!(how_many_ops(&a), ops_before, "not an operation");
+    the_cell_verifies(&a);
+    // the same id in two lots is a rewrite, as `put` writes it
+    a.put_notes(&[lot_note(2, "gamma", &[])], "user")
+        .expect(/* t */ "the first lot");
+    let report = a
+        .put_notes(&[lot_note(2, "gamma due", &[])], "user")
+        .expect(/* t */ "the second lot");
+    assert_eq!(report.rewritten, 1);
+    assert_eq!(a.get(&lot[0].id).expect(/* t */ "2").body, "gamma due");
     the_cell_verifies(&a);
 }
 
@@ -232,21 +252,35 @@ fn an_empty_lot_writes_nothing() {
 
 /// The lot's shape: how many notes of the pool are already there, which
 /// of them carry a CONFLICT (another device wrote them at the same time),
-/// and the lot itself — `(id, body, with a tag)` for every note of it.
+/// and the lot itself — `(id, body, with a tag)` for every note of it,
+/// each id once (a lot that carries an id twice is refused:
+/// `an_id_twice_in_a_lot_refuses_the_lot_and_nothing_is_written`).
 type LotInput = (usize, Vec<bool>, Vec<(u32, u8, bool)>);
 
-/// The lot's shape for a seed: a pool of ids (so the lot mixes creations,
-/// rewrites and the same note twice), bodies and tags from a small set,
-/// and a past where some notes forked. A forked note is the one whose
-/// visible head is not its newest operation: there, and only there, the
-/// moment the derivation runs makes a difference — the rule of
-/// `put_notes` (a note the lot writes more than once derives as it
-/// goes) is for those notes, and a past without forks never reaches it.
+/// The lot's shape for a seed: a pool of ids (so the lot mixes creations
+/// and rewrites), bodies and tags from a small set, and a past where some
+/// notes forked — a forked note is the one whose visible head is not its
+/// newest operation, the shape a derivation at the end has to get right.
+/// The ids are drawn with replacement and the first drawing of each one
+/// stays, so the lot comes in any order and any size.
 fn a_lot() -> impl Strategy<Value = LotInput> {
     (
         0_usize..6,
         prop::collection::vec(any::<bool>(), 0..6),
-        prop::collection::vec((1_u32..13, 0_u8..4, any::<bool>()), 1..40),
+        prop::collection::vec((1_u32..13, 0_u8..4, any::<bool>()), 1..40).prop_map(|drawn| {
+            let mut ids: Vec<u32> = Vec::new();
+            drawn
+                .into_iter()
+                .filter(|(id, _, _)| {
+                    if ids.contains(id) {
+                        false
+                    } else {
+                        ids.push(*id);
+                        true
+                    }
+                })
+                .collect()
+        }),
     )
 }
 
