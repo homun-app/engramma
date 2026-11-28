@@ -5,122 +5,130 @@ fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-a
 
 ## v0.6.22 — un'operazione che arriva non si rifiuta per lo stato
 
-Data: 2026-11-28. Base `main` @ `e770b49`. Esce come `0.6.22-beta.1`;
-schema, formato del registro e protocollo della sync non cambiano
-(schema 24, `sync/9`). **La fase è alla tappa 1** (inventario e prove
-rosse): le prove qui sotto sono rosse sul codice di oggi e diventano
-verdi con la correzione; la pagina si completa nelle tappe dopo.
+Data: 2026-11-28. Base `main` @ `e770b49`. Esce come `0.6.22-beta.1`; schema,
+formato del registro e contratti MCP e JS non cambiano (schema 24, `sync/9`:
+vedi la lapide). L'inventario per intero, con il percorso a due dispositivi
+di ogni voce, è in `v0622-inventario.md` (fuori dal repo).
 
-**Il difetto.** `apply_confirm` risponde `Invalid` su una nota che non è
-in quarantena. All'arrivo (`Cell::ingest_op`) quell'errore fa tornare
-indietro la transazione intera: l'operazione non entra nel registro di
-quel dispositivo, che la rifiuta a ogni sync. `verify` è verde su
-entrambi — ogni registro rigioca su se stesso — e la coda dice una cosa
-qui e un'altra là. Non era la sola: l'inventario.
+**Il difetto.** `apply_confirm` rispondeva `Invalid` su una nota non in
+quarantena; all'arrivo l'errore faceva tornare indietro la transazione e
+l'operazione non entrava mai nel registro di quel dispositivo, che la
+rifiutava a ogni sync: due registri, due code, `verify` verde su entrambi.
+Non era la sola.
 
-**L'inventario**: ogni `Err` delle `apply_*` di `cell/ops.rs` e di ciò
-che chiamano. (a) non valida in sé, resta un rifiuto; (b) dipende dallo
-stato e due dispositivi la raggiungono, va resa senza effetto; (c)
-manca la nota o l'arco, aspetta. I test sono in `no_effect_on_arrival.rs`
-(nella tabella i nomi sono abbreviati).
+**L'inventario**: ogni `Err` delle `apply_*` di `cell/ops.rs` e di ciò che
+chiamano. (a) non valida in sé, resta un rifiuto (il payload, la porta,
+`apply_supersede` su se stessa); (b) dipende dallo stato e due dispositivi
+la raggiungono, senza effetto; (c) manca l'oggetto, aspetta.
 
-| Dove | L'errore | Classe | Il percorso, o perché non si raggiunge |
+| Dove | L'errore (le parole del motore) | Classe | Oggi |
 |---|---|---|---|
-| `apply_confirm` | «is not quarantined; nothing to confirm» | (b) | A e B decidono la stessa proposta, uno con `confirm` e l'altro con `decide` (accetto o rifiuto), o la confermano in due: ognuno rifiuta la parola dell'altro. `confirm_after_an_accept`, `confirm_after_a_reject`, `second_confirm` |
-| `apply_set_status` | «an `external` note reaches `active` only through `confirm`» | (b) | A rende la nota `external` con una patch; B, che non l'ha vista, la attiva. `status_to_active_over_an_external_note` |
-| `apply_put` | «a rewrite preserves the note's state» | (b) | B riscrive, dopo, una nota che A ha messo in quarantena (o chiuso, o accettato). Con una lapide no: la regola della lapide trattiene la scrittura prima. `rewrite_after_the_note_moved` |
-| `write_note`, da `patch` | «an `external` note can only be `quarantined`» | (b) | A conferma una nota `external`; B ne ritocca il titolo. `patch_after_the_confirm` |
-| `write_note`, da `patch` | «a `superseded` note must have `valid_to`» | (b) | A chiude la nota; B ne toglie il `valid_to`. `patch_that_clears_valid_to` |
-| `write_note`: lato vecchio di `supersede`, bersaglio di `decide`, `reopen_target` | «an `external` note can only be `quarantined`» | (b) | la porta di `set_status`: la nota è `external` dove l'operazione arriva. `supersede_over_an_external_note`; `decide` e `revert` passano dalla stessa |
-| `apply_propose` | «the proposal note already exists» | (b) | due dispositivi, due proposte con lo stesso id: le fa il generatore della flotta, un cliente solo da un backup. `second_proposal_of_the_same_id` |
-| `apply_decide` | «is not a proposal» | (b) | una nota semplice e una proposta con lo stesso id. Da sola oggi non si raggiunge: la proposta è rifiutata prima; lo diventa chiusa quella. `decision_over_a_note_that_is_no_proposal_there` |
-| `apply_restore` | `VersionNotFound` | (c), ma non aspetta | la fotografia della versione sta in un'operazione non ancora arrivata, e la base del `restore` c'è già: rifiutato, atterra alla consegna dopo. `restore_waits_for_the_photograph_of_its_version` |
-| `apply_unlink` | «edge not found» | non si raggiunge | `arrive` e `materialize_edge_with` guardano la riga prima: senza riga l'operazione si registra e aspetta. `unlink_of_an_edge_already_gone` (verde) |
-| `apply_supersede` | «cannot supersede itself»; la nota nuova `external` e attiva | (a) | rifiutata dove nasce: un'operazione così non esiste |
-| `apply_decide` | «the proposal is `{state}`» | non si raggiunge | gli stati sono quattro; `accepted` e `rejected` escono prima, senza effetto (il precedente) |
-| `apply_revert_decision` | «is not a proposal», «the proposal note is gone» | non si raggiunge | la riga della nota, quella della coda e quella del registro si scrivono e si tolgono insieme |
-| `patch`, `set_status`, `delete`, `decide`, `link` | `NoteNotFound` | (c) aspetta | `patch_before_its_put`, `decision_before_its_proposal`, `link_before_its_notes` (verdi) |
-| il payload, ogni tipo | campi che mancano, id, stati, date, elenchi, una nota o un arco malformati; `body::analyze` | (a) | funzione del testo dell'operazione, non dello stato |
-| la porta: `ingest_op`, il cancello della sync | identità, digest, forma censurata, deriva, taglio; firma, dispositivo, `adopt` | (a) | per definizione |
+| `apply_confirm` | «is not quarantined; nothing to confirm» | (b) | senza effetto |
+| `apply_set_status` | «an `external` note reaches `active` only through `confirm`» | (b) | senza effetto |
+| `apply_put` | «a rewrite preserves the note's state» | (b) | atterra col corpo, tiene lo stato che trova |
+| `write_note`, da `patch` | «an `external` note can only be `quarantined`»; «a `superseded` note must have `valid_to`» | (b) | atterra coi campi, lo stato resta |
+| `supersede` (lato vecchio), `decide` (bersaglio), `revert_decision` | «an `external` note can only be `quarantined`» | (b) | per metà: salta la metà, l'altra atterra |
+| `apply_propose`, `apply_decide` | «the proposal note already exists»; «is not a proposal»; un accetto su una proposta nel cestino: «an edited proposal cannot be a tombstone» | (b) | senza effetto |
+| `apply_restore`, `apply_unlink` | `VersionNotFound`; «edge not found» | (c), non aspettava; non si raggiunge | `restore` aspetta; `unlink` solo se il `link` non è ancora arrivato |
+| la lapide | nessun errore: la nota cancellata tornava | regola | la lapide vince, una regola sola |
 
-**I semi rossi** di `the_fleet_with_decisions_converges`, la gemella di
-`the_fleet_converges` sul flusso delle decisioni (in `properties.txt`).
-Dalla caccia della v0.6.21, dove la proprietà della strada veloce li
-tollerava (`target/caccia/20261128-075947`: 4 su 1 420, tutti
-«not quarantined»): `18352608293549994975` (4 dispositivi, 27 giri: 23
-arrivi rifiutati), `5382033571426912732` (4, 20: 18),
-`11978694565083664457` e `5595883564553432155` (rifiutati al settle).
-La spazzata di 3 000 semi: 4 rossi, tutti `confirm`. Col seme del CI
-(128 casi) la proprietà cade con il minimo `18352573288727657730` (4
-dispositivi, 25 giri: 19). I primi quattro sono casi fissi in
-`the_decisions_fleet_seeds_stay_green`.
+**La correzione** (`f724407`, `bd0c62b`, `4eb4d37`). Ogni `apply_*` risponde
+`Applied { Whole, Held, Trimmed }`: all'arrivo e nel rigioco l'operazione
+resta nel registro; la creazione locale controlla la precondizione prima di
+scrivere, con le parole di oggi. Le regole (DESIGN § 4.3): **mai il testo**;
+**per metà**, e ogni metà legge lo stato del suo oggetto, mai la riga
+dell'altro; **ciò che manca aspetta**, e l'attesa si vede (`Cell::waiting`,
+`engramma sync status`); **la lapide vince**, con una regola sola radicata
+all'ultima lapide (`delete_note` o rifiuto) — la stessa che fa da testa a
+una nota chiusa; cinque forme dello stesso buco, già nella v0.6.21. **Le
+celle guariscono da sole**
+(`the_two_logs_the_old_engine_left_heal_at_the_next_sync`): l'operazione
+rifiutata ieri è ancora da chi l'ha scritta, la sync la rimanda, oggi entra.
 
-**I test rossi**, sul codice di oggi. In `convergence.rs`:
-`the_fleet_with_decisions_converges` e `the_decisions_fleet_seeds_stay_green`.
-In `no_effect_on_arrival.rs`: undici, uno per riga (b) e per il
-`restore`. Il panico di `Fleet::settle` è tornato al posto del
-contatore, per ogni flotta; il contatore ora legge anche le consegne
-parziali dei giri (prima `let _`). Per la stessa ragione, col seme del
-CI, cade `the_fast_path_equals_the_derivation`: il settle rifiuta un
-`confirm`. I due file, col seme del CI: 14 rossi; il resto di
-`convergence.rs` verde. I quattro test di attesa sono verdi e restano:
-la correzione non può fare di un'attesa un «senza effetto». Ogni test rosso pretende
-quattro cose: che l'operazione atterri; lo stesso insieme di operazioni
-e lo stesso stato, pari a una copia in ordine totale, con `verify`
-verde; l'effetto che il contesto consente; e che alla creazione, dove
-il contesto è mutato, l'errore di oggi resti parola per parola.
+**I semi**, nove casi fissi in `the_decisions_fleet_seeds_stay_green` (ognuno
+da solo, dentro un catch). Il rosso della tappa 1, letto dal registro della
+caccia — sul motore della v0.6.21: `18352608293549994975`,
+`5382033571426912732`, `11978694565083664457`, `5595883564553432155`; il
+minimo dei 128 casi col seme del CI: `18352573288727657730`. Il rosso della
+tappa 2: `9150555582332980295`.
 
-**La correzione che propongo** (la decide il revisore).
+**I denti** (`v0622-dente.sh`: un pezzo della correzione spento in un
+worktree, 2 048 casi col seme del generatore 20261124). `confirm`, il
+rifiuto della v0.6.21 rimesso in `apply_confirm`: `5745981099630526568`, 25
+arrivi rifiutati. `lapide`, titolo e stato che non chiedono più la lapide:
+`17263832391460775066`. `accetto`, l'accetto sulla proposta nel cestino
+rifiutato di nuovo: `6991418184079849320`. Sotto ogni dente la proprietà
+cade col minimo del suo seme, i casi fissi dicono chi cade (1, 2 e 5 su 9) e
+i test a mano 4, 6 e 2.
 
-1. **Una regola sola, in `apply_*`.** Ogni controllo che dipende dallo
-   stato sale in cima alla funzione; dove il contesto non consente
-   l'operazione risponde `Ok(())` senza toccare niente — righe,
-   fotografia, slot di versione: il precedente della «decisione
-   superata». `apply_*` resta una sola, per l'arrivo e per il rigioco.
-2. **La creazione controlla prima di scrivere**, sotto il lucchetto,
-   con le parole di oggi: il binding le legge per sottostringa (`is not
-   quarantined` → `QUARANTINED`; `a rewrite preserves`, «can only be
-   `quarantined`», `is a tombstone` → `CONFLICT`). Un predicato per le
-   due strade: la creazione propaga l'errore, l'arrivo lo converte in
-   «senza effetto». Senza il controllo, alla creazione entrerebbe
-   un'operazione che non fa nulla, e la chiamata risponderebbe `Ok`:
-   ogni test rosso ha `refuses_at_creation`.
-3. **Per metà, nelle operazioni a due oggetti.** In `supersede`,
-   `decide` e `revert_decision` salta la sola metà che il contesto non
-   consente (la chiusura, la riapertura); l'altra atterra, come vuole la
-   K1 della purga. Nel test del `supersede` la nota nuova nasce e vive.
-4. **`put`: il corpo resta** (divergo dalla lettera della spec).
-   «Senza effetto» farebbe sparire la riscrittura scritta su B senza
-   traccia e senza copia, contro `no_body_text_is_lost`; il contratto di
-   `put` dice già che una riscrittura conserva lo stato. Il test
-   pretende il corpo nuovo e lo stato che trova.
-5. **`restore`: aspetta.** `VersionNotFound` come `NoteNotFound`,
-   all'arrivo e nel rigioco.
-6. **Che non farei.** Prendere ogni `Invalid` all'arrivo e farne «senza
-   effetto»: la classe (a) resta rifiutata. E `NoteNotFound` resta
-   un'attesa.
-7. **Niente migrazione, niente protocollo.** L'operazione rifiutata sta
-   ancora da chi l'ha scritta: la sync la rimanda, e entra. L'ALPN resta
-   `sync/9`: gli insiemi su cui le regole divergono sono quelli che il
-   motore vecchio rifiuta prima di trarne uno stato, quindi un pari
-   vecchio rifiuta come oggi e guarisce quando si aggiorna (la v0.6.20
-   cambiò una regola della derivazione tenendo `sync/9`).
+**Trovato facendo, e corretto qui** (l'inventario, § 2.6). La testa di una
+nota chiusa: la proprietà, oltre il 512° caso, trovò un dispositivo non
+convergo senza un rifiuto — una proposta rifiutata restava senza testa, e la
+scrittura locale poggiava su un ritocco trattenuto. Due semi trascritti a
+occhio, sbagliati. Il dente «accetto» che non mordeva: 2 048 casi verdi
+sotto la mutazione. Ogni seme ora esce da un registro o dall'uscita di
+proptest, e la proprietà ha la storia del cestino in coda.
 
-**Trovato facendo l'inventario, fuori dal tema — decide il revisore.**
+**Trovato e dichiarato.** Una nota `external` confermata non si può né
+patch-are né supersede-are, nemmeno su un dispositivo solo (Known issues).
+Una patch di intestazione o uno stato scritti sopra un rifiuto che lo
+scrittore tiene lo riaprono: la nota è attiva, la coda dice «rifiutata» —
+com'era nella v0.6.21. La stortura del banco della flotta è nell'inventario.
 
-- Una nota `external` confermata non si può né `patch`-are né
-  `supersede`-are, nemmeno su un dispositivo solo: rispondono «an
-  `external` note can only be `quarantined`». Raggiungibile dall'API
-  stabile (`patch` dopo `confirm`); nessun dato perso, l'errore è
-  rumoroso: per la regola 6 si dichiara (Known issues al rilascio). Il
-  `restore` ha avuto la cura nella v0.6.14 — conserva lo stato, non
-  promuove —: la stessa per `patch`.
-- Una patch di sola intestazione, o uno `setStatus`, scritta contro una
-  lapide che non ha visto **riapre la nota** su entrambi i dispositivi:
-  un solo stato, `verify` verde. Dalla v0.6.4 (D1) la regola della
-  lapide (DESIGN §4.3.1) vale per le sole scritture del corpo.
-  Test ignorato in `no_effect_on_arrival.rs` (`--ignored` lo mostra
-  rosso). Per la regola 6 rientrerebbe in questa fase, per il tema no.
+**La lapide è un cambio della derivazione — decide il revisore.** La regola
+della lapide cambia quello che il motore deriva da un insieme che il motore
+della **0.6.20-beta.1, pubblicata**, tiene: su quella forma i due derivano
+due stati dallo stesso insieme. Non così per il resto: lì il motore di prima
+rifiutava l'operazione prima di trarne stato. Misurato (`v0622-vecchia.sh`:
+il motore di `0c087f8` scrive quattro celle, quello di oggi le apre).
+(1) *Flotta mista*: la nota è attiva sul dispositivo fermo e nel cestino
+sugli altri. (2) *Dopo l'aggiornamento*: una cella con quella forma si apre
+con la riga di ieri e `verify` **rosso** («state differs around …»). Con la
+lapide `delete_note` la prima scrittura sulla nota la ri-deriva; con la
+lapide-**rifiuto** no — un `decide` non impone il rigioco: la riga resta
+fuori dal cestino, `verify` resta rosso, e una copia nuova dice `deleted`.
+Nessun testo si perde. Per la D4 (DESIGN § 4.3.1) un cambio della derivazione
+alza l'ALPN; il precedente della v0.6.20, che tenne `sync/9`, valeva perché
+nessuna release distribuiva il motore che aveva scritto quegli stati. La
+spec fissava `sync/9` e «fermati e scrivilo»; la corsa non era interattiva,
+e la fase è chiusa sulla strada della spec: (A) tenere `sync/9` e dichiarare
+(Known issues). Le strade: (B) alzare a `sync/10`, che chiude il caso 1;
+(R) una ri-derivazione una tantum all'apertura delle note con una lapide e
+una riga viva, che chiude il 2 — una migrazione dello stato derivato in
+tutto tranne che nel nome; (E) la lapide in una fase sua. **Il consiglio:
+B + R, prima di aggiornare più di un dispositivo.**
+
+**Le prove.** Suite del workspace col seme del CI: verde su `438efa7`, 92
+binari, 779 test, 0 caduti (12 ignorati); dopo, la sola versione (test
+`version` verde in release, `--locked`). `golden_cell` verde, la `v043`
+pure. Contratto JS sull'addon di `438efa7`: 69 pass. `fmt` e `clippy`
+puliti a ogni commit. La proprietà con le decisioni a 8 192 casi col seme
+del CI: verde. **La caccia** (`CACCIABASE=e770b49`, budget di default,
+`target/caccia/20261128-182825`, 6 059 s): 33 proprietà, 18 toccate,
+**32 verdi**; la flotta con le decisioni 1 661 casi.
+
+**Il rosso della caccia.** `quarantine_exits_only_by_decision`, seme
+`2691478090437543704` (al 516° caso; la suite a 2 048 cade sullo stesso):
+«state differs around». Lo smistamento: cade anche su `fase-v0.6.21` e su
+`v0.6.20-beta.1` (`seme-sul-tag.sh`, motore verificato). È la **famiglia
+del taglio** dichiarata dalla v0.6.14, forma B — una nota chiusa da un
+`supersede` sul taglio non riapre quando, sopra il taglio, viene purgato il
+suo chiudente —, con un seme nuovo: non della fase. Aggiunto alla sua riga
+in `open-defects.txt`, fuori dalle regressioni (`6b85de1`). Non
+raggiungibile senza l'opzione sperimentale della compattazione.
+
+**Per il revisore: la sequenza del rilascio.** (0) Prima di pubblicare,
+decidere la lapide (sopra): con (A) si esce così, leggendo i due Known
+issues; con (B) o (R) la fase cresce e la caccia si rifà. (1) Push di
+`main` (fino al commit degli SHA). (2) Tag `v0.6.22-beta.1` sul commit del
+REPORT (`git tag -a … && git push origin v0.6.22-beta.1`): fa partire
+`release.yml`. (3) La GitHub Release come le prima, corpo dal CHANGELOG.
+(4) Per Homun: agganciare `0.6.22-beta.1` (gli SHA qui sotto e in cima a
+`per-homun.md`); nessuna API nuova; aggiornare i dispositivi insieme.
+
+**La build sul tag.** @@BUILD@@
+
+**Il disco.** @@DISCO@@
 
 ## v0.6.21 — l'inserimento torna vicino alla v0.4.3, e il lotto
 

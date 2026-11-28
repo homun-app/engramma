@@ -142,6 +142,15 @@ ricostruzione derivava un altro stato). Il test `protocol_version`
 parla di 9 contro 8: l'handshake muore sull'ALPN, `PEER_OUTDATED` nomina
 il dispositivo, e non uno scambio si muove.
 
+**La v0.6.22 tiene la `9`** cambiando una regola della derivazione — la
+lapide (DESIGN § 4.3) — ed è un'eccezione dichiarata, non un precedente:
+su quella forma un pari fermo sulla 0.6.20 deriva un altro stato dallo
+stesso insieme per il tempo dell'aggiornamento (aggiornare i dispositivi
+insieme), e una cella che la contiene si apre con lo stato di ieri finché
+la nota non viene rimaterializzata — `verify` lo dice (CHANGELOG, Known
+issues). Un cambio della derivazione esce con la versione dell'ALPN o non
+esce.
+
 ## I conflitti
 
 Le modifiche concorrenti del **corpo** non si perdono mai (v0.6.4):
