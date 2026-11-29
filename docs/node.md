@@ -257,7 +257,8 @@ Notevoli:
 - gli **errori** sono `Error` con `code` stabile: `NOT_FOUND`,
   `QUARANTINED`, `INVALID_NOTE`, **`INVALID_ARGUMENT`** (v0.4.2),
   `CONFLICT`, `CLOSED`, `IO`, `MODEL_MISSING`, `COMPACTED`,
-  **`NOTE_PURGED`** (v0.6.9), **`STALE_TARGET`** (v0.6.18). I messaggi
+  **`NOTE_PURGED`** (v0.6.9), **`STALE_TARGET`** (v0.6.18),
+  **`PROPOSAL_REJECTED`** (v0.6.22). I messaggi
   non rivelano contenuti di note. `INVALID_ARGUMENT` è per gli
   **argomenti della chiamata** (uno `status` sconosciuto in `list`, un
   `limit` di zero, `graphHops` oltre 2, `depth` oltre 4, una `mode` che
@@ -663,6 +664,24 @@ sopra.)
   nota (una storia scritta dalla v0.6.17). Il messaggio nomina la nota
   ferma e quella che porta il fatto; la proposta resta in coda. Nessun
   codice nuovo: la scheda della proposta è la stessa.
+
+## Una scrittura non riporta indietro una proposta rifiutata (v0.6.22)
+
+- **`PROPOSAL_REJECTED`.** Una proposta che l'utente ha rifiutato sta nel
+  cestino: la sua lapide è il rifiuto. Una riscrittura del corpo scritta
+  su di lei — `patch(id, { body })`, anche con altre parti nella stessa
+  patch — rispondeva Ok e non atterrava da nessuna parte: ora è rifiutata
+  con `e.code === 'PROPOSAL_REJECTED'`, il messaggio nomina la proposta, e
+  non viene scritto niente. La decisione resta dell'utente: la proposta
+  torna in coda solo con `engramma revert <decisione>`. La stessa
+  riscrittura scritta dove la proposta era ancora in coda arriva dove è
+  stata rifiutata e resta nel registro senza effetto, come ogni operazione
+  che il contesto non consente. Una patch del solo titolo, o `setStatus`,
+  scritta da chi ha visto il rifiuto, si applica come prima.
+- **Le copie di conflitto non hanno un code.** Una copia aperta la cui
+  originale è nel cestino si nasconde (v0.6.9), ma una scrittura su di lei
+  atterra e la prende: da lì è una nota sua, viva. Non c'è niente da
+  rifiutare.
 
 ## L'import in blocco: `putNotes` (v0.6.21, F3)
 

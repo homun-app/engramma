@@ -109,6 +109,14 @@ impl From<CellError> for CliError {
                  by {closed_by} — reject the proposal (`engramma proposals reject <id>`) \
                  or propose again on the current note ({closed_by})"
             )),
+            // v0.6.22 (tappa 5): the proposal was refused — the refusal is
+            // its lapide, and the decision stands: the write is refused,
+            // and the message says where the way back is
+            CellError::ProposalRejected { proposal } => CliError::usage(format!(
+                "the proposal {proposal} was refused: a write does not bring it back — \
+                 the decision stands (`engramma revert <decision>` returns the \
+                 proposal to the queue)"
+            )),
             other => CliError::internal(other.to_string()),
         }
     }

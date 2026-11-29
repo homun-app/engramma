@@ -95,6 +95,10 @@ fn split_transport(err: &Error) -> (&'static str, String) {
                 // did not get (today: compaction on a cell opened without
                 // `experimental: ['compaction']`)
                 "EXPERIMENTAL",
+                // v0.6.22 (tappa 5): the proposal was refused — a write does
+                // not bring it back. `putNotes` is a task: its refusals
+                // travel as text and are read back by this list
+                "PROPOSAL_REJECTED",
             ];
             let c: &str = code;
             match known.iter().find(|k| **k == c) {
@@ -205,6 +209,17 @@ fn cell_error(e: CellError) -> Error {
             format!(
                 "the target {target} is no longer active: {closed_by} already \
                  corrected it — reject the proposal or propose again on the current note"
+            ),
+        ),
+        // v0.6.22 (tappa 5): the proposal was refused, and the refusal is
+        // its lapide — a write used to answer Ok and land nowhere. Homun
+        // tells the user the correction stays refused; the way back is
+        // reverting the decision, a human's word (`engramma revert`)
+        CellError::ProposalRejected { proposal } => transport_err(
+            "PROPOSAL_REJECTED",
+            format!(
+                "the proposal {proposal} was refused: a write does not bring it back — \
+                 the decision stands, and reverting it returns the proposal to the queue"
             ),
         ),
         CellError::Invalid(m) => invalid(m),
