@@ -511,3 +511,14 @@ fn a_word_that_is_no_head_counts_and_never_wins() {
         "no applied body write, no head"
     );
 }
+
+/// The seed that bites under the dente `riga` — the key of today (the
+/// head's own) back in `winner_and_candidates`: the first forest, with
+/// the CI generator's seed, where the strongest line and the greatest
+/// head part ways (the minimum of that run, read from the dente's
+/// output). A fixed case, as the fleet's.
+#[test]
+fn the_seed_of_the_dente_riga_stays_green() {
+    the_strongest_line_wins_whatever_the_order_body(2_015_967_044_096_290_590)
+        .expect(/* t */ "the dente «riga» bites on this seed");
+}

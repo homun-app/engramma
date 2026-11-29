@@ -3104,16 +3104,21 @@ fn the_decisions_fleet_dente_seeds() -> Vec<(u64, &'static str)> {
     ]
 }
 
-/// The seeds of the FAST PATH that bite (v0.6.22, tappe 4 and 5): the
-/// minimal failing input of the same runs, read from each dente's own
+/// The seeds of the FAST PATH that bite (v0.6.22, tappe 4 and 5; v0.6.23):
+/// the minimal failing input of the same runs, read from each dente's own
 /// output. `lapide` does not reach this property: its hand never patches
-/// a lapide on the fast path's story.
+/// a lapide on the fast path's story. v0.6.23, the dente `riga` (the key
+/// of today back in `winner_and_candidates`): the story of the agent over
+/// the human line closes every fleet, so the property falls at the first
+/// case of the CI seed — inner `10393729187455219830` — and shrinks to
+/// its minimum, the same `0` as `bersaglio`.
 fn the_fast_path_dente_seeds() -> Vec<(u64, &'static str)> {
     vec![
         (0, "bersaglio"),
         (1_495_774_915_980_506_753, "muto"),
         (13_617_514_488_421_854_290, "accetto"),
         (10_170_600_169_052_268_956, "confirm"),
+        (0, "riga"),
     ]
 }
 
