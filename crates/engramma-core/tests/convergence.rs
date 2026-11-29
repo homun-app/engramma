@@ -822,7 +822,9 @@ struct Fleet {
     /// the body written is neither the note's nor an open copy's. Always
     /// a defect: the second defect of the refusal-as-lapide was mute
     /// (`verify` green, one state on every device), and only a hand test
-    /// saw it (`Fleet::the_body_write_landed`).
+    /// saw it (`Fleet::the_body_write_landed`). v0.6.23: and an AGENT's
+    /// write over the human head that is not the NOTE's body
+    /// (`Fleet::the_agent_over_the_human_head_is_the_note`).
     vanished: std::cell::RefCell<Vec<String>>,
     /// v0.6.5 (E4): the model — what each author had in front of them.
     /// OUTSIDE the cells: the judge's own truth, never the engine's.
@@ -923,6 +925,7 @@ impl Fleet {
                         let body_visible = cell.get(&original).map(|n| n.body).unwrap_or_default();
                         let token = ["rosso", "blu", "verde", "giallo"][rng.below(4) as usize];
                         let rewritten = middle_replaced(&body_visible, dev, token);
+                        let actor = actor_of(dev, rng);
                         if cell
                             .patch_note(
                                 &original,
@@ -930,11 +933,20 @@ impl Fleet {
                                     body: Some(rewritten.clone()),
                                     ..Default::default()
                                 },
-                                &actor_of(dev, rng),
+                                &actor,
                             )
                             .is_ok()
                         {
                             self.the_body_write_landed(dev, &original, &rewritten, "a patch");
+                            // v0.6.23: and the stricter case, when it is one
+                            self.the_agent_over_the_human_head_is_the_note(
+                                dev,
+                                &original,
+                                &rewritten,
+                                &actor,
+                                read[0].1.as_deref(),
+                                "a patch over the copy it ignores",
+                            );
                         }
                         self.model.record(dev, cell, &original, read);
                         return;
@@ -968,6 +980,7 @@ impl Fleet {
                             vec![(copy_body.clone(), hash)]
                         };
                         let merged = format!("{}\nfuso da {dev}", copy_body);
+                        let actor = actor_of(dev, rng);
                         if cell
                             .patch_note(
                                 &original,
@@ -975,11 +988,21 @@ impl Fleet {
                                     body: Some(merged.clone()),
                                     ..Default::default()
                                 },
-                                &actor_of(dev, rng),
+                                &actor,
                             )
                             .is_ok()
                         {
                             self.the_body_write_landed(dev, &original, &merged, "the hand merge");
+                            // v0.6.23: the note on the screen is the word the
+                            // merge leans on — the copy is the other text
+                            self.the_agent_over_the_human_head_is_the_note(
+                                dev,
+                                &original,
+                                &merged,
+                                &actor,
+                                note_read[0].1.as_deref(),
+                                "the hand merge",
+                            );
                         }
                         let mut reads = note_read;
                         reads.extend(copy_read);
@@ -1042,6 +1065,16 @@ impl Fleet {
                     .is_ok()
                 {
                     self.the_body_write_landed(dev, &id, &body, "a patch of the body");
+                    // v0.6.23: and the stricter case, when it is one — the
+                    // shape the counter above counts (R1)
+                    self.the_agent_over_the_human_head_is_the_note(
+                        dev,
+                        &id,
+                        &body,
+                        &actor,
+                        read.1.as_deref(),
+                        "a patch of the body",
+                    );
                 }
                 let _written_id = self.model.record(dev, cell, &id, vec![read]);
             }
@@ -1309,6 +1342,55 @@ impl Fleet {
         self.vanished.borrow_mut().push(format!(
             "device {dev}, {what} on {id}: the body written is nowhere on the device — \
              the note shows «{shown}»"
+        ));
+    }
+
+    /// v0.6.23 (tappa 1): THE AGENT OVER THE HUMAN HEAD — the case the judge
+    /// above carries from this phase. That judge accepts a write whose text
+    /// lands in an OPEN copy; from here that is not enough when the writer
+    /// is an AGENT and the text it had in front of them — the body the note
+    /// showed, the word the derivation lends as `base` (`over`: the op
+    /// whose text it was) — is a HUMAN hand's. Such a write is the body of
+    /// the NOTE the moment after, never a copy's: it leans on the strongest
+    /// word of its line, and nothing concurrent is stronger than what that
+    /// word had already beaten. On the engine of the v0.6.22 the conflict
+    /// is computed again over the head's own class alone: the agent's write
+    /// loses the weight of the human word it leans on, and the note goes
+    /// back to a hand that word had beaten (the defect `13103449842763331214`
+    /// declares, `open-defects.txt`; by hand in
+    /// `the_declared_defect_of_v0622_an_agent_write_over_the_human_line`).
+    /// A write that landed in a copy is recorded here; one that landed
+    /// nowhere is recorded by both judges.
+    fn the_agent_over_the_human_head_is_the_note(
+        &self,
+        dev: usize,
+        id: &Ulid,
+        written: &str,
+        actor: &str,
+        over: Option<&str>,
+        what: &str,
+    ) {
+        if classify(actor) != ActorClass::Agent {
+            return;
+        }
+        // nothing shown to lean on (a note just born, a lapide): not the case
+        let Some(over) = over else {
+            return;
+        };
+        let cell = &self.cells[dev];
+        let Some(human) = actor_of_hash(cell, over) else {
+            return;
+        };
+        if classify(&human) != ActorClass::Human {
+            return;
+        }
+        let shown = cell.get(id).map(|n| n.body).unwrap_or_default();
+        if shown == written {
+            return;
+        }
+        self.vanished.borrow_mut().push(format!(
+            "device {dev}, {what} on {id} by {actor}: an agent's write over the human head \
+             (the body by {human}) is not the note — the note shows «{shown}»"
         ));
     }
 
@@ -3242,8 +3324,8 @@ fn the_fast_path_equals_the_derivation_with(
         }
     }
     // v0.6.22 (tappa 4): the target of a refused proposal, rewritten by
-    // the hand that holds its lapide — last of all; then every device
-    // against its reconstruction, the whole log replayed
+    // the hand that holds its lapide — then every device against its
+    // reconstruction, the whole log replayed
     the_refused_proposal_is_no_lapide_of_its_target(&mut runner);
     for (d, cell) in runner.fleet.cells.iter().enumerate() {
         the_derivation_agrees(
@@ -3252,10 +3334,115 @@ fn the_fast_path_equals_the_derivation_with(
             true,
         )?;
     }
+    // v0.6.23 (tappa 1): an agent's write over the human line — the story
+    // of the defect the v0.6.22 declared, after every other tail; then the
+    // oracles again, and the judges of the local write
+    the_agent_write_over_the_human_line_is_the_note(&mut runner);
+    for (d, cell) in runner.fleet.cells.iter().enumerate() {
+        the_derivation_agrees(
+            cell,
+            &format!("seed {seed} device {d} after the agent's write"),
+            true,
+        )?;
+    }
     no_local_write_vanished(
         &runner.fleet,
         &format!("the_fast_path_equals_the_derivation (seed {seed})"),
     )
+}
+
+/// v0.6.23 (tappa 1): AN AGENT'S WRITE OVER THE HUMAN LINE — the story of
+/// the defect the v0.6.22 declared (`13103449842763331214`,
+/// `open-defects.txt`; by hand in
+/// `the_declared_defect_of_v0622_an_agent_write_over_the_human_line`), at
+/// the very end of the fleet's story, after every other tail: every seed
+/// keeps what it had, and gains this. A note is written and reaches
+/// everyone. TWO HUMAN HANDS race on its body, the same base —
+/// `user@mcp:etichetta-{a}` on one device (a human hand through an MCP
+/// label: human to the engine) and `user` on another — and the race
+/// settles: the later by the clock wins, the other text is an open copy.
+/// Then an AGENT, on a device that holds all of it, rewrites the body over
+/// the text the note shows — a human's. The judges of the local write ask
+/// on the moment (`Fleet::the_body_write_landed`,
+/// `Fleet::the_agent_over_the_human_head_is_the_note`): the text written
+/// is the body of the note. On the engine of the v0.6.22 it is not: the
+/// note goes back to the human hand that had lost, and the agent's text is
+/// born in a copy in quarantine — where the judge of the v0.6.22 accepted
+/// it. The oracles of the property say nothing here (the wrong state is
+/// derived the same way on every device, and `verify` is green): only the
+/// judge of the local write sees it.
+fn the_agent_write_over_the_human_line_is_the_note(runner: &mut FleetRunner) {
+    let n = runner.fleet.cells.len();
+    if n < 2 {
+        return;
+    }
+    let author = runner.rng.below(n as u64) as usize;
+    runner.fleet.write(author, &Write::Put, &mut runner.rng);
+    runner.fleet.settle();
+    let Some(&x) = runner.fleet.notes.last() else {
+        return;
+    };
+    // two devices, and both hold the note
+    let a = runner.rng.below(n as u64) as usize;
+    let mut b = runner.rng.below((n - 1) as u64) as usize;
+    if b >= a {
+        b += 1;
+    }
+    let a_body = "prima\nrosso\nterza";
+    let b_body = "prima\ngiallo\nterza";
+    let of = |text: &str| NotePatch {
+        body: Some(text.into()),
+        ..Default::default()
+    };
+    runner.fleet.cells[a]
+        .patch_note(&x, &of(a_body), &format!("user@mcp:etichetta-{a}"))
+        .expect(/* t */ "the first human hand's write");
+    runner.fleet.cells[b]
+        .patch_note(&x, &of(b_body), "user")
+        .expect(
+            /* t */ "the second human hand's write, blind to the first",
+        );
+    runner.fleet.settle();
+    // the race as the engine reads it: the note shows one of the two, and
+    // the other is an open copy — nobody saw it
+    let hand = runner.rng.below(n as u64) as usize;
+    let cell = &runner.fleet.cells[hand];
+    let shown = cell.get(&x).map(|note| note.body).unwrap_or_default();
+    let over = shown_body_hash_of(cell, &x, &shown);
+    assert!(
+        [a_body, b_body].contains(&shown.as_str()),
+        "the note shows one of the two human hands' texts, not {shown:?}"
+    );
+    assert!(
+        cell.conflicts()
+            .unwrap_or_default()
+            .iter()
+            .any(|c| c.original_id == x),
+        "the other human hand's text is an open copy"
+    );
+    assert!(
+        over.as_deref()
+            .and_then(|h| actor_of_hash(cell, h))
+            .is_some_and(|who| classify(&who) == ActorClass::Human),
+        "the text the note shows is a human hand's"
+    );
+    // the agent, over the human's text
+    let written = "prima\nblu\nterza";
+    cell.patch_note(&x, &of(written), &format!("device-{hand}"))
+        .expect(/* t */ "the agent's write answers Ok");
+    runner
+        .fleet
+        .the_body_write_landed(hand, &x, written, "an agent's write over the human line");
+    runner.fleet.the_agent_over_the_human_head_is_the_note(
+        hand,
+        &x,
+        written,
+        &format!("device-{hand}"),
+        over.as_deref(),
+        "an agent's write over the human line",
+    );
+    runner.fleet.settle();
+    runner.fleet.settle();
 }
 
 /// v0.6.21 (tappa 4): the hunt's seed `15701806038083772180`, a FIXED CASE
@@ -3712,38 +3899,51 @@ fn the_declared_defect_of_v068_stays_closed() {
     );
 }
 
-/// v0.6.22: the defect the FINAL gate of this phase found, DECLARED
-/// OPEN (`open-defects.txt`; REPORT, «Da non dimenticare») on the seed
-/// `13103449842763331214` of this property — the first story that ever
-/// held device 0's second write (`Fleet::new` used to drop it). The
-/// story, by hand, on the public API — facts, not a diagnosis. Two hands
-/// race on the body of a note, the same base: a human's and an agent's;
-/// the human's wins — the note shows the human's text, the agent's lives
-/// in an open copy. Then an AGENT rewrites the body leaning on the
-/// human's text (the visible head). The write answers Ok, the conflict
-/// is computed again, and the winner becomes the agent's OTHER line: the
-/// note shows the agent's losing text, the text just written is in the
-/// open copy, and the HUMAN's text — the winner a moment before — is in
-/// no note and in no copy. `verify` is green. The same story gives the
-/// same output, line by line, on `fase-v0.6.21` (the engine of
-/// yesterday, by hand): pre-existing, and in the published
-/// 0.6.20-beta.1. In the fleet's story (partial deliveries) not even
-/// the copy is there: three bodies in no row. Reachable in normal use:
-/// an agent that writes on a note with an open conflict won by the
-/// user. To be corrected in v0.6.23, with its sibling: a header patch,
-/// or a status, written over a REFUSED proposal by who holds the reject
-/// reopens the row while the queue says `rejected`.
+/// v0.6.23 (tappa 1): the defect the v0.6.22 DECLARED OPEN on the seed
+/// `13103449842763331214` of `the_fast_path_equals_the_derivation`
+/// (`open-defects.txt`; REPORT v0.6.22, «Da non dimenticare») — by hand, on
+/// the public API, a test of the suite since this phase (while the defect
+/// was only declared it ran `--ignored`). **It is red on the engine of the
+/// v0.6.22**: the correction is the phase's.
 ///
-/// IGNORED, run by hand; it FALLS while the defect is open — and prints
-/// what the text left in the log can be reached by (`history`,
-/// `restore`, the open copies).
+/// The story, as the engine reads it. A note is born from a proposal the
+/// user accepts. TWO HUMAN HANDS race on the body, the same base:
+/// `user@mcp:…` on device 0 — a human hand through an MCP label: `user@` is
+/// human to the engine, so the first race is decided by the CLOCK, not by
+/// the class — and `user` on device 1, a little later. The later wins; the
+/// other text lives in an open copy. Then an AGENT (`device-0`) rewrites the
+/// body leaning on the visible head, the human's text it reads. The write
+/// answers Ok, and the conflict is computed again:
+///
+/// | write | who | class | base | what it is, after the agent's write |
+/// |---|---|---|---|---|
+/// | R | `user@mcp:etichetta-0` | human | the accept | a head: key (human, K+100) |
+/// | H | `user` | human | the accept | no head any more — N descends from it |
+/// | N | `device-0` | agent | H | a head: key (agent, K+200) |
+///
+/// The key of a head reads the author of the HEAD alone (`conflicts::key_of`):
+/// N carries nothing of H, the human word it leans on, and R — the hand H
+/// had beaten — beats it by class. So the note goes back to R; N's text is
+/// born in a copy in quarantine; H's text, the winner a moment before, is in
+/// no note and in no copy (its copy is closed by the witness «N saw it»);
+/// `verify` is green: the wrong state is the one the rule derives. In the
+/// fleet (the declared seed) the new text is not even in a copy: it equals
+/// the body at the fork, and the filters of the birth drop it.
+///
+/// The demand (the rule the phase proposes): a head is as strong as the
+/// strongest word of its line, below the fork with its rival — N beats R
+/// because H beats R. So the agent's write over the human line is the body
+/// of the note; R's text, which nobody saw, is still an open copy; H's text
+/// stays in the register (`history` lists it: the agent read it and wrote
+/// on — the sequential edit of R1, not a loss). The same on every device.
 #[test]
-#[ignore = "v0.6.22: declared open (open-defects.txt); it falls until v0.6.23 corrects it"]
 fn the_declared_defect_of_v0622_an_agent_write_over_the_human_line() {
     use engramma_core::cell::proposals::{DecisionInput, ProposalInput, ProposalMode};
     use std::sync::atomic::Ordering;
     const K: u64 = common::K;
     const HUMAN: &str = "prima\ngiallo\nterza";
+    const OTHER_HAND: &str = "prima\nrosso\nterza";
+    const AGENT: &str = "prima\nblu\nterza";
     let init = common::shared_init("v0622-agent-over-human");
     let (c0, w0) = common::cell_with("aoh0");
     let (c1, w1) = common::cell_with("aoh1");
@@ -3785,6 +3985,16 @@ fn the_declared_defect_of_v0622_an_agent_write_over_the_human_line() {
         )
         .expect(/* t */ "the write answers Ok")
     };
+    // the bodies of the open copies of `x`, as a read by id sees them
+    let open_bodies = |c: &Cell, x: &Ulid| -> Vec<String> {
+        c.conflicts()
+            .expect(/* t */ "the copies")
+            .iter()
+            .filter(|info| info.original_id == *x)
+            .filter_map(|info| c.conflict(&info.copy_id).ok())
+            .filter_map(|d| d.copy_body)
+            .collect()
+    };
     // the note is born from a proposal the user accepts
     w2.store(K + 10, Ordering::SeqCst);
     c2.set_policy(serde_json::json!({ "write": "propose" }), "user")
@@ -3816,67 +4026,179 @@ fn the_declared_defect_of_v0622_an_agent_write_over_the_human_line() {
     )
     .expect(/* t */ "the accept");
     settle();
-    // two hands race on the body, the same base: an agent's (on device 0)
-    // and a human's (on device 1)
+    // two HUMAN hands race on the body, the same base: one through an MCP
+    // label (device 0), one plain (device 1) — the later by the clock wins
     w0.store(K + 100, Ordering::SeqCst);
-    patch(&c0, &x, "prima\nrosso\nterza", "user@mcp:etichetta-0");
+    patch(&c0, &x, OTHER_HAND, "user@mcp:etichetta-0");
     w1.store(K + 110, Ordering::SeqCst);
     patch(&c1, &x, HUMAN, "user");
     settle();
     assert_eq!(
         c0.get(&x).expect(/* t */ "the note").body,
         HUMAN,
-        "the human's hand wins: the note shows the human's text"
+        "the later human hand wins: the note shows the human's text"
     );
-    let open_bodies = |c: &Cell| -> Vec<String> {
+    assert!(
+        open_bodies(&c0, &x).iter().any(|b| b == OTHER_HAND),
+        "the other human hand's text is an open copy: {:?}",
+        open_bodies(&c0, &x)
+    );
+    // an AGENT rewrites the body leaning on the human's text (the visible
+    // head): the write answers Ok
+    w0.store(K + 200, Ordering::SeqCst);
+    patch(&c0, &x, AGENT, "device-0");
+    // THE DEMAND: the agent's write over the human line is the note — the
+    // text it leans on was the strongest word of its line
+    let shown = c0.get(&x).expect(/* t */ "the note").body;
+    let copies = open_bodies(&c0, &x);
+    assert!(
+        shown == AGENT,
+        "the agent's write over the human line is not the body of the note: \
+         the note shows {shown:?}, the copies hold {copies:?}"
+    );
+    assert!(
+        copies.iter().any(|b| b == OTHER_HAND),
+        "the human hand nobody saw keeps its open copy: {copies:?}"
+    );
+    // and after the sync, on every device, with `verify` green
+    settle();
+    for (d, c) in cells.iter().enumerate() {
+        assert_eq!(
+            c.get(&x).expect(/* t */ "the note").body,
+            AGENT,
+            "device {d}: the note shows the agent's write"
+        );
+        assert!(
+            open_bodies(c, &x).iter().any(|b| b == OTHER_HAND),
+            "device {d}: the other human hand's text is an open copy: {:?}",
+            open_bodies(c, &x)
+        );
+        assert!(
+            c.verify().expect(/* t */ "verify").ok(),
+            "device {d}: verify sees something: {:?}",
+            c.verify().expect(/* t */ "verify").mismatch
+        );
+    }
+    // the human's text the agent built on stays in the register
+    assert!(
+        c0.history(&x)
+            .expect(/* t */ "the history")
+            .iter()
+            .any(|e| e.note.body == HUMAN),
+        "history lists the human's text the agent built on"
+    );
+}
+
+/// v0.6.23 (tappa 1): the case that tells rule (B) from rule (A) — green
+/// on the engine of the v0.6.22, and it must STAY green under the
+/// correction. A human writes twice on one line (H2, then H); another human
+/// hand, on another device, writes Y blind to H — newer than H by the
+/// clock; and an agent writes X over H, before Y lands. Two demands.
+///
+/// 1. Right after X, on the device that wrote it: the note shows X — an
+///    agent's write over the human head is the note (the case the judge
+///    `Fleet::the_agent_over_the_human_head_is_the_note` carries).
+/// 2. After the sync: Y wins. Y is a HUMAN word newer than every human word
+///    on X's line — D2: the human hand beats the agent, even when the
+///    agent's write is later by the clock. X's text is an open copy, in
+///    quarantine; H's text is in the register (X's author read it).
+///
+/// A class read from the head's line UP TO THE FORK WITH ITS RIVAL (rule
+/// (A)) makes X human by inheritance from H — and, newer than Y by the
+/// clock, the winner: an agent's word over a human word newer than the one
+/// it leans on. A head as strong as the STRONGEST word of its line (rule
+/// (B), the rule the phase proposes) keeps X as strong as H — and Y beats H.
+#[test]
+fn a_newer_human_word_beats_an_agent_follow_up_on_an_older_one() {
+    use std::sync::atomic::Ordering;
+    const K: u64 = common::K;
+    const H2: &str = "prima\nrosso\nterza";
+    const H: &str = "prima\ngiallo\nterza";
+    const Y: &str = "prima\nverde\nterza";
+    const X: &str = "prima\nblu\nterza";
+    let init = common::shared_init("v0623-newer-human-word");
+    let (c0, w0) = common::cell_with("nhw0");
+    let (c1, w1) = common::cell_with("nhw1");
+    let cells = [c0.clone(), c1.clone()];
+    for c in &cells {
+        c.ingest_op(&init).expect(/* t */ "the init");
+    }
+    let settle = || {
+        for _ in 0..2 {
+            for (a, b) in [(0, 1), (1, 0)] {
+                let held: std::collections::BTreeSet<String> = cells[b]
+                    .debug_column("SELECT op_id FROM ops")
+                    .expect(/* t */ "the log")
+                    .into_iter()
+                    .collect();
+                for op in cells[a].ops().expect(/* t */ "the log") {
+                    if !held.contains(&op.op_id.to_string()) {
+                        cells[b]
+                            .ingest_op(&op)
+                            .unwrap_or_else(|e| panic!("ingest {:?}: {e}", op.kind));
+                    }
+                }
+            }
+        }
+    };
+    let patch = |c: &Cell, x: &Ulid, text: &str, actor: &str| {
+        c.patch_note(
+            x,
+            &NotePatch {
+                body: Some(text.into()),
+                ..Default::default()
+            },
+            actor,
+        )
+        .expect(/* t */ "the write answers Ok")
+    };
+    let open_bodies = |c: &Cell, x: &Ulid| -> Vec<String> {
         c.conflicts()
             .expect(/* t */ "the copies")
             .iter()
+            .filter(|info| info.original_id == *x)
             .filter_map(|info| c.conflict(&info.copy_id).ok())
             .filter_map(|d| d.copy_body)
             .collect()
     };
-    assert!(
-        open_bodies(&c0).iter().any(|b| b == "prima\nrosso\nterza"),
-        "the agent's losing text is an open copy: {:?}",
-        open_bodies(&c0)
+    w0.store(K + 10, Ordering::SeqCst);
+    let n = common::base_note(7782, "il corpo");
+    c0.put_note(&n, "user").expect(/* t */ "the note");
+    settle();
+    // the human writes twice on one line
+    w0.store(K + 20, Ordering::SeqCst);
+    patch(&c0, &n.id, H2, "user");
+    settle();
+    w0.store(K + 30, Ordering::SeqCst);
+    patch(&c0, &n.id, H, "user");
+    // another human hand, on device 1, blind to H: newer than H by the clock
+    w1.store(K + 40, Ordering::SeqCst);
+    patch(&c1, &n.id, Y, "user");
+    // the agent, on device 0, over H — before Y lands
+    w0.store(K + 50, Ordering::SeqCst);
+    patch(&c0, &n.id, X, "device-0");
+    assert_eq!(
+        c0.get(&n.id).expect(/* t */ "the note").body,
+        X,
+        "right after the agent's write over the human head the note shows it"
     );
-    // an AGENT rewrites the body leaning on the human's text
-    w0.store(K + 200, Ordering::SeqCst);
-    patch(&c0, &x, "prima\nblu\nterza", "device-0");
-    let shown = c0.get(&x).expect(/* t */ "the note").body;
-    let copies = open_bodies(&c0);
-    eprintln!(
-        "V0622 after the agent's write: the note shows {shown:?}; the open copies hold {copies:?}; verify {:?}",
-        c0.verify().map(|v| v.ok())
-    );
-    // what the text left in the log can be reached by
-    for entry in c0.history(&x).expect(/* t */ "the history") {
-        eprintln!(
-            "V0622   history: before version {} (op {}) the body was {:?}",
-            entry.version, entry.op_id, entry.note.body
+    // after the sync: the newer human word wins, the agent's text is a copy
+    settle();
+    for (d, c) in cells.iter().enumerate() {
+        assert_eq!(
+            c.get(&n.id).expect(/* t */ "the note").body,
+            Y,
+            "device {d}: a human word newer than every human word of the agent's line wins"
+        );
+        assert!(
+            open_bodies(c, &n.id).iter().any(|b| b == X),
+            "device {d}: the agent's text is an open copy: {:?}",
+            open_bodies(c, &n.id)
+        );
+        assert!(
+            c.verify().expect(/* t */ "verify").ok(),
+            "device {d}: verify sees something: {:?}",
+            c.verify().expect(/* t */ "verify").mismatch
         );
     }
-    for entry in c0
-        .history(&x)
-        .expect(/* t */ "the history")
-        .iter()
-        .filter(|e| e.note.body == HUMAN)
-    {
-        let restored = c0
-            .restore(&x, entry.version, "user")
-            .map_err(|e| e.to_string());
-        eprintln!(
-            "V0622   restore({}): {restored:?}; the note shows {:?}; verify {:?}",
-            entry.version,
-            c0.get(&x).map(|n| n.body),
-            c0.verify().map(|v| v.ok())
-        );
-    }
-    // the demand: no body text is lost — the human's is the note's or a copy's
-    assert!(
-        shown == HUMAN || copies.iter().any(|b| b == HUMAN),
-        "the human's text, the winner a moment before, is in no note and in no copy: \
-         the note shows {shown:?}, the copies hold {copies:?}"
-    );
 }
