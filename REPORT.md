@@ -36,9 +36,9 @@ l'ordine di confronto e delle righe. Casi fissi: la base che manca, il doppio
 importo (righe intere: decide la parola umana più nuova), tre teste dove la
 classe ereditata — la regola (A), ciclica nel 2,9% delle foreste e contro D2
 nel 17,6% — girerebbe in cerchio, una patch del solo titolo che conta e non
-vince mai. Nessuno dei casi R1–R4 cambia. **Trovato facendo:** la prima
-versione della proprietà cadeva col seme del CI — l'id dell'operazione era la
-posizione della riga. Il banco, non la regola.
+vince mai. Nessuno dei casi R1–R4 cambia. **Trovato facendo:** nella prima
+versione della proprietà l'id dell'operazione era la posizione della riga — il
+banco, non la regola.
 
 **Il fratello** (`ed85410`, `99cc816`). Un rifiuto che sta è la lapide della
 sua proposta, qualunque lapide venga dopo: ogni scrittura — corpo, titolo,
@@ -51,8 +51,7 @@ il cestino non lo bloccano più — prima una proposta così non si scriveva né
 annullava. I quattro test della v0.6.22 che fissavano il contrario, riscritti;
 il contratto JS con loro (`ad1396d`).
 
-**I denti** (`v0623-dente.sh`, fuori dal repo: una mutazione per volta in un
-worktree dentro `target/`, i semi letti dall'uscita):
+**I denti** (`v0623-dente.sh`, fuori dal repo; i semi letti dall'uscita):
 - **`riga`**, la chiave di oggi in `winner_and_candidates`:
   `the_fast_path_equals_the_derivation` cade al primo caso del seme del CI
   (interno `10393729187455219830`), minimo `0`;
@@ -70,14 +69,14 @@ worktree dentro `target/`, i semi letti dall'uscita):
   altro.
 
 **Le prove.** Suite del workspace col seme del CI (128 casi), in tre parti per
-il disco, prima della versione (`2ee99c0`): **95 binari (77 + 18), 808 test, 0
-caduti, 12 ignorati** (`ENGRAMMA_SKIP_MODEL_TESTS=1`, come nel CI). Dopo
-`2ee99c0` (la versione; `verify.rs` fissava 10 regole) e `d19b2b4`: rifatti
-`verify` e `version`, verdi, e `properties_inventory`; caccia, JS ed embed
-dopo, sul codice del tag. `golden_cell` verde, `v043` (`migration_v043`) e
+il disco, prima di `2ee99c0`: **95 binari (77 + 18), 808 test, 0 caduti, 12
+ignorati** (`ENGRAMMA_SKIP_MODEL_TESTS=1`, come nel CI). Dopo `2ee99c0` (la
+versione; `verify.rs` fissava 10 regole) e `d19b2b4`: rifatti `verify` e
+`version`, verdi, e `properties_inventory`; caccia, JS ed embed dopo, sul
+codice del tag. `golden_cell` verde, `v043` (`migration_v043`) e
 `v0621-lapide` (`catch_up`) comprese. `engramma-embed` da sola, coi modelli
-veri: 36 passati. Contratto JS sull'addon (`npm test`): **71 pass, 0 falliti**
-(`PROPOSAL_REJECTED` per il titolo, lo stato e sopra un `delete`).
+veri: 36 passati. Contratto JS sull'addon del tag (`npm test`): **71 pass, 0
+falliti** (`PROPOSAL_REJECTED` per il titolo, lo stato e sopra un `delete`).
 `cargo fmt --all --check` e
 `cargo clippy --all-targets --locked -- -D warnings` puliti a ogni commit di
 codice, e di nuovo sul codice del tag.
@@ -111,17 +110,21 @@ dispositivi insieme** (`sync/11`); la prima apertura dopo l'aggiornamento
 ricostruisce ogni nota dalle sue operazioni, una volta (come per la v0.6.22:
 3,1 s su 10 000 note); l'ALPN dei test di Homun, se fissato, va cambiato.
 
-**La build sul tag.** Il tag `fase-v0.6.23`, annotato e solo locale, è su
-questa pagina; `scripts/build-sha.sh` col repo sul tag: gli SHA nel commit che
-segue.
+**La build sul tag.** Il tag `fase-v0.6.23`, annotato e solo locale, punta a
+`26f7212`. `scripts/build-sha.sh` col repo sul tag (costruisce su `26f7212`):
+`engramma.darwin-arm64.node` 51 339 400 B, `9f6f3d2e…404906`; `index.js`
+36 463 B, `b3562c28…e6aaec`; `index.d.ts` 33 689 B, `ef15b80f…a6ded`. Il tag
+resta lì: questo commit è sola documentazione. L'addon porta nel marchio il
+commit della build (`ENGRAMMA_BUILD_COMMIT`), e solo una build su `26f7212`
+ridà questi SHA.
 
 **Il disco.** Sotto i 12 GB per quasi tutta la Fine Fase. Dai 13 GB di fine
 tappa 1 agli 8,9 GB dell'inizio della caccia `target/` è rimasta a 1,8 GB:
-circa 4 GB sono spariti fuori dal repo (non sotto `target/`, non in
-`$TMPDIR/engramma-*`). Sopra, le build della fase, una per volta e pulite
-dopo: **minimo 5,4 GB liberi** (la suite di `engramma-embed` in debug). A fine
-fase 8,1 GB liberi, `target` 0,86 GB — la cache del triplet dell'aggancio, che
-`cargo clean --profile` non vede e che non si tocca senza un profilo.
+circa 4 GB sono spariti fuori dal repo. Sopra, le build della fase, una per
+volta e pulite dopo: **minimo 5,4 GB liberi** (la suite di `engramma-embed` in
+debug). A fine fase 8,0 GB liberi, `target` 0,86 GB — la cache del triplet
+dell'aggancio, che `cargo clean --profile` non vede e che non si tocca senza
+un profilo. `cargo sweep --maxsize 15GB`: niente da togliere.
 
 ## v0.6.22 — un'operazione che arriva non si rifiuta per lo stato
 
