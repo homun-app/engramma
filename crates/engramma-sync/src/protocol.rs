@@ -57,10 +57,16 @@ use crate::{Error, Result};
 /// the engine's (`engramma_core::DERIVED_RULES`, the version of the rules
 /// the derived state is a projection of): `tests/protocol_version.rs`
 /// holds the two together.
-pub const ALPN: &[u8] = b"engramma/sync/10";
+///
+/// v0.6.23: the rules are 11 now — the winner among the heads of a note
+/// is the strongest line (a write that leans on the human's word carries
+/// it), and a refusal that stands is the lapide of its proposal whatever
+/// lapide came after. Rules 10 against rules 11 derive different states
+/// from the same operations, and must refuse each other.
+pub const ALPN: &[u8] = b"engramma/sync/11";
 /// The protocol version this build speaks (kept in the hello as a
 /// belt-and-braces check: the ALPN already gates the rules).
-pub const PROTOCOL_VERSION: u64 = 10;
+pub const PROTOCOL_VERSION: u64 = 11;
 /// A message is at most 1 MiB.
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 

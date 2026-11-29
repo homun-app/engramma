@@ -471,7 +471,13 @@ fn apply_half(
 /// must not exchange an operation — the test of `protocol_version` holds
 /// the two together), and the row of `meta` that says under which rules
 /// a cell was derived carries it.
-pub const DERIVED_RULES: u32 = 10;
+///
+/// v0.6.23: the rules are 11 now — the winner among the heads of a note
+/// is the strongest LINE (`conflicts.rs`), not the head whose own key is
+/// greatest; and a refusal that stands is the lapide of its proposal,
+/// whatever lapide came after it (`tombstone_rule`). Rules 10 against
+/// rules 11 derive different states from the same operations.
+pub const DERIVED_RULES: u32 = 11;
 
 /// The `meta` row that says under which rules the state of THIS file was
 /// derived. Local bookkeeping, like `sync_shared`: it never rides with

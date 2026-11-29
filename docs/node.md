@@ -665,7 +665,7 @@ sopra.)
   ferma e quella che porta il fatto; la proposta resta in coda. Nessun
   codice nuovo: la scheda della proposta è la stessa.
 
-## Una scrittura non riporta indietro una proposta rifiutata (v0.6.22)
+## Una scrittura non riporta indietro una proposta rifiutata (v0.6.22; v0.6.23)
 
 - **`PROPOSAL_REJECTED`.** Una proposta che l'utente ha rifiutato sta nel
   cestino: la sua lapide è il rifiuto. Una riscrittura del corpo scritta
@@ -676,8 +676,16 @@ sopra.)
   torna in coda solo con `engramma revert <decisione>`. La stessa
   riscrittura scritta dove la proposta era ancora in coda arriva dove è
   stata rifiutata e resta nel registro senza effetto, come ogni operazione
-  che il contesto non consente. Una patch del solo titolo, o `setStatus`,
-  scritta da chi ha visto il rifiuto, si applica come prima.
+  che il contesto non consente.
+- **v0.6.23: sopra un rifiuto che sta non si scrive nulla.** Anche una
+  patch del solo titolo e `setStatus` sono rifiutate con
+  `PROPOSAL_REJECTED` (si applicavano, e la riga usciva dal cestino con la
+  coda ancora a `rejected`); e un `delete(id)` sopra la proposta rifiutata
+  — che atterra, una lapide si scrive sempre — non è una strada per
+  aggirare il rifiuto: ogni scrittura dopo di lui è rifiutata allo stesso
+  modo. `revertDecision` non è nel binding (v0.6.19): la strada del
+  ritorno è `engramma revert`, che non si rifiuta più per le parole che il
+  rifiuto ha trattenuto.
 - **Le copie di conflitto non hanno un code.** Una copia aperta la cui
   originale è nel cestino si nasconde (v0.6.9), ma una scrittura su di lei
   atterra e la prende: da lì è una nota sua, viva. Non c'è niente da
