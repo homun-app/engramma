@@ -271,5 +271,9 @@ fn verify_of_a_cell_an_old_engine_derived_says_it_awaits_the_rebuild() {
     let (_, out, _) = verify(true);
     let v: serde_json::Value = serde_json::from_str(&out).expect(/* t */ "json");
     assert_eq!(v["awaits_catch_up"], false, "{out}");
-    assert_eq!(v["derived_with_rules"], 10, "{out}");
+    assert_eq!(
+        v["derived_with_rules"],
+        u64::from(engramma_core::DERIVED_RULES),
+        "rebuilt under today's rules: {out}"
+    );
 }

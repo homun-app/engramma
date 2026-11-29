@@ -4,6 +4,57 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.23-beta.1] - 2026-11-29
+
+For the beta developers — an agent's write over the user's word no
+longer pushes the user's text out of sight, and nothing can be written
+over a refused proposal. The schema, the binding's API and the MCP
+contract do not change; the sync protocol goes to version 11 (see
+Changed).
+
+### Fixed
+
+- **An agent's rewrite over a note whose open conflict the user won
+  keeps the user's line.** Two writes raced on the body of a note and
+  the newer one won: the note showed it, and the other text was a
+  conflict copy. If an agent then rewrote the body leaning on that text,
+  the conflict was computed again over the author of the new write
+  alone: it lost the weight of the word it leaned on, and the note went
+  back to the text that word had beaten. The text on screen a moment
+  before was in no note and in no copy; the agent's new text went to a
+  copy in quarantine, or nowhere; `verify` stayed green. Nothing was gone
+  from the cell — `history` listed the version, and `restore` wrote it
+  back. Now a write is as strong as the strongest word of its line: the
+  agent's rewrite is the note, the hand that had lost keeps its conflict
+  copy, and a concurrent human word newer than the one the agent leaned
+  on still wins, as before. Present in the earlier versions too
+  (reproduced on 0.6.20-beta.1 and 0.6.21-beta.1).
+- **Nothing can be written over a refused proposal, and the way back is
+  open.** A title-only patch or a status written over the rejection
+  answered Ok and brought the proposal's row out of the bin while the
+  queue still said `rejected`. A `delete` over the refused proposal was
+  a road around it: from there every write landed again, a body rewrite
+  included. And `engramma revert` refused over any operation received
+  after the decision — one that had landed made the proposal impossible
+  to annul, and one that the refusal had held left it impossible to
+  write AND to annul. Now every write over a refusal that stands is
+  refused with `PROPOSAL_REJECTED` — a title, a status or a body,
+  whatever was written after the rejection — and a write that arrives
+  from elsewhere stays in the log without effect. The words the refusal
+  held no longer stand in the way of `engramma revert`, which returns
+  the proposal to the queue: the only way back.
+
+### Changed
+
+- **The sync speaks `engramma/sync/11` (and `mailbox/11`).** The rules
+  that derive a cell's state from its operations changed (above), and a
+  device still on 0.6.22 derives another state from the same operations:
+  the two do not exchange any more (`PEER_OUTDATED`, as ever). **Update
+  every device together**; the sync resumes where it was, because the
+  cells are not touched by the refusal. At its first open for writing, a
+  cell derived under the rules of 10 rebuilds its notes from its own
+  operations, once, as in 0.6.22.
+
 ## [0.6.22-beta.1] - 2026-11-29
 
 For the beta developers — an operation written on one device lands on
@@ -83,18 +134,6 @@ also carries 0.6.21, which was not published on its own:
 - A note marked `external` and then confirmed can be neither patched nor
   superseded, even on one device: both answer «an `external` note can
   only be `quarantined`». No data is lost; the error is loud.
-- **An agent's rewrite over a note whose open conflict the user won can
-  hide the user's text.** Two writes raced on the body, the user's and
-  an agent's, and the user's won: the note shows the user's text and the
-  agent's is a conflict copy. If an agent then rewrites the body leaning
-  on the user's text, the conflict is computed again and the note shows
-  the agent's losing text: the user's text, and the new one, are in no
-  note and in no copy. `verify` stays green. Nothing is gone from the
-  cell: `history` lists the version whose body is the user's text
-  (`cell.history(id)`, or `engramma history <id>`), and `engramma
-  restore <id> <version>` writes it back. Present in the earlier
-  versions too (reproduced on 0.6.20-beta.1 and 0.6.21-beta.1); it will
-  be fixed in 0.6.23.
 
 ## [0.6.21-beta.1] - 2026-11-28
 
