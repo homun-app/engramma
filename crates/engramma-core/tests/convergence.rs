@@ -3711,3 +3711,172 @@ fn the_declared_defect_of_v068_stays_closed() {
         /* t */ "«la perdita di testo esposta dal cestino» resta chiusa (v0.6.9)",
     );
 }
+
+/// v0.6.22: the defect the FINAL gate of this phase found, DECLARED
+/// OPEN (`open-defects.txt`; REPORT, «Da non dimenticare») on the seed
+/// `13103449842763331214` of this property — the first story that ever
+/// held device 0's second write (`Fleet::new` used to drop it). The
+/// story, by hand, on the public API — facts, not a diagnosis. Two hands
+/// race on the body of a note, the same base: a human's and an agent's;
+/// the human's wins — the note shows the human's text, the agent's lives
+/// in an open copy. Then an AGENT rewrites the body leaning on the
+/// human's text (the visible head). The write answers Ok, the conflict
+/// is computed again, and the winner becomes the agent's OTHER line: the
+/// note shows the agent's losing text, the text just written is in the
+/// open copy, and the HUMAN's text — the winner a moment before — is in
+/// no note and in no copy. `verify` is green. The same story gives the
+/// same output, line by line, on `fase-v0.6.21` (the engine of
+/// yesterday, by hand): pre-existing, and in the published
+/// 0.6.20-beta.1. In the fleet's story (partial deliveries) not even
+/// the copy is there: three bodies in no row. Reachable in normal use:
+/// an agent that writes on a note with an open conflict won by the
+/// user. To be corrected in v0.6.23, with its sibling: a header patch,
+/// or a status, written over a REFUSED proposal by who holds the reject
+/// reopens the row while the queue says `rejected`.
+///
+/// IGNORED, run by hand; it FALLS while the defect is open — and prints
+/// what the text left in the log can be reached by (`history`,
+/// `restore`, the open copies).
+#[test]
+#[ignore = "v0.6.22: declared open (open-defects.txt); it falls until v0.6.23 corrects it"]
+fn the_declared_defect_of_v0622_an_agent_write_over_the_human_line() {
+    use engramma_core::cell::proposals::{DecisionInput, ProposalInput, ProposalMode};
+    use std::sync::atomic::Ordering;
+    const K: u64 = common::K;
+    const HUMAN: &str = "prima\ngiallo\nterza";
+    let init = common::shared_init("v0622-agent-over-human");
+    let (c0, w0) = common::cell_with("aoh0");
+    let (c1, w1) = common::cell_with("aoh1");
+    let (c2, w2) = common::cell_with("aoh2");
+    let cells = [c0.clone(), c1.clone(), c2.clone()];
+    for c in &cells {
+        c.ingest_op(&init).expect(/* t */ "the init");
+    }
+    let settle = || {
+        for _ in 0..2 {
+            for a in 0..3 {
+                for b in 0..3 {
+                    if a != b {
+                        let held: std::collections::BTreeSet<String> = cells[b]
+                            .debug_column("SELECT op_id FROM ops")
+                            .expect(/* t */ "the log")
+                            .into_iter()
+                            .collect();
+                        for op in cells[a].ops().expect(/* t */ "the log") {
+                            if !held.contains(&op.op_id.to_string()) {
+                                cells[b]
+                                    .ingest_op(&op)
+                                    .unwrap_or_else(|e| panic!("ingest {:?}: {e}", op.kind));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let patch = |c: &Cell, x: &Ulid, text: &str, actor: &str| {
+        c.patch_note(
+            x,
+            &NotePatch {
+                body: Some(text.into()),
+                ..Default::default()
+            },
+            actor,
+        )
+        .expect(/* t */ "the write answers Ok")
+    };
+    // the note is born from a proposal the user accepts
+    w2.store(K + 10, Ordering::SeqCst);
+    c2.set_policy(serde_json::json!({ "write": "propose" }), "user")
+        .expect(/* t */ "the policy");
+    w2.store(K + 20, Ordering::SeqCst);
+    let x = c2
+        .propose(
+            &ProposalInput {
+                note: common::base_note(7781, "la proposta"),
+                mode: ProposalMode::New,
+                client: Some("test".into()),
+                reason: Some("perché".into()),
+            },
+            "mcp:prop",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .expect(/* t */ "the proposal")
+        .id
+        .expect(/* t */ "the proposed note");
+    w2.store(K + 30, Ordering::SeqCst);
+    c2.decide(
+        &x,
+        &DecisionInput {
+            action: engramma_core::cell::proposals::DecisionAction::Accept { edited: None },
+            reason: None,
+            review: None,
+        },
+        "user@2",
+    )
+    .expect(/* t */ "the accept");
+    settle();
+    // two hands race on the body, the same base: an agent's (on device 0)
+    // and a human's (on device 1)
+    w0.store(K + 100, Ordering::SeqCst);
+    patch(&c0, &x, "prima\nrosso\nterza", "user@mcp:etichetta-0");
+    w1.store(K + 110, Ordering::SeqCst);
+    patch(&c1, &x, HUMAN, "user");
+    settle();
+    assert_eq!(
+        c0.get(&x).expect(/* t */ "the note").body,
+        HUMAN,
+        "the human's hand wins: the note shows the human's text"
+    );
+    let open_bodies = |c: &Cell| -> Vec<String> {
+        c.conflicts()
+            .expect(/* t */ "the copies")
+            .iter()
+            .filter_map(|info| c.conflict(&info.copy_id).ok())
+            .filter_map(|d| d.copy_body)
+            .collect()
+    };
+    assert!(
+        open_bodies(&c0).iter().any(|b| b == "prima\nrosso\nterza"),
+        "the agent's losing text is an open copy: {:?}",
+        open_bodies(&c0)
+    );
+    // an AGENT rewrites the body leaning on the human's text
+    w0.store(K + 200, Ordering::SeqCst);
+    patch(&c0, &x, "prima\nblu\nterza", "device-0");
+    let shown = c0.get(&x).expect(/* t */ "the note").body;
+    let copies = open_bodies(&c0);
+    eprintln!(
+        "V0622 after the agent's write: the note shows {shown:?}; the open copies hold {copies:?}; verify {:?}",
+        c0.verify().map(|v| v.ok())
+    );
+    // what the text left in the log can be reached by
+    for entry in c0.history(&x).expect(/* t */ "the history") {
+        eprintln!(
+            "V0622   history: before version {} (op {}) the body was {:?}",
+            entry.version, entry.op_id, entry.note.body
+        );
+    }
+    for entry in c0
+        .history(&x)
+        .expect(/* t */ "the history")
+        .iter()
+        .filter(|e| e.note.body == HUMAN)
+    {
+        let restored = c0
+            .restore(&x, entry.version, "user")
+            .map_err(|e| e.to_string());
+        eprintln!(
+            "V0622   restore({}): {restored:?}; the note shows {:?}; verify {:?}",
+            entry.version,
+            c0.get(&x).map(|n| n.body),
+            c0.verify().map(|v| v.ok())
+        );
+    }
+    // the demand: no body text is lost — the human's is the note's or a copy's
+    assert!(
+        shown == HUMAN || copies.iter().any(|b| b == HUMAN),
+        "the human's text, the winner a moment before, is in no note and in no copy: \
+         the note shows {shown:?}, the copies hold {copies:?}"
+    );
+}
