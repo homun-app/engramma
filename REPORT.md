@@ -3,6 +3,129 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## v0.6.23 — la scrittura dell'agente sopra la parola dell'umano
+
+2026-11-29. Base `main` @ `8c31360`; esce come `0.6.23-beta.1`. **La fase è
+alla tappa 1**: diagnosi, regola, casi e prove rosse — rosse sul codice di
+oggi, verdi con la correzione. La correzione aspetta il via del revisore.
+
+**La diagnosi** del seme `13103449842763331214` di `the_fast_path_equals_
+the_derivation`: la traccia riletta, e la storia a mano. La nota `…9001`
+nasce da una proposta (propone, rifiuto, annullamento, accetto). Poi,
+nell'ordine totale: #5 corpo di `user@2`; #6 corpo di `device-0` sopra #5; #7
+(`user@mcp:etichetta-0`, dispositivo 0) e #8 (`user`, dispositivo 1),
+concorrenti su #6; #9 (`device-0`) sopra #8, la testa visibile. Dopo #9 le
+teste sono #7 e #9. **La radice è confermata**: la chiave del vincitore
+legge l'autore della testa sola (`key_of`) — #7 (umano, …504d) batte #9
+(agente, …5062) — e #9 non porta con sé il peso di #8. #8 non è più una
+testa (#9 discende da lei) e la sua copia si chiude col testimone «#9 l'ha
+vista»: il suo testo non è in nessuna riga. #9 finisce in una copia in
+quarantena; nella flotta nemmeno lì: il suo testo è quello di #6, il corpo
+alla biforcazione, e i filtri della nascita lo lasciano andare. `verify` è
+verde. **Smentito il chi**: due mani umane, non un umano e un agente.
+`user@mcp:…` è umana per il motore (`user@`), e la prima gara la decide
+l'orologio, non la classe.
+
+**La regola che propongo: (B), la parola più forte della riga.** Due teste
+si confrontano alla loro biforcazione: vince quella la cui riga, sotto la
+biforcazione, porta la chiave `(classe, hlc, op_id)` più alta fra le
+scritture del corpo (tutta la riga, se non hanno un antenato comune). Il
+vincitore batte tutte le altre teste. N sopra H batte R perché H batte R.
+**(A), la classe ereditata, è più debole in due modi.** Eredita la classe e
+tiene il proprio orologio: una testa d'agente diventa più forte della parola
+umana da cui la eredita. Con tre teste può essere ciclica — il vincitore
+dipende dall'ordine di confronto — e fa battere a una parola d'agente una
+parola umana più nuova di ogni parola umana della sua riga: rompe D2. Su
+323 364 foreste casuali (`v0623-regole-a-b.js`, fuori dal repo): (A) ciclica
+nel 2,9%, contro D2 nel 17,6%; (B) mai, e mai una scritta sopra il vincitore
+che non sia il vincitore un istante dopo (oggi: 222 337 su 646 728).
+
+| caso | oggi | (A) | (B) |
+|---|---|---|---|
+| due mani umane, poi un agente sopra la più nuova (il difetto) | torna la mano più vecchia; il testo nuovo in copia, o da nessuna parte | vince l'agente | vince l'agente |
+| un agente che ha visto l'umano (R1), l'altro agente cieco | vince il seguito | vince il seguito | vince il seguito |
+| lo stesso, con l'orologio dell'agente cieco avanti | vince il cieco; il testo dell'umano sparisce | vince il seguito | vince il seguito |
+| un agente sopra una parola umana, e una parola umana più nuova concorrente | vince l'umano | **vince l'agente**: rompe D2 | vince l'umano |
+| tre teste | la chiave massima | **può essere ciclica** | un ordine totale |
+| la purga della nota | domina | domina | domina |
+| un antenato senza payload (il taglio, la censura) | non conta | la classe si legge da `ops` | la forza si legge da `ops`: mai dal payload |
+| un doppio importo (nessun antenato comune) | la chiave della testa | tutta la riga | tutta la riga, radici comprese |
+
+Nessuno dei casi R1–R4 si rompe: in R4 e in R1 il seguito del vincitore porta
+con sé la parola che aveva già vinto, e vince come oggi; R2 è il testimone,
+che non legge il vincitore; R3 è il diff3. (B) cambia lo stato di una storia
+già scritta solo dove tiene la forma del difetto — a mano, la nota da
+«rosso» a «blu» — e quelle storie esistono nei motori pubblicati: **l'ALPN
+sale a `sync/11` e le regole a 11** (tappa 2). Due vincoli per la
+correzione: la forza si legge da `actor` e `hlc` di `ops`, sopra e sotto il
+taglio, payload o no (una cella compattata deve derivare come una che non lo
+è); la strada veloce resta corretta (una catena sola ha una testa sola).
+
+**Il fratello, in tre pezzi** (tutti a mano sul motore di oggi). (1) La
+patch del solo titolo, o uno stato, sopra il rifiuto di chi lo tiene: Ok, la
+riga esce dal cestino, la coda dice `rejected`. È la forma della spec. (2)
+**La strada intorno**: un `delete_note` sopra la proposta rifiutata —
+ridondante, o cieco da un dispositivo che non aveva visto il rifiuto — diventa
+la lapide più nuova, e da lì ogni scrittura atterra di nuovo, **il corpo
+compreso**: la risposta `PROPOSAL_REJECTED` della v0.6.22 si aggira; uno
+stato solo su ogni dispositivo, `verify` verde, la coda `rejected`. (3) **La
+via del ritorno è chiusa**: `revert_decision` rifiuta su qualunque operazione
+successiva alla decisione. La patch di oggi, che atterra, rende la proposta
+irreviocabile; e le parole che il rifiuto trattiene — un corpo, un titolo,
+uno stato scritti alla cieca e arrivati dopo il rifiuto, senza effetto — lo
+fanno già: una proposta così non si scrive (`PROPOSAL_REJECTED`) e non si
+annulla (`Conflict`). Lo stesso per un `delete_note` sopra il cestino.
+
+**La regola che propongo per il fratello.** (1) *Un rifiuto che sta è la
+lapide della sua proposta*: finché la decisione efficace è un rifiuto che
+nulla ha annullato, ogni scrittura che chiede la lapide è trattenuta — alla
+creazione `PROPOSAL_REJECTED`, all'arrivo e nel rigioco senza effetto —
+qualunque lapide sia venuta dopo. (2) *Nulla che non ha avuto effetto si
+mette in mezzo al revert*: per un rifiuto che sta, le parole che la lapide
+trattiene e una lapide sopra il cestino non contano fra le operazioni
+successive; il revert va, la proposta torna in coda. Ciò che l'ha mossa (un
+`restore`) blocca come oggi. (2) cambia la lettera del § 8.5 del DESIGN
+(«operazioni successive alla decisione»), non l'intento — una parola
+trattenuta non ha corretto nulla — e senza di lei la (1) lascerebbe
+«rifiuta, cancella» senza uscita: la proposta non si scrive più (rifiutata)
+e non si annulla (`Conflict`). I contratti MCP e JS aggiungono: lo stesso
+`PROPOSAL_REJECTED` per due forme in più. **I test della v0.6.22 che fissano
+il comportamento di oggi come voluto**, da cambiare:
+
+- `a_status_written_over_a_reject_the_writer_holds_applies` — «the newest
+  status stands» con la coda `rejected`: riga e coda devono dire la stessa
+  cosa;
+- `a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word` — la
+  testa resta; la seconda metà toglie la proposta dal cestino con uno stato,
+  che sarà rifiutato;
+- `a_write_after_a_decision_takes_the_derivation` (`conflicts.rs`) — dice da
+  sé «holds the road, not the answer»;
+- `the_hunt_seed_15701806038083772180` — il ritocco del titolo sul
+  ricevitore: rifiutato; la strada si mostra con una scrittura che atterra.
+
+**Le prove** (tappa 1), col seme del CI a 128 casi: nei due file toccati
+**53 verdi, 7 rossi, 1 ignorato**; il resto della suite non è corso, nessun
+motore è cambiato. Rossi, e devono restarlo finché la correzione non arriva.
+In `convergence.rs`: il difetto dichiarato, non più ignorato —
+`the_declared_defect_of_v0622_an_agent_write_over_the_human_line`
+(«the note shows "prima\nrosso\nterza", the copies hold
+["prima\nblu\nterza"]»); `the_fast_path_equals_the_derivation`, dove il
+giudice porta il caso (`Fleet::the_agent_over_the_human_head_is_the_note`)
+e ogni flotta chiude con la storia del difetto: cade al primo caso, seme 0,
+e con lei `the_fast_path_seeds_stay_green` con i suoi sei semi;
+`the_regressions_of_the_tuple_era_stay_green`: `the_fleet_converges` sul
+`12313477229222461014`, la forma c'era già nella flotta e il giudice della
+v0.6.22 la tollerava (il testo era in una copia). In `no_effect_on_arrival.rs`
+i tre del fratello:
+`a_header_write_on_a_refused_proposal_is_refused_by_name`,
+`a_delete_over_a_refused_proposal_leaves_the_writes_refused`,
+`a_word_the_refusal_holds_does_not_stand_in_the_way_of_the_revert`.
+Verdi, e devono restarlo:
+`a_newer_human_word_beats_an_agent_follow_up_on_an_older_one` (il caso che
+esclude (A)); `the_fleet_converges`, `the_fleet_with_decisions_converges` e i
+loro semi fissi (a 128 casi il flusso casuale non incontra la forma; la
+caccia sì, al 314° caso).
+
 ## v0.6.22 — un'operazione che arriva non si rifiuta per lo stato
 
 2026-11-29. Base `main` @ `e770b49`; esce come `0.6.22-beta.1`. Schema,
