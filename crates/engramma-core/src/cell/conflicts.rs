@@ -10,9 +10,55 @@
 //!   note, header writes included. Two body writes are CONCURRENT when
 //!   neither is an ancestor of the other; a write without `base` is a
 //!   root (the same import on two machines never saw the note).
-//! - The **winner** among the concurrent tips is the key
-//!   `(class of the author, hlc, op_id)` — the human hand beats the
-//!   agent even when older.
+//! - **The winner** among the concurrent tips: **the strongest line**
+//!   (v0.6.23). Two tips are compared at their fork — the nearest common
+//!   ancestor of their `base` chains, or nothing when they share no past
+//!   — and the one whose line, strictly below the fork, carries the
+//!   greatest key **(class of the author, hlc, op_id)** among the note's
+//!   WORDS beats the other. The winner beats every other tip. A write
+//!   that leans on the human's word carries it: it does not lose to a
+//!   hand that word had already beaten.
+//!   - A **word** is a write of the note's content, read from the kind
+//!     alone: its birth (a `put`, a `propose`, the new note of a
+//!     `supersede`) and every `patch` — of the body or of the header
+//!     alone, since under the compaction cut a patch does not say which it
+//!     was, and a line must be as strong on a cell that compacted as on
+//!     one that did not. A word is a tip only if it is an applied body
+//!     write; a header-only patch, a write that waits for its base, count
+//!     for the line and are never tips.
+//!   - Until the v0.6.22 the key of a tip read the tip's author alone. An
+//!     agent's rewrite over the visible human text lost the weight of that
+//!     text and went back to race, as an agent, against a hand the human
+//!     had beaten — and lost: the note showed the older hand, the text
+//!     just written went to a copy (nowhere, when a filter took it), and
+//!     the human's, the winner a moment before, was in no row
+//!     (`13103449842763331214`, REPORT v0.6.22; by hand in
+//!     `tests/convergence.rs`).
+//!   - **Why this is an order.** Every operation has one `base`, so the
+//!     bases form a forest — and the winner is one tip only if «beats»
+//!     never turns in a circle: three tips beating each other in a ring
+//!     have no greatest one, and a walk over the pairs would answer a
+//!     different tip for every order of comparison. Take three tips a, b,
+//!     c. When they share a past, two of their three forks coincide: v,
+//!     where c parts from a and b (the first split of the three), and u,
+//!     where a and b part, at v or below it. Let `M_a` be the key of the
+//!     strongest word of a's line below v, `t` the trunk's between v and
+//!     u, `p_b` and `p_c` the strongest of b's and c's own lines below u.
+//!     Then a beats b iff `M_a > max(t, p_b)`, a beats c iff
+//!     `M_a > max(t, p_c)`, and b beats c iff `p_b > p_c`. A ring asks for
+//!     `M_a > p_b > p_c` together with `max(t, p_c) > M_a`, or its
+//!     mirror: impossible, since `M_a` is greater than `t`, `p_b` and
+//!     `p_c` alike. When one tip shares no past with the other two (a
+//!     double import, a base that is nowhere), it is compared by the
+//!     strongest word of its whole line against whole lines, and the two
+//!     that share a past are compared below their own fork: the same
+//!     inequality with `t` the strongest of all they share — and three
+//!     tips apart are three whole lines, one plain order. So every three
+//!     tips are in order, and a tournament whose every three players are
+//!     in order is an order: one tip beats all the others, whichever
+//!     order the tips are compared in and whichever order the rows arrive
+//!     (`tests/conflict_line.rs` holds it on generated forests, against a
+//!     reference written from scratch).
 //! - A **loser** is an applied body write that is neither the winner
 //!   nor one of its ancestors. Its copy is DURABLE: it closes only with
 //!   a WITNESS in the set — an operation on the copy's id, a body write
@@ -373,6 +419,11 @@ struct NoteOpRow {
     /// proposal (a `decide` whose body the cut forgot is taken for one,
     /// as `material::tombstone_rule` takes it)?
     lapide: bool,
+    /// v0.6.23: is this op a WORD of the note — a write of its content:
+    /// its birth (a `put`, a `propose`, the new note of a `supersede`) or
+    /// any `patch`. Read from the kind alone: the line's strength must
+    /// not depend on a payload the cut forgot.
+    word: bool,
 }
 
 struct BodyFacts {
@@ -587,6 +638,18 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
                         }
                         body_facts(&kind, b.as_str())
                     });
+                // v0.6.23: a WORD — a write of the note's content. The
+                // births by kind; and every patch, of the body or of the
+                // header alone: under the compaction cut a patch does not
+                // say which it was, and the strength of a line must be
+                // the same on a cell that compacted and on one that did
+                // not. The supersede is the birth of the NEW note alone
+                // (the old side sees a closing, never this word)
+                let word = match kind {
+                    OpKind::PutNote | OpKind::PatchNote | OpKind::Propose => true,
+                    OpKind::Supersede => own_note.as_deref() != Some(original_s.as_str()),
+                    _ => false,
+                };
                 // the graph's one rule (v0.6.21, A: `parent_of`, shared
                 // with the fast path of `after_body_write`)
                 let parent = parent_of(
@@ -605,6 +668,7 @@ fn scan(tx: &Transaction<'_>, original: &Ulid) -> Result<Vec<NoteOpRow>, CellErr
                     parent,
                     body,
                     lapide,
+                    word,
                 })
             },
         )
@@ -728,20 +792,52 @@ fn ancestors_of(rows: &[NoteOpRow], from: usize) -> Vec<usize> {
 
 /// The class-and-order key: the human class first, then today's total
 /// order `(hlc, op_id)`. The greater key wins.
-fn key_of(row: &NoteOpRow) -> (ActorClass, String, String) {
+type Key<'a> = (ActorClass, &'a str, String);
+
+fn key_of(row: &NoteOpRow) -> Key<'_> {
     (
         classify_actor(&row.actor),
-        row.hlc.clone(),
+        row.hlc.as_str(),
         row.op_id.to_string(),
     )
+}
+
+/// The strongest WORD of a head's line strictly below a fork — of its
+/// whole line when there is none (v0.6.23). A head is a word, so its side
+/// always has one.
+fn strongest_word<'a>(rows: &'a [NoteOpRow], head: usize, fork: Option<usize>) -> Key<'a> {
+    let mut best: Option<Key<'a>> = None;
+    let mut cur = Some(head);
+    while let Some(i) = cur {
+        if Some(i) == fork {
+            break;
+        }
+        if rows[i].word && best.as_ref().is_none_or(|b| *b < key_of(&rows[i])) {
+            best = Some(key_of(&rows[i]));
+        }
+        cur = rows[i].parent;
+    }
+    best.expect(
+        /* a head is a word */ "a head's side holds its strongest word",
+    )
+}
+
+/// v0.6.23: does head `a` beat head `b`? They are compared at their fork:
+/// the one whose line, strictly below it, carries the greatest key wins.
+fn beats(rows: &[NoteOpRow], ancestry: &Ancestry, a: usize, b: usize) -> bool {
+    let fork = ancestry.fork_of(rows, a, b);
+    strongest_word(rows, a, fork) > strongest_word(rows, b, fork)
 }
 
 /// The losing body write's candidate set and the winner, from the rows
 /// and the set of APPLIED body writes (the replay's or the guard's
 /// word): the tips are the applied body writes with no applied body
-/// write descending from them; the winner is the greatest key among
-/// them; the candidates are the applied body writes the winner's author
-/// never saw — the winner itself and its ancestors excepted.
+/// write descending from them; the winner is the tip that beats every
+/// other tip — **the strongest line** (v0.6.23: a tip is as strong as
+/// the strongest word of its line, see the module's comment; until the
+/// v0.6.22 it was the greatest key among the tips, the head's author
+/// alone); the candidates are the applied body writes the winner's
+/// author never saw — the winner itself and its ancestors excepted.
 fn winner_and_candidates(rows: &[NoteOpRow], applied: &[usize]) -> (Option<usize>, Vec<usize>) {
     let applied_set: Vec<usize> = {
         let mut v = applied.to_vec();
@@ -759,13 +855,24 @@ fn winner_and_candidates(rows: &[NoteOpRow], applied: &[usize]) -> (Option<usize
         .copied()
         .filter(|&i| !descendants[i])
         .collect();
-    let winner = tips.iter().copied().max_by(|&a, &b| {
-        key_of(&rows[a])
-            .cmp(&key_of(&rows[b]))
-            .then_with(|| a.cmp(&b))
-    });
-    let Some(winner) = winner else {
+    let mut tips_iter = tips.iter().copied();
+    let Some(first) = tips_iter.next() else {
         return (None, Vec::new());
+    };
+    // one tip: nothing to compare. More: the relation is a strict total
+    // order (the module's comment), so any fold finds the one tip that
+    // beats all the others
+    let winner = if tips_iter.next().is_none() {
+        first
+    } else {
+        let ancestry = Ancestry::of(rows);
+        tips.iter().copied().fold(first, |acc, t| {
+            if beats(rows, &ancestry, t, acc) {
+                t
+            } else {
+                acc
+            }
+        })
     };
     let winner_past: std::collections::HashSet<usize> =
         ancestors_of(rows, winner).into_iter().collect();
@@ -774,6 +881,64 @@ fn winner_and_candidates(rows: &[NoteOpRow], applied: &[usize]) -> (Option<usize
         .filter(|&i| i != winner && !winner_past.contains(&i))
         .collect();
     (Some(winner), candidates)
+}
+
+/// (v0.6.23, tests only) One word of a bare forest of writes, as the rule
+/// of the winner reads it — no cell, no log. `tests/conflict_line.rs`
+/// generates forests and holds the rule's order on them.
+#[derive(Debug, Clone)]
+pub struct ForestWord {
+    /// The word this one leans on (`base`), as an index into the forest.
+    /// `None`, or an index the forest does not hold, is a root: a base
+    /// that is nowhere in the set starts the line there.
+    pub parent: Option<usize>,
+    /// Its identity: the last tie of the key, the word's own whoever
+    /// deals the rows.
+    pub op_id: Ulid,
+    /// Who wrote it: the class is read as the engine reads it.
+    pub actor: String,
+    /// Its place in the total order (an HLC string).
+    pub hlc: String,
+    /// An applied body write — a head when no body write descends from
+    /// it. A word that is not one (a header-only patch, a write that
+    /// waits) counts for the strength of its line, never as a head.
+    pub body: bool,
+}
+
+/// (v0.6.23, tests only) The winner among the heads of `words` — the
+/// index of the head that beats every other — by the same function the
+/// derivation runs on a note ([`winner_and_candidates`]). `None` with no
+/// head.
+#[must_use]
+pub fn winner_of_the_forest_for_test(words: &[ForestWord]) -> Option<usize> {
+    let rows: Vec<NoteOpRow> = words
+        .iter()
+        .map(|w| {
+            let op_id = w.op_id;
+            NoteOpRow {
+                hash: op_id.to_string(),
+                op_id,
+                hlc: w.hlc.clone(),
+                actor: w.actor.clone(),
+                kind: if w.body {
+                    OpKind::PutNote
+                } else {
+                    OpKind::PatchNote
+                },
+                parent: w.parent.filter(|p| *p < words.len()),
+                body: None,
+                lapide: false,
+                word: true,
+            }
+        })
+        .collect();
+    let applied: Vec<usize> = words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.body)
+        .map(|(i, _)| i)
+        .collect();
+    winner_and_candidates(&rows, &applied).0
 }
 
 /// The nearest common ancestor of two rows: the first row of `from`'s

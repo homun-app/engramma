@@ -20,6 +20,7 @@
 # Che cosa NON vede il parser: le proprietà generate da macro diverse da
 # `proptest!`, e i blocchi annidati dentro un'altra macro (dettagli nel
 # REPORT della fase).
+crates/engramma-core/tests/conflict_line.rs the_strongest_line_wins_whatever_the_order crates/engramma-core/src/cell/conflicts.rs
 crates/engramma-core/tests/convergence.rs the_fleet_converges crates/engramma-core/src/cell/mod.rs,crates/engramma-core/src/cell/ops.rs,crates/engramma-core/src/cell/material.rs,crates/engramma-core/src/cell/conflicts.rs,crates/engramma-core/src/cell/schema.rs,crates/engramma-core/src/hlc.rs,crates/engramma-core/tests/common/mod.rs
 crates/engramma-core/tests/convergence.rs the_fleet_with_decisions_converges crates/engramma-core/src/cell/mod.rs,crates/engramma-core/src/cell/ops.rs,crates/engramma-core/src/cell/material.rs,crates/engramma-core/src/cell/conflicts.rs,crates/engramma-core/src/cell/schema.rs,crates/engramma-core/src/cell/proposals.rs,crates/engramma-core/src/hlc.rs,crates/engramma-core/tests/common/mod.rs
 crates/engramma-core/tests/convergence.rs every_copy_equals_its_reconstruction crates/engramma-core/src/cell/mod.rs,crates/engramma-core/src/cell/ops.rs,crates/engramma-core/src/cell/material.rs,crates/engramma-core/src/cell/conflicts.rs,crates/engramma-core/src/cell/schema.rs,crates/engramma-core/src/hlc.rs,crates/engramma-core/tests/common/mod.rs
