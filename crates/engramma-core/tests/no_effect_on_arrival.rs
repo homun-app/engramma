@@ -2214,6 +2214,576 @@ fn a_body_write_on_a_refused_proposal_is_refused_by_name() {
     }
 }
 
+/// v0.6.23: a word the engines up to the v0.6.22 could write over a
+/// refusal — hand-minted, as an old device wrote it: nothing here can
+/// write it any more. `base` is the operation it leans on, `ms` its place
+/// in the total order.
+fn an_old_engine_word(
+    x: Ulid,
+    tag: &str,
+    ms: u64,
+    kind: OpKind,
+    base: String,
+    set: serde_json::Value,
+) -> Op {
+    let h = blake3::hash(format!("old-engine/{tag}").as_bytes());
+    let b = h.as_bytes();
+    let mut randomness: u128 = 0;
+    for byte in &b[..10] {
+        randomness = (randomness << 8) | u128::from(*byte);
+    }
+    let mut salt = [0_u8; 16];
+    salt.copy_from_slice(&b[10..26]);
+    let at = engramma_core::format::At(
+        time::OffsetDateTime::from_unix_timestamp((K / 1000) as i64).expect(/* t */ "a date"),
+    )
+    .to_db_string();
+    let mut body = serde_json::json!({ "id": x.to_string(), "updated_at": at });
+    for (k, v) in set.as_object().expect(/* t */ "an object") {
+        body[k] = v.clone();
+    }
+    engramma_core::cell::ops::make_op(engramma_core::cell::ops::OpParts {
+        op_id: Ulid::from_parts(K, randomness),
+        hlc: engramma_core::hlc::Hlc {
+            physical_ms: ms,
+            counter: 0,
+            node: "old0000000000x".into(),
+        },
+        actor: "device-old".into(),
+        kind,
+        note_id: Some(x),
+        base: Some(base),
+        body,
+        salt: salt.to_vec(),
+        device: None,
+        sig: None,
+    })
+    .expect(/* t */ "a well-formed operation")
+}
+
+/// The refusal by name: the write answers `ProposalRejected` with the
+/// proposal's id, and writes nothing.
+fn refused_by_name(what: &str, c: &Cell, write: impl FnOnce() -> Result<(), CellError>, x: &Ulid) {
+    let before = op_set(c);
+    let err = match write() {
+        Ok(()) => panic!("{what}: the write answered Ok — it must be refused at creation"),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(&err, CellError::ProposalRejected { proposal } if *proposal == x.to_string()),
+        "{what}: {err}"
+    );
+    assert_eq!(op_set(c), before, "{what}: a refused write writes nothing");
+}
+
+/// v0.6.23 (tappa 1): the BROTHER of the agent over the human line (REPORT
+/// v0.6.22, «Da non dimenticare», 2; `open-defects.txt`). A header-only
+/// patch, or a status, written over the reject the writer HOLDS, answers
+/// Ok and brings the row of a REFUSED proposal out of the bin — `active`,
+/// or `quarantined` — while the queue keeps saying `rejected`: a write of
+/// whoever holds the refusal steps over a human decision, and the row and
+/// the queue disagree. It is not mute (`verify` is green: the state is the
+/// one the rule derives), and two tests of the v0.6.22 hold it as wanted
+/// (`a_status_written_over_a_reject_the_writer_holds_applies`, the end of
+/// `a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word`).
+/// **Red on the engine of the v0.6.22.**
+///
+/// The demand: over a refusal nothing comes back by writing. At creation
+/// the write is refused by name (`ProposalRejected`; `PROPOSAL_REJECTED`
+/// in the binding: the same code for two shapes more), whoever writes; on
+/// arrival, and in the replay, it stays in the log without effect — the
+/// engines up to the v0.6.22 wrote such words, and they answered Ok where
+/// they were written. The way back is the revert of the decision, which
+/// returns the proposal to the queue: there a write lands.
+#[test]
+fn a_header_write_on_a_refused_proposal_is_refused_by_name() {
+    // THE CREATION: both devices hold the refusal
+    let d = two_devices("rifint");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9905, "the proposal", "mcp:a");
+    let title_before = title(&d.a, &x);
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the refusal lands on B: both hold the proposal in the bin"
+    );
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        // a header-only patch over the reject the writer holds: an agent's
+        refused_by_name(
+            &format!("device {who}: a header patch on a refused proposal"),
+            c,
+            || {
+                c.patch_note(
+                    &x,
+                    &NotePatch {
+                        title: Some(Some("un titolo ritoccato".into())),
+                        ..Default::default()
+                    },
+                    "mcp:a",
+                )
+            },
+            &x,
+        );
+        // a status — the way out of the bin for a deleted note is no way
+        // out of a refusal: not `active`, and not `quarantined` either
+        for status in [Status::Active, Status::Quarantined] {
+            refused_by_name(
+                &format!(
+                    "device {who}: a status `{}` on a refused proposal",
+                    status.as_str()
+                ),
+                c,
+                || c.set_status(&x, status, "user"),
+                &x,
+            );
+        }
+        assert_eq!(
+            title(c, &x),
+            title_before,
+            "device {who}: the title is the proposal's"
+        );
+        assert_eq!(
+            status(c, &x),
+            "deleted",
+            "device {who}: the proposal stays in the bin"
+        );
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue says so — and the row agrees"
+        );
+    }
+    // the way back is the revert: the proposal returns to the queue, and a
+    // header write lands
+    d.wa.store(K + 50, Ordering::SeqCst);
+    let decision = the_op(&d.a, OpKind::Decide).op_id;
+    d.a.revert_decision(&decision, "ripensato", "user@a")
+        .expect(/* t */ "the revert");
+    assert_eq!(queue(&d.a, &x), "reverted/-", "back in the queue");
+    d.wa.store(K + 60, Ordering::SeqCst);
+    d.a.patch_note(
+        &x,
+        &NotePatch {
+            title: Some(Some("il titolo dopo il revert".into())),
+            ..Default::default()
+        },
+        "mcp:a",
+    )
+    .expect(/* t */ "after the revert the header write lands");
+    assert_eq!(title(&d.a, &x), "il titolo dopo il revert");
+
+    // THE ARRIVAL: the same words, as the engines up to the v0.6.22 wrote
+    // them — over the refusal, leaning on it, where they answered Ok: a
+    // title over the refusal, then a status over the title. They reach a
+    // device that holds the refusal: no refusal, no effect — and the log
+    // keeps them.
+    let d = two_devices("rifinarr");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9906, "the proposal", "mcp:a");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the refusal lands on B");
+    let title_before = title(&d.b, &x);
+    let refusal = the_op(&d.a, OpKind::Decide).content_hash;
+    let title_word = an_old_engine_word(
+        x,
+        "title",
+        K + 40,
+        OpKind::PatchNote,
+        refusal,
+        serde_json::json!({ "set": { "title": "il titolo di ieri" } }),
+    );
+    let status_word = an_old_engine_word(
+        x,
+        "status",
+        K + 41,
+        OpKind::SetStatus,
+        title_word.content_hash.clone(),
+        serde_json::json!({ "status": "active" }),
+    );
+    for word in [&title_word, &status_word] {
+        d.b.ingest_op(word).unwrap_or_else(|e| {
+            panic!(
+                "the arrival of a `{}` never refuses for the state: {e}",
+                word.kind.as_str()
+            )
+        });
+    }
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a header word written over the refusal arrives");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &x),
+            "deleted",
+            "device {who}: the refusal stands — the words had no effect"
+        );
+        assert_eq!(
+            title(c, &x),
+            title_before,
+            "device {who}: the title did not move"
+        );
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue says so"
+        );
+        let kept: usize = c
+            .ops()
+            .expect(/* t */ "the log")
+            .iter()
+            .filter(|op| {
+                op.note_id == Some(x) && matches!(op.kind, OpKind::PatchNote | OpKind::SetStatus)
+            })
+            .count();
+        assert_eq!(kept, 2, "device {who}: the two words stayed in the log");
+    }
+}
+
+/// v0.6.23 (tappa 1): THE ROAD AROUND the refusal by name. A `delete_note`
+/// over a proposal that is already in the bin — a redundant delete by
+/// whoever holds the refusal, or a blind one from a device that had not
+/// seen it — becomes the NEWEST lapide. From there the refusal of the
+/// v0.6.22 is gone: over that delete every write lands again, the body's
+/// included. A body patch, a title, a status: all answer Ok, the row comes
+/// out of the bin, and the queue still says `rejected` — on every device
+/// after the sync, `verify` green. **Red on the engine of the v0.6.22.**
+///
+/// The demand: a refusal is the lapide of its proposal FOR AS LONG AS IT
+/// STANDS — whatever lapide was written after it. The newest lapide is not
+/// the question; the decision is: while the effective decision on the
+/// proposal is a reject that nothing annulled, every write that asks the
+/// lapide is held (at creation: refused by name; on arrival: without
+/// effect). The way back is the revert
+/// (`a_word_the_refusal_holds_does_not_stand_in_the_way_of_the_revert`).
+#[test]
+fn a_delete_over_a_refused_proposal_leaves_the_writes_refused() {
+    // ONE DEVICE: the refusal, then a delete over the bin
+    let d = two_devices("rifdel");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9907, "the proposal", "mcp:a");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    d.wa.store(K + 40, Ordering::SeqCst);
+    d.a.delete_note(&x, "user@a")
+        .expect(/* t */ "a lapide is always allowed, over the bin too");
+    assert_eq!(
+        the_op(&d.a, OpKind::DeleteNote).base.as_deref(),
+        Some(the_op(&d.a, OpKind::Decide).content_hash.as_str()),
+        "the delete leans on the refusal: its author holds it"
+    );
+    let before = op_set(&d.a);
+    refused_by_name(
+        "over the delete that follows a refusal, the BODY write",
+        &d.a,
+        || {
+            d.a.patch_note(
+                &x,
+                &NotePatch {
+                    body: Some("il testo dell'agente".into()),
+                    ..Default::default()
+                },
+                "mcp:a",
+            )
+        },
+        &x,
+    );
+    refused_by_name(
+        "over the delete that follows a refusal, a header patch",
+        &d.a,
+        || {
+            d.a.patch_note(
+                &x,
+                &NotePatch {
+                    title: Some(Some("un titolo ritoccato".into())),
+                    ..Default::default()
+                },
+                "mcp:a",
+            )
+        },
+        &x,
+    );
+    refused_by_name(
+        "over the delete that follows a refusal, a status",
+        &d.a,
+        || d.a.set_status(&x, Status::Active, "user@a"),
+        &x,
+    );
+    assert_eq!(op_set(&d.a), before, "nothing was written");
+    assert_eq!(status(&d.a, &x), "deleted", "the proposal stays in the bin");
+    assert_eq!(
+        queue(&d.a, &x),
+        format!("rejected/{reject}"),
+        "and the queue says so"
+    );
+
+    // TWO DEVICES: A refuses; B, blind, deletes. Both hold the refusal AND
+    // the delete: whoever holds the delete writes a status over it
+    let d = two_devices("rifdue");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9908, "the proposal", "mcp:a");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    d.wb.store(K + 40, Ordering::SeqCst);
+    d.b.delete_note(&x, "user@b")
+        .expect(/* t */ "B, blind to the refusal, deletes");
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a refusal, then a blind delete");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(status(c, &x), "deleted", "device {who}: in the bin");
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue says so"
+        );
+        refused_by_name(
+            &format!("device {who}: a status over the delete that follows a refusal"),
+            c,
+            || c.set_status(&x, Status::Active, "user"),
+            &x,
+        );
+        refused_by_name(
+            &format!("device {who}: a header patch over the delete that follows a refusal"),
+            c,
+            || {
+                c.patch_note(
+                    &x,
+                    &NotePatch {
+                        title: Some(Some("un titolo ritoccato".into())),
+                        ..Default::default()
+                    },
+                    "mcp:a",
+                )
+            },
+            &x,
+        );
+        assert_eq!(status(c, &x), "deleted", "device {who}: still in the bin");
+    }
+
+    // THE ARRIVAL: the words an engine up to the v0.6.22 wrote after the
+    // delete — a body over the delete, a title over the body, a status over
+    // the title. They reach a device that holds the refusal and the delete:
+    // no refusal, no effect, and the log keeps them.
+    let lapide = the_op(&d.a, OpKind::DeleteNote).content_hash;
+    let body_word = an_old_engine_word(
+        x,
+        "body",
+        K + 50,
+        OpKind::PatchNote,
+        lapide,
+        serde_json::json!({ "set": { "body": "il testo di ieri" } }),
+    );
+    let title_word = an_old_engine_word(
+        x,
+        "title",
+        K + 51,
+        OpKind::PatchNote,
+        body_word.content_hash.clone(),
+        serde_json::json!({ "set": { "title": "il titolo di ieri" } }),
+    );
+    let status_word = an_old_engine_word(
+        x,
+        "status",
+        K + 52,
+        OpKind::SetStatus,
+        title_word.content_hash.clone(),
+        serde_json::json!({ "status": "active" }),
+    );
+    for word in [&body_word, &title_word, &status_word] {
+        d.b.ingest_op(word).unwrap_or_else(|e| {
+            panic!(
+                "the arrival of a `{}` never refuses for the state: {e}",
+                word.kind.as_str()
+            )
+        });
+    }
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(
+        &d,
+        "words written over the delete that follows a refusal arrive",
+    );
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            status(c, &x),
+            "deleted",
+            "device {who}: the refusal stands — the words had no effect"
+        );
+        assert_eq!(
+            body(c, &x),
+            "the proposal",
+            "device {who}: the body is the proposal's"
+        );
+        assert_eq!(
+            title(c, &x),
+            "il titolo di partenza",
+            "device {who}: the title is the proposal's"
+        );
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue says so"
+        );
+    }
+}
+
+/// v0.6.23 (tappa 1): THE WAY BACK. `revert_decision` is refused whenever
+/// ANY operation touched the proposal after the decision — and among those
+/// operations are the words the refusal HELD: a body, a title or a status
+/// written on a device that had not seen the refusal, arrived after it,
+/// landed nowhere (green: `a_header_patch_after_a_reject_it_did_not_see_
+/// is_held`). On the engine of the v0.6.22 such a proposal can neither be
+/// written (`PROPOSAL_REJECTED`) nor annulled (`Conflict`): the way back
+/// the v0.6.22 promised is closed, exactly where an older engine wrote
+/// over a refusal. The same for a `delete_note` over the bin. And the
+/// header patch of today, which lands, closes it too.
+/// **Red on the engine of the v0.6.22.**
+///
+/// The demand: nothing that had no effect stands in the way of the revert.
+/// The words a standing refusal holds, and a lapide over its bin, do not
+/// count among the later operations of a REFUSED proposal: the revert
+/// goes, the proposal returns to the queue, and a write lands. What moved
+/// the proposal still blocks, as ever (a `restore`).
+#[test]
+fn a_word_the_refusal_holds_does_not_stand_in_the_way_of_the_revert() {
+    // A refuses; B, which still holds the proposal in the queue, writes a
+    // body, a title and a status — valid where they are written
+    let d = two_devices("rifrev");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9909, "the proposal", "mcp:a");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    d.wb.store(K + 40, Ordering::SeqCst);
+    d.b.patch_note(
+        &x,
+        &NotePatch {
+            body: Some("il testo scritto alla cieca".into()),
+            ..Default::default()
+        },
+        "mcp:b",
+    )
+    .expect(/* t */ "on B the proposal is still in the queue");
+    d.wb.store(K + 41, Ordering::SeqCst);
+    d.b.patch_note(
+        &x,
+        &NotePatch {
+            title: Some(Some("il titolo scritto alla cieca".into())),
+            ..Default::default()
+        },
+        "mcp:b",
+    )
+    .expect(/* t */ "on B the proposal is still in the queue");
+    d.wb.store(K + 42, Ordering::SeqCst);
+    d.b.set_status(&x, Status::Active, "mcp:b")
+        .expect(/* t */ "on B the proposal is still in the queue");
+    // everything travels: the words are held on both — no effect
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "blind words arrive after the refusal");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(status(c, &x), "deleted", "device {who}: the refusal stands");
+        assert_eq!(
+            body(c, &x),
+            "the proposal",
+            "device {who}: the words had no effect"
+        );
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue says so"
+        );
+    }
+    // the revert goes: the words had no effect, there is nothing to land over
+    d.wa.store(K + 60, Ordering::SeqCst);
+    d.a.revert_decision(&reject, "ripensato", "user@a")
+        .expect(/* t */ "the way back is the revert, held words or not");
+    assert_eq!(queue(&d.a, &x), "reverted/-", "back in the queue");
+    d.wa.store(K + 70, Ordering::SeqCst);
+    d.a.patch_note(
+        &x,
+        &NotePatch {
+            body: Some("dopo il revert".into()),
+            ..Default::default()
+        },
+        "mcp:a",
+    )
+    .expect(/* t */ "after the revert the write lands");
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "the revert over held words");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(
+            queue(c, &x),
+            "reverted/-",
+            "device {who}: the queue says the decision was annulled"
+        );
+        assert_eq!(
+            body(c, &x),
+            "dopo il revert",
+            "device {who}: the write after the revert is the body"
+        );
+    }
+
+    // a lapide over the bin is no obstacle either — its own, redundant
+    let d = two_devices("rifrevd");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9910, "the proposal", "mcp:a");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    d.wa.store(K + 40, Ordering::SeqCst);
+    d.a.delete_note(&x, "user@a")
+        .expect(/* t */ "the delete over the bin");
+    d.wa.store(K + 60, Ordering::SeqCst);
+    d.a.revert_decision(&reject, "ripensato", "user@a").expect(
+        /* t */ "a lapide over the bin does not stand in the way",
+    );
+    assert_eq!(queue(&d.a, &x), "reverted/-", "back in the queue");
+}
+
 /// v0.6.22 (tappa 5): a write on an OPEN copy whose original is in the
 /// bin LANDS, and takes the copy. The copy is hidden — the bin's read
 /// rule (v0.6.9) — but a hand that writes on it makes the copy a note
