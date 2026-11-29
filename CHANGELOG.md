@@ -76,6 +76,10 @@ also carries 0.6.21, which was not published on its own:
 - A note marked `external` and then confirmed can be neither patched nor
   superseded, even on one device: both answer «an `external` note can
   only be `quarantined`». No data is lost; the error is loud.
+- A rewrite of the body written on a proposal that was already refused
+  answers Ok, and the new text shows nowhere: the refusal is what closed
+  the proposal, and only reverting that decision reopens it. The write
+  stays in the log, without effect.
 
 ## [0.6.21-beta.1] - 2026-11-28
 
