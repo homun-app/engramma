@@ -1679,7 +1679,20 @@ impl FleetRunner {
                 FLEET_BASE_MS + now.fetch_add(1, Ordering::SeqCst) * 7 + d as u64 * 3
             }))
             .unwrap(/* test-only */);
-            let mint = Arc::new(Mutex::new(SeedMint { seed, dev: d, n: 0 }));
+            // v0.6.22 (tappa 5): device 0's stream starts AFTER the two
+            // mints its init took above (the cell id, the init's op id —
+            // the same stream). It used to start at zero: the SECOND local
+            // operation of device 0 was minted with the init's own op id,
+            // the insert failed (`UNIQUE constraint failed: ops.op_id`),
+            // and the arms that read an `Err` as «nothing happened»
+            // dropped it. No story of the fleet ever held device 0's second
+            // write — the judge of the local write found it, asking what
+            // a deleted note answers.
+            let mint = Arc::new(Mutex::new(SeedMint {
+                seed,
+                dev: d,
+                n: if d == 0 { 2 } else { 0 },
+            }));
             cell.inject_minter(Arc::new(move || {
                 let (id, salt) = mint.lock().map_err(|_| {
                     engramma_core::CellError::Db("fleet mint poisoned".into())
