@@ -1670,6 +1670,67 @@ test('PROPOSAL_REJECTED: a write does not bring back a refused proposal', async 
   }
 });
 
+// v0.6.23: over a refusal that stands NOTHING can be written — the title
+// and the status too, not only the body — and a `delete` over the refused
+// proposal is no road around it: the same code, `PROPOSAL_REJECTED`,
+// nothing written. Until v0.6.22 the title patch and the status answered
+// Ok and brought the row out of the bin with the queue still `rejected`.
+test('PROPOSAL_REJECTED: the title, the status, and over a delete too', async () => {
+  const cli = engrammaBin();
+  if (!cli) return; // no binary around: the policy is the CLI's to set
+  const run = (args) => {
+    const r = require('node:child_process').spawnSync(cli, args, { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+    return r;
+  };
+  const rootDir = root();
+  const e = await Engine.open({ root: rootDir, embedder: 'none', actor: 'homun' });
+  try {
+    const cell = await e.cell('rifiuto-titolo');
+    const base = await cell.put({
+      body: 'il mio colore preferito è il rosso [[Roma]]',
+      source: 'homun:test',
+      confidence: 'stated',
+    });
+    run(['--root', rootDir, '--cell', 'rifiuto-titolo', 'policy', 'set', 'write=propose']);
+    const out = await cell.propose({
+      note: {
+        body: 'il mio colore preferito è il nero [[Roma]]',
+        source: 'homun:test',
+        confidence: 'stated',
+      },
+      mode: 'supersede',
+      target: base.id,
+      reason: "l'utente l'ha detto",
+    });
+    await cell.decide(out.id, { action: 'reject' });
+
+    const byCode = (err) => err.code === 'PROPOSAL_REJECTED';
+    // the title: a header-only patch
+    await assert.rejects(cell.patch(out.id, { title: 'un titolo ritoccato' }), byCode);
+    // the status
+    await assert.rejects(cell.setStatus(out.id, 'active'), byCode);
+    // a delete over the bin lands — and is no road around the refusal
+    await cell.delete(out.id);
+    await assert.rejects(
+      cell.patch(out.id, { body: 'il nero torna per mano dell’agente' }),
+      byCode,
+    );
+    await assert.rejects(cell.setStatus(out.id, 'quarantined'), byCode);
+    // nothing of it was written: the proposal is in the bin (`get` speaks
+    // the bin — H1 — and answers null), and the target is the note it was
+    assert.equal(await cell.get(out.id), null, 'the proposal is in the bin');
+    assert.equal(
+      (await cell.get(base.id)).body,
+      'il mio colore preferito è il rosso [[Roma]]',
+    );
+    const v = await cell.verify();
+    assert.equal(v.ok, true, `${JSON.stringify(v)}`);
+  } finally {
+    await e.close();
+  }
+});
+
 // v0.6.10 (J2): verify() è una diagnosi in sola lettura e la riparazione
 // è un passo esplicito. La cella del fixture v0.6.8 (una riga viva su un
 // id purgato, scritta dal motore vecchio) viene copiata nella radice:
