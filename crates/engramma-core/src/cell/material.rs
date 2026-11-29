@@ -1489,11 +1489,22 @@ enum TombstoneOutcome {
 /// written over a `delete` that a concurrent reject had replaced all
 /// brought a deleted note back, on every copy alike.
 ///
-/// `body_write`: the way back from a REJECT is the revert, which returns
-/// the proposal to the queue — never a text. A body write over a rejected
-/// proposal is held, as it always was. A header-only patch or a status
-/// written over the reject the writer HOLDS applied always: they still
-/// do, and one that did not see the reject is held, like over any lapide.
+/// v0.6.23 — A REFUSAL THAT STANDS IS THE LAPIDE OF ITS PROPOSAL, whatever
+/// lapide came after it. While the effective decision on the proposal is a
+/// reject that nothing annulled ([`refusal_stands`]), every write that
+/// asks the lapide is held — a body write, a header-only patch, a status
+/// — whether or not its author holds the refusal, and though a
+/// `delete_note` was written over the bin: that lapide lands (a lapide is
+/// always allowed) and does not make the proposal writable again. Until
+/// here only the body write was held, and only while the reject was the
+/// NEWEST lapide: a redundant delete over a refused proposal — or a blind
+/// one, from a device that had not seen the refusal — turned it into an
+/// ordinary lapide, and from there every write landed again, the body's
+/// included: the row came out of the bin with the queue still saying
+/// `rejected`. The way back is the revert, the only one.
+///
+/// `body_write`: kept for the callers; the refusal is asked first and
+/// answers for every kind of write.
 fn tombstone_rule(
     tx: &rusqlite::Transaction<'_>,
     op: &Op,
@@ -1505,6 +1516,9 @@ fn tombstone_rule(
     };
     if row.note.status != crate::format::Status::Deleted {
         return Ok(TombstoneOutcome::NoTombstone);
+    }
+    if refusal_stands(tx, id)? {
+        return Ok(TombstoneOutcome::Wins);
     }
     let Some(base) = op.base.as_deref() else {
         return Ok(TombstoneOutcome::Wins);
@@ -1580,6 +1594,30 @@ fn tombstone_rule(
     } else {
         Ok(TombstoneOutcome::Wins)
     }
+}
+
+/// v0.6.23: does a REFUSAL of this proposal stand? The queue says the
+/// proposal was rejected, the row names the decision that took effect,
+/// and nothing annulled it: its registry row is not reverted.
+///
+/// Read from the queue's rows, as [`tombstone_rule`] reads the note's
+/// status — the state as it stands where the write is judged: on the
+/// local creation, the state of the cell; on the arrival's fast path, the
+/// state after every operation the log already holds; in a replay, the
+/// state at the operation's own place in the total order (the anchor at
+/// the cut gives back the queue and the registry as they were there, and
+/// the tail replays over them in order). A decision whose payload the cut
+/// forgot is still read: the queue remembers what it said.
+pub(crate) fn refusal_stands(tx: &rusqlite::Transaction<'_>, id: &Ulid) -> Result<bool, CellError> {
+    let stands: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM proposals p
+                       JOIN decisions d ON d.op_id = p.decision_op
+                       WHERE p.note_id = ?1 AND p.state = 'rejected'
+                         AND d.reverted_by IS NULL)",
+        [id.to_string()],
+        |r| r.get(0),
+    )?;
+    Ok(stands)
 }
 
 /// v0.6.22 (tappa 5): the refusal, BY NAME, of a LOCAL write the lapide

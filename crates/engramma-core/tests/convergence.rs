@@ -3454,18 +3454,20 @@ fn the_agent_write_over_the_human_line_is_the_note(runner: &mut FleetRunner) {
 /// there the note is `active`, and the accept says why. The other device
 /// is delivered the proposal and the reject only — not the revert, not
 /// the accept: for it the reject stands, and the note is `deleted`. And
-/// there a hand retouches the title of the rejected note: a LOCAL write,
-/// on the device that received part of the story (v0.6.22, tappa 5: it
-/// patched the BODY — the write that answered Ok and landed nowhere; a
-/// body write on a refused proposal is refused at creation now, and the
-/// hand writes a header). The patch leans on the reject (the newest
-/// operation that device holds), so the operations are ONE chain with
-/// the patch as the tip; the patch reanimates the note, as a patch on a
-/// lapide does. With a black list of the kinds that stop the fast path,
-/// `decide` was not in it: the path was taken, and the note stayed
-/// `active`. The property falls on this case without the white list
-/// (`FAST_PATH_KINDS`): the live state and the reconstruction from the
-/// log alone disagree.
+/// there a hand retouches the rejected note: a LOCAL write, on the device
+/// that received part of the story. On the engine of the v0.6.21 the
+/// patch leaned on the reject, the operations were ONE chain with the
+/// patch as its tip, and the black list of the fast path let `decide`
+/// through: the path was taken, the patch reanimated the note, and the
+/// live state and the reconstruction disagreed. v0.6.22 (tappa 5): the
+/// body write is refused at creation. v0.6.23: the title too — over a
+/// refusal that stands nothing can be written, by name; the hand that
+/// received half the story has one way back, the revert, once it holds
+/// it. So the case holds: nothing lands there, the state as it stands
+/// equals its reconstruction, and once everything lands the two devices
+/// read the same. (The road the patch used to show — a decision in the
+/// log, no fast path — is held by the unit test of the white list,
+/// `a_write_after_a_decision_takes_the_derivation`.)
 fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::TestCaseError> {
     use engramma_core::cell::ops::OpKind;
     use engramma_core::cell::proposals::{
@@ -3532,37 +3534,58 @@ fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::Tes
         vec!["deleted".to_string()],
         "for the receiver the reject stands"
     );
-    // and there a hand retouches the title of the rejected note: a
-    // header-only patch over the reject the receiver HOLDS — it applies.
-    // (The body is refused, by name: the write that used to answer Ok and
-    // land nowhere.)
-    let _ = receiver
-        .patch_note(
-            &id,
-            &NotePatch {
-                body: Some("il corpo corretto da chi ha visto solo il rifiuto".into()),
-                ..Default::default()
-            },
-            "prop:user",
+    let log_of = |c: &Cell| -> usize {
+        c.debug_column("SELECT op_id FROM ops")
+            .expect(/* t */ "the log")
+            .len()
+    };
+    let before = log_of(&receiver);
+    // and there a hand retouches the rejected note: nothing lands. The
+    // body — and the title too (v0.6.23) — is refused at creation, by
+    // name: over a refusal that stands there is no way back by writing
+    let held = |patch: &NotePatch| -> engramma_core::CellError {
+        receiver.patch_note(&id, patch, "prop:user").expect_err(
+            /* t */ "a write on a refused proposal is refused at creation",
         )
-        .expect_err(
-            /* t */ "a body write on a refused proposal is refused at creation",
-        );
-    receiver
-        .patch_note(
-            &id,
-            &NotePatch {
-                title: Some(Some(
-                    "il titolo ritoccato da chi ha visto solo il rifiuto".into(),
-                )),
-                ..Default::default()
-            },
-            "prop:user",
-        )
-        .expect(/* t */ "the patch");
+    };
+    let err = held(&NotePatch {
+        body: Some("il corpo corretto da chi ha visto solo il rifiuto".into()),
+        ..Default::default()
+    });
+    assert!(
+        matches!(err, engramma_core::CellError::ProposalRejected { .. }),
+        "{err}"
+    );
+    let err = held(&NotePatch {
+        title: Some(Some(
+            "il titolo ritoccato da chi ha visto solo il rifiuto".into(),
+        )),
+        ..Default::default()
+    });
+    assert!(
+        matches!(err, engramma_core::CellError::ProposalRejected { .. }),
+        "{err}"
+    );
+    assert_eq!(log_of(&receiver), before, "a refused write writes nothing");
+    assert_eq!(
+        receiver
+            .debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
+            .expect(/* t */ "the status"),
+        vec!["deleted".to_string()],
+        "the refusal stands: the proposal is in the bin"
+    );
+    assert_eq!(
+        receiver
+            .debug_column(&format!(
+                "SELECT state FROM proposals WHERE note_id = '{id}'"
+            ))
+            .expect(/* t */ "the queue"),
+        vec!["rejected".to_string()],
+        "and the queue says so"
+    );
     the_derivation_agrees(
         &receiver,
-        "seed 15701806038083772180: the receiver saw the proposal and the reject, and retouched",
+        "seed 15701806038083772180: the receiver saw the proposal and the reject, and wrote nothing",
         true,
     )?;
     // then everything else lands, on both sides, and the two devices

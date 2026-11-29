@@ -1669,11 +1669,17 @@ fn a_header_patch_after_a_reject_it_did_not_see_is_held() {
     }
 }
 
-/// The reject the writer HOLDS: a status over it applies — as it always
-/// did (and the photograph it takes is the lapide's, on every path
-/// alike: the writer's, the arrival's, the replay's).
+/// v0.6.23: the reject the writer HOLDS — a status over it is REFUSED, by
+/// name, on the device that refused and on the one that received the
+/// refusal: nothing is written, the proposal stays in the bin, and the
+/// row and the queue agree. Until the v0.6.22 it applied («the newest
+/// status stands»): the row came out of the bin while the queue kept
+/// saying `rejected` — a write stepping over a human decision, and two
+/// words that did not say the same thing; this test held that as wanted.
+/// Over a refusal nothing comes back by writing: the way back is the
+/// revert, and there a status lands.
 #[test]
-fn a_status_written_over_a_reject_the_writer_holds_applies() {
+fn a_status_written_over_a_reject_the_writer_holds_is_refused() {
     let d = two_devices("lapres");
     d.wa.store(K + 10, Ordering::SeqCst);
     let x = propose(&d.a, 9304, "the proposal", "mcp:a");
@@ -1685,31 +1691,50 @@ fn a_status_written_over_a_reject_the_writer_holds_applies() {
         deliver(&d.a, &d.b).is_empty(),
         "the reject lands on B: both hold the proposal in the bin"
     );
-    // A asks a status for it, over the reject A holds
-    d.wa.store(K + 30, Ordering::SeqCst);
-    d.a.set_status(&x, Status::Quarantined, "user@a")
-        .expect(/* t */ "the status over the reject");
-    // …and receives the same shape from B, written there: the arrival's
-    // own path
-    d.wb.store(K + 40, Ordering::SeqCst);
-    d.b.set_status(&x, Status::Active, "user@b")
-        .expect(/* t */ "the status over the reject, on B");
+    // A asks a status for it, over the reject A holds; B, which holds it
+    // too, asks another: neither lands
+    for status in [Status::Quarantined, Status::Active] {
+        refused_by_name(
+            &format!(
+                "device A: a status `{}` over the reject it holds",
+                status.as_str()
+            ),
+            &d.a,
+            || d.a.set_status(&x, status, "user@a"),
+            &x,
+        );
+        refused_by_name(
+            &format!(
+                "device B: a status `{}` over the reject it holds",
+                status.as_str()
+            ),
+            &d.b,
+            || d.b.set_status(&x, status, "user@b"),
+            &x,
+        );
+    }
     let refused = sync(&d);
     assert!(refused.is_empty(), "{}", refused.join("\n"));
     one_state(&d, "a status written over a reject the writer holds");
     for who in ["A", "B"] {
         let c = if who == "A" { &d.a } else { &d.b };
-        assert_eq!(
-            status(c, &x),
-            "active",
-            "device {who}: the newest status stands"
-        );
+        assert_eq!(status(c, &x), "deleted", "device {who}: the refusal stands");
         assert_eq!(
             queue(c, &x),
             format!("rejected/{reject}"),
-            "device {who}: the queue keeps its word"
+            "device {who}: the queue says so — and the row agrees"
         );
     }
+    // the way back is the revert: the proposal returns to the queue, and
+    // there a status lands
+    d.wa.store(K + 30, Ordering::SeqCst);
+    d.a.revert_decision(&reject, "ripensato", "user@a")
+        .expect(/* t */ "the revert");
+    assert_eq!(queue(&d.a, &x), "reverted/-", "back in the queue");
+    d.wa.store(K + 40, Ordering::SeqCst);
+    d.a.set_status(&x, Status::Active, "user@a")
+        .expect(/* t */ "after the revert the status lands");
+    assert_eq!(status(&d.a, &x), "active");
 }
 
 /// A PURE conflict copy lives without operations of its own: the first
@@ -1782,16 +1807,22 @@ fn a_status_on_a_pure_conflict_copy_after_its_lapide_is_held() {
 
 /// v0.6.22 (tappa 2; the fleet found it past its 512th case, seed
 /// `9150555582332980295`): the HEAD of a closed note. A proposal is
-/// refused; a third device, which had not seen the refusal, retouches
-/// the title — a word the lapide holds. When the refusal reaches that
+/// refused; a third device, which had not seen the refusal, retouches the
+/// title — a word the lapide holds. When the refusal reaches that
 /// device the proposal is in the bin, and a local write there must lean
 /// on the LAPIDE. The head derivation rooted the closed line at every
 /// `delete_note` and knew no reject: the note had no head, the local
-/// write fell back on «the newest operation» — the retouch —, leaned
-/// on it, and applied on the writer ALONE, where every other copy held
-/// it: three devices in the bin, the writer's out, and no refusal
-/// anywhere. One rule now: the line a closed note leans on is the one
+/// write fell back on «the newest operation» — the retouch —, leaned on
+/// it, and applied on the writer ALONE, where every other copy held it:
+/// three devices in the bin, the writer's out, and no refusal anywhere.
+/// One rule now: the line a closed note leans on is the one
 /// `tombstone_rule` judges.
+///
+/// v0.6.23: the write that leans on that head is a RESTORE — the one
+/// local write that still may: a status over the lapide is refused by
+/// name now (over a refusal nothing comes back by writing), where it
+/// used to take the proposal out of the bin with the queue saying
+/// `rejected`. The way back is the revert.
 #[test]
 fn a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word() {
     let d = two_devices("testa");
@@ -1842,16 +1873,34 @@ fn a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word() {
         Some(lapide.as_str()),
         "C: the head of the closed proposal is the lapide — not the retouch it holds"
     );
-    // C, which holds the lapide, takes the proposal out with a status:
-    // the write leans on the LAPIDE — never on the retouch it holds
+    // a status over the lapide the writer holds is refused, by name: over
+    // a refusal nothing comes back by writing
+    refused_by_name(
+        "C: a status over the lapide of a refused proposal",
+        &c,
+        || c.set_status(&x, Status::Active, "user"),
+        &x,
+    );
+    // C, which holds the lapide, restores the first version of the
+    // proposal: the restore leans on the LAPIDE — never on the retouch
     wc.store(K + 40, Ordering::SeqCst);
-    c.set_status(&x, Status::Active, "user")
-        .expect(/* t */ "a status over the lapide the writer holds");
-    let status_op = the_op(&c, OpKind::SetStatus);
+    c.restore(&x, 1, "user")
+        .expect(/* t */ "a restore over the lapide the writer holds");
+    let restore_op = the_op(&c, OpKind::Restore);
     assert_eq!(
-        status_op.base.as_deref().map(|b| b.get(..8).unwrap_or(b)),
+        restore_op.base.as_deref().map(|b| b.get(..8).unwrap_or(b)),
         Some(lapide.as_str()),
         "C: the local write leaned on the lapide"
+    );
+    assert_eq!(
+        title(&c, &x),
+        "il titolo di partenza",
+        "C: the restore brought the first version back"
+    );
+    assert_eq!(
+        status(&c, &x),
+        "deleted",
+        "C: and the proposal stays in the bin"
     );
     // everything travels: ONE state on the three devices, `verify` green
     let mut refused = Vec::new();
@@ -1879,8 +1928,8 @@ fn a_local_write_over_a_reject_leans_on_the_lapide_not_on_a_held_word() {
         );
         assert_eq!(
             status(cell, &x),
-            "active",
-            "device {who}: the status reopened it — the writer holds the lapide"
+            "deleted",
+            "device {who}: the refusal stands on every copy"
         );
         assert_eq!(
             queue(cell, &x),

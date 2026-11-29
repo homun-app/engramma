@@ -2698,11 +2698,15 @@ mod fast_path_route {
 
     /// v0.6.21 (tappa 4): the white list. A note with a decision in its
     /// log never takes the fast path, whatever the write: here a rejected
-    /// proposal and a patch over it — the hunt's seed
-    /// `15701806038083772180`, in one cell. v0.6.22 (tappa 5): the patch
-    /// is a HEADER one — a body write on a refused proposal is refused at
-    /// creation now (it used to answer Ok and land nowhere). What the
-    /// test holds is the road: no fast path, the derivation ran.
+    /// proposal, its revert, and a patch after it — the hunt's seed
+    /// `15701806038083772180`, in one cell. v0.6.22 (tappa 5): a body
+    /// write on a refused proposal is refused at creation (it used to
+    /// answer Ok and land nowhere). v0.6.23: so is a header-only patch —
+    /// over a refusal nothing comes back by writing. It used to answer Ok
+    /// and reopen the row with the queue saying `rejected`, and this test
+    /// held that as «the road, not the answer». The way back is the
+    /// revert; there a patch lands, and what the test holds is the road:
+    /// no fast path, the derivation ran.
     #[test]
     fn a_write_after_a_decision_takes_the_derivation() {
         use crate::cell::proposals::{
@@ -2724,28 +2728,34 @@ mod fast_path_route {
             )
             .expect(/* t */ "the proposal");
         let id = out.id.expect(/* t */ "the proposed note");
-        cell.decide(
-            &id,
-            &DecisionInput {
-                action: DecisionAction::Reject,
-                reason: None,
-                review: None,
-            },
-            "user",
-        )
-        .expect(/* t */ "the reject");
+        let reject = cell
+            .decide(
+                &id,
+                &DecisionInput {
+                    action: DecisionAction::Reject,
+                    reason: None,
+                    review: None,
+                },
+                "user",
+            )
+            .expect(/* t */ "the reject");
         // the body write: refused at creation, by name — nothing ran
         let before = took();
-        cell.patch_note(
-            &id,
-            &crate::cell::NotePatch {
-                body: Some("un altro corpo".into()),
-                ..Default::default()
-            },
-            "user",
-        )
-        .expect_err(
-            /* t */ "a body write on a refused proposal is refused at creation",
+        let err = cell
+            .patch_note(
+                &id,
+                &crate::cell::NotePatch {
+                    body: Some("un altro corpo".into()),
+                    ..Default::default()
+                },
+                "user",
+            )
+            .expect_err(
+                /* t */ "a body write on a refused proposal is refused at creation",
+            );
+        assert!(
+            matches!(err, crate::CellError::ProposalRejected { .. }),
+            "{err}"
         );
         assert_eq!(
             took(),
@@ -2753,6 +2763,52 @@ mod fast_path_route {
             "a refused write writes nothing: no road was taken"
         );
         // the title: a header-only patch over the reject the writer holds
+        // — refused at creation too, by name (v0.6.23: over a refusal
+        // nothing comes back by writing)
+        let err = cell
+            .patch_note(
+                &id,
+                &crate::cell::NotePatch {
+                    title: Some(Some("un altro titolo".into())),
+                    ..Default::default()
+                },
+                "user",
+            )
+            .expect_err(
+                /* t */ "a header-only patch on a refused proposal is refused at creation",
+            );
+        assert!(
+            matches!(err, crate::CellError::ProposalRejected { .. }),
+            "{err}"
+        );
+        assert_eq!(
+            took(),
+            before,
+            "a refused write writes nothing: no road was taken"
+        );
+        // the proposal stays in the bin and the queue keeps its word: the
+        // row and the queue agree
+        let column = |what: &str| -> Vec<String> {
+            cell.debug_column(&format!("SELECT {what} WHERE note_id = '{id}'"))
+                .expect(/* t */ "the read")
+        };
+        assert_eq!(
+            cell.debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
+                .expect(/* t */ "the read"),
+            vec!["deleted".to_string()],
+            "the refusal stands: the proposal is in the bin"
+        );
+        assert_eq!(
+            column("state FROM proposals"),
+            vec!["rejected".to_string()],
+            "and the queue says so"
+        );
+        // the way back is the revert: the proposal returns to the queue,
+        // and there a patch lands — with a decision in the log, no fast
+        // path: the derivation ran
+        cell.revert_decision(&reject, "ripensato", "user")
+            .expect(/* t */ "the revert");
+        let before = took();
         cell.patch_note(
             &id,
             &crate::cell::NotePatch {
@@ -2761,28 +2817,20 @@ mod fast_path_route {
             },
             "user",
         )
-        .expect(/* t */ "the patch");
+        .expect(/* t */ "the patch after the revert");
         let (scans, fast) = took();
         assert_eq!(fast, before.1, "a decision in the log: no fast path");
         assert!(scans > before.0, "the derivation ran");
-        // what the derivation says today: a header over a lapide the writer
-        // holds reopens the row, and the queue keeps its word — `rejected`.
-        // Whether a write should bring a refused proposal out of the bin at
-        // all is an open question (REPORT, v0.6.22): this test holds the
-        // road, not the answer.
         assert_eq!(
-            cell.get(&id).expect(/* t */ "the note").status,
-            crate::format::Status::Active,
-            "today a header patch over the reject the writer holds reopens the row"
+            cell.debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
+                .expect(/* t */ "the read"),
+            vec!["quarantined".to_string()],
+            "back in the queue, where a proposal waits"
         );
         assert_eq!(
-            cell.debug_column(&format!(
-                "SELECT state FROM proposals WHERE note_id = '{}'",
-                id
-            ))
-            .expect(/* t */ "the queue"),
-            vec!["rejected".to_string()],
-            "and the queue still says the proposal was refused"
+            column("state FROM proposals"),
+            vec!["reverted".to_string()],
+            "the queue says the decision was annulled"
         );
     }
 }
