@@ -172,14 +172,18 @@ vince la punta della **riga più forte** (v0.6.23): due punte si
 confrontano alla loro biforcazione, e vince quella la cui riga porta la
 chiave **(classe dell'autore, hlc, op_id)** più alta fra le parole della
 nota — la mano umana batte l'agente anche più vecchia, e chi poggia sulla
-sua parola la porta con sé — e ogni
+sua parola la porta con sé (la riscrittura d'agente sopra il testo
+visibile dell'umano è la nota: prima perdeva contro la mano che quel
+testo aveva battuto, e il testo dell'umano spariva dalle righe). E ogni
 perdente tiene una **copia di conflitto durevole**: una nota col tag
 `conflitto` e un arco verso l'originale, identica su ogni copia. La
 copia si chiude **solo con un testimone nell'insieme**: un'operazione
 sul suo id (la correzione, il `delete` che la risolve), o una scrittura
 del corpo che la contiene (il diff3 rigoroso dalla biforcazione) o che
 da lei discende. Un ritocco al titolo non chiude niente, e non crea
-niente: solo il corpo confligge. Il perdente **dell'agente** nasce in
+conflitti sul corpo — ma conta come parola della sua riga, come ogni
+patch (v0.6.23: sotto il taglio una patch non dice se portava un corpo,
+e la forza di una riga non deve dipendere dal taglio). Il perdente **dell'agente** nasce in
 quarantena, nella coda delle proposte; il tetto tiene tre copie aperte
 visibili per nota. `engramma conflicts <cella>` le elenca,
 `engramma conflicts resolve <cella> <copia> --keep original|copy|merged`
