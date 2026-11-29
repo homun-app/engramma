@@ -83,6 +83,18 @@ also carries 0.6.21, which was not published on its own:
 - A note marked `external` and then confirmed can be neither patched nor
   superseded, even on one device: both answer «an `external` note can
   only be `quarantined`». No data is lost; the error is loud.
+- **An agent's rewrite over a note whose open conflict the user won can
+  hide the user's text.** Two writes raced on the body, the user's and
+  an agent's, and the user's won: the note shows the user's text and the
+  agent's is a conflict copy. If an agent then rewrites the body leaning
+  on the user's text, the conflict is computed again and the note shows
+  the agent's losing text: the user's text, and the new one, are in no
+  note and in no copy. `verify` stays green. Nothing is gone from the
+  cell: `history` lists the version whose body is the user's text
+  (`cell.history(id)`, or `engramma history <id>`), and `engramma
+  restore <id> <version>` writes it back. Present in the earlier
+  versions too (reproduced on 0.6.20-beta.1 and 0.6.21-beta.1); it will
+  be fixed in 0.6.23.
 
 ## [0.6.21-beta.1] - 2026-11-28
 
