@@ -147,11 +147,12 @@ fn a_cell_born_today_never_awaits() {
     assert_eq!(cell.catch_up().expect(/* t */ "nothing to do"), 0);
 }
 
-/// The rebuild takes EVERY note of the cell — not the notes of a shape:
-/// the selection by shape is the code where two defects of the phase
-/// were born, and one rule less is one rule less to keep right (the
-/// reviewer's decision). So even a row no shape would have named — a
-/// lapide nothing follows, left `active` by an older engine — is healed.
+/// The rebuild takes EVERY note of the cell that is a projection of its
+/// own operations — not the notes of a shape: the selection by shape is
+/// the code where two defects of the phase were born, and one rule less
+/// is one rule less to keep right (the reviewer's decision). So even a
+/// row no shape would have named — a lapide nothing follows, left
+/// `active` by an older engine — is healed.
 #[test]
 fn the_rebuild_takes_every_note_of_the_cell() {
     let dir = common::test_dir();
@@ -234,4 +235,142 @@ fn the_rebuild_takes_every_note_of_the_cell() {
     leave_an_old_row(&shapes.under_a_lapide);
     let cell = Cell::open(&path).expect(/* t */ "opens for writing");
     whole(&cell);
+}
+
+/// Two kinds of row are NO projection of their own operations, and the
+/// rebuild never touches them. (1) A PHANTOM — a living row under a
+/// purged id, written by the v0.6.7/v0.6.8 engines: `verify` names it
+/// and `repair` moves its content under a new id, the explicit step
+/// (v0.6.10, J2: a diagnosis must never destroy); a rebuild that
+/// materialized it would erase the user's text. (2) A conflict COPY:
+/// its state is the projection of ANOTHER note's operations (plus a few
+/// of its own, over that base), and its original's rebuild rewrites it
+/// as ever — materialized by its own id, on a cell an older engine
+/// compacted, it came back with an empty body. The step asked BY HAND
+/// (`rederive_notes`) carries the same rule: one text decides for both
+/// roads. The fixtures are the goldens of those engines.
+#[test]
+fn the_rebuild_never_touches_a_phantom_nor_a_conflict_copy() {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let copy_golden = |dir: &tempfile::TempDir, name: &str| -> PathBuf {
+        for entry in std::fs::read_dir(&golden)
+            .expect(/* t */ "the goldens")
+            .flatten()
+        {
+            let f = entry.file_name().to_string_lossy().into_owned();
+            if f.starts_with(&format!("{name}.sqlite"))
+                || (f.starts_with("b-snap-") && f.ends_with(".sqlite"))
+                || (f.starts_with(&format!("{name}-snap-")) && f.ends_with(".sqlite"))
+            {
+                std::fs::copy(entry.path(), dir.path().join(&f)).expect(/* t */ "the copy");
+            }
+        }
+        dir.path().join(format!("{name}.sqlite"))
+    };
+    // (1) the phantom: the cell of the v0.6.8 engine with a put after a purge
+    {
+        let dir = common::test_dir();
+        let path = copy_golden(&dir, "v068-put-after-purge");
+        let phantom = Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), 895))
+            .expect(/* fixture */ "the phantom's id");
+        let cell = Cell::open(&path).expect(/* t */ "opens for writing");
+        assert!(
+            cell.note_ids_all()
+                .expect(/* t */ "the notes")
+                .contains(&phantom),
+            "the first open for writing leaves the phantom where it is"
+        );
+        let vr = cell.verify().expect(/* t */ "verify");
+        assert!(
+            vr.phantom_purged.contains(&phantom.to_string()),
+            "and the audit still names it: {:?}",
+            vr.phantom_purged
+        );
+        assert!(!vr.awaits_catch_up(), "the cell is up to date all the same");
+        assert_eq!(
+            cell.rederive_notes(&[phantom]).expect(/* t */ "by hand"),
+            0,
+            "the step by hand skips a phantom: nothing to rebuild"
+        );
+        assert!(
+            cell.note_ids_all()
+                .expect(/* t */ "the notes")
+                .contains(&phantom),
+            "and the phantom is still there, named by the audit"
+        );
+        let repaired = cell.repair().expect(/* t */ "the explicit step");
+        assert_eq!(repaired.moved.len(), 1, "one phantom, moved by the repair");
+        assert_eq!(
+            repaired.moved[0].0,
+            phantom.to_string(),
+            "the content lives under a new id — by the repair, never by the rebuild"
+        );
+    }
+    // (2) the conflict copies: the goldens with copies (an open one and
+    // a quarantined one), compacted by older engines
+    let copies = |cell: &Cell| -> Vec<String> {
+        cell.debug_column(
+            "SELECT cc.copy_id || ' ' || COALESCE(n.body, '<no row>')
+             FROM conflict_copies cc
+             LEFT JOIN notes n ON n.id = cc.copy_id
+             ORDER BY cc.copy_id",
+        )
+        .expect(/* t */ "the copies")
+    };
+    let ids_of = |cell: &Cell| -> Vec<Ulid> {
+        cell.debug_column("SELECT id FROM notes ORDER BY id")
+            .expect(/* t */ "the ids")
+            .into_iter()
+            .map(|id| Ulid::from_string(&id).expect(/* fixture */ "an id"))
+            .collect()
+    };
+    let copy_ids_of = |cell: &Cell| -> Vec<Ulid> {
+        cell.debug_column("SELECT copy_id FROM conflict_copies ORDER BY copy_id")
+            .expect(/* t */ "the copies")
+            .into_iter()
+            .map(|id| Ulid::from_string(&id).expect(/* fixture */ "an id"))
+            .collect()
+    };
+    for name in ["v068", "v0613", "v0617"] {
+        let dir = common::test_dir();
+        let path = copy_golden(&dir, name);
+        let cell = Cell::open_as_is(&path).expect(/* t */ "as it is");
+        let before = copies(&cell);
+        assert_eq!(before.len(), 2, "{name}: the golden holds two copies");
+        assert!(
+            before
+                .iter()
+                .all(|c| c.split_once(' ').is_some_and(|(_, b)| !b.is_empty())),
+            "{name}: with their bodies: {before:?}"
+        );
+        // by hand, BEFORE the walk: the copies are skipped, a note of the
+        // cell is rebuilt (the rule keeps something, it is not «nothing»)
+        let a_note = ids_of(&cell)
+            .into_iter()
+            .find(|id| !copy_ids_of(&cell).contains(id))
+            .expect(/* fixture */ "a note that is no copy");
+        assert_eq!(
+            cell.rederive_notes(&[a_note]).expect(/* t */ "by hand"),
+            1,
+            "{name}: a note named by hand is rebuilt"
+        );
+        assert_eq!(
+            cell.rederive_notes(&copy_ids_of(&cell))
+                .expect(/* t */ "by hand"),
+            0,
+            "{name}: the step by hand skips the copies: nothing to rebuild"
+        );
+        assert_eq!(before, copies(&cell), "{name}: and they are as they were");
+        assert!(
+            cell.catch_up().expect(/* t */ "the rebuild") > 0,
+            "{name}: the rebuild took the other notes"
+        );
+        assert_eq!(
+            before,
+            copies(&cell),
+            "{name}: a copy is the projection of its original: it stays as it was"
+        );
+        let vr = cell.verify().expect(/* t */ "verify");
+        assert!(vr.ok(), "{name} after the rebuild: {:?}", vr.mismatch);
+    }
 }

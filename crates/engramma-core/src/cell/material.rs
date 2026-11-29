@@ -465,7 +465,8 @@ fn apply_half(
 /// these rules; when the rules change, a cell that an older engine
 /// derived keeps rows the new replay would not write — and the first open
 /// for writing rebuilds every note of the cell from its operations
-/// ([`super::Cell::catch_up`]). The number
+/// ([`super::Cell::catch_up`]; but a phantom row and the conflict copies,
+/// which are no projection of their own). The number
 /// rides with the sync ALPN (`engramma/sync/<n>`: a peer with other rules
 /// must not exchange an operation — the test of `protocol_version` holds
 /// the two together), and the row of `meta` that says under which rules

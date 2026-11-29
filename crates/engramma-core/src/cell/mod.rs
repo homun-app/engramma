@@ -820,6 +820,46 @@ fn per_cell_lock(path: &Path) -> Arc<Mutex<()>> {
         .unwrap_or_else(|_| Arc::new(Mutex::new(())))
 }
 
+/// v0.6.22: is the row `n` of `notes` a projection of ITS OWN operations
+/// — the only rows the rebuild may touch? One text for both roads (the
+/// walk of [`Cell::catch_up`] and the list of [`Cell::rederive_notes`]),
+/// so the rule cannot be right on one and wrong on the other. The first
+/// clause says the note holds operations of its own; the others name the
+/// rows that are no such projection and stay where they are. A row under
+/// a PURGED id is the phantom (the v0.6.7/v0.6.8 engines: a put after a
+/// purge) — J2 (v0.6.10): `verify` names it, `repair` moves its content,
+/// and a rebuild that materialized it would erase the user's text. A
+/// conflict COPY is the projection of ANOTHER note's operations (plus a
+/// few of its own, over that base), which its original's rebuild
+/// rewrites as ever: materialized by its own id, on a cell an older
+/// engine compacted, it came back with no body.
+const A_PROJECTION_OF_ITS_OWN_OPERATIONS: &str = "EXISTS (
+    SELECT 1 FROM op_objects oo JOIN ops o ON o.op_id = oo.op_id
+    WHERE oo.object = 'note:' || n.id AND o.kind != 'purge'
+)
+   AND NOT EXISTS (
+    SELECT 1 FROM op_objects oo JOIN ops o ON o.op_id = oo.op_id
+    WHERE oo.object = 'note:' || n.id AND o.kind = 'purge'
+)
+   AND NOT EXISTS (SELECT 1 FROM conflict_copies cc WHERE cc.copy_id = n.id)";
+
+/// v0.6.22: among these notes, the objects that are a projection of
+/// their own operations ([`A_PROJECTION_OF_ITS_OWN_OPERATIONS`]): a
+/// phantom or a conflict copy named by hand is skipped, not rebuilt.
+fn the_projection_of_their_own(conn: &Connection, ids: &[Ulid]) -> Result<Vec<String>, CellError> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {A_PROJECTION_OF_ITS_OWN_OPERATIONS} FROM (SELECT ?1 AS id) AS n"
+    ))?;
+    let mut objects = Vec::with_capacity(ids.len());
+    for id in ids {
+        let own: bool = stmt.query_row([id.to_string()], |r| r.get(0))?;
+        if own {
+            objects.push(format!("note:{id}"));
+        }
+    }
+    Ok(objects)
+}
+
 /// v0.6.22: rematerialize each object, ONE TRANSACTION PER OBJECT. An
 /// interruption (the process dies, the injection of the tests) leaves
 /// every note either as it was or whole, and whatever the caches held of
@@ -1171,6 +1211,9 @@ impl Cell {
     /// its log, and EVERY note of the cell is rebuilt from its operations
     /// — not the notes of a shape: a selection by shape is one more rule
     /// to keep right, and the one this phase wrote was wrong twice. The
+    /// rows that are no projection of their own operations are never
+    /// touched — a phantom, a conflict copy
+    /// ([`A_PROJECTION_OF_ITS_OWN_OPERATIONS`]). The
     /// price is paid once, at the first open for writing after the rules
     /// changed (a third of a millisecond a note, without an embedding
     /// model: `bench/examples/catch_up_bench.rs`), ONE TRANSACTION PER
@@ -1194,11 +1237,16 @@ impl Cell {
         if material::derived_rules_of(&inner.conn)? >= DERIVED_RULES {
             return Ok(0);
         }
-        // every note that holds a row, in order of id: the walk is the
-        // same on every device, and an interruption resumes where it was
+        // every row of `notes`, in order of id (the walk is the same on
+        // every device, and an interruption resumes where it was), kept
+        // the rows that are a projection of their own operations
         let objects: Vec<String> = inner
             .conn
-            .prepare_cached("SELECT 'note:' || id FROM notes ORDER BY id")?
+            .prepare_cached(&format!(
+                "SELECT 'note:' || n.id FROM notes n
+                 WHERE {A_PROJECTION_OF_ITS_OWN_OPERATIONS}
+                 ORDER BY n.id"
+            ))?
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         let (done, interrupted) = rebuild_the_projection(&mut inner, &objects)?;
@@ -1217,9 +1265,11 @@ impl Cell {
 
     /// v0.6.22: rebuild the projection of these notes from their
     /// operations, one transaction per note — the step [`Cell::catch_up`]
-    /// is made of. The row of `meta` is not touched: a caller that stops
-    /// in the middle leaves the cell saying it still awaits. Back comes
-    /// how many notes were rebuilt.
+    /// is made of, under the same rule: a phantom (a row under a purged
+    /// id) or a conflict copy in the list is skipped, never rebuilt
+    /// ([`A_PROJECTION_OF_ITS_OWN_OPERATIONS`]). The row of `meta` is not
+    /// touched: a caller that stops in the middle leaves the cell saying
+    /// it still awaits. Back comes how many notes were rebuilt.
     ///
     /// # Errors
     /// [`CellError::Db`] on SQL failure.
@@ -1229,7 +1279,7 @@ impl Cell {
             .lock()
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
-        let objects: Vec<String> = ids.iter().map(|id| format!("note:{id}")).collect();
+        let objects = the_projection_of_their_own(&inner.conn, ids)?;
         let (done, _) = rebuild_the_projection(&mut inner, &objects)?;
         Ok(done)
     }

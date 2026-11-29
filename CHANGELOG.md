@@ -33,7 +33,10 @@ also carries 0.6.21, which was not published on its own:
   a cell that an older engine derived is rebuilt from its own operations
   the first time this version opens it for writing (any command that
   writes, or Homun) — every note of the cell, one after the other (about
-  three seconds on a cell of ten thousand notes, once). `engramma
+  three seconds on a cell of ten thousand notes, once). Two kinds of row
+  are no projection of their own operations and stay where they are: a
+  phantom (a living row under a purged id — the explicit `repair` moves
+  it, as ever) and a conflict copy (rebuilt with its original). `engramma
   verify` never writes: on a cell that still awaits that rebuild it says
   so (`awaits_catch_up`) instead of failing silently.
 
