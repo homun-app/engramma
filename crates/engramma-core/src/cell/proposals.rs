@@ -1810,9 +1810,9 @@ fn classify_revert(
         )
         .optional()?;
     // everything that touched the note or the target after the decision
-    let later: Vec<(i64, String, String)> = {
+    let mut later: Vec<(i64, String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
-            "SELECT seq, kind, actor FROM ops
+            "SELECT seq, kind, actor, note_id FROM ops
              WHERE seq > ?1 AND (note_id = ?2 OR note_id = ?3) ORDER BY seq",
         )?;
         stmt.query_map(
@@ -1821,14 +1821,42 @@ fn classify_revert(
                 note.to_string(),
                 target.map(|t| t.to_string()).unwrap_or_default()
             ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?
         .flatten()
         .collect()
     };
-
+    // v0.6.23: NOTHING THAT HAD NO EFFECT STANDS IN THE WAY of annulling
+    // a refusal. While THIS reject stood — the queue names it, and nothing
+    // annulled it — every write that asked the lapide of the PROPOSAL was
+    // held (a put, a patch, a status: `material::tombstone_rule`), and a
+    // `delete_note` over its bin changed nothing (the proposal was in the
+    // bin already). None of them is work done after the decision: the
+    // revert goes. What moved the proposal (a `restore`) and everything on
+    // the target still block, as ever. Without this, a refused proposal
+    // with a held word in its log — every engine up to the v0.6.22 wrote
+    // them, and answered Ok — could neither be written (`PROPOSAL_REJECTED`)
+    // nor annulled (`Conflict`): no way back at all.
+    let this_refusal_stands: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM proposals p
+                       JOIN decisions d ON d.op_id = p.decision_op
+                       WHERE p.note_id = ?1 AND p.state = 'rejected'
+                         AND d.op_id = ?2 AND d.reverted_by IS NULL)",
+        rusqlite::params![note.to_string(), decision_op.to_string()],
+        |r| r.get(0),
+    )?;
+    if this_refusal_stands {
+        let note_s = note.to_string();
+        later.retain(|(_, kind, _, on)| {
+            on.as_deref() != Some(note_s.as_str())
+                || !matches!(
+                    kind.as_str(),
+                    "put_note" | "patch_note" | "set_status" | "delete_note"
+                )
+        });
+    }
     let purged = reverted_by.is_none()
-        || later.iter().any(|(_, kind, _)| kind == "purge")
+        || later.iter().any(|(_, kind, _, _)| kind == "purge")
         || !super::ops::note_exists(conn, &note)?;
     if purged {
         return Ok(Classified::Purged { note });
@@ -1860,7 +1888,7 @@ fn classify_revert(
     }
     let blockers: Vec<String> = later
         .iter()
-        .map(|(s, kind, by)| format!("seq {s} `{kind}` by {by}"))
+        .map(|(s, kind, by, _)| format!("seq {s} `{kind}` by {by}"))
         .collect();
     if !blockers.is_empty() {
         return Ok(Classified::Conflict(format!(
