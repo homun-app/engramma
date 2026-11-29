@@ -5121,6 +5121,17 @@ fn append_local_op(
     }
     op.seq = prev_seq + 1;
     op.seal(&prev_hash);
+    // v0.6.22 (tappa 5): a write the lapide would hold BY RULE is refused
+    // here, by name. `apply` reads the row as it stands — it cannot see
+    // what the materializer will hold (the lapide of a refused proposal, a
+    // write with nothing to lean on) — and the write answered Ok while it
+    // landed nowhere. The same rule the materializer asks, asked once,
+    // before the operation exists; the arrival and the replay keep the
+    // write without effect, as ever. A note that does not exist yet has
+    // no lapide: the bulk insert of fresh notes pays nothing.
+    if existed && let Some(refusal) = material::the_write_the_lapide_holds(tx, &op)? {
+        return Err(refusal);
+    }
     // v0.6.22: THE PRECONDITION IS CHECKED HERE, once, before the
     // operation exists anywhere but this transaction. `apply` is one
     // function for the creation, the arrival and the replay: where the

@@ -2066,3 +2066,270 @@ fn propose_a_correction(c: &Cell, id: u32, target: &Ulid, text: &str, actor: &st
     .id
     .expect(/* t */ "the proposed note")
 }
+
+/// v0.6.22 (tappa 5): a body write on a proposal that was refused is
+/// REFUSED AT CREATION, by name. It answered Ok and landed nowhere —
+/// the mute defect the judge of the local write exists to forbid. The
+/// refusal is the proposal's lapide, and the way back is the revert of
+/// that decision (a human's word, never a text): a write does not
+/// bring the proposal back, and whoever writes is told so. The same
+/// write, written where the proposal was still in the queue, arrives
+/// where it was refused and stays in the log without effect: an
+/// operation valid where it was written lands everywhere, and the
+/// arrival never refuses for the state.
+#[test]
+fn a_body_write_on_a_refused_proposal_is_refused_by_name() {
+    let d = two_devices("rifnom");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9901, "the proposal", "mcp:a");
+    let title_before = title(&d.a, &x);
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    // A refuses it; B, blind, still holds it in the queue
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    assert_eq!(
+        status(&d.a, &x),
+        "deleted",
+        "the proposal is in the bin on A"
+    );
+    // the body write on A: refused, by name — and nothing is written
+    let before = op_set(&d.a);
+    let err =
+        d.a.patch_note(
+            &x,
+            &NotePatch {
+                body: Some("il testo dell'agente".into()),
+                ..Default::default()
+            },
+            "user@a",
+        )
+        .expect_err(
+            /* t */ "a body write on a refused proposal is refused at creation",
+        );
+    assert!(
+        matches!(&err, CellError::ProposalRejected { proposal } if *proposal == x.to_string()),
+        "{err}"
+    );
+    assert!(
+        err.to_string().contains(&x.to_string()),
+        "the message names the proposal: {err}"
+    );
+    assert_eq!(op_set(&d.a), before, "a refused write writes nothing");
+    // a title in the same patch does not slip through: the write is
+    // refused whole
+    let err =
+        d.a.patch_note(
+            &x,
+            &NotePatch {
+                title: Some(Some("un titolo ritoccato".into())),
+                body: Some("il testo dell'agente".into()),
+                ..Default::default()
+            },
+            "user@a",
+        )
+        .expect_err(/* t */ "a write that carries a body is refused whole");
+    assert!(matches!(err, CellError::ProposalRejected { .. }), "{err}");
+    assert_eq!(op_set(&d.a), before, "a refused write writes nothing");
+    assert_eq!(title(&d.a, &x), title_before, "the title is the proposal's");
+    assert_eq!(body(&d.a, &x), "the proposal", "the body is the proposal's");
+    assert_eq!(status(&d.a, &x), "deleted");
+    assert_eq!(queue(&d.a, &x), format!("rejected/{reject}"));
+    // the way back is the revert — a human's word: the proposal returns to
+    // the queue, and a write lands
+    d.wa.store(K + 50, Ordering::SeqCst);
+    let decision = the_op(&d.a, OpKind::Decide).op_id;
+    d.a.revert_decision(&decision, "ripensato", "user")
+        .expect(/* t */ "the revert");
+    assert_eq!(queue(&d.a, &x), "reverted/-", "back in the queue");
+    d.wa.store(K + 60, Ordering::SeqCst);
+    d.a.patch_note(
+        &x,
+        &NotePatch {
+            body: Some("dopo il revert".into()),
+            ..Default::default()
+        },
+        "user@a",
+    )
+    .expect(/* t */ "after the revert the write lands");
+    assert_eq!(body(&d.a, &x), "dopo il revert");
+
+    // THE ARRIVAL: the same write, written where the proposal was still
+    // in the queue — it lands everywhere, and where the proposal was
+    // refused it stays in the log without effect. The arrival never
+    // refuses for the state.
+    let d = two_devices("rifarr");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    let x = propose(&d.a, 9903, "the proposal", "mcp:a");
+    assert!(
+        deliver(&d.a, &d.b).is_empty(),
+        "the proposal is in the queue on both"
+    );
+    // A refuses it; B, blind, still holds it in the queue
+    d.wa.store(K + 30, Ordering::SeqCst);
+    let reject =
+        d.a.decide(&x, &a_reject(), "user@a")
+            .expect(/* t */ "the refusal on A");
+    // B writes the body after the refusal, not having seen it: valid
+    // where it is written
+    d.wb.store(K + 40, Ordering::SeqCst);
+    d.b.patch_note(
+        &x,
+        &NotePatch {
+            body: Some("il testo dell'agente".into()),
+            ..Default::default()
+        },
+        "user@b",
+    )
+    .expect(/* t */ "on B the proposal is still in the queue");
+    // it arrives on A after the refusal: no refusal, no effect — and the
+    // log keeps it
+    let refused = sync(&d);
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    one_state(&d, "a body write written over the refusal arrives");
+    for who in ["A", "B"] {
+        let c = if who == "A" { &d.a } else { &d.b };
+        assert_eq!(status(c, &x), "deleted", "device {who}: the lapide stands");
+        assert_eq!(
+            body(c, &x),
+            "the proposal",
+            "device {who}: the arriving write had no effect"
+        );
+        assert_eq!(
+            queue(c, &x),
+            format!("rejected/{reject}"),
+            "device {who}: the queue says so"
+        );
+        assert!(
+            c.ops()
+                .expect(/* t */ "the log")
+                .iter()
+                .any(|op| op.kind == OpKind::PatchNote),
+            "device {who}: the write stayed in the log"
+        );
+    }
+}
+
+/// v0.6.22 (tappa 5): a write on an OPEN copy whose original is in the
+/// bin LANDS, and takes the copy. The copy is hidden — the bin's read
+/// rule (v0.6.9) — but a hand that writes on it makes the copy a note
+/// of its own: nothing held, nothing to refuse. (The judge of the local
+/// write carried an exception for «a copy that follows its original's
+/// lapide»: no such shape exists — 8 192 cases of the fleet found none,
+/// and a refusal here would shut the road by which a copy is taken.) A
+/// copy deleted by its own hand is an ordinary lapide: who holds it
+/// reopens it.
+#[test]
+fn a_write_on_an_open_copy_under_its_lapide_lands_and_takes_the_copy() {
+    let d = two_devices("copia");
+    let n = common::base_note(9951, "prima\nseconda\nterza");
+    d.wa.store(K + 10, Ordering::SeqCst);
+    d.a.put_note(&n, "homun:user").expect(/* t */ "the note");
+    assert!(deliver(&d.a, &d.b).is_empty(), "the note lands on B");
+    // two blind body writes of a human hand: the older one becomes a copy
+    d.wa.store(K + 20, Ordering::SeqCst);
+    d.a.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("prima\nmanopola smeraldo\nterza".into()),
+            ..Default::default()
+        },
+        "homun:user",
+    )
+    .expect(/* t */ "the write on A");
+    d.wb.store(K + 30, Ordering::SeqCst);
+    d.b.patch_note(
+        &n.id,
+        &NotePatch {
+            body: Some("prima\nocchiello turchino\nterza".into()),
+            ..Default::default()
+        },
+        "homun:user",
+    )
+    .expect(/* t */ "the write on B");
+    assert!(sync(&d).is_empty());
+    one_state(&d, "two blind body writes");
+    let copy =
+        d.a.conflicts()
+            .expect(/* t */ "the copies")
+            .first()
+            .expect(/* t */ "a copy is born")
+            .copy_id;
+    assert_eq!(
+        status(&d.a, &copy),
+        "active",
+        "a human hand's copy is alive"
+    );
+    // the original goes to the bin: the copy is hidden with it
+    d.wa.store(K + 40, Ordering::SeqCst);
+    d.a.delete_note(&n.id, "homun:user")
+        .expect(/* t */ "the lapide on the original");
+    assert!(sync(&d).is_empty());
+    assert_eq!(status(&d.a, &n.id), "deleted");
+    assert_eq!(
+        status(&d.a, &copy),
+        "active",
+        "the row of the copy is alive…"
+    );
+    assert!(
+        d.a.get(&copy).is_err(),
+        "…and hidden: the copy is in the bin with its original"
+    );
+    assert!(!d.a.note_ids().expect(/* t */ "the ids").contains(&copy));
+    // the write lands, and takes the copy: from here it is a note of its own
+    d.wa.store(K + 50, Ordering::SeqCst);
+    d.a.patch_note(
+        &copy,
+        &NotePatch {
+            body: Some("la copia presa".into()),
+            ..Default::default()
+        },
+        "homun:user",
+    )
+    .expect(/* t */ "the write on the copy lands");
+    assert_eq!(
+        d.a.get(&copy)
+            .expect(/* t */ "the copy is a living note")
+            .body,
+        "la copia presa"
+    );
+    assert!(d.a.note_ids().expect(/* t */ "the ids").contains(&copy));
+    assert_eq!(
+        status(&d.a, &n.id),
+        "deleted",
+        "the original stays in the bin"
+    );
+    assert!(sync(&d).is_empty());
+    one_state(&d, "the copy is taken");
+    assert_eq!(
+        d.b.get(&copy).expect(/* t */ "on B too").body,
+        "la copia presa"
+    );
+    // a copy deleted by its own hand is an ordinary lapide: who holds it
+    // reopens it
+    d.wa.store(K + 60, Ordering::SeqCst);
+    d.a.delete_note(&copy, "homun:user")
+        .expect(/* t */ "the lapide on the copy");
+    assert_eq!(status(&d.a, &copy), "deleted");
+    d.wa.store(K + 70, Ordering::SeqCst);
+    d.a.patch_note(
+        &copy,
+        &NotePatch {
+            body: Some("la copia riaperta".into()),
+            ..Default::default()
+        },
+        "homun:user",
+    )
+    .expect(
+        /* t */ "the hand that holds the lapide reopens the copy",
+    );
+    assert_eq!(status(&d.a, &copy), "active");
+    assert_eq!(
+        d.a.get(&copy).expect(/* t */ "visible").body,
+        "la copia riaperta"
+    );
+}

@@ -2533,8 +2533,11 @@ mod fast_path_route {
 
     /// v0.6.21 (tappa 4): the white list. A note with a decision in its
     /// log never takes the fast path, whatever the write: here a rejected
-    /// proposal and a body patch over it — the hunt's seed
-    /// `15701806038083772180`, in one cell.
+    /// proposal and a patch over it — the hunt's seed
+    /// `15701806038083772180`, in one cell. v0.6.22 (tappa 5): the patch
+    /// is a HEADER one — a body write on a refused proposal is refused at
+    /// creation now (it used to answer Ok and land nowhere). What the
+    /// test holds is the road: no fast path, the derivation ran.
     #[test]
     fn a_write_after_a_decision_takes_the_derivation() {
         use crate::cell::proposals::{
@@ -2566,6 +2569,7 @@ mod fast_path_route {
             "user",
         )
         .expect(/* t */ "the reject");
+        // the body write: refused at creation, by name — nothing ran
         let before = took();
         cell.patch_note(
             &id,
@@ -2575,14 +2579,45 @@ mod fast_path_route {
             },
             "user",
         )
+        .expect_err(
+            /* t */ "a body write on a refused proposal is refused at creation",
+        );
+        assert_eq!(
+            took(),
+            before,
+            "a refused write writes nothing: no road was taken"
+        );
+        // the title: a header-only patch over the reject the writer holds
+        cell.patch_note(
+            &id,
+            &crate::cell::NotePatch {
+                title: Some(Some("un altro titolo".into())),
+                ..Default::default()
+            },
+            "user",
+        )
         .expect(/* t */ "the patch");
         let (scans, fast) = took();
         assert_eq!(fast, before.1, "a decision in the log: no fast path");
         assert!(scans > before.0, "the derivation ran");
-        assert_ne!(
+        // what the derivation says today: a header over a lapide the writer
+        // holds reopens the row, and the queue keeps its word — `rejected`.
+        // Whether a write should bring a refused proposal out of the bin at
+        // all is an open question (REPORT, v0.6.22): this test holds the
+        // road, not the answer.
+        assert_eq!(
             cell.get(&id).expect(/* t */ "the note").status,
             crate::format::Status::Active,
-            "a rejected proposal is not back without a decision"
+            "today a header patch over the reject the writer holds reopens the row"
+        );
+        assert_eq!(
+            cell.debug_column(&format!(
+                "SELECT state FROM proposals WHERE note_id = '{}'",
+                id
+            ))
+            .expect(/* t */ "the queue"),
+            vec!["rejected".to_string()],
+            "and the queue still says the proposal was refused"
         );
     }
 }

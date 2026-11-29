@@ -1582,6 +1582,58 @@ fn tombstone_rule(
     }
 }
 
+/// v0.6.22 (tappa 5): the refusal, BY NAME, of a LOCAL write the lapide
+/// would hold BY RULE — asked once, before the operation exists
+/// (`append_local_op`). The materializer holds that write for everyone
+/// else (the arrival, the replay): an operation valid where it was
+/// written lands everywhere, without the effect the context does not
+/// allow. Locally it must not answer Ok: a write that lands nowhere is
+/// the mute defect the judge of the local write exists to forbid. One
+/// rule asks it — [`tombstone_rule`], the same the materializer will
+/// ask — and the answer names the shape: a REFUSED proposal, whose
+/// lapide is the refusal (the way back is the revert of that decision —
+/// a human's word, never a text). Any other lapide that would hold a
+/// local write — none the fleet found in 8 192 cases — is refused too,
+/// in plain words: what lands nowhere must not answer Ok, whatever its
+/// shape. `None` when the write lands. The caller asks only for a note
+/// that already exists (a fresh one has no lapide: the bulk insert of
+/// new notes pays nothing); a rewrite pays one indexed read of a column,
+/// and only a deleted note pays the rest.
+pub(crate) fn the_write_the_lapide_holds(
+    tx: &rusqlite::Transaction<'_>,
+    op: &Op,
+) -> Result<Option<CellError>, CellError> {
+    let Some(id) = op.note_id else {
+        return Ok(None);
+    };
+    let id_str = id.to_string();
+    let deleted = tx
+        .prepare_cached("SELECT status = 'deleted' FROM notes WHERE id = ?1")?
+        .query_row([&id_str], |r| r.get::<_, bool>(0))
+        .optional()?;
+    if deleted != Some(true) || !questions_the_lapide(tx, op, &id)? {
+        return Ok(None);
+    }
+    if !matches!(
+        tombstone_rule(tx, op, &id, is_body_write(op, &id))?,
+        TombstoneOutcome::Wins
+    ) {
+        return Ok(None);
+    }
+    let refused: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE note_id = ?1 AND state = 'rejected')",
+        [&id_str],
+        |r| r.get(0),
+    )?;
+    if refused {
+        return Ok(Some(CellError::ProposalRejected { proposal: id_str }));
+    }
+    Ok(Some(CellError::Invalid(format!(
+        "note {id_str} is in the bin and this write has nothing to lean on: \
+         a write does not bring it back"
+    ))))
+}
+
 /// v0.6.13 (M1): the NEWEST closing of a note — the `supersede` or
 /// `decide` operation that closed it over another note (the closer),
 /// with the word of the set on that closer: when the closer is PURGED,

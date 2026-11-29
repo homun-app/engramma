@@ -120,6 +120,22 @@ pub enum CellError {
         /// tombstone closed it.
         closed_by: String,
     },
+    /// v0.6.22 (tappa 5): a LOCAL body write on a proposal that was
+    /// refused. The refusal is the proposal's lapide, and the way back
+    /// is the revert of that decision — a human's word, never a text: a
+    /// write does not bring the proposal back. The write used to answer
+    /// Ok and land nowhere. The same write, written where the proposal
+    /// was still in the queue, arrives where it was refused and stays
+    /// in the log without effect — like every operation the context
+    /// does not allow.
+    #[error(
+        "the proposal {proposal} was refused: a write does not bring it back — \
+         the decision stands, and reverting it returns the proposal to the queue"
+    )]
+    ProposalRejected {
+        /// The refused proposal the write named.
+        proposal: String,
+    },
 }
 
 /// Errors returned by import/export.

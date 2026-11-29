@@ -1162,20 +1162,19 @@ impl Fleet {
             }
             Write::PatchLapide => {
                 // a hand over a lapide the device holds: the body of a
-                // deleted note, patched. v0.6.22 (tappa 4): two deleted
-                // notes stay out of the pool, because a body write on
-                // them is held BY RULE — the way back is another: a
-                // REFUSED proposal (its lapide is the refusal; the
-                // revert reopens it) and a conflict COPY that follows its
-                // original's lapide (no operation of its own: nothing to
-                // lean on). Every other deleted note has its own
-                // `delete_note`, and the hand that holds it reopens it:
-                // there the judge of the local write asks its due.
+                // deleted note, patched. v0.6.22 (tappa 5): EVERY deleted
+                // note is in the pool — the judge of the local write has
+                // no exception. Two shapes meet it. An ordinary lapide
+                // (the note's own `delete_note`): the hand that holds it
+                // reopens the note, and the judge asks its due. A REFUSED
+                // proposal (its lapide is the refusal; the revert reopens
+                // it): there the write is refused at creation, by name —
+                // never Ok without landing. `write_body` holds the two to
+                // exactly that: a deleted note answers one of them, and
+                // nothing else.
                 let lapidi: Vec<Ulid> = cell
                     .debug_column(
                         "SELECT id FROM notes WHERE status = 'deleted'
-                         AND id NOT IN (SELECT note_id FROM proposals WHERE state = 'rejected')
-                         AND id NOT IN (SELECT copy_id FROM conflict_copies)
                          ORDER BY id LIMIT 5",
                     )
                     .unwrap_or_default()
@@ -1314,6 +1313,11 @@ impl Fleet {
     }
 
     /// A local body write through the public API, judged as it answers.
+    /// v0.6.22 (tappa 5): over a lapide the device holds, a body write
+    /// answers one of two things — Ok, and the judge asks that it landed;
+    /// or the refusal BY NAME of a refused proposal. Anything else falls
+    /// here: an Ok that lands nowhere (the mute defect) is the judge's,
+    /// and another error over a deleted note is nobody's.
     fn write_body(&self, dev: usize, id: &Ulid, body: &str, actor: &str, what: &str) {
         let cell = &self.cells[dev];
         let written = cell.patch_note(
@@ -1324,8 +1328,13 @@ impl Fleet {
             },
             actor,
         );
-        if written.is_ok() {
-            self.the_body_write_landed(dev, id, body, what);
+        match written {
+            Ok(()) => self.the_body_write_landed(dev, id, body, what),
+            Err(engramma_core::CellError::ProposalRejected { .. }) => {}
+            Err(e) => panic!(
+                "{what} on {id} (device {dev}): a deleted note answers Ok or the \
+                 refusal of a refused proposal, not {e:?}"
+            ),
         }
     }
 
@@ -3239,15 +3248,18 @@ fn the_fast_path_equals_the_derivation_with(
 /// there the note is `active`, and the accept says why. The other device
 /// is delivered the proposal and the reject only — not the revert, not
 /// the accept: for it the reject stands, and the note is `deleted`. And
-/// there a hand patches the body of the rejected note: a LOCAL write, on
-/// the device that received part of the story. The patch leans on the
-/// reject (the newest operation that device holds), so the operations
-/// are ONE chain with the patch as the tip; the patch reanimates the
-/// note, as a patch on a lapide does. With a black list of the kinds that
-/// stop the fast path, `decide` was not in it: the path was taken, and
-/// the note stayed `active`. The property falls on this case without the
-/// white list (`FAST_PATH_KINDS`): the live state and the reconstruction
-/// from the log alone disagree.
+/// there a hand retouches the title of the rejected note: a LOCAL write,
+/// on the device that received part of the story (v0.6.22, tappa 5: it
+/// patched the BODY — the write that answered Ok and landed nowhere; a
+/// body write on a refused proposal is refused at creation now, and the
+/// hand writes a header). The patch leans on the reject (the newest
+/// operation that device holds), so the operations are ONE chain with
+/// the patch as the tip; the patch reanimates the note, as a patch on a
+/// lapide does. With a black list of the kinds that stop the fast path,
+/// `decide` was not in it: the path was taken, and the note stayed
+/// `active`. The property falls on this case without the white list
+/// (`FAST_PATH_KINDS`): the live state and the reconstruction from the
+/// log alone disagree.
 fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::TestCaseError> {
     use engramma_core::cell::ops::OpKind;
     use engramma_core::cell::proposals::{
@@ -3314,8 +3326,11 @@ fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::Tes
         vec!["deleted".to_string()],
         "for the receiver the reject stands"
     );
-    // and there a hand patches the body of the rejected note
-    receiver
+    // and there a hand retouches the title of the rejected note: a
+    // header-only patch over the reject the receiver HOLDS — it applies.
+    // (The body is refused, by name: the write that used to answer Ok and
+    // land nowhere.)
+    let _ = receiver
         .patch_note(
             &id,
             &NotePatch {
@@ -3324,10 +3339,24 @@ fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::Tes
             },
             "prop:user",
         )
+        .expect_err(
+            /* t */ "a body write on a refused proposal is refused at creation",
+        );
+    receiver
+        .patch_note(
+            &id,
+            &NotePatch {
+                title: Some(Some(
+                    "il titolo ritoccato da chi ha visto solo il rifiuto".into(),
+                )),
+                ..Default::default()
+            },
+            "prop:user",
+        )
         .expect(/* t */ "the patch");
     the_derivation_agrees(
         &receiver,
-        "seed 15701806038083772180: the receiver saw the proposal and the reject, and patched",
+        "seed 15701806038083772180: the receiver saw the proposal and the reject, and retouched",
         true,
     )?;
     // then everything else lands, on both sides, and the two devices
