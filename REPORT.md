@@ -64,13 +64,16 @@ l'aggiornamento costa circa 0,3 ms a nota; se l'ALPN è fissato nei test di
 Homun, va cambiato.
 
 **La build sul tag.** Il tag `fase-v0.6.22`, annotato e solo locale, punta a
-questo commit; `scripts/build-sha.sh` col repo sul tag, e gli SHA nel commit
-di sola documentazione che segue.
+`7a317c8`. `scripts/build-sha.sh` col repo sul tag (costruisce su
+`7a317c8`): `engramma.darwin-arm64.node` 51 240 376 B, `554e9569…3309dd`;
+`index.js` 36 463 B, `5406ae62…ba4189`; `index.d.ts` 33 689 B,
+`ef15b80f…ba6ded`. Contratto JS sull'addon del tag: **69 pass**.
 
-**Il disco.** Minimo in fase 14 GB liberi (la build della suite e quella della
-caccia). Tolte con `cargo clean` le due cartelle di build di `relay_cli.rs` in
-`$TMPDIR` (4,3 GB) e, fra una corsa e l'altra, i profili `dev` e `release`.
-Ora 19 GB liberi, `target` 1.1G; la pulizia finale nel commit degli SHA.
+**Il disco.** Minimo in fase 14 GB liberi (le build della suite e della
+caccia); tolte con `cargo clean` le due cartelle di build di `relay_cli.rs` in
+`$TMPDIR` (4,3 GB) e i profili `dev` e `release` fra una corsa e l'altra. A
+fine fase 17 GB liberi, `target` 3,0 GB: `cargo sweep --maxsize 15GB` non
+aveva più niente da togliere.
 
 ## v0.6.21 — l'inserimento torna vicino alla v0.4.3, e il lotto
 
