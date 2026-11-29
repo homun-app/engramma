@@ -6,74 +6,85 @@ fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-a
 ## v0.6.22 — un'operazione che arriva non si rifiuta per lo stato
 
 2026-11-29. Base `main` @ `e770b49`; esce come `0.6.22-beta.1`. Schema,
-registro e contratti MCP e JS non cambiano; **la sync passa a `sync/10`** e i
-dispositivi si aggiornano insieme. Semi, denti e smistamento dei rossi stanno
-in `v0622-inventario.md` (fuori dal repo).
+registro e contratti MCP e JS non cambiano (un `e.code` in più); **la sync
+passa a `sync/10`**: i dispositivi si aggiornano insieme. Il resto (inventario,
+semi, denti, smistamento dei rossi) in `v0622-inventario.md`, fuori dal repo.
 
 **Il difetto** (`f724407` … `eec8ea4`). `apply_confirm` rispondeva `Invalid`
 su una nota non in quarantena, e all'arrivo l'operazione non entrava nel
-registro: due registri per sempre, `verify` verde su entrambi. Nove forme
-come lei, più la lapide che faceva tornare la nota cancellata. Ogni `apply_*`
-risponde ora `Applied { Whole, Held, Trimmed }`: all'arrivo l'operazione
-resta, la creazione locale controlla la precondizione. Le regole (DESIGN
-§ 4.3): **mai il testo**; **per metà**; **ciò che manca aspetta**, e l'attesa
-si vede; **la lapide vince** — il rifiuto è la lapide della proposta, mai
-del bersaglio che nomina.
+registro: due registri per sempre, `verify` verde su entrambi; dieci forme.
+Oggi ogni `apply_*` risponde `Applied { Whole, Held, Trimmed }`: all'arrivo
+l'operazione resta, la creazione locale controlla la precondizione. Le regole
+(DESIGN § 4.3): **mai il testo**; **per metà**; **ciò che manca aspetta**;
+**la lapide vince** — il rifiuto è la lapide della proposta, mai del bersaglio.
 
-**La proiezione versionata** (B + R). (B) `sync/10`, `mailbox/10`; il test
-`protocol_version` prova il rifiuto prima di ogni scambio. (R) Lo stato
-derivato è una cache del registro (`meta.derived_rules`): al primo accesso in
-scrittura ogni nota che è proiezione delle proprie operazioni si ricostruisce
-dal registro, una transazione per nota, la riga per ultima — 3,1 s una volta
-su 10 000 note; `engramma verify` apre «così com'è» e dice che la cella
-aspetta. Un fantasma (J2: lo sposta `repair`) e le copie di conflitto (le
-riscrive la loro originale) restano: «tutte» alla lettera li cancellava, cinque
-rossi nella suite, corretti (`605e2b1`). Limite: una cella compattata dal
-motore vecchio tiene al taglio lo stato di ieri.
+**La proiezione versionata.** Lo stato derivato è una cache del registro
+(`meta.derived_rules`): al primo accesso in scrittura ogni nota che è
+proiezione delle proprie operazioni si ricostruisce, una transazione per
+nota — 3,1 s una volta su 10 000 note; `verify` apre «così com'è» e dice che
+la cella aspetta. Un fantasma (J2) e le copie di conflitto restano («tutte»
+alla lettera li cancellava: cinque rossi, `605e2b1`). Limite: il taglio di
+compattazione di un motore vecchio.
 
-**Il rosso della caccia della tappa 3**, `export_import_equality`
-(`14431486236926282838`), era della fase: il rifiuto contato per lapide del
-bersaglio — una riscrittura locale rispondeva Ok e non atterrava, muta.
-Corretto (`eec8ea4`), e un giudice in più nelle tre proprietà della flotta:
-dopo ogni scrittura locale Ok, il corpo scritto è quello della nota o di una
-copia aperta (`08220ee`).
+**Il giudice della scrittura locale e `PROPOSAL_REJECTED`** (tappe 4 e 5).
+Dopo ogni scrittura locale Ok, il corpo scritto è quello della nota o di una
+copia aperta (`08220ee`), senza eccezioni. L'ultima forma muta, la riscrittura
+su una proposta rifiutata, ora è rifiutata alla creazione: `PROPOSAL_REJECTED`
+(`e94c11c`, `79f3b34`); all'arrivo resta senza effetto, e si torna indietro
+solo annullando la decisione. La copia di conflitto non ha un code: la
+scrittura sulla copia atterra e la prende.
 
-**Le prove.** Suite col seme del CI: **verde — 94 binari, 793 test, 0 caduti**
-(12 ignorati; debug senza info di debug, per stare sopra i 15 GB). Cella d'oro
-`v0621-lapide`: l'audit dice che aspetta e non scrive; il primo accesso in
-scrittura la rifà; stato uguale al rigioco intero. I denti (2 048 casi, sul
-codice finale): `confirm` `5745981099630526568`, `lapide` `17263832391460775066`,
-`accetto` `6991418184079849320`, `bersaglio` `4904906985079235` — sotto ognuno
-la proprietà cade col minimo del suo seme. Caccia (`CACCIABASE=2915ad8`):
-**32 verdi su 33** (389 404 casi); la famiglia del taglio è caduta ancora
-(`quarantine_exits_only_by_decision`, `12600673389593635968`: cade anche su
-`fase-v0.6.21` e `fase-v0.6.20`, motore verificato — dichiarata, `b2ca746`).
-Il rosso della tappa 3 non c'è più.
+**Le prove.**
+Suite col seme del CI: **verde — 94 binari, 795 test, 0 caduti**
+(12 ignorati), in debug e in due parti per il disco, su `e103993`; dopo, soli
+script, documenti, una dichiarazione e un test ignorato: rifatto il binario
+toccato (`convergence`), verde. `golden_cell` con la `v043` verde.
+Contratto JS sull'addon del tag: nel commit degli SHA.
+`put_bench` a macchina ferma: nuove 3 544, riindice 2 485, riscritture 2 480
+(v0.6.21: 3 492 / 2 453 / 2 443; col carico altrui la misura oscilla del 18%).
+I denti (2 048 casi): `muto` `1495774915980506753`, `bersaglio` `0`,
+`confirm` `10170600169052268956`, `lapide` `10720226424374139189`, `accetto`
+`9396441343043329870` — sotto ognuno cade la proprietà col minimo del suo
+seme, e il suo caso fisso.
+La caccia (`CACCIABASE=fd50fc0`, le 19 proprietà toccate, 4 752 s):
+17 verdi, 87 500 casi; due rossi smistati — la famiglia del taglio
+(`386298494626352986`, dichiarato) e il difetto qui sotto.
+**Il banco della flotta** (`c6c8b12`): la seconda scrittura del dispositivo 0
+cadeva con l'id dell'init e i bracci la buttavano — nessuna storia l'ha mai
+tenuta; corretto, e ogni seme fisso è cambiato. **Trovato facendo, corretto
+qui:** la testa di una nota chiusa, due semi a occhio, un dente che non
+mordeva, il rifiuto lapide del bersaglio, la ricostruzione che cancellava il
+fantasma.
 
-**Trovato facendo, corretto qui:** la testa di una nota chiusa, due semi
-trascritti a occhio, un dente che non mordeva, il rifiuto lapide del
-bersaglio, la ricostruzione che cancellava il fantasma. **Dichiarato:** la
-nota `external` confermata non si patch-a; una riscrittura locale su una
-proposta rifiutata risponde Ok e non atterra (per regola: domanda aperta).
+**Da non dimenticare.** (1) **Un agente sopra la riga dell'umano**
+(dichiarato, `13103449842763331214`): su una nota il cui conflitto aperto ha
+vinto l'umano, la riscrittura dell'agente poggiata sul testo dell'umano
+risponde Ok e fa vincere l'altra riga dell'agente; il testo dell'umano e
+quello nuovo spariscono dalle righe, `verify` verde. Precede la fase (stesso
+output a mano su `fase-v0.6.21` e `v0.6.20-beta.1`): si corregge nella
+v0.6.23; il testo resta nel registro (`history` lo elenca, `restore` lo
+riporta). (2) **Una patch del solo titolo, o uno stato, sopra una proposta
+rifiutata** riaprono la riga con la coda `rejected`: stessa famiglia, v0.6.23.
+(3) **I registri delle cacce hanno cambiato casa**: un `cargo clean --target`
+senza profilo ha vuotato `target/` con i registri di dieci giorni (i numeri
+restano nei REPORT); da `c511ebb` stanno in `.caccia/`. **Dichiarato:** la
+nota `external` confermata non si patch-a.
 
 **Il rilascio.** (1) Push di `main` (fino al commit degli SHA). (2) Tag
-`v0.6.22-beta.1` sul commit del REPORT: fa partire `release.yml`. (3) La
-GitHub Release come per le altre. (4) Homun: gli SHA qui sotto e in cima a
-`per-homun.md`, **tutti i dispositivi insieme**; la prima apertura dopo
-l'aggiornamento costa circa 0,3 ms a nota; se l'ALPN è fissato nei test di
-Homun, va cambiato.
+`v0.6.22-beta.1` sul commit del REPORT (`release.yml`). (3) La GitHub Release
+come per le altre. (4) Homun: gli SHA qui sotto e in `per-homun.md`, **tutti i
+dispositivi insieme** (`sync/10`); la prima apertura dopo l'aggiornamento
+costa circa 0,3 ms a nota; l'ALPN dei test di Homun, se fissato, va cambiato.
 
-**La build sul tag.** Il tag `fase-v0.6.22`, annotato e solo locale, punta a
-`7a317c8`. `scripts/build-sha.sh` col repo sul tag (costruisce su
-`7a317c8`): `engramma.darwin-arm64.node` 51 240 376 B, `554e9569…3309dd`;
-`index.js` 36 463 B, `5406ae62…ba4189`; `index.d.ts` 33 689 B,
-`ef15b80f…ba6ded`. Contratto JS sull'addon del tag: **69 pass**.
+**La build sul tag.**
+Il tag `fase-v0.6.22`, annotato e solo locale, punta a questo commit;
+`scripts/build-sha.sh` col repo sul tag, e gli SHA nel commit di sola
+documentazione che segue.
 
-**Il disco.** Minimo in fase 14 GB liberi (le build della suite e della
-caccia); tolte con `cargo clean` le due cartelle di build di `relay_cli.rs` in
-`$TMPDIR` (4,3 GB) e i profili `dev` e `release` fra una corsa e l'altra. A
-fine fase 17 GB liberi, `target` 3,0 GB: `cargo sweep --maxsize 15GB` non
-aveva più niente da togliere.
+**Il disco.**
+Minimo in fase 11 GB liberi (le due cartelle di build di `relay_cli.rs`,
+4,3 GB, che i test della CLI ricreano: tolte a ogni corsa). A questo punto
+14,9 GB, `target` 0,3 GB; il finale nel commit degli SHA.
 
 ## v0.6.21 — l'inserimento torna vicino alla v0.4.3, e il lotto
 
