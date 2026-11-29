@@ -154,7 +154,8 @@ prima_riga() {
 # nell'ordine dell'inventario), e ogni notte si parte più avanti
 ORDINE="$OUT/ordine.txt"
 : >"$ORDINE"
-for d in $(ls -dt target/caccia/*/ 2>/dev/null); do
+# v0.6.22: i registri del cancello stanno in .caccia/ (fuori da target/)
+for d in $(ls -dt .caccia/*/ 2>/dev/null); do
   [ -f "${d}misura.tsv" ] || continue
   awk -F'\t' '$1 == "prop" && $7 != "" && $7 != "0" { print $7 "\t" $2 }' "${d}misura.tsv"
 done | awk -F'\t' '!v[$2]++' | sort -rn | cut -f2 >"$ORDINE"

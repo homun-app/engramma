@@ -19,7 +19,10 @@ una regressione o un difetto dichiarato.**
 
 **Budget di tempo, non numero di casi.** Ogni proprietà riceve un tempo;
 lo script calcola i casi dal costo per caso misurato nella caccia prima
-(i registri in `target/caccia/<inizio>/misura.tsv`). Senza una misura
+(i registri in `.caccia/<inizio>/misura.tsv`; `CACCIADIR` li mette
+altrove). Dalla v0.6.22 stanno fuori da `target/`, che i cleanup svuotano:
+con loro, in quella fase, andarono persi i registri di dieci giorni di
+cacce. Senza una misura
 parte con una corsa breve di calibrazione (256 casi). Mai meno di 256
 casi, mai più di 20 000. Nel registro va il numero di casi **davvero
 corsi** — proptest stampa un rigo per caso (`PROPTEST_VERBOSE=2`), anche a

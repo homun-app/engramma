@@ -51,3 +51,10 @@ leggere. Le regole:
    riparte da zero. Il secondo toglie le cartelle di build di
    `relay_cli.rs`, che il test ricrea. Nel REPORT vanno `df -h /` e
    `du -sh target`, prima e dopo.
+   **Mai `cargo clean` senza `--profile` o `-p`** (v0.6.22): in cargo 1.95
+   anche `cargo clean --target <triple>` senza profilo svuota `target/`
+   per intero. I registri delle cacce, per questo, dalla v0.6.22 stanno
+   in `.caccia/` alla radice, fuori da `target/` (`CACCIADIR` li mette
+   altrove). Le due cartelle di `relay_cli.rs` si tolgono anche con
+   `CARGO_TARGET_DIR="$TMPDIR/engramma-cli-plain" cargo clean`, quando la
+   shell non lascia cancellare a mano.

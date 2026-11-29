@@ -10,7 +10,8 @@
 #
 # 1. BUDGET DI TEMPO, non numero di casi. Ogni proprietà riceve un tempo;
 #    lo script calcola i casi dal costo per caso misurato nella caccia
-#    prima (i registri in target/caccia/<inizio>/misura.tsv). Senza una
+#    prima (i registri in .caccia/<inizio>/misura.tsv — dalla v0.6.22 fuori
+#    da target/, che un `cargo clean` svuota: CACCIADIR li mette altrove). Senza una
 #    misura parte con una corsa breve di calibrazione (MIN_CASI). Mai meno
 #    di MIN_CASI, mai più di MAX_CASI. Il registro dice quanti casi sono
 #    DAVVERO corsi (proptest stampa un rigo per caso: PROPTEST_VERBOSE=2).
@@ -100,7 +101,16 @@ cd "$(dirname "$0")/.." || exit 1
 
 adesso() { date +%s; }
 INIZIO=$(date +%Y%m%d-%H%M%S)
-LOGDIR=target/caccia/$INIZIO
+# v0.6.22: i registri stanno in .caccia/ alla radice del repo, fuori da
+# target/ — una cartella di build, che `cargo clean` porta via in ognuna
+# delle sue forme (nella v0.6.22 andarono persi i registri di dieci giorni
+# di cacce con un `cargo clean --target <triple>` senza profilo: REPORT).
+# È una cartella di registri, non di repo: `/.caccia/` va tenuta fuori
+# dal commit col .gitignore (e finché la riga non c'è, dall'esclusione
+# locale, `.git/info/exclude`); CACCIADIR li mette altrove (un percorso
+# assoluto, per esempio).
+CACCIADIR=${CACCIADIR:-.caccia}
+LOGDIR="$CACCIADIR/$INIZIO"
 mkdir -p "$LOGDIR"
 REGISTRO="$LOGDIR/misura.tsv"
 inizio=$(adesso)
@@ -130,7 +140,7 @@ CAMBIATI="$LOGDIR/cambiati.txt"
 # dei casi: verdi, rosse e ferme al tempo lo lasciano tutte), cercando
 # all'indietro nei registri
 COSTI="$LOGDIR/costi.txt"
-for d in $(ls -dt target/caccia/*/ 2>/dev/null | grep -v "^$LOGDIR/"); do
+for d in $(ls -dt "$CACCIADIR"/*/ 2>/dev/null | grep -v "^$LOGDIR/"); do
   [ -f "${d}misura.tsv" ] || continue
   awk -F'\t' '$1=="prop" && $7!="" && $7!="0" {print $2 "\t" $7}' "${d}misura.tsv"
 done | awk -F'\t' '!v[$1]++' >"$COSTI"
@@ -139,7 +149,7 @@ done | awk -F'\t' '!v[$1]++' >"$COSTI"
 # fallimento ed è breve — nella v0.6.18 557 s davano un limite di 1135 s,
 # e la suite verde dopo ne ha chiesti 1652: uno stop per tempo che non
 # era un difetto — e una ferma (TEMPO) non ha misurato nulla.
-SUITE_MISURATA=$(for d in $(ls -dt target/caccia/*/ 2>/dev/null | grep -v "^$LOGDIR/"); do
+SUITE_MISURATA=$(for d in $(ls -dt "$CACCIADIR"/*/ 2>/dev/null | grep -v "^$LOGDIR/"); do
   [ -f "${d}misura.tsv" ] || continue
   awk -F'\t' '$1=="suite" && $8=="verde" && $6!="" {print $6; exit}' "${d}misura.tsv"
 done | head -n 1)
