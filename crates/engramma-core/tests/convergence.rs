@@ -2998,21 +2998,40 @@ fn the_decisions_fleet_seeds_stay_green() {
     );
 }
 
-/// The seeds that BITE (v0.6.22, tappe 2 and 4): the minimal failing
+/// The seeds that BITE (v0.6.22, tappe 2, 4 and 5): the minimal failing
 /// input of a 2 048-case run of the mutated engine with the generator's
 /// seed 20261124 — green on the good code, red with the piece off. Read
-/// from the dente's own output, never copied by eye.
+/// from the dente's own output, never copied by eye. All of them were read
+/// again in tappa 5, on the bench that holds device 0's second write
+/// (`Fleet::new`): every seed tells another story since.
 fn the_decisions_fleet_dente_seeds() -> Vec<(u64, &'static str)> {
     vec![
         // `confirm`: the refusal of the v0.6.21 back in `apply_confirm`
-        (5_745_981_099_630_526_568, "confirm"),
+        (10_170_600_169_052_268_956, "confirm"),
         // `lapide`: a header patch or a status that no longer asks the lapide
-        (17_263_832_391_460_775_066, "lapide"),
+        (10_720_226_424_374_139_189, "lapide"),
         // `accetto`: an accept over a proposal in the bin refused again
-        (6_991_418_184_079_849_320, "accetto"),
+        (9_396_441_343_043_329_870, "accetto"),
         // `bersaglio` (tappa 4): the refusal a lapide of its target again
-        // — the judge of the local write sees the rewrite that never lands
-        (4_904_906_985_079_235, "bersaglio"),
+        // — the judge of the local write sees the rewrite that never lands.
+        // Seed 0: the story falls at the first case
+        (0, "bersaglio"),
+        // `muto` (tappa 5): the creation answers Ok to a body write on a
+        // refused proposal — the write enters the log and never lands
+        (1_495_774_915_980_506_753, "muto"),
+    ]
+}
+
+/// The seeds of the FAST PATH that bite (v0.6.22, tappe 4 and 5): the
+/// minimal failing input of the same runs, read from each dente's own
+/// output. `lapide` does not reach this property: its hand never patches
+/// a lapide on the fast path's story.
+fn the_fast_path_dente_seeds() -> Vec<(u64, &'static str)> {
+    vec![
+        (0, "bersaglio"),
+        (1_495_774_915_980_506_753, "muto"),
+        (13_617_514_488_421_854_290, "accetto"),
+        (10_170_600_169_052_268_956, "confirm"),
     ]
 }
 
@@ -3376,15 +3395,13 @@ fn the_hunt_seed_15701806038083772180() -> Result<(), proptest::test_runner::Tes
 #[test]
 fn the_fast_path_seeds_stay_green() {
     the_hunt_seed_15701806038083772180().expect(/* t */ "the hunt's seed stays green");
-    // v0.6.22 (tappa 4): the dente «bersaglio» — the refusal a lapide of
-    // its target again, and the body write of the hand that holds the
-    // target's lapide never lands: the judge of the local write falls
-    // here (read from the dente's output)
-    the_fast_path_equals_the_derivation_body(4_904_906_985_650_800).unwrap_or_else(|e| {
-        panic!(
-            "the_fast_path_equals_the_derivation (seed 4_904_906_985_650_800, the dente of bersaglio): {e:?}"
-        )
-    });
+    // v0.6.22 (tappe 4 and 5): the dente seeds of this property — the
+    // judge of the local write falls on each (read from the dente's output)
+    for (seed, dente) in the_fast_path_dente_seeds() {
+        the_fast_path_equals_the_derivation_body(seed).unwrap_or_else(|e| {
+            panic!("the_fast_path_equals_the_derivation (seed {seed}, the dente of {dente}): {e:?}")
+        });
+    }
 }
 
 /// v0.6.14 (N3): the body of `no_body_text_is_lost` in ONE case — the seed
