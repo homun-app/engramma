@@ -39,7 +39,8 @@ Suite col seme del CI: **verde — 94 binari, 795 test, 0 caduti**
 (12 ignorati), in debug e in due parti per il disco, su `e103993`; dopo, soli
 script, documenti, una dichiarazione e un test ignorato: rifatto il binario
 toccato (`convergence`), verde. `golden_cell` con la `v043` verde.
-Contratto JS sull'addon del tag: nel commit degli SHA.
+Contratto JS sull'addon del tag: **70 pass**, 0 falliti
+(`PROPOSAL_REJECTED` ha il suo test).
 `put_bench` a macchina ferma: nuove 3 544, riindice 2 485, riscritture 2 480
 (v0.6.21: 3 492 / 2 453 / 2 443; col carico altrui la misura oscilla del 18%).
 I denti (2 048 casi): `muto` `1495774915980506753`, `bersaglio` `0`,
@@ -76,15 +77,18 @@ come per le altre. (4) Homun: gli SHA qui sotto e in `per-homun.md`, **tutti i
 dispositivi insieme** (`sync/10`); la prima apertura dopo l'aggiornamento
 costa circa 0,3 ms a nota; l'ALPN dei test di Homun, se fissato, va cambiato.
 
-**La build sul tag.**
-Il tag `fase-v0.6.22`, annotato e solo locale, punta a questo commit;
-`scripts/build-sha.sh` col repo sul tag, e gli SHA nel commit di sola
-documentazione che segue.
+**La build sul tag.** Il tag `fase-v0.6.22`, annotato e solo locale, punta a
+`7e0c18e`. `scripts/build-sha.sh` col repo sul tag (costruisce su
+`7e0c18e`): `engramma.darwin-arm64.node` 51 340 344 B, `00b6d9ad…ca3838`;
+`index.js` 36 463 B, `5406ae62…ba4189`; `index.d.ts` 33 689 B,
+`ef15b80f…ba6ded`.
 
-**Il disco.**
-Minimo in fase 11 GB liberi (le due cartelle di build di `relay_cli.rs`,
-4,3 GB, che i test della CLI ricreano: tolte a ogni corsa). A questo punto
-14,9 GB, `target` 0,3 GB; il finale nel commit degli SHA.
+**Il disco.** Minimo in fase 11 GB liberi (le due cartelle di build di
+`relay_cli.rs`, 4,3 GB, che i test della CLI ricreano: tolte a ogni corsa).
+A fine fase 14,2 GB liberi, `target` 0,9 GB — la cache del triplet
+dell'aggancio, che `cargo clean --profile` non vede e che non si tocca senza
+un profilo. `cargo sweep --maxsize 15GB` (punto 7) non aveva più niente da
+togliere.
 
 ## v0.6.21 — l'inserimento torna vicino alla v0.4.3, e il lotto
 
