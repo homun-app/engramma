@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.6.22-beta.1] - 2026-11-28
+## [0.6.22-beta.1] - 2026-11-29
 
 For the beta developers — an operation written on one device lands on
 every device. The schema, the binding's API and the MCP contract do not
@@ -65,6 +65,13 @@ also carries 0.6.21, which was not published on its own:
 - An `accept` written on a proposal that another device had already
   put in the bin no longer refuses the sync: the proposal stays in the
   bin.
+- **A body rewrite on a refused proposal is refused, with
+  `PROPOSAL_REJECTED`.** It answered Ok and landed nowhere: the refusal
+  is what closed the proposal, and only reverting that decision (a
+  human's word, `engramma revert`) returns it to the queue. Nothing is
+  written. The same rewrite arriving from a device that had not seen the
+  refusal stays in the log without effect, as every operation the
+  context does not allow.
 
 ### Known issues
 
@@ -76,10 +83,6 @@ also carries 0.6.21, which was not published on its own:
 - A note marked `external` and then confirmed can be neither patched nor
   superseded, even on one device: both answer «an `external` note can
   only be `quarantined`». No data is lost; the error is loud.
-- A rewrite of the body written on a proposal that was already refused
-  answers Ok, and the new text shows nowhere: the refusal is what closed
-  the proposal, and only reverting that decision reopens it. The write
-  stays in the log, without effect.
 
 ## [0.6.21-beta.1] - 2026-11-28
 
