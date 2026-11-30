@@ -1519,3 +1519,63 @@ fn a_cancel_that_arrives_before_its_decision_reopens_nothing() {
          cancel brought P out of the queue by a photograph"
     );
 }
+
+/// v0.6.24 (a): the guard «mai sopra una correzione umana» reads the TOTAL
+/// order, not the seq of arrival. A holds the accept of P2 — it arrived
+/// with the sync — and, before it, had written the cancel of the accept of
+/// P, which in the total order comes AFTER that accept. Same set on A and
+/// on B; before, `revert_preview` answered `Revertable` on A and
+/// `Conflict` on B. It is a LOCAL precondition — it asks only what the
+/// writer holds — but what it holds it reads in the order the replay
+/// applies. (The right state is the replay's anyway: see the test above.)
+#[test]
+fn the_guard_of_a_cancel_reads_the_total_order_not_the_seq_of_arrival() {
+    let (a, b) = two_devices("v0624-la-guardia");
+    let p = a.proposes(1, note("Fabio lavora a Milano."), ProposalMode::New);
+    let d_p = a.accepts(2, &p);
+    let p2 = a.proposes(
+        3,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(p),
+    );
+    sync_all(&[&a, &b]);
+    let d2 = b.accepts(4, &p2);
+    a.cancels(5, &d_p).unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    // on A the cancel of P has the LOWER seq and the HIGHER hlc
+    let seqs = |cell: &Cell, op: &Ulid| -> i64 {
+        cell.debug_column(&format!("SELECT CAST(seq AS TEXT) FROM ops WHERE op_id = '{op}'"))
+            .unwrap(/* t */)
+            .first()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_default()
+    };
+    let back = a
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .find(|o| o.kind == engramma_core::cell::ops::OpKind::RevertDecision)
+        .expect(/* t */ "A wrote the cancel")
+        .op_id;
+    assert!(seqs(&a, &back) < seqs(&a, &d2), "the seqs lie on A");
+    assert!(
+        hlc_of(&a, &d2) < hlc_of(&a, &back),
+        "the total order is the story"
+    );
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert!(
+            matches!(
+                cell.revert_preview(&d2),
+                Ok(engramma_core::cell::proposals::RevertPreview::Conflict(_))
+            ),
+            "{name}: the cancel of the accept of P came after the accept of P2"
+        );
+        assert!(
+            matches!(
+                cell.revert_decision(&d2, "tardi", "user@cli"),
+                Err(CellError::Conflict(_))
+            ),
+            "{name}"
+        );
+    }
+}

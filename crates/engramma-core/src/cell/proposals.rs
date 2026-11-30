@@ -1773,17 +1773,18 @@ fn classify_revert(
     decision_op: &Ulid,
     assume_reverted: &[Ulid],
 ) -> Result<Classified, CellError> {
-    // the decision op itself: seq, note, and (when it survives) its body
-    let row: Option<(i64, Option<String>, Option<String>)> = conn
+    // the decision op itself: its place in the total order, its note, and
+    // (when it survives) its body
+    let row: Option<(String, Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT o.seq, o.note_id, p.body FROM ops o
+            "SELECT o.hlc, o.note_id, p.body FROM ops o
              LEFT JOIN op_payloads p ON p.op_id = o.op_id
              WHERE o.op_id = ?1 AND o.kind = 'decide'",
             [decision_op.to_string()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((seq, note_id, body)) = row else {
+    let Some((decision_hlc, note_id, body)) = row else {
         return Err(CellError::Invalid(format!(
             "{decision_op} is not a decision"
         )));
@@ -1809,17 +1810,31 @@ fn classify_revert(
             |r| r.get(0),
         )
         .optional()?;
-    // everything that touched the note or the target after the decision
+    // everything that touched the note or the target after the decision.
+    // v0.6.24: AFTER in the TOTAL order `(hlc, op_id)`, never after the seq
+    // of arrival. The seq is this device's own: on the device that wrote
+    // the cancel of the target's own accept BEFORE receiving the decision
+    // it stands next to, that cancel had the lower seq and the higher
+    // hlc — and this guard answered `Revertable` there and `Conflict` on
+    // the device that wrote the decision, over the same set (REPORT
+    // v0.6.24). The guard is a LOCAL precondition — it can only ask what
+    // the writer holds — but what it holds, it reads in the order the
+    // replay will apply. The right state is the replay's anyway (the
+    // annulled closing is dominated: `ops::apply_decide`).
     let mut later: Vec<(i64, String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
-            "SELECT seq, kind, actor, note_id FROM ops
-             WHERE seq > ?1 AND (note_id = ?2 OR note_id = ?3) ORDER BY seq",
+            "SELECT o.seq, o.kind, o.actor, o.note_id FROM ops o
+             WHERE (o.hlc > ?4 OR (o.hlc = ?4 AND o.op_id > ?5))
+               AND (o.note_id = ?2 OR o.note_id = ?3)
+             ORDER BY o.hlc, o.op_id",
         )?;
         stmt.query_map(
             rusqlite::params![
-                seq,
                 note.to_string(),
-                target.map(|t| t.to_string()).unwrap_or_default()
+                note.to_string(),
+                target.map(|t| t.to_string()).unwrap_or_default(),
+                decision_hlc,
+                decision_op.to_string()
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?
