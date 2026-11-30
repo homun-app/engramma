@@ -1361,6 +1361,21 @@ fn an_annulled_accept_does_not_take_its_target_out_of_the_queue() {
         let report = cell.verify().unwrap(/* t */);
         assert!(report.ok(), "{name}: {:?}", report.mismatch);
     }
+    // …and the row does not come back when the PROPOSAL alone replays (a
+    // copy that rematerializes it after the cancel, the rebuild at open,
+    // the object-by-object rebuild here): its half used to write the
+    // `supersedes` row again from the target's photograph — alive, at the
+    // decision's place — and a correction stood on a note whose decision
+    // was annulled. The live state must be what the set derives, object
+    // by object.
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        let (rebuilt, _) = cell.rematerialize_for_test().unwrap(/* t */);
+        assert_eq!(
+            cell.replicated_digest().unwrap(/* t */),
+            rebuilt,
+            "{name}: the live state is not what the set derives object by object"
+        );
+    }
 }
 
 /// v0.6.24: the same photograph over a word of the user that came AFTER
@@ -1461,6 +1476,15 @@ fn an_annulled_accept_does_not_reopen_a_target_another_correction_closed() {
             status_of(cell, &p2),
             Status::Quarantined,
             "{name}: P2 is back in the queue"
+        );
+        // …and the live state is what the set derives, object by object:
+        // the standing correction's row stays, the annulled one's never
+        // comes back (the proposal's half alone used to write it again)
+        let (rebuilt, _) = cell.rematerialize_for_test().unwrap(/* t */);
+        assert_eq!(
+            cell.replicated_digest().unwrap(/* t */),
+            rebuilt,
+            "{name}: the live state is not what the set derives object by object"
         );
     }
 }

@@ -3841,15 +3841,38 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
         return Ok(Applied::closes(closing_held));
     }
 
-    let Some((mode, target, state)) = proposal_meta(tx, &id)? else {
-        // v0.6.22: no proposal to decide here — the note lives under this
-        // id and is no proposal (two devices, one id), or its queue row is
-        // gone. The decision was valid where it was written: it lands and
-        // stays in the log, without effect. A LOCAL creation answers the
-        // words.
-        return Ok(Applied::Held {
-            words: format!("op {}: note {id} is not a proposal", op.op_id),
-        });
+    // v0.6.24: the TARGET's half alone does not read the proposal's queue
+    // row — «ogni metà legge lo stato del suo oggetto, mai la riga
+    // dell'altro». What this half needs is in the decision's own body:
+    // whether it closed a target, and which. A copy that replays the
+    // target before the proposal's own object (the rebuild object by
+    // object) holds no queue row yet, and used to hold the whole decision
+    // back: the target's slot and photograph were not the set's. (The
+    // proposal's half alone still reads its row: below.)
+    let meta = proposal_meta(tx, &id)?;
+    let (mode, target, state) = match meta {
+        Some(found) => found,
+        None if !scope.wants(&id) => {
+            let target = body
+                .get("target")
+                .and_then(Value::as_str)
+                .and_then(|s| Ulid::from_string(s).ok());
+            (
+                if target.is_some() { "supersede" } else { "new" }.to_string(),
+                target,
+                String::new(),
+            )
+        }
+        None => {
+            // v0.6.22: no proposal to decide here — the note lives under
+            // this id and is no proposal (two devices, one id), or its
+            // queue row is gone. The decision was valid where it was
+            // written: it lands and stays in the log, without effect. A
+            // LOCAL creation answers the words.
+            return Ok(Applied::Held {
+                words: format!("op {}: note {id} is not a proposal", op.op_id),
+            });
+        }
     };
     let reason = body.get("reason").and_then(Value::as_str);
     let review = body
@@ -4043,12 +4066,19 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                 }
                 // does the closing apply? The half that runs here answers
                 // for itself (a local creation runs both); the proposal's
-                // half alone reads the target's photograph
-                let applies = if scope.wants(&target) {
-                    closing_applied
-                } else {
-                    found.as_ref().is_some_and(|n| n.status != Status::Deleted)
-                };
+                // half alone reads the target's photograph. An annulled
+                // decision applies none, in either half: the proposal's
+                // half alone holds the target's photograph of the decision
+                // — the target alive, at its place — and used to write the
+                // row again (a correction standing on a note whose decision
+                // was annulled: the live state and the object-by-object
+                // rebuild disagreed)
+                let applies = !annulled
+                    && if scope.wants(&target) {
+                        closing_applied
+                    } else {
+                        found.as_ref().is_some_and(|n| n.status != Status::Deleted)
+                    };
                 // v0.6.10 (J1): the row is written only when the target
                 // LIVES — a decide whose target's creation was dominated
                 // (the note will never materialize) must not leave a
