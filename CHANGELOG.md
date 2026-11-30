@@ -4,6 +4,82 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.24-beta.1] - 2026-11-30
+
+For the beta developers — an annulled decision no longer brings a note
+out of the quarantine by an old photograph, and what the user put in the
+bin or in the quarantine stays there. The schema and the MCP contract do
+not change; the binding's API does not change (the CLI's
+`revert --dry-run --json` gains one outcome, `no_effect`); the sync
+protocol goes to version 12 (see Changed).
+
+### Fixed
+
+- **Cancelling the acceptance of a correction no longer reopens the
+  corrected note «as it was».** Two devices. A proposes P and accepts
+  it; A proposes a correction P2; B accepts P2 — and that decision
+  photographs P as B holds it, `active`. Before the two devices sync, A
+  sends P back to the queue; when the acceptance of P2 is cancelled too,
+  the cancel wrote the photograph over whatever P had become: P was
+  `active` again, with the queue still saying `reverted`, and no decision
+  after its return to the queue. The same photograph overwrote a status
+  the user had set after the decision, and reopened a note that a second
+  correction had closed in the meantime — two active versions of one
+  fact. Now the state of the corrected note is what its own operations
+  give: a decision that has been cancelled never closed it, and the
+  cancel changes nothing on it. A note that went back to the queue stays
+  there. (Reachable from the core API and `engramma revert`, not from the
+  binding. Present in the earlier versions too.)
+- **A write over a deleted note brings it back where it was, not to
+  `active`.** The user puts a note in quarantine, deletes it, then edits
+  its body over the deletion (the way out of the bin): the note came back
+  `active`, out of the quarantine with no decision after it. Now it comes
+  back to the state it had before the deletion — quarantined, here;
+  `active` if it was active.
+- **A correction accepted where a note was alive does not reopen it where
+  it is in the bin.** On one device the user deletes a note; on another,
+  which has not seen that, the user accepts a correction of it (or
+  corrects it). After the sync the deleted note was `superseded` —
+  readable again — with `verify` green. Now the deletion stays, and the
+  accepted text lives as a new note. A `supersede` of a note in the bin
+  is refused at creation.
+- **Cancelling a decision that lost the total order changes nothing.**
+  Two devices decide the same proposal before syncing: the first decision
+  in the total order wins, the other stays on record. Cancelling the
+  losing one sent the proposal back to the queue while the winning
+  decision still stood, not annulled. Now such a cancel has no effect and
+  is refused at creation (`engramma revert --dry-run` says `no_effect`);
+  and decisions or cancels without effect no longer stand in the way of
+  cancelling the one that won.
+- **`engramma revert` looks at the total order.** The guard «not over a
+  later correction» read the order of arrival of the device it ran on:
+  the same set of operations answered `Revertable` on one device and
+  `Conflict` on another. Now it reads the total order. The right state
+  was never the guard's to give — the replay derives it (above).
+
+### Changed
+
+- **The sync speaks `engramma/sync/12` (and `mailbox/12`).** The rules
+  that derive a cell's state from its operations changed (above), and a
+  device still on 0.6.23 derives another state from the same operations:
+  the two do not exchange any more (`PEER_OUTDATED`, as ever). **Update
+  every device together**; the sync resumes where it was. At its first
+  open for writing, a cell derived under the rules of 11 rebuilds its
+  notes from its own operations, once, as in 0.6.22.
+
+### Known issues
+
+- **A deletion and a quarantine written on two devices that have not
+  synced do not combine: the deletion wins.** One device puts a note in
+  quarantine while another deletes it; whichever of the two was written
+  without seeing the other is discarded — the quarantine, if the deletion
+  came without it, or the quarantine again, if it arrives over the
+  deletion without having seen it. If the note is then edited over the
+  deletion, it comes back as the deleting device had it: `active`, not in
+  quarantine. This is the rule of the bin (unchanged since 0.6.4 and
+  0.6.22: a deletion beats what it did not see); no text is lost and
+  `verify` is green. Declared, not fixed: changing it is its own phase.
+
 ## [0.6.23-beta.1] - 2026-11-29
 
 For the beta developers — an agent's write over the user's word no
