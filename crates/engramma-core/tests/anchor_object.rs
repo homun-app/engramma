@@ -826,3 +826,115 @@ fn a_standing_correction_below_the_cut_keeps_its_row_after_the_rebuild() {
         "la storia con il taglio produce l'oggetto intero della stessa storia senza taglio"
     );
 }
+
+/// v0.6.24: il limite dichiarato del taglio, per le celle che un motore
+/// vecchio compattò — e resta intero. Un cancel che NON nomina il
+/// bersaglio (ogni motore fino alla v0.6.12 lo scriveva così, col payload
+/// della decisione già via) non lo riapre: la chiusura sta, con la sua
+/// riga, e una ricostruzione non la muta (`material::the_ruling`: per il
+/// bersaglio annulla solo il cancel che lo nomina). Qui il cancel di oggi
+/// — che nomina il bersaglio anche senza payload — si ripiega nella forma
+/// di allora, nel file: corpo senza `restore_target`, indice senza il
+/// bersaglio. Senza la regola il bersaglio tornava `active` sotto la riga
+/// che ancora diceva «corretto».
+#[test]
+fn a_cancel_that_does_not_name_the_target_leaves_the_closing() {
+    let (cell, wall) = cell_with("ac");
+    cell.ingest_op(&shared_init("ancora/senza-nome")).unwrap(/* test-only */);
+    cell.set_policy(serde_json::json!({ "write": "propose" }), "cli")
+        .unwrap(/* test-only */);
+    wall.store(K + 1, Ordering::SeqCst);
+    cell.put_note(&note(1, "il mio colore preferito è il rosso [[Roma]]"), "user")
+        .unwrap(/* test-only */);
+    let mut proposal = note(3, "il mio colore preferito è il nero [[Roma]]");
+    proposal.status = Status::Quarantined;
+    wall.store(K + 2, Ordering::SeqCst);
+    let pid = cell
+        .propose(
+            &ProposalInput {
+                note: proposal,
+                mode: ProposalMode::Supersede(nid(1)),
+                client: None,
+                reason: None,
+            },
+            "mcp:agente",
+            &ProposeContext::default(),
+        )
+        .unwrap(/* test-only */)
+        .id
+        .unwrap(/* test-only */);
+    wall.store(K + 3, Ordering::SeqCst);
+    let decision = cell
+        .decide(
+            &pid,
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: None,
+                review: None,
+            },
+            "user",
+        )
+        .unwrap(/* test-only */);
+    wall.store(K + 4, Ordering::SeqCst);
+    match cell.revert_decision(&decision, "ci ho ripensato", "user").unwrap(/* test-only */) {
+        RevertOutcome::Reverted { .. } => {}
+        other => panic!("l'annullamento doveva riuscire: {other:?}"),
+    }
+    // il cancel di oggi nomina il bersaglio: T è tornato com'era
+    assert_eq!(
+        cell.get(&nid(1)).unwrap(/* test-only */).status,
+        Status::Active,
+        "il cancel che nomina il bersaglio lo riporta alle sue operazioni"
+    );
+    // la forma di allora, nel file
+    let cancel = cell
+        .debug_column("SELECT op_id FROM ops WHERE kind = 'revert_decision'")
+        .unwrap(/* test-only */)[0]
+        .clone();
+    {
+        let conn = rusqlite::Connection::open(cell.file_path()).unwrap(/* test-only */);
+        conn.execute(
+            "UPDATE op_payloads SET body = json_set(body, '$.restore_target', NULL)
+             WHERE op_id = ?1",
+            [&cancel],
+        )
+        .unwrap(/* test-only */);
+        conn.execute(
+            "DELETE FROM op_objects WHERE op_id = ?1 AND object = ?2",
+            rusqlite::params![cancel, format!("note:{}", nid(1))],
+        )
+        .unwrap(/* test-only */);
+    }
+    let frozen = |cell: &Cell| -> Vec<String> {
+        let mut rows = cell
+            .debug_column(&format!(
+                "SELECT 'stato ' || status FROM notes WHERE id = '{}'",
+                nid(1)
+            ))
+            .unwrap(/* test-only */);
+        rows.extend(
+            cell.debug_column(
+                "SELECT 'riga ' || new_id || ' ' || old_id FROM supersedes ORDER BY new_id, old_id",
+            )
+            .unwrap(/* test-only */),
+        );
+        rows
+    };
+    let before = vec![
+        "stato superseded".to_string(),
+        format!("riga {pid} {}", nid(1)),
+    ];
+    for order in [[nid(1), pid], [pid, nid(1)]] {
+        cell.rederive_notes(&order).unwrap(/* test-only */);
+        assert_eq!(
+            frozen(&cell),
+            before,
+            "il cancel che non nomina il bersaglio non lo riapre: dopo la ricostruzione in ordine {order:?}"
+        );
+    }
+    assert_eq!(
+        queue(&cell, &pid),
+        vec!["supersede reverted".to_string()],
+        "la coda è della proposta: il cancel l'ha riportata in fila"
+    );
+}
