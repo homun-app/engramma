@@ -58,8 +58,8 @@ sono aperti), e la cella non cambia. La CLI fa lo stesso con
 `engramma compact --sperimentale`. La compattazione è la manutenzione di
 una memoria che cresce, non una funzione dell'utente: finché i suoi
 difetti sono aperti, non sta al motore deciderla. `revertDecision` non
-è nel binding (il test del contratto che legge `index.d.ts` lo controlla
-finché la riga a due dispositivi di `open-defects.txt` è aperta).
+è nel binding (v0.6.19), e ci resta finché una fase non decide di
+esporlo: il test del contratto che legge `index.d.ts` lo controlla.
 
 **Le due regole che restano**, a monte di ogni API:
 
@@ -654,7 +654,9 @@ sopra.)
   com'era (v0.6.11, K1: atterra come nota nuova); il revisore
   automatico continua a scalare all'umano quando il bersaglio non è
   attivo, come prima. Quando la correzione che ha chiuso il bersaglio
-  viene ANNULLATA (`revertDecision`), il bersaglio torna attivo e la
+  viene ANNULLATA (`revertDecision`), il bersaglio torna allo stato che
+  danno le sue operazioni senza quella decisione (v0.6.24: attivo, se
+  nulla altro lo ha toccato; in coda, se nel frattempo c'è tornato) e la
   proposta in coda si può accettare di nuovo.
 - **Gli altri casi di `STALE_TARGET` (v0.6.18, ritocco).** Lo stesso
   codice arriva quando l'accettazione non cadrebbe sulla versione

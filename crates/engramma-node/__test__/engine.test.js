@@ -304,10 +304,11 @@ test('compact() without the experimental opt-in refuses, and the cell does not c
 // v0.6.15 (F2.4): the two-device defect (the seeds 1835111131785192683
 // and 2472647288214113510) needed decision REVERTS, and Homun could not
 // reach it because `revertDecision` is not in the binding. v0.6.19 closed
-// it (the revert of a reject no longer reopens the target); the guard
-// stays: `revertDecision` enters index.d.ts only by a phase that decides
-// it, and THIS fails until that phase reviews the line.
-test('index.d.ts declares no revertDecision while the two-device defect is open', () => {
+// it (the revert of a reject no longer reopens the target) and v0.6.24
+// closed the third form of the same family (the target of an annulled
+// decision reopened from a photograph); the guard stays: `revertDecision`
+// enters index.d.ts only by a phase that decides it.
+test('index.d.ts declares no revertDecision: the binding does not expose it', () => {
   const dts = fs.readFileSync(path.join(__dirname, '..', 'index.d.ts'), 'utf8');
   const cell = dts.match(/export declare class Cell \{[\s\S]*?\n\}/);
   assert.ok(cell, 'index.d.ts declares the Cell class');
@@ -315,9 +316,8 @@ test('index.d.ts declares no revertDecision while the two-device defect is open'
   assert.ok(methods.length > 10, `the Cell block was read: ${methods.length} methods`);
   assert.ok(
     !methods.includes('revertDecision'),
-    'revertDecision entered the binding, but the two-device defect of '
-      + 'crates/engramma-core/tests/open-defects.txt (quarantine_exits_only_by_decision, '
-      + 'seeds 1835…/2472…) is still open: review that line before exposing it',
+    'revertDecision entered the binding: expose it only by a phase that decides it '
+      + '(docs/node.md, «Cosa Homun può usare»)',
   );
   // the opt-in of F2 is declared where compact() needs it
   assert.match(dts, /experimental\?:/, 'CellOpts declares the experimental list');
