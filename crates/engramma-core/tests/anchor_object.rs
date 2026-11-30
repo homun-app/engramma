@@ -938,3 +938,102 @@ fn a_cancel_that_does_not_name_the_target_leaves_the_closing() {
         "la coda è della proposta: il cancel l'ha riportata in fila"
     );
 }
+
+/// v0.6.24: sotto il taglio, una chiusura annullata all'ombra di una
+/// decisione persa. La correzione P di T è decisa su due dispositivi che
+/// non si sono visti: A accetta, B accetta; nell'ordine totale l'accetto
+/// di A viene prima e governa, quello di B è «decisione superata». C
+/// riceve tutto e compatta: T è chiusa, con la riga; la chiusura più
+/// recente per seq è quella di B, che non ha mai governato. Poi A
+/// annulla il suo accetto, sopra il taglio. La correzione di M1 legge
+/// OGNI chiusura al taglio: nessuna sta — l'accetto di A è annullato,
+/// quello di B non ha mai chiuso — e T torna allo stato che aveva prima
+/// del primo che governò. Solo l'ultima per seq, la fotografia di B
+/// mostra T già chiusa: T sarebbe restata chiusa.
+#[test]
+fn a_cancelled_accept_under_the_cut_reopens_under_a_lost_decisions_shadow() {
+    let (a, wa) = cell_with("oa");
+    let (b, wb) = cell_with("ob");
+    let (c, _wc) = cell_with("oc");
+    for cell in [&a, &b, &c] {
+        cell.ingest_op(&shared_init("ancora/ombra"))
+            .unwrap(/* test-only */);
+        cell.set_policy(serde_json::json!({ "write": "propose" }), "cli")
+            .unwrap(/* test-only */);
+    }
+    let give = |to: &Cell| {
+        for op in common::union(&a, &b) {
+            let _ = to.ingest_op(&op);
+        }
+    };
+    wa.store(K + 1, Ordering::SeqCst);
+    a.put_note(&note(1, "il mio colore preferito è il rosso [[Roma]]"), "user")
+        .unwrap(/* test-only */);
+    let mut proposal = note(3, "il mio colore preferito è il nero [[Roma]]");
+    proposal.status = Status::Quarantined;
+    wa.store(K + 2, Ordering::SeqCst);
+    let pid = a
+        .propose(
+            &ProposalInput {
+                note: proposal,
+                mode: ProposalMode::Supersede(nid(1)),
+                client: None,
+                reason: None,
+            },
+            "mcp:agente",
+            &ProposeContext::default(),
+        )
+        .unwrap(/* test-only */)
+        .id
+        .unwrap(/* test-only */);
+    give(&b);
+    let accept = || DecisionInput {
+        action: DecisionAction::Accept { edited: None },
+        reason: None,
+        review: None,
+    };
+    wa.store(K + 3, Ordering::SeqCst);
+    let won = a.decide(&pid, &accept(), "user").unwrap(/* test-only */);
+    wb.store(K + 4, Ordering::SeqCst);
+    b.decide(&pid, &accept(), "user").unwrap(/* test-only */);
+    give(&c);
+    assert_eq!(
+        c.get(&nid(1)).unwrap(/* test-only */).status,
+        Status::Superseded,
+        "su C l'accetto che ha vinto chiude T"
+    );
+    assert_eq!(
+        queue(&c, &pid),
+        vec!["supersede accepted".to_string()],
+        "la coda nomina l'accetto che governa"
+    );
+    c.compact(
+        head(&c),
+        &engramma_core::cell::CompactOptions { keep_snapshot: false },
+    )
+    .unwrap(/* test-only */);
+    wa.store(K + 5, Ordering::SeqCst);
+    match a.revert_decision(&won, "ci ho ripensato", "user").unwrap(/* test-only */) {
+        RevertOutcome::Reverted { .. } => {}
+        other => panic!("l'annullamento doveva riuscire: {other:?}"),
+    }
+    give(&c);
+    assert_eq!(
+        c.get(&nid(1)).unwrap(/* test-only */).status,
+        Status::Active,
+        "l'accetto annullato non ha mai chiuso T, e quello perso nemmeno"
+    );
+    let live = whole_object_photo(&c);
+    assert!(
+        !live.iter().any(|r| r.starts_with("s ")),
+        "nessuna riga supersedes: {live:?}"
+    );
+    for order in [[nid(1), pid], [pid, nid(1)]] {
+        c.rederive_notes(&order).unwrap(/* test-only */);
+        assert_eq!(
+            whole_object_photo(&c),
+            live,
+            "l'oggetto intero cambia dopo la ricostruzione in ordine {order:?}"
+        );
+    }
+}
