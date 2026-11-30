@@ -1489,6 +1489,135 @@ fn an_annulled_accept_does_not_reopen_a_target_another_correction_closed() {
     }
 }
 
+/// v0.6.24: the `supersedes` row is the TARGET's word alone — and a NEW
+/// decision on a proposal whose first one was cancelled. A proposes P2, a
+/// correction of T; B accepts it; B cancels the accept; the user thinks
+/// again, and B accepts P2 again. The fact is P2's: T is closed under it,
+/// and the row stands. The cancel is in P2's replay too, and its half —
+/// the proposal's — must not touch the row: a proposal reconstructed
+/// alone (the object-by-object rebuild, the rebuild at open) took back
+/// the row of the decision that stood, and the live state and the
+/// reconstruction disagreed.
+#[test]
+fn a_new_decision_after_a_cancelled_one_keeps_its_row() {
+    let (a, b) = two_devices("v0624-la-seconda-decisione");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    let p2 = a.proposes(
+        2,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(t.id),
+    );
+    sync_all(&[&a, &b]);
+
+    let first = b.accepts(3, &p2);
+    b.cancels(4, &first).unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Active,
+            "{name}: T is as it was"
+        );
+        assert!(
+            standing_supersedes(cell).is_empty(),
+            "{name}: the cancelled decision closed nothing"
+        );
+    }
+
+    b.accepts(5, &p2);
+    sync_all(&[&a, &b]);
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Superseded,
+            "{name}: the new decision closes T"
+        );
+        assert_eq!(
+            status_of(cell, &p2),
+            Status::Active,
+            "{name}: P2 carries the fact"
+        );
+        assert_eq!(
+            standing_supersedes(cell),
+            vec![format!("{p2} -> {}", t.id)],
+            "{name}: the row of the decision that stands"
+        );
+        let (rebuilt, _) = cell.rematerialize_for_test().unwrap(/* t */);
+        assert_eq!(
+            cell.replicated_digest().unwrap(/* t */),
+            rebuilt,
+            "{name}: the live state is not what the set derives object by object"
+        );
+    }
+}
+
+/// v0.6.24: the `supersedes` row is the OLD side's word alone. Two
+/// devices. On A the user corrects T with T2, and deletes T2; the user
+/// retouches T over the correction; on B, which has not seen the
+/// retouch, the user deletes T. At the correction's place T was alive:
+/// the closing applied, and the row stands — on both devices, and after
+/// a rebuild. The hunt's seed `10444437632848138666` (four devices): the
+/// new side's half read T's photograph to learn whether the closing had
+/// applied, and the lapide that had not seen the retouch rolled the note
+/// back over it, at the same version — three devices without the row,
+/// one with it.
+#[test]
+fn the_supersedes_row_is_the_old_sides_word_alone() {
+    let (a, b) = two_devices("v0624-la-parola-del-lato-vecchio");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    let mut t2 = note("Fabio lavora a Torino.");
+    t2.supersedes = vec![t.id];
+    a.at(2);
+    a.supersede(&t.id, &t2, None, "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    a.at(3);
+    a.delete_note(&t2.id, "cli").unwrap(/* t */);
+    a.at(4);
+    a.patch_note(
+        &t.id,
+        &NotePatch {
+            body: Some("Fabio lavora a Milano, ma non per sempre.".into()),
+            ..Default::default()
+        },
+        "cli",
+    )
+    .unwrap(/* t */);
+    b.at(5);
+    b.delete_note(&t.id, "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Deleted,
+            "{name}: the lapide that did not see the retouch wins over it"
+        );
+        assert_eq!(
+            status_of(cell, &t2.id),
+            Status::Deleted,
+            "{name}: T2 is in the bin"
+        );
+        assert_eq!(
+            standing_supersedes(cell),
+            vec![format!("{} -> {}", t2.id, t.id)],
+            "{name}: at the correction's place T was alive — the closing applied"
+        );
+        let (rebuilt, _) = cell.rematerialize_for_test().unwrap(/* t */);
+        assert_eq!(
+            cell.replicated_digest().unwrap(/* t */),
+            rebuilt,
+            "{name}: the live state is not what the set derives object by object"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+}
+
 /// v0.6.24: and on the receiving side, alone. P is back in the queue on
 /// both; B cancels the accept of P2, and A receives THAT cancel before the
 /// decision it names (a sync that stopped midway). A copy that does not

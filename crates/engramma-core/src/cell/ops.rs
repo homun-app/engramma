@@ -2361,15 +2361,8 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
     // LOCAL creation answers the words of the rule.
     // v0.6.24: nor does a note in the bin (`LAPIDE_WORDS`) — the same
     // half, the same two carriers (the status and the row), the new note
-    // living all the same. Whether the old note is in the bin is asked
-    // AT THIS CLOSING'S PLACE in the total order, never «as it is now»:
-    // the old side's own half answers it, where it runs, and photographs
-    // what it found (`material::pre_closing_state`); this half — the new
-    // side's, or a copy that replays the new note alone — reads that
-    // photograph. A LOCAL creation runs both halves at once, so it finds
-    // its own word.
+    // living all the same.
     let external = old_row.note.confidence == crate::format::Confidence::External;
-    let found = super::material::pre_closing_state(tx, &old_id, &op.op_id.to_string())?;
     let closing_words: Option<&'static str> = if external {
         Some(EXTERNAL_WORDS)
     } else if old_row.note.status == Status::Deleted {
@@ -2377,18 +2370,20 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
     } else {
         None
     };
-    // does the closing apply? The half that runs here answers for itself
-    // (a local creation runs both, and the old side's word is the row's);
-    // the half that runs alone reads the other one's photograph
-    let applies = if scope.wants(&old_id) {
-        closing_words.is_none()
-    } else {
-        found.as_ref().is_some_and(|n| n.status != Status::Deleted)
-    };
-    let row_held = !applies;
-    // 1. the new note — the new side. The link row is owned here, and the
-    //    OLD side writes it too (INSERT OR IGNORE): whichever half a copy
-    //    rematerializes, the row lands the same.
+    // 1. the new note — the new side: its own content, and nothing of the
+    //    old note's. **The `supersedes` row is the old side's word alone**
+    //    (v0.6.24). It used to be written by both halves, so that a copy
+    //    rematerializing the new note alone would not lose it — and for
+    //    that the new side had to know whether the closing had applied:
+    //    the old note's row «as it is now» (its final state: a lapide
+    //    written afterwards took the row away), then the old side's
+    //    photograph (which the rollback of a later lapide overwrites, at
+    //    the same version: the hunt's seed `10444437632848138666` — three
+    //    devices without the row, one with it). Neither is the set's. The
+    //    old side runs wherever the operation applies — on the fast path
+    //    or in the old note's replay, on every copy — and decides there,
+    //    at the closing's place; the new note's materialization keeps the
+    //    row (`material::materialize_note_with`).
     if scope.wants(&new.id) {
         let new_old = read_note(tx, &new.id)?;
         if let Some(r) = &new_old {
@@ -2396,12 +2391,6 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
         }
         write_note(tx, &new, new_old.is_some(), false)?;
         reindex_note(tx, &new.id, new_old.as_ref())?;
-        if !row_held {
-            tx.execute(
-                "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
-                rusqlite::params![new.id.to_string(), old_id.to_string()],
-            )?;
-        }
     }
     // 2. the old note closes — the old side. Here the row IS the old
     //    note's state at the closing's place: its replay applies the
@@ -2443,8 +2432,7 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
 /// slot (L1): where the closing was WRITTEN the old side was alive and
 /// the closing applied and counted; a copy that receives the lapide first
 /// counts the same, so that a `restore` written above the closing finds
-/// its version on every copy. The photograph is also the word the other
-/// half reads (`material::pre_closing_state`).
+/// their version on every copy.
 fn hold_the_closing(
     tx: &Transaction<'_>,
     old_id: &Ulid,
@@ -3981,9 +3969,7 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
             // that purge). The closing the creator recorded wins
             // (`target_closing`): the purge's censor keeps that field
             // verbatim, and the redacted replay must close exactly like the
-            // live state did. The link row is written by BOTH halves
-            // (INSERT OR IGNORE): whichever one a copy rematerializes, the
-            // row lands the same.
+            // live state did.
             if mode == "supersede"
                 && let Some(target) = target
             {
@@ -3997,20 +3983,16 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                 // written where the target was alive used to turn its
                 // tombstone `superseded` where the target was in the bin.
                 // Whether the target is in the bin is asked AT THIS
-                // CLOSING'S PLACE in the total order: the target's own
-                // half answers it, where it runs (the target's replay),
-                // and photographs what it found
-                // (`material::pre_closing_state`); the proposal's half, or
-                // a copy that replays the proposal alone, reads that
-                // photograph — never the target's row «as it is now»,
-                // its final state, which a later lapide may have changed.
+                // CLOSING'S PLACE in the total order — here, where the
+                // target's own half runs (the fast path, or the target's
+                // replay): never the target's row «as it is now», its
+                // final state, which a later lapide may have changed.
                 let external = trow
                     .as_ref()
                     .is_some_and(|t| t.note.confidence == crate::format::Confidence::External);
                 let deleted_here = trow
                     .as_ref()
                     .is_some_and(|t| t.note.status == Status::Deleted);
-                let found = super::material::pre_closing_state(tx, &target, &op.op_id.to_string())?;
                 // v0.6.24 (A): is THIS decision annulled? When the set
                 // holds a cancel of it that took effect, the closing never
                 // applied: the target's state is what its OTHER operations
@@ -4020,12 +4002,11 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                 // word as a closer the set purged (K1), asked of the set
                 // and never of the arrival order.
                 let annulled = super::material::decision_annulled_in_set(tx, &op.op_id, &id)?;
-                // the CLOSE belongs to the target's half alone; the link
-                // row is written by BOTH halves (INSERT OR IGNORE), like a
-                // supersede's: whichever half a copy rematerializes, the
-                // row lands the same — materializing the proposal alone
-                // must not lose it
-                let mut closing_applied = false;
+                // the CLOSE belongs to the target's half alone, and so does
+                // the link row (v0.6.24: it is the target's word, as a
+                // supersede's row is the old side's — `apply_supersede`;
+                // the proposal's materialization keeps it). The target's
+                // half runs wherever the operation applies, on every copy.
                 if scope.wants(&target)
                     && let Some(trow) = &trow
                 {
@@ -4039,15 +4020,18 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                     } else if annulled {
                         // a dominated half keeps its photograph and its
                         // version slot (L1): the numbering is the note's
-                        // own history and does not move with the rules
+                        // own history and does not move with the rules.
+                        // The closing never happened: the row is not here
+                        // either — a copy that applied the decision before
+                        // its cancel arrived holds it, and the cancel takes
+                        // it back (`reopen_target`, both halves)
+                        take_back_the_row(tx, &id, &target)?;
                         snapshot(tx, &target, trow.version, &op.op_id)?;
                         super::material::consume_version_slot(tx, &target)?;
                     } else {
                         // the closing the creator recorded wins; the fallback
                         // is a function of the op content alone (the decision
-                        // date), never of another note's CURRENT state — a
-                        // copy that materializes this half alone must close
-                        // exactly like one that ran the whole operation
+                        // date), never of another note's CURRENT state
                         let computed = crate::format::Validity(decided_at.get().date(), None);
                         let closing = body
                             .get("target_closing")
@@ -4061,39 +4045,11 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                         t.updated_at = decided_at;
                         write_note(tx, &t, true, false)?;
                         reindex_note(tx, &target, Some(trow))?;
-                        closing_applied = true;
+                        tx.execute(
+                            "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
+                            rusqlite::params![id.to_string(), target.to_string()],
+                        )?;
                     }
-                }
-                // does the closing apply? The half that runs here answers
-                // for itself (a local creation runs both); the proposal's
-                // half alone reads the target's photograph. An annulled
-                // decision applies none, in either half: the proposal's
-                // half alone holds the target's photograph of the decision
-                // — the target alive, at its place — and used to write the
-                // row again (a correction standing on a note whose decision
-                // was annulled: the live state and the object-by-object
-                // rebuild disagreed)
-                let applies = !annulled
-                    && if scope.wants(&target) {
-                        closing_applied
-                    } else {
-                        found.as_ref().is_some_and(|n| n.status != Status::Deleted)
-                    };
-                // v0.6.10 (J1): the row is written only when the target
-                // LIVES — a decide whose target's creation was dominated
-                // (the note will never materialize) must not leave a
-                // phantom pointer behind, whatever half materializes.
-                // v0.6.24: and only when the closing applied — the target
-                // was alive at this decision's place (its half said so:
-                // its photograph is here), and nothing annulled it
-                if applies
-                    && (scope.wants(&id) || scope.wants(&target))
-                    && read_note(tx, &target)?.is_some()
-                {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
-                        rusqlite::params![id.to_string(), target.to_string()],
-                    )?;
                 }
             }
             // in the bin: the proposal's half moved nothing, and the
@@ -4296,11 +4252,19 @@ fn apply_revert_decision(
 /// target's object in the index; it no longer decides anything.
 ///
 /// What the half still does: the `supersedes` row the decision wrote goes
-/// in BOTH halves (like its insert in `apply_decide`, v0.6.13 M1) — a
-/// copy that applied the decision before the cancel arrived holds it; and
-/// the target's half keeps its photograph and its version slot (L1): the
-/// numbering never moved with the rules, and a `restore` written above
-/// the cancel still finds its version.
+/// in BOTH halves — since the v0.6.24 the row is the target's word alone
+/// (`apply_decide` writes it in the target's half), and the proposal's
+/// materialization KEEPS it: a proposal reconstructed alone must not
+/// What the half still does — in the TARGET's half alone (v0.6.24: the
+/// `supersedes` row is the target's word — `apply_decide` writes it
+/// there, and the proposal's materialization keeps it): it takes back the
+/// row the decision wrote, since a copy that applied the decision before
+/// the cancel arrived holds it; and the target keeps its photograph and
+/// its version slot (L1): the numbering never moved with the rules, and a
+/// `restore` written above the cancel still finds its version. The
+/// proposal's half touches no row: a proposal reconstructed alone, after
+/// a NEW decision stood on it, would take back the row that decision
+/// wrote.
 fn reopen_target(
     tx: &Transaction<'_>,
     op: &Op,
@@ -4315,9 +4279,9 @@ fn reopen_target(
         .and_then(Value::as_str)
         .and_then(|s| Ulid::from_string(s).ok())
         .ok_or_else(|| CellError::Invalid(format!("op {}: bad restore_target", op.op_id)))?;
-    // v0.6.13 (M1): the row goes in BOTH halves — the reconstruction of
-    // the PROPOSAL alone must not leave behind the closing its own
-    // cancellation undid
+    if !scope.wants(&t_id) {
+        return Ok(Applied::Whole);
+    }
     tx.execute(
         "DELETE FROM supersedes WHERE new_id = ?1 AND old_id = ?2",
         rusqlite::params![
@@ -4325,9 +4289,6 @@ fn reopen_target(
             t_id.to_string()
         ],
     )?;
-    if !scope.wants(&t_id) {
-        return Ok(Applied::Whole);
-    }
     let Some(trow) = read_note(tx, &t_id)? else {
         return Ok(Applied::Whole); // a purge took the target: nothing of it is left
     };

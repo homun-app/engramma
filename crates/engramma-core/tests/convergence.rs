@@ -3171,6 +3171,66 @@ fn the_lapide_reopened_writes_active_over_a_quarantine() {
     );
 }
 
+type FleetBody = fn(u64) -> Result<(), proptest::test_runner::TestCaseError>;
+
+/// v0.6.24: the seeds of the phase's first hunt (`CACCIABASE=5002c76`,
+/// `.caccia/20261130-222855`, stopped when its red was read), fixed cases
+/// from here — on four properties at once, each alone inside a catch.
+/// One red of the engine: the new side of a closing still wrote the
+/// `supersedes` row, and to know whether the closing had applied it read
+/// the old side's photograph — which the rollback of a later lapide
+/// overwrites, at the same version (the user deletes the new note,
+/// retouches the old one, deletes it without having seen the retouch):
+/// three devices without the row, one with it (`10444437632848138666`:
+/// the fleet did not converge, a copy differed from its reconstruction).
+/// The row is the old side's word alone since (`ops::apply_supersede`).
+/// Three reds of the judge, not of the engine: an entry that a lapide
+/// beats — a quarantine written where the lapide was not seen, then a
+/// write over the lapide that brings the note back as the deleter had it
+/// — which the judge of M3 DECLARES (DESIGN § 8.5; `entry_beaten` in the
+/// shared judge) but, at the hunt, did not read: the refinement had
+/// stayed out of the commits. With it the judge reads the corner.
+#[test]
+fn the_hunt_seeds_of_v0624_stay_green() {
+    let mut fallen = Vec::new();
+    for seed in [
+        10_444_437_632_848_138_666_u64,
+        4_127_274_168_602_749_222,
+        4_127_273_922_598_038_512,
+        4_127_273_922_597_803_904,
+    ] {
+        let bodies: [(&str, FleetBody); 4] = [
+            ("the_fleet_converges", the_fleet_converges_body),
+            (
+                "every_copy_equals_its_reconstruction",
+                every_copy_equals_its_reconstruction_body,
+            ),
+            (
+                "the_fleet_with_decisions_converges",
+                the_fleet_with_decisions_converges_body,
+            ),
+            (
+                "the_fast_path_equals_the_derivation",
+                the_fast_path_equals_the_derivation_body,
+            ),
+        ];
+        for (what, body) in bodies {
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                body(seed).unwrap_or_else(|e| panic!("{e:?}"));
+            }));
+            if run.is_err() {
+                fallen.push(format!("  seed {seed}: {what}"));
+            }
+        }
+    }
+    assert!(
+        fallen.is_empty(),
+        "{} of 16 cases fell:\n{}",
+        fallen.len(),
+        fallen.join("\n")
+    );
+}
+
 /// The seeds that BITE (v0.6.22, tappe 2, 4 and 5): the minimal failing
 /// input of a 2 048-case run of the mutated engine with the generator's
 /// seed 20261124 — green on the good code, red with the piece off. Read

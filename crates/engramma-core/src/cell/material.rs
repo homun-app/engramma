@@ -906,7 +906,16 @@ fn materialize_note_with(
         "DELETE FROM edges WHERE note_id = ?1 AND id LIKE 'd%'",
         [&id_str],
     )?;
-    tx.execute("DELETE FROM supersedes WHERE new_id = ?1", [&id_str])?;
+    // v0.6.24: the `supersedes` rows with this note as NEW side stay: they
+    // are the OLD side's word alone (`ops::apply_supersede`,
+    // `apply_decide`: the half that closes writes the row or takes it
+    // back, at the closing's place in the total order, wherever the
+    // operation applies). The new side used to write them too, and for
+    // that it had to know whether the closing had applied — from the old
+    // note's final row, or from a photograph a later lapide can
+    // overwrite: neither was the set's (the hunt's seed
+    // `10444437632848138666`). A note whose replay leaves no row still
+    // takes them below, as it takes the `old_id` ones.
     tx.execute("DELETE FROM proposals WHERE note_id = ?1", [&id_str])?;
     tx.execute("DELETE FROM decisions WHERE proposal = ?1", [&id_str])?;
     // --- the state at the cut comes back first, at its exact version; a
@@ -1179,10 +1188,13 @@ fn materialize_note_with(
     // depended on which half materialized last), and its CONFLICT COPIES
     // — derived while it lived — are the derivation of a dead line (the
     // same closure the purge applies to the ids it forgets). The
-    // `new_id` rows the pre-clean already took; these are the `old_id`
-    // ones and the copies.
+    // `new_id` rows the pre-clean took until the v0.6.24 (since then
+    // they are the old side's word, and the pre-clean keeps them: a
+    // note that leaves no row takes them here, with the `old_id` ones);
+    // these are the `old_id` ones and the copies.
     if ops::read_note_row(tx, id)?.is_none() {
         tx.execute("DELETE FROM supersedes WHERE old_id = ?1", [id.to_string()])?;
+        tx.execute("DELETE FROM supersedes WHERE new_id = ?1", [id.to_string()])?;
         purge_conflict_copies(tx, id)?;
         // v0.6.10 (J1, the hunt's seed 9683753651273141986): a death
         // must re-derive everything that NAMES the note — the EDGES
@@ -1764,20 +1776,15 @@ pub(crate) fn newest_closing_of(
 /// photograph the closing operation itself took (a closing always
 /// photographs the old side), when the cell still holds it.
 ///
-/// v0.6.24: also the word the OTHER half of a closing reads (`ops::
-/// apply_supersede`, `apply_decide`). Whether a closing applies is decided
-/// where the old side's own half runs — in the old note's replay, at the
-/// closing's place in the total order — and that half photographs what it
-/// found there (alive, or in the bin: a held closing photographs too, and
-/// keeps its slot, L1). The new side's half, or a copy that replays the
-/// new note alone, must not ask the old note's row «as it is now»: that
-/// is its FINAL state, which a later lapide may have changed — the fleet
-/// found a copy whose row named a correction of a note the user had
-/// deleted afterwards, and a reconstruction without it. It reads this
-/// photograph instead; `None` when the old side has not replayed here
-/// (it waits, or the note does not live): then that side's replay will
-/// settle the row, and this half writes none.
-pub(crate) fn pre_closing_state(
+/// v0.6.24: NOT a word for another half to read. The `supersedes` row of
+/// a closing is the old side's alone (`ops::apply_supersede`): the new
+/// side's half tried to learn from this photograph whether the closing
+/// had applied, and the rollback of a later lapide overwrote it — the
+/// delete photographs the state it landed on AT THE SAME VERSION
+/// (`replace_note_state`, then `snapshot`: the hunt's seed
+/// `10444437632848138666`). Here the photograph is read for the anchor
+/// under a cut, frozen with the prefix, where nothing rewrites it.
+fn pre_closing_state(
     tx: &rusqlite::Transaction<'_>,
     id: &Ulid,
     closing_op: &str,
