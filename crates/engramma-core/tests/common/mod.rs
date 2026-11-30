@@ -1243,15 +1243,20 @@ pub fn has_a_legitimate_exit(
     // the content back and leaves the state, so a quarantined note it
     // restores stays quarantined (its seed of the v0.6.13 declaration,
     // `11895058361907748327`, is a fixed case in props.rs)
-    // the human acts of the other exits — `confirm`, `set_status` — read
-    // by KIND and ACTOR (both survive the cut; the
-    // payload's target is the declared corner: a `set_status` to
-    // quarantine may pose as an exit, and the case is read by hand)
+    // the human acts of the other exits — `confirm`, `set_status`, and a
+    // `supersede` of the note (v0.6.24: DESIGN § 8.5 declares it — «un
+    // atto dell'utente che la vede per id» — and the single cell never
+    // generated it; the fleet does: a hand corrects a note an agent had
+    // put in quarantine, and the note is closed, legible) — read by KIND
+    // and ACTOR (both survive the cut; the payload's target is the
+    // declared corner: a `set_status` to quarantine may pose as an exit,
+    // and the case is read by hand)
     cell.debug_column(&format!(
         "SELECT o.actor FROM ops o
          JOIN op_objects oo ON oo.op_id = o.op_id
          WHERE oo.object = 'note:{id}' AND {after_sql}
-           AND o.kind IN ('confirm', 'set_status')"
+           AND (o.kind IN ('confirm', 'set_status')
+                OR (o.kind = 'supersede' AND o.note_id = '{id}'))"
     ))
     .unwrap_or_default()
     .into_iter()
@@ -1276,8 +1281,79 @@ pub fn quarantine_violations(cell: &Cell, decider: Decider<'_>) -> Vec<String> {
     let mut said = Vec::new();
     for (id, status) in statuses_now(cell) {
         let visible = status == "active" || status == "superseded";
+        // v0.6.24: a DECLARED corner of the lapide (DESIGN § 4.3; the rules
+        // of v0.6.4 and v0.6.22). An entry that a lapide beats is no
+        // entry: (1) a `delete_note` that sorts AFTER it may have
+        // discarded it — a delete written where the note was not yet in
+        // quarantine lands on the state ITS author had applied, and the
+        // quarantine it did not see is gone with it; (2) a status or a
+        // patch that sorts after a lapide and did not see it (its `base`
+        // chain does not pass through it) is held by that lapide: the
+        // note never left the bin. From a lapide on the note is the
+        // lapide's: what a hand that holds it brings back is the state
+        // the lapide left (`reopen_tombstone` reads its photograph), never
+        // an exit to judge. (A delete that SAW the entry leaves the note
+        // quarantined under it, and the reopen says so: not visible,
+        // nothing to judge.) The fleet found both shapes at 512 cases
+        // (seeds `1482636287916492459` and `9341848005004701398`): a
+        // hand quarantines a note while another, which has not seen
+        // that, deletes it — then one of them rewrites the note over the
+        // lapide, and it is back as the deleter had it, `active`,
+        // `verify` green.
+        let entry_beaten = |id: &str, entry: &(String, String)| -> bool {
+            let key = format!(
+                "(o.hlc > '{}' OR (o.hlc = '{}' AND o.op_id > '{}'))",
+                entry.0, entry.0, entry.1
+            );
+            let after: bool = cell
+                .debug_column(&format!(
+                    "SELECT o.op_id FROM ops o
+                     JOIN op_objects oo ON oo.op_id = o.op_id
+                     WHERE oo.object = 'note:{id}' AND o.kind = 'delete_note' AND {key}
+                     LIMIT 1"
+                ))
+                .is_ok_and(|rows| !rows.is_empty());
+            if after {
+                return true;
+            }
+            // the newest lapide BEFORE the entry, and whether the entry
+            // saw it (its chain of `base` passes through it)
+            cell.debug_column(&format!(
+                "WITH RECURSIVE chain(h) AS (
+                     SELECT base FROM ops WHERE op_id = '{op}'
+                     UNION
+                     SELECT o2.base FROM ops o2 JOIN chain ON o2.content_hash = chain.h
+                 )
+                 SELECT o.content_hash FROM ops o
+                 JOIN op_objects oo ON oo.op_id = o.op_id
+                 WHERE oo.object = 'note:{id}' AND o.kind = 'delete_note'
+                   AND NOT {key}
+                   ORDER BY o.hlc DESC, o.op_id DESC LIMIT 1",
+                op = entry.1,
+                id = id,
+                key = key
+            ))
+            .is_ok_and(|rows| {
+                rows.first().is_some_and(|lapide| {
+                    !cell
+                        .debug_column(&format!(
+                            "WITH RECURSIVE chain(h) AS (
+                                 SELECT base FROM ops WHERE op_id = '{op}'
+                                 UNION
+                                 SELECT o2.base FROM ops o2 JOIN chain
+                                        ON o2.content_hash = chain.h
+                             )
+                             SELECT 1 FROM chain WHERE h = '{lapide}'",
+                            op = entry.1,
+                            lapide = lapide
+                        ))
+                        .is_ok_and(|seen| !seen.is_empty())
+                })
+            })
+        };
         if visible
             && let Some(entry) = last_quarantine_entry(cell, &id)
+            && !entry_beaten(&id, &entry)
             && !has_a_legitimate_exit(cell, &id, (&entry.0, &entry.1), decider)
         {
             said.push(format!(
