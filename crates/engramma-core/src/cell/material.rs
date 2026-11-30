@@ -716,6 +716,18 @@ fn materialize_note_with(
             return Ok(());
         }
         if forced.is_none() {
+            // v0.6.24: a note with no operation above the cut keeps the
+            // row the cut left — the frozen state, by definition. One
+            // shape escapes the anchor correction below (`correct_
+            // anchor_for_dominated_closing`): a closing at the cut whose
+            // cancel, above the cut, does NOT concern the note — the
+            // cancel of an engine up to the v0.6.12 carried no
+            // `restore_target` once the cut had taken the decision's
+            // payload, so the index never named the target. Today's
+            // engine refuses that cancel at creation (`classify_revert`:
+            // «supersede again instead»), so only such cells hold it, and
+            // the target stays as the artifact froze it: the declared
+            // limit of the cut, like the family of `open-defects.txt`.
             clear_pending(tx, object)?;
             return Ok(());
         }
