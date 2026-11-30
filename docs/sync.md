@@ -99,10 +99,10 @@ Un estraneo che si finge un dispositivo: la connessione si chiude **prima di qua
 
 **Quello che il dispositivo aveva già lo tiene**: la revoca non cancella i dischi altrui. Le sei cifre e il biglietto monouso sono le difese dell'**abbinamento**; la rotazione è la difesa del **dopo**.
 
-## La versione delle regole (v0.6.5; la 4 in v0.6.7; la 5 in v0.6.10; la 6 in v0.6.11; la 7 in v0.6.12; la 8 in v0.6.13; la 9 in v0.6.14; la 10 in v0.6.22; la 11 in v0.6.23)
+## La versione delle regole (v0.6.5; la 4 in v0.6.7; la 5 in v0.6.10; la 6 in v0.6.11; la 7 in v0.6.12; la 8 in v0.6.13; la 9 in v0.6.14; la 10 in v0.6.22; la 11 in v0.6.23; la 12 in v0.6.24)
 
 L'ALPN **è** la versione delle regole di materializzazione:
-`engramma/sync/11` (e `engramma/mailbox/11` per la casella postale).
+`engramma/sync/12` (e `engramma/mailbox/12` per la casella postale).
 La v0.6.12 porta la `7`: **il prefisso congelato è immutabile** — le
 righe di versione nate a o sotto il taglio di compattazione non si
 toccano, le metà dominate dalla purga (e le scritture battute dalla
@@ -139,7 +139,7 @@ lo stato (le regole 8 scrivevano anche lo stato: una nota chiusa senza
 la riga di chi l'ha chiusa), e il taglio di compattazione va solo avanti
 (sopra un taglio tornato indietro, com'era possibile prima, la
 ricostruzione derivava un altro stato). Il test `protocol_version`
-parla di 11 contro 10: l'handshake muore sull'ALPN, `PEER_OUTDATED` nomina
+parla di 12 contro 11: l'handshake muore sull'ALPN, `PEER_OUTDATED` nomina
 il dispositivo, e non uno scambio si muove.
 
 **La v0.6.22 porta la `10`** per un cambio della derivazione, la lapide
@@ -164,6 +164,19 @@ scrittura sulla proposta rifiutata è rifiutata alla creazione
 (`PROPOSAL_REJECTED`) e resta senza effetto all'arrivo. Le regole 10 contro
 le 11 derivano stati diversi dallo stesso insieme e si rifiutano a vicenda:
 **tutti i dispositivi si aggiornano insieme**.
+
+**La v0.6.24 porta la `12`** per quattro cambi della derivazione, una
+sola invariante — **dalla quarantena si esce solo per decisione** (DESIGN
+§ 8.5) — e la regola della lapide: lo stato del bersaglio di una decisione
+annullata è quello che danno le sue operazioni nell'ordine totale (prima
+l'annullamento ci riscriveva la fotografia presa da chi aveva deciso, e una
+nota tornava visibile senza una decisione nuova); l'annullamento di una
+decisione che ha perso l'ordine totale non ha effetto; una chiusura
+scritta alla cieca sopra una lapide non la riapre; e una scrittura che
+tiene una lapide riporta la nota allo stato che aveva prima di lei, non
+`active`. Le regole 11 contro le 12 derivano stati diversi dallo stesso
+insieme e si rifiutano a vicenda: **tutti i dispositivi si aggiornano
+insieme**.
 
 ## I conflitti
 

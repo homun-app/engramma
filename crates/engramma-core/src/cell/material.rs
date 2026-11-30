@@ -490,7 +490,15 @@ fn apply_half(
 /// greatest; and a refusal that stands is the lapide of its proposal,
 /// whatever lapide came after it (`tombstone_rule`). Rules 10 against
 /// rules 11 derive different states from the same operations.
-pub const DERIVED_RULES: u32 = 11;
+///
+/// v0.6.24: the rules are 12 — the state of a target is what its own
+/// operations give, never a photograph taken by whoever decided (an
+/// annulled closing is a dominated half, and a cancel writes nothing on
+/// the target); a lapide is never moved by a closing written blind; and
+/// the note it holds comes back from the bin to the state it had before
+/// it, not to a state computed from its confidence. Rules 11 against
+/// rules 12 derive different states from the same operations.
+pub const DERIVED_RULES: u32 = 12;
 
 /// The `meta` row that says under which rules the state of THIS file was
 /// derived. Local bookkeeping, like `sync_shared`: it never rides with

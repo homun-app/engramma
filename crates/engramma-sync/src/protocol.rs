@@ -63,10 +63,19 @@ use crate::{Error, Result};
 /// it), and a refusal that stands is the lapide of its proposal whatever
 /// lapide came after. Rules 10 against rules 11 derive different states
 /// from the same operations, and must refuse each other.
-pub const ALPN: &[u8] = b"engramma/sync/11";
+///
+/// v0.6.24: the rules are 12 now — the state of a target is what its own
+/// operations give, never the photograph a decision took of it (an
+/// annulled closing is a dominated half, and a cancel writes nothing on
+/// the target); a cancel of a decision that lost the total order moves
+/// nothing; a closing written over a lapide does not reopen it; and a
+/// note comes back from the bin to the state it had before the lapide.
+/// Rules 11 against rules 12 derive different states from the same
+/// operations, and must refuse each other.
+pub const ALPN: &[u8] = b"engramma/sync/12";
 /// The protocol version this build speaks (kept in the hello as a
 /// belt-and-braces check: the ALPN already gates the rules).
-pub const PROTOCOL_VERSION: u64 = 11;
+pub const PROTOCOL_VERSION: u64 = 12;
 /// A message is at most 1 MiB.
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 
