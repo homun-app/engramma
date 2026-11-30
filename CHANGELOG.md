@@ -51,6 +51,15 @@ protocol goes to version 12 (see Changed).
   is refused at creation (`engramma revert --dry-run` says `no_effect`);
   and decisions or cancels without effect no longer stand in the way of
   cancelling the one that won.
+- **Cancelling the acceptance of a correction is no longer refused on a
+  compacted cell.** After a compaction the decision's payload is gone;
+  cancelling the acceptance of a correction answered «the payload of the
+  decision was compacted away: the target cannot be reopened exactly;
+  supersede again instead», and the correction could never be undone.
+  Now the cancel names the corrected note all the same — its id is in the
+  index — and the note derives its state from its own operations, as
+  everywhere else: a cancelled acceptance closes nothing. (Compaction is
+  experimental and off by default.)
 - **`engramma revert` looks at the total order.** The guard «not over a
   later correction» read the order of arrival of the device it ran on:
   the same set of operations answered `Revertable` on one device and
@@ -205,8 +214,11 @@ also carries 0.6.21, which was not published on its own:
 - **A cell compacted by an earlier version** keeps, at its compaction
   cut, the state that version derived: on it a note that version had
   brought back from the bin stays out of the bin, and the one-time
-  rebuild above does not reach it. Compaction is experimental and off
-  by default; the cell stays consistent with its own snapshot.
+  rebuild above does not reach it. The same for a correction whose
+  acceptance that version cancelled above the cut: its cancel did not
+  name the corrected note, and the note stays closed, as that version
+  left it. Compaction is experimental and off by default; the cell stays
+  consistent with its own snapshot.
 - A note marked `external` and then confirmed can be neither patched nor
   superseded, even on one device: both answer «an `external` note can
   only be `quarantined`». No data is lost; the error is loud.
