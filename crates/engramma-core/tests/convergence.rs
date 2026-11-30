@@ -3151,26 +3151,23 @@ fn the_decisions_fleet_seeds_stay_green() {
     );
 }
 
-/// v0.6.24 (tappa 1): what the judge of M3 found in the fleet at its 161st
-/// case of 512 (the CI seed) — NOT the revert family. The seed
-/// `1223680743195100750` (2 devices, 24 rounds), minimum
+/// v0.6.24: what the judge of M3 found in the fleet at its 161st case of
+/// 512 (the CI seed), on the engine of the v0.6.23 — NOT the revert
+/// family. The seed `1223680743195100750` (2 devices, 24 rounds), minimum
 /// `4313267177894952782`. A proposal is accepted; a hand puts it back in
 /// the quarantine (`set_status`); another hand, which has not seen that,
 /// deletes it; a hand that holds the lapide rewrites its body — the write
-/// reopens the lapide, and `reopen_tombstone` (`cell/ops.rs`) writes
-/// `active`: the quarantine is gone, and nothing after its entry explains
-/// it (M3, rule 1). The same in three steps on one device: quarantine,
-/// delete, a body write over the lapide. An `external` note goes back to
-/// the quarantine (`reopen_tombstone` says so); a `stated` one that a hand
-/// had quarantined does not. The fleet never judged M3 before this phase,
-/// and the single-cell property has no `delete_note` arm: no story ever
-/// asked it. The REPORT of the phase gives it to the reviewer; IGNORED,
-/// run by hand; it FALLS while the question is open.
+/// reopens the lapide, and `reopen_tombstone` (`cell/ops.rs`) wrote
+/// `active`: the quarantine was gone, and nothing after its entry
+/// explained it (M3, rule 1). The same in three steps on one device
+/// (`tests/proposals.rs`). Now the note comes back to the state it had
+/// before the lapide, read in the lapide's own photograph at its place in
+/// the replay: in the quarantine. A fixed case from here; under a dente
+/// that writes `active` again it falls.
 #[test]
-#[ignore = "trovato dal giudice nuovo: una scrittura sopra una lapide riapre `active` una nota che era in quarantena — cade finché la domanda è aperta"]
 fn the_lapide_reopened_writes_active_over_a_quarantine() {
     the_fleet_with_decisions_converges_body(4_313_267_177_894_952_782).expect(
-        /* it falls while the question is open */ "M3 in the fleet",
+        /* the reopen derives the state before the lapide */ "M3 in the fleet",
     );
 }
 

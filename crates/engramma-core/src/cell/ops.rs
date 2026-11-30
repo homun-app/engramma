@@ -1718,21 +1718,28 @@ pub(crate) fn reindex_note_row(tx: &Transaction<'_>, id: &Ulid) -> Result<(), Ce
     reindex_note(tx, id, None)
 }
 
-/// Reopen a tombstone for a body write whose base IS the tombstone (the
-/// writer had seen the lapide, DESIGN §4.3): the row flips to active — an
-/// `external` note to quarantine, the only state it may live in — and the
-/// following write takes it from there. Version and history do not move:
-/// the write that reopens is the one that counts them. Both carriers of
-/// the status move together: the column the queries filter on, and the
-/// header JSON the note is rebuilt from.
-pub(crate) fn reopen_tombstone(tx: &Transaction<'_>, id: &Ulid) -> Result<(), CellError> {
+/// Bring a note out of the bin for the write that holds its lapide (DESIGN
+/// §4.3: «una modifica successiva alla lapide la riapre solo se la sua
+/// `base` è la lapide stessa»). v0.6.24: **to the state the note had
+/// BEFORE its lapide** — read where the replay writes it, in the
+/// photograph the lapide itself took at its own place in the total order
+/// ([`super::material::status_before_the_lapide`]). Until the v0.6.23 the
+/// row flipped to `active` (the quarantine for an `external` note): a
+/// state COMPUTED from the confidence, not derived — and a `stated` note a
+/// hand had put in quarantine came out of it with a body write and no
+/// decision after its entry (M3, `open-defects.txt` of the v0.6.24). The
+/// lapide is not undone here: the writes it beat stay beaten, the ones it
+/// rolled back stay gone; only the status it found comes back. Version and
+/// history do not move: the write that reopens is the one that counts
+/// them. Both carriers of the status move together: the column the queries
+/// filter on, and the header JSON the note is rebuilt from.
+pub(crate) fn reopen_tombstone(
+    tx: &Transaction<'_>,
+    id: &Ulid,
+    status: Status,
+) -> Result<(), CellError> {
     let Some(row) = read_note(tx, id)? else {
         return Ok(());
-    };
-    let status = if row.note.confidence == crate::format::Confidence::External {
-        Status::Quarantined
-    } else {
-        Status::Active
     };
     let mut header: Value = serde_json::from_str(
         &tx.query_row(
@@ -1751,6 +1758,32 @@ pub(crate) fn reopen_tombstone(tx: &Transaction<'_>, id: &Ulid) -> Result<(), Ce
         rusqlite::params![id.to_string(), status.as_str(), header.to_string()],
     )?;
     Ok(())
+}
+
+/// v0.6.24: the reopen a write performs itself, with no materializer
+/// before it — a LOCAL patch over the lapide its author holds
+/// ([`apply_patch`]). Same word as the materializer's: the status the note
+/// had before the lapide, from the set; the computed state of the v0.6.22
+/// only where no photograph is left to read (a cell an older engine
+/// compacted before the rule).
+pub(crate) fn reopen_over_the_lapide(
+    tx: &Transaction<'_>,
+    id: &Ulid,
+    op: &Op,
+) -> Result<(), CellError> {
+    let status = match super::material::status_before_the_lapide(tx, id, op)? {
+        Some(status) => status,
+        None => {
+            let external = read_note(tx, id)?
+                .is_some_and(|row| row.note.confidence == crate::format::Confidence::External);
+            if external {
+                Status::Quarantined
+            } else {
+                Status::Active
+            }
+        }
+    };
+    reopen_tombstone(tx, id, status)
 }
 
 pub(crate) fn reindex_note(
@@ -2082,11 +2115,13 @@ fn apply_patch(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     // index as if new. A full REWRITE (`put`) of a tombstone stays a usage
     // error — the way back is `setStatus` (or this patch, with the lapide
     // as its base). v0.6.14 (N2): no longer `restore`, which brings the
-    // content back and leaves the state.
+    // content back and leaves the state. v0.6.24: the reopen is to the
+    // state the note had BEFORE the lapide (`reopen_over_the_lapide`) — a
+    // quarantined note comes back quarantined, not `active`.
     let mut reopened = false;
     let old = if old.note.status == Status::Deleted {
         reopened = true;
-        reopen_tombstone(tx, &id)?;
+        reopen_over_the_lapide(tx, &id, op)?;
         read_note(tx, &id)?.ok_or_else(|| CellError::NoteNotFound(id.to_string()))?
     } else {
         old

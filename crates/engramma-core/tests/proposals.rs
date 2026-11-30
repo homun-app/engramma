@@ -1780,3 +1780,56 @@ fn a_closing_written_over_a_lapide_does_not_reopen_it() {
         other => panic!("a correction of a note in the bin must be refused: {other:?}"),
     }
 }
+
+/// v0.6.24 (d): a write over a lapide brings the note back to the state it
+/// had BEFORE the lapide, derived from the set — never a state computed
+/// from its confidence. In three steps on one device: the user puts T in
+/// quarantine, deletes it, rewrites its body over the lapide. Before, T
+/// came back `active`: out of the quarantine with no decision after its
+/// entry (M3, found by the judge entered in the fleet). An `external`
+/// note went back to the quarantine already, by its own computed word.
+#[test]
+fn a_write_over_a_lapide_brings_the_note_back_to_the_state_it_had() {
+    let (_d, cell) = cell();
+    let t = note("Fabio lavora a Milano.");
+    cell.put_note(&t, "cli").unwrap(/* t */);
+    cell.set_status(&t.id, Status::Quarantined, "cli")
+        .unwrap(/* t */);
+    cell.delete_note(&t.id, "cli").unwrap(/* t */);
+    cell.patch_note(
+        &t.id,
+        &NotePatch {
+            body: Some("Fabio lavora a Torino.".into()),
+            ..Default::default()
+        },
+        "cli",
+    )
+    .unwrap(/* t */);
+    let back = cell.get(&t.id).unwrap(/* t */);
+    assert_eq!(
+        back.status,
+        Status::Quarantined,
+        "where the user had put it"
+    );
+    assert_eq!(back.body, "Fabio lavora a Torino.", "the write landed");
+    let report = cell.verify().unwrap(/* t */);
+    assert!(report.ok(), "mismatch: {:?}", report.mismatch);
+
+    // an active note comes back active, under a redundant lapide too
+    let u = note("Fabio corre la maratona.");
+    cell.put_note(&u, "cli").unwrap(/* t */);
+    cell.delete_note(&u.id, "cli").unwrap(/* t */);
+    cell.delete_note(&u.id, "cli").unwrap(/* t */);
+    cell.patch_note(
+        &u.id,
+        &NotePatch {
+            body: Some("Fabio corre la mezza maratona.".into()),
+            ..Default::default()
+        },
+        "cli",
+    )
+    .unwrap(/* t */);
+    assert_eq!(cell.get(&u.id).unwrap(/* t */).status, Status::Active);
+    let report = cell.verify().unwrap(/* t */);
+    assert!(report.ok(), "mismatch: {:?}", report.mismatch);
+}

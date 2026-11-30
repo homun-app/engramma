@@ -334,8 +334,11 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
                         // photograph would say «active» here and
                         // «deleted» on the writer and in the replay
                         TombstoneOutcome::Reopens => {
+                            // v0.6.24: to the state the note had BEFORE
+                            // the lapide, from the set — never `active` by
+                            // default (`ops::reopen_over_the_lapide`)
                             if is_body_write(op, &nid) {
-                                ops::reopen_tombstone(tx, &nid)?;
+                                ops::reopen_over_the_lapide(tx, &nid, op)?;
                             }
                         }
                         TombstoneOutcome::NoTombstone => {}
@@ -1023,7 +1026,7 @@ fn materialize_note_with(
                     });
                     continue;
                 }
-                TombstoneOutcome::Reopens => ops::reopen_tombstone(tx, id)?,
+                TombstoneOutcome::Reopens => ops::reopen_over_the_lapide(tx, id, op)?,
                 TombstoneOutcome::NoTombstone => {}
             }
             match ops::apply_scoped(tx, op, Scope::Note(*id)) {
@@ -2062,6 +2065,60 @@ pub(crate) fn decision_annulled_in_set(
         return Ok(body.get("purged").and_then(serde_json::Value::as_bool) != Some(true));
     }
     Ok(false)
+}
+
+/// v0.6.24: the status a note had BEFORE the lapide a write holds — the
+/// lapide's own photograph, read where the replay writes it: a closing
+/// operation photographs the pre-state it observes, at its own place in
+/// the total order, so its row IS the state before it, a function of the
+/// set. The lapide in question is the newest one before `op` (a
+/// `delete_note`, or the reject of this proposal: the root
+/// `tombstone_rule` asks the writer's `base` chain to pass through); a
+/// redundant lapide over the bin photographed the bin, so the walk goes
+/// back to the first one that found the note alive. `None` when no lapide
+/// is here, or no photograph survives (a cell an older engine compacted
+/// before photographs were kept): the caller keeps the computed word.
+pub(crate) fn status_before_the_lapide(
+    tx: &rusqlite::Transaction<'_>,
+    id: &Ulid,
+    op: &Op,
+) -> Result<Option<crate::format::Status>, CellError> {
+    let mut stmt = tx.prepare(
+        "SELECT o.op_id, COALESCE(json_extract(nv.snapshot_json, '$.status'), '')
+         FROM ops o
+         JOIN op_objects oo ON oo.op_id = o.op_id
+         LEFT JOIN op_payloads p ON p.op_id = o.op_id
+         LEFT JOIN note_versions nv ON nv.op_id = o.op_id AND nv.note_id = ?4
+         WHERE oo.object = ?1
+           AND (o.kind = 'delete_note'
+                OR (o.kind = 'decide'
+                    AND o.note_id = ?4
+                    AND (p.body IS NULL
+                         OR json_extract(p.body, '$.decision') = 'reject')))
+           AND (o.hlc < ?2 OR (o.hlc = ?2 AND o.op_id < ?3))
+         ORDER BY o.hlc DESC, o.op_id DESC",
+    )?;
+    let rows: Vec<(String, String)> = stmt
+        .query_map(
+            rusqlite::params![
+                format!("note:{id}"),
+                op.hlc.to_string(),
+                op.op_id.to_string(),
+                id.to_string()
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    for (_, before) in rows {
+        if before.is_empty() || before == "deleted" {
+            continue;
+        }
+        return crate::format::Status::parse(&before)
+            .map(Some)
+            .map_err(|e| CellError::Db(format!("corrupt version snapshot: {e}")));
+    }
+    Ok(None)
 }
 
 /// v0.6.24: the replay a LOCAL cancel owes its target (`Cell::revert_
