@@ -1146,3 +1146,376 @@ fn the_revert_of_a_reject_leaves_the_target_as_it_is() {
     let report = cell.verify().unwrap(/* t */);
     assert!(report.ok(), "mismatch: {:?}", report.mismatch);
 }
+
+// ---------------------------------------------------------------------------
+// v0.6.24 (tappa 1): the revert family, third form — the target reopens from
+// a photograph of another time. Declared in the v0.6.23 (seed
+// `2339631127619409434` of `quarantine_exits_only_by_decision`). The stories
+// by hand, on two devices: the shared stage of the fleet — fixed clocks,
+// deterministic mints, the union of the logs. RED on the code of today;
+// green with the rule of the phase: the state of a target is what its
+// operations give without the annulled decision, never a photograph taken
+// by whoever decided, on what THEY had in front of them.
+// ---------------------------------------------------------------------------
+
+mod common;
+
+use common::{K, Kept, cell_with, shared_init, union};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// One device of the story: a copy and the wall clock its HLCs follow.
+struct Device {
+    cell: Kept,
+    wall: Arc<AtomicU64>,
+}
+
+impl std::ops::Deref for Device {
+    type Target = Cell;
+    fn deref(&self) -> &Cell {
+        &self.cell
+    }
+}
+
+/// Two devices on one cell, the policy open to proposals, in sync.
+fn two_devices(tag: &str) -> (Device, Device) {
+    let init = shared_init(tag);
+    let (ca, wa) = cell_with("qa");
+    let (cb, wb) = cell_with("qb");
+    for cell in [&ca, &cb] {
+        cell.ingest_op(&init).unwrap(/* t */);
+    }
+    ca.set_policy(serde_json::json!({ "write": "propose" }), "prop")
+        .unwrap(/* t */);
+    let a = Device { cell: ca, wall: wa };
+    let b = Device { cell: cb, wall: wb };
+    sync_all(&[&a, &b]);
+    (a, b)
+}
+
+/// Everything the devices hold, to all of them, in the total order.
+fn sync_all(cells: &[&Device]) {
+    let mut ops: Vec<engramma_core::cell::ops::Op> = Vec::new();
+    for c in cells {
+        ops.extend(union(c.as_cell(), c.as_cell()));
+    }
+    for op in ops {
+        for c in cells {
+            let _ = c.ingest_op(&op);
+        }
+    }
+}
+
+impl Device {
+    fn as_cell(&self) -> &Cell {
+        &self.cell
+    }
+
+    /// The clock at `K + t`. Every write of a story has its own tick, so
+    /// the total order is the order the story tells them in — whoever
+    /// writes them, on whatever device.
+    fn at(&self, t: u64) {
+        self.wall.store(K + t, Ordering::SeqCst);
+    }
+
+    /// The agent proposes `n`: a new fact, or the correction of a note.
+    fn proposes(&self, t: u64, n: Note, mode: ProposalMode) -> Ulid {
+        self.at(t);
+        self.propose(
+            &ProposalInput {
+                note: n,
+                mode,
+                client: None,
+                reason: None,
+            },
+            "mcp:claude",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */)
+        .id
+        .unwrap(/* t */)
+    }
+
+    /// The user accepts `id`; back comes the decision's op.
+    fn accepts(&self, t: u64, id: &Ulid) -> Ulid {
+        self.at(t);
+        self.decide(
+            id,
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: None,
+                review: None,
+            },
+            "user@cli",
+        )
+        .unwrap(/* t */)
+    }
+
+    /// The user cancels the decision `d`.
+    fn cancels(&self, t: u64, d: &Ulid) -> Result<RevertOutcome, CellError> {
+        self.at(t);
+        self.revert_decision(d, "ripensato", "user@cli")
+    }
+}
+
+fn status_of(cell: &Cell, id: &Ulid) -> Status {
+    cell.get(id).unwrap(/* t */).status
+}
+
+/// The queue's word on a proposal (`pending`, `accepted`, `reverted`…).
+fn queue_state(cell: &Cell, id: &Ulid) -> String {
+    cell.debug_column(&format!(
+        "SELECT state FROM proposals WHERE note_id = '{}'",
+        id
+    ))
+    .unwrap(/* t */)
+    .first()
+    .cloned()
+    .unwrap_or_else(|| "<no queue row>".into())
+}
+
+/// The `supersedes` rows that stand: who corrects whom.
+fn standing_supersedes(cell: &Cell) -> Vec<String> {
+    cell.debug_column("SELECT new_id || ' -> ' || old_id FROM supersedes ORDER BY old_id")
+        .unwrap(/* t */)
+}
+
+/// The HLC of an operation, as the log holds it.
+fn hlc_of(cell: &Cell, op: &Ulid) -> String {
+    cell.debug_column(&format!("SELECT hlc FROM ops WHERE op_id = '{}'", op))
+        .unwrap(/* t */)
+        .first()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// v0.6.24: the seed's story, step by step. A proposes P and the user
+/// accepts it; A proposes P2, a correction of P; B accepts P2 — the
+/// decision photographs the target `active`; A, which has not that accept
+/// yet, cancels the accept of P: P is back in the queue, and in the total
+/// order that cancel comes AFTER the accept of P2. Then the accept of P2 is
+/// cancelled too, written where it is lawful (B holds that accept and
+/// nothing that came after it). P is what its operations give without the
+/// annulled decision: the queue. Today `reopen_target` (`cell/ops.rs`) puts
+/// it back to the photograph — `active` with the queue `reverted`, on both
+/// devices, `verify` green: it left the quarantine with no decision.
+#[test]
+fn an_annulled_accept_does_not_take_its_target_out_of_the_queue() {
+    let (a, b) = two_devices("v0624-il-seme");
+    let p = a.proposes(1, note("Fabio lavora a Milano."), ProposalMode::New);
+    let d_p = a.accepts(2, &p);
+    let p2 = a.proposes(
+        3,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(p),
+    );
+    sync_all(&[&a, &b]);
+
+    // B accepts the correction: the decision photographs P as B holds it
+    let d2 = b.accepts(4, &p2);
+    assert_eq!(status_of(&b, &p), Status::Superseded);
+
+    // A, without that accept, cancels the accept of P: P is back in the
+    // queue — AFTER the accept of P2, in the total order
+    a.cancels(5, &d_p).unwrap(/* t */);
+    assert_eq!(status_of(&a, &p), Status::Quarantined);
+    let back = a
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .find(|o| o.kind == engramma_core::cell::ops::OpKind::RevertDecision)
+        .expect(/* t */ "A wrote the cancel")
+        .op_id;
+    assert!(
+        hlc_of(&a, &d2) < hlc_of(&a, &back),
+        "the story: the accept of P2 sorts BEFORE the return of P to the queue"
+    );
+
+    // B, which holds the accept of P2 and not yet the return of P, cancels
+    // that accept: valid where it is written
+    b.cancels(6, &d2).unwrap(/* t */);
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &p),
+            Status::Quarantined,
+            "{name}: P is visible with the queue `reverted` — it left the quarantine by a \
+             photograph, not by a decision"
+        );
+        assert_eq!(queue_state(cell, &p), "reverted", "{name}");
+        assert_eq!(
+            status_of(cell, &p2),
+            Status::Quarantined,
+            "{name}: P2 is back in the queue"
+        );
+        assert_eq!(queue_state(cell, &p2), "reverted", "{name}");
+        assert!(
+            standing_supersedes(cell).is_empty(),
+            "{name}: nothing corrects P"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+}
+
+/// v0.6.24: the same photograph over a word of the user that came AFTER
+/// the decision. T is a note; B accepts P2, a correction of T (the decision
+/// photographs T `active`); A, which has not that accept, puts T in
+/// quarantine; B cancels the accept without having seen that status. In the
+/// total order the status comes after the decision, and an annulled
+/// decision never closed anything: T stays where the user put it. Today the
+/// cancel writes the photograph — T is `active`, out of the quarantine with
+/// no decision after its entry (rule 1 of M3).
+#[test]
+fn an_annulled_accept_does_not_undo_a_later_status_of_the_target() {
+    let (a, b) = two_devices("v0624-lo-stato");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    let p2 = a.proposes(
+        2,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(t.id),
+    );
+    sync_all(&[&a, &b]);
+
+    let d2 = b.accepts(3, &p2);
+    a.at(4);
+    a.set_status(&t.id, Status::Quarantined, "cli")
+        .unwrap(/* t */);
+    b.cancels(5, &d2).unwrap(/* t */);
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Quarantined,
+            "{name}: the user's status came after the decision; the cancel of that decision \
+             brought T out of the quarantine with no decision after it"
+        );
+        assert_eq!(
+            status_of(cell, &p2),
+            Status::Quarantined,
+            "{name}: P2 is back in the queue"
+        );
+        assert!(
+            standing_supersedes(cell).is_empty(),
+            "{name}: nothing corrects T"
+        );
+    }
+}
+
+/// v0.6.24: and over a correction that STANDS. B accepts P2; A, which has
+/// not that accept, has P3 correct P and accepts it; B cancels the accept
+/// of P2 without having seen P3. The fact is P3's: P stays closed under
+/// it, and P2 is back in the queue. Today the cancel reopens P from the
+/// photograph: P and P3 are both `active` with the `supersedes` row of P3
+/// standing — two versions of one fact, the shape the F3 of the v0.6.18
+/// closed at creation.
+#[test]
+fn an_annulled_accept_does_not_reopen_a_target_another_correction_closed() {
+    let (a, b) = two_devices("v0624-il-secondo");
+    let p = a.proposes(1, note("Fabio lavora a Milano."), ProposalMode::New);
+    a.accepts(2, &p);
+    let p2 = a.proposes(
+        3,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(p),
+    );
+    sync_all(&[&a, &b]);
+
+    let d2 = b.accepts(4, &p2);
+    let p3 = a.proposes(
+        5,
+        note("Fabio lavora a Genova."),
+        ProposalMode::Supersede(p),
+    );
+    a.accepts(6, &p3);
+    assert_eq!(status_of(&a, &p), Status::Superseded, "on A, P3 corrects P");
+    b.cancels(7, &d2).unwrap(/* t */);
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            active_of(cell, &[p, p2, p3]),
+            vec![p3],
+            "{name}: two versions of one fact are active — the cancel reopened P from the \
+             photograph under the correction that stands on it"
+        );
+        assert_eq!(
+            status_of(cell, &p),
+            Status::Superseded,
+            "{name}: P3 carries the fact"
+        );
+        assert_eq!(
+            standing_supersedes(cell),
+            vec![format!("{p3} -> {p}")],
+            "{name}"
+        );
+        assert_eq!(
+            status_of(cell, &p2),
+            Status::Quarantined,
+            "{name}: P2 is back in the queue"
+        );
+    }
+}
+
+/// v0.6.24: and on the receiving side, alone. P is back in the queue on
+/// both; B cancels the accept of P2, and A receives THAT cancel before the
+/// decision it names (a sync that stopped midway). A copy that does not
+/// even hold the decision cannot have its target closed: the cancel has
+/// nothing to reopen, and P stays in the queue. Today it reopens P from the
+/// photograph — on A the quarantine ends with no decision in sight.
+#[test]
+fn a_cancel_that_arrives_before_its_decision_reopens_nothing() {
+    let (a, b) = two_devices("v0624-la-partizione");
+    let p = a.proposes(1, note("Fabio lavora a Milano."), ProposalMode::New);
+    let d_p = a.accepts(2, &p);
+    let p2 = a.proposes(
+        3,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(p),
+    );
+    sync_all(&[&a, &b]);
+
+    let d2 = b.accepts(4, &p2);
+    a.cancels(5, &d_p).unwrap(/* t */);
+    // B cancels the accept of P2 before receiving anything of A
+    b.cancels(6, &d2).unwrap(/* t */);
+    let r = b
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .find(|o| {
+            o.kind == engramma_core::cell::ops::OpKind::RevertDecision
+                && o.body
+                    .as_ref()
+                    .and_then(|body| body.get("decision"))
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|d| d == d2.to_string())
+        })
+        .expect(/* t */ "B wrote the cancel of the accept of P2");
+
+    // Nothing travels: P is back in the queue on A, and A takes the cancel
+    // of that accept ALONE — the decision it names is still on its way
+    assert_eq!(status_of(&a, &p), Status::Quarantined);
+    assert!(
+        hlc_of(&b, &d2) < hlc_of(&b, &r.op_id),
+        "the story: the cancel sorts AFTER the decision it names"
+    );
+    assert!(
+        a.ops()
+            .unwrap(/* t */)
+            .iter()
+            .all(|o| o.op_id != d2),
+        "A does not hold the decision yet"
+    );
+    let _ = a.ingest_op(&r).unwrap(/* t */);
+    assert_eq!(
+        status_of(&a, &p),
+        Status::Quarantined,
+        "A does not hold the decision this cancel names: nothing on A was closed, and the \
+         cancel brought P out of the queue by a photograph"
+    );
+}

@@ -3032,8 +3032,42 @@ fn the_fleet_with_decisions_converges_with(
     for (d, cell) in fleet.cells.iter().enumerate() {
         judge_the_lapide(cell, &format!("{ctx}: device {d}"))?;
     }
+    // v0.6.24: and THE QUARANTINE (M3) — from the quarantine one leaves
+    // only by a decision, on every device
+    for (d, cell) in fleet.cells.iter().enumerate() {
+        judge_the_quarantine(cell, &format!("{ctx}: device {d}"))?;
+    }
     // v0.6.22 (tappa 4): and no local write answered Ok without landing
     no_local_write_vanished(fleet, &ctx)
+}
+
+/// v0.6.24: THE QUARANTINE — M3 (DESIGN § 8.5): from the quarantine one
+/// leaves only by a decision. The judge is `common::quarantine_violations`,
+/// the same `quarantine_exits_only_by_decision` runs after every
+/// operation on one and two cells; here it reads every device at the end
+/// of the story. The fleet did not judge it, and the third form of the
+/// revert family (declared in the v0.6.23) went through a thousand
+/// stories unseen.
+///
+/// Who decides: ANYONE, here. The fleet decides through the core API,
+/// which does not look at the class — its accepts carry `device-<n>`, an
+/// agent to the engine — so the class is not this judge's to ask (the
+/// surfaces refuse an agent's decision; the single-cell property judges
+/// the engine's word on it). What the fleet asks is the structure:
+/// nothing leaves the quarantine without an operation of a decision's
+/// kind after its last entry, no quarantined proposal is without its
+/// queue row, and a cancelled decision stays cancelled.
+fn judge_the_quarantine(
+    cell: &Cell,
+    ctx: &str,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let said = common::quarantine_violations(cell, &|_actor: &str| true);
+    prop_assert!(
+        said.is_empty(),
+        "{ctx}: from the quarantine one leaves only by decision:\n{}",
+        said.join("\n")
+    );
+    Ok(())
 }
 
 /// v0.6.22: the seeds this property's history recorded, fixed cases
@@ -3077,6 +3111,29 @@ fn the_decisions_fleet_seeds_stay_green() {
         fallen.len(),
         cases.len(),
         fallen.join("\n")
+    );
+}
+
+/// v0.6.24 (tappa 1): what the judge of M3 found in the fleet at its 161st
+/// case of 512 (the CI seed) — NOT the revert family. The seed
+/// `1223680743195100750` (2 devices, 24 rounds), minimum
+/// `4313267177894952782`. A proposal is accepted; a hand puts it back in
+/// the quarantine (`set_status`); another hand, which has not seen that,
+/// deletes it; a hand that holds the lapide rewrites its body — the write
+/// reopens the lapide, and `reopen_tombstone` (`cell/ops.rs`) writes
+/// `active`: the quarantine is gone, and nothing after its entry explains
+/// it (M3, rule 1). The same in three steps on one device: quarantine,
+/// delete, a body write over the lapide. An `external` note goes back to
+/// the quarantine (`reopen_tombstone` says so); a `stated` one that a hand
+/// had quarantined does not. The fleet never judged M3 before this phase,
+/// and the single-cell property has no `delete_note` arm: no story ever
+/// asked it. The REPORT of the phase gives it to the reviewer; IGNORED,
+/// run by hand; it FALLS while the question is open.
+#[test]
+#[ignore = "trovato dal giudice nuovo: una scrittura sopra una lapide riapre `active` una nota che era in quarantena — cade finché la domanda è aperta"]
+fn the_lapide_reopened_writes_active_over_a_quarantine() {
+    the_fleet_with_decisions_converges_body(4_313_267_177_894_952_782).expect(
+        /* it falls while the question is open */ "M3 in the fleet",
     );
 }
 

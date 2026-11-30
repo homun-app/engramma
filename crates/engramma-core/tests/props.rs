@@ -1946,230 +1946,20 @@ fn spec_examples_valid_and_invalid() {
 // v0.6.13 (M3): the quarantine exits only by decision — a state
 // invariant on generated stories, judged from the LOG and the state,
 // never from the mechanism that produced them.
+//
+// v0.6.24: the judge is `common::quarantine_violations` — the fleet with
+// the decisions (`convergence.rs`) asks the same word of every device. The
+// three rules are written there; what stays here is the panic, with the
+// text a seed has always reproduced.
 // ---------------------------------------------------------------------------
 
-/// One note's status, as the M3 oracle reads it.
-fn statuses_now(cell: &Cell) -> Vec<(String, String)> {
-    cell.debug_column("SELECT id || char(31) || status FROM notes")
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|r| {
-            let (id, status) = r.split_once('\u{1f}')?;
-            Some((id.to_string(), status.to_string()))
-        })
-        .collect()
-}
-
-/// The seq of the LAST operation that QUARANTINED a note — the entry the
-/// exits must answer. Evidence that survives the cut: a `propose` (the
-/// skeleton says the kind), a `set_status`/`patch_note` whose payload
-/// still speaks, and any PHOTOGRAPH of a quarantined state (the version
-/// rows never go).
-fn last_quarantine_entry(cell: &Cell, id: &str) -> Option<(String, String)> {
-    let via_ops = cell
-        .debug_column(&format!(
-            "SELECT o.hlc || char(31) || o.op_id FROM ops o
-             JOIN op_objects oo ON oo.op_id = o.op_id
-             LEFT JOIN op_payloads p ON p.op_id = o.op_id
-             WHERE oo.object = 'note:{id}'
-               AND (o.kind = 'propose'
-                    OR (o.kind = 'set_status'
-                        AND json_extract(p.body, '$.status') = 'quarantined')
-                    OR (o.kind = 'patch_note'
-                        AND json_extract(p.body, '$.set.confidence') = 'external'))
-             ORDER BY o.hlc DESC, o.op_id DESC LIMIT 1"
-        ))
-        .unwrap_or_default()
-        .into_iter()
-        .next()
-        .and_then(|r| {
-            let (hlc, op) = r.split_once('\u{1f}')?;
-            Some((hlc.to_string(), op.to_string()))
-        });
-    let via_photos = cell
-        .debug_column(&format!(
-            "SELECT o.hlc || char(31) || o.op_id
-             FROM note_versions nv JOIN ops o ON o.op_id = nv.op_id
-             WHERE nv.note_id = '{id}'
-               AND json_extract(nv.snapshot_json, '$.status') = 'quarantined'
-             ORDER BY o.hlc DESC, o.op_id DESC LIMIT 1"
-        ))
-        .unwrap_or_default()
-        .into_iter()
-        .next()
-        .and_then(|r| {
-            let (hlc, op) = r.split_once('\u{1f}')?;
-            Some((hlc.to_string(), op.to_string()))
-        });
-    // the PHOTO evidence says «it was quarantined once» but never WHEN
-    // the entry happened: an exit's own pre-state photograph (a decide
-    // photographs the quarantined note it is about to lift) would pose
-    // as an entry and demand an exit AFTER itself. The seq comes from
-    // the entry OPERATIONS alone; a photo with no op behind it (the
-    // payload the cut took away) lowers the bar to «any exit at all».
-    if via_ops.is_some() {
-        via_ops
-    } else if via_photos.is_some() {
-        // any exit at all: the photo says «it was quarantined once» but
-        // the entry op's key is unreadable under the cut
-        Some(("".to_string(), "".to_string()))
-    } else {
-        None
-    }
-}
-
-/// Does the LOG hold a legitimate EXIT from quarantine for this note,
-/// after its last entry — a decision to ACCEPT by a human, a `confirm`,
-/// a `set_status` to active (each a human's own act; the engine's own
-/// word on the classes is `classify_actor`)? A purge's
-/// reopening is NOT one: it returns a state the note HAD — if that
-/// state was the quarantine, the note lands back in it.
-fn has_a_legitimate_exit(cell: &Cell, id: &str, after: (&str, &str)) -> bool {
-    // the decisions the registry holds (their flavor and their actor
-    // survive the cut — the table is derived state, never redacted).
-    // The note can be the PROPOSAL (the decision lifts it) or the
-    // TARGET of the accepted correction (the decision closes it —
-    // visible as superseded, and the decision is the user's own word)
-    // the comparisons live in the TOTAL order (hlc, op_id), never in the
-    // local seq of arrival: on the receiving device a decision can LAND
-    // before the cancel it answers, and the cancel before the closing it
-    // follows — the seqs lie, the total order is the story (found by the
-    // 20 000 hunt, seed 402504895431060428)
-    let after_sql = format!(
-        "(o.hlc > '{}' OR (o.hlc = '{}' AND o.op_id > '{}'))",
-        after.0, after.0, after.1
-    );
-    let accepted = cell
-        .debug_column(&format!(
-            "SELECT d.actor FROM decisions d
-             JOIN ops o ON o.op_id = d.op_id
-             LEFT JOIN proposals p ON p.note_id = d.proposal
-             WHERE (d.proposal = '{id}' OR p.target = '{id}')
-               AND d.decision = 'accept' AND {after_sql}"
-        ))
-        .unwrap_or_default()
-        .into_iter()
-        .any(|actor| {
-            !matches!(
-                engramma_core::cell::conflicts::classify_actor(&actor),
-                engramma_core::cell::conflicts::ActorClass::Agent
-            )
-        });
-    if accepted {
-        return true;
-    }
-    // v0.6.14 (N2): the `restore` is NOT an exit any more — it brings
-    // the content back and leaves the state, so a quarantined note it
-    // restores stays quarantined (its seed of the v0.6.13 declaration,
-    // `11895058361907748327`, is a fixed case in this file)
-    // the human acts of the other exits — `confirm`, `set_status` — read
-    // by KIND and ACTOR (both survive the cut; the
-    // payload's target is the declared corner: a `set_status` to
-    // quarantine may pose as an exit, and the case is read by hand)
-    cell.debug_column(&format!(
-        "SELECT o.actor FROM ops o
-         JOIN op_objects oo ON oo.op_id = o.op_id
-         WHERE oo.object = 'note:{id}' AND {after_sql}
-           AND o.kind IN ('confirm', 'set_status')"
-    ))
-    .unwrap_or_default()
-    .into_iter()
-    .any(|actor| {
-        !matches!(
-            engramma_core::cell::conflicts::classify_actor(&actor),
-            engramma_core::cell::conflicts::ActorClass::Agent
-        )
-    })
-}
-
-/// v0.6.13 (M3): the invariant. Three rules, on the state a cell holds:
-/// 1. no exit without a decision — a note that WAS quarantined and is
-///    now VISIBLE (active or superseded) has, in the log, a legitimate
-///    exit after its last entry;
-/// 2. no orphan quarantine — every quarantined note born from a
-///    proposal holds its queue row (the user can see and decide it);
-/// 3. a cancelled decision stays cancelled — after a `revert_decision`,
-///    nothing but a NEW decision puts the note back in a visible state.
+/// v0.6.13 (M3): the invariant, on one cell. Three rules — no exit
+/// without a decision, no orphan quarantine, a cancelled decision stays
+/// cancelled — and the class of who decides is the engine's own word
+/// (`classify_actor`: a human decides, an agent does not).
 fn judge_quarantine_invariant(cell: &Cell, ctx: &str) {
-    for (id, status) in statuses_now(cell) {
-        let visible = status == "active" || status == "superseded";
-        if visible
-            && let Some(entry) = last_quarantine_entry(cell, &id)
-            && !has_a_legitimate_exit(cell, &id, (&entry.0, &entry.1))
-        {
-            let entry_hlc = &entry.0;
-            panic!(
-                "quarantine_exits_only_by_decision [{ctx}]: la nota {id} è `{status}` \
-                 senza una decisione che la spieghi (ingresso in quarantena a {entry_hlc})"
-            );
-        }
-        if status == "quarantined" {
-            // born from a proposal? the queue row must be there
-            let proposed: i64 = cell
-                .debug_column(&format!(
-                    "SELECT CAST(COUNT(*) AS TEXT) FROM ops o
-                     JOIN op_objects oo ON oo.op_id = o.op_id
-                     WHERE oo.object = 'note:{id}' AND o.kind = 'propose'"
-                ))
-                .unwrap_or_default()
-                .first()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            if proposed > 0 {
-                let row: i64 = cell
-                    .debug_column(&format!(
-                        "SELECT CAST(COUNT(*) AS TEXT) FROM proposals WHERE note_id = '{id}'"
-                    ))
-                    .unwrap_or_default()
-                    .first()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0);
-                assert!(
-                    row > 0,
-                    "quarantine_exits_only_by_decision [{ctx}]: la nota {id} è in quarantena \
-                     nata da una proposta, senza la sua riga di coda"
-                );
-            }
-        }
-    }
-    // rule 3: every CANCELLED decision that RULED THE QUEUE (the
-    // registry's mark alone is not enough — a concurrent cancel that
-    // lost the total order moves nothing, by declaration, and the
-    // accept it named still stands). When the queue says `reverted` the
-    // cancel DID move the note, and only a NEW decision may lift it
-    // back into a visible state.
-    let cancelled: Vec<(String, String, String)> = cell
-        .debug_column(
-            "SELECT d.proposal || char(31) || r.hlc || char(31) || r.op_id
-             FROM decisions d
-             JOIN ops r ON r.op_id = d.reverted_by
-             JOIN proposals p ON p.note_id = d.proposal
-             WHERE d.reverted_by IS NOT NULL AND p.state = 'reverted'",
-        )
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|r| {
-            let mut it = r.splitn(3, '\u{1f}');
-            Some((
-                it.next()?.to_string(),
-                it.next()?.to_string(),
-                it.next()?.to_string(),
-            ))
-        })
-        .collect();
-    for (id, revert_hlc, revert_op) in cancelled {
-        let status: Option<String> = cell
-            .debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
-            .unwrap_or_default()
-            .into_iter()
-            .next();
-        let visible = matches!(status.as_deref(), Some("active") | Some("superseded"));
-        if visible && !has_a_legitimate_exit(cell, &id, (&revert_hlc, &revert_op)) {
-            panic!(
-                "quarantine_exits_only_by_decision [{ctx}]: la decisione annullata di {id} \
-                 non basta — la nota è di nuovo visibile senza una nuova decisione"
-            );
-        }
+    if let Some(said) = common::quarantine_violations(cell, &common::a_human_decides).first() {
+        panic!("quarantine_exits_only_by_decision [{ctx}]: {said}");
     }
 }
 
@@ -3335,6 +3125,25 @@ fn the_revert_family_seeds_stay_green() {
     ] {
         quarantine_exits_only_by_decision_body(seed);
     }
+}
+
+/// v0.6.24: the THIRD form of the revert family, declared in the v0.6.23
+/// (`open-defects.txt`; the gate of that phase found it at the 671st case
+/// and the suite at 2 048 on the same seed). Two devices. A proposes P and
+/// the user accepts it; A proposes P2, a correction of P; B accepts P2 —
+/// the decision photographs the target `active`; A, which has not that
+/// accept yet, cancels the accept of P, and in the total order that cancel
+/// comes AFTER the accept of P2; then the accept of P2 is cancelled too,
+/// and `reopen_target` (`cell/ops.rs`) puts P back to the photograph,
+/// whatever came after it — P's own return to the queue. P is `active`
+/// with the queue `reverted`, `verify` green: it left the quarantine
+/// without a decision (rule 3). Falls on every engine from the v0.6.20
+/// (`scripts/seme-sul-tag.sh`). RED on the code of today; green with the
+/// rule of this phase. The story by hand, step by step:
+/// `tests/proposals.rs`.
+#[test]
+fn the_declared_defect_of_v0623_the_target_reopens_from_a_photograph() {
+    quarantine_exits_only_by_decision_body(2_339_631_127_619_409_434);
 }
 
 /// v0.6.14: the SECOND defect the hunts of this phase found, DECLARED
