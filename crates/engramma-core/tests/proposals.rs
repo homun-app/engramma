@@ -1148,14 +1148,18 @@ fn the_revert_of_a_reject_leaves_the_target_as_it_is() {
 }
 
 // ---------------------------------------------------------------------------
-// v0.6.24 (tappa 1): the revert family, third form — the target reopens from
-// a photograph of another time. Declared in the v0.6.23 (seed
-// `2339631127619409434` of `quarantine_exits_only_by_decision`). The stories
-// by hand, on two devices: the shared stage of the fleet — fixed clocks,
-// deterministic mints, the union of the logs. RED on the code of today;
-// green with the rule of the phase: the state of a target is what its
+// v0.6.24: from the quarantine one leaves only by decision — annulling too.
+// Declared in the v0.6.23 (seed `2339631127619409434` of
+// `quarantine_exits_only_by_decision`): the target of an annulled decision
+// reopened from a photograph of another time. The stories by hand, on two
+// devices: the shared stage of the fleet — fixed clocks, deterministic
+// mints, the union of the logs. All red on the engine of the v0.6.23, green
+// with the rules of this phase: the state of a target is what its
 // operations give without the annulled decision, never a photograph taken
-// by whoever decided, on what THEY had in front of them.
+// by whoever decided, on what THEY had in front of them; a cancel of a
+// decision without effect is without effect; a closing written over a
+// lapide does not reopen it; a write that holds a lapide brings the note
+// back to the state it had before it.
 // ---------------------------------------------------------------------------
 
 mod common;
@@ -1577,5 +1581,202 @@ fn the_guard_of_a_cancel_reads_the_total_order_not_the_seq_of_arrival() {
             ),
             "{name}"
         );
+    }
+}
+
+/// v0.6.24 (b): a cancel of a decision that LOST the total order moves
+/// nothing. P3 is decided on two devices that have not synced: A accepts,
+/// B refuses; in the total order the accept comes first and the refusal is
+/// «decisione superata» — a row of the registry, no effect. B, where its
+/// refusal is the one that rules, cancels it: valid where it is written.
+/// After the sync the cancel lands in a set where its decision never took
+/// effect, and moves nothing: P3 stays accepted and active, the refusal's
+/// row is not marked, the accept's row stands. Before, the proposal went
+/// back to the queue with the queue `reverted` while the accept that won
+/// stayed in the registry, not annulled.
+#[test]
+fn a_cancel_of_a_decision_that_lost_the_total_order_moves_nothing() {
+    let (a, b) = two_devices("v0624-la-perdente");
+    let p3 = a.proposes(1, note("Fabio venderebbe la casa."), ProposalMode::New);
+    sync_all(&[&a, &b]);
+    a.accepts(2, &p3);
+    b.at(3);
+    let d_rej = b
+        .decide(
+            &p3,
+            &DecisionInput {
+                action: DecisionAction::Reject,
+                reason: None,
+                review: None,
+            },
+            "user@cli",
+        )
+        .unwrap(/* t */);
+    // on B the refusal rules: the cancel is lawful there
+    b.cancels(4, &d_rej).unwrap(/* t */);
+    assert_eq!(
+        status_of(&b, &p3),
+        Status::Quarantined,
+        "on B, where the refusal ruled"
+    );
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &p3),
+            Status::Active,
+            "{name}: the accept won"
+        );
+        assert_eq!(queue_state(cell, &p3), "accepted", "{name}");
+        let registry = cell
+            .debug_column(&format!(
+                "SELECT decision || ' rev=' || COALESCE(reverted_by, '-') FROM decisions \
+                 WHERE proposal = '{}' ORDER BY op_id",
+                p3
+            ))
+            .unwrap(/* t */);
+        assert_eq!(registry.len(), 2, "{name}: both decisions stay on record");
+        assert!(
+            registry.iter().all(|r| r.ends_with("rev=-")),
+            "{name}: the cancel of the refusal marked nothing: {registry:?}"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+    // and on a device that holds both, the cancel of the loser is refused
+    // by name, its preview says so, and it does not stand in the way of
+    // cancelling the decision that won
+    assert!(
+        matches!(
+            a.revert_preview(&d_rej),
+            Ok(engramma_core::cell::proposals::RevertPreview::NoEffect { proposal })
+                if proposal == p3
+        ),
+        "the refusal never took effect: {:?}",
+        a.revert_preview(&d_rej)
+    );
+    match a.revert_decision(&d_rej, "troppo tardi", "user@cli") {
+        Err(CellError::Invalid(words)) => {
+            assert!(words.contains("lost the total order"), "{words}")
+        }
+        other => panic!("the cancel of a decision without effect must be refused: {other:?}"),
+    }
+    let filter = RevertFilter {
+        by: Some("user@".into()),
+        ..Default::default()
+    };
+    let dry = a.revert_decisions(&filter, true).unwrap(/* t */);
+    assert_eq!(
+        (dry.reverted, dry.conflicts.len(), dry.purged),
+        (1, 0, 0),
+        "{:?}",
+        dry.conflicts
+    );
+    a.revert_decision(&d_accept_of(&a, &p3), "ripensato", "user@cli")
+        .unwrap(/* t */);
+    assert_eq!(
+        status_of(&a, &p3),
+        Status::Quarantined,
+        "the accept can still be cancelled"
+    );
+}
+
+/// The decision that accepted `proposal` on this cell.
+fn d_accept_of(cell: &Cell, proposal: &Ulid) -> Ulid {
+    cell.debug_column(&format!(
+        "SELECT op_id FROM decisions WHERE proposal = '{}' AND decision = 'accept'",
+        proposal
+    ))
+    .unwrap(/* t */)
+    .first()
+    .and_then(|s| Ulid::from_string(s).ok())
+    .expect(/* t */ "the accept")
+}
+
+/// v0.6.24 (c): a closing written where the note was alive does not
+/// reopen it where it is in the bin — the lapide rule of the v0.6.22,
+/// «chi non l'ha vista non la muove», written for the half that closes.
+/// Two devices: A deletes T; B, which has not seen that, accepts P2, a
+/// correction of T (or corrects T with a `supersede`). Before, T came
+/// back `superseded` — legible — on both, `verify` green. Now the lapide
+/// stays, the other half lands as ever (the accepted proposal, the new
+/// note), and no `supersedes` row names a note in the bin.
+#[test]
+fn a_closing_written_over_a_lapide_does_not_reopen_it() {
+    // the accepted correction
+    let (a, b) = two_devices("v0624-la-lapide-accetto");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    let p2 = a.proposes(
+        2,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(t.id),
+    );
+    sync_all(&[&a, &b]);
+    a.at(3);
+    a.delete_note(&t.id, "cli").unwrap(/* t */);
+    b.accepts(4, &p2);
+    sync_all(&[&a, &b]);
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Deleted,
+            "{name}: the lapide stays"
+        );
+        assert_eq!(
+            status_of(cell, &p2),
+            Status::Active,
+            "{name}: the accepted text lives, as a new note"
+        );
+        assert!(
+            standing_supersedes(cell).is_empty(),
+            "{name}: nothing corrects a note in the bin"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+
+    // the `supersede` written blind
+    let (a, b) = two_devices("v0624-la-lapide-supersede");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    a.at(2);
+    a.delete_note(&t.id, "cli").unwrap(/* t */);
+    let mut n = note("Fabio lavora a Torino.");
+    n.supersedes = vec![t.id];
+    b.at(3);
+    b.supersede(&t.id, &n, None, "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Deleted,
+            "{name}: the lapide stays"
+        );
+        assert_eq!(
+            status_of(cell, &n.id),
+            Status::Active,
+            "{name}: the new note lives"
+        );
+        assert!(
+            standing_supersedes(cell).is_empty(),
+            "{name}: nothing corrects a note in the bin"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+
+    // and a LOCAL creation over the lapide answers the words of the rule
+    let err = b
+        .supersede(&t.id, &note("Fabio lavora a Genova."), None, "cli")
+        .unwrap_err();
+    match err {
+        CellError::Invalid(words) => {
+            assert!(words.contains("the lapide stays"), "{words}")
+        }
+        other => panic!("a correction of a note in the bin must be refused: {other:?}"),
     }
 }

@@ -3138,9 +3138,10 @@ fn the_revert_family_seeds_stay_green() {
 /// whatever came after it — P's own return to the queue. P is `active`
 /// with the queue `reverted`, `verify` green: it left the quarantine
 /// without a decision (rule 3). Falls on every engine from the v0.6.20
-/// (`scripts/seme-sul-tag.sh`). RED on the code of today; green with the
-/// rule of this phase. The story by hand, step by step:
-/// `tests/proposals.rs`.
+/// (`scripts/seme-sul-tag.sh`). Green with the rule of this phase — the
+/// annulled closing is a dominated half of the target's replay — and a
+/// fixed case from here: under a dente that writes the photograph again
+/// it falls. The story by hand, step by step: `tests/proposals.rs`.
 #[test]
 fn the_declared_defect_of_v0623_the_target_reopens_from_a_photograph() {
     quarantine_exits_only_by_decision_body(2_339_631_127_619_409_434);

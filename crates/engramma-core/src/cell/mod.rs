@@ -5236,6 +5236,12 @@ fn execute_op(
     // conflict copy left by an earlier, smaller set survived on the
     // writing device forever while every receiving copy dropped it: the
     // convergence witnesses of v0.6.2's review.
+    // v0.6.24: a local cancel owes its TARGET a replay — the closing the
+    // cancel annulled is dominated from now on, and the local write takes
+    // no `arrive` to do it (the arrival of the same operation does).
+    if kind == OpKind::RevertDecision {
+        material::replay_the_restored_target(&tx, &op)?;
+    }
     material::reconcile_after_local_write(&tx, &op)?;
     tx.commit()?;
     // A tombstone leaves the index immediately (its vectors were deleted

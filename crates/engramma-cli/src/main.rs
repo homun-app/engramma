@@ -3515,6 +3515,13 @@ fn run_revert(
                         "dry_run": true,
                         "outcome": "already_reverted",
                     }),
+                    // v0.6.24: a decision that lost the total order never
+                    // took effect; there is nothing to cancel
+                    P::NoEffect { proposal } => serde_json::json!({
+                        "dry_run": true,
+                        "outcome": "no_effect",
+                        "proposal": proposal.to_string(),
+                    }),
                     P::Conflict(what) => serde_json::json!({
                         "dry_run": true,
                         "outcome": "conflict",
@@ -3534,6 +3541,11 @@ fn run_revert(
                         );
                     }
                     P::AlreadyReverted => println!("already reverted: nothing to do"),
+                    P::NoEffect { proposal } => println!(
+                        "would not revert: the decision lost the total order, it never took \
+                         effect: {}",
+                        id8_or(&proposal)
+                    ),
                     P::Conflict(what) => println!("would not revert: {what}"),
                 }
             }

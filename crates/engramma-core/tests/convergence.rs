@@ -2796,6 +2796,25 @@ fn judge_the_lapide(cell: &Cell, ctx: &str) -> Result<(), proptest::test_runner:
                 .map(|(a, b)| (a.to_string(), b.to_string()))
         })
         .collect();
+    // v0.6.24: the decisions that close a TARGET, by target (an accept of
+    // a correction: `target` in the body)
+    let mut closers_of: std::collections::BTreeMap<Ulid, Vec<&Op>> =
+        std::collections::BTreeMap::new();
+    fn word_in<'a>(op: &'a Op, key: &str) -> Option<&'a str> {
+        op.body
+            .as_ref()
+            .and_then(|b| b.get(key))
+            .and_then(serde_json::Value::as_str)
+    }
+    for op in &ops {
+        if op.kind == OpKind::Decide
+            && word_in(op, "decision") == Some("accept")
+            && let Some(target) = word_in(op, "target")
+            && let Ok(target) = Ulid::from_string(target)
+        {
+            closers_of.entry(target).or_default().push(op);
+        }
+    }
     for (note, mut note_ops) in by_note {
         if note_ops.iter().any(|o| o.kind == OpKind::Purge) {
             continue;
@@ -2809,6 +2828,10 @@ fn judge_the_lapide(cell: &Cell, ctx: &str) -> Result<(), proptest::test_runner:
         // that names the effective decision opens the queue again
         let mut decided: Option<&Op> = None;
         let mut lapidi: Vec<&Op> = Vec::new();
+        // v0.6.24: the one later operation that may move the note after a
+        // lapide by kind alone — the cancel of the decision that rules the
+        // queue, which opens it again (a new decision may follow)
+        let mut reopened = false;
         fn word_of<'a>(op: &'a Op, key: &str) -> Option<&'a str> {
             op.body
                 .as_ref()
@@ -2833,6 +2856,7 @@ fn judge_the_lapide(cell: &Cell, ctx: &str) -> Result<(), proptest::test_runner:
                     let effective = decided.map(|d| d.op_id.to_string());
                     if word_of(op, "decision").is_some_and(|d| Some(d) == effective.as_deref()) {
                         decided = None;
+                        reopened = true;
                     }
                 }
                 _ => {}
@@ -2841,17 +2865,30 @@ fn judge_the_lapide(cell: &Cell, ctx: &str) -> Result<(), proptest::test_runner:
         let Some(lapide) = lapidi.last().copied() else {
             continue;
         };
-        let after: Vec<&Op> = note_ops
+        let after_lapide =
+            |o: &Op| o.hlc > lapide.hlc || (o.hlc == lapide.hlc && o.op_id > lapide.op_id);
+        let mut after: Vec<&Op> = note_ops
             .iter()
-            .filter(|o| o.hlc > lapide.hlc || (o.hlc == lapide.hlc && o.op_id > lapide.op_id))
+            .filter(|o| after_lapide(o))
             .copied()
             .collect();
-        if after.iter().any(|o| {
-            matches!(
-                o.kind,
-                OpKind::Decide | OpKind::RevertDecision | OpKind::Supersede
-            )
-        }) {
+        // v0.6.24: the decisions that had THIS note as the TARGET of an
+        // accepted correction are filed under their proposal's id — they
+        // concern the note all the same, and a closing written over a
+        // lapide used to turn the tombstone `superseded` («chi non l'ha
+        // vista non la muove», v0.6.22: the rule had never been written for
+        // the half that closes). Since the v0.6.24 it is held: the note
+        // stays in the bin, and the judge asks it.
+        after.extend(
+            closers_of
+                .get(&note)
+                .into_iter()
+                .flatten()
+                .filter(|o| after_lapide(o)),
+        );
+        // v0.6.24: a `decide` or a `supersede` after a lapide is no longer
+        // a reason to look away — neither reopens it. Only the cancel is.
+        if reopened {
             continue;
         }
         // did one of them SEE the lapide? (its base chain passes through it)

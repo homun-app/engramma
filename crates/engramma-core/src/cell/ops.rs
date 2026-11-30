@@ -1478,6 +1478,17 @@ pub(crate) fn restore_derived_anchor(
 pub(crate) const EXTERNAL_WORDS: &str =
     "an `external` note can only be `quarantined` (only `confirm` promotes it)";
 
+/// v0.6.24: the words of the closing a LAPIDE holds. A closing written
+/// where the note was alive — an accept of its correction, a `supersede`
+/// of it — arrives where the note is in the bin and used to close it all
+/// the same: the tombstone turned `superseded`, legible, `verify` green.
+/// The lapide rule of the v0.6.22 («chi non l'ha vista non la muove»),
+/// which was never written for the half that closes. On arrival the other
+/// half lands as ever (the accepted proposal, the new note); a LOCAL
+/// creation answers these words.
+pub(crate) const LAPIDE_WORDS: &str =
+    "a note in the bin does not close: the lapide stays (bring it back before correcting it)";
+
 /// Write a note row (insert or full update), bumping the version; returns the
 /// rowid and the new version. `allow_external_active` is set only by
 /// `confirm`, the single operation that can bring an `external` note to
@@ -2264,6 +2275,14 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
         let Some(old_row) = read_note(tx, &old_id)? else {
             return Ok(Applied::Whole); // the old note is gone too (both purged)
         };
+        // v0.6.24: a lapide does not close (the rule of the whole branch
+        // below): the half photographs what it found and keeps its slot
+        if old_row.note.status == Status::Deleted {
+            hold_the_closing(tx, &old_id, &old_row, op)?;
+            return Ok(Applied::Held {
+                words: LAPIDE_WORDS.to_string(),
+            });
+        }
         snapshot(tx, &old_id, old_row.version, &op.op_id)?;
         let mut old = old_row.note.clone();
         old.status = Status::Superseded;
@@ -2305,7 +2324,33 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
     // the new note is its own content, and lives (the rule the purge
     // already follows, K1: another note's context never touches it). A
     // LOCAL creation answers the words of the rule.
-    let closing_held = old_row.note.confidence == crate::format::Confidence::External;
+    // v0.6.24: nor does a note in the bin (`LAPIDE_WORDS`) — the same
+    // half, the same two carriers (the status and the row), the new note
+    // living all the same. Whether the old note is in the bin is asked
+    // AT THIS CLOSING'S PLACE in the total order, never «as it is now»:
+    // the old side's own half answers it, where it runs, and photographs
+    // what it found (`material::pre_closing_state`); this half — the new
+    // side's, or a copy that replays the new note alone — reads that
+    // photograph. A LOCAL creation runs both halves at once, so it finds
+    // its own word.
+    let external = old_row.note.confidence == crate::format::Confidence::External;
+    let found = super::material::pre_closing_state(tx, &old_id, &op.op_id.to_string())?;
+    let closing_words: Option<&'static str> = if external {
+        Some(EXTERNAL_WORDS)
+    } else if old_row.note.status == Status::Deleted {
+        Some(LAPIDE_WORDS)
+    } else {
+        None
+    };
+    // does the closing apply? The half that runs here answers for itself
+    // (a local creation runs both, and the old side's word is the row's);
+    // the half that runs alone reads the other one's photograph
+    let applies = if scope.wants(&old_id) {
+        closing_words.is_none()
+    } else {
+        found.as_ref().is_some_and(|n| n.status != Status::Deleted)
+    };
+    let row_held = !applies;
     // 1. the new note — the new side. The link row is owned here, and the
     //    OLD side writes it too (INSERT OR IGNORE): whichever half a copy
     //    rematerializes, the row lands the same.
@@ -2316,24 +2361,32 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
         }
         write_note(tx, &new, new_old.is_some(), false)?;
         reindex_note(tx, &new.id, new_old.as_ref())?;
-        if !closing_held {
+        if !row_held {
             tx.execute(
                 "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
                 rusqlite::params![new.id.to_string(), old_id.to_string()],
             )?;
         }
     }
-    // 2. the old note closes — the old side
-    if scope.wants(&old_id) {
-        if closing_held {
-            // a copy may hold the row from an application that ran before
-            // the note became `external`: the old side's replay takes it
-            // back, so the row is a function of the set
-            take_back_the_row(tx, &new.id, &old_id)?;
-            return Ok(Applied::Held {
-                words: EXTERNAL_WORDS.to_string(),
-            });
+    // 2. the old note closes — the old side. Here the row IS the old
+    //    note's state at the closing's place: its replay applies the
+    //    operations in the total order, and this is one of them.
+    if scope.wants(&old_id)
+        && let Some(words) = closing_words
+    {
+        // a copy may hold the row from an application that ran before
+        // the note became `external`, or before the lapide that sorts
+        // before this closing arrived: the old side's replay takes it
+        // back, so the row is a function of the set
+        take_back_the_row(tx, &new.id, &old_id)?;
+        if old_row.note.status == Status::Deleted {
+            hold_the_closing(tx, &old_id, &old_row, op)?;
         }
+        return Ok(Applied::Held {
+            words: words.to_string(),
+        });
+    }
+    if scope.wants(&old_id) {
         snapshot(tx, &old_id, old_row.version, &op.op_id)?;
         let mut old = old_row.note.clone();
         old.status = Status::Superseded;
@@ -2347,6 +2400,25 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
         )?;
     }
     Ok(Applied::Whole)
+}
+
+/// v0.6.24: a closing that does not apply because the old side is in the
+/// bin at its place — held like the closing of a purge-dominated half
+/// (K1), and for the same reason it keeps its photograph and its version
+/// slot (L1): where the closing was WRITTEN the old side was alive and
+/// the closing applied and counted; a copy that receives the lapide first
+/// counts the same, so that a `restore` written above the closing finds
+/// its version on every copy. The photograph is also the word the other
+/// half reads (`material::pre_closing_state`).
+fn hold_the_closing(
+    tx: &Transaction<'_>,
+    old_id: &Ulid,
+    old_row: &NoteRow,
+    op: &Op,
+) -> Result<(), CellError> {
+    snapshot(tx, old_id, old_row.version, &op.op_id)?;
+    super::material::consume_version_slot(tx, old_id)?;
+    Ok(())
 }
 
 fn apply_delete(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
@@ -3695,12 +3767,19 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
         ) && scope.wants(&target)
             && let Some(trow) = read_note(tx, &target)?
         {
-            if trow.note.confidence == crate::format::Confidence::External {
+            if trow.note.confidence == crate::format::Confidence::External
+                || trow.note.status == Status::Deleted
+            {
                 // v0.6.22, PER HALF: an `external` target does not close
                 // (the rule of `write_note`) — the half is held, and the
-                // row that was the closing's goes with it
+                // row that was the closing's goes with it. v0.6.24: nor
+                // does a target in the bin (`LAPIDE_WORDS`), which keeps
+                // its photograph and its slot (`hold_the_closing`)
                 closing_held = true;
                 take_back_the_row(tx, &id, &target)?;
+                if trow.note.status == Status::Deleted {
+                    hold_the_closing(tx, &target, &trow, op)?;
+                }
             } else {
                 let closing = body
                     .get("target_closing")
@@ -3851,23 +3930,60 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                 && let Some(target) = target
             {
                 let trow = read_note(tx, &target)?;
-                // v0.6.22, PER HALF: an `external` target does not close.
-                // Both halves read the same word — the row was the
-                // closing's work, and it is not written either
-                let held = trow
+                // v0.6.22, PER HALF: an `external` target does not close —
+                // the row was the closing's work, and it is not written
+                // either.
+                // v0.6.24: nor does a target in the bin (`LAPIDE_WORDS`) —
+                // the lapide rule of the v0.6.22, «chi non l'ha vista non
+                // la muove», written for the half that closes: an accept
+                // written where the target was alive used to turn its
+                // tombstone `superseded` where the target was in the bin.
+                // Whether the target is in the bin is asked AT THIS
+                // CLOSING'S PLACE in the total order: the target's own
+                // half answers it, where it runs (the target's replay),
+                // and photographs what it found
+                // (`material::pre_closing_state`); the proposal's half, or
+                // a copy that replays the proposal alone, reads that
+                // photograph — never the target's row «as it is now»,
+                // its final state, which a later lapide may have changed.
+                let external = trow
                     .as_ref()
                     .is_some_and(|t| t.note.confidence == crate::format::Confidence::External);
+                let deleted_here = trow
+                    .as_ref()
+                    .is_some_and(|t| t.note.status == Status::Deleted);
+                let found = super::material::pre_closing_state(tx, &target, &op.op_id.to_string())?;
+                // v0.6.24 (A): is THIS decision annulled? When the set
+                // holds a cancel of it that took effect, the closing never
+                // applied: the target's state is what its OTHER operations
+                // give, in the total order — never the photograph the
+                // decision took of it (`target_before`, kept in the body
+                // as a trace: it no longer decides anything). The same
+                // word as a closer the set purged (K1), asked of the set
+                // and never of the arrival order.
+                let annulled = super::material::decision_annulled_in_set(tx, &op.op_id, &id)?;
                 // the CLOSE belongs to the target's half alone; the link
                 // row is written by BOTH halves (INSERT OR IGNORE), like a
                 // supersede's: whichever half a copy rematerializes, the
                 // row lands the same — materializing the proposal alone
                 // must not lose it
+                let mut closing_applied = false;
                 if scope.wants(&target)
                     && let Some(trow) = &trow
                 {
-                    if held {
+                    if external {
                         closing_held = true;
                         take_back_the_row(tx, &id, &target)?;
+                    } else if deleted_here {
+                        closing_held = true;
+                        take_back_the_row(tx, &id, &target)?;
+                        hold_the_closing(tx, &target, trow, op)?;
+                    } else if annulled {
+                        // a dominated half keeps its photograph and its
+                        // version slot (L1): the numbering is the note's
+                        // own history and does not move with the rules
+                        snapshot(tx, &target, trow.version, &op.op_id)?;
+                        super::material::consume_version_slot(tx, &target)?;
                     } else {
                         // the closing the creator recorded wins; the fallback
                         // is a function of the op content alone (the decision
@@ -3887,13 +4003,25 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                         t.updated_at = decided_at;
                         write_note(tx, &t, true, false)?;
                         reindex_note(tx, &target, Some(trow))?;
+                        closing_applied = true;
                     }
                 }
+                // does the closing apply? The half that runs here answers
+                // for itself (a local creation runs both); the proposal's
+                // half alone reads the target's photograph
+                let applies = if scope.wants(&target) {
+                    closing_applied
+                } else {
+                    found.as_ref().is_some_and(|n| n.status != Status::Deleted)
+                };
                 // v0.6.10 (J1): the row is written only when the target
                 // LIVES — a decide whose target's creation was dominated
                 // (the note will never materialize) must not leave a
-                // phantom pointer behind, whatever half materializes
-                if !held
+                // phantom pointer behind, whatever half materializes.
+                // v0.6.24: and only when the closing applied — the target
+                // was alive at this decision's place (its half said so:
+                // its photograph is here), and nothing annulled it
+                if applies
                     && (scope.wants(&id) || scope.wants(&target))
                     && read_note(tx, &target)?.is_some()
                 {
@@ -3984,9 +4112,11 @@ fn take_back_the_row(tx: &Transaction<'_>, new_id: &Ulid, old_id: &Ulid) -> Resu
 }
 
 /// Cancel a decision: the proposal returns to the queue (quarantined again,
-/// invisible), a closed supersede target reopens exactly as it was, and the
-/// history gains an operation instead of losing one — the `git revert` of
-/// the log. A `purged` body (the content was purged after the decision)
+/// invisible), and the history gains an operation instead of losing one —
+/// the `git revert` of the log. The target of the annulled decision (when
+/// the decision closed one) keeps the state its OWN operations give: since
+/// v0.6.24 the annulled closing is a dominated half of the target's
+/// replay (`reopen_target`). A `purged` body (the content was purged after the decision)
 /// changes no state: the op row is the audit that the decision was
 /// cancelled, nothing more.
 fn apply_revert_decision(
@@ -3996,20 +4126,20 @@ fn apply_revert_decision(
 ) -> Result<Applied, CellError> {
     let decision_op = Ulid::from_string(&body_str(op, "decision")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad decision id", op.op_id)))?;
-    let decided_at = crate::format::At::parse(&body_str(op, "decided_at")?)
-        .map_err(|e| CellError::Invalid(format!("bad `decided_at`: {e}")))?;
     let body = op.body.as_ref().unwrap_or(&Value::Null);
     if body.get("censored").and_then(Value::as_bool) == Some(true) {
-        // the purge of the proposal kept only what outlives it: a target it
-        // reopened stays reopened. The registry rows it touched are gone on
-        // both sides (the live purge deleted them; this replay never wrote
-        // them — the decide op is censored too). The target side alone.
-        return reopen_target(tx, op, body, decided_at, scope);
+        // the purge of the proposal kept only what outlives it: the target
+        // it named. The registry rows it touched are gone on both sides
+        // (the live purge deleted them; this replay never wrote them — the
+        // decide op is censored too). The target side alone — which, since
+        // v0.6.24, writes nothing: the censor kept `restore_target` for the
+        // reopen of the v0.6.5, and it is a trace now, like in every body.
+        return reopen_target(tx, op, body, scope);
     }
     if body.get("purged").and_then(Value::as_bool) == Some(true) {
         return Ok(Applied::Whole); // nothing survives the purge: audit only
     }
-    // the target a revert reopens belongs to another object's half; the
+    // the target a revert concerns belongs to another object's half; the
     // registry and the proposal note are the proposal's own
     let Some(id) = op.note_id else {
         return Err(CellError::Invalid(format!(
@@ -4018,8 +4148,10 @@ fn apply_revert_decision(
         )));
     };
     if !scope.wants(&id) {
-        return reopen_target(tx, op, body, decided_at, scope);
+        return reopen_target(tx, op, body, scope);
     }
+    let decided_at = crate::format::At::parse(&body_str(op, "decided_at")?)
+        .map_err(|e| CellError::Invalid(format!("bad `decided_at`: {e}")))?;
     // the proposal note goes back to the queue — the photograph comes
     // FIRST (v0.6.13, M1): the whole-object anchor holds the state this
     // operation FOUND, and the queue/registry updates below are its
@@ -4028,12 +4160,25 @@ fn apply_revert_decision(
     if let Some(old) = &old {
         snapshot(tx, &id, old.version, &op.op_id)?;
     }
-    // cancel the decision — once. A revert that finds nothing to cancel (a
-    // concurrent revert won the total order, or the decision is unknown
-    // here yet) is the record of a cancelled cancellation: no state moves.
+    // cancel the decision — once, and only the decision that RULED the
+    // queue. A revert that finds nothing to cancel (a concurrent revert
+    // won the total order, or the decision is unknown here yet) is the
+    // record of a cancelled cancellation: no state moves.
+    // v0.6.24: a decision that LOST the total order never ruled anything
+    // — its row is the record, «decisione superata» — and a cancel of an
+    // operation without effect is without effect: it used to send the
+    // proposal back to the queue while the decision that won still stood
+    // in the registry. The queue's `decision_op` names the one that rules,
+    // here, at this operation's own place in the replay.
     let n = tx.execute(
-        "UPDATE decisions SET reverted_by = ?2 WHERE op_id = ?1 AND reverted_by IS NULL",
-        rusqlite::params![decision_op.to_string(), op.op_id.to_string()],
+        "UPDATE decisions SET reverted_by = ?2
+          WHERE op_id = ?1 AND reverted_by IS NULL
+            AND ?1 = (SELECT decision_op FROM proposals WHERE note_id = ?3)",
+        rusqlite::params![
+            decision_op.to_string(),
+            op.op_id.to_string(),
+            id.to_string()
+        ],
     )?;
     if n == 0 {
         return Ok(Applied::Whole);
@@ -4065,21 +4210,36 @@ fn apply_revert_decision(
     note.updated_at = decided_at;
     write_note(tx, &note, true, false)?;
     reindex_note(tx, &id, Some(&old))?;
-    // a closed supersede target reopens exactly as it was (the restore
-    // values were recorded in the decide body when the decision was taken)
-    reopen_target(tx, op, body, decided_at, scope)
+    // the target's half (v0.6.24: no state — the target's own operations
+    // decide it, `reopen_target`)
+    reopen_target(tx, op, body, scope)
 }
 
-/// Reopen the supersede target a revert restores, when the recorded state is
-/// there, the target still exists, and the scope asks for its half. The
-/// `supersedes` row the decision wrote is BOTH halves' work (like the
-/// insert in `apply_decide`, v0.6.13 M1): whichever side a copy
-/// rematerializes, the row lands and goes the same.
+/// The half of a cancel that concerns the TARGET of the annulled decision.
+/// v0.6.24: it **writes no state**. The target's state is what its own
+/// operations give without the closing the cancel annulled — the closing
+/// is a dominated half from the moment the cancel is in the set
+/// (`apply_decide`), and the target replays when the cancel arrives
+/// (`material::arrive`), as the co-objects of a purge do. Until the
+/// v0.6.23 this half wrote the photograph the decision had taken of the
+/// target (`target_before` → `restore_target`: the state as WHO DECIDED
+/// held it, on their device, at that moment) over whatever the target had
+/// become — its own return to the queue included — and a note left the
+/// quarantine with no decision after its entry (M3; `open-defects.txt` of
+/// the v0.6.23, seed `2339631127619409434`). The field stays in the body:
+/// the schema and the format do not change, and it still names the
+/// target's object in the index; it no longer decides anything.
+///
+/// What the half still does: the `supersedes` row the decision wrote goes
+/// in BOTH halves (like its insert in `apply_decide`, v0.6.13 M1) — a
+/// copy that applied the decision before the cancel arrived holds it; and
+/// the target's half keeps its photograph and its version slot (L1): the
+/// numbering never moved with the rules, and a `restore` written above
+/// the cancel still finds its version.
 fn reopen_target(
     tx: &Transaction<'_>,
     op: &Op,
     body: &Value,
-    decided_at: crate::format::At,
     scope: Scope,
 ) -> Result<Applied, CellError> {
     let Some(v) = body.get("restore_target").filter(|v| !v.is_null()) else {
@@ -4103,35 +4263,11 @@ fn reopen_target(
     if !scope.wants(&t_id) {
         return Ok(Applied::Whole);
     }
-    let status = Status::parse(v.get("status").and_then(Value::as_str).unwrap_or("active"))
-        .map_err(|e| CellError::Invalid(format!("op {}: bad restore status: {e}", op.op_id)))?;
-    let valid_to = v
-        .get("valid_to")
-        .and_then(Value::as_str)
-        .map(Validity::parse)
-        .transpose()
-        .map_err(|e| CellError::Invalid(format!("op {}: bad restore valid_to: {e}", op.op_id)))?;
     let Some(trow) = read_note(tx, &t_id)? else {
-        return Ok(Applied::Whole);
+        return Ok(Applied::Whole); // a purge took the target: nothing of it is left
     };
-    // v0.6.22, PER HALF: the target became `external` since the decision,
-    // and the recorded state would take it out of quarantine — the half
-    // is held, like the closing it undoes (the row above still goes: the
-    // cancellation stands)
-    if trow.note.confidence == crate::format::Confidence::External
-        && !matches!(status, Status::Quarantined | Status::Deleted)
-    {
-        return Ok(Applied::Held {
-            words: EXTERNAL_WORDS.to_string(),
-        });
-    }
     snapshot(tx, &t_id, trow.version, &op.op_id)?;
-    let mut t = trow.note.clone();
-    t.status = status;
-    t.valid_to = valid_to;
-    t.updated_at = decided_at;
-    write_note(tx, &t, true, false)?;
-    reindex_note(tx, &t_id, Some(&trow))?;
+    super::material::consume_version_slot(tx, &t_id)?;
     Ok(Applied::Whole)
 }
 

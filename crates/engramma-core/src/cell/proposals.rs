@@ -412,8 +412,9 @@ pub struct RevertReport {
 /// and the refusals the revert would raise come back as the same errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevertPreview {
-    /// The revert would go: the proposal returns to the queue (a closed
-    /// target, when any, reopens exactly as it was).
+    /// The revert would go: the proposal returns to the queue (the target
+    /// of an accepted correction, when any, keeps the state its own
+    /// operations give — v0.6.24).
     Revertable {
         /// The proposal that would go back to the queue.
         proposal: Ulid,
@@ -426,6 +427,12 @@ pub enum RevertPreview {
     },
     /// Already cancelled: nothing to do.
     AlreadyReverted,
+    /// v0.6.24: the decision LOST the total order — a concurrent one took
+    /// effect — so it never ruled the queue: there is nothing to cancel.
+    NoEffect {
+        /// The proposal whose decision it was.
+        proposal: Ulid,
+    },
     /// Later operations stand in the way (the message names them).
     Conflict(String),
 }
@@ -1321,14 +1328,17 @@ impl Cell {
             Classified::Revertable { note, .. } => RevertPreview::Revertable { proposal: note },
             Classified::Purged { note } => RevertPreview::Purged { proposal: note },
             Classified::AlreadyReverted => RevertPreview::AlreadyReverted,
+            Classified::NoEffect { note } => RevertPreview::NoEffect { proposal: note },
             Classified::Conflict(what) => RevertPreview::Conflict(what),
         })
     }
 
     /// Cancel one decision: the proposal returns to the queue (quarantined
-    /// again, invisible), a closed supersede target reopens exactly as it
-    /// was, and the log gains a `revert_decision` op — history is never
-    /// rewritten. Refused with [`CellError::Conflict`] when any operation
+    /// again, invisible), and the log gains a `revert_decision` op —
+    /// history is never rewritten. The target of an annulled correction
+    /// keeps the state its own operations give (v0.6.24): the annulled
+    /// closing never applied, so nothing is «reopened» — a target that
+    /// went back to the queue meanwhile stays there. Refused with [`CellError::Conflict`] when any operation
     /// touched the note (or the target) after the decision; when the content
     /// was purged, the outcome is [`RevertOutcome::Purged`] and nothing
     /// comes back (the audit op is still written).
@@ -1373,6 +1383,10 @@ impl Cell {
             }
             Classified::AlreadyReverted => Err(CellError::Invalid(format!(
                 "decision {decision_op} was already reverted"
+            ))),
+            Classified::NoEffect { .. } => Err(CellError::Invalid(format!(
+                "decision {decision_op} lost the total order: it never took effect, \
+                 there is nothing to cancel"
             ))),
             Classified::Conflict(what) => Err(CellError::Conflict(what)),
             Classified::Revertable {
@@ -1481,7 +1495,7 @@ impl Cell {
             };
             match classified {
                 Classified::Purged { .. } => report.purged += 1,
-                Classified::AlreadyReverted => {}
+                Classified::AlreadyReverted | Classified::NoEffect { .. } => {}
                 Classified::Conflict(what) => {
                     report.conflicts.push(format!("decision {op_id}: {what}"))
                 }
@@ -1762,6 +1776,9 @@ enum Classified {
     },
     /// Cancelled already: nothing to do.
     AlreadyReverted,
+    /// v0.6.24: the decision lost the total order and never took effect —
+    /// a cancel of it has nothing to cancel.
+    NoEffect { note: Ulid },
     /// Later operations stand in the way (the message names them).
     Conflict(String),
     /// The content was purged: cancelled in the log, nothing comes back.
@@ -1821,11 +1838,29 @@ fn classify_revert(
     // the writer holds — but what it holds, it reads in the order the
     // replay will apply. The right state is the replay's anyway (the
     // annulled closing is dominated: `ops::apply_decide`).
+    // And what had no effect is not work done after the decision: it
+    // stands aside (v0.6.23: «nulla che non ha avuto effetto si mette in
+    // mezzo»). A cancel that took no effect — the registry marks exactly
+    // the ones that did (`reverted_by`: a cancel of a decision that lost
+    // the total order marks nothing, v0.6.24); and a decision that lost
+    // the total order («decisione superata»: a row of the registry that
+    // never ruled the queue, and was never cancelled) — both used to
+    // make the decision that WON impossible to annul on a device that
+    // held them. Records, not obstacles.
     let mut later: Vec<(i64, String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
             "SELECT o.seq, o.kind, o.actor, o.note_id FROM ops o
              WHERE (o.hlc > ?4 OR (o.hlc = ?4 AND o.op_id > ?5))
                AND (o.note_id = ?2 OR o.note_id = ?3)
+               AND NOT (o.kind = 'revert_decision'
+                        AND NOT EXISTS (SELECT 1 FROM decisions d
+                                        WHERE d.reverted_by = o.op_id))
+               AND NOT (o.kind = 'decide'
+                        AND o.op_id NOT IN (SELECT decision_op FROM proposals
+                                            WHERE decision_op IS NOT NULL)
+                        AND NOT EXISTS (SELECT 1 FROM decisions d
+                                        WHERE d.op_id = o.op_id
+                                          AND d.reverted_by IS NOT NULL))
              ORDER BY o.hlc, o.op_id",
         )?;
         stmt.query_map(
@@ -1878,6 +1913,26 @@ fn classify_revert(
     }
     if matches!(reverted_by, Some(Some(_))) {
         return Ok(Classified::AlreadyReverted);
+    }
+    // v0.6.24: a decision that LOST the total order never ruled the queue
+    // — two devices decided the same proposal, the first in the total
+    // order took effect, the other stayed in the registry as «decisione
+    // superata». A cancel of an operation without effect is without
+    // effect: it used to send the proposal back to the queue while the
+    // decision that won still stood, not annulled, in the registry. The
+    // queue names the one that rules: `decision_op`.
+    if reverted_by == Some(None) {
+        let ruling: Option<String> = conn
+            .query_row(
+                "SELECT decision_op FROM proposals WHERE note_id = ?1",
+                [note.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if ruling.as_deref() != Some(decision_op.to_string().as_str()) {
+            return Ok(Classified::NoEffect { note });
+        }
     }
     // v0.6.18: the corrections that STAND on the note — the rule of git, a
     // commit another one stands on is not reverted before that one. The

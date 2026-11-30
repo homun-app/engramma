@@ -36,7 +36,10 @@ fn cut_seq(tx: &rusqlite::Transaction<'_>) -> Result<i64, CellError> {
 /// its version slot: the row's number is the note's history, and the
 /// numbering must not drift with the set (the write bumped the counter
 /// where it first applied; a `restore` above may name that number).
-fn consume_version_slot(tx: &rusqlite::Transaction<'_>, id: &Ulid) -> Result<(), CellError> {
+pub(crate) fn consume_version_slot(
+    tx: &rusqlite::Transaction<'_>,
+    id: &Ulid,
+) -> Result<(), CellError> {
     tx.execute(
         "UPDATE notes SET version = version + 1 WHERE id = ?1",
         [id.to_string()],
@@ -230,11 +233,18 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
         Some(n) if base_unknown(tx, op)? => Some(format!("note:{n}")),
         _ => None,
     };
+    // v0.6.24: a cancel in the set changes how the TARGET's own operations
+    // derive — the closing it annulled no longer applies (`apply_decide`)
+    // — so the target replays from its whole set, even when the cancel is
+    // the newest of its operations and would take the fast path. Like the
+    // co-objects of a purge (K1): the dominance is born with the operation.
+    let own = op.note_id.map(|n| format!("note:{n}"));
     for object in &objects {
         if is_pending(tx, object)?
             || !is_newest_of(tx, object, op)?
             || breaks_the_chain(tx, object, op)?
             || Some(object) == park_object.as_ref()
+            || (op.kind == OpKind::RevertDecision && Some(object.as_str()) != own.as_deref())
         {
             to_materialize.push(object.clone());
         }
@@ -1730,7 +1740,21 @@ pub(crate) fn newest_closing_of(
 /// v0.6.13 (M1): the state a note had BEFORE its newest closing — the
 /// photograph the closing operation itself took (a closing always
 /// photographs the old side), when the cell still holds it.
-fn pre_closing_state(
+///
+/// v0.6.24: also the word the OTHER half of a closing reads (`ops::
+/// apply_supersede`, `apply_decide`). Whether a closing applies is decided
+/// where the old side's own half runs — in the old note's replay, at the
+/// closing's place in the total order — and that half photographs what it
+/// found there (alive, or in the bin: a held closing photographs too, and
+/// keeps its slot, L1). The new side's half, or a copy that replays the
+/// new note alone, must not ask the old note's row «as it is now»: that
+/// is its FINAL state, which a later lapide may have changed — the fleet
+/// found a copy whose row named a correction of a note the user had
+/// deleted afterwards, and a reconstruction without it. It reads this
+/// photograph instead; `None` when the old side has not replayed here
+/// (it waits, or the note does not live): then that side's replay will
+/// settle the row, and this half writes none.
+pub(crate) fn pre_closing_state(
     tx: &rusqlite::Transaction<'_>,
     id: &Ulid,
     closing_op: &str,
@@ -1761,6 +1785,14 @@ fn pre_closing_state(
 /// consumes its slot, v0.6.12 L1). The correction is the same word the
 /// replay of the whole log speaks, where the dominated closing never
 /// applies.
+///
+/// v0.6.24 (A): the same for a closing at or below the cut whose DECISION
+/// the set annulled — the cancel sits above the cut, the closing's
+/// photograph below it stays: the anchor still says `superseded`, and the
+/// tail, where the closing is dominated, has nothing to un-close. The
+/// anchor only says `superseded` when nothing between the closing and the
+/// cut moved the status; when something did, the anchor carries that
+/// word already and this correction stays out of the way.
 fn correct_anchor_for_dominated_closing(
     tx: &rusqlite::Transaction<'_>,
     id: &Ulid,
@@ -1773,9 +1805,6 @@ fn correct_anchor_for_dominated_closing(
     let Some((op_id, _closer, dominated)) = newest_closing_of(tx, id)? else {
         return Ok(());
     };
-    if !dominated {
-        return Ok(());
-    }
     let seq: Option<i64> = tx
         .query_row("SELECT seq FROM ops WHERE op_id = ?1", [&op_id], |r| {
             r.get(0)
@@ -1785,6 +1814,31 @@ fn correct_anchor_for_dominated_closing(
         // a dominated closing ABOVE the cut never applied: the anchor
         // cannot embed it, and the tail will skip it on its own
         return Ok(());
+    }
+    if !dominated {
+        // v0.6.24: not purged — annulled? Only a `decide` can be.
+        let (kind, proposal): (String, Option<String>) = tx
+            .query_row(
+                "SELECT kind, note_id FROM ops WHERE op_id = ?1",
+                [&op_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
+        let annulled = match (
+            kind.as_str(),
+            proposal.as_deref().and_then(|p| Ulid::from_string(p).ok()),
+        ) {
+            ("decide", Some(proposal)) => {
+                let decision =
+                    Ulid::from_string(&op_id).map_err(|_| CellError::Db("bad op id".into()))?;
+                decision_annulled_in_set(tx, &decision, &proposal)?
+            }
+            _ => false,
+        };
+        if !annulled {
+            return Ok(());
+        }
     }
     if let Some(before) = pre_closing_state(tx, id, &op_id)? {
         note.status = before.status;
@@ -1964,6 +2018,78 @@ pub(crate) fn note_purged_in_set(
         |r| r.get(0),
     )?;
     Ok(n > 0)
+}
+
+/// v0.6.24 (A): does the SET annul this decision — does it hold a
+/// `revert_decision` that names it and took effect? The cancel that took
+/// effect is the FIRST one in the total order whose body is not `purged`;
+/// a later concurrent one is «the cancelled cancellation» and moves
+/// nothing (`apply_revert_decision`). Asked of the LOG — `ops` and its
+/// payloads, the same on every copy and on every road — never of the
+/// proposal's derived rows: a copy that replays the TARGET alone holds
+/// those from another time. A cancel whose payload the cut took away
+/// cannot be read: the frozen prefix is the declared limit of the cut.
+pub(crate) fn decision_annulled_in_set(
+    tx: &rusqlite::Transaction<'_>,
+    decision: &Ulid,
+    proposal: &Ulid,
+) -> Result<bool, CellError> {
+    let mut stmt = tx.prepare(
+        "SELECT o.op_id, p.body FROM ops o
+         JOIN op_objects oo ON oo.op_id = o.op_id
+         LEFT JOIN op_payloads p ON p.op_id = o.op_id
+         WHERE oo.object = ?1 AND o.kind = 'revert_decision'
+         ORDER BY o.hlc, o.op_id",
+    )?;
+    let rows: Vec<(String, Option<String>)> = stmt
+        .query_map([format!("note:{proposal}")], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    for (_, body) in rows {
+        // the proposal's id in the index says which cancels CONCERN it;
+        // only a body says which decision each one names
+        let Some(body) = body else { continue };
+        let Ok(body) = serde_json::from_str::<serde_json::Value>(&body) else {
+            continue;
+        };
+        let names = body
+            .get("decision")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|d| d == decision.to_string());
+        if !names {
+            continue;
+        }
+        return Ok(body.get("purged").and_then(serde_json::Value::as_bool) != Some(true));
+    }
+    Ok(false)
+}
+
+/// v0.6.24: the replay a LOCAL cancel owes its target (`Cell::revert_
+/// decision`): the same the arrival does in `arrive` — the target's
+/// operations again, with the annulled closing dominated. The local write
+/// takes no `arrive` (it applies whole, as ever), so it pays it here.
+pub(crate) fn replay_the_restored_target(
+    tx: &rusqlite::Transaction<'_>,
+    op: &Op,
+) -> Result<(), CellError> {
+    if op.kind != OpKind::RevertDecision {
+        return Ok(());
+    }
+    let Some(target) = op
+        .body
+        .as_ref()
+        .and_then(|b| b.get("restore_target"))
+        .and_then(|t| t.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| Ulid::from_string(s).ok())
+    else {
+        return Ok(());
+    };
+    // a purged note keeps nothing: its object has no replay to take
+    if note_purged_in_set(tx, &target)? {
+        return Ok(());
+    }
+    materialize(tx, &format!("note:{target}"))
 }
 
 /// The note ids a purge of is RELEVANT to for this operation (v0.6.11,
