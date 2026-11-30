@@ -1835,6 +1835,143 @@ fn a_cancel_of_a_decision_that_lost_the_total_order_moves_nothing() {
 }
 
 /// The decision that accepted `proposal` on this cell.
+/// v0.6.24: the same race on a CORRECTION, and the other way round. The
+/// word of the set on a decision — `material::the_ruling`, the walk the
+/// proposal's replay does with its registry, asked of the log — decides
+/// the target's half too: a decision that lost never closed anything,
+/// and the cancel of a decision that lost is a record. The fleet does not
+/// generate corrections; these two are by hand.
+///
+/// T is a note; A proposes P2, a correction of T. First story: A accepts
+/// it, and B — which has not that accept — accepts it too: on B the
+/// accept rules, and closes T there. In the total order A's accept comes
+/// first; B's lost. B cancels its own accept, lawful where it ruled.
+/// After the sync T is closed by the accept that won, and its row
+/// stands: the cancel of the accept that lost is a record — it takes
+/// neither the row nor a slot of T — on both devices, and in what the
+/// set derives object by object. Before, the target's half took the row
+/// back at ANY cancel that named it.
+#[test]
+fn the_cancel_of_a_lost_decision_takes_not_the_row_of_the_one_that_won() {
+    let (a, b) = two_devices("v0624-la-perdente-della-correzione");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    let p2 = a.proposes(
+        2,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(t.id),
+    );
+    sync_all(&[&a, &b]);
+    a.accepts(3, &p2);
+    // on B its own accept rules: it closes T there
+    let lost = b.accepts(4, &p2);
+    assert_eq!(
+        status_of(&b, &t.id),
+        Status::Superseded,
+        "on B, where the accept rules"
+    );
+    b.cancels(5, &lost).unwrap(/* t */);
+    assert_eq!(
+        status_of(&b, &t.id),
+        Status::Active,
+        "on B, the cancelled accept closed nothing"
+    );
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Superseded,
+            "{name}: the accept that won closes T"
+        );
+        assert_eq!(
+            status_of(cell, &p2),
+            Status::Active,
+            "{name}: P2 carries the fact"
+        );
+        assert_eq!(queue_state(cell, &p2), "accepted", "{name}");
+        assert_eq!(
+            standing_supersedes(cell),
+            vec![format!("{p2} -> {}", t.id)],
+            "{name}: the row of the decision that won stands"
+        );
+        let (rebuilt, _) = cell.rematerialize_for_test().unwrap(/* t */);
+        assert_eq!(
+            cell.replicated_digest().unwrap(/* t */),
+            rebuilt,
+            "{name}: the live state is not what the set derives object by object"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+}
+
+/// Second story: A refuses P2, and B — which has not that refusal —
+/// accepts it: the accept loses the total order. After the sync P2 is
+/// refused, and T was never closed: the accept that lost is a dominated
+/// half — on B it ruled and consumed its slot (L1), and it closes
+/// nothing. Before, it closed T under a refused proposal.
+#[test]
+fn an_accept_that_lost_the_total_order_closes_nothing() {
+    let (a, b) = two_devices("v0624-laccetto-perdente");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    let p2 = a.proposes(
+        2,
+        note("Fabio lavora a Torino."),
+        ProposalMode::Supersede(t.id),
+    );
+    sync_all(&[&a, &b]);
+    a.at(3);
+    a.decide(
+        &p2,
+        &DecisionInput {
+            action: DecisionAction::Reject,
+            reason: None,
+            review: None,
+        },
+        "user@cli",
+    )
+    .unwrap(/* t */);
+    // on B the accept rules: it closes T there
+    b.accepts(4, &p2);
+    assert_eq!(
+        status_of(&b, &t.id),
+        Status::Superseded,
+        "on B, where the accept rules"
+    );
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Active,
+            "{name}: the refusal won; the accept that lost never closed T"
+        );
+        assert_eq!(
+            status_of(cell, &p2),
+            Status::Deleted,
+            "{name}: P2 is refused"
+        );
+        assert_eq!(queue_state(cell, &p2), "rejected", "{name}");
+        assert!(
+            standing_supersedes(cell).is_empty(),
+            "{name}: nothing corrects T: {:?}",
+            standing_supersedes(cell)
+        );
+        let (rebuilt, _) = cell.rematerialize_for_test().unwrap(/* t */);
+        assert_eq!(
+            cell.replicated_digest().unwrap(/* t */),
+            rebuilt,
+            "{name}: the live state is not what the set derives object by object"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+}
+
 fn d_accept_of(cell: &Cell, proposal: &Ulid) -> Ulid {
     cell.debug_column(&format!(
         "SELECT op_id FROM decisions WHERE proposal = '{}' AND decision = 'accept'",

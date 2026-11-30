@@ -1393,10 +1393,14 @@ fn snapshot_object(tx: &Transaction<'_>, id: &Ulid, op_id: &Ulid) -> Result<(), 
 /// (v0.6.13, M1): the caller deleted them whole; this puts back exactly
 /// what the photograph holds — the queue row, the registry rows, the
 /// `supersedes` rows of the new side. The tail replays over them.
+/// v0.6.24: `supersedes` says whether the rows come back — the caller
+/// keeps them out when the tail above the cut undoes the closing they
+/// froze (`material::tail_undoes_a_closing`).
 pub(crate) fn restore_derived_anchor(
     tx: &Transaction<'_>,
     id: &Ulid,
     json: &str,
+    supersedes: bool,
 ) -> Result<(), CellError> {
     let anchor: Value = serde_json::from_str(json)
         .map_err(|e| CellError::Db(format!("corrupt object anchor for {id}: {e}")))?;
@@ -1449,7 +1453,7 @@ pub(crate) fn restore_derived_anchor(
             )?;
         }
     }
-    if let Some(rows) = anchor.get("supersedes").and_then(Value::as_array) {
+    if supersedes && let Some(rows) = anchor.get("supersedes").and_then(Value::as_array) {
         for row in rows {
             let s = |i: usize| row.get(i).and_then(Value::as_str);
             if let (Some(new), Some(old)) = (s(0), s(1)) {
@@ -3993,15 +3997,18 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                 let deleted_here = trow
                     .as_ref()
                     .is_some_and(|t| t.note.status == Status::Deleted);
-                // v0.6.24 (A): is THIS decision annulled? When the set
-                // holds a cancel of it that took effect, the closing never
-                // applied: the target's state is what its OTHER operations
-                // give, in the total order — never the photograph the
-                // decision took of it (`target_before`, kept in the body
-                // as a trace: it no longer decides anything). The same
-                // word as a closer the set purged (K1), asked of the set
-                // and never of the arrival order.
-                let annulled = super::material::decision_annulled_in_set(tx, &op.op_id, &id)?;
+                // v0.6.24 (A): does THIS decision stand in the set? It
+                // ruled at its place — it did not lose the total order
+                // to another decision — and the set holds no cancel of it
+                // that took effect. When it does not stand, the closing
+                // never applied: the target's state is what its OTHER
+                // operations give, in the total order — never the
+                // photograph the decision took of it (`target_before`,
+                // kept in the body as a trace: it no longer decides
+                // anything). The same word as a closer the set purged
+                // (K1), asked of the set and never of the arrival order.
+                let stands =
+                    super::material::decision_standing_in_set(tx, &op.op_id, &id)?.stands();
                 // the CLOSE belongs to the target's half alone, and so does
                 // the link row (v0.6.24: it is the target's word, as a
                 // supersede's row is the old side's — `apply_supersede`;
@@ -4017,15 +4024,17 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
                         closing_held = true;
                         take_back_the_row(tx, &id, &target)?;
                         hold_the_closing(tx, &target, trow, op)?;
-                    } else if annulled {
+                    } else if !stands {
                         // a dominated half keeps its photograph and its
                         // version slot (L1): the numbering is the note's
-                        // own history and does not move with the rules.
-                        // The closing never happened: the row is not here
-                        // either — a copy that applied the decision before
-                        // its cancel arrived holds it, and the cancel takes
-                        // it back (`reopen_target`, both halves)
-                        take_back_the_row(tx, &id, &target)?;
+                        // own history and does not move with the rules —
+                        // where the decision was written it ruled and
+                        // counted. It closes nothing and writes no row.
+                        // Nor does it take one: the decision that LOST
+                        // leaves the row of the one that won, and the
+                        // row of an ANNULLED one goes with the cancel
+                        // that names this note (`reopen_target`, in this
+                        // half — the only cancel that annuls it)
                         snapshot(tx, &target, trow.version, &op.op_id)?;
                         super::material::consume_version_slot(tx, &target)?;
                     } else {
@@ -4061,7 +4070,17 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
             }
         }
         "reject" => {
+            // v0.6.24: the target's half. A refusal that STANDS refuses the
+            // correction: nothing of the proposal corrects the target, and
+            // the row an accept that lost left on the device that wrote it
+            // goes. A refusal that lost leaves the row of the decision that
+            // won, as a lost accept does (`!stands`, above).
             if !scope.wants(&id) {
+                if let Some(target) = target
+                    && super::material::decision_standing_in_set(tx, &op.op_id, &id)?.stands()
+                {
+                    take_back_the_row(tx, &id, &target)?;
+                }
                 return Ok(Applied::Whole);
             }
             let Some(old) = read_note(tx, &id)? else {
@@ -4264,7 +4283,13 @@ fn apply_revert_decision(
 /// `restore` written above the cancel still finds its version. The
 /// proposal's half touches no row: a proposal reconstructed alone, after
 /// a NEW decision stood on it, would take back the row that decision
-/// wrote.
+/// wrote. And only the cancel that TOOK EFFECT reaches the row and the
+/// slot: the proposal's half asks its registry (`reverted_by`, set
+/// once); this half holds no registry and asks the set, which reads the
+/// decisions and their cancels as that registry does
+/// (`material::cancel_took_effect`). The cancel of a decision that lost,
+/// or a concurrent one that lost, is a record: it leaves the row of the
+/// decision that stands, and takes no slot.
 fn reopen_target(
     tx: &Transaction<'_>,
     op: &Op,
@@ -4280,6 +4305,11 @@ fn reopen_target(
         .and_then(|s| Ulid::from_string(s).ok())
         .ok_or_else(|| CellError::Invalid(format!("op {}: bad restore_target", op.op_id)))?;
     if !scope.wants(&t_id) {
+        return Ok(Applied::Whole);
+    }
+    if let Some(proposal) = op.note_id
+        && !super::material::cancel_took_effect(tx, &op.op_id, &proposal)?
+    {
         return Ok(Applied::Whole);
     }
     tx.execute(

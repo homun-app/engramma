@@ -636,3 +636,193 @@ fn the_v23_migration_rebuilds_the_anchor_of_a_checkpoint_cell() {
         "verify verde dopo la purga"
     );
 }
+
+/// v0.6.24: la riga `supersedes` di una correzione DECISA, attraverso il
+/// taglio. La parola è del solo lato che chiude (il bersaglio), e sotto
+/// il taglio l'ancora della proposta non riporta la riga di una chiusura
+/// che la coda sopra il taglio annulla (`material::tail_undoes_a_closing`).
+/// La storia, con e senza taglio sulla decisione: l'utente accetta la
+/// correzione; sopra il taglio l'annulla, e — quando `decide_again` — la
+/// accetta di nuovo. Poi la ricostruzione che `catch_up` fa al cambio di
+/// regole — una nota per id, un passaggio solo — nei due ordini: l'oggetto
+/// intero resta quello di prima, ed è quello della storia senza taglio.
+/// Prima, con il taglio, la riga tornava: l'ancora della proposta la
+/// teneva congelata e nessuna metà, sopra il taglio, la riprendeva.
+fn decided_correction_story(cut_mid: bool, decide_again: bool) -> Vec<String> {
+    let (cell, wall) = cell_with("ac");
+    cell.ingest_op(&shared_init("ancora/decisione"))
+        .unwrap(/* test-only */);
+    cell.set_policy(serde_json::json!({ "write": "propose" }), "cli")
+        .unwrap(/* test-only */);
+    wall.store(K + 1, Ordering::SeqCst);
+    cell.put_note(&note(1, "il mio colore preferito è il rosso [[Roma]]"), "user")
+        .unwrap(/* test-only */);
+    let mut proposal = note(3, "il mio colore preferito è il nero [[Roma]]");
+    proposal.status = Status::Quarantined;
+    wall.store(K + 2, Ordering::SeqCst);
+    let pid = cell
+        .propose(
+            &ProposalInput {
+                note: proposal,
+                mode: ProposalMode::Supersede(nid(1)),
+                client: None,
+                reason: None,
+            },
+            "mcp:agente",
+            &ProposeContext::default(),
+        )
+        .unwrap(/* test-only */)
+        .id
+        .unwrap(/* test-only */);
+    let accept = || DecisionInput {
+        action: DecisionAction::Accept { edited: None },
+        reason: None,
+        review: None,
+    };
+    let tag = format!("[taglio={cut_mid} di nuovo={decide_again}]");
+    wall.store(K + 3, Ordering::SeqCst);
+    let decision = cell.decide(&pid, &accept(), "user").unwrap(/* test-only */);
+    if cut_mid {
+        cell.compact(
+            head(&cell),
+            &engramma_core::cell::CompactOptions { keep_snapshot: false },
+        )
+        .unwrap(/* test-only */);
+    }
+    wall.store(K + 4, Ordering::SeqCst);
+    match cell.revert_decision(&decision, "ci ho ripensato", "user").unwrap(/* test-only */) {
+        RevertOutcome::Reverted { .. } => {}
+        other => panic!("l'annullamento doveva riuscire: {other:?}"),
+    }
+    if decide_again {
+        wall.store(K + 5, Ordering::SeqCst);
+        cell.decide(&pid, &accept(), "user").unwrap(/* test-only */);
+    }
+    assert!(
+        cell.verify().unwrap(/* test-only */).ok(),
+        "{tag} verify verde dopo la storia"
+    );
+    // l'oggetto intero com'è, poi la ricostruzione di `catch_up` — una
+    // nota per id, un passaggio solo — nell'ordine di `catch_up` (il
+    // bersaglio prima della proposta) e nel contrario
+    let live = whole_object_photo(&cell);
+    for order in [[nid(1), pid], [pid, nid(1)]] {
+        cell.rederive_notes(&order).unwrap(/* test-only */);
+        assert_eq!(
+            whole_object_photo(&cell),
+            live,
+            "{tag} l'oggetto intero cambia dopo la ricostruzione in ordine {order:?}"
+        );
+        assert!(
+            cell.verify().unwrap(/* test-only */).ok(),
+            "{tag} verify verde dopo la ricostruzione in ordine {order:?}"
+        );
+    }
+    live
+}
+
+#[test]
+fn a_cancelled_correction_across_the_cut_leaves_no_row_after_the_rebuild() {
+    let with_cut = decided_correction_story(true, false);
+    let without_cut = decided_correction_story(false, false);
+    assert_eq!(
+        with_cut, without_cut,
+        "la storia con il taglio produce l'oggetto intero della stessa storia senza taglio"
+    );
+    assert!(
+        !with_cut.iter().any(|r| r.starts_with("s ")),
+        "nessuna riga supersedes: {with_cut:?}"
+    );
+    let t = with_cut
+        .iter()
+        .find(|r| r.starts_with("n 01000000000000000000000001 "))
+        .unwrap(/* la riga del bersaglio c'è */);
+    assert!(t.contains(" active "), "il bersaglio è come era: {t:?}");
+}
+
+#[test]
+fn a_correction_decided_again_across_the_cut_keeps_its_row_after_the_rebuild() {
+    let with_cut = decided_correction_story(true, true);
+    let without_cut = decided_correction_story(false, true);
+    assert_eq!(
+        with_cut, without_cut,
+        "la storia con il taglio produce l'oggetto intero della stessa storia senza taglio"
+    );
+    assert!(
+        with_cut
+            .iter()
+            .any(|r| r.starts_with("s 01000000000000000000000003 01000000000000000000000001")),
+        "la riga della decisione che sta: {with_cut:?}"
+    );
+}
+
+#[test]
+fn a_standing_correction_below_the_cut_keeps_its_row_after_the_rebuild() {
+    // la storia fino all'annullamento no: la decisione sta, sopra il
+    // taglio non c'è nessuna parola sulla riga, e l'ancora la riporta
+    let run = |cut_mid: bool| -> Vec<String> {
+        let (cell, wall) = cell_with("ac");
+        cell.ingest_op(&shared_init("ancora/decisione-ferma"))
+            .unwrap(/* test-only */);
+        cell.set_policy(serde_json::json!({ "write": "propose" }), "cli")
+            .unwrap(/* test-only */);
+        wall.store(K + 1, Ordering::SeqCst);
+        cell.put_note(&note(1, "il mio colore preferito è il rosso [[Roma]]"), "user")
+            .unwrap(/* test-only */);
+        let mut proposal = note(3, "il mio colore preferito è il nero [[Roma]]");
+        proposal.status = Status::Quarantined;
+        wall.store(K + 2, Ordering::SeqCst);
+        let pid = cell
+            .propose(
+                &ProposalInput {
+                    note: proposal,
+                    mode: ProposalMode::Supersede(nid(1)),
+                    client: None,
+                    reason: None,
+                },
+                "mcp:agente",
+                &ProposeContext::default(),
+            )
+            .unwrap(/* test-only */)
+            .id
+            .unwrap(/* test-only */);
+        wall.store(K + 3, Ordering::SeqCst);
+        cell.decide(
+            &pid,
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: None,
+                review: None,
+            },
+            "user",
+        )
+        .unwrap(/* test-only */);
+        if cut_mid {
+            cell.compact(
+                head(&cell),
+                &engramma_core::cell::CompactOptions { keep_snapshot: false },
+            )
+            .unwrap(/* test-only */);
+        }
+        let live = whole_object_photo(&cell);
+        for order in [[nid(1), pid], [pid, nid(1)]] {
+            cell.rederive_notes(&order).unwrap(/* test-only */);
+            assert_eq!(
+                whole_object_photo(&cell),
+                live,
+                "[taglio={cut_mid}] l'oggetto intero cambia dopo la ricostruzione in ordine {order:?}"
+            );
+        }
+        assert!(
+            cell.verify().unwrap(/* test-only */).ok(),
+            "[taglio={cut_mid}] verify verde"
+        );
+        live
+    };
+    let with_cut = run(true);
+    assert_eq!(
+        with_cut,
+        run(false),
+        "la storia con il taglio produce l'oggetto intero della stessa storia senza taglio"
+    );
+}

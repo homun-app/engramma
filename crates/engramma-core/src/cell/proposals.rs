@@ -1319,8 +1319,7 @@ impl Cell {
     /// raise come back as the same errors.
     ///
     /// # Errors
-    /// [`CellError::Invalid`] when the id is not a decision, or its payload
-    /// was compacted away and the target cannot be reopened exactly;
+    /// [`CellError::Invalid`] when the id is not a decision;
     /// [`CellError::Db`] on SQL failures.
     pub fn revert_preview(&self, decision_op: &Ulid) -> Result<RevertPreview, CellError> {
         let inner = self.lock()?;
@@ -1813,11 +1812,29 @@ fn classify_revert(
         .map(|b| serde_json::from_str(&b))
         .transpose()
         .map_err(|e| CellError::Db(format!("bad decide payload: {e}")))?;
-    let target: Option<Ulid> = body
+    let mut target: Option<Ulid> = body
         .as_ref()
         .and_then(|b| b.get("target"))
         .and_then(Value::as_str)
         .and_then(|s| Ulid::from_string(s).ok());
+    // v0.6.24: the payload gone (a compaction forgot it) — the INDEX still
+    // names the target: a `decide` that accepted a correction indexes both
+    // objects, and the ids outlive any redaction. The cancel names it.
+    if target.is_none() {
+        let named: Option<String> = conn
+            .query_row(
+                "SELECT object FROM op_objects
+                 WHERE op_id = ?1 AND object LIKE 'note:%' AND object != ?2",
+                rusqlite::params![decision_op.to_string(), format!("note:{note}")],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        target = named
+            .as_deref()
+            .and_then(|o| o.strip_prefix("note:"))
+            .and_then(|t| Ulid::from_string(t).ok());
+    }
 
     // the registry row: absent means a purge already took this decision
     let reverted_by: Option<Option<String>> = conn
@@ -1979,24 +1996,33 @@ fn classify_revert(
         .as_ref()
         .and_then(|b| b.get("decision"))
         .and_then(Value::as_str)
-        == Some("accept");
+        == Some("accept")
+        // v0.6.24: with the payload gone, the registry says what it was
+        || (body.is_none()
+            && conn
+                .query_row(
+                    "SELECT decision FROM decisions WHERE op_id = ?1",
+                    [decision_op.to_string()],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .is_some_and(|d| d == "accept"));
+    // v0.6.24: the cancel writes no state on the target — its own
+    // operations decide it (`ops::reopen_target`) — so the photograph
+    // (`target_before`) is a trace: when the compaction took it, the
+    // cancel still NAMES the target, and the target replays. It used to
+    // be refused («cannot be reopened exactly; supersede again instead»):
+    // a cancel that reached the target only while its decision's payload
+    // survived, and left the corrected note closed for ever once the cut
+    // had taken it.
     let restore_target: Option<Value> = match target {
-        Some(_) if accepted => {
-            let before = body
-                .as_ref()
+        Some(t) if accepted => Some(
+            body.as_ref()
                 .and_then(|b| b.get("target_before"))
                 .filter(|v| !v.is_null())
-                .cloned();
-            match before {
-                Some(v) => Some(v),
-                None => {
-                    return Err(CellError::Invalid(format!(
-                        "the payload of decision {decision_op} was compacted away: the target \
-                         of {note} cannot be reopened exactly; supersede again instead"
-                    )));
-                }
-            }
-        }
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({ "id": t.to_string() })),
+        ),
         _ => None,
     };
     Ok(Classified::Revertable {

@@ -718,16 +718,19 @@ fn materialize_note_with(
         if forced.is_none() {
             // v0.6.24: a note with no operation above the cut keeps the
             // row the cut left — the frozen state, by definition. One
-            // shape escapes the anchor correction below (`correct_
-            // anchor_for_dominated_closing`): a closing at the cut whose
-            // cancel, above the cut, does NOT concern the note — the
-            // cancel of an engine up to the v0.6.12 carried no
-            // `restore_target` once the cut had taken the decision's
-            // payload, so the index never named the target. Today's
-            // engine refuses that cancel at creation (`classify_revert`:
-            // «supersede again instead»), so only such cells hold it, and
-            // the target stays as the artifact froze it: the declared
-            // limit of the cut, like the family of `open-defects.txt`.
+            // shape keeps it even when an operation comes, above the cut:
+            // a closing at the cut whose cancel does NOT name the note —
+            // the cancel every engine up to the v0.6.12 wrote without
+            // `restore_target`, once the cut had taken the decision's
+            // payload, so the index never named the target. That cancel
+            // reopens nothing, and its closing STANDS for the target
+            // (`the_ruling`): the anchor correction below leaves it, and
+            // the note stays as the artifact froze it — closed, with its
+            // row. Only such cells hold it: since the v0.6.24 a cancel
+            // names the target even without the payload (`classify_
+            // revert`: the index has the id), and the target replays.
+            // The declared limit of the cut, for the cells an older
+            // engine compacted.
             clear_pending(tx, object)?;
             return Ok(());
         }
@@ -859,6 +862,10 @@ fn materialize_note_with(
     } else {
         None
     };
+    // v0.6.24: which of the two answers — a PHOTOGRAPH is the state at
+    // the cut, and its `supersedes` rows may be a closing the tail above
+    // the cut undoes; the live rows are already what the tail left
+    let photographed = derived_anchor.is_some();
     let derived_anchor = derived_anchor.or(derived_live);
     // a purged note keeps nothing: not the note row, not its object
     let purged = note_purged_in_set(tx, id)?;
@@ -932,7 +939,8 @@ fn materialize_note_with(
         if let Some(json) = &derived_anchor
             && !purged
         {
-            ops::restore_derived_anchor(tx, id, json)?;
+            let supersedes = !photographed || !tail_undoes_a_closing(tx, id, cut)?;
+            ops::restore_derived_anchor(tx, id, json, supersedes)?;
         }
     } else if let Some((original, note)) = conflict_copy_state(tx, id)? {
         restore_conflict_copy(tx, id, &original, &note)?;
@@ -1772,6 +1780,36 @@ pub(crate) fn newest_closing_of(
     Ok(Some((op_id, closer, dominated)))
 }
 
+/// v0.6.24: EVERY closing of a note, as `newest_closing_of` reads them
+/// — the `supersede` or `decide` operation, its `seq`, and the closer in
+/// the OBJECT form — newest first.
+fn closings_of(
+    tx: &rusqlite::Transaction<'_>,
+    id: &Ulid,
+) -> Result<Vec<(String, i64, String, String)>, CellError> {
+    let mut stmt = tx.prepare(
+        "SELECT o.op_id, o.seq,
+                CASE WHEN o.note_id = ?1 THEN oo2.object
+                     ELSE 'note:' || o.note_id END,
+                o.kind
+         FROM ops o
+         JOIN op_objects oo1 ON oo1.op_id = o.op_id AND oo1.object = ?2
+         JOIN op_objects oo2 ON oo2.op_id = o.op_id
+              AND oo2.object != ?2 AND oo2.object LIKE 'note:%'
+         WHERE o.kind IN ('supersede', 'decide')
+           AND ((o.kind = 'supersede' AND o.note_id = ?1)
+                OR (o.kind = 'decide' AND o.note_id IS NOT NULL AND o.note_id != ?1))
+         ORDER BY o.seq DESC",
+    )?;
+    let rows: Vec<(String, i64, String, String)> = stmt
+        .query_map(
+            rusqlite::params![id.to_string(), format!("note:{id}")],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// v0.6.13 (M1): the state a note had BEFORE its newest closing — the
 /// photograph the closing operation itself took (a closing always
 /// photographs the old side), when the cell still holds it.
@@ -1817,12 +1855,19 @@ fn pre_closing_state(
 /// applies.
 ///
 /// v0.6.24 (A): the same for a closing at or below the cut whose DECISION
-/// the set annulled — the cancel sits above the cut, the closing's
-/// photograph below it stays: the anchor still says `superseded`, and the
-/// tail, where the closing is dominated, has nothing to un-close. The
-/// anchor only says `superseded` when nothing between the closing and the
-/// cut moved the status; when something did, the anchor carries that
-/// word already and this correction stays out of the way.
+/// does not stand — annulled by a cancel that sits above the cut, or
+/// lost to another decision — the closing's photograph below the cut
+/// stays: the anchor still says `superseded`, and the tail, where the
+/// closing is dominated, has nothing to un-close. The anchor only says
+/// `superseded` when nothing between the closing and the cut moved the
+/// status; when something did, the anchor carries that word already and
+/// this correction stays out of the way.
+///
+/// Every closing of the note at or below the cut is read, newest first:
+/// the note is closed, rightly, when ONE of them stands; when none does,
+/// it reopens to the state it had before the OLDEST that ever ruled — a
+/// decision that lost never closed anything, and its photograph shows
+/// the note as the ruling one had left it.
 fn correct_anchor_for_dominated_closing(
     tx: &rusqlite::Transaction<'_>,
     id: &Ulid,
@@ -1832,45 +1877,40 @@ fn correct_anchor_for_dominated_closing(
     if note.status != crate::format::Status::Superseded {
         return Ok(());
     }
-    let Some((op_id, _closer, dominated)) = newest_closing_of(tx, id)? else {
-        return Ok(());
-    };
-    let seq: Option<i64> = tx
-        .query_row("SELECT seq FROM ops WHERE op_id = ?1", [&op_id], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    if seq.is_none_or(|s| s > cut) {
-        // a dominated closing ABOVE the cut never applied: the anchor
-        // cannot embed it, and the tail will skip it on its own
-        return Ok(());
-    }
-    if !dominated {
-        // v0.6.24: not purged — annulled? Only a `decide` can be.
-        let (kind, proposal): (String, Option<String>) = tx
-            .query_row(
-                "SELECT kind, note_id FROM ops WHERE op_id = ?1",
-                [&op_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .unwrap_or_default();
-        let annulled = match (
-            kind.as_str(),
-            proposal.as_deref().and_then(|p| Ulid::from_string(p).ok()),
-        ) {
-            ("decide", Some(proposal)) => {
-                let decision =
-                    Ulid::from_string(&op_id).map_err(|_| CellError::Db("bad op id".into()))?;
-                decision_annulled_in_set(tx, &decision, &proposal)?
-            }
-            _ => false,
+    let mut reopen_with: Option<Ulid> = None;
+    for (op_id, seq, closer, kind) in closings_of(tx, id)? {
+        if seq > cut {
+            // a closing ABOVE the cut is the tail's: it applies there,
+            // or it is dominated there, on its own
+            continue;
+        }
+        let Some(op) = Ulid::from_string(&op_id).ok() else {
+            continue;
         };
-        if !annulled {
+        let closer = closer
+            .strip_prefix("note:")
+            .and_then(|n| Ulid::from_string(n).ok());
+        // does this closing stand? A supersede stands while its new note
+        // lives; a decision stands while it rules and nothing annuls it
+        let (stands, ruled) = match (kind.as_str(), closer) {
+            ("supersede", Some(new)) => (!note_purged_in_set(tx, &new)?, true),
+            ("decide", Some(proposal)) => {
+                let standing = decision_standing_in_set(tx, &op, &proposal)?;
+                (standing.stands(), standing != Standing::Lost)
+            }
+            _ => (true, true),
+        };
+        if stands {
             return Ok(());
         }
+        if ruled {
+            reopen_with = Some(op);
+        }
     }
-    if let Some(before) = pre_closing_state(tx, id, &op_id)? {
+    let Some(op_id) = reopen_with else {
+        return Ok(());
+    };
+    if let Some(before) = pre_closing_state(tx, id, &op_id.to_string())? {
         note.status = before.status;
         note.valid_to = before.valid_to;
     }
@@ -2050,46 +2090,172 @@ pub(crate) fn note_purged_in_set(
     Ok(n > 0)
 }
 
-/// v0.6.24 (A): does the SET annul this decision — does it hold a
-/// `revert_decision` that names it and took effect? The cancel that took
-/// effect is the FIRST one in the total order whose body is not `purged`;
-/// a later concurrent one is «the cancelled cancellation» and moves
-/// nothing (`apply_revert_decision`). Asked of the LOG — `ops` and its
-/// payloads, the same on every copy and on every road — never of the
-/// proposal's derived rows: a copy that replays the TARGET alone holds
-/// those from another time. A cancel whose payload the cut took away
-/// cannot be read: the frozen prefix is the declared limit of the cut.
-pub(crate) fn decision_annulled_in_set(
-    tx: &rusqlite::Transaction<'_>,
-    decision: &Ulid,
-    proposal: &Ulid,
-) -> Result<bool, CellError> {
+/// v0.6.24: the decisions of a proposal and their cancels, read as the
+/// SET holds them — the walk the proposal's own replay does with its
+/// registry (`ops::apply_revert_decision`), asked of the LOG: `ops` and
+/// its payloads, the same on every copy and on every road, where a copy
+/// that replays the TARGET alone holds no registry. A `decide` RULES when
+/// nothing rules at its place: the first in the total order; the others
+/// stay on record, «decisione superata», and never took effect. A cancel
+/// ENDS a ruling when it names the decision that rules there; a later
+/// concurrent one is «the cancelled cancellation», and the cancel of a
+/// decision that lost moves nothing. For the TARGET a ruling is annulled
+/// only by the cancel that NAMES it (`restore_target`): a cancel without
+/// it — every engine up to the v0.6.12 wrote none once the cut had taken
+/// the decision's payload — reopens nothing, and the closing it would
+/// have undone stands, as the artifact froze it. A cancel whose body is
+/// `purged` is audit only; one whose payload the cut took away cannot be
+/// read — the frozen prefix is the declared limit of the cut.
+#[derive(Default)]
+struct Ruling {
+    /// the decisions that ruled, by op id
+    ruled: Vec<Ulid>,
+    /// the cancels that took effect, by op id
+    effective: Vec<Ulid>,
+    /// the decisions an effective cancel NAMED, with the target: annulled
+    annulled: Vec<Ulid>,
+}
+
+fn the_ruling(tx: &rusqlite::Transaction<'_>, proposal: &Ulid) -> Result<Ruling, CellError> {
     let mut stmt = tx.prepare(
-        "SELECT o.op_id, p.body FROM ops o
+        "SELECT o.op_id, o.kind, p.body FROM ops o
          JOIN op_objects oo ON oo.op_id = o.op_id
          LEFT JOIN op_payloads p ON p.op_id = o.op_id
-         WHERE oo.object = ?1 AND o.kind = 'revert_decision'
+         WHERE oo.object = ?1 AND o.kind IN ('decide', 'revert_decision')
          ORDER BY o.hlc, o.op_id",
     )?;
-    let rows: Vec<(String, Option<String>)> = stmt
-        .query_map([format!("note:{proposal}")], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let rows: Vec<(String, String, Option<String>)> = stmt
+        .query_map([format!("note:{proposal}")], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    for (_, body) in rows {
-        // the proposal's id in the index says which cancels CONCERN it;
-        // only a body says which decision each one names
+    let mut ruling = Ruling::default();
+    let mut rules: Option<Ulid> = None;
+    for (op_id, kind, body) in rows {
+        let Ok(op) = Ulid::from_string(&op_id) else {
+            continue;
+        };
+        if kind == "decide" {
+            if rules.is_none() {
+                rules = Some(op);
+                ruling.ruled.push(op);
+            }
+            continue;
+        }
         let Some(body) = body else { continue };
         let Ok(body) = serde_json::from_str::<serde_json::Value>(&body) else {
             continue;
         };
-        let names = body
-            .get("decision")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|d| d == decision.to_string());
-        if !names {
+        if body.get("purged").and_then(serde_json::Value::as_bool) == Some(true) {
             continue;
         }
-        return Ok(body.get("purged").and_then(serde_json::Value::as_bool) != Some(true));
+        let named = body
+            .get("decision")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|d| Ulid::from_string(d).ok());
+        let names_the_target = body.get("restore_target").is_some_and(|v| !v.is_null());
+        if rules == named {
+            rules = None;
+            ruling.effective.push(op);
+            if let (Some(named), true) = (named, names_the_target) {
+                ruling.annulled.push(named);
+            }
+        }
+    }
+    Ok(ruling)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// it lost the total order: it never ruled, and never took effect
+    Lost,
+    /// it ruled, and a cancel that took effect annulled it
+    Annulled,
+    /// it rules, and nothing annuls it
+    Stands,
+}
+
+impl Standing {
+    pub(crate) fn stands(self) -> bool {
+        self == Self::Stands
+    }
+}
+
+/// v0.6.24 (A): the word of the set on a decision of a proposal
+/// (`the_ruling`). A decision that does not STAND never closed anything:
+/// its closing is a dominated half (`ops::apply_decide`), and the anchor
+/// under a cut must not freeze it (`correct_anchor_for_dominated_closing`).
+pub(crate) fn decision_standing_in_set(
+    tx: &rusqlite::Transaction<'_>,
+    decision: &Ulid,
+    proposal: &Ulid,
+) -> Result<Standing, CellError> {
+    let ruling = the_ruling(tx, proposal)?;
+    if !ruling.ruled.contains(decision) {
+        return Ok(Standing::Lost);
+    }
+    Ok(if ruling.annulled.contains(decision) {
+        Standing::Annulled
+    } else {
+        Standing::Stands
+    })
+}
+
+/// v0.6.24: did THIS cancel take effect? Asked by the half of the target
+/// (`ops::reopen_target`), which holds no registry: the proposal's own
+/// half asks its `reverted_by`, set once, and the two read the same.
+pub(crate) fn cancel_took_effect(
+    tx: &rusqlite::Transaction<'_>,
+    cancel: &Ulid,
+    proposal: &Ulid,
+) -> Result<bool, CellError> {
+    Ok(the_ruling(tx, proposal)?.effective.contains(cancel))
+}
+
+/// v0.6.24: does the tail above the cut hold a cancel that UNDOES a
+/// closing of this note's object — a `revert_decision` of this proposal
+/// that took effect and names its target? Then the `supersedes` rows of
+/// the object's anchor, frozen with the closing the cancel undid, must
+/// not come back: from that cancel on the row is the target's word alone
+/// (`ops::reopen_target` takes it back there, and a decision that stands
+/// after writes it again, in the target's half). A proposal rebuilt
+/// alone — or before its target, as the rebuild of `catch_up` does, one
+/// note per id — would bring back the link of a cancelled correction. A
+/// cancel without a target undoes nothing on the note (the closing
+/// stands, `the_ruling`): the rows come back as the artifact froze them.
+fn tail_undoes_a_closing(
+    tx: &rusqlite::Transaction<'_>,
+    id: &Ulid,
+    cut: i64,
+) -> Result<bool, CellError> {
+    let mut stmt = tx.prepare(
+        "SELECT o.op_id, p.body FROM ops o
+         LEFT JOIN op_payloads p ON p.op_id = o.op_id
+         WHERE o.note_id = ?1 AND o.kind = 'revert_decision' AND o.seq > ?2
+         ORDER BY o.hlc, o.op_id",
+    )?;
+    let rows: Vec<(String, Option<String>)> = stmt
+        .query_map(rusqlite::params![id.to_string(), cut], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    let ruling = the_ruling(tx, id)?;
+    for (op_id, body) in rows {
+        let Some(op) = Ulid::from_string(&op_id).ok() else {
+            continue;
+        };
+        if !ruling.effective.contains(&op) {
+            continue;
+        }
+        let names_the_target = body
+            .as_deref()
+            .and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
+            .is_some_and(|b| b.get("restore_target").is_some_and(|v| !v.is_null()));
+        if names_the_target {
+            return Ok(true);
+        }
     }
     Ok(false)
 }

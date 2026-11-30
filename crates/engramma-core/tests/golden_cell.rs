@@ -226,6 +226,32 @@ fn v0612_facts(cell: &Cell) {
         anchors.first().is_some_and(|n| n != "0"),
         "the migration back-filled the whole-object anchor of the proposal"
     );
+    // v0.6.24: the declared limit of the cut, and it is WHOLE. The cancel
+    // does not name the target, so it reopens nothing: the target stays
+    // as the artifact froze it — closed, with the row of the closing —
+    // and a rebuild of the target alone leaves it so (a cancel that does
+    // not name a note does not undo its closing: `material::the_ruling`).
+    let frozen = |cell: &Cell| -> Vec<String> {
+        let mut rows = cell
+            .debug_column(&format!(
+                "SELECT 'stato ' || status FROM notes WHERE id = '{}'",
+                nid(1)
+            ))
+            .unwrap(/* t */);
+        rows.extend(cell.debug_column("SELECT 'riga ' || new_id || ' ' || old_id FROM supersedes ORDER BY new_id, old_id").unwrap(/* t */));
+        rows
+    };
+    let before = frozen(cell);
+    assert!(
+        before.iter().any(|r| r == "stato superseded"),
+        "the target stays closed, as the artifact froze it: {before:?}"
+    );
+    cell.rederive_notes(&[nid(1)]).unwrap(/* t */);
+    assert_eq!(
+        frozen(cell),
+        before,
+        "a rebuild of the target alone leaves the frozen state whole"
+    );
     // and the purge of the tied target succeeds, leaving the queue
     cell.purge(&nid(1), "dato superato", "user:golden")
         .expect(/* t */ "the purge of the proposal's target succeeds");
