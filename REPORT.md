@@ -79,8 +79,13 @@ commit del REPORT (`release.yml`); la GitHub Release come per le altre; Homun: g
 qui sotto e in `per-homun.md`, **tutti i dispositivi insieme** (`sync/12`) — al primo
 accesso ogni cella ricostruisce le sue note dalle operazioni, una volta.
 
-**La build sul tag.** Il tag `fase-v0.6.24`, annotato e solo locale, è su questa pagina;
-`scripts/build-sha.sh` col repo sul tag: gli SHA nel commit che segue.
+**La build sul tag.** Il tag `fase-v0.6.24`, annotato e solo locale, punta a
+`cbb659c`. `scripts/build-sha.sh` col repo sul tag (costruisce su `cbb659c`):
+`engramma.darwin-arm64.node` 51 361 896 B, `2dd6ad02…8069cf`; `index.js`
+36 463 B, `d6764de2…7f3b61`; `index.d.ts` 33 689 B, `ef15b80f…ba6ded` (invariato
+dalla v0.6.22). Il tag resta lì: questo commit è sola documentazione. L'addon
+porta nel marchio il commit della build (`ENGRAMMA_BUILD_COMMIT`), e solo una
+build su `cbb659c` ridà questi SHA.
 
 **Il disco.** Mai sotto i 63 GB liberi. Da inizio tappa 2 (94 GB liberi, `target` 7,3 GB) a
 fine quarta caccia `target/` è cresciuta a 18 GB: le build di debug e release della fase, il
