@@ -2026,6 +2026,20 @@ fn ensure_entity(tx: &Transaction<'_>, name: &str) -> Result<(), CellError> {
     Ok(())
 }
 
+/// v0.6.24: does the set close `old` over `new` with a `supersede`
+/// operation? Then the row between them is that operation's word, in the
+/// old side's half — never the new note's declared list (`apply_put`).
+fn a_supersede_closes(tx: &Transaction<'_>, new: &Ulid, old: &Ulid) -> Result<bool, CellError> {
+    let n: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM ops o
+         JOIN op_objects oo ON oo.op_id = o.op_id
+         WHERE o.kind = 'supersede' AND o.note_id = ?1 AND oo.object = ?2",
+        rusqlite::params![old.to_string(), format!("note:{new}")],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<Applied, CellError> {
     if note.status == Status::Deleted {
         return Err(CellError::Invalid(
@@ -2096,6 +2110,17 @@ fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<Applied, Cell
     write_note(tx, &note, old.is_some(), false)?;
     reindex_note(tx, &note.id, old.as_ref())?;
     for old_id in &note.supersedes {
+        // v0.6.24: a pair the set closes with a `supersede` operation is
+        // the OLD side's word alone (`apply_supersede`, at the closing's
+        // place). The declared list is the note's claim, and that closing
+        // may have been held — the old note in the bin at its place: the
+        // row written here came back at every rewrite of the new note (the
+        // backfill of a device, a rebuild), after the old side's replay
+        // had taken it (the hunt's seed `6272777031475219297`: the live
+        // state and its reconstruction disagreed on the row)
+        if a_supersede_closes(tx, &note.id, old_id)? {
+            continue;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
             rusqlite::params![note.id.to_string(), old_id.to_string()],
@@ -4075,12 +4100,16 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
             // the row an accept that lost left on the device that wrote it
             // goes. A refusal that lost leaves the row of the decision that
             // won, as a lost accept does (`!stands`, above).
+            // On every road alike — the whole application of a local
+            // refusal (`Scope::Full`) and the target's replay — so that
+            // the live cell and its reconstruction read the same row
+            if let Some(target) = target
+                && scope.wants(&target)
+                && super::material::decision_standing_in_set(tx, &op.op_id, &id)?.stands()
+            {
+                take_back_the_row(tx, &id, &target)?;
+            }
             if !scope.wants(&id) {
-                if let Some(target) = target
-                    && super::material::decision_standing_in_set(tx, &op.op_id, &id)?.stands()
-                {
-                    take_back_the_row(tx, &id, &target)?;
-                }
                 return Ok(Applied::Whole);
             }
             let Some(old) = read_note(tx, &id)? else {
@@ -4270,10 +4299,6 @@ fn apply_revert_decision(
 /// the schema and the format do not change, and it still names the
 /// target's object in the index; it no longer decides anything.
 ///
-/// What the half still does: the `supersedes` row the decision wrote goes
-/// in BOTH halves — since the v0.6.24 the row is the target's word alone
-/// (`apply_decide` writes it in the target's half), and the proposal's
-/// materialization KEEPS it: a proposal reconstructed alone must not
 /// What the half still does — in the TARGET's half alone (v0.6.24: the
 /// `supersedes` row is the target's word — `apply_decide` writes it
 /// there, and the proposal's materialization keeps it): it takes back the
@@ -4305,6 +4330,19 @@ fn reopen_target(
         .and_then(|s| Ulid::from_string(s).ok())
         .ok_or_else(|| CellError::Invalid(format!("op {}: bad restore_target", op.op_id)))?;
     if !scope.wants(&t_id) {
+        return Ok(Applied::Whole);
+    }
+    // v0.6.24: nor on a LOCAL write's fast path — the whole operation,
+    // `Scope::Full`. The target's replay does this half, right after
+    // (`material::replay_the_restored_target`), as the arrival's does
+    // (`material::arrive` never hands a cancel's target to the fast
+    // path). Running here it photographed the target as the fast path
+    // found it — still closed by the decision the cancel annuls — and
+    // under a cut that photograph was the anchor, written back byte for
+    // byte over the one the replay took: the live cell and its
+    // reconstruction disagreed on that row (the hunt's seed
+    // `16763048165811052290`)
+    if matches!(scope, Scope::Full) {
         return Ok(Applied::Whole);
     }
     if let Some(proposal) = op.note_id

@@ -3127,6 +3127,20 @@ fn the_revert_family_seeds_stay_green() {
     }
 }
 
+/// v0.6.24: the seed of the phase's second hunt (`16763048165811052290`,
+/// `.caccia/20261201-010352`; it does not fall on the tag). A correction
+/// accepted ON a cut with a copy file, then cancelled LOCALLY above it:
+/// the local write's fast path photographed the target still closed —
+/// the cancel's own half, run whole — and that photograph was the anchor
+/// of the target's replay, written back byte for byte over the one the
+/// replay took. `verify`, which rebuilds the tail with `arrive`, disagreed
+/// on that row. Since, the target's half of a cancel is the target's
+/// replay's alone, on every road (`ops::reopen_target`).
+#[test]
+fn the_hunt_seed_of_the_local_cancel_under_a_cut_stays_green() {
+    quarantine_exits_only_by_decision_body(16_763_048_165_811_052_290);
+}
+
 /// v0.6.24: the THIRD form of the revert family, declared in the v0.6.23
 /// (`open-defects.txt`; the gate of that phase found it at the 671st case
 /// and the suite at 2 048 on the same seed). Two devices. A proposes P and

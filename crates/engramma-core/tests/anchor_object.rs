@@ -1037,3 +1037,83 @@ fn a_cancelled_accept_under_the_cut_reopens_under_a_lost_decisions_shadow() {
         );
     }
 }
+
+/// v0.6.24: un cancel LOCALE sotto il taglio, col file di copia. La via
+/// rapida della scrittura locale applicava l'operazione intera, e la sua
+/// metà del bersaglio fotografava T ancora `superseded` — chiusa dalla
+/// decisione che il cancel annulla; quella fotografia era la prima sopra
+/// il taglio, dunque l'ancora, e tornava byte per byte sopra quella che
+/// il replay del bersaglio aveva appena preso. `verify` con il file di
+/// copia ricostruisce la coda con `arrive`, che al cancel non paga la via
+/// rapida sul bersaglio: le due parti divergevano su quella riga (il seme
+/// della caccia `16763048165811052290`). Ora la metà del bersaglio è del
+/// solo replay del bersaglio, su ogni strada.
+#[test]
+fn a_local_cancel_under_a_cut_with_a_copy_file_verifies() {
+    let (cell, wall) = cell_with("ac");
+    cell.ingest_op(&shared_init("ancora/cancel-locale"))
+        .unwrap(/* test-only */);
+    cell.set_policy(serde_json::json!({ "write": "propose" }), "cli")
+        .unwrap(/* test-only */);
+    wall.store(K + 1, Ordering::SeqCst);
+    cell.put_note(&note(1, "il mio colore preferito è il rosso [[Roma]]"), "user")
+        .unwrap(/* test-only */);
+    wall.store(K + 2, Ordering::SeqCst);
+    cell.put_note(&note(5, "una nota da purgare [[Roma]]"), "user")
+        .unwrap(/* test-only */);
+    let mut proposal = note(3, "il mio colore preferito è il nero [[Roma]]");
+    proposal.status = Status::Quarantined;
+    wall.store(K + 3, Ordering::SeqCst);
+    let pid = cell
+        .propose(
+            &ProposalInput {
+                note: proposal,
+                mode: ProposalMode::Supersede(nid(1)),
+                client: None,
+                reason: None,
+            },
+            "mcp:agente",
+            &ProposeContext::default(),
+        )
+        .unwrap(/* test-only */)
+        .id
+        .unwrap(/* test-only */);
+    wall.store(K + 4, Ordering::SeqCst);
+    let decision = cell
+        .decide(
+            &pid,
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: None,
+                review: None,
+            },
+            "user",
+        )
+        .unwrap(/* test-only */);
+    // the cut ON the decision, with the copy file
+    cell.compact(
+        head(&cell),
+        &engramma_core::cell::CompactOptions { keep_snapshot: true },
+    )
+    .unwrap(/* test-only */);
+    wall.store(K + 5, Ordering::SeqCst);
+    let _ = cell.set_status(&nid(5), Status::Quarantined, "user");
+    wall.store(K + 6, Ordering::SeqCst);
+    let _ = cell.purge(&nid(5), "fuori strada", "user");
+    wall.store(K + 7, Ordering::SeqCst);
+    match cell.revert_decision(&decision, "ci ho ripensato", "user").unwrap(/* test-only */) {
+        RevertOutcome::Reverted { .. } => {}
+        other => panic!("l'annullamento doveva riuscire: {other:?}"),
+    }
+    assert_eq!(
+        cell.get(&nid(1)).unwrap(/* test-only */).status,
+        Status::Active,
+        "il cancel arriva al bersaglio anche senza il payload"
+    );
+    let report = cell.verify().unwrap(/* test-only */);
+    assert!(
+        report.ok(),
+        "la fotografia del bersaglio sotto il cancel è quella del replay: {:?}",
+        report.mismatch
+    );
+}

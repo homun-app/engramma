@@ -2071,6 +2071,64 @@ fn a_closing_written_over_a_lapide_does_not_reopen_it() {
     }
 }
 
+/// v0.6.24: the declared list is not a second writer of the row. T is in
+/// the bin; T2, which declares `supersedes: [T]`, corrects it blindly: the
+/// closing is held, no row (above). Then T2 is written again as it is —
+/// the backfill of a device, or a rebuild of T2 alone: its `put` used to
+/// write the row from the DECLARED list, and the link of a held closing
+/// came back — in the reconstruction (T first: it takes the row; T2
+/// after: it puts it back), never in the live cell. The pair has a
+/// `supersede` operation: the row is the old side's word alone.
+#[test]
+fn the_declared_list_does_not_write_the_row_of_a_held_closing() {
+    let (a, b) = two_devices("v0624-la-lista-dichiarata");
+    let t = note("Fabio lavora a Milano.");
+    a.at(1);
+    a.put_note(&t, "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    a.at(2);
+    a.delete_note(&t.id, "cli").unwrap(/* t */);
+    let mut t2 = note("Fabio lavora a Torino.");
+    t2.supersedes = vec![t.id];
+    b.at(3);
+    b.supersede(&t.id, &t2, None, "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+    // T2 again as it is, with its declared list, from both devices
+    a.at(4);
+    let again = a.get(&t2.id).unwrap(/* t */);
+    assert_eq!(again.supersedes, vec![t.id], "the claim stays in the note");
+    a.put_note(&again, "cli").unwrap(/* t */);
+    b.at(5);
+    b.put_note(&b.get(&t2.id).unwrap(/* t */), "cli").unwrap(/* t */);
+    sync_all(&[&a, &b]);
+
+    for (name, cell) in [("A", a.as_cell()), ("B", b.as_cell())] {
+        assert_eq!(
+            status_of(cell, &t.id),
+            Status::Deleted,
+            "{name}: the lapide stays"
+        );
+        assert_eq!(
+            status_of(cell, &t2.id),
+            Status::Active,
+            "{name}: the new note lives"
+        );
+        assert!(
+            standing_supersedes(cell).is_empty(),
+            "{name}: nothing corrects a note in the bin: {:?}",
+            standing_supersedes(cell)
+        );
+        let (rebuilt, _) = cell.rematerialize_for_test().unwrap(/* t */);
+        assert_eq!(
+            cell.replicated_digest().unwrap(/* t */),
+            rebuilt,
+            "{name}: the live state is not what the set derives object by object"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{name}: {:?}", report.mismatch);
+    }
+}
+
 /// v0.6.24 (d): a write over a lapide brings the note back to the state it
 /// had BEFORE the lapide, derived from the set — never a state computed
 /// from its confidence. In three steps on one device: the user puts T in

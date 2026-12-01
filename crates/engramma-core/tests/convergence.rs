@@ -3173,9 +3173,14 @@ fn the_lapide_reopened_writes_active_over_a_quarantine() {
 
 type FleetBody = fn(u64) -> Result<(), proptest::test_runner::TestCaseError>;
 
-/// v0.6.24: the seeds of the phase's first hunt (`CACCIABASE=5002c76`,
-/// `.caccia/20261130-222855`, stopped when its red was read), fixed cases
+/// v0.6.24: the seeds of the phase's two hunts (`CACCIABASE=5002c76`;
+/// `.caccia/20261130-222855`, stopped when its red was read, and
+/// `.caccia/20261201-010352`, on the code that fixed it), fixed cases
 /// from here — on four properties at once, each alone inside a catch.
+/// The second hunt's, `6272777031475219297`: a closing held by the lapide
+/// rule (the old note in the bin at its place), whose row the new note's
+/// DECLARED list wrote again at every rewrite of the note — the link came
+/// back in the reconstruction (`ops::apply_put`).
 /// One red of the engine: the new side of a closing still wrote the
 /// `supersedes` row, and to know whether the closing had applied it read
 /// the old side's photograph — which the rollback of a later lapide
@@ -3198,6 +3203,7 @@ fn the_hunt_seeds_of_v0624_stay_green() {
         4_127_274_168_602_749_222,
         4_127_273_922_598_038_512,
         4_127_273_922_597_803_904,
+        6_272_777_031_475_219_297,
     ] {
         let bodies: [(&str, FleetBody); 4] = [
             ("the_fleet_converges", the_fleet_converges_body),
@@ -3225,7 +3231,7 @@ fn the_hunt_seeds_of_v0624_stay_green() {
     }
     assert!(
         fallen.is_empty(),
-        "{} of 16 cases fell:\n{}",
+        "{} of 20 cases fell:\n{}",
         fallen.len(),
         fallen.join("\n")
     );
