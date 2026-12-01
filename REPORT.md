@@ -5,153 +5,88 @@ fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-a
 
 ## v0.6.24 — dalla quarantena si esce solo per decisione, anche annullando
 
-2026-11-30. Base `main` @ `5002c76`; esce come `0.6.24-beta.1`. **La fase è
-alla tappa 1**: diagnosi, regola, inventario e prove — rosse sul codice di
-oggi, verdi con la correzione. La correzione aspetta il via del revisore.
-Il resto (il banco, i riferimenti al codice, lo schizzo della correzione,
-le domande) in `v0624-inventario.md`, fuori dal repo.
+2026-12-01. Base `main` @ `5002c76`; esce come `0.6.24-beta.1`. Schema, registro e contratti
+MCP e JS non cambiano (la CLI: `no_effect` in `revert --dry-run --json`, un rifiuto in meno);
+**la sync passa a `sync/12`**, tutti i dispositivi insieme, e al primo accesso in scrittura ogni
+cella sotto le regole 11 si ricostruisce (come nella v0.6.22). Il resto in `v0624-inventario.md`,
+fuori dal repo.
 
-**La diagnosi** del seme `2339631127619409434` di `quarantine_exits_only_
-by_decision` (dichiarato nella v0.6.23): la traccia riletta e la storia a
-mano (`registri/v0624/banco-*.log`). **La radice è confermata, ed è
-doppia.** (1) *La fotografia.* `decide`
-scrive nel corpo dell'operazione `target_before`: lo stato del bersaglio
-come lo tiene chi decide, in quel momento, sul suo dispositivo
-(`decide_locked`). L'annullamento lo copia in `restore_target`
-(`classify_revert`) e `reopen_target` (`cell/ops.rs`) lo scrive sulla riga
-del bersaglio senza guardare che cosa il bersaglio è diventato. È una riga
-di un altro momento portata in un corpo: la classe della v0.6.22. (2) *La
-guardia.* «Mai sopra una correzione umana» (DESIGN § 8.5) si chiede in
-`classify_revert` sul **seq locale d'arrivo**. A e B tengono lo stesso
-insieme e `revert_preview` risponde `Revertable` su A — dove l'annullamento
-dell'accetto di P ha seq 6 e l'accetto di P2 seq 7, benché nell'ordine
-totale venga dopo — e `Conflict` su B. La guardia non ferma la storia e non
-può: un dispositivo non vede ciò che non ha ricevuto; la stessa storia,
-scrivendo l'annullamento dove è lecito, dà lo stesso insieme. La regola sta
-nel rigioco. Nel seme: l'accetto di P2 chiude P; l'accetto di P è
-annullato (P in coda, DOPO nell'ordine totale); l'annullamento dell'accetto
-di P2 riapre P dalla fotografia: `active` con la coda `reverted`, `verify`
-verde.
+**Il difetto** (`2339631127619409434`, dichiarato nella v0.6.23). A propone P e l'accetta, propone
+P2 (correzione di P), B accetta P2 fotografando P `active`; A, che non ha quell'accetto, rimanda P
+in coda; annullato anche l'accetto di P2, l'annullamento riscrive la fotografia sopra P: `active`,
+coda `reverted`, nessuna decisione dopo. Radice doppia: la fotografia di chi decide
+(`target_before` → `restore_target`) e la guardia «mai sopra una correzione umana», letta sul seq.
 
-**Quattro forme sorelle, tutte a mano** (`tests/proposals.rs`, oggi
-rosse). Uno **stato dell'utente** scritto dopo la decisione e non visto da
-chi ha deciso: l'annullamento lo sovrascrive e la nota esce dalla quarantena
-senza una decisione dopo il suo ingresso. Una **seconda correzione** che sta
-sul bersaglio: l'annullamento riapre la nota dalla fotografia SOTTO la
-correzione — due versioni attive di un fatto, con la riga `supersedes` in
-piedi (la forma che la F3 della v0.6.18 chiudeva alla creazione).
-L'**annullamento che arriva prima della decisione** che nomina: sul
-ricevente nulla era stato chiuso, e la fotografia fa uscire la nota dalla
-coda. Un `confirm` umano **trattenuto** perché la nota era chiusa (il banco,
-storia 3a): l'annullamento scrive la fotografia e la parola umana, che
-aveva risposto Ok, sparisce.
+**La regola (A): la chiusura annullata non ha mai chiuso.** Un `accept` che l'insieme tiene per
+annullato non chiude nella metà del bersaglio — metà dominata (come K1): fotografa e consuma lo
+slot, nessuno stato; il cancel non scrive sul bersaglio, il suo arrivo lo rimaterializza;
+`target_before` resta come traccia. Con lei: **(b)** il cancel di una decisione che ha perso
+l'ordine totale non ha effetto (`no_effect`); **(c)** una chiusura scritta dove la nota era viva
+non la riapre dal cestino (`LAPIDE_WORDS`); **(d)** chi scrive sopra una lapide torna allo stato
+che la nota aveva prima (la fotografia della lapide); **(a)** la guardia del revert legge l'ordine
+totale.
 
-**La regola che propongo: (A), derivare — «la chiusura annullata non ha
-mai chiuso».** Sull'**insieme**: una `decide` con `accept` e bersaglio T è
-annullata quando l'insieme tiene un suo `revert_decision` efficace (il primo
-nell'ordine totale che la nomina). Nella metà di T una chiusura annullata
-non si applica — come la chiusura di un chiudente purgato (K1): fotografa
-il pre-stato e consuma il suo slot di versione (L1: la numerazione non
-cambia su nessuna copia), non chiude, non scrive la riga `supersedes`. Lo
-stato di T è ciò che danno le sue altre operazioni, nell'ordine totale: la
-(A) della spec, letterale. La metà di T dell'annullamento non scrive più
-stato: fotografa, consuma lo slot, toglie la riga `supersedes` (entrambe le
-metà, come oggi). L'arrivo di un `revert_decision` rimaterializza il
-bersaglio, come l'arrivo di una purga i suoi co-oggetti: la dominazione
-della chiusura nasce con l'annullamento. `restore_target` resta nel corpo
-(lo schema e il formato non cambiano); la derivazione non lo legge più.
+**Trovato facendo** (i semi sono casi fissi; i dettagli in `v0624-inventario.md` § 15–21).
+(1) **La riga `supersedes` è del solo lato che chiude**: due versioni di (c) la decidevano nella
+metà della nota nuova (dalla riga della vecchia «com'è adesso», poi da una fotografia che una
+lapide cieca riscrive — caccia `10444437632848138666`), e la riscriveva la lista dichiarata della
+nota nuova (caccia `6272777031475219297`). (2) L'oracolo oggetto per oggetto ha trovato due buchi
+nella metà del bersaglio (`17cee71`); la caccia, tre rossi di un giudice i cui raffinamenti non
+erano nei commit (`5558558`). (3) **Il taglio**: sopra un taglio sulla decisione il payload è via e
+il cancel non nominava il bersaglio (il rifiuto di `188f8ee` non scattava mai): la nota restava
+chiusa. Ora il cancel la nomina dall'indice e la nota deriva il suo stato — la regola (A) fino in
+fondo, tenuta su scelta del revisore; un cancel senza nome (le celle vecchie) non riapre; l'ancora
+della proposta non riporta la riga annullata; il cancel locale lascia il bersaglio al suo replay
+(caccia `16763048165811052290`). (4) **La parola dell'insieme sulla decisione** (`the_ruling`:
+persa, annullata, sta): l'accetto perso chiudeva, il suo cancel toglieva la riga al vincitore, il
+rifiuto che sta lasciava la riga dello sconfitto. (5) Sotto il taglio M1 legge ogni chiusura.
 
-| caso | oggi | (A) deriva | (B) la fotografia, se nulla l'ha toccata |
-|---|---|---|---|
-| il seme: P torna in coda dopo la chiusura, poi l'annullamento | P `active`, coda `reverted` | in coda | in coda |
-| uno stato dell'utente DOPO la decisione, non visto | `active`: esce senza decisione | lo stato dell'utente | lo stato dell'utente |
-| uno stato dell'utente PRIMA della decisione nell'ordine totale, non visto | `active` | lo stato dell'utente | **`active`**: dopo la decisione non è venuto nulla |
-| un `confirm` umano fra la chiusura e l'annullamento, trattenuto | in quarantena: la parola umana sparita | `active`: la conferma atterra | `superseded` senza chiudente — o, con una clausola, la parola umana sparita |
-| una seconda correzione fra la chiusura e l'annullamento | **due fatti attivi**, riga in piedi | la seconda corregge | la seconda corregge |
-| l'annullamento arriva prima della decisione | `active` sul ricevente | non si muove | `active`, salvo una clausola |
-| la purga della proposta dopo l'annullamento | `active`: il revert censurato porta la fotografia | in coda | in coda |
-| un taglio fra la chiusura e l'annullamento | `active` | in coda; sotto il taglio, l'ancora corretta | in coda, leggendo gli scheletri |
-| chiusura e annullamento sotto un taglio di un motore vecchio | congelato `active` | congelato (il limite dichiarato) | congelato |
-| costo | — | una rimaterializzazione del bersaglio per annullamento | una query per annullamento |
+**I denti** (`v0624-dente.sh`, fuori dal repo; `dente-5.out`; 18 mutazioni, tutte mordono):
 
-**(B) valutata onestamente.** Costa meno, non tocca la dominazione, e
-chiude il seme e due sorelle. Ma è la quarta toppa sulla fotografia
-(v0.6.14, v0.6.19, v0.6.23): le altre due le chiude con due clausole
-nuove — le operazioni trattenute non contano; senza la decisione non si
-riapre — e un caso resta senza: la
-fotografia è la vista di chi ha deciso, non lo stato del bersaglio al posto
-della decisione nel rigioco, e M3 non lo vede perché conta quell'accetto
-come un'uscita legittima. E il suo predicato («operazione sul ciclo di vita
-del bersaglio») deve ripetere la semantica del motore: una regola in più da
-tenere giusta, quella che la v0.6.22 scelse di non scrivere.
+| il pezzo spento | cade |
+|---|---|
+| `foto`, `foto-guardia` | `foto` da sola: sei test a mano del revert; il caso fisso resta verde (la guardia (a) rifiuta quel cancel alla creazione). `foto-guardia`: **il caso fisso**, col messaggio della dichiarazione parola per parola; sette test a mano |
+| `chiusura` | `a_closing_written_over_a_lapide_does_not_reopen_it`; `the_declared_list_does_not_write_the_row…`; la flotta con le decisioni a 512 casi, minimo `15521714211128550772` |
+| `riapertura` | `a_write_over_a_lapide_brings_the_note_back…`. Il caso fisso della flotta resta verde: il giudice dichiara l'angolo della lapide cieca, e quella storia dà `active` anche con la regola |
+| `perdente`, `guardia` | `a_cancel_of_a_decision_that_lost_the_total_order_moves_nothing`, `the_cancel_of_a_lost_decision_takes_not_the_row…`; `the_guard_of_a_cancel_reads_the_total_order…` |
+| `riga`, `riga-preclean` | `the_supersedes_row_is_the_old_sides_word_alone`; `a_supersede_below_the_cut_survives…` e le celle d'oro; sotto `riga-preclean` anche quattro test a mano, tre del taglio, 6 casi su 20 dei semi |
+| `riga-ancora`, `riga-cancello` | i due test del cancel attraverso il taglio; `a_new_decision_after_a_cancelled_one_keeps_its_row`, due del revert, tre del taglio |
+| `efficace`, `persa`, `rifiuto` | `the_cancel_of_a_lost_decision_takes_not_the_row…`; `an_accept_that_lost_the_total_order_closes_nothing` (sotto `persa` e `rifiuto`) |
+| `via-rapida`, `senza-payload` | il seme fisso di `props` e `a_local_cancel_under_a_cut_with_a_copy_file_verifies`; tre test del taglio (questo fra tutti) |
+| `lista-dichiarata`, `senza-nome`, `solo-lultima` | `the_declared_list_does_not_write_the_row…` e `the_hunt_seeds_of_v0624_stay_green`; `a_cancel_that_does_not_name_the_target_leaves_the_closing`; `a_cancelled_accept_under_the_cut_reopens_under_a_lost_decisions_shadow` |
 
-**Le altre forme della famiglia, la purga, il taglio, il costo.** I semi
-della v0.6.14 e della v0.6.19 (`the_revert_family_seeds_stay_green`, verdi
-oggi) sono l'annullamento di un RIFIUTO, che non chiuse nulla: con la (A)
-la metà del bersaglio non scrive più stato, quindi restano chiusi per
-costruzione; da tenere verdi nella tappa 2. La purga domina già la chiusura del chiudente
-purgato: la (A) è la stessa parola; cambia una storia già scritta, la purga
-della proposta DOPO l'annullamento — **l'ALPN sale a `sync/12` e le regole a
-12** (nessuna proprietà dice che nessuna storia cambia stato: il seme per
-primo cambia). Sotto il taglio, la correzione di M1
-(`correct_anchor_for_dominated_closing`) si estende da «chiudente purgato»
-a «decisione annullata»: stato e validità dalla fotografia che la chiusura
-stessa prese al suo posto nel rigioco, una funzione dell'insieme. Sotto un
-taglio fatto da un motore vecchio lo stato sbagliato resta congelato: il
-limite che il DESIGN dichiara, la famiglia del taglio. Il costo: un
-annullamento è un atto umano raro e paga una rimaterializzazione del solo
-bersaglio, come un arrivo fuori ordine; nessun percorso caldo cambia, niente
-misure.
+**Le prove.** Suite del workspace col seme del CI (128 casi), sul codice del tag: **95
+binari, 832 test, 0 caduti, 12 ignorati** (`ENGRAMMA_SKIP_MODEL_TESTS=1`, come nel CI);
+`golden_cell` verde, `v043`, `v0612` e `v0621-lapide` comprese. Contratto JS sull'addon
+della versione (`npm test`): **71 pass, 0 falliti**. `cargo fmt --all --check` e `cargo
+clippy --all-targets --locked -- -D warnings` puliti a ogni commit di codice e sul codice
+del tag. **Flotta con le decisioni e giudice di M3 verde a 512 in debug, 2 048 e 4 096 in
+release** (`t4-flotta-*.log`). `engramma-embed` non è corsa da sola coi modelli veri: la
+fase non la tocca.
 
-**L'inventario** di chi ripristina uno stato da una fotografia — solo
-l'elenco (il perché di ognuno in `v0624-inventario.md`, § 4). *Non sicure:*
-`reopen_target` ← `restore_target` ← `target_before` — il difetto — e la
-censura della purga, che tiene `restore_target` nel revert censurato.
-*Sicure, perché fotografano la STESSA nota al suo posto nel rigioco, mai un
-altro dispositivo:* l'ancora al taglio e `restore_derived_anchor` (M1),
-`pre_closing_state` e la riapertura di `purge_state`, il `restore`
-dell'utente, `replace_note_state`, `restore_conflict_copy`,
-`rebuild_from_file`, i valori nei corpi (`target_closing`, `valid_to`).
-*Nessuna fotografia, ma neppure una derivazione:* `reopen_tombstone`, che
-scrive `active` (o la quarantena di una `external`) — sotto, (d).
+**La caccia** (`CACCIABASE=5002c76`, quattro corse). La prima, ferma al primo rosso
+letto: 8 verdi, 4 rossi — la riga (1) e il giudice (2). La seconda, sul codice
+corretto: 31 verdi, 2 rossi, nessuno sul tag — (1) in due forme nuove; corretti
+(`dbaf9ec`). La terza, su quel codice: **32 verdi, 1 rosso che cade sul tag** — la
+famiglia del taglio di `open-defects.txt`, seme `16922671521162889620`, dichiarato
+(`d192c46`). La quarta, sul codice del tag (`d192c46`, 6 758 s): **33 proprietà
+verdi e la suite a 2 048 verdi — 0 rossi.** I semi delle corse che hanno corretto
+qualcosa sono casi fissi (`the_hunt_seeds_of_v0624_stay_green`, più il seme del cancel
+locale in `props`).
 
-**Trovato facendo** (`v0624-inventario.md`, § 5; deciderà il revisore).
-(a) La guardia di `classify_revert` sul seq: corretta in ordine totale in
-un commit a parte, o dichiarata. (b) **Annullare una decisione PERDENTE
-muove la proposta**: due decisioni concorrenti, l'annullamento del rifiuto
-perdente rimanda la proposta in coda mentre l'accetto vincente resta nel
-registro; dall'API del nucleo e dalla CLI, non dal binding JS. (c) **Una
-chiusura scritta alla cieca sopra una lapide la riapre `superseded`**: un
-accetto o un `supersede` scritti dove la nota era viva arrivano dove è nel
-cestino e la chiudono; `verify` verde, `judge_the_lapide` la lascia passare.
-(d) **Una scrittura sopra una lapide riapre `active` una nota che era in
-quarantena** — l'ha trovato M3 entrato nel giudice della flotta, al 161°
-caso di 512 (seme `1223680743195100750`, minimo `4313267177894952782`); in
-tre passi su un dispositivo: quarantena (`setStatus`), `delete`, una patch
-del corpo. Una `external` torna in quarantena, una `stated` che un umano ha
-messo in quarantena no. La flotta non giudicava M3 e la proprietà a una
-cella non ha il braccio `delete_note`: nessuna storia l'aveva chiesto.
-**(c) e (d) si raggiungono dal binding JS** (`decide()`, `delete`,
-`setStatus`, `patch`): l'API stabile promette che nessun difetto aperto lo
-sia. (a) e (b) no: `revertDecision` non c'è.
+**Il rilascio.** Push di `main` (fino al commit degli SHA); tag `v0.6.24-beta.1` sul
+commit del REPORT (`release.yml`); la GitHub Release come per le altre; Homun: gli SHA
+qui sotto e in `per-homun.md`, **tutti i dispositivi insieme** (`sync/12`) — al primo
+accesso ogni cella ricostruisce le sue note dalle operazioni, una volta.
 
-**Le prove** (tappa 1), col seme del CI (128 casi; `convergence` anche a
-512): nei tre file toccati **74 verdi, 6 rossi**. Rossi, e devono restarlo
-finché la correzione non arriva: il caso fisso in `props.rs`
-(`the_declared_defect_of_v0623_the_target_reopens_from_a_photograph`: il
-messaggio della dichiarazione, parola per parola) e i quattro a mano di
-`proposals.rs`; il sesto è il (d), `the_fleet_with_decisions_converges` a
-512 (a 128 verde), col suo caso fisso ignorato, rosso a mano. **M3 entra
-nel giudice della flotta**: non c'era. Il giudice è ora
-`common::quarantine_violations` — uno per `props.rs` (panic con lo stesso
-testo di sempre) e per la flotta, che lo chiede a ogni dispositivo; lì
-decide chiunque (decide attraverso l'API del nucleo, che non guarda la
-classe), quindi si giudica la struttura, non la classe. Verdi, e devono
-restarlo: `the_revert_family_seeds_stay_green`,
-`quarantine_exits_only_by_decision` (128),
-`the_decisions_fleet_seeds_stay_green`. `cargo fmt --all --check` e
-`cargo clippy --all-targets --locked -- -D warnings` puliti; il resto
-della suite non è corso, nessun motore è cambiato.
+**La build sul tag.** Il tag `fase-v0.6.24`, annotato e solo locale, è su questa pagina;
+`scripts/build-sha.sh` col repo sul tag: gli SHA nel commit che segue.
+
+**Il disco.** Mai sotto i 63 GB liberi. Da inizio tappa 2 (94 GB liberi, `target` 7,3 GB) a
+fine quarta caccia `target/` è cresciuta a 18 GB: le build di debug e release della fase, il
+worktree dei denti. `cargo sweep --maxsize 15GB` con la cartella esplicita (punto 7) ne ha
+tolte 7 GB; le due cartelle di `relay_cli.rs` sono andate con `cargo clean` a cartella
+esplicita. A fine fase **88 GB liberi, `target` 13 GB**.
 
 ## v0.6.23 — la scrittura dell'agente sopra la parola dell'umano
 
