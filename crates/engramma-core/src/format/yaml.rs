@@ -382,14 +382,20 @@ mod tests {
             ("a".into(), YamlValue::Str("z".into())),
         ]);
         let j = v.to_json();
-        // serde_json maps are sorted: the canonical JSON form is stable.
-        assert_eq!(j.to_string(), r#"{"a":"z","b":1}"#);
-        // Order is not preserved through JSON (callers that need order use
-        // arrays of pairs); values survive.
+        // the canonical JSON form is stable whatever order the map holds
+        // (v0.7.0: written by `ops::canonical_json`, no longer a property
+        // of serde_json's maps)
+        assert_eq!(crate::cell::ops::canonical_json(&j), r#"{"a":"z","b":1}"#);
+        // The order after a JSON round trip is NOT a contract (callers that
+        // need order use arrays of pairs): sorted under a BTreeMap, the
+        // insertion order under an insertion-ordered map (serde_json with
+        // `preserve_order`, on in every binary from the v0.7.0). The values
+        // survive.
         let back = YamlValue::from_json(&j).unwrap(/* test-only */);
-        let YamlValue::Map(entries) = back else {
+        let YamlValue::Map(mut entries) = back else {
             panic!("expected map");
         };
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(entries[0], ("a".into(), YamlValue::Str("z".into())));
         assert_eq!(entries[1], ("b".into(), YamlValue::Int(1)));
     }

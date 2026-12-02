@@ -1467,7 +1467,7 @@ fn apply(tx: &Transaction<'_>, original: &Ulid, plan: &Plan) -> Result<(), CellE
                 copy.copy_id.to_string(),
                 original.to_string(),
                 copy.loser_op.to_string(),
-                stored.to_json().to_string(),
+                crate::cell::ops::canonical_json(&stored.to_json()),
                 copy.loser_actor,
                 copy.loser_hlc,
                 i64::from(copy.visible),

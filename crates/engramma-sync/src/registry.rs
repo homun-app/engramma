@@ -201,13 +201,15 @@ impl DeviceRegistry {
         kind: RegistryKind,
         payload: &Value,
     ) -> String {
-        json!({
+        // v0.7.0: the CANONICAL form (keys sorted by construction), the
+        // bytes every v0.6 device signed with its sorted maps — a cargo
+        // feature of a dependency must not move a signature
+        engramma_core::cell::ops::canonical_json(&json!({
             "hlc": hlc.to_string(),
             "kind": kind.as_str(),
             "op_id": op_id.to_string(),
             "payload": payload,
-        })
-        .to_string()
+        }))
     }
 
     fn tick(&self) -> engramma_core::hlc::Hlc {
@@ -255,13 +257,12 @@ impl DeviceRegistry {
         let mut hasher = blake3::Hasher::new();
         hasher.update(prev_hash.as_bytes());
         hasher.update(
-            json!({
+            engramma_core::cell::ops::canonical_json(&json!({
                 "hlc": op.hlc.to_string(),
                 "kind": op.kind.as_str(),
                 "op_id": op.op_id.to_string(),
                 "payload": op.payload,
-            })
-            .to_string()
+            }))
             .as_bytes(),
         );
         hasher.update(&op.sig);
@@ -274,7 +275,7 @@ impl DeviceRegistry {
                 op.op_id.to_string(),
                 op.hlc.to_string(),
                 op.kind.as_str(),
-                op.payload.to_string(),
+                engramma_core::cell::ops::canonical_json(&op.payload),
                 op.sig,
                 prev_hash,
                 hash

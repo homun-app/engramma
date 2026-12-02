@@ -1264,7 +1264,7 @@ fn anchor_cut_state(
                     }
                 }
             }
-            serde_json::Value::String(p.to_string())
+            serde_json::Value::String(crate::cell::ops::canonical_json(&p))
         }
     };
     // an anchor that says «no queue row» while the walk found a

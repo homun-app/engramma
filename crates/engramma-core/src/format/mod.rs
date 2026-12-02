@@ -554,31 +554,24 @@ impl Note {
     /// Canonical JSON form (used in op payloads; keys are sorted by
     /// `serde_json`'s BTreeMaps, which is the canonical order).
     pub fn to_json(&self) -> serde_json::Value {
+        // v0.7.0: the keys are inserted in SORTED order. Under a BTreeMap
+        // the order of insertion never mattered; under an insertion-ordered
+        // map (serde_json with `preserve_order`, on in every binary from
+        // the v0.7.0 — see `ops::canonical_json`) it does, and a note
+        // built sorted takes the fast road of the canonical form.
         let mut m = serde_json::Map::new();
+        m.insert("body".into(), self.body.clone().into());
+        m.insert("confidence".into(), self.confidence.as_str().into());
+        m.insert("created_at".into(), self.created_at.to_db_string().into());
         m.insert("id".into(), self.id.to_string().into());
-        m.insert("type".into(), self.note_type.as_str().into());
-        if let Some(t) = &self.title {
-            m.insert("title".into(), t.clone().into());
-        }
-        m.insert(
-            "tags".into(),
-            serde_json::Value::Array(self.tags.iter().map(|t| t.clone().into()).collect()),
-        );
-        if let Some(s) = &self.scope {
-            m.insert("scope".into(), s.clone().into());
-        }
         if let Some(l) = self.lang {
             m.insert("lang".into(), l.as_str().into());
         }
+        if let Some(s) = &self.scope {
+            m.insert("scope".into(), s.clone().into());
+        }
         m.insert("source".into(), self.source.clone().into());
-        m.insert("confidence".into(), self.confidence.as_str().into());
         m.insert("status".into(), self.status.as_str().into());
-        if let Some(v) = &self.valid_from {
-            m.insert("valid_from".into(), v.to_db_string().into());
-        }
-        if let Some(v) = &self.valid_to {
-            m.insert("valid_to".into(), v.to_db_string().into());
-        }
         m.insert(
             "supersedes".into(),
             serde_json::Value::Array(
@@ -588,8 +581,21 @@ impl Note {
                     .collect(),
             ),
         );
-        m.insert("created_at".into(), self.created_at.to_db_string().into());
+        m.insert(
+            "tags".into(),
+            serde_json::Value::Array(self.tags.iter().map(|t| t.clone().into()).collect()),
+        );
+        if let Some(t) = &self.title {
+            m.insert("title".into(), t.clone().into());
+        }
+        m.insert("type".into(), self.note_type.as_str().into());
         m.insert("updated_at".into(), self.updated_at.to_db_string().into());
+        if let Some(v) = &self.valid_from {
+            m.insert("valid_from".into(), v.to_db_string().into());
+        }
+        if let Some(v) = &self.valid_to {
+            m.insert("valid_to".into(), v.to_db_string().into());
+        }
         if !self.extensions.is_empty() {
             // An array of pairs keeps the file order across JSON round trips
             // (object keys would be sorted by serde_json).
@@ -606,7 +612,6 @@ impl Note {
             );
             m.insert("x".into(), x);
         }
-        m.insert("body".into(), self.body.clone().into());
         serde_json::Value::Object(m)
     }
 

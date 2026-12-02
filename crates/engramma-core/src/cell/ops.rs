@@ -266,7 +266,10 @@ impl Op {
         if let Some(base) = &self.base {
             envelope["base"] = Value::String(base.clone());
         }
-        envelope.to_string()
+        // v0.7.0: the chain hash covers the CANONICAL form — the same bytes
+        // a v0.6 binary wrote with its sorted maps, whatever order this
+        // binary's maps iterate in
+        canonical_json(&envelope)
     }
 
     /// Seal the op against its predecessor: sets `prev_hash` and `hash`.
@@ -303,10 +306,77 @@ impl Op {
 /// Genesis `prev_hash`.
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-/// Canonical JSON (serde_json maps are BTreeMaps: keys sorted at every
-/// level, no spaces).
+/// Canonical JSON: keys sorted at every level, no spaces — BY
+/// CONSTRUCTION, whatever order the maps hold. Until the v0.7.0 this was
+/// `v.to_string()` and the comment said «serde_json maps are BTreeMaps»:
+/// true only while no dependency turned `preserve_order` on. One does from
+/// the v0.7.0 (`cedar-policy-core`, for the grants), and a cargo feature
+/// unifies over the whole binary: every map of the engine became an
+/// insertion-ordered one, and with it the digest — the IDENTITY — of every
+/// operation. The identity of an operation must not depend on a feature
+/// flag of a dependency: the canonical form is written here, and a value
+/// whose maps already iterate sorted (the engine's own, built in sorted
+/// order) takes the fast road.
 pub fn canonical_json(v: &Value) -> String {
-    v.to_string()
+    if is_sorted(v) {
+        return v.to_string();
+    }
+    let mut out = String::new();
+    write_canonical(v, &mut out);
+    out
+}
+
+/// Does every map of `v` iterate in sorted key order? No allocation: a
+/// walk of the keys beside each other, and of the values.
+fn is_sorted(v: &Value) -> bool {
+    match v {
+        Value::Object(m) => {
+            let mut keys = m.keys();
+            let mut prev = keys.next();
+            for k in keys {
+                match prev {
+                    Some(p) if p >= k => return false,
+                    _ => prev = Some(k),
+                }
+            }
+            m.values().all(is_sorted)
+        }
+        Value::Array(xs) => xs.iter().all(is_sorted),
+        _ => true,
+    }
+}
+
+/// The canonical writer: objects by sorted key, arrays in order, scalars
+/// as serde_json writes them.
+fn write_canonical(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&str> = m.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            out.push('{');
+            for (i, k) in keys.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                // the key, escaped as serde_json escapes it
+                out.push_str(&Value::String((*k).to_string()).to_string());
+                out.push(':');
+                write_canonical(&m[*k], out);
+            }
+            out.push('}');
+        }
+        Value::Array(xs) => {
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(x, out);
+            }
+            out.push(']');
+        }
+        _ => out.push_str(&v.to_string()),
+    }
 }
 
 /// The salted payload digest (SD-JWT technique, RFC 9901).
@@ -1062,7 +1132,7 @@ fn header_json(note: &Note) -> String {
         _ => unreachable!("Note::to_json returns an object"),
     };
     m.insert("body".into(), Value::String(String::new()));
-    Value::Object(m).to_string()
+    canonical_json(&Value::Object(m))
 }
 
 fn valid_to_db(v: &Option<Validity>) -> Option<String> {
@@ -1278,7 +1348,7 @@ pub(crate) fn snapshot(
             id.to_string(),
             version,
             op_id.to_string(),
-            row.note.to_json().to_string()
+            canonical_json(&row.note.to_json())
         ],
     )?;
     snapshot_object(tx, id, op_id)?;
@@ -1360,7 +1430,7 @@ pub(crate) fn derived_anchor_json(conn: &Connection, id: &Ulid) -> Result<String
                 .collect(),
         ),
     );
-    Ok(Value::Object(anchor).to_string())
+    Ok(canonical_json(&Value::Object(anchor)))
 }
 
 /// Write the whole-object photograph under `op_id` (v0.6.13, M1): the
@@ -1759,7 +1829,7 @@ pub(crate) fn reopen_tombstone(
     }
     tx.execute(
         "UPDATE notes SET status = ?2, frontmatter_json = ?3 WHERE id = ?1",
-        rusqlite::params![id.to_string(), status.as_str(), header.to_string()],
+        rusqlite::params![id.to_string(), status.as_str(), canonical_json(&header)],
     )?;
     Ok(())
 }
@@ -3125,7 +3195,7 @@ pub(crate) fn purge_state(tx: &Transaction<'_>, id: &Ulid) -> Result<(), CellErr
                     old,
                     before.status.as_str(),
                     valid_to_db(&before.valid_to),
-                    header.to_string(),
+                    canonical_json(&header),
                 ],
             )?;
             // the index discipline every status change pays (v0.6, P0):
@@ -3342,7 +3412,7 @@ fn censor_purged_ops(
                     r.get(0)
                 })
                 .unwrap_or(0);
-            censored.push((seq, op_id, Value::Object(kept).to_string()));
+            censored.push((seq, op_id, canonical_json(&Value::Object(kept))));
             continue;
         }
         let kept: Option<serde_json::Map<String, Value>> = match parsed
@@ -3433,7 +3503,7 @@ fn censor_purged_ops(
                 r.get(0)
             })
             .unwrap_or(0);
-        censored.push((seq, op_id, Value::Object(kept).to_string()));
+        censored.push((seq, op_id, canonical_json(&Value::Object(kept))));
     }
     // v0.6.1 (P0): the censor touches ONLY the payload. The identity —
     // `payload_digest`, therefore `content_hash` and `sig` — is minted once,
@@ -4543,7 +4613,7 @@ mod tests {
             serde_json::json!("01F7ZQ6VTSATW2BQ5Z9R0P1S8T"),
         );
         m.insert("actor".into(), serde_json::json!("engramma"));
-        let canonical = serde_json::Value::Object(m).to_string();
+        let canonical = canonical_json(&serde_json::Value::Object(m));
         assert_eq!(
             op_hash_v1(GENESIS_HASH, &canonical),
             "a217239290ba91e17196ab1812bd01a1e3d05e71f6048387017212636c555d46"
@@ -4591,9 +4661,48 @@ mod tests {
                 if let Some(b) = base {
                     serde_form["base"] = Value::String(b.into());
                 }
-                assert_eq!(hand, serde_form.to_string(), "actor {actor:?}");
+                // the canonical form, whatever order the map holds: from
+                // the v0.7.0 the engine's maps may be insertion-ordered
+                assert_eq!(hand, canonical_json(&serde_form), "actor {actor:?}");
             }
         }
+    }
+
+    /// v0.7.0: the canonical JSON is a function of the VALUE, not of the
+    /// order its maps hold — a dependency may turn serde_json's
+    /// `preserve_order` on (`cedar-policy-core` does), and the digest of an
+    /// operation must not move with it. Both roads — the map that already
+    /// iterates sorted, and the one that does not — write the same bytes.
+    #[test]
+    fn canonical_json_does_not_depend_on_the_map_order() {
+        let mut sorted = serde_json::Map::new();
+        for k in ["a", "b", "c"] {
+            sorted.insert(
+                k.into(),
+                serde_json::json!({ "x": 1, "y": [1, {"k": "v", "a": null}] }),
+            );
+        }
+        let mut unsorted = serde_json::Map::new();
+        for k in ["c", "a", "b"] {
+            let mut inner = serde_json::Map::new();
+            inner.insert("y".into(), serde_json::json!([1, {"k": "v", "a": null}]));
+            inner.insert("x".into(), serde_json::json!(1));
+            unsorted.insert(k.into(), Value::Object(inner));
+        }
+        let want = r#"{"a":{"x":1,"y":[1,{"a":null,"k":"v"}]},"b":{"x":1,"y":[1,{"a":null,"k":"v"}]},"c":{"x":1,"y":[1,{"a":null,"k":"v"}]}}"#;
+        assert_eq!(canonical_json(&Value::Object(sorted)), want);
+        assert_eq!(canonical_json(&Value::Object(unsorted)), want);
+        // scalars and escapes as serde_json writes them
+        assert_eq!(
+            canonical_json(&serde_json::json!("a\"b\n")),
+            "\"a\\\"b\\n\""
+        );
+        assert_eq!(
+            canonical_json(&serde_json::json!([1, -2.5, true, null])),
+            r#"[1,-2.5,true,null]"#
+        );
+        assert_eq!(canonical_json(&serde_json::json!({})), "{}");
+        assert_eq!(canonical_json(&serde_json::Value::Null), "null");
     }
 
     #[test]

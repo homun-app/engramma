@@ -428,7 +428,7 @@ fn run_command(argv: &[String], timeout: &Duration, request: &ReviewRequest) -> 
     };
     // feed stdin from another thread: a reviewer that never reads must not
     // deadlock the write
-    let payload = request.to_json().to_string();
+    let payload = crate::cell::ops::canonical_json(&request.to_json());
     let stdin = child.stdin.take();
     let feeder = std::thread::spawn(move || {
         if let Some(mut stdin) = stdin {
@@ -514,7 +514,7 @@ fn run_openai(
         "messages": [
             { "role": "system", "content": format!("{PROMPT_V1}\n\n(prompt v{PROMPT_VERSION}, hash {})",
                 prompt_hash()) },
-            { "role": "user", "content": request.to_json().to_string() }
+            { "role": "user", "content": crate::cell::ops::canonical_json(&request.to_json()) }
         ],
         "temperature": 0,
         "response_format": {
