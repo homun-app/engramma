@@ -920,7 +920,7 @@ impl Vault {
         note.source = format!("import:obsidian/{}", file.path);
         note.confidence = Confidence::Stated;
         note.status = Status::Active;
-        if let Err(e) = self.cell.put_note(&note, "vault") {
+        if let Err(e) = self.cell.put_note(&note, "user@vault") {
             // v0.6.9 (I1): the header carried an id the cell forgot
             if let engramma_core::CellError::NotePurged(id) = &e {
                 report.skipped_purged.push(id.clone());

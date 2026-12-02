@@ -622,3 +622,86 @@ fn the_errors_of_use() {
     // in the canonical order of the actions, as every answer
     assert_eq!(said["actions"], serde_json::json!(["read", "propose"]));
 }
+
+/// D10 (`human_surfaces_write_human_actors`): every HUMAN surface writes
+/// with an actor of the human class — the CLI `user@cli`, the markdown
+/// view `user@vault` (a new note from a file, a changed file, a deleted
+/// file), the sharing in sync `user@sync` — so the grants judge them as
+/// the owner. Before, `cli`, `cli-user` and `vault` were of class AGENT.
+#[test]
+fn human_surfaces_write_human_actors() {
+    let f = Fixture::new();
+    let body = f._dir.path().join("n.md");
+    std::fs::write(&body, "Ada Lovelace wrote the first algorithm.").unwrap(/* t */);
+    f.ok(&[
+        "add",
+        body.to_str().unwrap(),
+        "--source",
+        "cli",
+        "--confidence",
+        "stated",
+    ]);
+    // the markdown view: a file becomes a note
+    let view = f._dir.path().join("vista");
+    std::fs::create_dir_all(&view).unwrap(/* t */);
+    f.ok(&["vault", "init", view.to_str().unwrap()]);
+    std::fs::write(view.join("dalla-vista.md"), "---\ntitle: Dalla vista\n---\nIl testo della vista.\n")
+        .unwrap(/* t */);
+    f.ok(&["vault", "sync", view.to_str().unwrap()]);
+    // the file changes: the note is rewritten from it
+    std::fs::write(view.join("dalla-vista.md"), "---\ntitle: Dalla vista\n---\nIl testo cambiato.\n")
+        .unwrap(/* t */);
+    f.ok(&["vault", "sync", view.to_str().unwrap()]);
+    // the file goes: the note is deleted
+    std::fs::remove_file(view.join("dalla-vista.md")).unwrap(/* t */);
+    f.ok(&["vault", "sync", view.to_str().unwrap(), "--allow-deletions"]);
+    // the sharing in sync: the adopt
+    f.ok(&["sync", "share", "default"]);
+
+    let cell =
+        engramma_core::Cell::open_as_is(&f.root.join("cells/default.sqlite")).unwrap(/* t */);
+    let ops = cell.ops().unwrap(/* t */);
+    let actors: Vec<(String, String)> = ops
+        .iter()
+        .map(|o| (o.kind.as_str().to_string(), o.actor.clone()))
+        .collect();
+    assert!(actors.len() >= 5, "{actors:?}");
+    assert!(
+        actors.contains(&("init".into(), "user@cli".into())),
+        "{actors:?}"
+    );
+    assert!(
+        actors.contains(&("put_note".into(), "user@cli".into())),
+        "{actors:?}"
+    );
+    let vault_puts = actors
+        .iter()
+        .filter(|(k, a)| k == "put_note" && a != "user@cli")
+        .count();
+    assert!(
+        vault_puts >= 2,
+        "a new note and a rewrite from the view: {actors:?}"
+    );
+    assert!(
+        actors
+            .iter()
+            .all(|(k, a)| k != "put_note" || a == "user@cli" || a == "user@vault"),
+        "every put of the view is the person's: {actors:?}"
+    );
+    assert!(
+        actors.contains(&("delete_note".into(), "user@vault".into())),
+        "{actors:?}"
+    );
+    assert!(
+        actors.contains(&("adopt".into(), "user@sync".into())),
+        "{actors:?}"
+    );
+    // and the class, as the grants judge it
+    for a in ["user@cli", "user@vault", "user@sync"] {
+        assert_eq!(
+            engramma_core::cell::conflicts::classify_actor(a),
+            engramma_core::cell::conflicts::ActorClass::Human
+        );
+    }
+    assert!(cell.verify().unwrap(/* t */).ok());
+}
