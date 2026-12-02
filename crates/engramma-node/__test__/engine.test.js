@@ -2003,3 +2003,54 @@ test('NOT_GRANTED: a host actor that holds nothing does not write; the owner doe
     await e.close();
   }
 });
+
+// v0.7.0: a cell that ALREADY EXISTS is judged at the open. The binding
+// arms the judge on two roads — at the birth (`create_with_judge`: `init`
+// is asked) and at every open (`set_judge`) — and the second is the road
+// of every restart: Homun opens a root whose cells are already there, and
+// `create_with_judge` never runs for them. Without this proof a binding
+// that forgot `set_judge` stayed green: the cell born in the test was
+// armed at its birth, and never reopened. Here one engine gives the cell
+// its birth and closes; the person revokes the host's concession while no
+// engine is open; the next engine — the restart — opens the cell and
+// answers NOT_GRANTED at the first write, nothing written.
+test('NOT_GRANTED: a cell that already exists is judged at the open (the restart)', async () => {
+  const cli = engrammaBin();
+  if (!cli) return; // no binary around: the revocation is the CLI's to write
+  const run = (args) => {
+    const r = require('node:child_process').spawnSync(cli, args, { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+    return r;
+  };
+  const rootDir = root();
+  // the first run: the cell is born under the judge, a write lands
+  const first = await Engine.open({ root: rootDir, embedder: 'none', actor: 'homun:bot-7' });
+  try {
+    const born = await first.cell('al-riavvio');
+    await born.put({ body: 'la prima corsa', source: 'homun:test', confidence: 'stated' });
+    assert.equal((await born.list()).length, 1, 'the first write lands');
+  } finally {
+    await first.close();
+  }
+  assert.ok(fs.existsSync(path.join(rootDir, 'cells', 'al-riavvio.sqlite')), 'the cell is on disk');
+
+  // a person revokes the host's concession while no engine is open
+  run(['--root', rootDir, 'grants', 'revoke', '--all-hosts']);
+
+  // the restart: the cell exists — it is opened, not created — and judged
+  const again = await Engine.open({ root: rootDir, embedder: 'none', actor: 'homun:bot-7' });
+  try {
+    const cell = await again.cell('al-riavvio');
+    await assert.rejects(
+      () => cell.put({ body: 'la seconda corsa', source: 'homun:test', confidence: 'stated' }),
+      (err) => err.code === 'NOT_GRANTED' && /not granted/.test(err.message),
+    );
+    assert.equal((await cell.list()).length, 1, 'nothing was written by the restart');
+    // the owner, through the same engine, still writes
+    const owner = await again.cell('al-riavvio', { actor: 'homun:user' });
+    await owner.put({ body: 'del proprietario', source: 'homun:test', confidence: 'stated' });
+    assert.equal((await cell.list()).length, 2);
+  } finally {
+    await again.close();
+  }
+});
