@@ -752,6 +752,8 @@ impl Cell {
                 });
             }
             let mut inner = self.lock()?;
+            // v0.7.0 (tappa 3): the projection follows the registry first
+            super::follow_grants_locked(&mut inner)?;
             super::execute_op(&mut inner, OpKind::Propose, Some(note.id), actor, payload)?;
         }
         // A machine decision applies right after its proposal, as its own
@@ -1185,6 +1187,9 @@ impl Cell {
             payload["target_closing"] = Value::String(closing);
         }
         let mut inner = self.lock()?;
+        // v0.7.0 (tappa 3): the projection follows the registry first (the
+        // callers hold the write lock)
+        super::follow_grants_locked(&mut inner)?;
         super::execute_op_as(&mut inner, OpKind::Decide, Some(*id), actor, payload, hand)
     }
 
@@ -1392,6 +1397,8 @@ impl Cell {
             .lock()
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
+        // v0.7.0 (tappa 3): the projection follows the registry first
+        super::follow_grants_locked(&mut inner)?;
         match classify_revert(&inner.conn, decision_op, &[])? {
             Classified::Purged { note } => {
                 let payload = serde_json::json!({

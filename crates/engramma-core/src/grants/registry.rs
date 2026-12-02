@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 use ulid::Ulid;
 
 use super::{
-    Act, ActBody, Action, GrantsError, Judge, Policy, Set, Subject, Verdict, check_in_itself,
-    derive,
+    Act, ActBody, Action, GrantsError, Judge, Policy, Projection, Set, Subject, Verdict,
+    check_in_itself, derive,
 };
 use crate::cell::ops::{self, OpKind};
 
@@ -1014,6 +1014,12 @@ impl Judge for PolicyHandle {
 
     fn era_ms(&self) -> Option<u64> {
         self.current.read().ok().and_then(|p| p.set().era_ms)
+    }
+
+    /// The projection on the version the registry holds now: one `stat`,
+    /// and a reload when it moved.
+    fn projection(&self, cell: &str) -> Result<Projection, GrantsError> {
+        Ok(self.current()?.projection(cell))
     }
 }
 

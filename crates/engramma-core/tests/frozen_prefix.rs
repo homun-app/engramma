@@ -67,14 +67,14 @@ fn purge_of_the_new_note_leaves_the_old_ones_history_whole() {
     let cell = Cell::create_unjudged(&dir.path().join("sonda.sqlite"), "p", "test")
         .unwrap(/* t */);
     let old = common::base_note(1, "la prima mano [[Roma]]");
-    cell.put_note(&old, "user:test").unwrap(/* t */);
+    cell.put_note(&old, "agent:test").unwrap(/* t */);
     cell.patch_note(
         &old.id,
         &NotePatch {
             body: Some("la seconda mano [[Roma]]".into()),
             ..Default::default()
         },
-        "user:test",
+        "agent:test",
     )
     .unwrap(/* t */);
     cell.patch_note(
@@ -83,7 +83,7 @@ fn purge_of_the_new_note_leaves_the_old_ones_history_whole() {
             body: Some("la terza mano [[Roma]]".into()),
             ..Default::default()
         },
-        "user:test",
+        "agent:test",
     )
     .unwrap(/* t */);
     // the cut freezes the note's whole life so far
@@ -95,13 +95,13 @@ fn purge_of_the_new_note_leaves_the_old_ones_history_whole() {
     // the old one (the closing photographs the old side's pre-state)
     let mut new = common::base_note(2, "la nota nuova [[Roma]]");
     new.supersedes = vec![old.id];
-    cell.supersede(&old.id, &new, None, "user:test").unwrap(/* t */);
+    cell.supersede(&old.id, &new, None, "agent:test").unwrap(/* t */);
     let shot = history_of(&cell, &old.id);
     assert_eq!(shot.len(), 3, "the closing recorded its pre-state");
 
     // the purge of the NEW note: the old one reopens (declared), and its
     // history must be EXACTLY what it was
-    cell.purge(&new.id, "prop", "user:test").unwrap(/* t */);
+    cell.purge(&new.id, "prop", "agent:test").unwrap(/* t */);
     let after = history_of(&cell, &old.id);
     assert_eq!(
         before.iter().take(2).collect::<Vec<_>>(),
@@ -127,14 +127,14 @@ fn compact_then_purge_of_the_new_note_succeeds() {
     let cell = Cell::create_unjudged(&dir.path().join("chirurgo.sqlite"), "p", "test")
         .unwrap(/* t */);
     let old = common::base_note(1, "la prima mano [[Roma]]");
-    cell.put_note(&old, "user:test").unwrap(/* t */);
+    cell.put_note(&old, "agent:test").unwrap(/* t */);
     cell.patch_note(
         &old.id,
         &NotePatch {
             body: Some("la seconda mano [[Roma]]".into()),
             ..Default::default()
         },
-        "user:test",
+        "agent:test",
     )
     .unwrap(/* t */);
     cell.patch_note(
@@ -143,23 +143,23 @@ fn compact_then_purge_of_the_new_note_succeeds() {
             body: Some("la terza mano [[Roma]]".into()),
             ..Default::default()
         },
-        "user:test",
+        "agent:test",
     )
     .unwrap(/* t */);
     // the two-object operation: the closing photographs the old side's
     // pre-state (version 3), then a restore above the closing names it
     let mut new = common::base_note(2, "la nota nuova [[Roma]]");
     new.supersedes = vec![old.id];
-    cell.supersede(&old.id, &new, None, "user:test").unwrap(/* t */);
+    cell.supersede(&old.id, &new, None, "agent:test").unwrap(/* t */);
     let history = cell.history(&old.id).unwrap(/* t */);
     let v = history.last().unwrap(/* t */).version;
-    cell.restore(&old.id, v, "user:test").unwrap(/* t */);
+    cell.restore(&old.id, v, "agent:test").unwrap(/* t */);
     // the cut below the note's whole life: the replay of the purge walks
     // the supersede and the restore from zero
     cut_at(&cell, 1);
 
     let report = cell
-        .purge(&new.id, "prop", "user:test")
+        .purge(&new.id, "prop", "agent:test")
         .expect("the purge of the new note must succeed");
     assert!(report.scrubbed, "the scrub earned its name");
     let live = cell.get(&old.id).unwrap(/* t */);
@@ -178,24 +178,24 @@ fn purge_of_the_old_note_leaves_the_new_ones_history_whole() {
     let cell = Cell::create_unjudged(&dir.path().join("sup-volta.sqlite"), "p", "test")
         .unwrap(/* t */);
     let old = common::base_note(1, "la vecchia [[Roma]]");
-    cell.put_note(&old, "user:test").unwrap(/* t */);
+    cell.put_note(&old, "agent:test").unwrap(/* t */);
     let mut new = common::base_note(2, "la nuova [[Roma]]");
     new.supersedes = vec![old.id];
-    cell.supersede(&old.id, &new, None, "user:test").unwrap(/* t */);
+    cell.supersede(&old.id, &new, None, "agent:test").unwrap(/* t */);
     cell.patch_note(
         &new.id,
         &NotePatch {
             body: Some("la nuova, ritoccata [[Roma]]".into()),
             ..Default::default()
         },
-        "user:test",
+        "agent:test",
     )
     .unwrap(/* t */);
     cut_at(&cell, head_of(&cell));
     let before = history_of(&cell, &new.id);
     assert_eq!(before.len(), 1, "the patch recorded its pre-state");
 
-    cell.purge(&old.id, "prop", "user:test").unwrap(/* t */);
+    cell.purge(&old.id, "prop", "agent:test").unwrap(/* t */);
     assert_eq!(
         before,
         history_of(&cell, &new.id),
@@ -217,14 +217,14 @@ fn purge_of_the_proposal_leaves_the_targets_history_whole() {
     cell.set_policy(serde_json::json!({ "write": "propose" }), "test")
         .unwrap(/* t */);
     let target = common::base_note(1, "il bersaglio [[Roma]]");
-    cell.put_note(&target, "user:test").unwrap(/* t */);
+    cell.put_note(&target, "agent:test").unwrap(/* t */);
     cell.patch_note(
         &target.id,
         &NotePatch {
             body: Some("il bersaglio, ritoccato [[Roma]]".into()),
             ..Default::default()
         },
-        "user:test",
+        "agent:test",
     )
     .unwrap(/* t */);
     cut_at(&cell, head_of(&cell));
@@ -262,7 +262,7 @@ fn purge_of_the_proposal_leaves_the_targets_history_whole() {
         "the accepted proposal closed the target"
     );
 
-    cell.purge(&pid, "prop", "user:test").unwrap(/* t */);
+    cell.purge(&pid, "prop", "agent:test").unwrap(/* t */);
     assert_eq!(
         before,
         history_of(&cell, &target.id),
@@ -283,7 +283,7 @@ fn purge_of_the_target_leaves_the_proposals_history_whole() {
     cell.set_policy(serde_json::json!({ "write": "propose" }), "test")
         .unwrap(/* t */);
     let target = common::base_note(1, "il bersaglio [[Roma]]");
-    cell.put_note(&target, "user:test").unwrap(/* t */);
+    cell.put_note(&target, "agent:test").unwrap(/* t */);
     let mut p = common::base_note(7, "la correzione proposta [[Roma]]");
     p.status = Status::Quarantined;
     let out = cell
@@ -312,7 +312,7 @@ fn purge_of_the_target_leaves_the_proposals_history_whole() {
     cut_at(&cell, head_of(&cell));
     let before = history_of(&cell, &pid);
 
-    cell.purge(&target.id, "prop", "user:test").unwrap(/* t */);
+    cell.purge(&target.id, "prop", "agent:test").unwrap(/* t */);
     assert_eq!(
         before,
         history_of(&cell, &pid),
@@ -334,7 +334,7 @@ fn purge_of_the_target_leaves_the_queued_proposal_whole() {
     cell.set_policy(serde_json::json!({ "write": "propose" }), "test")
         .unwrap(/* t */);
     let target = common::base_note(1, "il bersaglio [[Roma]]");
-    cell.put_note(&target, "user:test").unwrap(/* t */);
+    cell.put_note(&target, "agent:test").unwrap(/* t */);
     cut_at(&cell, head_of(&cell));
     let mut p = common::base_note(7, "la proposta in coda [[Roma]]");
     p.status = Status::Quarantined;
@@ -353,7 +353,7 @@ fn purge_of_the_target_leaves_the_queued_proposal_whole() {
     let pid = out.id.unwrap(/* the queue row landed */);
     let before = history_of(&cell, &pid);
 
-    cell.purge(&target.id, "prop", "user:test").unwrap(/* t */);
+    cell.purge(&target.id, "prop", "agent:test").unwrap(/* t */);
     assert_eq!(
         before,
         history_of(&cell, &pid),
@@ -379,16 +379,16 @@ fn purge_of_an_endpoint_leaves_the_other_notes_whole() {
     let left = common::base_note(1, "l'estremo di sinistra [[Roma]]");
     let right = common::base_note(2, "l'estremo di destra [[Roma]]");
     let citing = common::base_note(3, "la nota che dichiara [[Roma]]");
-    cell.put_note(&left, "user:test").unwrap(/* t */);
-    cell.put_note(&right, "user:test").unwrap(/* t */);
-    cell.put_note(&citing, "user:test").unwrap(/* t */);
+    cell.put_note(&left, "agent:test").unwrap(/* t */);
+    cell.put_note(&right, "agent:test").unwrap(/* t */);
+    cell.put_note(&citing, "agent:test").unwrap(/* t */);
     cell.patch_note(
         &right.id,
         &NotePatch {
             body: Some("l'estremo di destra, ritoccato [[Roma]]".into()),
             ..Default::default()
         },
-        "user:test",
+        "agent:test",
     )
     .unwrap(/* t */);
     let edge = engramma_core::cell::EdgeInput {
@@ -400,12 +400,12 @@ fn purge_of_an_endpoint_leaves_the_other_notes_whole() {
         valid_to: None,
         confidence: Confidence::Stated,
     };
-    let edge_id = cell.link(&edge, "user:test").unwrap(/* t */);
+    let edge_id = cell.link(&edge, "agent:test").unwrap(/* t */);
     cut_at(&cell, head_of(&cell));
     let right_before = history_of(&cell, &right.id);
     let citing_before = history_of(&cell, &citing.id);
 
-    cell.purge(&left.id, "prop", "user:test").unwrap(/* t */);
+    cell.purge(&left.id, "prop", "agent:test").unwrap(/* t */);
     let gone: Vec<String> = cell
         .debug_column(&format!(
             "SELECT id FROM edges WHERE src = 'note:{}' OR dst = 'note:{}'",

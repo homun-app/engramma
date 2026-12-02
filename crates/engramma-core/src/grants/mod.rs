@@ -1223,6 +1223,64 @@ impl Set {
         self.asks.iter().filter(|q| q.closed.is_none()).collect()
     }
 
+    /// The principal an actor evaluates as: a tool's alias resolves in the
+    /// tool (the latest binding), a `tool:` id is the tool, an unlinked
+    /// `mcp:` alias is nobody's. An owner never gets here.
+    #[must_use]
+    pub fn subject_of(&self, actor: &str, now_ms: u64) -> Option<Subject> {
+        if let Some(id) = actor.strip_prefix(TOOL_PREFIX) {
+            return is_tool_id(actor).then(|| Subject::Tool(id.to_string()));
+        }
+        if let Some(binding) = self.tool_of(actor, now_ms) {
+            return Some(Subject::Tool(
+                binding
+                    .tool
+                    .strip_prefix(TOOL_PREFIX)
+                    .unwrap_or("")
+                    .to_string(),
+            ));
+        }
+        if actor.starts_with(MCP_PREFIX) {
+            return None;
+        }
+        Some(Subject::Host(actor.to_string()))
+    }
+
+    /// Does the set permit `(actor, cell, action)` at `now`? The reading of
+    /// the tracts — what the cells' derivation judges with (tappa 3), and
+    /// the same answer the `PolicySet` gives: the property
+    /// `the_cache_equals_cedar` holds the two together with the oracle.
+    /// The owner has everything; no agent holds `gestisci` nor `condividi`.
+    #[must_use]
+    pub fn permits(&self, actor: &str, cell: &str, action: Action, now_ms: u64) -> bool {
+        if classify_actor(actor) == ActorClass::Human {
+            return true;
+        }
+        if !action.an_agent_may_hold() {
+            return false;
+        }
+        let Some(subject) = self.subject_of(actor, now_ms) else {
+            return false;
+        };
+        // a host actor is covered by its own concessions and by the basic one
+        let covers = |s: &Subject| {
+            *s == subject || (matches!(subject, Subject::Host(_)) && *s == Subject::HostAll)
+        };
+        let granted = self.grants.iter().any(|g| {
+            covers(&g.subject)
+                && g.cell.as_deref().is_none_or(|c| c == cell)
+                && g.actions_at(now_ms, Some(cell))
+                    .is_some_and(|a| a.contains(&action))
+        });
+        let forbidden = self.forbids.iter().any(|f| {
+            f.subject == subject
+                && f.cell.as_deref().is_none_or(|c| c == cell)
+                && f.start <= now_ms
+                && f.end.is_none_or(|e| now_ms < e)
+        });
+        granted && !forbidden
+    }
+
     /// Whether the basic concession of «personale libero» is in force at
     /// `now`: the preset is nothing but the state of that act.
     #[must_use]
@@ -1230,6 +1288,72 @@ impl Set {
         self.grants.iter().any(|g| {
             g.subject == Subject::HostAll && g.cell.is_none() && g.is_in_force_at(now_ms, None)
         })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// the projection a cell keeps
+// ---------------------------------------------------------------------------
+
+/// Does an act touch `cell`? The concessions and the restrictions on every
+/// cell or on that one; every `collega` (a tool's alias resolves on any
+/// cell). The two acts of the queue touch nothing a cell derives.
+#[must_use]
+pub fn touches(body: &ActBody, cell: &str) -> bool {
+    match body {
+        ActBody::Collega { .. } => true,
+        ActBody::Concedi { cell: c, .. }
+        | ActBody::Restringi { cell: c, .. }
+        | ActBody::Revoca { cell: c, .. } => c.as_deref().is_none_or(|c| c == cell),
+        ActBody::Richiedi { .. } | ActBody::Nega { .. } => false,
+    }
+}
+
+/// What a cell keeps of the grants (DESIGN § 8.7, «la proiezione»): the acts
+/// that touch it, the era, and the fingerprint of the set. The state of the
+/// cell is a function of its operations and of THIS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Projection {
+    /// The cell's name as the grants know it.
+    pub cell: String,
+    /// The first act of the registry: below it nothing is judged.
+    pub era_ms: Option<u64>,
+    /// The acts that touch the cell, in the total order.
+    pub acts: Vec<Act>,
+    /// The fingerprint: the same set of acts, the same value, on every copy.
+    pub fingerprint: String,
+}
+
+impl Projection {
+    /// The fingerprint of a set of touching acts: over the whole rows — an
+    /// act is signed, and a row that changes under the recorded fingerprint
+    /// is a tampered projection, which `verify` names.
+    #[must_use]
+    pub fn fingerprint(cell: &str, era_ms: Option<u64>, acts: &[Act]) -> String {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(cell.as_bytes());
+        hasher.update(&[0]);
+        hasher.update(era_ms.map_or([0xFF; 8], |e| e.to_be_bytes()).as_slice());
+        let mut sorted: Vec<&Act> = acts.iter().collect();
+        sorted.sort_by(|a, b| a.id.cmp(&b.id));
+        for a in sorted {
+            hasher.update(a.id.as_bytes());
+            hasher.update(&[0]);
+            hasher.update(a.hlc.to_string().as_bytes());
+            hasher.update(&[0]);
+            hasher.update(
+                crate::cell::ops::canonical_json(
+                    &serde_json::to_value(&a.body).unwrap_or(serde_json::Value::Null),
+                )
+                .as_bytes(),
+            );
+            hasher.update(&[0]);
+            hasher.update(a.by.as_bytes());
+            hasher.update(&[0]);
+            hasher.update(a.sig.as_bytes());
+            hasher.update(&[0]);
+        }
+        hasher.finalize().to_hex().to_string()
     }
 }
 
@@ -1429,6 +1553,12 @@ pub trait Judge: Send + Sync {
     ) -> Result<Verdict, GrantsError>;
     /// The era: the first act's instant; `None` when the set is empty.
     fn era_ms(&self) -> Option<u64>;
+    /// v0.7.0 (tappa 3): the projection of the grants a cell keeps — the
+    /// version the judge holds NOW (reloaded when the registry moved).
+    ///
+    /// # Errors
+    /// [`GrantsError::Judge`] when the current version does not build.
+    fn projection(&self, cell: &str) -> Result<Projection, GrantsError>;
 }
 
 /// The words of a fixed rule.
@@ -1453,6 +1583,9 @@ fn is_owner(uid: &EntityUid) -> bool {
 /// One version of the set, ready to judge: the derived state, the canonical
 /// text, the `PolicySet` validated by the schema, and the cache.
 pub struct Policy {
+    /// The acts the policy was built from, in the total order `(hlc, id)` —
+    /// what the cells' projection of the grants is cut from (tappa 3).
+    acts: Vec<Act>,
     set: Set,
     text: String,
     schema: Schema,
@@ -1504,14 +1637,17 @@ impl Policy {
     /// validate against the schema (every evaluation stops: nothing is
     /// judged with a set that does not pass).
     pub fn build(acts: &[Act]) -> Result<Self, GrantsError> {
-        Self::from_set(derive(acts))
+        let mut sorted: Vec<Act> = acts.to_vec();
+        sorted.sort_by(|a, b| (&a.hlc, &a.id).cmp(&(&b.hlc, &b.id)));
+        Self::from_set(derive(&sorted), sorted)
     }
 
-    /// The same, from a derived set (the registry's projection).
+    /// The same, from a derived set and the acts it came from, in the total
+    /// order.
     ///
     /// # Errors
     /// As [`Policy::build`].
-    pub fn from_set(set: Set) -> Result<Self, GrantsError> {
+    pub fn from_set(set: Set, acts: Vec<Act>) -> Result<Self, GrantsError> {
         let text = policy_text(&set);
         let pset: PolicySet = text
             .parse()
@@ -1548,6 +1684,7 @@ impl Policy {
         let watermark = set.last_ms.unwrap_or(0);
         let entities = Self::entities_of(&[], &[], &schema)?;
         Ok(Self {
+            acts,
             set,
             text,
             schema,
@@ -1716,26 +1853,37 @@ impl Policy {
         self.breakpoints.partition_point(|b| *b <= now_ms)
     }
 
-    /// The principal an actor evaluates as: a tool's alias resolves in the
-    /// tool (the latest binding), a `tool:` id is the tool, an unlinked
-    /// `mcp:` alias is nobody's, an owner never gets here.
+    /// The subject an actor evaluates as ([`Set::subject_of`]).
     fn subject_of(&self, actor: &str, now_ms: u64) -> Option<Subject> {
-        if let Some(id) = actor.strip_prefix(TOOL_PREFIX) {
-            return is_tool_id(actor).then(|| Subject::Tool(id.to_string()));
+        self.set.subject_of(actor, now_ms)
+    }
+
+    /// The acts the policy was built from, in the total order.
+    #[must_use]
+    pub fn acts(&self) -> &[Act] {
+        &self.acts
+    }
+
+    /// v0.7.0 (tappa 3): the projection of the grants a cell keeps — the
+    /// acts that touch `cell` (the concessions and the restrictions on every
+    /// cell or on that one, and every `collega`: the bindings resolve an
+    /// alias on any cell), the era, and the fingerprint of the set: a
+    /// function of the acts alone, so every copy of the same set computes
+    /// the same value and the cell knows when its state owes a re-derivation.
+    #[must_use]
+    pub fn projection(&self, cell: &str) -> Projection {
+        let acts: Vec<Act> = self
+            .acts
+            .iter()
+            .filter(|a| touches(&a.body, cell))
+            .cloned()
+            .collect();
+        Projection {
+            cell: cell.to_string(),
+            era_ms: self.set.era_ms,
+            fingerprint: Projection::fingerprint(cell, self.set.era_ms, &acts),
+            acts,
         }
-        if let Some(binding) = self.set.tool_of(actor, now_ms) {
-            return Some(Subject::Tool(
-                binding
-                    .tool
-                    .strip_prefix(TOOL_PREFIX)
-                    .unwrap_or("")
-                    .to_string(),
-            ));
-        }
-        if actor.starts_with(MCP_PREFIX) {
-            return None;
-        }
-        Some(Subject::Host(actor.to_string()))
     }
 
     /// The entities to evaluate with, grown to hold `actor` and `cell`.
@@ -2088,5 +2236,8 @@ impl Judge for Policy {
     }
     fn era_ms(&self) -> Option<u64> {
         self.set.era_ms
+    }
+    fn projection(&self, cell: &str) -> Result<Projection, GrantsError> {
+        Ok(self.projection(cell))
     }
 }

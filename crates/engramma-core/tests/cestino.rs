@@ -984,6 +984,10 @@ const WRITES: &[&str] = &[
     "set_signer_gate",
     // v0.7.0: the root's grants judge — local bookkeeping, no operation
     "set_judge",
+    // v0.7.0 (tappa 3): the cell follows the registry of the grants — the
+    // projection is written and what the new acts change is re-derived; a
+    // write, like `catch_up`, and the audit never calls it
+    "follow_grants",
     // v0.7.0: the tests' road to the reviewer's decision (the engine's
     // hand) — a write, like `decide`
     "decide_as_the_engine_for_test",

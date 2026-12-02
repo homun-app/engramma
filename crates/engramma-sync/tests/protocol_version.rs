@@ -44,6 +44,12 @@
 //! 11 derive different states from the same operations, and must refuse
 //! each other.
 //!
+//! v0.7.0: the rules are 13 now — the state of a cell is a function of
+//! its operations AND of the acts of the grants that touch it (DESIGN
+//! § 8.7): the grants reconcile in the session BEFORE the cells, and a
+//! peer of before the v0.7.0 sends none. Rules 12 against rules 13 must
+//! refuse each other.
+//!
 //! v0.6.24: the rules are 12 now — the state of the target of an annulled
 //! decision is what its own operations give (never the photograph the
 //! decision took: a proposal that went back to the queue stayed
@@ -58,13 +64,11 @@ use engramma_sync::protocol::{self, PROTOCOL_VERSION, connect};
 use engramma_sync::relay::RelayChoice;
 use engramma_sync::serve::PeerAddr;
 
-/// The old rules' ALPN — what a v0.6.23 device still speaks (there the
-/// cancel of an accepted correction reopened its target from the
-/// photograph the decision had taken, over the target's own return to
-/// the queue, and a body write over a lapide brought a quarantined note
-/// back `active`: rules 11 against rules 12 derive different states from
-/// the same operations, and must refuse each other).
-const V11_ALPN: &[u8] = b"engramma/sync/11";
+/// The old rules' ALPN — what a v0.6.24 device still speaks (it holds no
+/// projection of the grants and derives every operation as written: rules
+/// 12 against rules 13 derive different states from the same operations,
+/// and must refuse each other).
+const V12_ALPN: &[u8] = b"engramma/sync/12";
 
 fn unhex32(s: &str) -> [u8; 32] {
     let mut out = [0_u8; 32];
@@ -76,17 +80,17 @@ fn unhex32(s: &str) -> [u8; 32] {
     out
 }
 
-/// Two endpoints on loopback, one per rules version: the v12 dialer
-/// against a v11 answerer. The handshake dies at the ALPN, the error is
+/// Two endpoints on loopback, one per rules version: the v13 dialer
+/// against a v12 answerer. The handshake dies at the ALPN, the error is
 /// `PeerOutdated` naming the device, and not one frame moved.
 #[tokio::test]
 async fn a_peer_of_the_old_rules_is_refused_before_any_exchange() {
     assert_eq!(
         protocol::ALPN,
-        b"engramma/sync/12",
-        "this build speaks rules 12"
+        b"engramma/sync/13",
+        "this build speaks rules 13"
     );
-    assert_eq!(PROTOCOL_VERSION, 12);
+    assert_eq!(PROTOCOL_VERSION, 13);
 
     let key_old = DeviceKey::from_seed([7_u8; 32]);
     let key_new = DeviceKey::from_seed([9_u8; 32]);
@@ -94,7 +98,7 @@ async fn a_peer_of_the_old_rules_is_refused_before_any_exchange() {
     let ep_old = engramma_sync::relay::bind(
         &key_old,
         "127.0.0.1:0",
-        V11_ALPN,
+        V12_ALPN,
         &RelayChoice::Disabled,
     )
     .await
@@ -124,7 +128,7 @@ async fn a_peer_of_the_old_rules_is_refused_before_any_exchange() {
 
     // the protocol's own connect: the handshake dies at the ALPN
     let refused = connect(&ep_new, old_addr.clone()).await;
-    assert!(refused.is_err(), "a v11 answerer refuses a v12 dialer");
+    assert!(refused.is_err(), "a v12 answerer refuses a v13 dialer");
 
     // the service's dial says WHO: PeerOutdated names the device
     let peer = PeerAddr {
@@ -149,7 +153,7 @@ async fn a_peer_of_the_old_rules_is_refused_before_any_exchange() {
     accept_old.abort();
 }
 
-/// A v12 answerer receives a v12 dialer and the session proceeds past the
+/// A v13 answerer receives a v13 dialer and the session proceeds past the
 /// hello: the version check holds when the rules agree (the full
 /// exchange is e2e's own; here the handshake itself is the point).
 #[tokio::test]

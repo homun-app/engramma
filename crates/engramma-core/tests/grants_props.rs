@@ -11,7 +11,24 @@
 //!    written from the acts, against the derivation and against Cedar;
 //! 4. **the expiry does not come back with the clock** — through the
 //!    segnaposto of a real cell;
-//! 5. **the cache equals Cedar** — and both equal the oracle.
+//! 5. **the cache equals Cedar** — and both equal the oracle, and the
+//!    reading of the tracts the cells judge with (`Set::permits`).
+//!
+//! v0.7.0 (tappa 3), the judgment at ARRIVAL on real cells — every cell
+//! opened with the root's judge, the operations travelling by `ingest_op`
+//! and the acts by the registry:
+//!
+//! 6. **the past keeps its effect** — an operation before the era derives
+//!    as it always did, whatever the set holds today;
+//! 7. **the reviewer decides only inside the policy** — a `decide` signed
+//!    `reviewer:<x>` has effect only where the cell's policy at that HLC
+//!    says `auto` with `x`;
+//! 8. **M3 holds under the grants** — nothing leaves the quarantine
+//!    without a human decision, when tools with and without concessions
+//!    write, propose, delete and try to decide;
+//! 9. **the fleet under the grants converges** — two devices write under
+//!    different versions of the set, the acts reconcile before the
+//!    operations, and the writers and two fresh copies hold one state.
 //!
 //! The oracle is a second reading of the rule of § 8.7, written from the
 //! raw acts: a concession W grants `a` at `t` when `t ≥ W.hlc`, `t` is
@@ -25,6 +42,8 @@ mod common;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use engramma_core::cell::ops::Op;
+use engramma_core::cell::proposals::ProposalMode;
 use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::grants::Judge;
 use engramma_core::grants::{
@@ -457,6 +476,41 @@ proptest! {
     fn the_cache_equals_cedar(seed in any::<u64>()) {
         the_cache_equals_cedar_body(seed)?;
     }
+
+    /// **The past keeps its effect**: a cell written before the registry
+    /// existed holds every row as it was when the era opens and the acts
+    /// arrive — nothing below the era is judged.
+    #[test]
+    fn the_past_keeps_its_effect(seed in any::<u64>()) {
+        the_past_keeps_its_effect_body(seed)?;
+    }
+
+    /// **The reviewer decides only inside the policy**: a `decide` signed
+    /// `reviewer:<x>` has effect exactly where the cell's policy at that
+    /// HLC says `auto` with `x` — on the device that receives it and on a
+    /// copy that replays the whole log.
+    #[test]
+    fn the_reviewer_decides_only_inside_the_policy(seed in any::<u64>()) {
+        the_reviewer_decides_only_inside_the_policy_body(seed)?;
+    }
+
+    /// **M3 holds under the grants**: tools with and without concessions
+    /// write, propose, delete, patch, change statuses and try to decide;
+    /// on every copy nothing leaves the quarantine without a human
+    /// decision, and no queue row is orphaned.
+    #[test]
+    fn quarantine_exits_only_by_decision_under_grants(seed in any::<u64>()) {
+        quarantine_exits_only_by_decision_under_grants_body(seed)?;
+    }
+
+    /// **The fleet under the grants converges**: two devices write under
+    /// different versions of the set; the acts reconcile before the
+    /// operations, and the writers and two fresh copies that received the
+    /// operations in opposite orders hold one state.
+    #[test]
+    fn the_fleet_under_grants_converges(seed in any::<u64>()) {
+        the_fleet_under_grants_converges_body(seed)?;
+    }
 }
 
 fn probes(r: &mut Rng) -> Vec<(String, String, Action, u64)> {
@@ -813,7 +867,18 @@ fn the_cache_equals_cedar_body(seed: u64) -> Result<(), proptest::test_runner::T
         }
         let direct = p.judge_direct(&actor, &cell, action, now).unwrap(/* t */).permits();
         let cached = Judge::judge(&p, &actor, &cell, action, now).unwrap(/* t */).permits();
+        // v0.7.0 (tappa 3): the reading of the tracts the cells judge with
+        let tracts = p.set().permits(&actor, &cell, action, now);
         let expected = oracle(&sc.acts, &actor, &cell, action, now);
+        prop_assert_eq!(
+            tracts,
+            direct,
+            "tracts vs Cedar: {} {} {:?} {}",
+            actor,
+            cell,
+            action,
+            now
+        );
         prop_assert_eq!(
             cached,
             direct,
@@ -833,5 +898,684 @@ fn the_cache_equals_cedar_body(seed: u64) -> Result<(), proptest::test_runner::T
             now
         );
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.0 (tappa 3): the judgment at arrival, on real cells
+// ---------------------------------------------------------------------------
+
+/// A device of the fleet under the grants: a cell `p` with a hand-set clock
+/// and a deterministic mint, the registry of its root, the judge — armed
+/// through `set_judge`, which follows the registry at once.
+struct Dev {
+    cell: Cell,
+    wall: Arc<AtomicU64>,
+    registry: Arc<Mutex<GrantRegistry>>,
+    handle: Arc<PolicyHandle>,
+    _dir: tempfile::TempDir,
+}
+
+fn clock_of(wall: &Arc<AtomicU64>) -> impl Fn() -> u64 + Send + Sync + use<> {
+    let w = Arc::clone(wall);
+    move || w.load(Ordering::SeqCst)
+}
+
+/// The deterministic mint of `common::cell_with`, per device: every id and
+/// salt comes from the case, so a seed reproduces byte for byte.
+fn mint_for(tag: &str) -> engramma_core::cell::Minter {
+    let n = Arc::new(Mutex::new(0_u64));
+    let tag = tag.to_string();
+    Arc::new(move || {
+        let mut g = n
+            .lock()
+            .map_err(|_| engramma_core::CellError::Db("mint".into()))?;
+        *g += 1;
+        let h = blake3::hash(format!("mint/{tag}/{}", *g).as_bytes());
+        let b = h.as_bytes();
+        let mut randomness: u128 = 0;
+        for x in &b[..10] {
+            randomness = (randomness << 8) | u128::from(*x);
+        }
+        let op_id = ulid::Ulid::from_parts(T0, randomness);
+        let mut salt = [0_u8; 16];
+        salt.copy_from_slice(&b[10..26]);
+        Ok((op_id, salt))
+    })
+}
+
+impl Dev {
+    /// A device whose cell is armed with the root's judge at once.
+    fn judged(name: &str) -> Self {
+        let d = Self::new(name);
+        d.arm();
+        d
+    }
+
+    /// Arm the judge (which follows the registry at once).
+    fn arm(&self) {
+        self.cell.set_judge(self.handle.as_judge()).unwrap(/* t */);
+    }
+
+    fn new(name: &str) -> Self {
+        let dir = common::test_dir();
+        let wall = Arc::new(AtomicU64::new(T0));
+        let cell = Cell::open_bare(&dir.path().join("p.sqlite")).unwrap(/* t */);
+        cell.inject_clock(engramma_core::hlc::HlcClock::new(
+            format!("{name}000000000x"),
+            clock_of(&wall),
+        ))
+        .unwrap(/* t */);
+        cell.inject_minter(mint_for(name)).unwrap(/* t */);
+        let registry = Arc::new(Mutex::new(
+            GrantRegistry::open_with_clock(dir.path(), clock_of(&wall)).unwrap(/* t */),
+        ));
+        let load = {
+            let registry = Arc::clone(&registry);
+            move || registry.lock().unwrap(/* t */).policy()
+        };
+        let handle = Arc::new(
+            PolicyHandle::with_clock(&dir.path().join("grants.db"), load, clock_of(&wall))
+                .unwrap(/* t */),
+        );
+        Self {
+            cell,
+            wall,
+            registry,
+            handle,
+            _dir: dir,
+        }
+    }
+
+    fn at(&self, ms: u64) {
+        self.wall.store(ms, Ordering::SeqCst);
+    }
+
+    fn acts(&self) -> Vec<Act> {
+        self.with_registry(|r| r.acts().unwrap(/* t */))
+    }
+
+    fn with_registry<T>(&self, f: impl FnOnce(&mut GrantRegistry) -> T) -> T {
+        let mut r = self.registry.lock().unwrap(/* t */);
+        let out = f(&mut r);
+        drop(r);
+        self.handle.mark_dirty();
+        out
+    }
+
+    /// The grants of the session: the devices, then the acts — BEFORE the
+    /// operations — and the cell follows them.
+    fn receive(&self, acts: &[Act], members: &common::LiveDevices) {
+        self.with_registry(|r| {
+            r.arrive_rows(&acts.iter().map(act_row).collect::<Vec<_>>(), members)
+                .unwrap(/* t */)
+        });
+        self.cell.follow_grants().unwrap(/* t */);
+    }
+
+    /// The operations arrive under a clock past their instants (the
+    /// arrival's drift cap): the receiver's time moved on.
+    fn ingest(&self, ops: &[Op]) {
+        self.at(T0 + 400 * DAY);
+        for op in ops {
+            self.cell.ingest_op(op).unwrap(/* t */);
+        }
+    }
+
+    /// The operations of another device, as a session delivers them.
+    fn ingest_from(&self, other: &Dev) {
+        let ops = other.cell.ops().unwrap(/* t */);
+        self.ingest(&ops);
+    }
+
+    fn digest(&self) -> String {
+        self.cell.replicated_digest().unwrap(/* t */)
+    }
+
+    /// The rows a person sees: every note's state and text, every queue row.
+    fn rows(&self) -> Vec<String> {
+        let mut rows = self
+            .cell
+            .debug_column("SELECT id || '|' || status || '|' || body FROM notes ORDER BY id")
+            .unwrap(/* t */);
+        rows.extend(
+            self.cell
+                .debug_column("SELECT note_id || '|' || state FROM proposals ORDER BY note_id")
+                .unwrap(/* t */),
+        );
+        rows
+    }
+}
+
+/// The members list that lets the era, the scenario and whoever else arrive:
+/// the era is signed by one device, the scenario by its own.
+fn the_members(seed: u64, more: &[&TestDevice]) -> common::LiveDevices {
+    let mut ids = vec![
+        TestDevice::from_seed([7_u8; 32]).id,
+        scenario_signer(seed).id,
+    ];
+    ids.extend(more.iter().map(|d| d.id.clone()));
+    common::LiveDevices(ids)
+}
+
+/// The device the scenario of `seed` signs with (`scenario`).
+fn scenario_signer(seed: u64) -> TestDevice {
+    TestDevice::from_seed([u8::try_from(seed % 251).unwrap_or(1); 32])
+}
+
+/// The era's act followed by a generated scenario.
+fn era_and_scenario(seed: u64) -> Vec<Act> {
+    let mut acts = vec![era_act()];
+    acts.extend(scenario(seed, false).acts);
+    acts
+}
+
+/// The era's act — the basic concession of «personale libero», the first
+/// act of every root.
+fn era_act() -> Act {
+    let signer = TestDevice::from_seed([7_u8; 32]);
+    let id = ulid_at(T0, 1);
+    let body = ActBody::Concedi {
+        subject: "host:*".to_string(),
+        cell: None,
+        actions: AGENT_ACTIONS.to_vec(),
+        until_ms: None,
+        seen: vec![],
+        answers: None,
+        note: String::new(),
+    };
+    let content = engramma_core::grants::registry::content_of(&id, &hlc(T0), &signer.id, &body);
+    Act {
+        id,
+        hlc: hlc(T0),
+        body,
+        by: signer.id.clone(),
+        sig: signer.sign(content.as_bytes()),
+    }
+}
+
+/// A hand-minted id: the instant, and 80 bits of the text's hash.
+fn hand_id(ms: u64, of: &str) -> ulid::Ulid {
+    let hash = blake3::hash(of.as_bytes());
+    let bytes = hash.as_bytes();
+    let mut randomness: u128 = 0;
+    for x in &bytes[..10] {
+        randomness = (randomness << 8) | u128::from(*x);
+    }
+    ulid::Ulid::from_parts(ms, randomness)
+}
+
+/// A `decide` (accept) signed by a reviewer, minted by hand at `ms` — the
+/// node `hand…` sorts after a device's own operation of the same instant,
+/// as the oracle reads the policy (`<=`).
+fn hand_decide(ms: u64, who: &str, proposal: ulid::Ulid) -> Op {
+    let salt = blake3::hash(format!("{who}/{ms}/{proposal}").as_bytes());
+    engramma_core::cell::ops::make_op(engramma_core::cell::ops::OpParts {
+        op_id: hand_id(ms, &format!("{who}/{proposal}")),
+        hlc: engramma_core::hlc::Hlc {
+            physical_ms: ms,
+            counter: 0,
+            node: "hand0000000x".into(),
+        },
+        actor: who.to_string(),
+        kind: engramma_core::cell::ops::OpKind::Decide,
+        note_id: Some(proposal),
+        base: None,
+        body: serde_json::json!({
+            "proposal": proposal.to_string(),
+            "decision": "accept",
+            "reason": "detto",
+            "edited": null,
+            "target": null,
+            "review": null,
+            "decided_at": "2027-01-01T00:00:00Z",
+        }),
+        salt: salt.as_bytes()[..16].to_vec(),
+        device: None,
+        sig: None,
+    })
+    .unwrap(/* t */)
+}
+
+/// The policy of the cell at an instant, from the `set_policy` operations
+/// the person wrote — the oracle of the reviewer's fence, by hand.
+fn policy_at(d: &Dev, ms: u64) -> Option<String> {
+    let mut found: Option<(u64, Option<String>)> = None;
+    for op in d
+        .cell
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .filter(|o| o.kind.as_str() == "set_policy")
+    {
+        let value = op.body.clone().unwrap_or_default();
+        let reviewer = (value.get("write").and_then(|v| v.as_str()) == Some("auto")).then(|| {
+            value
+                .get("reviewer")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        });
+        if op.hlc.physical_ms <= ms && found.as_ref().is_none_or(|(t, _)| op.hlc.physical_ms >= *t)
+        {
+            found = Some((op.hlc.physical_ms, reviewer));
+        }
+    }
+    found.and_then(|(_, r)| r)
+}
+
+fn the_past_keeps_its_effect_body(seed: u64) -> Result<(), proptest::test_runner::TestCaseError> {
+    let mut r = Rng(seed ^ 0x1111);
+    let d = Dev::new("a");
+    let owner: &str = "user";
+    // a cell of before: an agent and the person write under no judge — the
+    // registry of the root does not exist yet
+    d.at(T0 - 10 * DAY);
+    let mut ids: Vec<ulid::Ulid> = Vec::new();
+    for k in 0..(4 + r.below(10)) {
+        let id = ulid::Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), k + 1))
+            .unwrap(/* t */);
+        let actor = if r.chance(60) {
+            HOSTS[r.below(HOSTS.len())]
+        } else {
+            owner
+        };
+        let pick = r.below(5);
+        if pick == 0 && !ids.is_empty() {
+            let target = *r.pick(&ids);
+            d.cell
+                .patch_note(
+                    &target,
+                    &engramma_core::NotePatch {
+                        body: Some(format!("riscritto {k}")),
+                        ..Default::default()
+                    },
+                    actor,
+                )
+                .unwrap(/* t */);
+        } else if pick == 1 && !ids.is_empty() {
+            let _ = d.cell.delete_note(r.pick(&ids), actor);
+        } else {
+            d.cell
+                .put_note(
+                    &common::base_note(u32::try_from(k + 1).unwrap_or(1), &format!("prima dell'era {k}")),
+                    actor,
+                )
+                .unwrap(/* t */);
+            ids.push(id);
+        }
+    }
+    let before = d.rows();
+    prop_assert!(!before.is_empty(), "the seed wrote nothing: it says little");
+    // the registry is born (the era), the judge is armed and the acts
+    // arrive in random order — the cell follows them: the past is as it was
+    d.arm();
+    let members = the_members(seed, &[]);
+    let mut acts = era_and_scenario(seed);
+    let len = acts.len();
+    for i in (1..len).rev() {
+        let j = 1 + r.below(i);
+        acts.swap(i, j);
+    }
+    d.receive(&acts, &members);
+    prop_assert_eq!(
+        d.rows(),
+        before.clone(),
+        "the era and the acts moved the past"
+    );
+    d.at(T0 + 40 * DAY);
+    d.cell.follow_grants().unwrap(/* t */);
+    prop_assert_eq!(d.rows(), before);
+    // a new write of an agent: granted or refused, never something else
+    let agent = HOSTS[r.below(HOSTS.len())];
+    d.at(T0 + 70 * DAY);
+    match d
+        .cell
+        .put_note(&common::base_note(900, "dopo l'era"), agent)
+    {
+        Ok(()) => {}
+        Err(CellError::NotGranted { .. }) => {}
+        Err(other) => {
+            return Err(proptest::test_runner::TestCaseError::fail(format!(
+                "{other:?}"
+            )));
+        }
+    }
+    // and the audit is green
+    let report = d.cell.verify().unwrap(/* t */);
+    prop_assert!(report.ok(), "verify: {:?}", report.mismatch);
+    Ok(())
+}
+
+fn the_reviewer_decides_only_inside_the_policy_body(
+    seed: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let mut r = Rng(seed ^ 0x2222);
+    let d = Dev::judged("a");
+    // a tool that holds `proponi` on the cell; the root holds the era and
+    // nothing else — the fence is about the policy, not the concessions
+    let tool = TestDevice::from_seed([9_u8; 32]);
+    let members = the_members(seed, &[&tool]);
+    d.receive(&[era_act()], &members);
+    let tool_id = format!("tool:{}", "ee".repeat(32));
+    let mut acts: Vec<Act> = Vec::new();
+    for (k, body) in [
+        ActBody::Collega {
+            tool: tool_id.clone(),
+            actor: "mcp:the-tool".into(),
+            label: "the tool".into(),
+            source: "stdio".into(),
+            oauth_grant: None,
+        },
+        ActBody::Concedi {
+            subject: tool_id.clone(),
+            cell: Some("p".into()),
+            actions: vec![Action::Proponi],
+            until_ms: None,
+            seen: vec![],
+            answers: None,
+            note: String::new(),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = ulid_at(T0 + 1, u128::try_from(50 + k).unwrap_or(0));
+        let content =
+            engramma_core::grants::registry::content_of(&id, &hlc(T0 + 1), &tool.id, &body);
+        acts.push(Act {
+            id,
+            hlc: hlc(T0 + 1),
+            body,
+            by: tool.id.clone(),
+            sig: tool.sign(content.as_bytes()),
+        });
+    }
+    d.receive(&acts, &members);
+    // the policy walks: off, propose, auto with `r`, auto with `s`
+    let choices: [Option<&str>; 4] = [None, Some(""), Some("r"), Some("s")];
+    let mut proposals: Vec<ulid::Ulid> = Vec::new();
+    let mut decides: Vec<(Op, &'static str, ulid::Ulid, u64)> = Vec::new();
+    let mut k_note = 1_u32;
+    for step in 0..(3 + r.below(5)) {
+        let t = T0 + u64::try_from(step + 1).unwrap_or(0) * DAY;
+        d.at(t);
+        let choice = *r.pick(&choices);
+        let doc = match choice {
+            None => serde_json::json!({ "write": "off" }),
+            Some("") => serde_json::json!({ "write": "propose" }),
+            Some(rev) => serde_json::json!({ "write": "auto", "reviewer": rev }),
+        };
+        d.cell.set_policy(doc, "user").unwrap(/* t */);
+        if let Some(rev) = choice.filter(|c| !c.is_empty()) {
+            // under `auto` with a reviewer nobody configured, the proposal
+            // waits for the human — marked, as ever
+            let _ = rev;
+        }
+        if choice.is_some() {
+            // the tool proposes under the policy of the instant
+            let note = common::base_note(k_note, &format!("proposta {k_note}"));
+            k_note += 1;
+            d.at(t + 1);
+            match d.cell.propose(
+                &engramma_core::cell::proposals::ProposalInput {
+                    note,
+                    mode: ProposalMode::New,
+                    client: None,
+                    reason: None,
+                },
+                "mcp:the-tool",
+                &engramma_core::cell::proposals::ProposeContext::default(),
+            ) {
+                Ok(out) => {
+                    if let Some(id) = out.id {
+                        proposals.push(id);
+                    }
+                }
+                Err(CellError::Invalid(_)) => {}
+                Err(other) => {
+                    return Err(proptest::test_runner::TestCaseError::fail(format!(
+                        "{other:?}"
+                    )));
+                }
+            }
+        }
+        // a reviewer decides a random proposal at a random instant from
+        // then on: the fence is read at THAT instant
+        if !proposals.is_empty() {
+            let proposal = *r.pick(&proposals);
+            let who: &'static str = ["reviewer:r", "reviewer:s", "reviewer:t"][r.below(3)];
+            let ms = t + 2 + u64::try_from(r.below(4 * DAY as usize)).unwrap_or(0);
+            decides.push((hand_decide(ms, who, proposal), who, proposal, ms));
+        }
+    }
+    // the oracle, from the WHOLE timeline: a reviewer's decision is
+    // recorded exactly when the policy at its HLC says `auto` with that
+    // reviewer. (A second decision over a decided proposal stays in the
+    // registry without effect, as ever — «decisione superata»: the
+    // registry is not the judge of the fence, the record is.)
+    let mut expected: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for (op, who, _, ms) in &decides {
+        if policy_at(&d, *ms).as_deref() == Some(&who["reviewer:".len()..]) {
+            expected.insert(op.op_id.to_string());
+        }
+    }
+    d.at(T0 + 400 * DAY);
+    for (op, ..) in &decides {
+        d.cell.ingest_op(op).unwrap(/* t */);
+    }
+    // the oracle: exactly the decisions inside the fence are in the registry
+    let in_registry: std::collections::BTreeSet<String> = d
+        .cell
+        .debug_column("SELECT op_id FROM decisions")
+        .unwrap(/* t */)
+        .into_iter()
+        .collect();
+    prop_assert_eq!(in_registry, expected, "the registry of the decisions");
+    // and a copy that receives the whole log in another order says the same
+    let x = Dev::judged("x");
+    x.receive(&d.acts(), &members);
+    let mut ops = d.cell.ops().unwrap(/* t */);
+    let len = ops.len();
+    for i in (1..len).rev() {
+        let j = r.below(i + 1);
+        ops.swap(i, j);
+    }
+    x.ingest(&ops);
+    prop_assert_eq!(x.digest(), d.digest());
+    let report = x.cell.verify().unwrap(/* t */);
+    prop_assert!(report.ok(), "verify on the copy: {:?}", report.mismatch);
+    Ok(())
+}
+
+/// The union of the devices' logs, by op id.
+fn union_of(devs: &[&Dev]) -> Vec<Op> {
+    let mut out: std::collections::BTreeMap<String, Op> = std::collections::BTreeMap::new();
+    for d in devs {
+        for op in d.cell.ops().unwrap(/* t */) {
+            out.entry(op.op_id.to_string()).or_insert(op);
+        }
+    }
+    out.into_values().collect()
+}
+
+fn shuffled(mut ops: Vec<Op>, r: &mut Rng) -> Vec<Op> {
+    let len = ops.len();
+    for i in (1..len).rev() {
+        let j = r.below(i + 1);
+        ops.swap(i, j);
+    }
+    ops
+}
+
+/// A random write on `d`, as the generators walk: the tools, the host
+/// actors and the person put, propose, delete and confirm. A refusal at the
+/// creation (`NOT_GRANTED`, a cell closed to proposals, a note that is not
+/// here) is part of the model, never a failure.
+fn a_write(
+    d: &Dev,
+    r: &mut Rng,
+    actors: &[&str],
+    notes: &mut Vec<ulid::Ulid>,
+    k: &mut u32,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let actor = *r.pick(actors);
+    let note = common::base_note(*k, &format!("nota {k}"));
+    *k += 1;
+    match r.below(6) {
+        0 | 1 | 5 => {
+            if d.cell.put_note(&note, actor).is_ok() {
+                notes.push(note.id);
+            }
+        }
+        2 => match d.cell.propose(
+            &engramma_core::cell::proposals::ProposalInput {
+                note,
+                mode: ProposalMode::New,
+                client: None,
+                reason: None,
+            },
+            actor,
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        ) {
+            Ok(out) => {
+                if let Some(id) = out.id {
+                    notes.push(id);
+                }
+            }
+            Err(CellError::Invalid(_)) | Err(CellError::NotGranted { .. }) => {}
+            Err(other) => {
+                return Err(proptest::test_runner::TestCaseError::fail(format!(
+                    "{other:?}"
+                )));
+            }
+        },
+        3 if !notes.is_empty() => match d.cell.delete_note(r.pick(notes), actor) {
+            Ok(()) => {}
+            Err(
+                CellError::NotGranted { .. } | CellError::Invalid(_) | CellError::NoteNotFound(_),
+            ) => {}
+            Err(other) => {
+                return Err(proptest::test_runner::TestCaseError::fail(format!(
+                    "{other:?}"
+                )));
+            }
+        },
+        4 if !notes.is_empty() => match d.cell.confirm(r.pick(notes), actor) {
+            Ok(()) => {}
+            Err(
+                CellError::NotGranted { .. } | CellError::Invalid(_) | CellError::NoteNotFound(_),
+            ) => {}
+            Err(other) => {
+                return Err(proptest::test_runner::TestCaseError::fail(format!(
+                    "{other:?}"
+                )));
+            }
+        },
+        _ => {
+            if d.cell.put_note(&note, "user").is_ok() {
+                notes.push(note.id);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn quarantine_exits_only_by_decision_under_grants_body(
+    seed: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let mut r = Rng(seed ^ 0x3333);
+    let a = Dev::judged("a");
+    let b = Dev::judged("b");
+    let members = the_members(seed, &[]);
+    let all = era_and_scenario(seed);
+    // the acts split between the two devices; the session brings the rest
+    let (mine, theirs): (Vec<Act>, Vec<Act>) = all.iter().cloned().partition(|_| r.chance(50));
+    a.receive(&mine, &members);
+    b.receive(&theirs, &members);
+    // the cell open to proposals
+    a.at(T0 + 1);
+    a.cell
+        .set_policy(serde_json::json!({ "write": "propose" }), "user")
+        .unwrap(/* t */);
+    b.ingest_from(&a);
+    let actors = ["mcp:t0", "mcp:t1", "mcp:t2", HOSTS[0], HOSTS[1], "user"];
+    let mut notes: Vec<ulid::Ulid> = Vec::new();
+    let mut k = 1_u32;
+    for step in 0..(8 + r.below(16)) {
+        let d = if r.chance(50) { &a } else { &b };
+        d.at(T0 + u64::try_from(step + 2).unwrap_or(0) * DAY / 2);
+        a_write(d, &mut r, &actors, &mut notes, &mut k)?;
+    }
+    // the session: the acts first, then the operations, on a fresh copy
+    let x = Dev::judged("x");
+    x.receive(&all, &members);
+    x.ingest(&shuffled(union_of(&[&a, &b]), &mut r));
+    let violations = common::quarantine_violations(&x.cell, &common::a_human_decides);
+    prop_assert!(violations.is_empty(), "M3 under the grants: {violations:?}");
+    let report = x.cell.verify().unwrap(/* t */);
+    prop_assert!(report.ok(), "verify on the copy: {:?}", report.mismatch);
+    Ok(())
+}
+
+fn the_fleet_under_grants_converges_body(
+    seed: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let mut r = Rng(seed ^ 0x4444);
+    let a = Dev::judged("a");
+    let b = Dev::judged("b");
+    let members = the_members(seed, &[]);
+    let all = era_and_scenario(seed);
+    // the two devices hold different versions of the set: the era on both,
+    // the rest split at random
+    let era = vec![era_act()];
+    let mut mine = era.clone();
+    let mut theirs = era.clone();
+    for act in all.iter().filter(|x| x.id != era[0].id) {
+        if r.chance(50) {
+            mine.push(act.clone());
+        } else {
+            theirs.push(act.clone());
+        }
+    }
+    a.receive(&mine, &members);
+    b.receive(&theirs, &members);
+    // the cell open to proposals, written on a and carried to b
+    a.at(T0 + 1);
+    a.cell
+        .set_policy(serde_json::json!({ "write": "propose" }), "user")
+        .unwrap(/* t */);
+    b.ingest_from(&a);
+    let actors = [
+        "mcp:t0", "mcp:t1", "mcp:t2", HOSTS[0], HOSTS[1], HOSTS[2], "user",
+    ];
+    let mut notes: Vec<ulid::Ulid> = Vec::new();
+    let mut k = 1_u32;
+    for step in 0..(6 + r.below(10)) {
+        let d = if r.chance(50) { &a } else { &b };
+        d.at(T0 + u64::try_from(step + 2).unwrap_or(0) * DAY);
+        a_write(d, &mut r, &actors, &mut notes, &mut k)?;
+    }
+    // the session: the acts reconcile first, both ways; the writers follow
+    a.receive(&all, &members);
+    b.receive(&all, &members);
+    // then the operations, both ways
+    a.ingest_from(&b);
+    b.ingest_from(&a);
+    // and two fresh copies receive everything in opposite orders
+    let x = Dev::judged("x");
+    let y = Dev::judged("y");
+    x.receive(&all, &members);
+    y.receive(&all, &members);
+    let ops = union_of(&[&a, &b]);
+    let mut ops_y = ops.clone();
+    ops_y.reverse();
+    x.ingest(&shuffled(ops, &mut r));
+    y.ingest(&ops_y);
+    prop_assert_eq!(a.digest(), x.digest(), "the writer a against the copy x");
+    prop_assert_eq!(b.digest(), y.digest(), "the writer b against the copy y");
+    prop_assert_eq!(x.digest(), y.digest(), "the two copies");
+    let report = x.cell.verify().unwrap(/* t */);
+    prop_assert!(report.ok(), "verify on the copy: {:?}", report.mismatch);
     Ok(())
 }

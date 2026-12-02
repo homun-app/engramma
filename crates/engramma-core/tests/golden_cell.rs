@@ -253,7 +253,10 @@ fn v0612_facts(cell: &Cell) {
         "a rebuild of the target alone leaves the frozen state whole"
     );
     // and the purge of the tied target succeeds, leaving the queue
-    cell.purge(&nid(1), "dato superato", "user:golden")
+    // (the hand is an AGENT's label — v0.7.0: `user:x` looks like a person
+    // and is refused on every surface; the golden's own `user:golden` stays
+    // in ITS operations, written by the v0.6.17)
+    cell.purge(&nid(1), "dato superato", "agent:golden")
         .expect(/* t */ "the purge of the proposal's target succeeds");
     assert_eq!(
         cell.get(&pid).unwrap(/* t */).status,
@@ -400,7 +403,7 @@ fn v0613_indietro_facts(cell: &Cell) {
             title: Some(Some("ritoccata sopra il taglio".into())),
             ..Default::default()
         },
-        "user:golden",
+        "agent:golden",
     )
     .expect(/* t */ "the write above the cut lands");
     let queue: Vec<String> = cell
@@ -551,7 +554,7 @@ fn v0614_facts(cell: &Cell) {
             title: Some(Some("ritoccata sopra il taglio".into())),
             ..Default::default()
         },
-        "user:golden",
+        "agent:golden",
     )
     .expect(/* t */ "the write above the cut lands");
     assert_eq!(

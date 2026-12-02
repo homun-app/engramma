@@ -357,6 +357,15 @@ impl SyncedCell for SharedCell {
         }
         Ok(())
     }
+
+    /// v0.7.0 (tappa 3): the grants reconciled — the cell follows them
+    /// before the operations arrive, and a cell that cannot says so here,
+    /// where the session fails before a single envelope moves.
+    fn grants_arrived(&self) -> Result<()> {
+        self.cell
+            .follow_grants()
+            .map_err(|e| Error::Registry(format!("the cell could not follow the grants: {e}")))
+    }
 }
 
 impl SharedCell {

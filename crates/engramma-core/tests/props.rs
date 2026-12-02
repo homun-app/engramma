@@ -868,7 +868,7 @@ fn purge_takes_only_its_family_body(seed: u64) {
                                     reason: None,
                                     review: None,
                                 },
-                                "user:prop",
+                                "agent:prop",
                             )
                             .is_ok()
                             && accept
@@ -1039,7 +1039,7 @@ fn purge_takes_only_its_family_body(seed: u64) {
                                     reason: None,
                                     review: None,
                                 },
-                                "user:prop",
+                                "agent:prop",
                             )
                             .is_ok()
                             && accept

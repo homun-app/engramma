@@ -161,6 +161,18 @@ pub enum CellError {
     /// error — never `NOT_GRANTED`, which is about a permission.
     #[error("the actor `{0}` is reserved for the engine: a surface never declares it")]
     ReservedActor(String),
+    /// v0.7.0 (tappa 3): the actor looks like a person and is not one —
+    /// `user:x`, which is neither of the human class (`user`, `<x>:user`,
+    /// `user@<x>`) nor a tool: an agent's label like any other, that would
+    /// fall in silence among the agents. A surface that declares it answers
+    /// a usage error — never `NOT_GRANTED`, which is about a permission.
+    #[error(
+        "the actor `{0}` is not of the human class — the class is `user`, \
+         `<something>:user` or `user@<something>`; an agent's label is anything else, \
+         and this one would be judged as an agent's: name the person, or the agent \
+         as an agent"
+    )]
+    NotHumanClass(String),
     /// v0.7.0: the grants judge could not evaluate (the set does not
     /// validate, a request does not build). An error of the engine, never a
     /// refusal: a judge that cannot speak must not look like a closed door.

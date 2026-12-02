@@ -30,6 +30,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::Value;
 use ulid::Ulid;
 
+use super::grants_effect::Effect;
+
 use crate::error::CellError;
 use crate::format::body;
 use crate::format::{Note, Status, Validity};
@@ -1041,13 +1043,40 @@ pub fn store_op(tx: &Transaction<'_>, op: &Op) -> Result<(), CellError> {
 /// a missing note or version — which WAITS, see `material.rs` — or on SQL
 /// failure.
 pub fn apply_scoped(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, CellError> {
-    let applied = if op.body.is_some() {
-        match op.kind {
+    // v0.7.0 (tappa 3): the judgment at arrival and in the replay — an
+    // operation of an agent is read against the concessions in force at its
+    // HLC (`super::grants_effect`): as written, as a proposal, or without
+    // effect. The owner, an operation before the era and a cell that was
+    // never opened under a judge are never judged.
+    let effect = super::grants_effect::effect_of(tx, op)?;
+    apply_under(tx, op, scope, effect)
+}
+
+/// [`apply_scoped`] under an effect the caller already knows. The creation
+/// ([`apply`]) passes [`Effect::AsWritten`]: its judgment was the refusal
+/// of `append_local_op`, and nothing is converted there (D4).
+pub(crate) fn apply_under(
+    tx: &Transaction<'_>,
+    op: &Op,
+    scope: Scope,
+    effect: Effect,
+) -> Result<Applied, CellError> {
+    let applied = match effect {
+        Effect::Held => Applied::Held {
+            words: HELD_AT_ARRIVAL.to_string(),
+        },
+        Effect::AsWritten | Effect::AsProposal if op.body.is_none() => Applied::Whole,
+        effect => match op.kind {
             OpKind::Init => apply_init(tx, op)?,
-            OpKind::PutNote => apply_put(tx, op, &note_from_body(op, "note")?)?,
+            OpKind::PutNote => apply_put(
+                tx,
+                op,
+                &note_from_body(op, "note")?,
+                effect == Effect::AsProposal,
+            )?,
             OpKind::PatchNote => apply_patch(tx, op)?,
             OpKind::SetStatus => apply_set_status(tx, op)?,
-            OpKind::Supersede => apply_supersede(tx, op, scope)?,
+            OpKind::Supersede => apply_supersede(tx, op, scope, effect == Effect::AsProposal)?,
             OpKind::DeleteNote => apply_delete(tx, op)?,
             OpKind::Restore => apply_restore(tx, op)?,
             OpKind::Link => apply_link(tx, op)?,
@@ -1059,9 +1088,7 @@ pub fn apply_scoped(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Appli
             OpKind::RevertDecision => apply_revert_decision(tx, op, scope)?,
             OpKind::SetPolicy => apply_set_policy(tx, op)?,
             OpKind::Adopt => apply_adopt(tx, op)?,
-        }
-    } else {
-        Applied::Whole
+        },
     };
     // The cell HLC always advances to the op's HLC (ops apply in order).
     tx.prepare_cached(
@@ -1072,17 +1099,25 @@ pub fn apply_scoped(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Appli
     Ok(applied)
 }
 
+/// The words of an operation that arrived without effect: the grants at its
+/// HLC did not allow it.
+pub(crate) const HELD_AT_ARRIVAL: &str =
+    "not granted at its instant (concession absent or revoked): without effect";
+
 /// Apply one operation inside an open transaction: the log side and the
 /// whole state side. The local fast path — an operation created here is
 /// always the newest of its objects, so no rematerialization is needed.
 /// Back comes what the application found ([`Applied`]): a local creation
-/// refuses an operation the context did not allow whole.
+/// refuses an operation the context did not allow whole. v0.7.0: the
+/// creation is not judged here — the judgment at creation refused what was
+/// not granted before the operation existed (`append_local_op`), and the
+/// engine's hands are inside their fences by construction.
 ///
 /// # Errors
 /// [`CellError`] on what is not valid in itself or on SQL failure.
 pub fn apply(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     store_op(tx, op)?;
-    apply_scoped(tx, op, Scope::Full)
+    apply_under(tx, op, Scope::Full, Effect::AsWritten)
 }
 
 /// Read a required string field of the op body.
@@ -2110,11 +2145,38 @@ fn a_supersede_closes(tx: &Transaction<'_>, new: &Ulid, old: &Ulid) -> Result<bo
     Ok(n > 0)
 }
 
-fn apply_put(tx: &Transaction<'_>, op: &Op, note: &Note) -> Result<Applied, CellError> {
+fn apply_put(
+    tx: &Transaction<'_>,
+    op: &Op,
+    note: &Note,
+    as_proposal: bool,
+) -> Result<Applied, CellError> {
     if note.status == Status::Deleted {
         return Err(CellError::Invalid(
             "use delete_note for tombstones, not put".into(),
         ));
+    }
+    if as_proposal {
+        // v0.7.0 (tappa 3): a write the actor could not land but could
+        // propose — the machine that already exists, `apply_propose`: the
+        // note is born quarantined with its queue row, and leaves the queue
+        // only by a decision (M3). It does not REWRITE: a note that lives
+        // here stays as it is (the way is `propose` in mode `supersede`),
+        // exactly as a proposal whose note exists.
+        if read_note(tx, &note.id)?.is_some() {
+            return Ok(Applied::Held {
+                words: format!(
+                    "op {}: the note {} lives: a proposal is born, it does not rewrite",
+                    op.op_id, note.id
+                ),
+            });
+        }
+        let mut proposal = note.clone();
+        proposal.status = Status::Quarantined;
+        write_note(tx, &proposal, false, false)?;
+        reindex_note(tx, &proposal.id, None)?;
+        super::grants_effect::queue_row_of(tx, op, &proposal.id, None)?;
+        return Ok(Applied::Whole);
     }
     let old = read_note(tx, &note.id)?;
     let mut note = note.clone();
@@ -2380,7 +2442,12 @@ fn apply_set_status(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError>
     Ok(Applied::Whole)
 }
 
-fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, CellError> {
+fn apply_supersede(
+    tx: &Transaction<'_>,
+    op: &Op,
+    scope: Scope,
+    as_proposal: bool,
+) -> Result<Applied, CellError> {
     let old_id = Ulid::from_string(&body_str(op, "old_id")?)
         .map_err(|_| CellError::Invalid(format!("op {}: bad old_id", op.op_id)))?;
     // A `purge` of the new note censors this body: the new note's content
@@ -2427,6 +2494,20 @@ fn apply_supersede(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applie
         return Ok(Applied::Whole);
     }
     let new = note_from_body(op, "note")?;
+    if as_proposal {
+        // v0.7.0 (tappa 3): the correction the actor could not land but
+        // could propose — a proposal in mode `supersede`: the new note is
+        // born quarantined with its queue row, and the old note closes only
+        // if the person accepts. The way the propose machine already works.
+        if scope.wants(&new.id) && read_note(tx, &new.id)?.is_none() {
+            let mut proposal = new.clone();
+            proposal.status = Status::Quarantined;
+            write_note(tx, &proposal, false, false)?;
+            reindex_note(tx, &proposal.id, None)?;
+            super::grants_effect::queue_row_of(tx, op, &proposal.id, Some(&old_id))?;
+        }
+        return Ok(Applied::Whole);
+    }
     let valid_to = Validity::parse(&body_str(op, "valid_to")?)
         .map_err(|e| CellError::Invalid(format!("bad `valid_to`: {e}")))?;
     let old_updated_at = crate::format::At::parse(&body_str(op, "old_updated_at")?)

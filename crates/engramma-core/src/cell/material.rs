@@ -288,6 +288,8 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
     }
     if !unlink_waits {
         if to_materialize.is_empty() {
+            // v0.7.0: the halves the grants held (object → held)
+            let mut held_objects: Vec<(String, bool)> = Vec::new();
             // the fast path: every object takes this operation directly, in
             // its own half. A half that needs a note that is not here yet (a
             // patch before its put, across a partition) does not fail the
@@ -344,8 +346,10 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
                         TombstoneOutcome::NoTombstone => {}
                     }
                 }
+                // v0.7.0: a half the grants held wrote no body
+                let mut held = false;
                 match apply_half(tx, op, object, dominated) {
-                    Ok(()) => {}
+                    Ok(found) => held = matches!(found, ops::Applied::Held { .. }),
                     // v0.6.22: the note, or the VERSION a restore
                     // names, is not here yet: the object waits for
                     // what it leans on, and applies when it lands
@@ -354,6 +358,7 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
                     }
                     Err(e) => return Err(e),
                 }
+                held_objects.push((object.clone(), held));
             }
             // v0.6.4 (D1): the conflict set derives at EVERY body write —
             // the arrival fast path pays the same derivation the replay
@@ -362,7 +367,11 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
             // of the author a head-chained write can still LOSE to an
             // older human tip, and its copy must be born here too. A
             // write the lapide held never reaches this line.
-            for object in &objects {
+            // …nor one the grants held (v0.7.0): no body landed
+            for (object, held) in &held_objects {
+                if *held {
+                    continue;
+                }
                 if let Some(nid) = object.strip_prefix("note:")
                     && let Ok(nid) = Ulid::from_string(nid)
                     && is_body_write(op, &nid)
@@ -418,6 +427,25 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
             materialize(tx, &edge)?;
         }
     }
+    // v0.7.0 (tappa 3): the policy decides which of the reviewer's decisions
+    // had effect (`grants_effect`). A `set_policy` that lands now may sort,
+    // in the total order, BEFORE a decision this copy already held for
+    // want of it: every note a reviewer decided re-derives from its whole
+    // set, so the decision is read against the policy of its own HLC.
+    if op.kind == OpKind::SetPolicy {
+        let decided: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT DISTINCT oo.object FROM ops o
+                 JOIN op_objects oo ON oo.op_id = o.op_id
+                 WHERE o.kind = 'decide' AND o.actor LIKE 'reviewer:%'",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for object in &decided {
+            materialize(tx, object)?;
+        }
+    }
     restore_hlc_watermark(tx, watermark, Some(&op.hlc))?;
     Ok(())
 }
@@ -431,7 +459,7 @@ fn apply_half(
     op: &Op,
     object: &str,
     dominated: bool,
-) -> Result<(), CellError> {
+) -> Result<ops::Applied, CellError> {
     // v0.6.11 (K1): the purge dominates per HALF. The half of the purged
     // object, and a half that only references the purged one (a closing,
     // an edge row) do not apply; the OTHER object's own content does —
@@ -454,19 +482,52 @@ fn apply_half(
             ops::snapshot(tx, &nid, row.version, &op.op_id)?;
             consume_version_slot(tx, &nid)?;
         }
-        return Ok(());
+        return Ok(ops::Applied::Whole);
     }
     // v0.6.22: what the application found (`ops::Applied`) stays here —
     // on arrival an operation is kept whatever the context allowed, held
-    // or trimmed; only a LOCAL creation refuses it
+    // or trimmed; only a LOCAL creation refuses it. v0.7.0: the grants'
+    // word comes first, and is the caller's to read — a half they held
+    // wrote no body (the conflict derivation is not its business), and
+    // its photograph and version slot stay as the replay keeps them
+    // (`held_half`). A half the CONTEXT holds keeps its own rule: no
+    // photograph, as ever — only the grants' hold is photographed here.
+    let effect = super::grants_effect::effect_of(tx, op)?;
     let Some(id) = object.strip_prefix("note:") else {
         // an edge or the policy: the operation's whole state step is that
         // object's half
-        return ops::apply_scoped(tx, op, Scope::Full).map(|_| ());
+        return ops::apply_under(tx, op, Scope::Full, effect);
     };
     let id = Ulid::from_string(id)
         .map_err(|_| CellError::Invalid(format!("bad object key `{object}`")))?;
-    ops::apply_scoped(tx, op, Scope::Note(id)).map(|_| ())
+    if effect == super::grants_effect::Effect::Held {
+        held_half(tx, op, &id, note_purged_in_set(tx, &id)?)?;
+        return Ok(ops::Applied::Held {
+            words: ops::HELD_AT_ARRIVAL.to_string(),
+        });
+    }
+    ops::apply_under(tx, op, Scope::Note(id), effect)
+}
+
+/// v0.7.0 (tappa 3): the half of an operation the grants held, in the
+/// replay — no body, no effect; the photograph of the pre-state it observed
+/// and its version slot stay, as for a write the lapide holds (v0.6.12,
+/// L1): the version row is the note's own history, and the numbering does
+/// not drift between copies.
+fn held_half(
+    tx: &rusqlite::Transaction<'_>,
+    op: &Op,
+    id: &Ulid,
+    purged: bool,
+) -> Result<(), CellError> {
+    if ops::records_a_version(op.kind)
+        && !purged
+        && let Some(row) = ops::read_note_row(tx, id)?
+    {
+        ops::snapshot(tx, id, row.version, &op.op_id)?;
+        consume_version_slot(tx, id)?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -498,7 +559,18 @@ fn apply_half(
 /// the note it holds comes back from the bin to the state it had before
 /// it, not to a state computed from its confidence. Rules 11 against
 /// rules 12 derive different states from the same operations.
-pub const DERIVED_RULES: u32 = 12;
+///
+/// v0.7.0 (tappa 3): the rules are 13 now — the state of a cell is a
+/// function of its operations AND of the acts of the grants that touch it:
+/// an operation of an agent, from the era on, is judged at its HLC against
+/// the concessions in force (a write not granted but proposable is a
+/// proposal in quarantine; anything else not granted is without effect),
+/// and the cell keeps a projection of those acts (`grants_effect`). Rules
+/// 12 against rules 13 derive different states from the same operations
+/// whenever the cell holds a projection; a cell without one — every cell
+/// an older engine wrote — derives the same state under both, and rebuilds
+/// once at its first open for writing, as ever.
+pub const DERIVED_RULES: u32 = 13;
 
 /// The `meta` row that says under which rules the state of THIS file was
 /// derived. Local bookkeeping, like `sync_shared`: it never rides with
@@ -1066,7 +1138,30 @@ fn materialize_note_with(
                 TombstoneOutcome::Reopens => ops::reopen_over_the_lapide(tx, id, op)?,
                 TombstoneOutcome::NoTombstone => {}
             }
-            match ops::apply_scoped(tx, op, Scope::Note(*id)) {
+            // v0.7.0: the grants' word first — a write they held at its HLC
+            // lands no body; the photograph and the slot stay, as for a
+            // write the lapide holds (L1)
+            let effect = super::grants_effect::effect_of(tx, op)?;
+            if effect == super::grants_effect::Effect::Held {
+                held_half(tx, op, id, purged)?;
+                events.push(ReplayEvent {
+                    hash: op.content_hash.clone(),
+                    body: None,
+                });
+                continue;
+            }
+            match ops::apply_under(tx, op, Scope::Note(*id), effect) {
+                Ok(ops::Applied::Held { .. }) => {
+                    // v0.7.0: the application held the write (a proposal
+                    // over a note that lives is born from nothing) — no
+                    // body landed, and it is no applied write for the
+                    // conflict rules either: the fast path says the same
+                    events.push(ReplayEvent {
+                        hash: op.content_hash.clone(),
+                        body: None,
+                    });
+                    continue;
+                }
                 Ok(_) => {}
                 Err(CellError::NoteNotFound(_) | CellError::VersionNotFound(..)) => {
                     pending_since = Some(op.op_id.to_string());
@@ -1094,6 +1189,20 @@ fn materialize_note_with(
                     ops::snapshot(tx, id, row.version, &op.op_id)?;
                     consume_version_slot(tx, id)?;
                 }
+                events.push(ReplayEvent {
+                    hash: op.content_hash.clone(),
+                    body: None,
+                });
+                continue;
+            }
+            // v0.7.0: the grants' word comes first — an operation they held
+            // at its HLC (a status, a patch, a decision, a deletion) is
+            // without effect: nothing of the delete's erasure below runs,
+            // and its photograph and slot are kept like a write the lapide
+            // holds
+            let effect = super::grants_effect::effect_of(tx, op)?;
+            if effect == super::grants_effect::Effect::Held {
+                held_half(tx, op, id, purged)?;
                 events.push(ReplayEvent {
                     hash: op.content_hash.clone(),
                     body: None,
@@ -1128,7 +1237,7 @@ fn materialize_note_with(
                     }
                 }
             }
-            match ops::apply_scoped(tx, op, Scope::Note(*id)) {
+            match ops::apply_under(tx, op, Scope::Note(*id), effect) {
                 Ok(_) => {}
                 // the object the operation leans on is not here yet: it waits
                 Err(CellError::NoteNotFound(_) | CellError::VersionNotFound(..)) => {

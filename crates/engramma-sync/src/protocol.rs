@@ -74,10 +74,18 @@ use crate::{Error, Result};
 /// note comes back from the bin to the state it had before the lapide.
 /// Rules 11 against rules 12 derive different states from the same
 /// operations, and must refuse each other.
-pub const ALPN: &[u8] = b"engramma/sync/12";
+///
+/// v0.7.0: the rules are 13 now — the state of a cell is a function of
+/// its operations AND of the acts of the grants that touch it: an
+/// operation of an agent, from the era on, is judged at its HLC (DESIGN
+/// § 8.7). The grants reconcile in the session BEFORE the cells, and a
+/// peer of before the v0.7.0 sends none — it must not receive a single
+/// operation, or it would derive a state of its own. Rules 12 against
+/// rules 13 must refuse each other.
+pub const ALPN: &[u8] = b"engramma/sync/13";
 /// The protocol version this build speaks (kept in the hello as a
 /// belt-and-braces check: the ALPN already gates the rules).
-pub const PROTOCOL_VERSION: u64 = 12;
+pub const PROTOCOL_VERSION: u64 = 13;
 /// A message is at most 1 MiB.
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 
@@ -122,6 +130,14 @@ pub trait SyncedCell: Send + Sync {
     /// named — the seal's AAD bound envelope and id together, and the
     /// identity inside must be that very id.
     fn ingest(&self, epoch: u64, id32: &[u8; 32], nonce: &[u8], ct: &[u8]) -> Result<()>;
+    /// v0.7.0 (DESIGN § 8.7): the grants of the root have just reconciled
+    /// — BEFORE the cells exchange — and the cell brings its projection of
+    /// the acts to the new version: every operation this session delivers
+    /// is judged under the set in force. A cell that cannot follow fails
+    /// the session before a single operation moves.
+    fn grants_arrived(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// A session's per-cell summary.
@@ -318,8 +334,12 @@ pub async fn run_initiator(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Ses
     ctx.registry
         .arrive_rows(answer["ops"].as_array().unwrap_or(&Vec::new()))?;
     // v0.7.0: their grants, after their devices (a peer of before the
-    // v0.7.0 sends none: nothing arrives)
+    // v0.7.0 sends none: nothing arrives) — and BEFORE the cells, which
+    // follow the new version of the set (tappa 3)
     arrive_grants(ctx, answer.get("grants"))?;
+    for cell in ctx.cells.iter() {
+        cell.grants_arrived()?;
+    }
     // the epoch-key wraps addressed to US (a rotation reaches everyone
     // through the sessions: the remover wraps for every live device)
     if let Some(peer) = answer.get("device").and_then(Value::as_str) {
@@ -376,8 +396,12 @@ pub async fn run_answerer(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Sess
     }
     ctx.registry
         .arrive_rows(hello["registry"].as_array().unwrap_or(&Vec::new()))?;
-    // v0.7.0: their grants, after their devices
+    // v0.7.0: their grants, after their devices — and before the cells
+    // follow the new version of the set (tappa 3)
     arrive_grants(ctx, hello.get("grants"))?;
+    for cell in ctx.cells.iter() {
+        cell.grants_arrived()?;
+    }
     send_frame(
         &conn,
         &json!({"kind": "registry", "device": ctx.device.device_id(),

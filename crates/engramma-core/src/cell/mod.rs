@@ -8,6 +8,7 @@
 
 pub(crate) mod bin;
 pub mod conflicts;
+pub(crate) mod grants_effect;
 pub(crate) mod material;
 pub mod ops;
 pub mod policy;
@@ -356,16 +357,22 @@ pub struct VerifyReport {
     /// first open for writing performs ([`Cell::catch_up`]), and this
     /// says so instead of a mute red ([`VerifyReport::awaits_catch_up`]).
     pub derived_with_rules: u32,
+    /// v0.7.0 (tappa 3): the cell awaits the re-derivation of the grants —
+    /// a walk of the owed objects that an interruption left half way
+    /// (`meta.grants_owed`). The audit never writes: the next open, write
+    /// or session finishes the walk.
+    pub grants_owed: bool,
 }
 
 impl VerifyReport {
     /// v0.6.22: does the cell await the rebuild of its derived state? It
     /// does when the state was last derived under rules older than this
     /// engine's — an audit opened as the cell is ([`Cell::open_as_is`])
-    /// answers true until a writer opens the cell once.
+    /// answers true until a writer opens the cell once. v0.7.0: also when
+    /// the grants' walk was interrupted.
     #[must_use]
     pub fn awaits_catch_up(&self) -> bool {
-        self.derived_with_rules < DERIVED_RULES
+        self.derived_with_rules < DERIVED_RULES || self.grants_owed
     }
 
     /// Everything passed. `ChainOnly` can pass: it checked the chain, the
@@ -907,6 +914,52 @@ fn rebuild_the_projection(
         inner.query_cache.clear();
     }
     Ok((done, interrupted))
+}
+
+/// v0.7.0 (tappa 3): [`Cell::follow_grants`] on a locked `Inner` — the
+/// caller holds the write lock. One `stat` of the registry through the
+/// judge, one read of the fingerprint: nothing else when the set did not
+/// move, which is every write of every day.
+fn follow_grants_locked(inner: &mut Inner) -> Result<(), CellError> {
+    let Some(judge) = inner.judge.clone() else {
+        return Ok(());
+    };
+    let projection = judge
+        .projection(&inner.cell_name)
+        .map_err(|e| CellError::Judge(e.to_string()))?;
+    // a registry without an era judges nothing and projects nothing
+    let Some(era_ms) = projection.era_ms else {
+        return Ok(());
+    };
+    let current = grants_effect::fingerprint_of(&inner.conn)?;
+    let owed = if current.as_deref() == Some(projection.fingerprint.as_str()) {
+        // the set did not move: only a walk that was interrupted is owed
+        let owed = grants_effect::owed_of(&inner.conn)?;
+        if owed.is_empty() {
+            return Ok(());
+        }
+        owed
+    } else {
+        grants_effect::project(
+            &mut inner.conn,
+            &projection.acts,
+            Some(era_ms),
+            &inner.cell_name,
+            &projection.fingerprint,
+        )?
+    };
+    // the index of the acts the cell holds NOW — the walk judges under them
+    let index = grants_effect::load(&inner.conn)?.ok_or_else(|| {
+        CellError::Judge("the projection of the grants was not written".to_string())
+    })?;
+    let objects = grants_effect::objects_owed(&inner.conn, &index, &owed)?;
+    let (_, interrupted) = rebuild_the_projection(inner, &objects)?;
+    if interrupted {
+        // the owed row stays: the next open, write or session walks again
+        return Ok(());
+    }
+    grants_effect::settled(&mut inner.conn)?;
+    Ok(())
 }
 
 /// v0.5 (P1): one-time adjustment of the compaction rows the schema-v13
@@ -1549,13 +1602,46 @@ impl Cell {
     /// [`CellError::NotGranted`] — nothing written — and the operation's HLC
     /// is born from `max(orologio, segnaposto)`, so setting the clock back
     /// reopens nothing. A cell without a judge is never judged, as before.
+    /// Tappa 3: the cell follows the registry at once ([`Cell::follow_grants`])
+    /// — its projection of the acts is written, and what the acts change is
+    /// re-derived before the first write.
     ///
     /// # Errors
-    /// [`CellError::Db`] when the cell lock is poisoned.
+    /// [`CellError::Db`] when the cell lock is poisoned; [`CellError::Judge`]
+    /// when the judge cannot speak.
     pub fn set_judge(&self, judge: Arc<dyn crate::grants::Judge>) -> Result<(), CellError> {
+        {
+            let mut inner = self.lock()?;
+            inner.judge = Some(judge);
+        }
+        self.follow_grants()
+    }
+
+    /// v0.7.0 (tappa 3): bring the cell's projection of the grants to the
+    /// version the judge holds, and re-derive what the new acts change. The
+    /// state of a cell is a function of its operations AND of the acts that
+    /// touch it (`cell::grants_effect`): when the set moved — a revoca the
+    /// session brought, a concession the CLI wrote in another process — the
+    /// cell writes the new acts with their fingerprint, walks the objects
+    /// of the principals the new acts name (one transaction per object),
+    /// and clears the owed row LAST. An interrupted walk leaves the owed
+    /// subjects in `meta.grants_owed`: the next call resumes the walk. The
+    /// factory calls it at the open, every local write
+    /// before its transaction, the sync session after the grants arrive. A
+    /// cell without a judge follows nothing.
+    ///
+    /// # Errors
+    /// [`CellError::Judge`] when the judge cannot speak — the old projection
+    /// stays, and the write that asked refuses: a judge that cannot build
+    /// must never look like a door that opened; [`CellError::Db`] on SQL
+    /// failure or when a lock is poisoned.
+    pub fn follow_grants(&self) -> Result<(), CellError> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
-        inner.judge = Some(judge);
-        Ok(())
+        follow_grants_locked(&mut inner)
     }
 
     /// v0.7.0: whether `actor` may read the cell now — `leggi` (the reads
@@ -1625,6 +1711,9 @@ impl Cell {
         {
             inner.signer = Some(signer);
         }
+        // v0.7.0 (tappa 3): the projection follows the registry BEFORE the
+        // transaction — what the judge sees now is what the write lands on
+        follow_grants_locked(&mut inner)?;
         execute_op(&mut inner, kind, note_id, actor, payload)?;
         Ok(())
     }
@@ -2249,6 +2338,8 @@ impl Cell {
             .lock()
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
+        // v0.7.0 (tappa 3): the projection follows the registry first
+        follow_grants_locked(&mut inner)?;
         let payloads_before: i64 =
             inner
                 .conn
@@ -2436,6 +2527,9 @@ impl Cell {
         {
             inner.signer = Some(signer);
         }
+        // v0.7.0 (tappa 3): and the projection follows the registry before
+        // the lot's transaction
+        follow_grants_locked(inner)?;
         let mut report = PutReport::default();
         if notes.is_empty() {
             return Ok(report);
@@ -3145,6 +3239,8 @@ impl Cell {
         let tx = rebuild.transaction()?;
         schema::migrate(&tx)?;
         seed_unsigned_era(&inner.conn, &tx)?;
+        // v0.7.0 (tappa 3): the oracle judges under the cell's acts too
+        grants_effect::seed(&inner.conn, &tx)?;
         for op in ops::read_ops(&inner.conn)? {
             ops::store_op(&tx, &op)?;
         }
@@ -4378,6 +4474,8 @@ impl Cell {
         // never judged (a cell that awaits the rebuild is not a corrupt
         // cell: its first open for writing brings it here)
         let derived_with_rules = material::derived_rules_of(&audit)?;
+        // v0.7.0: does the grants' walk owe objects still?
+        let grants_owed = grants_effect::owes(&audit)?;
         let source_ops = match ops::read_ops(&audit) {
             Ok(ops) => ops,
             Err(e) => {
@@ -4393,6 +4491,7 @@ impl Cell {
                     phantom_purged,
                     declared_corners: declared_corners.clone(),
                     derived_with_rules,
+                    grants_owed,
                 });
             }
         };
@@ -4623,7 +4722,12 @@ impl Cell {
         // so it reads the same UNSIGNED ERA: the pre-v0.6 mark the v15
         // migration left in this copy's `meta` (local, never an operation)
         if !chain_only {
-            seed_unsigned_era(&audit, &rebuild_conn)?;
+            let tx = rebuild_conn.transaction()?;
+            seed_unsigned_era(&audit, &tx)?;
+            // v0.7.0 (tappa 3): the replay judges under the acts the live
+            // cell holds — the projection rides into the reconstruction
+            grants_effect::seed(&audit, &tx)?;
+            tx.commit()?;
         }
         // v0.6.14 (N1.2): **the threshold.** Every operation whose payload
         // the CUT removed sits at or below the registered cut: a cut that
@@ -4663,6 +4767,13 @@ impl Cell {
         let mut mismatch: Option<String> = cut_went_back.or_else(|| {
             (!snapshot_ok).then(|| "the compaction snapshot does not match its record".to_string())
         });
+        // v0.7.0: the projection of the grants is what the rows say it is —
+        // the acts are signed, and rows that changed under the recorded
+        // fingerprint are a tampered projection, named
+        if let Some(what) = grants_effect::tampering(&audit)? {
+            snapshot_ok = false;
+            mismatch = mismatch.or(Some(what));
+        }
         // Replay: the tail on the snapshot, or everything from zero.
         let mut replay_err: Option<String> = None;
         if !chain_only {
@@ -4690,6 +4801,7 @@ impl Cell {
                 phantom_purged,
                 declared_corners: declared_corners.clone(),
                 derived_with_rules,
+                grants_owed,
             });
         }
         if chain_only {
@@ -4734,6 +4846,7 @@ impl Cell {
             phantom_purged,
             declared_corners,
             derived_with_rules,
+            grants_owed,
         })
     }
 
@@ -5142,6 +5255,18 @@ fn append_local_op(
     if hand == Hand::Surface && crate::grants::is_reserved_actor(actor) {
         return Err(CellError::ReservedActor(actor.to_string()));
     }
+    // v0.7.0 (tappa 3): `user:x` looks like a person and is not one — the
+    // human class is `user`, `<x>:user`, `user@<x>`; anything else is an
+    // agent's label. A surface that declares it is refused as a usage
+    // error, with the three forms in the words (the operations written
+    // before stay as they were: an agent like any other).
+    if hand == Hand::Surface
+        && actor.starts_with("user:")
+        && crate::cell::conflicts::classify_actor(actor)
+            == crate::cell::conflicts::ActorClass::Agent
+    {
+        return Err(CellError::NotHumanClass(actor.to_string()));
+    }
     // v0.6.9 (I1): before anything is minted or leaned on, the purged-id
     // rule has its word — every note this write holds as its object must
     // be one the set did not forget
@@ -5492,6 +5617,12 @@ fn state_dump_tables(replicated: bool) -> Vec<(&'static str, &'static str)> {
     // (v0.6.1, found by the two-device loopback session). So is
     // `derived_rules` (v0.6.22: under which rules THIS file's state was
     // derived — each file rebuilds at its own first open for writing).
+    // So are the grants' rows (v0.7.0): `grants_set`, `grants_era` and
+    // `grants_cell` say under WHICH set of acts THIS file's state was last
+    // derived — like `derived_rules`, a local marker each file refreshes
+    // when it follows the registry; the state it produced is what a copy
+    // must agree on, not the marker. And `grants_owed`: the subjects whose
+    // objects still owe the walk of the grants — THIS file's step.
     // So is `fts_hidden_dirty` (v0.6.7, G1): it remembers THIS file's physical
     // index history — which deletes reached which segments — and two
     // copies holding the same op set may differ in it without diverging.
@@ -5499,13 +5630,13 @@ fn state_dump_tables(replicated: bool) -> Vec<(&'static str, &'static str)> {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13', 'hlc',
                            'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
-                           'derived_rules')
+                           'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell')
          ORDER BY key"
     } else {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13',
                            'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
-                           'derived_rules')
+                           'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell')
          ORDER BY key"
     };
     vec![

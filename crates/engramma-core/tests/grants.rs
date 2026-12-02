@@ -913,6 +913,30 @@ fn reserved_actors_are_refused_at_every_surface() {
         bare.put_note(&note("x"), "reviewer:r").unwrap_err(),
         CellError::ReservedActor(_)
     ));
+    // v0.7.0 (tappa 3, decision 10): `user:x` LOOKS like a person and is
+    // not one — the human class is `user`, `<x>:user`, `user@<x>`. A
+    // surface that declares it is refused as a usage error, with the three
+    // forms in the words; never NOT_GRANTED (it is not a permission)
+    for actor in ["user:fabio", "user:", "user:x:user:y"] {
+        let err = cell.put_note(&note("x"), actor).unwrap_err();
+        match &err {
+            CellError::NotHumanClass(a) => {
+                assert_eq!(a, actor);
+                let words = err.to_string();
+                assert!(
+                    words.contains("`user`")
+                        && words.contains("<something>:user")
+                        && words.contains("user@<something>"),
+                    "{words}"
+                );
+            }
+            other => panic!("{actor}: {other:?}"),
+        }
+    }
+    // the three forms of the class are the owner's
+    for actor in ["user", "homun:user", "user@cli", "user:mcp:claude:user"] {
+        cell.put_note(&note("della persona"), actor).unwrap(/* t */);
+    }
     // the reviewer's decision under `write: auto` is the engine's hand
     let script = root.dir.path().join("acc.sh");
     std::fs::write(
