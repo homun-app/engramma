@@ -181,7 +181,9 @@ fn mcp_stdio_roundtrip_and_isolation() {
         sorted,
         vec![
             "memory_get",
+            "memory_grants",
             "memory_neighbors",
+            "memory_request_grant",
             "memory_search",
             "memory_tags",
             "memory_timeline"
@@ -606,21 +608,30 @@ fn the_tool_list_is_exact_with_and_without_write() {
         .map(|t| t["name"].as_str().unwrap(/* t */).to_string())
         .collect();
     tools.sort();
+    // v0.7.0 (tappa 3): the tool's side of the concessions joins — its own
+    // list, and the ask; never a tool that concedes
     assert_eq!(
         tools,
         vec![
             "memory_get",
+            "memory_grants",
             "memory_neighbors",
+            "memory_request_grant",
             "memory_search",
             "memory_tags",
             "memory_timeline"
         ]
     );
     for t in list["result"]["tools"].as_array().unwrap(/* t */) {
-        assert_eq!(t["annotations"]["readOnlyHint"], true, "{t}");
+        let asks = t["name"] == serde_json::json!("memory_request_grant");
+        assert_eq!(t["annotations"]["readOnlyHint"], !asks, "{t}");
+        if asks {
+            assert_eq!(t["annotations"]["destructiveHint"], false, "{t}");
+            assert_eq!(t["annotations"]["openWorldHint"], false, "{t}");
+        }
     }
 
-    // with --write: memory_propose joins, and only it writes
+    // with --write: memory_propose joins, and only it and the ask write
     let mut mcp = spawn_writing(dir.path(), "scrivibile", "scrivibile", "claude-desktop");
     init(&mut mcp, 1, "2025-06-18", false);
     mcp.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#);
@@ -636,15 +647,18 @@ fn the_tool_list_is_exact_with_and_without_write() {
         tools,
         vec![
             "memory_get",
+            "memory_grants",
             "memory_neighbors",
             "memory_propose",
+            "memory_request_grant",
             "memory_search",
             "memory_tags",
             "memory_timeline"
         ]
     );
     for t in list["result"]["tools"].as_array().unwrap(/* t */) {
-        let expected = t["name"] == serde_json::json!("memory_propose");
+        let expected = t["name"] == serde_json::json!("memory_propose")
+            || t["name"] == serde_json::json!("memory_request_grant");
         assert_eq!(t["annotations"]["readOnlyHint"], !expected, "{t}");
         if expected {
             assert_eq!(t["annotations"]["destructiveHint"], false, "{t}");
@@ -1127,17 +1141,98 @@ fn the_auto_reviewers_acceptance_is_found_by_meaning_right_away() {
 // the CLI wrapped it as an internal error (`mcp: …`, exit 4) and the MCP
 // client only saw a server that dies. The check belongs to the CLI usage
 // rules, next to «`--write` needs `--actor`»: exit 2, same message.
+/// Spawn a stdio server with an identity and no writable cell (v0.7.0).
+fn spawn_identified(root: &std::path::Path, cells: &str, actor: &str) -> Mcp {
+    let child = Command::new(env!("CARGO_BIN_EXE_engramma"))
+        .args(["mcp", "--root"])
+        .arg(root)
+        .args(["--cells", cells, "--actor", actor])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(/* test-only */);
+    Mcp { child }
+}
+
+fn grants_call(id: i64) -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": { "name": "memory_grants", "arguments": {} }
+    })
+}
+
+fn request_call(id: i64, cell: &str, actions: &[&str], until: &str) -> serde_json::Value {
+    let mut arguments = serde_json::json!({
+        "cell": cell, "actions": actions, "note": "per favore"
+    });
+    if !until.is_empty() {
+        arguments["until"] = serde_json::json!(until);
+    }
+    serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": { "name": "memory_request_grant", "arguments": arguments }
+    })
+}
+
+/// v0.7.0 (tappa 3, decision 4): `--actor` without `--write` is an
+/// identity for the reads — the tappa 2 refused it as a usage error. The
+/// tool is linked from the configuration with `leggi` on the cells, and
+/// `memory_grants` shows exactly that.
 #[test]
-fn actor_without_write_is_a_usage_error_of_the_cli() {
+fn an_actor_without_write_is_an_identity_for_the_reads() {
     let dir = common::test_dir();
     let cells = cell_root(dir.path());
-    Cell::create_unjudged(&cells.join("famiglia.sqlite"), "famiglia", "test").unwrap(/* t */);
-    let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
-        .arg("--root")
-        .arg(dir.path())
-        .args(["mcp", "--cells", "famiglia", "--actor", "claude-code"])
-        .output()
-        .unwrap(/* t */);
+    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    let mut mcp = spawn_identified(dir.path(), "famiglia", "claude-code");
+    init(&mut mcp, 1, "2025-06-18", false);
+    mcp.send(&grants_call(2).to_string());
+    let own = tool_payload(&mcp.read_response(2));
+    assert_eq!(own["identity"], "mcp:claude-code", "{own}");
+    let grants = own["grants"].as_array().unwrap(/* t */);
+    assert_eq!(grants.len(), 1, "{own}");
+    assert_eq!(
+        grants[0]["cell"], "famiglia",
+        "leggi on the cells of --cells"
+    );
+    assert_eq!(grants[0]["actions"], serde_json::json!(["read"]), "{own}");
+    assert_eq!(grants[0]["in_force"], true);
+    assert!(own["requests"].as_array().unwrap(/* t */).is_empty());
+    // and it reads, as the concession says
+    mcp.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "memory_search", "arguments": { "q": "inglese" } }
+        })
+        .to_string(),
+    );
+    let res = mcp.read_response(3);
+    assert!(res["error"].is_null(), "{res}");
+}
+
+/// v0.7.0 (tappa 3, decision 4): under «gestisci i permessi» a server
+/// WITHOUT an identity does not start — a preset that says «I manage the
+/// permissions» cannot have a reading door that is not on the list.
+#[test]
+fn in_gestisci_a_server_without_identity_does_not_start() {
+    let cli = |root: &std::path::Path, args: &[&str]| -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_engramma"))
+            .arg("--root")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap(/* t */)
+    };
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    assert_eq!(
+        cli(dir.path(), &["grants", "revoke", "--all-hosts"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let out = cli(dir.path(), &["mcp", "--cells", "famiglia"]);
     assert_eq!(
         out.status.code(),
         Some(2),
@@ -1145,9 +1240,120 @@ fn actor_without_write_is_a_usage_error_of_the_cli() {
         String::from_utf8_lossy(&out.stderr)
     );
     let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("identity"), "{err}");
+    assert!(err.contains("--actor"), "{err}");
+    // with an identity it starts, and asks for what it lacks
+    let mut mcp = spawn_identified(dir.path(), "famiglia", "nuovo");
+    init(&mut mcp, 1, "2025-06-18", false);
+    mcp.send(&grants_call(2).to_string());
+    let own = tool_payload(&mcp.read_response(2));
+    assert!(own["grants"].as_array().unwrap(/* t */).is_empty(), "{own}");
+    assert_eq!(own["requests"].as_array().unwrap(/* t */).len(), 1, "{own}");
+}
+
+/// v0.7.0 (DESIGN § 8.7, «Chi concede»): the MCP reads its own concessions
+/// and ASKS; no tool of it concedes. The request lands in the queue the
+/// CLI shows, a person answers from there, and the tool sees the answer.
+#[test]
+fn mcp_can_request_but_never_concede() {
+    let cli = |root: &std::path::Path, args: &[&str]| -> serde_json::Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
+            .arg("--root")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap(/* t */);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`{args:?}`: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("`{args:?}`: {e}"))
+    };
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    // a server without an identity has nothing of its own and asks for nothing
+    let mut mcp = spawn(dir.path(), "famiglia");
+    init(&mut mcp, 1, "2025-06-18", false);
+    mcp.send(&grants_call(2).to_string());
+    let nobody = tool_payload(&mcp.read_response(2));
+    assert!(nobody["identity"].is_null(), "{nobody}");
+    mcp.send(&request_call(3, "famiglia", &["propose"], "").to_string());
+    let refused = mcp.read_response(3);
     assert!(
-        err.contains("`--actor` goes with `--write <cells>`"),
-        "{err}"
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no identity"),
+        "{refused}"
+    );
+    // the list of the tools: nothing that concedes
+    mcp.send(r#"{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}"#);
+    let list = mcp.read_response(4);
+    for t in list["result"]["tools"].as_array().unwrap(/* t */) {
+        let name = t["name"].as_str().unwrap_or_default();
+        assert!(
+            name == "memory_request_grant" || name == "memory_grants" || !name.contains("grant"),
+            "{name}: a tool that concedes"
+        );
+    }
+    drop(mcp);
+    // an identified server asks: the request is in the queue
+    let mut mcp = spawn_identified(dir.path(), "famiglia", "claude-code");
+    init(&mut mcp, 1, "2025-06-18", false);
+    mcp.send(&request_call(2, "famiglia", &["propose", "write"], "+10d").to_string());
+    let res = mcp.read_response(2);
+    let asked = tool_payload(&res);
+    assert_eq!(asked["queued"], true, "{res}");
+    assert_eq!(
+        asked["request"]["actions"],
+        serde_json::json!(["propose", "write"]),
+        "{res}"
+    );
+    assert!(asked["request"]["until"].is_string(), "{res}");
+    // an action the owner alone holds is refused at the gate of the tool
+    mcp.send(&request_call(3, "famiglia", &["manage"], "").to_string());
+    let res = mcp.read_response(3);
+    assert!(
+        res["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("owner's alone"),
+        "{res}"
+    );
+    mcp.send(&grants_call(4).to_string());
+    let own = tool_payload(&mcp.read_response(4));
+    assert_eq!(own["requests"].as_array().unwrap(/* t */).len(), 1, "{own}");
+    // the queue of the CLI holds it; a person answers from there
+    let queue = cli(dir.path(), &["grants", "queue", "--json"]);
+    assert_eq!(
+        queue["queue"].as_array().unwrap(/* t */).len(),
+        1,
+        "{queue}"
+    );
+    let id = queue["queue"][0]["id"].as_str().unwrap().to_string();
+    let answered = cli(dir.path(), &["grants", "answer", &id, "--json"]);
+    assert_eq!(answered["done"], "granted", "{answered}");
+    // and the tool sees the answer, and holds it
+    mcp.send(&grants_call(5).to_string());
+    let own = tool_payload(&mcp.read_response(5));
+    let actions: Vec<&str> = own["grants"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .filter(|g| g["cell"] == "famiglia")
+        .flat_map(|g| g["actions"].as_array().unwrap(/* t */))
+        .filter_map(|a| a.as_str())
+        .collect();
+    assert!(
+        actions.contains(&"propose") && actions.contains(&"write"),
+        "{own}"
+    );
+    assert!(
+        own["requests"].as_array().unwrap(/* t */).is_empty(),
+        "{own}"
     );
 }
 

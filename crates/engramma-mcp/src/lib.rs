@@ -73,6 +73,11 @@ pub struct MemoryServer {
     /// v0.7.0 (DESIGN § 8.7): the grants of the root — the judge every
     /// cell holds, and the answer to «may this actor read that cell?».
     grants: grants::Grants,
+    /// v0.7.0 (tappa 3): the identity of a stdio server, `mcp:<label>` —
+    /// from `--actor`, with or without `--write` (a server that only reads
+    /// still has a name to be granted to, and to ask with). Over HTTP the
+    /// identity is the grant of each request.
+    identity: Option<String>,
 }
 
 /// v0.5.3 (P2): the Client ID Metadata Document URL that means «this grant
@@ -288,8 +293,26 @@ impl MemoryServer {
                 ));
             }
             let grants = grants::Grants::open(root)?;
+            // v0.7.0 (tappa 3): a server without an identity is the owner's
+            // configuration — under «gestisci i permessi» that is not a
+            // door: every tool holds only what the list says, and one that
+            // is not on the list cannot read
+            let libero = grants
+                .registry
+                .lock()
+                .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?
+                .set()
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .is_libero_at(now_ms());
+            if !libero {
+                return Err(anyhow::anyhow!(
+                    "this server has no identity: under «gestisci i permessi» every tool \
+                     holds only what the list says — give it one (`--actor <label>`), or \
+                     link it by hand (`engramma grants tool add <label>`)"
+                ));
+            }
             let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(root, cells, grants);
+            return Self::open_readonly(root, cells, grants, None);
         };
         let mut server = Self::open_with_write(root, names, write, Some(actor))?;
         // the one writing tool rides the same router the macros built
@@ -422,6 +445,7 @@ impl MemoryServer {
         }
         let mut server = Self::open_with_write(root, names, write, None)?;
         server.http = true;
+        drop(server.identity.take());
         server.chatgpt_client_id = compat_client_id.map(str::to_string);
         server.tool_router.add_route(propose_route());
         if compat_client_id.is_some() {
@@ -441,17 +465,19 @@ impl MemoryServer {
         write: &[String],
         actor: Option<&str>,
     ) -> anyhow::Result<Self> {
-        if write.is_empty() {
-            if actor.is_some() {
-                return Err(anyhow::anyhow!(
-                    "`--actor` goes with `--write <cells>`: an actor without a writable cell does nothing"
-                ));
-            }
-            let grants = grants::Grants::open(root)?;
-            let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(root, cells, grants);
-        }
         let grants = grants::Grants::open(root)?;
+        if write.is_empty() {
+            // v0.7.0 (tappa 3): `--actor` without `--write` is an identity
+            // for the reads — and for `memory_grants` and
+            // `memory_request_grant`; the tool is linked from the
+            // configuration with `leggi` on the cells, and nothing more
+            let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
+            if let Some(label) = actor {
+                Self::link_from_config(&grants, names, write, label)?;
+            }
+            let cells = Self::open_cells(root, names, &grants)?;
+            return Self::open_readonly(root, cells, grants, identity);
+        }
         if let Some(label) = actor {
             Self::link_from_config(&grants, names, write, label)?;
         }
@@ -463,7 +489,8 @@ impl MemoryServer {
                 ));
             }
         }
-        let mut server = Self::open_readonly(root, cells, grants)?;
+        let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
+        let mut server = Self::open_readonly(root, cells, grants, identity)?;
         let reviewers = match Reviewers::load(root) {
             Ok(r) => Some(r),
             Err(e) => {
@@ -486,6 +513,7 @@ impl MemoryServer {
         root: &Path,
         cells: HashMap<String, Cell>,
         grants: grants::Grants,
+        identity: Option<String>,
     ) -> anyhow::Result<Self> {
         // The embedder is optional: a root without config.json serves the
         // same text+graph search as v0.1.
@@ -497,15 +525,32 @@ impl MemoryServer {
                 None
             }
         };
+        let mut tool_router = Self::tool_router();
+        // v0.7.0 (tappa 3): the tool's side of the concessions — its own
+        // list, and the ask. Never a tool that concedes: that is a
+        // person's gesture, from the CLI or the binding
+        tool_router.add_route(grants_route());
+        tool_router.add_route(request_grant_route());
         Ok(Self {
-            tool_router: Self::tool_router(),
+            tool_router,
             cells,
             embedder,
             write: None,
             http: false,
             chatgpt_client_id: None,
             grants,
+            identity,
         })
+    }
+
+    /// v0.7.0 (tappa 3): the identity of the caller — over HTTP the
+    /// grant's label, over stdio the `--actor` (with or without
+    /// `--write`); `None`: a stdio server without an identity, whose
+    /// configuration is the owner's.
+    fn identity_of(&self, grant: Option<&RequestGrant>) -> Option<String> {
+        grant
+            .map(|g| format!("{}{}", engramma_core::grants::MCP_PREFIX, g.label))
+            .or_else(|| self.identity.clone())
     }
 
     /// v0.7.0 (DESIGN § 8.7): may `actor` read `cell` now? The reads are
@@ -1193,6 +1238,16 @@ impl MemoryServer {
                     None,
                 ));
             }
+            // v0.7.0 (tappa 3): `user:x` looks like a person and is not one
+            Err(CellError::NotHumanClass(a)) => {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "the actor `{a}` is not of the human class: the class is `user`, \
+                             `<something>:user` or `user@<something>`"
+                    ),
+                    None,
+                ));
+            }
             Err(e) => return Err(err(e)),
         };
 
@@ -1779,6 +1834,292 @@ fn pending_result(outcome: ProposalOutcome, confirm: bool) -> Result<CallToolRes
         None
     };
     tool_ok(&outcome_json("pending", outcome.id, &outcome, where_to)).map(CallToolResponse::from)
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.0 (tappa 3, DESIGN § 8.7): the tool's side of the concessions
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+struct RequestGrantParams {
+    /// The cell the concession is for.
+    cell: String,
+    /// The actions asked for: `read`, `propose`, `write`, `delete`.
+    actions: Vec<String>,
+    /// How long: `+30d`, `+12h` or `YYYY-MM-DD`. Omit: for ever.
+    #[serde(default)]
+    until: Option<String>,
+    /// Why, in one line: the person reads it in the queue.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+fn grants_route() -> ToolRoute<MemoryServer> {
+    let schema = rmcp::model::object(serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+    }));
+    let tool = Tool::new(
+        "memory_grants",
+        "YOUR OWN concessions on this memory (v0.7.0): which cells you may \
+         `read`, `propose` to, `write` or `delete` on, until when, and the \
+         requests still open. Nothing of anyone else's. A cell you hold nothing on \
+         answers like a cell that does not exist; to ask for one, use \
+         `memory_request_grant`.",
+        schema,
+    )
+    .with_annotations({
+        let mut a = ToolAnnotations::default();
+        a.read_only_hint = Some(true);
+        a.open_world_hint = Some(false);
+        a
+    });
+    ToolRoute::new_dyn(tool, |ctx: ToolCallContext<'_, MemoryServer>| {
+        Box::pin(async move { ctx.service.memory_grants(ctx).await })
+    })
+}
+
+fn request_grant_route() -> ToolRoute<MemoryServer> {
+    let schema = rmcp::model::object(serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cell", "actions"],
+        "properties": {
+            "cell": { "type": "string", "description": "The cell the concession is for." },
+            "actions": {
+                "type": "array",
+                "items": { "type": "string", "enum": ["read", "propose", "write", "delete"] },
+                "description": "The actions asked for."
+            },
+            "until": { "type": "string", "description": "How long: `+30d`, `+12h` or `YYYY-MM-DD`. Omit: for ever." },
+            "note": { "type": "string", "description": "Why, in one line: the person reads it in the queue." }
+        }
+    }));
+    let tool = Tool::new(
+        "memory_request_grant",
+        "ASK the person for a concession (v0.7.0): the request lands in a queue a \
+         human answers from any device — it changes nothing until then. Use it when \
+         a cell answers like it does not exist, or `memory_propose` says NOT_GRANTED. \
+         A tool never grants: asking is its only road.",
+        schema,
+    )
+    .with_annotations({
+        let mut a = ToolAnnotations::default();
+        a.read_only_hint = Some(false);
+        a.destructive_hint = Some(false);
+        a.idempotent_hint = Some(false);
+        a.open_world_hint = Some(false);
+        a
+    });
+    ToolRoute::new_dyn(tool, |ctx: ToolCallContext<'_, MemoryServer>| {
+        Box::pin(async move { ctx.service.memory_request_grant(ctx).await })
+    })
+}
+
+/// `+30d`, `+12h` or `YYYY-MM-DD` (the end of that day, UTC) → ms.
+fn until_ms_of(s: &str) -> anyhow::Result<Option<u64>> {
+    let s = s.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("never") {
+        return Ok(None);
+    }
+    let now = now_ms();
+    if let Some(rel) = s.strip_prefix('+') {
+        let (n, unit) = rel.split_at(rel.len().saturating_sub(1));
+        let n: u64 = n
+            .trim()
+            .parse()
+            .map_err(|_| anyhow::anyhow!("`{s}` is not a duration"))?;
+        let ms = match unit {
+            "d" | "D" => n.checked_mul(86_400_000),
+            "h" | "H" => n.checked_mul(3_600_000),
+            _ => None,
+        }
+        .ok_or_else(|| anyhow::anyhow!("`{s}` is not a duration (`+30d`, `+12h`)"))?;
+        return Ok(Some(now.saturating_add(ms)));
+    }
+    let date = time::Date::parse(s, &time::format_description::well_known::Iso8601::DATE).map_err(
+        |_| anyhow::anyhow!("`{s}` is not a date (YYYY-MM-DD), a duration (+30d) or never"),
+    )?;
+    Ok(Some(
+        u64::try_from(date.midnight().as_utc().unix_timestamp()).unwrap_or(0) * 1_000 + 86_400_000,
+    ))
+}
+
+fn tool_text(value: &serde_json::Value) -> Result<CallToolResponse, McpError> {
+    tool_ok(value).map(CallToolResponse::from)
+}
+
+impl MemoryServer {
+    /// v0.7.0: the caller's own concessions and open requests — the
+    /// sensitive list is the owner's; a tool sees its own and nothing else.
+    async fn memory_grants(
+        &self,
+        ctx: ToolCallContext<'_, Self>,
+    ) -> Result<CallToolResponse, McpError> {
+        let grant = grant_of(&ctx.request_context);
+        let Some(actor) = self.identity_of(grant.as_ref()) else {
+            return tool_text(&serde_json::json!({
+                "identity": null,
+                "grants": [],
+                "requests": [],
+                "note": "this server has no identity (over stdio, `--actor <label>`): its \
+                         configuration is the owner's, and it asks for nothing",
+            }));
+        };
+        let now = self.grants.handle.now_ms();
+        let p = self
+            .grants
+            .handle
+            .current()
+            .map_err(|e| McpError::internal_error(format!("the grants judge: {e}"), None))?;
+        let (grants, asks) = p
+            .visible_to(&actor, now)
+            .map_err(|e| McpError::internal_error(format!("the grants judge: {e}"), None))?;
+        let set = p.set();
+        let g: Vec<serde_json::Value> = grants
+            .iter()
+            .map(|g| {
+                let cell = g.cell.as_deref().unwrap_or("*");
+                serde_json::json!({
+                    "id": g.id,
+                    "cell": cell,
+                    "actions": g.actions_at(now, g.cell.as_deref()).map(|a| a.iter().map(|x| x.english()).collect::<Vec<_>>()).unwrap_or_default(),
+                    "in_force": g.is_in_force_at(now, g.cell.as_deref()),
+                    "until": g.until_ms.map(engramma_core::grants::iso),
+                    "note": g.note,
+                })
+            })
+            .collect();
+        let q: Vec<serde_json::Value> = asks
+            .iter()
+            .filter(|a| a.closed.is_none())
+            .map(|a| {
+                serde_json::json!({
+                    "id": a.id,
+                    "cell": a.cell,
+                    "actions": a.actions.iter().map(|x| x.english()).collect::<Vec<_>>(),
+                    "until": a.until_ms.map(engramma_core::grants::iso),
+                    "note": a.note,
+                    "at": engramma_core::grants::iso(a.at_ms),
+                })
+            })
+            .collect();
+        let _ = set;
+        tool_text(&serde_json::json!({ "identity": actor, "grants": g, "requests": q }))
+    }
+
+    /// v0.7.0: the tool asks — a `richiedi` in the registry, replicated
+    /// with it; the queue a person answers from any device.
+    async fn memory_request_grant(
+        &self,
+        ctx: ToolCallContext<'_, Self>,
+    ) -> Result<CallToolResponse, McpError> {
+        let grant = grant_of(&ctx.request_context);
+        let Some(actor) = self.identity_of(grant.as_ref()) else {
+            return Err(McpError::invalid_request(
+                "this server has no identity: a request needs a tool (over stdio, \
+                 `--actor <label>`)"
+                    .to_string(),
+                None,
+            ));
+        };
+        let raw = ctx.arguments.clone().unwrap_or_default();
+        let p: RequestGrantParams = serde_json::from_value(serde_json::Value::Object(raw))
+            .map_err(|e| McpError::invalid_params(format!("memory_request_grant: {e}"), None))?;
+        if !engramma_core::grants::is_cell_name(&p.cell) {
+            return Err(McpError::invalid_params(
+                format!("`{}` is not a cell name", p.cell),
+                None,
+            ));
+        }
+        let mut actions = Vec::new();
+        for w in &p.actions {
+            let a = engramma_core::Action::parse(w).ok_or_else(|| {
+                McpError::invalid_params(
+                    format!("`{w}` is not an action: read, propose, write, delete"),
+                    None,
+                )
+            })?;
+            if !a.an_agent_may_hold() {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "`{}` is the owner's alone: no act gives it to a tool",
+                        a.english()
+                    ),
+                    None,
+                ));
+            }
+            if !actions.contains(&a) {
+                actions.push(a);
+            }
+        }
+        if actions.is_empty() {
+            return Err(McpError::invalid_params(
+                "at least one action: read, propose, write, delete".to_string(),
+                None,
+            ));
+        }
+        actions.sort();
+        let until = until_ms_of(p.until.as_deref().unwrap_or(""))
+            .map_err(|e| McpError::invalid_params(format!("until: {e}"), None))?;
+        let now = self.grants.handle.now_ms();
+        let subject = {
+            let p =
+                self.grants.handle.current().map_err(|e| {
+                    McpError::internal_error(format!("the grants judge: {e}"), None)
+                })?;
+            p.set().tool_of(&actor, now).map(|b| b.tool.clone())
+        };
+        let Some(tool) = subject else {
+            return Err(McpError::invalid_request(
+                format!("`{actor}` is not a linked tool: nothing to ask with"),
+                None,
+            ));
+        };
+        let act = {
+            let mut reg =
+                self.grants.registry.lock().map_err(|_| {
+                    McpError::internal_error("grants lock poisoned".to_string(), None)
+                })?;
+            reg.append(
+                engramma_core::ActBody::Richiedi {
+                    subject: tool,
+                    cell: p.cell.clone(),
+                    actions,
+                    until_ms: until,
+                    note: p.note.clone().unwrap_or_default(),
+                },
+                self.grants.signer.as_ref(),
+            )
+            .map_err(|e| McpError::invalid_request(format!("{e}"), None))?
+        };
+        self.grants.handle.mark_dirty();
+        tool_text(&serde_json::json!({
+            "request": {
+                "id": act.id,
+                "cell": p.cell,
+                "actions": act_body_actions(&act.body),
+                "until": until.map(engramma_core::grants::iso),
+                "note": p.note,
+                "at": engramma_core::grants::iso(act.ms()),
+            },
+            "queued": true,
+            "note": "the person answers from any device; nothing changes until they do",
+        }))
+    }
+}
+
+fn act_body_actions(body: &engramma_core::ActBody) -> Vec<&'static str> {
+    match body {
+        engramma_core::ActBody::Richiedi { actions, .. }
+        | engramma_core::ActBody::Concedi { actions, .. }
+        | engramma_core::ActBody::Restringi { actions, .. } => {
+            actions.iter().map(|a| a.english()).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 #[tool_handler(router = self.tool_router)]

@@ -1160,12 +1160,14 @@ fn the_tool_list_is_per_token_and_search_works() {
         tools,
         vec![
             "memory_get",
+            "memory_grants",
             "memory_neighbors",
+            "memory_request_grant",
             "memory_search",
             "memory_tags",
             "memory_timeline",
         ],
-        "a read-only grant sees the five read tools, exactly"
+        "a read-only grant sees the five read tools and the two of the concessions, exactly"
     );
 
     // memory_search finds the living note
@@ -1692,7 +1694,7 @@ fn tool_names(res: &Value) -> Vec<String> {
 
 #[test]
 fn the_chatgpt_wrappers_exist_only_with_the_flag() {
-    // without the flag: the five read tools, nothing else
+    // without the flag: the five read tools and the two of the concessions, nothing else
     let s = start_bin(&["--allow-dcr"]);
     let token = bin_token(&s);
     let res = stateless_req(&s, &token, 2, "tools/list");
@@ -1700,7 +1702,9 @@ fn the_chatgpt_wrappers_exist_only_with_the_flag() {
         tool_names(&res),
         vec![
             "memory_get",
+            "memory_grants",
             "memory_neighbors",
+            "memory_request_grant",
             "memory_search",
             "memory_tags",
             "memory_timeline",
@@ -1721,7 +1725,9 @@ fn the_chatgpt_wrappers_exist_only_with_the_flag() {
         tool_names(&res),
         vec![
             "memory_get",
+            "memory_grants",
             "memory_neighbors",
+            "memory_request_grant",
             "memory_search",
             "memory_tags",
             "memory_timeline",
@@ -2461,13 +2467,15 @@ fn compat_wrappers_belong_to_the_chatgpt_grant_alone() {
         names.sort();
         names
     };
-    // ChatGPT: the five read tools PLUS the wrappers
+    // ChatGPT: the five read tools and the two of the concessions, PLUS the wrappers
     assert_eq!(
         tool_names(&gpt),
         vec![
             "fetch",
             "memory_get",
+            "memory_grants",
             "memory_neighbors",
+            "memory_request_grant",
             "memory_search",
             "memory_tags",
             "memory_timeline",
@@ -2480,7 +2488,9 @@ fn compat_wrappers_belong_to_the_chatgpt_grant_alone() {
             tool_names(token),
             vec![
                 "memory_get",
+                "memory_grants",
                 "memory_neighbors",
+                "memory_request_grant",
                 "memory_search",
                 "memory_tags",
                 "memory_timeline",

@@ -90,6 +90,8 @@ fn start_at(root: &std::path::Path, port: Option<u16>) -> Server {
         .output()
         .unwrap(/* t */);
     assert!(out.status.success());
+    // v0.7.0 (tappa 3): the tool that proposes here holds `propose`
+    common::link_claude(root);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_engramma"));
     cmd.arg("--root").arg(root).args(["review"]);
     if let Some(p) = port {

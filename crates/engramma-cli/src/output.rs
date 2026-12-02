@@ -128,6 +128,8 @@ impl From<CellError> for CliError {
             // v0.7.0: a surface never declares the engine's actors — a
             // usage error, never a permission refused
             CellError::ReservedActor(_) => CliError::usage(e.to_string()),
+            // v0.7.0 (tappa 3): `user:x` looks like a person and is not one
+            CellError::NotHumanClass(_) => CliError::usage(e.to_string()),
             other => CliError::internal(other.to_string()),
         }
     }

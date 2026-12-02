@@ -535,6 +535,9 @@ fn cli_session(gate: &mut Gate, dir: &Path) -> PathBuf {
     // --- the root, four notes (one a rumour: born quarantined), reading ---
     s.run("init", &["init"], 0);
     s.run("init --json", &["init", "--json"], 0);
+    // v0.7.0 (tappa 3): the tool that proposes here holds `propose` (not
+    // through the session: its English is the grants' own session)
+    common::link_claude(&root);
     let ada = last_word(&s.run(
         "add",
         &[
@@ -884,12 +887,19 @@ fn cli_session(gate: &mut Gate, dir: &Path) -> PathBuf {
         &["grants", "list", "--json"],
         0,
     );
+    // the session's own concession (`read,propose`): the link of the fixture
+    // (`propose` alone) sits in the list before it
     let grant: String = serde_json::from_slice::<serde_json::Value>(&listed.stdout)
         .unwrap(/* t */)["grants"]
         .as_array()
         .unwrap(/* t */)
         .iter()
-        .find(|g| g["subject"].as_str().is_some_and(|s| s.starts_with("tool:")))
+        .find(|g| {
+            g["subject"].as_str().is_some_and(|s| s.starts_with("tool:"))
+                && g["actions"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|x| x == "read"))
+        })
         .unwrap(/* t */)
         ["id"]
         .as_str()
@@ -1047,9 +1057,22 @@ fn cli_session(gate: &mut Gate, dir: &Path) -> PathBuf {
         &["mcp", "--cells", "default", "--compat", "chatgpt"],
         2,
     );
+    // v0.7.0 (tappa 3): `--actor` WITHOUT `--write` is an identity for the
+    // reads now (it used to be this usage error); the error that stays is
+    // an identity over HTTP, where the actor is the grant's
     s.run(
-        "mcp --actor without --write",
-        &["mcp", "--cells", "default", "--actor", "x"],
+        "mcp --actor over http",
+        &[
+            "mcp",
+            "--cells",
+            "default",
+            "--actor",
+            "x",
+            "--http",
+            "127.0.0.1:8787",
+            "--public-url",
+            "https://example.invalid",
+        ],
         2,
     );
     s.run("oauth deny (no argument)", &["oauth", "deny"], 2);

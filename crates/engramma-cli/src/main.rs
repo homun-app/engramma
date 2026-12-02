@@ -398,8 +398,10 @@ enum Command {
         /// (comma-separated; a subset of --cells)
         #[arg(long, value_delimiter = ',')]
         write: Vec<String>,
-        /// Who signs the proposals (`mcp:<actor>`); required with --write
-        /// (stdio only: over HTTP the actor is the grant's label)
+        /// The label of this server's tool, `mcp:<actor>`: who signs the
+        /// proposals (required with --write) and whose concessions
+        /// `memory_grants` shows (v0.7.0: an identity for the reads too).
+        /// stdio only: over HTTP the actor is the grant's label
         #[arg(long)]
         actor: Option<String>,
         /// Serve over HTTP on this loopback address instead of stdio
@@ -1990,15 +1992,40 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "`--write` needs `--actor <name>`: proposals must be attributable",
                 ));
             }
-            // v0.6.18 (F5): the check moves HERE, among the CLI usage rules —
-            // it used to surface from the server as `mcp: …` (exit 4), and
-            // an MCP client only saw a server that dies
-            if actor.is_some() && write.is_empty() && http.is_none() {
-                return Err(CliError::usage(
-                    "`--actor` goes with `--write <cells>`: an actor without a \
-                     writable cell does nothing",
-                ));
+            // v0.7.0 (tappa 3, decision 4): under «gestisci i permessi» a
+            // server WITHOUT an identity does not start — a preset that
+            // says «I manage the permissions» cannot have a reading door
+            // that is not on the list. Said here, as a usage error, before
+            // the server dies with an internal one
+            if actor.is_none() && http.is_none() {
+                let r = root(cli);
+                if let Ok(key) = engramma_sync::device::DeviceKey::load_or_create(&r) {
+                    let grants = grantscli::open_root_grants(&r, &key)?;
+                    let libero = grants
+                        .registry
+                        .lock()
+                        .map_err(|_| CliError::internal("grants lock poisoned"))?
+                        .set()
+                        .map_err(CliError::from_registry)?
+                        .is_libero_at(
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u64)
+                                .unwrap_or(0),
+                        );
+                    if !libero {
+                        return Err(CliError::usage(
+                            "this server has no identity: under «gestisci i permessi» every \
+                             tool holds only what the list says — give it one (`--actor <label>`), \
+                             or link it by hand (`engramma grants tool add <label>`)",
+                        ));
+                    }
+                }
             }
+            // v0.7.0 (tappa 3): `--actor` without `--write` is an IDENTITY for
+            // the reads (and for `memory_grants` / `memory_request_grant`):
+            // the tappa 2 refused it as a usage error; the revisor's
+            // decision 4 of the 2026-12-02 lets it through
             for w in write {
                 if !cells.contains(w) {
                     return Err(CliError::usage(format!(

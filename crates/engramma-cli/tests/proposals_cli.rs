@@ -58,6 +58,8 @@ impl Fixture {
         assert!(out.status.success());
         let f = Fixture { dir, root };
         f.policy("write=propose");
+        // v0.7.0 (tappa 3): the tool that proposes here holds `propose`
+        common::link_claude(&f.root);
         f
     }
 
@@ -231,6 +233,9 @@ fn decisions_list_filter_and_the_reverts() {
     let a = f.propose("Fabio parla inglese.");
     let b = f.propose("Fabio parla spagnolo.");
     let c = f.propose("Fabio parla tedesco.");
+    // v0.7.0 (tappa 3): the reviewer's hand decides only inside its fence —
+    // the cell's policy at the decision's HLC must say `auto` with it
+    f.policy("write=auto reviewer=bravo");
     f.accept(&a, "reviewer:bravo");
     f.accept(&b, "reviewer:bravo");
     f.accept(&c, "user@cli");
@@ -377,6 +382,8 @@ fn revert_by_mcp_actor_is_a_usage_error_and_proposed_by_selects_the_proposals() 
             .unwrap(/* t */);
         out.id.unwrap(/* t */)
     };
+    // v0.7.0 (tappa 3): the reviewer's fence (see above)
+    f.policy("write=auto reviewer=bravo");
     f.accept(&a, "reviewer:bravo");
     f.accept(&b, "user@cli");
     f.accept(&c, "reviewer:bravo");
@@ -438,6 +445,8 @@ fn the_bulk_revert_confirmation_accepts_y() {
     let a = f.propose("Fabio parla inglese.");
     let b = f.propose("Fabio parla francese.");
     let c = f.propose("Fabio parla tedesco.");
+    // v0.7.0 (tappa 3): the reviewer's fence (see above)
+    f.policy("write=auto reviewer=bravo");
     f.accept(&a, "reviewer:bravo");
     f.accept(&b, "user@cli");
     f.accept(&c, "reviewer:bravo");

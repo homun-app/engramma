@@ -194,6 +194,52 @@ fn synonym(word: &str) -> &str {
     }
 }
 
+/// v0.7.0 (tappa 3): link the tools `claude` and `altro` (`mcp:claude`,
+/// `mcp:altro`) and grant them `propose` on `default`, as a person does
+/// from the CLI. The fixtures propose as `mcp:claude` through a BARE cell
+/// (the tests' road): the proposal lands unjudged there, and the replay
+/// under the judge — every CLI process — judges it at its HLC: without
+/// the concession the proposal would be held there, and the queue would
+/// be empty.
+pub fn link_claude(root: &std::path::Path) {
+    for args in [
+        &["grants", "tool", "add", "claude"][..],
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "propose",
+        ][..],
+        &["grants", "tool", "add", "altro"][..],
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "altro",
+            "--on",
+            "default",
+            "--actions",
+            "propose",
+        ][..],
+    ] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_engramma"))
+            .arg("--root")
+            .arg(root)
+            .args(args)
+            .output()
+            .expect(/* test-only */ "the CLI runs");
+        assert!(
+            out.status.success(),
+            "`{args:?}`: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 #[cfg(test)]
 mod sweep_gate {
     /// v0.6.13 (M4): the sweeper rides at the start of the suite —
