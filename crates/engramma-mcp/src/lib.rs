@@ -1997,3 +1997,98 @@ mod mrtr_tests {
         assert!(!m.contains_key("s-0"));
     }
 }
+
+/// v0.7.0 (DESIGN § 8.7): every cell the server opens carries the root's
+/// judge. The gate before a tool call — the policy's `Verdict` — answers
+/// first on every road a test walked, so a server that forgot `set_judge`
+/// in `open_cells` stayed green on the whole suite (the CLI's `mcp.rs` and
+/// `http.rs` included). The judge on the cell is the depth behind that
+/// gate: a call the gate lets through, a cell that says no. Its proof
+/// asks the arming directly.
+#[cfg(test)]
+mod grants_tests {
+    use super::*;
+
+    fn note(body: &str) -> Note {
+        let now = At(OffsetDateTime::now_utc());
+        Note {
+            id: engramma_core::id::new_ulid().expect(/* t */ "an id"),
+            note_type: NoteType::Fact,
+            title: None,
+            body: body.to_string(),
+            tags: vec![],
+            scope: None,
+            lang: None,
+            source: "test".into(),
+            confidence: Confidence::Stated,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now,
+            updated_at: now,
+            extensions: vec![],
+        }
+    }
+
+    /// The person revokes the host's basic concession: «gestisci i
+    /// permessi» — nothing of the host holds anything from now on.
+    fn revoke_the_hosts(grants: &grants::Grants) {
+        grants
+            .registry
+            .lock()
+            .expect(/* t */ "the registry lock")
+            .append(
+                engramma_core::grants::ActBody::Revoca {
+                    subject: "host:*".to_string(),
+                    cell: None,
+                    grant: None,
+                    note: String::new(),
+                },
+                grants.signer.as_ref(),
+            )
+            .expect(/* t */ "the revocation");
+        grants.handle.mark_dirty();
+    }
+
+    #[test]
+    fn every_cell_the_server_opens_is_judged() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let root = dir.path();
+        let grants = grants::Grants::open(root).expect(/* t */ "the grants of a new root");
+        let name = "mem";
+        let path = root.join("cells").join(format!("{name}.sqlite"));
+        std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
+        // the cell exists before the server does — as at every start
+        {
+            Cell::create(&path, name, "user@cli").expect(/* t */ "the cell");
+        }
+        // «libero»: an agent of the host holds the basic concession
+        {
+            let cells = MemoryServer::open_cells(root, &[name.to_string()], &grants)
+                .expect(/* t */ "the cells");
+            cells[name]
+                .put_note(
+                    &note("dall'agente, con la concessione di base"),
+                    "homun:story",
+                )
+                .expect(/* t */ "the basic concession covers it");
+        }
+        revoke_the_hosts(&grants);
+        // the server opens the cell again (as at every restart): the hand
+        // of an agent that holds nothing is refused at creation, and the
+        // owner's lands
+        let cells = MemoryServer::open_cells(root, &[name.to_string()], &grants)
+            .expect(/* t */ "the cells");
+        let cell = &cells[name];
+        let err = cell
+            .put_note(&note("dall'agente, senza più niente"), "homun:story")
+            .expect_err(/* t */ "not granted");
+        assert!(matches!(err, CellError::NotGranted { .. }), "{err:?}");
+        cell.put_note(&note("del proprietario"), "homun:user")
+            .expect(/* t */ "the owner writes");
+    }
+}

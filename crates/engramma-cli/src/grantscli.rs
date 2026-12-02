@@ -874,3 +874,84 @@ fn report_act(act: &Act, set: &Set, json_out: bool, what: &str) -> Result<(), Cl
     }
     Ok(())
 }
+
+/// v0.7.0 (DESIGN § 8.7): the cells the CLI opens are judged from then on.
+/// The CLI writes as `user@cli` — the owner, who holds everything — so no
+/// command of the CLI can meet `NOT_GRANTED` on its own road, and a CLI
+/// that forgot `set_judge` in `arm_judge` stayed green on the whole suite.
+/// The proof asks the arming directly, on the CLI's own road
+/// (`open_cell_armed`): the hand of an agent that holds nothing is refused
+/// on a cell the CLI opened.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engramma_core::CellError;
+    use engramma_core::format::{At, Note, NoteType};
+    use engramma_core::{Confidence, Status};
+    use time::OffsetDateTime;
+
+    fn note(body: &str) -> Note {
+        let now = At(OffsetDateTime::now_utc());
+        Note {
+            id: engramma_core::id::new_ulid().expect(/* t */ "an id"),
+            note_type: NoteType::Fact,
+            title: None,
+            body: body.to_string(),
+            tags: vec![],
+            scope: None,
+            lang: None,
+            source: "test".into(),
+            confidence: Confidence::Stated,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now,
+            updated_at: now,
+            extensions: vec![],
+        }
+    }
+
+    #[test]
+    fn the_cells_the_cli_opens_are_judged_from_then_on() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let root = dir.path();
+        let key = DeviceKey::load_or_create(root).expect(/* t */ "the device key");
+        let grants = open_root_grants(root, &key).expect(/* t */ "the grants of a new root");
+        // the person revokes the host's basic concession: «gestisci i
+        // permessi» — nothing of the host holds anything from now on
+        grants
+            .registry
+            .lock()
+            .expect(/* t */ "the registry lock")
+            .append(
+                ActBody::Revoca {
+                    subject: "host:*".to_string(),
+                    cell: None,
+                    grant: None,
+                    note: String::new(),
+                },
+                grants.signer.as_ref(),
+            )
+            .expect(/* t */ "the revocation");
+        drop(grants);
+        // the cell exists, as every cell the CLI opens does
+        let path = root.join("cells").join("mem.sqlite");
+        std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
+        {
+            Cell::create(&path, "mem", "user@cli").expect(/* t */ "the cell");
+        }
+        // the CLI's own road: `open_cell` is `open_cell_armed`
+        let cell = crate::open_cell_armed(&path).expect(/* t */ "the open");
+        let err = cell
+            .put_note(&note("dall'agente"), "homun:story")
+            .expect_err(/* t */ "not granted");
+        assert!(matches!(err, CellError::NotGranted { .. }), "{err:?}");
+        // and the person, through the same cell, writes
+        cell.put_note(&note("dalla persona"), "user@cli")
+            .expect(/* t */ "the person writes");
+    }
+}
