@@ -1314,3 +1314,48 @@ fn the_judge_follows_the_registry() {
     cell.put_note(&note("tre"), "user@cli").unwrap(/* t */);
     let _ = other_device;
 }
+
+/// v0.7.0 (tappa 3): the reading of the tracts — `Set::permits`, what the
+/// cells' derivation judges with at arrival — keeps the fixed rule BY
+/// ITSELF: an agent never holds `gestisci` nor `condividi`, whatever a
+/// tract says. No gate lets such a tract be born (`concedi` refuses the
+/// two for an agent at the append and at the arrival); this one is built
+/// by hand, the way a bug elsewhere would make it.
+#[test]
+fn the_tracts_reading_keeps_the_fixed_rule() {
+    use engramma_core::grants::{Grant, Scope, Segment, Set};
+    let impossible = Set {
+        grants: vec![Grant {
+            id: "01ARK0V2T9K3G5J7J2M9X1C4QE".to_string(),
+            subject: Subject::Host("homun:story".into()),
+            cell: None,
+            segments: vec![Segment {
+                start: 0,
+                end: None,
+                actions: vec![Action::Gestisci, Action::Condividi, Action::Scrivi],
+                scope: Scope::All,
+            }],
+            answers: None,
+            note: String::new(),
+            until_ms: None,
+        }],
+        ..Set::default()
+    };
+    let actor = "homun:story";
+    assert!(
+        !impossible.permits(actor, "mem", Action::Gestisci, T0),
+        "no tract gives an agent `gestisci`"
+    );
+    assert!(
+        !impossible.permits(actor, "mem", Action::Condividi, T0),
+        "nor `condividi`"
+    );
+    assert!(
+        impossible.permits(actor, "mem", Action::Scrivi, T0),
+        "the rest of the tract is read as it is"
+    );
+    assert!(
+        impossible.permits("user", "mem", Action::Gestisci, T0),
+        "the owner never asks"
+    );
+}

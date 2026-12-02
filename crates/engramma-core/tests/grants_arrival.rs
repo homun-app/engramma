@@ -578,7 +578,8 @@ fn a_late_concedi_gives_the_effect_back() {
 /// `engramma:repair` lands only in the form `repair()` writes — a `put_note`
 /// — and `reviewer:<x>` only a `decide` where the policy of the cell at
 /// that HLC says `auto` with `x`: a delete or a status in the repair's name,
-/// a decision under another policy or another reviewer, are without effect.
+/// a write in the reviewer's name, a decision under another policy or
+/// another reviewer, are without effect.
 #[test]
 fn engine_hands_at_arrival() {
     let owner = TestDevice::new();
@@ -663,6 +664,17 @@ fn engine_hands_at_arrival() {
         "active",
         "the reviewer's decision lands inside its fence"
     );
+    // inside its fence the hand is a `decide` ALONE: a write in that name,
+    // under the very policy that lets it decide, is without effect
+    let forged = note("scritta nel nome del revisore");
+    a.cell
+        .ingest_op(&op_at(&a, T0 + 7, OpKind::PutNote, "reviewer:r", Some(forged.id), json!({"note": forged.to_json()})))
+        .unwrap(/* t */);
+    assert_eq!(
+        a.status(&forged.id),
+        "<no row>",
+        "a write in the reviewer's name is without effect"
+    );
     // another reviewer, under the same policy: without effect
     a.at(T0 + 7);
     let second = a
@@ -716,7 +728,7 @@ fn engine_hands_at_arrival() {
     a.is_whole();
     assert_eq!(
         a.cell.ops().unwrap(/* t */).iter().filter(|o| o.actor.starts_with("reviewer:") || o.actor == "engramma:repair").count(),
-        6,
+        7,
         "every hand is in the log, with or without effect"
     );
 }
