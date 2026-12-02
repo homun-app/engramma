@@ -1,0 +1,78 @@
+// Lo schema Cedar delle concessioni di Engramma (v0.7.0, DESIGN § 8.7).
+//
+// È lo schema del PolicySet che il motore GENERA dall'insieme degli atti
+// firmati (concedi, restringi, revoca) di una radice dei dati. Le politiche
+// scritte a mano arrivano con le organizzazioni: fino ad allora questo
+// schema serve a tre cose — validare ogni PolicySet generato (un errore di
+// validazione ferma tutto: niente si valuta con un insieme che non passa),
+// rifiutare alla costruzione della richiesta le coppie proibite (un agente
+// che chiede `gestisci` o `condividi` non è una richiesta valida), e dire
+// in una pagina sola chi può chiedere che cosa.
+//
+// I nomi sono inglesi come i campi del formato (DESIGN § 3); le azioni
+// sono le sei della v0.7.0, in italiano come le parole dell'utente.
+
+namespace Engramma {
+    // Chi chiede, quando non è il proprietario: un AGENTE di classe agente.
+    // L'id è l'attore dell'operazione, la stessa stringa del registro:
+    //   - `tool:<chiave pubblica>` — uno strumento: l'identità è una coppia
+    //     Ed25519, l'id è la chiave pubblica in esadecimale, `label` è solo
+    //     un nome da mostrare (si può cambiare, i permessi restano);
+    //   - ogni altra etichetta di classe agente (`homun:bot-7`,
+    //     `homun:story`) — un attore dell'HOST: lo scrive, per conto suo, il
+    //     processo che incorpora il motore (Homun, la CLI), che ne risponde.
+    //     Sta nel gruppo `Hosts`: un permesso su «gli attori dell'host» è un
+    //     `in` sul gruppo, mai un carattere jolly.
+    // Il proprietario — la classe umana: `user`, `*:user`, `user@*` — ha
+    // tutto per regola fissa e non entra mai in Cedar: lo valuta il codice,
+    // prima. Qui c'è come tipo solo perché `gestisci` e `condividi` abbiano
+    // UN tipo di principale a cui applicarsi: una politica che li dà a un
+    // agente non passa la validazione.
+    entity Hosts;
+    entity Agent in [Hosts] {
+        kind: String,   // "tool" | "host"
+        label: String,
+    };
+    entity Owner;
+    entity Cells;
+    entity Cell in [Cells] {
+        name: String,
+    };
+    // `context.now`: l'istante in cui si giudica. Alla creazione è il massimo
+    // fra l'orologio e l'ultimo HLC visto; a un arrivo e nel rigioco è la
+    // parte fisica dell'HLC dell'operazione. Il `datetime` di Cedar ha il
+    // millisecondo (`.SSS`): due atti nello stesso secondo si distinguono.
+    type Context = {
+        now: datetime,
+    };
+    action leggi appliesTo {
+        principal: [Agent],
+        resource: [Cell],
+        context: Context,
+    };
+    action proponi appliesTo {
+        principal: [Agent],
+        resource: [Cell],
+        context: Context,
+    };
+    action scrivi appliesTo {
+        principal: [Agent],
+        resource: [Cell],
+        context: Context,
+    };
+    action cancella appliesTo {
+        principal: [Agent],
+        resource: [Cell],
+        context: Context,
+    };
+    action condividi appliesTo {
+        principal: [Owner],
+        resource: [Cell],
+        context: Context,
+    };
+    action gestisci appliesTo {
+        principal: [Owner],
+        resource: [Cell],
+        context: Context,
+    };
+}
