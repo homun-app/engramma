@@ -174,6 +174,8 @@ const SESSION_IDLE_SECS: i64 = 3600;
 pub struct HttpState {
     /// The validated configuration.
     pub cfg: HttpConfig,
+    /// The data-root the server serves (v0.7.0: the grants live there).
+    pub root: std::path::PathBuf,
     /// oauth.db.
     pub store: OAuthStore,
     /// The MCP server behind `/mcp`, when the process exposes one (the
@@ -261,6 +263,7 @@ impl HttpState {
         let store = OAuthStore::open(&root.join("oauth.db"))?;
         Ok(Self {
             cfg,
+            root: root.to_path_buf(),
             store,
             mcp: None,
             sessions: Mutex::new(HashMap::new()),

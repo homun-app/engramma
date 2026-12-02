@@ -1148,3 +1148,233 @@ fn actor_without_write_is_a_usage_error_of_the_cli() {
         "{err}"
     );
 }
+
+// v0.7.0 (DESIGN § 8.7, D2): the linking from the configuration. The first
+// start with `--actor <label>` links a tool under that label with the
+// initial set — `leggi` on `--cells`, `proponi` on `--write` — and never
+// more; the second start finds the same tool (no second identity). What
+// the person changed in between is what the tool holds: a revoked tool
+// reads nothing (its cell answers like one not exposed) and its proposal
+// answers NOT_GRANTED — the words say why.
+#[test]
+fn stdio_actor_links_from_config_once_and_the_judgment_follows() {
+    let cli = |root: &std::path::Path, args: &[&str]| -> serde_json::Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
+            .arg("--root")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap(/* t */);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`{args:?}`: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("`{args:?}`: {e}"))
+    };
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "mem", "Fabio nuota in piscina.");
+    make_cell(&cells, "altra", "Fabio parla inglese.");
+    open_with_policy(&cells, "mem", serde_json::json!({ "write": "propose" }));
+
+    // the first start: the tool is linked, with the initial set
+    let mut mcp = spawn_writing(dir.path(), "mem,altra", "mem", "claude-desktop");
+    init(&mut mcp, 1, "2025-06-18", false);
+    let list = cli(
+        dir.path(),
+        &["grants", "list", "--json", "--tool", "claude-desktop"],
+    );
+    let grants = list["grants"].as_array().unwrap(/* t */);
+    assert_eq!(grants.len(), 2, "one concession per cell asked: {grants:?}");
+    let on = |cell: &str| {
+        grants
+            .iter()
+            .find(|g| g["cell"] == cell)
+            .unwrap_or_else(|| panic!("no concession on {cell}: {grants:?}"))
+            .clone()
+    };
+    let actions_of = |g: &serde_json::Value| -> Vec<String> {
+        let mut a: Vec<String> = g["actions"]
+            .as_array()
+            .unwrap(/* t */)
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect();
+        a.sort();
+        a
+    };
+    let on_mem = on("mem");
+    let on_altra = on("altra");
+    assert_eq!(
+        actions_of(&on_mem),
+        ["propose", "read"],
+        "the cell it writes: read and propose, never more"
+    );
+    assert_eq!(actions_of(&on_altra), ["read"], "the cell it only reads");
+    let tools = cli(dir.path(), &["grants", "tools", "--json"]);
+    assert_eq!(tools["tools"].as_array().unwrap(/* t */).len(), 1);
+    assert_eq!(tools["tools"][0]["actor"], "mcp:claude-desktop");
+
+    // it reads what it was given, and its proposal lands as a proposal
+    mcp.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "memory_search", "arguments": { "cell": "altra", "query": "inglese" } }
+        })
+        .to_string(),
+    );
+    let res = mcp.read_response(2);
+    assert!(
+        res["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("inglese"),
+        "{res}"
+    );
+    mcp.send(&propose_call(3, "mem", "Fabio corre la mattina.").to_string());
+    let res = mcp.read_response(3);
+    assert_eq!(tool_payload(&res)["status"], "pending", "{res}");
+    drop(mcp);
+
+    // the second start: the SAME tool, no second identity, no second grant
+    let mut mcp = spawn_writing(dir.path(), "mem,altra", "mem", "claude-desktop");
+    init(&mut mcp, 4, "2025-06-18", false);
+    let list = cli(
+        dir.path(),
+        &["grants", "list", "--json", "--tool", "claude-desktop"],
+    );
+    assert_eq!(
+        list["grants"].as_array().unwrap(/* t */).len(),
+        2,
+        "no second grant"
+    );
+    assert_eq!(
+        cli(dir.path(), &["grants", "tools", "--json"])["tools"].as_array().unwrap(/* t */).len(),
+        1
+    );
+    drop(mcp);
+
+    // the person restricts the tool: no more reading «altra», no more
+    // proposing — the next server start serves what the tool holds
+    let list = cli(
+        dir.path(),
+        &["grants", "list", "--json", "--tool", "claude-desktop"],
+    );
+    for g in list["grants"].as_array().unwrap(/* t */) {
+        cli(
+            dir.path(),
+            &["grants", "revoke", g["id"].as_str().unwrap(), "--json"],
+        );
+    }
+    let mut mcp = spawn_writing(dir.path(), "mem,altra", "mem", "claude-desktop");
+    init(&mut mcp, 5, "2025-06-18", false);
+    mcp.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": { "name": "memory_search", "arguments": { "cell": "altra", "query": "inglese" } }
+        })
+        .to_string(),
+    );
+    let res = mcp.read_response(6);
+    assert!(res.get("error").is_some(), "a cell it may not read: {res}");
+    assert!(
+        !format!("{res}").contains("inglese"),
+        "no oracle on the cell's content: {res}"
+    );
+    // and over stdio, with nothing readable at all, the question «which
+    // cell?» names none — never a cell the caller cannot see
+    assert!(
+        format!("{res}").contains("not exposed") || format!("{res}").contains("which cell"),
+        "{res}"
+    );
+    mcp.send(&propose_call(7, "mem", "Fabio mangia sushi.").to_string());
+    let res = mcp.read_response(7);
+    let said = res["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(said.starts_with("NOT_GRANTED:"), "{res}");
+    assert!(said.contains("revoked"), "{said}");
+    let cell = Cell::open(&cells.join("mem.sqlite")).unwrap(/* t */);
+    assert_eq!(
+        cell.proposals(&engramma_core::cell::proposals::ProposalsFilter::default())
+            .unwrap(/* t */)
+            .len(),
+        1,
+        "nothing was written"
+    );
+    drop(mcp);
+}
+
+/// In the preset «gestisci i permessi» the first start of an actor never
+/// seen writes only a REQUEST: the tool receives nothing until a person
+/// grants it — and then the next start serves it.
+#[test]
+fn in_gestisci_the_first_start_asks_and_receives_nothing() {
+    let cli = |root: &std::path::Path, args: &[&str]| -> serde_json::Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
+            .arg("--root")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap(/* t */);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`{args:?}`: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("`{args:?}`: {e}"))
+    };
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "mem", "Fabio nuota in piscina.");
+    open_with_policy(&cells, "mem", serde_json::json!({ "write": "propose" }));
+    // the root gets its registry (the era), then the person goes to
+    // «gestisci i permessi»: the basic concession revoked
+    assert_eq!(
+        cli(dir.path(), &["grants", "list", "--json"])["preset"],
+        "libero"
+    );
+    cli(dir.path(), &["grants", "revoke", "--all-hosts", "--json"]);
+    assert_eq!(
+        cli(dir.path(), &["grants", "list", "--json"])["preset"],
+        "gestisci"
+    );
+
+    let mut mcp = spawn_writing(dir.path(), "mem", "mem", "nuovo");
+    init(&mut mcp, 1, "2025-06-18", false);
+    let list = cli(dir.path(), &["grants", "list", "--json", "--tool", "nuovo"]);
+    assert!(
+        list["grants"].as_array().unwrap(/* t */).is_empty(),
+        "no concession: {list}"
+    );
+    let queue = cli(dir.path(), &["grants", "queue", "--json"]);
+    assert_eq!(
+        queue["queue"].as_array().unwrap(/* t */).len(),
+        1,
+        "a request instead: {queue}"
+    );
+    mcp.send(&propose_call(2, "mem", "Fabio corre la mattina.").to_string());
+    let res = mcp.read_response(2);
+    assert!(
+        res["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("NOT_GRANTED:"),
+        "{res}"
+    );
+    drop(mcp);
+
+    // a person answers: the next start serves the tool
+    let id = queue["queue"][0]["id"].as_str().unwrap().to_string();
+    cli(dir.path(), &["grants", "answer", &id, "--json"]);
+    let mut mcp = spawn_writing(dir.path(), "mem", "mem", "nuovo");
+    init(&mut mcp, 3, "2025-06-18", false);
+    mcp.send(&propose_call(4, "mem", "Fabio corre la mattina.").to_string());
+    let res = mcp.read_response(4);
+    assert_eq!(tool_payload(&res)["status"], "pending", "{res}");
+    drop(mcp);
+}

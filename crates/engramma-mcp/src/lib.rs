@@ -14,6 +14,7 @@
 //! that has the user's shell can run `engramma proposals accept` — who has
 //! your shell is you, and that boundary is declared in the DESIGN.
 
+pub mod grants;
 pub mod http;
 pub mod oauth;
 
@@ -43,6 +44,7 @@ use engramma_core::cell::proposals::{
     ProposeContext,
 };
 use engramma_core::format::{At, Note, NoteType};
+use engramma_core::grants::Judge as _;
 use engramma_core::review::Reviewers;
 use engramma_core::search::{Hit, Query, Semantic};
 use engramma_core::{Cell, CellError, Confidence, ModelState, Status};
@@ -68,6 +70,9 @@ pub struct MemoryServer {
     /// (see [`CHATGPT_CLIENT_ID`]); `None` means the wrappers do not exist
     /// on this server.
     chatgpt_client_id: Option<String>,
+    /// v0.7.0 (DESIGN § 8.7): the grants of the root — the judge every
+    /// cell holds, and the answer to «may this actor read that cell?».
+    grants: grants::Grants,
 }
 
 /// v0.5.3 (P2): the Client ID Metadata Document URL that means «this grant
@@ -180,6 +185,14 @@ impl RequestGrant {
     }
 }
 
+/// The wall clock in milliseconds (the linking reads the preset at now).
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// The grant of a request, when the call arrived over HTTP with a valid
 /// token. rmcp's streamable-HTTP transport injects `http::request::Parts`
 /// into the JSON-RPC request extensions, which land in the request
@@ -238,6 +251,12 @@ fn insufficient_scope_error(grant: &RequestGrant) -> McpError {
     )
 }
 
+/// v0.7.0: the refusal with its stable code, as the other refusals of
+/// this server speak (the code in the message: a client matches it).
+fn not_granted_error(e: &CellError) -> McpError {
+    McpError::invalid_request(format!("NOT_GRANTED: {e}"), None)
+}
+
 fn not_writable(cell: &str, writable: &[String]) -> McpError {
     McpError::invalid_request(
         format!(
@@ -262,24 +281,108 @@ impl MemoryServer {
         write: &[String],
         actor: Option<&str>,
     ) -> anyhow::Result<Self> {
-        let mut cells = HashMap::new();
-        for name in names {
-            let path = root.join("cells").join(format!("{name}.sqlite"));
-            let cell = Cell::open(&path).map_err(|e| anyhow::anyhow!("cell {name}: {e}"))?;
-            cells.insert(name.clone(), cell);
-        }
         let Some(actor) = actor else {
             if !write.is_empty() {
                 return Err(anyhow::anyhow!(
                     "`--write` needs `--actor <name>`: proposals must be attributable"
                 ));
             }
-            return Self::open_readonly(root, cells);
+            let grants = grants::Grants::open(root)?;
+            let cells = Self::open_cells(root, names, &grants)?;
+            return Self::open_readonly(root, cells, grants);
         };
         let mut server = Self::open_with_write(root, names, write, Some(actor))?;
         // the one writing tool rides the same router the macros built
         server.tool_router.add_route(propose_route());
         Ok(server)
+    }
+
+    /// v0.7.0: open the exposed cells under the root's judge.
+    fn open_cells(
+        root: &Path,
+        names: &[String],
+        grants: &grants::Grants,
+    ) -> anyhow::Result<HashMap<String, Cell>> {
+        let mut cells = HashMap::new();
+        for name in names {
+            let path = root.join("cells").join(format!("{name}.sqlite"));
+            let cell = Cell::open(&path).map_err(|e| anyhow::anyhow!("cell {name}: {e}"))?;
+            cell.set_judge(grants.handle.as_judge())
+                .map_err(|e| anyhow::anyhow!("cell {name}: {e}"))?;
+            cells.insert(name.clone(), cell);
+        }
+        Ok(cells)
+    }
+
+    /// v0.7.0 (D2): the linking from the configuration. The first start
+    /// with `--actor <label>` links a tool under that label with the
+    /// initial set — `leggi` on `--cells`, `proponi` on `--write` — in the
+    /// preset «personale libero»; in «gestisci i permessi» it writes only a
+    /// request, and the tool receives nothing until a person grants it. A
+    /// label already linked is the same tool: its concessions are the
+    /// person's business now.
+    fn link_from_config(
+        grants: &grants::Grants,
+        names: &[String],
+        write: &[String],
+        label: &str,
+    ) -> anyhow::Result<()> {
+        if !engramma_core::grants::is_label(label) {
+            return Err(anyhow::anyhow!(
+                "`--actor {label}`: a label is lowercase letters, digits and `-` (1–32)"
+            ));
+        }
+        let now = now_ms();
+        let mut reg = grants
+            .registry
+            .lock()
+            .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?;
+        let set = reg.set().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let actor = format!("{}{label}", engramma_core::grants::MCP_PREFIX);
+        if set
+            .tool_of(&actor, set.last_ms.unwrap_or(u64::MAX))
+            .is_some()
+        {
+            return Ok(());
+        }
+        let libero = set.is_libero_at(now);
+        let tool = reg
+            .link_tool(label, "stdio", None, None, grants.signer.as_ref())
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        for cell in names {
+            let mut actions = vec![engramma_core::Action::Leggi];
+            if write.iter().any(|w| w == cell) {
+                actions.push(engramma_core::Action::Proponi);
+            }
+            let body = if libero {
+                engramma_core::ActBody::Concedi {
+                    subject: tool.id.clone(),
+                    cell: Some(cell.clone()),
+                    actions,
+                    until_ms: None,
+                    seen: vec![],
+                    answers: None,
+                    note: format!(
+                        "linked from the configuration (`--actor {label}`): the initial set"
+                    ),
+                }
+            } else {
+                engramma_core::ActBody::Richiedi {
+                    subject: tool.id.clone(),
+                    cell: cell.clone(),
+                    actions,
+                    until_ms: None,
+                    note: format!(
+                        "asked at the linking (`--actor {label}`): the preset grants nothing implicitly"
+                    ),
+                }
+            };
+            reg.append(body, grants.signer.as_ref())
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+        drop(reg);
+        grants.handle.mark_dirty();
+        Ok(())
     }
 
     /// The write surface without a static actor — the HTTP mode (v0.5.2):
@@ -301,6 +404,20 @@ impl MemoryServer {
         write: &[String],
         compat_client_id: Option<&str>,
     ) -> anyhow::Result<Self> {
+        // v0.7.0 (DESIGN § 8.7): the OAuth grants of the v0.5–v0.6 era
+        // become tools with their concessions — once, here, where both
+        // stores are open; from now on `oauth approve` links at once
+        if root.join("oauth.db").exists()
+            && let Ok(store) = oauth::OAuthStore::open(&root.join("oauth.db"))
+        {
+            let grants = grants::Grants::open(root)?;
+            let mut reg = grants
+                .registry
+                .lock()
+                .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?;
+            let now = OffsetDateTime::now_utc().unix_timestamp();
+            grants::migrate_grants(&store, &mut reg, grants.signer.as_ref(), now)?;
+        }
         let mut server = Self::open_with_write(root, names, write, None)?;
         server.http = true;
         server.chatgpt_client_id = compat_client_id.map(str::to_string);
@@ -322,20 +439,21 @@ impl MemoryServer {
         write: &[String],
         actor: Option<&str>,
     ) -> anyhow::Result<Self> {
-        let mut cells = HashMap::new();
-        for name in names {
-            let path = root.join("cells").join(format!("{name}.sqlite"));
-            let cell = Cell::open(&path).map_err(|e| anyhow::anyhow!("cell {name}: {e}"))?;
-            cells.insert(name.clone(), cell);
-        }
         if write.is_empty() {
             if actor.is_some() {
                 return Err(anyhow::anyhow!(
                     "`--actor` goes with `--write <cells>`: an actor without a writable cell does nothing"
                 ));
             }
-            return Self::open_readonly(root, cells);
+            let grants = grants::Grants::open(root)?;
+            let cells = Self::open_cells(root, names, &grants)?;
+            return Self::open_readonly(root, cells, grants);
         }
+        let grants = grants::Grants::open(root)?;
+        if let Some(label) = actor {
+            Self::link_from_config(&grants, names, write, label)?;
+        }
+        let cells = Self::open_cells(root, names, &grants)?;
         for w in write {
             if !cells.contains_key(w) {
                 return Err(anyhow::anyhow!(
@@ -343,7 +461,7 @@ impl MemoryServer {
                 ));
             }
         }
-        let mut server = Self::open_readonly(root, cells)?;
+        let mut server = Self::open_readonly(root, cells, grants)?;
         let reviewers = match Reviewers::load(root) {
             Ok(r) => Some(r),
             Err(e) => {
@@ -362,7 +480,11 @@ impl MemoryServer {
         Ok(server)
     }
 
-    fn open_readonly(root: &Path, cells: HashMap<String, Cell>) -> anyhow::Result<Self> {
+    fn open_readonly(
+        root: &Path,
+        cells: HashMap<String, Cell>,
+        grants: grants::Grants,
+    ) -> anyhow::Result<Self> {
         // The embedder is optional: a root without config.json serves the
         // same text+graph search as v0.1.
         let embedder = match engramma_embed::config::load_embedder(root) {
@@ -380,7 +502,22 @@ impl MemoryServer {
             write: None,
             http: false,
             chatgpt_client_id: None,
+            grants,
         })
+    }
+
+    /// v0.7.0 (DESIGN § 8.7): may `actor` read `cell` now? The reads are
+    /// not operations — judged at the moment of the reading, on the
+    /// version of the set the judge holds (it reloads when the registry
+    /// moves). A judge that cannot answer closes the list: a cell the
+    /// caller may not see answers like one that is not exposed.
+    fn may_read(&self, actor: &str, cell: &str) -> bool {
+        match self.grants.handle.current() {
+            Ok(p) => p
+                .may_read(actor, cell, self.grants.handle.now_ms())
+                .unwrap_or(false),
+            Err(_) => false,
+        }
     }
 
     /// The semantic context for `cell`, when its ready model matches the
@@ -431,18 +568,26 @@ impl MemoryServer {
             .ok_or_else(|| not_exposed(name, &self.names()))
     }
 
-    /// The cells the CALLER may address: all of them (stdio), or the
-    /// grant's (HTTP). The error lists only those, so it can never be an
+    /// The cells the CALLER may address: all of them (stdio without an
+    /// actor — the configuration is the owner's), or the grant's (HTTP),
+    /// and — v0.7.0 — only those the caller may READ: over HTTP the
+    /// grant's token opens the door of the process, the concession says
+    /// what cells are behind it; over stdio with an `--actor`, the tool's
+    /// concessions do. The error lists only those, so it can never be an
     /// oracle on cells the caller cannot see anyway.
     fn visible_cells(&self, grant: Option<&RequestGrant>) -> Vec<String> {
-        match grant {
-            None => self.names(),
-            Some(g) => self
-                .names()
-                .into_iter()
-                .filter(|n| g.cells.contains(n))
-                .collect(),
-        }
+        // the caller's actor: the grant's label over HTTP, the `--actor`
+        // over stdio; nobody over stdio without one (no identity to judge:
+        // the configuration is the owner's)
+        let actor = match (grant, self.write.as_ref().and_then(|w| w.actor.as_deref())) {
+            (Some(g), _) => format!("mcp:{}", g.label),
+            (None, Some(a)) => format!("mcp:{a}"),
+            (None, None) => return self.names(),
+        };
+        self.names()
+            .into_iter()
+            .filter(|n| grant.is_none_or(|g| g.cells.contains(n)) && self.may_read(&actor, n))
+            .collect()
     }
 
     /// The cell a tool call addresses: the named one, or the only VISIBLE
@@ -519,6 +664,48 @@ impl MemoryServer {
                 return Err(not_exposed(&name, &visible));
             }
             return Err(not_writable(&name, &writable));
+        }
+        // v0.7.0 (DESIGN § 8.7): the grants are asked BEFORE the policy —
+        // a tool that holds nothing on the cell is told so, and learns
+        // nothing of the cell's policy; the core judges again at the write
+        if let Some(actor) = actor_for(&grant.cloned(), write) {
+            let judge = self.grants.handle.current();
+            let allowed = match &judge {
+                Ok(p) => p
+                    .judge_cached(
+                        &actor,
+                        &name,
+                        engramma_core::Action::Proponi,
+                        self.grants.handle.now_ms(),
+                    )
+                    .is_ok_and(|v| v.permits()),
+                Err(_) => false,
+            };
+            if !allowed {
+                let e = match judge {
+                    Ok(p) => match p.judge_with_words(
+                        &actor,
+                        &name,
+                        engramma_core::Action::Proponi,
+                        self.grants.handle.now_ms(),
+                    ) {
+                        Ok(engramma_core::Verdict::Refused { words, has_proponi }) => {
+                            engramma_core::CellError::NotGranted {
+                                actor,
+                                cell: name.clone(),
+                                action: "propose".to_string(),
+                                words,
+                                has_proponi,
+                            }
+                        }
+                        _ => {
+                            engramma_core::CellError::Judge("the judge could not speak".to_string())
+                        }
+                    },
+                    Err(e) => engramma_core::CellError::Judge(e.to_string()),
+                };
+                return Err(not_granted_error(&e));
+            }
         }
         Ok((self.cell(&name)?, write))
     }
@@ -994,6 +1181,16 @@ impl MemoryServer {
             Ok(o) => o,
             // the policy refusal is a fact for the caller, not a server bug
             Err(CellError::Invalid(m)) => return Err(McpError::invalid_request(m, None)),
+            // v0.7.0 (DESIGN § 8.7): the stable code, with the words — the
+            // caller holds or does not hold `proponi` on the cell; a tool
+            // that holds nothing is told so, never served
+            Err(e @ CellError::NotGranted { .. }) => return Err(not_granted_error(&e)),
+            Err(CellError::ReservedActor(a)) => {
+                return Err(McpError::invalid_params(
+                    format!("the actor `{a}` is reserved for the engine"),
+                    None,
+                ));
+            }
             Err(e) => return Err(err(e)),
         };
 

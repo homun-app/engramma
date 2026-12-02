@@ -3,6 +3,7 @@
 //! `engramma`: the command line. Layout of a data root:
 //! `<root>/cells/<name>.sqlite` (default root: `~/.engramma`).
 
+mod grantscli;
 mod mailboxcli;
 mod output;
 mod review;
@@ -29,6 +30,13 @@ use engramma_core::search::Query;
 use engramma_core::{Cell, CellError, Confidence, DERIVED_RULES, NotePatch, Status, Validity};
 use output::{CliError, hit_human, hit_json, note_json, said_yes};
 use ulid::Ulid;
+
+/// v0.7.0 (D10): the CLI is a HUMAN surface — every operation it writes is
+/// the person's, and says so with an actor of the human class (`user@…`).
+/// Before, `cli` and `cli-user` were of class AGENT: with the grants judging
+/// every write, `engramma confirm` and `policy set` would have been refused
+/// as an agent's hand.
+const USER_AT_CLI: &str = "user@cli";
 
 /// v0.6.10 (J3): `--version` says WHICH sources built this binary — the
 /// commit (with the `-dirty` mark when the tree was not clean) and the
@@ -280,6 +288,12 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// The grants: who may do what on which cell — list, concede, restrict,
+    /// revoke, the tools and the queue of requests (v0.7.0)
+    Grants {
+        #[command(subcommand)]
+        action: GrantsAction,
+    },
     /// The cell's policy: who may propose, how far the machine may go (v0.5)
     Policy {
         #[command(subcommand)]
@@ -501,6 +515,122 @@ enum ConflictsAction {
     },
 }
 
+/// `engramma grants …` (v0.7.0, DESIGN § 8.7). A human surface: it may
+/// widen and restrict; the device signs the act. `manage` and `share` are
+/// the owner's alone and no command gives them.
+#[derive(Subcommand)]
+enum GrantsAction {
+    /// The concessions of this root (the owner sees all), and the open requests
+    List {
+        /// Only the concessions that touch this cell
+        #[arg(long)]
+        on: Option<String>,
+        #[command(flatten)]
+        subject: grantscli::SubjectArgs,
+    },
+    /// The tools linked to this root
+    Tools,
+    /// The tools: link one by hand
+    Tool {
+        #[command(subcommand)]
+        action: GrantsToolAction,
+    },
+    /// Give a subject some actions on a cell (`--on`; every cell when left out)
+    Concede {
+        #[command(flatten)]
+        subject: grantscli::SubjectArgs,
+        /// The cell (`--on`); every cell when left out
+        #[arg(long)]
+        on: Option<String>,
+        /// read, propose, write, delete (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        actions: Vec<String>,
+        /// When it ends: YYYY-MM-DD, +30d, +12h or never (the default)
+        #[arg(long)]
+        until: Option<String>,
+        /// Why, for the audit
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Narrow a concession by id: fewer actions, a nearer end (never wider)
+    Restrict {
+        /// The concession's id
+        grant: String,
+        /// The actions it keeps; none = it ends now
+        #[arg(long, value_delimiter = ',')]
+        actions: Vec<String>,
+        /// The nearer end
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// End a concession by its id, or everything a subject holds (`--tool`,
+    /// `--host`, `--all-hosts`; on one cell with `--on`)
+    Revoke {
+        /// A concession's id
+        target: Option<String>,
+        #[command(flatten)]
+        subject: grantscli::SubjectArgs,
+        /// Only on this cell (`--on`, with a subject)
+        #[arg(long)]
+        on: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Ask on behalf of a subject (what `memory_request_grant` writes)
+    Request {
+        #[command(flatten)]
+        subject: grantscli::SubjectArgs,
+        /// The cell (`--on`)
+        #[arg(long)]
+        on: String,
+        #[arg(long, value_delimiter = ',')]
+        actions: Vec<String>,
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// The open requests
+    Queue,
+    /// Say no to a request by id
+    Deny {
+        request: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Grant what a request asked (the request closes)
+    Answer {
+        request: String,
+        /// When the concession ends; the request's own end when left out
+        #[arg(long)]
+        until: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// What the judge says now for an actor on a cell
+    Explain {
+        /// The actor as the operations name it (`mcp:<label>`, `tool:<id>`, `homun:bot-7`, `user@cli`)
+        actor: String,
+        /// The cell
+        cell: String,
+        /// The actions to ask about; all six when left out
+        #[arg(long, value_delimiter = ',')]
+        actions: Vec<String>,
+    },
+}
+
+/// `engramma grants tool …`
+#[derive(Subcommand)]
+enum GrantsToolAction {
+    /// Link a tool by hand: prints its id and the actor it signs with
+    Add {
+        /// The label (lowercase letters, digits and `-`): its actor is `mcp:<label>`
+        label: String,
+    },
+}
+
 #[derive(Subcommand)]
 enum PolicyAction {
     /// The current policy
@@ -662,7 +792,7 @@ enum CellAction {
     },
 }
 
-fn root(cli: &Cli) -> PathBuf {
+pub(crate) fn root(cli: &Cli) -> PathBuf {
     cli.root
         .clone()
         .or_else(|| std::env::var("ENGRAMMA_ROOT").ok().map(PathBuf::from))
@@ -744,6 +874,10 @@ fn open_cell_armed(path: &std::path::Path) -> Result<Cell, CliError> {
             engramma_sync::arrival::DeviceSigner::new(&key),
         ))
         .ok();
+        // v0.7.0: the root's grants judge — an older root gets its registry
+        // (and its era) here, at the first access; from now on every write
+        // through this cell is judged before it exists
+        grantscli::arm_judge(&cell, root, &key)?;
     }
     Ok(cell)
 }
@@ -822,7 +956,7 @@ fn parse_as_of(s: &str) -> Result<time::OffsetDateTime, CliError> {
         .map_err(|e| CliError::usage(format!("--as-of: {e}")))
 }
 
-fn print_json(v: &serde_json::Value) {
+pub(crate) fn print_json(v: &serde_json::Value) {
     println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
@@ -844,8 +978,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             std::fs::create_dir_all(cells_dir(&r))?;
             let default = cell_path(cli, "default")?;
             if !default.exists() {
-                Cell::create(&default, "default", "cli")?;
+                Cell::create(&default, "default", USER_AT_CLI)?;
             }
+            // v0.7.0: the grants registry is born with the root — the first
+            // act is the basic concession of «personale libero», which
+            // opens the era — and the device key with it
+            let key = engramma_sync::device::DeviceKey::load_or_create(&r)
+                .map_err(|e| CliError::internal(e.to_string()))?;
+            grantscli::open_root_grants(&r, &key)?;
             if cli.json {
                 print_json(&serde_json::json!({ "root": r.display().to_string() }));
             } else {
@@ -886,7 +1026,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 source,
                 confidence,
             );
-            cell.put_note(&note, "cli")?;
+            cell.put_note(&note, USER_AT_CLI)?;
             let embedded = if *no_embed {
                 None
             } else {
@@ -971,7 +1111,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 valid_to: (n.valid_to != note.valid_to).then_some(n.valid_to),
                 extensions: (n.extensions != note.extensions).then(|| n.extensions.clone()),
             };
-            cell.patch_note(&id, &patch, "cli")?;
+            cell.patch_note(&id, &patch, USER_AT_CLI)?;
             if cli.json {
                 print_json(&serde_json::json!({ "id": id.to_string(), "patched": true }));
             } else {
@@ -982,14 +1122,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Rm { id } => {
             let cell = open_cell(cli)?;
             let id = cell.resolve_note_id(id)?;
-            cell.delete_note(&id, "cli")?;
+            cell.delete_note(&id, USER_AT_CLI)?;
             report_ok(cli, "deleted (tombstone)", &id.to_string());
             Ok(())
         }
         Command::Confirm { id } => {
             let cell = open_cell(cli)?;
             let id = cell.resolve_note_id(id)?;
-            cell.confirm(&id, "cli-user")?;
+            cell.confirm(&id, USER_AT_CLI)?;
             report_ok(cli, "confirmed", &id.to_string());
             Ok(())
         }
@@ -1024,13 +1164,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             // one place now — `engramma_vault::purge_everywhere`, shared
             // with the Node binding. The messages and the exit codes are
             // the ones the CLI has printed since v0.3.2/v0.4.
-            let (report, problems) = engramma_vault::purge_everywhere(
-                &cell, &note_id, reason, "cli-user",
-            )
-            .map_err(|e| match e {
-                engramma_vault::VaultError::Cell(c) => c.into(),
-                other => CliError::internal(format!("purge: {other}")),
-            })?;
+            let (report, problems) =
+                engramma_vault::purge_everywhere(&cell, &note_id, reason, USER_AT_CLI).map_err(
+                    |e| match e {
+                        engramma_vault::VaultError::Cell(c) => c.into(),
+                        other => CliError::internal(format!("purge: {other}")),
+                    },
+                )?;
             for problem in &problems {
                 eprintln!("engramma: {}", problem.reason);
             }
@@ -1102,7 +1242,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 source,
                 confidence,
             );
-            cell.supersede(&old_id, &new, None, "cli")?;
+            cell.supersede(&old_id, &new, None, USER_AT_CLI)?;
             if cli.json {
                 print_json(&serde_json::json!({
                     "closed": old_id.to_string(),
@@ -1374,7 +1514,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Restore { id, version } => {
             let cell = open_cell(cli)?;
             let id = cell.resolve_note_id(id)?;
-            cell.restore(&id, *version, "cli")?;
+            cell.restore(&id, *version, USER_AT_CLI)?;
             report_ok(cli, "restored", &id.to_string());
             Ok(())
         }
@@ -1385,9 +1525,9 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         } => {
             let cell = open_cell(cli)?;
             let summary = if *obsidian {
-                import_obsidian(&cell, dir, "cli")?
+                import_obsidian(&cell, dir, USER_AT_CLI)?
             } else {
-                import_cell(&cell, dir, "cli")?
+                import_cell(&cell, dir, USER_AT_CLI)?
             };
             let embedded = if *no_embed {
                 None
@@ -1802,6 +1942,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             yes,
         } => run_revert(cli, decision, by, proposed_by, since, until, *dry_run, *yes),
         Command::Policy { action } => run_policy(cli, action),
+        Command::Grants { action } => grantscli::grants_run(cli, action),
         Command::Review { port, open } => {
             let cell = open_cell(cli)?;
             let rt = tokio::runtime::Builder::new_multi_thread()
@@ -2142,7 +2283,7 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
                 )));
             }
             let path = cell_path(cli, name)?;
-            Cell::create(&path, name, "cli")?;
+            Cell::create(&path, name, USER_AT_CLI)?;
             report_ok(cli, "created", name);
             Ok(())
         }
@@ -2445,16 +2586,22 @@ fn run_oauth(cli: &Cli, action: &OauthAction) -> Result<(), CliError> {
             if !scopes.iter().any(|sc| sc == SCOPE_READ) {
                 scopes.push(SCOPE_READ.to_string());
             }
-            store
+            let grant = store
                 .request_approve(code, label, &cells, &scopes, now)
                 .map_err(|e| CliError::internal(format!("{e}")))?
                 .ok_or_else(|| CliError::usage("the approval did not go through: try again"))?;
+            // v0.7.0 (DESIGN § 8.7): the approval is also the LINKING — the
+            // grant becomes a tool with its concession (`leggi` on the
+            // cells, `proponi` with the scope, until the grant's absolute
+            // expiry); from now on the concession is the authority
+            let tool = grantscli::link_oauth_grant(&root(cli), &grant)?;
             if cli.json {
                 print_json(&serde_json::json!({
                     "approved": code,
                     "label": label,
                     "cells": cells,
                     "scopes": scopes,
+                    "tool": tool.id,
                 }));
             } else {
                 println!(
@@ -2574,13 +2721,28 @@ fn run_oauth(cli: &Cli, action: &OauthAction) -> Result<(), CliError> {
                 }
             };
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            // v0.7.0: the grants that are about to die — their tools lose
+            // their concessions with them (one gesture: «revoca e
+            // ricollegamento»)
+            let dying: Vec<String> = store
+                .grants()
+                .map_err(|e| CliError::internal(format!("{e}")))?
+                .into_iter()
+                .filter(|g| g.revoked_at.is_none())
+                .filter(|g| id.as_deref().is_none_or(|want| want == g.id))
+                .map(|g| g.id)
+                .collect();
             let n = store
                 .grant_revoke(id.as_deref(), now)
                 .map_err(|e| CliError::internal(format!("{e}")))?;
+            let tools = grantscli::revoke_oauth_tools(&root(cli), &dying)?;
             if cli.json {
-                print_json(&serde_json::json!({ "revoked": label, "grants": n }));
+                print_json(&serde_json::json!({ "revoked": label, "grants": n, "tools": tools }));
             } else {
                 println!("revoked {n} grants ({label}): their tokens die at the next request");
+                if !tools.is_empty() {
+                    println!("and their tools' concessions: {}", tools.join(", "));
+                }
             }
             Ok(())
         }
@@ -3742,7 +3904,7 @@ fn run_policy(cli: &Cli, action: &PolicyAction) -> Result<(), CliError> {
             }
             // refuse to store what the engine could not read back
             engramma_core::cell::policy::Policy::parse(&doc).map_err(CliError::from)?;
-            cell.set_policy(doc.clone(), "cli")?;
+            cell.set_policy(doc.clone(), USER_AT_CLI)?;
             if cli.json {
                 print_json(&doc);
             } else {

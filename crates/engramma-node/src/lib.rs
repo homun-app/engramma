@@ -99,6 +99,10 @@ fn split_transport(err: &Error) -> (&'static str, String) {
                 // not bring it back. `putNotes` is a task: its refusals
                 // travel as text and are read back by this list
                 "PROPOSAL_REJECTED",
+                // v0.7.0 (DESIGN § 8.7): the write is not granted to this
+                // actor on the cell — `e.code === 'NOT_GRANTED'`, the
+                // message says why (and the way, when `propose` is it)
+                "NOT_GRANTED",
             ];
             let c: &str = code;
             match known.iter().find(|k| **k == c) {
@@ -215,6 +219,9 @@ fn cell_error(e: CellError) -> Error {
         // its lapide — a write used to answer Ok and land nowhere. Homun
         // tells the user the correction stays refused; the way back is
         // reverting the decision, a human's word (`engramma revert`)
+        // v0.7.0 (DESIGN § 8.7): the grants' refusals, with their codes
+        CellError::NotGranted { .. } => transport_err("NOT_GRANTED", e),
+        CellError::ReservedActor(_) => invalid_argument(e.to_string()),
         CellError::ProposalRejected { proposal } => transport_err(
             "PROPOSAL_REJECTED",
             format!(
@@ -1103,6 +1110,10 @@ pub struct EngineHandle {
     /// `sync()` and shared by every Sync object — one service per root,
     /// one event hub to fan the events out to JS.
     sync: Arc<Mutex<Option<Arc<SyncShared>>>>,
+    /// v0.7.0 (DESIGN § 8.7): the grants of the root — the judge every cell
+    /// of this engine holds. Opened at the engine's open: an older root
+    /// gets its registry (and its era) there.
+    grants: Arc<engramma_core::PolicyHandle>,
     gate: Gate,
 }
 
@@ -1178,7 +1189,10 @@ impl EngineHandle {
             } else {
                 std::fs::create_dir_all(path.parent().unwrap_or(&self.root))
                     .map_err(|e| transport_err("IO", e))?;
-                CoreCell::create(&path, name, &self.actor).map_err(cell_error)?
+                // v0.7.0: `init` asks `scrivi` on the cell — a host actor
+                // that holds nothing does not create it (NOT_GRANTED)
+                CoreCell::create_with_judge(&path, name, &self.actor, Some(self.grants.as_judge()))
+                    .map_err(cell_error)?
             }
         } else {
             if !path.exists() {
@@ -1307,6 +1321,10 @@ impl Task for OpenTask {
             return Err(invalid("actor is required (for example \"homun\")"));
         }
         let model_dir = self.opts.model_dir.as_ref().map(PathBuf::from);
+        // v0.7.0: the grants registry is born with the root (the first act
+        // is the basic concession of «personale libero», which opens the
+        // era); the device key signs it — created here if the root has none
+        let grants = open_root_grants(&root).map_err(|e| transport_err("IO", e))?;
         let want_builtin = self.opts.embedder.as_deref().unwrap_or("builtin") == "builtin";
         let embedder: Option<Arc<dyn Embedder>> = if want_builtin {
             let dir = model_dir
@@ -1327,6 +1345,7 @@ impl Task for OpenTask {
             cells: Arc::new(Mutex::new(HashMap::new())),
             trackers: Arc::new(Mutex::new(HashMap::new())),
             sync: Arc::new(Mutex::new(None)),
+            grants,
             gate: Gate::default(),
         })
     }
@@ -1362,6 +1381,13 @@ impl Task for CellOpenTask {
         // signature, or the peers' gate refuses them (the CLI arms the
         // signer at every open; the binding arms at open and at share)
         arm_shared_signer(&self.handle.root, &cell, &self.name);
+        // v0.7.0 (DESIGN § 8.7): every local write of this cell is judged
+        // before the operation exists — an action the actor does not hold
+        // on the cell answers NOT_GRANTED, nothing written
+        let judge = self.handle.grants.as_judge();
+        if let Err(e) = cell.set_judge(judge) {
+            return Err(cell_error(e));
+        }
         // v0.6.3 (C5.3): and again at every WRITE, when the registry moved
         // under the open cell — a share by the CLI in another process
         // arms the first write after it. ENGRAMMA_BENCH_NO_SIGNER_GATE
@@ -4237,6 +4263,25 @@ fn arm_shared_signer(root: &std::path::Path, cell: &CoreCell, name: &str) {
     if let Ok(dk) = engramma_sync::device::DeviceKey::load_or_create(root) {
         let _ = cell.set_signer(Arc::new(engramma_sync::arrival::DeviceSigner::new(&dk)));
     }
+}
+
+/// v0.7.0 (DESIGN § 8.7): open the grants of a data-root — the registry
+/// (an older root gets it here, at the engine's first open), its era (the
+/// basic concession of «personale libero», which opens it) when the root
+/// has none — and the judge the cells hold. The registry stays behind the
+/// judge's loader: the management API (`engine.grants`, tappa 3) reaches it
+/// from there.
+fn open_root_grants(
+    root: &std::path::Path,
+) -> std::result::Result<Arc<engramma_core::PolicyHandle>, String> {
+    let key = engramma_sync::device::DeviceKey::load_or_create(root).map_err(|e| e.to_string())?;
+    let signer = engramma_sync::arrival::DeviceSigner::new(&key);
+    let mut registry = engramma_core::GrantRegistry::open(root).map_err(|e| e.to_string())?;
+    if registry.era_ms().map_err(|e| e.to_string())?.is_none() {
+        registry.open_the_era(&signer).map_err(|e| e.to_string())?;
+    }
+    engramma_core::PolicyHandle::for_registry(Arc::new(Mutex::new(registry)))
+        .map_err(|e| e.to_string())
 }
 
 /// v0.6.3 (C5.3): the stamp of `devices.db` — modified time and length,

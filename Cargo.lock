@@ -1485,6 +1485,7 @@ dependencies = [
  "blake3",
  "engramma-core",
  "engramma-embed",
+ "engramma-sync",
  "proptest",
  "ring",
  "rmcp",

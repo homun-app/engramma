@@ -1919,3 +1919,66 @@ test('putNotes(): an invalid note fails the whole lot and nothing is written', a
   assert.equal((await cell.verify()).ops, before, 'the empty lot writes no operation');
   await e.close();
 });
+
+// v0.7.0 (DESIGN § 8.7): the judgment at creation. A host actor writes
+// under the basic concession of «personale libero»; when a person revokes
+// it from the CLI (the preset «gestisci i permessi» is the state of that
+// one act), the SAME open cell refuses the next write with the stable code
+// — nothing written — and the owner still writes. The words say why.
+test('NOT_GRANTED: a host actor that holds nothing does not write; the owner does', async () => {
+  const cli = engrammaBin();
+  if (!cli) return; // no binary around: the per-test assertion below says so
+  const run = (args) => {
+    const r = require('node:child_process').spawnSync(cli, args, { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+    return r;
+  };
+  const rootDir = root();
+  const e = await Engine.open({ root: rootDir, embedder: 'none', actor: 'homun:bot-7' });
+  try {
+    // the cell is born under the judge: `init` is `scrivi`, and the basic
+    // concession covers it; a first write lands
+    const cell = await e.cell('permessi');
+    const first = await cell.put({ body: 'la prima', source: 'homun:test', confidence: 'stated' });
+    assert.ok(first.id, 'the write under the basic concession lands');
+
+    // the list says the preset, and the basic concession is there
+    const list = JSON.parse(run(['--root', rootDir, 'grants', 'list', '--json']).stdout);
+    assert.equal(list.preset, 'libero');
+    assert.ok(
+      list.grants.some((g) => g.subject === 'host:*' && g.in_force),
+      'the basic concession of the host is in the list',
+    );
+
+    // a person revokes it: the preset becomes «gestisci i permessi»
+    run(['--root', rootDir, 'grants', 'revoke', '--all-hosts']);
+    const after = JSON.parse(run(['--root', rootDir, 'grants', 'list', '--json']).stdout);
+    assert.equal(after.preset, 'gestisci');
+
+    // the open cell sees it at the next write: NOT_GRANTED, nothing written
+    await assert.rejects(
+      () => cell.put({ body: 'la seconda', source: 'homun:test', confidence: 'stated' }),
+      (err) => err.code === 'NOT_GRANTED' && /not granted/.test(err.message),
+    );
+    assert.equal((await cell.list()).length, 1, 'nothing was written');
+    // and a cell it would create is not born
+    await assert.rejects(() => e.cell('mai-nata'), (err) => err.code === 'NOT_GRANTED');
+    assert.equal(fs.existsSync(path.join(rootDir, 'cells', 'mai-nata.sqlite')), false);
+
+    // the owner still writes — through the same engine, with its own actor
+    const owner = await e.cell('permessi', { actor: 'user:fabio' });
+    await owner.put({ body: 'del proprietario', source: 'homun:test', confidence: 'stated' });
+    assert.equal((await cell.list()).length, 2);
+
+    // the CLI says the same, with its exit code
+    const refused = require('node:child_process').spawnSync(
+      cli,
+      ['--root', rootDir, '--cell', 'permessi', 'grants', 'explain', 'homun:bot-7', 'permessi'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(refused.status, 0);
+    assert.match(refused.stdout, /deny write/);
+  } finally {
+    await e.close();
+  }
+});

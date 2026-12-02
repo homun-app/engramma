@@ -2287,7 +2287,7 @@ fn compat_flow_token(
     let code = code_of(&html);
     assert!(!code.is_empty(), "no approval code in {html}");
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    state
+    let grant = state
         .store
         .request_approve(
             &code,
@@ -2298,6 +2298,18 @@ fn compat_flow_token(
         )
         .unwrap(/* t */)
         .expect("approved");
+    // v0.7.0 (DESIGN § 8.7): the approval is also the linking — the grant
+    // becomes a tool with its concession (`leggi` on the cells); the CLI's
+    // `oauth approve` does the same
+    let grants = engramma_mcp::grants::Grants::open(&state.root).expect(/* t */ "the grants");
+    engramma_mcp::grants::link_grant(
+        &grant,
+        &mut grants.registry.lock().unwrap(/* t */),
+        grants.signer.as_ref(),
+        "approved from the test",
+    )
+    .expect(/* t */ "linked");
+    grants.handle.mark_dirty();
     let r = still()
         .get(&format!("http://{addr}{attesa}", addr = addr))
         .header("Host", host)

@@ -804,6 +804,229 @@ fn cli_session(gate: &mut Gate, dir: &Path) -> PathBuf {
     s.run("sync status --json", &["sync", "status", "--json"], 0);
     s.run("sync conflicts", &["sync", "conflicts"], 0);
 
+    // --- the grants (v0.7.0): the list, a tool, a concession, a request
+    // answered, a restriction, a revoca, the judge's answers, the errors ---
+    s.run("grants list", &["grants", "list"], 0);
+    let listed = s.run("grants list --json", &["grants", "list", "--json"], 0);
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&listed.stdout).unwrap(/* t */)["grants"]
+            .as_array()
+            .unwrap(/* t */)
+            .iter()
+            .any(|g| g["subject"] == "host:*" && g["in_force"] == true),
+        "the era is in the list, in force"
+    );
+    s.run("grants tools (none yet)", &["grants", "tools"], 0);
+    s.run("grants tool add", &["grants", "tool", "add", "claude"], 0);
+    s.run("grants tools", &["grants", "tools", "--json"], 0);
+    s.run(
+        "grants concede",
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--cell",
+            "default",
+            "--actions",
+            "read,propose",
+            "--until",
+            "+30d",
+        ],
+        0,
+    );
+    s.run(
+        "grants explain",
+        &["grants", "explain", "mcp:claude", "default"],
+        0,
+    );
+    s.run(
+        "grants explain --json",
+        &[
+            "grants",
+            "explain",
+            "mcp:claude",
+            "default",
+            "--actions",
+            "read,write",
+            "--json",
+        ],
+        0,
+    );
+    s.run(
+        "grants request",
+        &[
+            "grants",
+            "request",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "write",
+        ],
+        0,
+    );
+    s.run("grants queue", &["grants", "queue"], 0);
+    let queued = s.run("grants queue --json", &["grants", "queue", "--json"], 0);
+    let ask: String = serde_json::from_slice::<serde_json::Value>(&queued.stdout)
+        .unwrap(/* t */)["queue"][0]["id"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+    s.run(
+        "grants answer",
+        &["grants", "answer", &ask, "--until", "+7d"],
+        0,
+    );
+    let listed = s.run(
+        "grants list --json (after)",
+        &["grants", "list", "--json"],
+        0,
+    );
+    let grant: String = serde_json::from_slice::<serde_json::Value>(&listed.stdout)
+        .unwrap(/* t */)["grants"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|g| g["subject"].as_str().is_some_and(|s| s.starts_with("tool:")))
+        .unwrap(/* t */)
+        ["id"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+    s.run(
+        "grants restrict",
+        &[
+            "grants",
+            "restrict",
+            &grant,
+            "--actions",
+            "read",
+            "--until",
+            "+3d",
+        ],
+        0,
+    );
+    s.run(
+        "grants list --cell",
+        &["grants", "list", "--on", "default"],
+        0,
+    );
+    s.run(
+        "grants revoke (a subject)",
+        &["grants", "revoke", "--tool", "claude", "--json"],
+        0,
+    );
+    s.run(
+        "grants revoke (an id)",
+        &["grants", "revoke", &grant, "--json"],
+        0,
+    );
+    s.run(
+        "grants request (again, to deny)",
+        &[
+            "grants",
+            "request",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "write",
+        ],
+        0,
+    );
+    let queued = s.run(
+        "grants queue --json (to deny)",
+        &["grants", "queue", "--json"],
+        0,
+    );
+    let ask: String = serde_json::from_slice::<serde_json::Value>(&queued.stdout)
+        .unwrap(/* t */)["queue"][0]["id"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+    s.run(
+        "grants deny",
+        &["grants", "deny", &ask, "--note", "not now"],
+        0,
+    );
+    s.run(
+        "grants explain (the owner)",
+        &["grants", "explain", "user@cli", "default"],
+        0,
+    );
+    s.run(
+        "grants explain (a host actor)",
+        &["grants", "explain", "homun:bot-7", "default"],
+        0,
+    );
+    s.run(
+        "grants concede (an unknown action)",
+        &["grants", "concede", "--tool", "claude", "--actions", "fly"],
+        2,
+    );
+    s.run(
+        "grants concede (manage is the owner's)",
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--actions",
+            "manage",
+        ],
+        2,
+    );
+    s.run(
+        "grants concede (no subject)",
+        &["grants", "concede", "--actions", "read"],
+        2,
+    );
+    s.run(
+        "grants concede (a person needs none)",
+        &[
+            "grants",
+            "concede",
+            "--host",
+            "user@cli",
+            "--actions",
+            "read",
+        ],
+        2,
+    );
+    s.run(
+        "grants concede (a bad date)",
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--actions",
+            "read",
+            "--until",
+            "soon",
+        ],
+        2,
+    );
+    s.run(
+        "grants revoke (unknown id)",
+        &["grants", "revoke", "01AAAAAAAAAAAAAAAAAAAAAAAA"],
+        3,
+    );
+    s.run(
+        "grants restrict (unknown)",
+        &["grants", "restrict", "01AAAAAAAAAAAAAAAAAAAAAAAA"],
+        3,
+    );
+    s.run(
+        "grants deny (unknown)",
+        &["grants", "deny", "01AAAAAAAAAAAAAAAAAAAAAAAA"],
+        3,
+    );
+    s.run("grants --help", &["grants", "--help"], 0);
+
     // --- the help and the errors of use ---
     s.run("--help", &["--help"], 0);
     s.run("mcp --help", &["mcp", "--help"], 0);
