@@ -4,6 +4,73 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] — the road to 0.7.0-beta.1
+
+Tappa 2 of the v0.7.0 (the registry, the identity of the tools, the
+judgment at creation). The release entry is written at the end of the
+phase; this section collects what the phase adds, in the user's words.
+
+### Added
+
+- **Who may do what on which cell.** Every data root now holds a signed
+  registry of concessions (`grants.db`, created by `engramma init` and by
+  the first access of an older root). A concession says which actions —
+  `read`, `propose`, `write`, `delete` — a tool or a host actor holds on
+  a cell, and until when. The owner never asks: a human actor has
+  everything. `manage` and `share` are the owner's alone: no act gives
+  them.
+- **Linking a tool gives it an identity.** A tool's id is a public key;
+  its label is only a name. `engramma mcp --actor <label>` links it at
+  the first start with `read` on `--cells` and `propose` on `--write`,
+  and never more; `engramma grants tools` lists what is linked.
+- **Seeing and revoking a tool's permissions.** `engramma grants list`
+  shows every concession (and whether it is in force), `concede`,
+  `restrict`, `revoke` change them, `explain` says what the judge answers
+  right now for an actor on a cell. A restriction never widens.
+- **Expiry.** A concession may end (`--until YYYY-MM-DD | +30d | never`);
+  the renewal is a new concession. Setting the clock back reopens
+  nothing.
+- **The concessions travel with the sync.** Every session reconciles the
+  registry of the concessions after the device list and before the cells,
+  and the pairing brings the whole set to the new device: a revocation
+  written on one device reaches the others.
+- **Two presets, one policy.** «personale libero» (the default: host
+  actors hold the basic concession on every cell) and «gestisci i
+  permessi» (nothing implicit): passing from one to the other is revoking
+  or granting the basic concession, one act like any other.
+- **The queue of requests.** A tool asks (`engramma grants request`, and
+  from the MCP in the next step); a person answers from any device
+  (`queue`, `answer`, `deny`).
+- **`NOT_GRANTED`**: a write the actor does not hold on the cell is
+  refused before anything is written — in the binding
+  `e.code === 'NOT_GRANTED'`, in the CLI exit code 8, from the MCP an
+  error whose message starts with `NOT_GRANTED:`. The message says why,
+  and the way when `propose` is it.
+
+### Changed
+
+- **The CLI writes as a person.** Every operation of the CLI now carries
+  the actor `user@cli` (before, `cli` and `cli-user`, which the grants
+  would have refused as an agent's hand in `confirm` and `policy set`);
+  the markdown view writes `user@vault`, the sharing in sync `user@sync`.
+  Operations written before stay as they were.
+- **`engramma oauth approve` is also the linking.** An OAuth grant becomes
+  a tool with its concession (`read` on the grant's cells, `propose` with
+  the scope, until the grant's absolute expiry); the grants approved by
+  the earlier versions are migrated at the first start of the HTTP
+  server, and nobody re-does a connection. `oauth revoke` takes the
+  tool's concessions away with the grant.
+- **A cell a tool may not read answers like a cell it never had** (over
+  the MCP), and the permissions are asked before the cell's policy, so a
+  tool that holds nothing learns nothing of the cell.
+- **The canonical JSON is written, not inherited.** The engine's
+  canonical form (the digest — the identity — of every operation, the
+  hash chain, the stored texts, the signatures of the device list) no
+  longer depends on the order serde_json's maps happen to iterate in: a
+  dependency of the v0.7.0 (`cedar-policy-core`) turns `preserve_order`
+  on for the whole binary. The bytes are the same as every earlier
+  version wrote; the golden cells prove it.
+
 ## [0.6.24-beta.1] - 2026-11-30
 
 For the beta developers — an annulled decision no longer brings a note

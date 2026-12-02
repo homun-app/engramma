@@ -63,6 +63,17 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop
   anche se sta in `--write`; apri con `engramma policy set <cella>
   write=propose` (o `confirm`, o `auto` — vedi `docs/DESIGN.md` § 8.5).
 
+- **Dal primo avvio lo strumento è collegato** (v0.7.0, DESIGN § 8.7): la
+  sua identità è una chiave, l'etichetta è solo il nome, e ha `read` sulle
+  celle di `--cells` e `propose` su quelle di `--write` — e mai di più.
+  Ciò che cambi dopo con `engramma grants` è ciò che lo strumento ha: se
+  una persona gli toglie una cella, quella cella risponde come una che
+  l'assistente non ha mai avuto; se gli toglie `propose`, `memory_propose`
+  risponde con un errore che inizia per `NOT_GRANTED:` e non scrive nulla.
+  Nel preset «gestisci i permessi» il primo avvio scrive solo una
+  richiesta, e lo strumento non riceve nulla finché una persona non fa
+  `engramma grants queue` e `engramma grants answer <richiesta>`.
+
 Configurazione di Claude Desktop in scrittura:
 
 ```json

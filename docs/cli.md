@@ -539,6 +539,8 @@ The human surface of the HTTP authorization flow (state in
 
 Un solo servizio per radice (v0.6.2): un lucchetto esclusivo (`<radice>/sync.lock`) copre `serve` e ogni `run`; un secondo rifiuta con una riga dedicata e uscita 7.
 
+Dalla v0.7.0 ogni sessione riconcilia anche **le concessioni** (`grants.db`): dopo l'elenco dei dispositivi e prima delle celle, così una revoca scritta su un dispositivo raggiunge gli altri (e l'abbinamento porta l'insieme intero al dispositivo nuovo).
+
 
 - `share <cell>` — `adopt` + epoca 0; dopo la conferma la cella viaggia verso tutti i dispositivi
 - `unshare <cell>` — smette da qui; le copie altrove restano (e lo dice)
@@ -568,3 +570,48 @@ the copy is a note, read it with `get`.
 - `remove` — la radice lo dimentica
 
 Ogni comando accetta `--json`. Gli errori non contengono testo di note.
+
+## v0.7.0: le concessioni (`engramma grants`)
+
+**Chi può fare che cosa su quale cella** (DESIGN § 8.7). Le concessioni
+sono atti firmati in un registro per radice, `<radice>/grants.db`, che
+`init` crea (e una radice di prima riceve al primo accesso della CLI, del
+binding o dell'MCP): il primo atto è la concessione di base del preset
+«personale libero» — gli attori dell'host leggono, propongono, scrivono
+e cancellano su ogni cella, mai `manage` né `share`. Le azioni si
+chiamano `read`, `propose`, `write`, `delete`, `share`, `manage` (valgono
+anche le parole italiane degli atti: `leggi`, `proponi`, …).
+
+- `list [--on <cella>] [--tool <etichetta|tool:id> | --host <attore> | --all-hosts] [--json]` — le concessioni (per id, soggetto, cella, azioni, se è in vigore, i tratti), il preset e le richieste aperte
+- `tools [--json]` — gli strumenti collegati: id (la chiave pubblica), etichetta, l'attore con cui firmano le operazioni (`mcp:<etichetta>`), la provenienza
+- `tool add <etichetta> [--json]` — collega uno strumento a mano: stampa l'id e l'attore
+- `concede (--tool … | --host <attore> | --all-hosts) [--on <cella>] --actions read,propose,write,delete [--until YYYY-MM-DD | +30d | +12h | never] [--note <perché>] [--json]` — dà le azioni su una cella (su ogni cella senza `--on`), con o senza scadenza. `manage` e `share` sono del solo proprietario: nessun atto li dà
+- `restrict <id> [--actions …] [--until …] [--note …] [--json]` — restringe una concessione: meno azioni, una scadenza più vicina; mai allarga (l'atto che lo farebbe è rifiutato, uscita 2)
+- `revoke <id> [--json]` — la concessione nominata è senza effetto da ora; `revoke (--tool … | --host … | --all-hosts) [--on <cella>]` — tutto ciò che un soggetto ha (su una cella, o su ogni cella). Il preset «gestisci i permessi» è `revoke --all-hosts`; tornare a «libero» è `concede --all-hosts --actions read,propose,write,delete`
+- `request (--tool … | --host …) --on <cella> --actions … [--until …] [--note …] [--json]` — chiede per conto di un soggetto (è ciò che `memory_request_grant` scrive dall'MCP); `queue [--json]` — le richieste aperte; `answer <richiesta> [--until …] [--json]` — concede ciò che chiedeva e la chiude; `deny <richiesta> [--note …] [--json]` — dice no e la chiude
+- `explain <attore> <cella> [--actions …] [--json]` — che cosa dice il giudice **adesso** per un attore su una cella (tutte e sei le azioni senza `--actions`): `allow`/`deny` per azione, in `--json` anche le parole del perché. L'attore come lo nominano le operazioni: `mcp:<etichetta>`, `tool:<id>`, `homun:bot-7`, `user@cli`
+
+**`NOT_GRANTED` (uscita 8).** Ogni scrittura è giudicata alla creazione,
+prima che l'operazione esista: un'azione che l'attore non ha sulla cella
+risponde `NOT_GRANTED: not granted: …` e non scrive nulla — anche la
+scrittura di chi ha solo `propose` (le parole dicono di usare
+`propose`). Gli attori `engramma:` e `reviewer:` sono del motore: la CLI
+li rifiuta come errore d'uso (uscita 2), mai come permesso negato.
+
+**La CLI scrive come una persona.** Dalla v0.7.0 ogni operazione della
+CLI porta l'attore `user@cli` (prima `cli` e `cli-user`, che il giudice
+delle concessioni avrebbe rifiutato come mano di agente in `confirm` e
+`policy set`); la vista markdown scrive `user@vault`, la condivisione in
+sync `user@sync`. Le operazioni di prima restano come erano.
+
+**L'MCP.** `engramma mcp --actor <etichetta> --write <cella>` collega lo
+strumento al **primo avvio** (v0.7.0, D2): `read` su `--cells`,
+`propose` su `--write`, e mai di più; al secondo avvio lo ritrova, e ciò
+che una persona ha cambiato con `grants` è ciò che lo strumento ha. Nel
+preset «gestisci i permessi» il primo avvio scrive solo una **richiesta**:
+lo strumento non riceve nulla finché `grants answer` non la concede.
+`engramma oauth approve` è anche il collegamento (ogni grant ha il suo
+strumento e la sua concessione: `read` sulle celle, `propose` con
+l'ambito, fino alla scadenza del grant); `oauth revoke` toglie le
+concessioni dello strumento. Un server stdio **senza** `--actor` non ha
+identità da giudicare ed espone le sue celle come prima.

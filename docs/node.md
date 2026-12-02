@@ -957,3 +957,32 @@ soliti `NOT_FOUND`, `INVALID_ARGUMENT`, `CONFLICT`, `CLOSED`, `IO`.
 `dropCell` su una cella condivisa risponde `CONFLICT` e dice di chiamare
 prima `unshare`. Il nodo cieco resta della CLI (`mailbox add/remove`):
 non si gestisce da JS in questa fase.
+
+## v0.7.0: le concessioni (tappa 2)
+
+**Chi può fare che cosa su quale cella** (DESIGN § 8.7). L'Engine apre il
+registro delle concessioni della radice a `Engine.open` (una radice di
+prima lo riceve lì, con la concessione di base del «personale libero»),
+e **ogni cella** che apre — creata o no — porta il giudice: ogni
+scrittura locale è giudicata alla creazione, prima che l'operazione
+esista.
+
+- **Il codice nuovo è `NOT_GRANTED`**: `put`, `putNotes`, `patch`,
+  `delete`, `supersede`, `propose`, `setStatus`, `confirm`, `decide` con
+  un attore di classe agente che non ha l'azione sulla cella rifiutano
+  con `e.code === 'NOT_GRANTED'` e non scrivono nulla; il messaggio dice
+  perché (e, se l'attore ha `propose`, che la strada è `propose`). Così
+  anche `e.cell(nome)` quando l'attore dell'Engine non ha `write` e la
+  cella dovrebbe nascere.
+- **Chi decide è l'insieme degli atti** (`engramma grants …`, la CLI): il
+  binding li legge e li obbedisce; l'API di gestione da JS (`engine.grants`)
+  e gli eventi arrivano nella tappa 3.
+- **Il proprietario non chiede**: un attore di classe umana (`user`,
+  `*:user`, `user@*`) ha tutto; gli attori dell'host (`homun`,
+  `homun:bot-<id>`, `homun:story`) hanno la concessione di base nel
+  «personale libero» e nulla nel «gestisci i permessi» finché una
+  persona non concede. La regola di `decide()` resta («solo da un gesto
+  dell'utente») e si allarga: **concedere e restringere, da JS, solo da
+  un gesto dell'utente**.
+- `engramma:` e `reviewer:` sono del motore: un Cell che li dichiara
+  risponde `INVALID_ARGUMENT`, mai `NOT_GRANTED`.
