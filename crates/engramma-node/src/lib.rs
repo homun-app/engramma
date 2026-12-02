@@ -42,6 +42,7 @@ use ulid::Ulid;
 use engramma_core::Cell as CoreCell;
 use engramma_core::Status as NoteStatus;
 use engramma_core::format::{At, Note, NoteType};
+use engramma_core::grants::Judge as _;
 use engramma_core::search::{Mode, Query, Semantic};
 use engramma_core::{
     CellError, Confidence, Embedder, NotePatch, PurgeReport, SearchError, Validity, VerifyReport,
@@ -99,6 +100,11 @@ fn split_transport(err: &Error) -> (&'static str, String) {
                 // not bring it back. `putNotes` is a task: its refusals
                 // travel as text and are read back by this list
                 "PROPOSAL_REJECTED",
+                // v0.6.18 (F3): the target a correction pointed at closed
+                // — it was sent but never listed, and the client read `IO`
+                // (tappa 3 of the v0.7.0: a code one reads as a disk fault
+                // sends one looking for a disk fault)
+                "STALE_TARGET",
                 // v0.7.0 (DESIGN § 8.7): the write is not granted to this
                 // actor on the cell — `e.code === 'NOT_GRANTED'`, the
                 // message says why (and the way, when `propose` is it)
@@ -222,6 +228,9 @@ fn cell_error(e: CellError) -> Error {
         // v0.7.0 (DESIGN § 8.7): the grants' refusals, with their codes
         CellError::NotGranted { .. } => transport_err("NOT_GRANTED", e),
         CellError::ReservedActor(_) => invalid_argument(e.to_string()),
+        // v0.7.0 (tappa 3): `user:x` looks like a person and is not one —
+        // the words say the three forms of the human class
+        CellError::NotHumanClass(_) => invalid_argument(e.to_string()),
         CellError::ProposalRejected { proposal } => transport_err(
             "PROPOSAL_REJECTED",
             format!(
@@ -1110,10 +1119,16 @@ pub struct EngineHandle {
     /// `sync()` and shared by every Sync object — one service per root,
     /// one event hub to fan the events out to JS.
     sync: Arc<Mutex<Option<Arc<SyncShared>>>>,
-    /// v0.7.0 (DESIGN § 8.7): the grants of the root — the judge every cell
-    /// of this engine holds. Opened at the engine's open: an older root
-    /// gets its registry (and its era) there.
-    grants: Arc<engramma_core::PolicyHandle>,
+    /// v0.7.0 (DESIGN § 8.7): the grants of the root — the registry, the
+    /// judge every cell of this engine holds. Opened at the engine's open:
+    /// an older root gets its registry (and its era) there.
+    grants: Arc<engramma_core::RootGrants>,
+    /// v0.7.0: this device, the signer of the acts the person writes from
+    /// the binding (`engine.grants`, tappa 3).
+    signer: Arc<engramma_sync::arrival::DeviceSigner>,
+    /// v0.7.0 (tappa 3): the grants' watcher — what it already said, and
+    /// its stop — one per engine, started by the first listener.
+    watch: Arc<Mutex<Option<Arc<GrantsWatch>>>>,
     gate: Gate,
 }
 
@@ -1186,7 +1201,7 @@ impl EngineHandle {
         // v0.7.0 (tappa 3): the cell opens through the root's FACTORY —
         // `engramma_core::RootCells` — and the judge comes with the open,
         // created or not (the two roads below used to arm it by hand)
-        let cells = engramma_core::RootCells::new(&self.root, self.grants.as_judge());
+        let cells = engramma_core::RootCells::new(&self.root, self.grants.handle.as_judge());
         let cell = if create {
             if path.exists() {
                 cells.open(&path).map_err(cell_error)?
@@ -1327,7 +1342,7 @@ impl Task for OpenTask {
         // v0.7.0: the grants registry is born with the root (the first act
         // is the basic concession of «personale libero», which opens the
         // era); the device key signs it — created here if the root has none
-        let grants = open_root_grants(&root).map_err(|e| transport_err("IO", e))?;
+        let (grants, signer) = open_root_grants(&root).map_err(|e| transport_err("IO", e))?;
         let want_builtin = self.opts.embedder.as_deref().unwrap_or("builtin") == "builtin";
         let embedder: Option<Arc<dyn Embedder>> = if want_builtin {
             let dir = model_dir
@@ -1349,6 +1364,8 @@ impl Task for OpenTask {
             trackers: Arc::new(Mutex::new(HashMap::new())),
             sync: Arc::new(Mutex::new(None)),
             grants,
+            signer,
+            watch: Arc::new(Mutex::new(None)),
             gate: Gate::default(),
         })
     }
@@ -1616,6 +1633,9 @@ pub struct CloseTask {
     /// `close` stops it (a daemon that exits with the service on must
     /// not hang on a thread of ours).
     sync: Arc<Mutex<Option<Arc<SyncShared>>>>,
+    /// v0.7.0 (tappa 3): the grants' watcher, if a listener started it —
+    /// `close` stops it the same way, and releases every callback.
+    watch: Arc<Mutex<Option<Arc<GrantsWatch>>>>,
 }
 
 impl Task for CloseTask {
@@ -1632,6 +1652,17 @@ impl Task for CloseTask {
             .take()
         {
             shared.stop();
+        }
+        if let Some(watch) = self
+            .watch
+            .lock()
+            .map_err(|_| transport_err("IO", "grants watch lock poisoned"))?
+            .take()
+        {
+            watch.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Ok(mut ls) = watch.listeners.lock() {
+                ls.clear();
+            }
         }
         // v0.4.1 (P1.7): seal first, then WAIT — the computes already in
         // flight finish before this close resolves, and no later task can
@@ -1807,6 +1838,49 @@ impl Engine {
         }))
     }
 
+    /// v0.7.0 (DESIGN § 8.7): the management of the concessions of this
+    /// root — `list`, `of`, `explain`, `concede`, `restrict`, `revoke`,
+    /// `request`, `queue`, `answer`, `deny`, `onEvent`. **Conceding and
+    /// restricting are the person's gestures** (`docs/node.md`: the same
+    /// rule as `decide()` — no code of the host calls them on the user's
+    /// behalf). The tool's side — reading its own concessions, asking — is
+    /// the MCP's.
+    #[napi(getter)]
+    pub fn grants(&self) -> Grants {
+        Grants {
+            handle: self.handle.clone(),
+        }
+    }
+
+    /// v0.7.0: link a tool by hand — its identity is a key pair the registry
+    /// keeps; the id is the public key, the label a name to show. The tool
+    /// signs as `mcp:<label>` (`e.cell(name, { actor })`), and holds
+    /// nothing until a person concedes (`engine.grants.concede`).
+    #[napi(ts_return_type = "Promise<ToolView>")]
+    pub fn add_tool(&self, env: Env, label: String) -> Result<AsyncTask<GrantsTask<ToolView>>> {
+        let label = label.trim().to_string();
+        let work: GrantsWork<ToolView> = Box::new(move |h: &EngineHandle| {
+            let key = h
+                .grants
+                .registry
+                .lock()
+                .map_err(|_| transport_err("IO", "grants lock poisoned"))?
+                .link_tool(&label, "manual", None, None, h.signer.as_ref())
+                .map_err(|e| invalid_argument(e.to_string()))?;
+            h.grants.handle.mark_dirty();
+            Ok(ToolView {
+                id: key.id,
+                actor: key.actor,
+                label: key.label,
+            })
+        });
+        Ok(AsyncTask::new(GrantsTask {
+            handle: self.handle.clone(),
+            work: Some(work),
+            _open: self.handle.gate.enter_now().map_err(|e| recode(env, e))?,
+        }))
+    }
+
     /// Is the builtin model there? (id and bytes when it is)
     #[napi(ts_return_type = "Promise<ModelStatus>")]
     pub fn model_status(&self, env: Env) -> Result<AsyncTask<ModelStatusTask>> {
@@ -1919,8 +1993,1171 @@ impl Engine {
             cells: self.handle.cells.clone(),
             gate: self.handle.gate.clone(),
             sync: Arc::clone(&self.handle.sync),
+            watch: Arc::clone(&self.handle.watch),
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.0 (tappa 3, DESIGN § 8.7): the concessions — engine.grants
+// ---------------------------------------------------------------------------
+
+/// One concession as the person reads it. The actions are the SURFACE's
+/// words (English); the acts keep the user's.
+#[napi(object)]
+pub struct GrantView {
+    /// The concession's id (its `concedi`'s).
+    pub id: String,
+    /// Who holds it: `tool:<id>`, `host:*`, or a host actor's label.
+    pub subject: String,
+    /// The actor the tool signs with (`mcp:<label>`), when it is bound.
+    pub actor: Option<String>,
+    /// The cell; absent: every cell.
+    pub cell: Option<String>,
+    /// The actions in force NOW (`read`, `propose`, `write`, `delete`).
+    pub actions: Vec<String>,
+    /// Whether the concession is in force now.
+    pub in_force: bool,
+    /// The expiry the concession chose (RFC 3339), when it has one.
+    pub until: Option<String>,
+    /// The person's (or the tool's) words.
+    pub note: String,
+}
+
+/// One request of the queue as the person reads it.
+#[napi(object)]
+pub struct AskView {
+    /// The request's id (its `richiedi`'s).
+    pub id: String,
+    /// Who asks: `tool:<id>` or a host actor's label.
+    pub subject: String,
+    /// The cell.
+    pub cell: String,
+    /// What it asks for (`read`, `propose`, …).
+    pub actions: Vec<String>,
+    /// Until when it asks it (RFC 3339), when it says.
+    pub until: Option<String>,
+    /// Why.
+    pub note: String,
+    /// When it was asked (RFC 3339).
+    pub at: String,
+    /// `granted` | `denied` once a person answered; absent while it is open.
+    pub closed: Option<String>,
+}
+
+/// What `engine.grants.list` answers.
+#[napi(object)]
+pub struct GrantsListView {
+    /// `libero` (host actors hold the basic concession) or `gestisci` (nothing implicit).
+    pub preset: String,
+    /// The concessions.
+    pub grants: Vec<GrantView>,
+    /// The open requests.
+    pub queue: Vec<AskView>,
+}
+
+/// The filter of `engine.grants.list`.
+#[napi(object)]
+pub struct GrantsListOpts {
+    /// Only the concessions on this cell (every-cell ones included).
+    pub on: Option<String>,
+    /// Only this tool's, by the label it was linked under or by its id.
+    pub tool: Option<String>,
+    /// Only this host actor's.
+    pub host: Option<String>,
+    /// Only the basic concession.
+    pub all_hosts: Option<bool>,
+}
+
+/// A concession or a request: who, where, what, until when.
+#[napi(object)]
+pub struct GrantInput {
+    /// A tool, by the label it was linked under or by its id.
+    pub tool: Option<String>,
+    /// A host actor's label.
+    pub host: Option<String>,
+    /// Every host actor: the basic concession.
+    pub all_hosts: Option<bool>,
+    /// The cell; absent: every cell (a request names one).
+    pub on: Option<String>,
+    /// The actions, in English or Italian: `read`, `propose`, `write`, `delete`.
+    pub actions: Vec<String>,
+    /// `YYYY-MM-DD`, `+30d`, `+12h` or `never`; absent: for ever.
+    pub until: Option<String>,
+    /// Why.
+    pub note: Option<String>,
+}
+
+/// What a restriction keeps.
+#[napi(object)]
+pub struct RestrictInput {
+    /// The actions to keep; absent: none (the concession ends).
+    pub actions: Option<Vec<String>>,
+    /// The nearer expiry.
+    pub until: Option<String>,
+    /// Why.
+    pub note: Option<String>,
+}
+
+/// What a revocation takes: one concession by id, or everything a subject
+/// holds (`tool` / `host` / `allHosts`, on `on`).
+#[napi(object)]
+pub struct RevokeInput {
+    /// A tool, by label or id.
+    pub tool: Option<String>,
+    /// A host actor's label.
+    pub host: Option<String>,
+    /// Every host actor.
+    pub all_hosts: Option<bool>,
+    /// The cell; absent: every cell.
+    pub on: Option<String>,
+    /// Why.
+    pub note: Option<String>,
+}
+
+/// Answering a request.
+#[napi(object)]
+pub struct AnswerInput {
+    /// The expiry; absent: the one the request asked for.
+    pub until: Option<String>,
+    /// Why.
+    pub note: Option<String>,
+}
+
+/// A tool linked by hand (`engine.addTool`).
+#[napi(object)]
+pub struct ToolView {
+    /// `tool:<public key>`.
+    pub id: String,
+    /// The actor it signs with: `mcp:<label>`.
+    pub actor: String,
+    /// The name to show.
+    pub label: String,
+}
+
+/// One line of `engine.grants.explain`.
+#[napi(object)]
+pub struct ExplainRow {
+    /// The action, in English.
+    pub action: String,
+    /// What the judge answers now.
+    pub allowed: bool,
+    /// Why, when it is no.
+    pub words: String,
+}
+
+/// The listener's options.
+#[napi(object)]
+pub struct GrantsEventOpts {
+    /// How long before an expiry the `grant_expiring` event fires, in
+    /// milliseconds (default 3 days).
+    pub expiring_window_ms: Option<f64>,
+}
+
+type GrantsWork<O> = Box<dyn FnOnce(&EngineHandle) -> Result<O> + Send>;
+
+/// One call of `engine.grants`, on libuv's pool with the engine's handle.
+pub struct GrantsTask<O> {
+    handle: EngineHandle,
+    work: Option<GrantsWork<O>>,
+    _open: GateGuard,
+}
+
+impl<O: napi::bindgen_prelude::ToNapiValue + napi::bindgen_prelude::TypeName + Send + 'static> Task
+    for GrantsTask<O>
+{
+    type Output = O;
+    type JsValue = O;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let handle = self.handle.clone();
+        let work = self
+            .work
+            .take()
+            .unwrap_or_else(|| Box::new(|_| Err(transport_err("IO", "the task ran twice"))));
+        work(&handle)
+    }
+
+    fn resolve(&mut self, _env: Env, out: Self::Output) -> Result<Self::JsValue> {
+        Ok(out)
+    }
+
+    reject_recode!();
+}
+
+/// The registry behind its lock, for a moment, with the root's `now` —
+/// read BEFORE the lock, and handed to the closure for that reason: the
+/// handle's `now_ms`, `current` and `watermark_ms` RELOAD, and the reload
+/// takes the registry — asked inside, they would never return (v0.7.0,
+/// tappa 3: `list` and the view after an act did; the first `concede`
+/// hung the engine). Never follow a cell inside either: the judge locks
+/// the registry again.
+fn with_registry<T>(
+    h: &EngineHandle,
+    f: impl FnOnce(&mut engramma_core::GrantRegistry, u64) -> Result<T>,
+) -> Result<T> {
+    let now = h.grants.handle.now_ms();
+    let mut r = h
+        .grants
+        .registry
+        .lock()
+        .map_err(|_| transport_err("IO", "grants lock poisoned"))?;
+    f(&mut r, now)
+}
+
+/// After an act was appended: the judge reloads, and every open cell of the
+/// engine follows the registry now — what the act changes is re-derived
+/// before the promise resolves.
+fn after_act(h: &EngineHandle) -> Result<()> {
+    h.grants.handle.mark_dirty();
+    let cells: Vec<CoreCell> = h
+        .cells
+        .lock()
+        .map_err(|_| transport_err("IO", "cells lock poisoned"))?
+        .values()
+        .cloned()
+        .collect();
+    for cell in &cells {
+        cell.follow_grants().map_err(|e| {
+            transport_err("IO", format!("the cell could not follow the grants: {e}"))
+        })?;
+    }
+    Ok(())
+}
+
+fn cell_of(on: Option<&str>) -> Result<Option<String>> {
+    match on.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(c) if engramma_core::grants::is_cell_name(c) => Ok(Some(c.to_string())),
+        Some(c) => Err(invalid_argument(format!("`{c}` is not a cell name"))),
+    }
+}
+
+fn subject_of(
+    tool: Option<&str>,
+    host: Option<&str>,
+    all_hosts: bool,
+    set: &engramma_core::Set,
+) -> Result<engramma_core::Subject> {
+    use engramma_core::Subject;
+    if [tool.is_some(), host.is_some(), all_hosts]
+        .iter()
+        .filter(|n| **n)
+        .count()
+        != 1
+    {
+        return Err(invalid_argument(
+            "name ONE subject: `tool`, `host` or `allHosts`",
+        ));
+    }
+    if let Some(t) = tool {
+        let t = t.trim();
+        if let Some(id) = t.strip_prefix("tool:") {
+            if !engramma_core::grants::is_tool_id(t) {
+                return Err(invalid_argument(format!(
+                    "`{t}` is not a tool id (`tool:<64 hex digits>`)"
+                )));
+            }
+            return Ok(Subject::Tool(id.to_string()));
+        }
+        let actor = format!("{}{t}", engramma_core::grants::MCP_PREFIX);
+        return match set.tool_of(&actor, set.last_ms.unwrap_or(u64::MAX)) {
+            Some(b) => Ok(Subject::Tool(
+                b.tool.strip_prefix("tool:").unwrap_or_default().to_string(),
+            )),
+            None => Err(not_found(format!(
+                "no tool is linked under the label `{t}` (see `engine.grants.list`)"
+            ))),
+        };
+    }
+    if all_hosts {
+        return Ok(Subject::HostAll);
+    }
+    let label = host.unwrap_or_default().trim();
+    if !engramma_core::grants::is_host_label(label) {
+        return Err(invalid_argument(format!(
+            "`{label}` is not a host actor's label (a tool is `tool`, a person needs no concession)"
+        )));
+    }
+    Ok(Subject::Host(label.to_string()))
+}
+
+fn actions_of(words: &[String]) -> Result<Vec<engramma_core::Action>> {
+    let mut out = Vec::new();
+    for w in words
+        .iter()
+        .flat_map(|w| w.split(','))
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+    {
+        let a = engramma_core::Action::parse(w).ok_or_else(|| {
+            invalid_argument(format!(
+                "`{w}` is not an action: read, propose, write, delete"
+            ))
+        })?;
+        if !a.an_agent_may_hold() {
+            return Err(invalid_argument(format!(
+                "`{}` is the owner's alone: no act gives it to an agent",
+                a.english()
+            )));
+        }
+        if !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    if out.is_empty() {
+        return Err(invalid_argument(
+            "at least one action: read, propose, write, delete",
+        ));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// `YYYY-MM-DD` (the end of that day, UTC), `+30d`, `+12h`, `+30m`, `never`.
+fn until_of(s: Option<&str>) -> Result<Option<u64>> {
+    let Some(s) = s
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("never"))
+    else {
+        return Ok(None);
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    if let Some(rel) = s.strip_prefix('+') {
+        let (n, unit) = rel.split_at(rel.len().saturating_sub(1));
+        let n: u64 = n
+            .trim()
+            .parse()
+            .map_err(|_| invalid_argument(format!("`{s}` is not a duration (`+30d`, `+12h`)")))?;
+        let ms = match unit {
+            "d" | "D" => n.checked_mul(86_400_000),
+            "h" | "H" => n.checked_mul(3_600_000),
+            "m" => n.checked_mul(60_000),
+            _ => None,
+        }
+        .ok_or_else(|| invalid_argument(format!("`{s}` is not a duration (`+30d`, `+12h`)")))?;
+        return Ok(Some(now.saturating_add(ms)));
+    }
+    let date = time::Date::parse(s, &time::format_description::well_known::Iso8601::DATE).map_err(
+        |_| {
+            invalid_argument(format!(
+                "`{s}` is not a date (YYYY-MM-DD), a duration (+30d) or never"
+            ))
+        },
+    )?;
+    let end =
+        u64::try_from(date.midnight().as_utc().unix_timestamp()).unwrap_or(0) * 1_000 + 86_400_000;
+    Ok(Some(end))
+}
+
+fn grant_view(g: &engramma_core::grants::Grant, set: &engramma_core::Set, now: u64) -> GrantView {
+    let actor = match &g.subject {
+        engramma_core::Subject::Tool(id) => set
+            .bindings
+            .iter()
+            .rev()
+            .find(|b| b.tool == format!("{}{id}", engramma_core::grants::TOOL_PREFIX))
+            .map(|b| b.actor.clone()),
+        _ => None,
+    };
+    GrantView {
+        id: g.id.clone(),
+        subject: g.subject.wire(),
+        actor,
+        cell: g.cell.clone(),
+        actions: g
+            .actions_at(now, g.cell.as_deref())
+            .map(|a| {
+                a.iter()
+                    .map(|x| x.english().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+        in_force: g.is_in_force_at(now, g.cell.as_deref()),
+        until: g.until_ms.map(engramma_core::grants::iso),
+        note: g.note.clone(),
+    }
+}
+
+fn ask_view(q: &engramma_core::grants::Ask) -> AskView {
+    AskView {
+        id: q.id.clone(),
+        subject: q.subject.wire(),
+        cell: q.cell.clone(),
+        actions: q.actions.iter().map(|a| a.english().to_string()).collect(),
+        until: q.until_ms.map(engramma_core::grants::iso),
+        note: q.note.clone(),
+        at: engramma_core::grants::iso(q.at_ms),
+        closed: q
+            .closed
+            .map(|granted| if granted { "granted" } else { "denied" }.to_string()),
+    }
+}
+
+/// The actions in the order of `Action::ALL` (`read`, `propose`, `write`,
+/// `delete`, `share`, `manage`): the order every view of the binding
+/// speaks, whatever order the judge answered in.
+fn canonical(held: &[engramma_core::Action]) -> Vec<engramma_core::Action> {
+    engramma_core::Action::ALL
+        .iter()
+        .filter(|a| held.contains(a))
+        .copied()
+        .collect()
+}
+
+fn find_grant(set: &engramma_core::Set, id: &str) -> Result<engramma_core::grants::Grant> {
+    set.grants
+        .iter()
+        .find(|g| g.id == id)
+        .cloned()
+        .ok_or_else(|| {
+            not_found(format!(
+                "no concession `{id}` in this root (see `engine.grants.list`)"
+            ))
+        })
+}
+
+fn find_ask(set: &engramma_core::Set, id: &str) -> Result<engramma_core::grants::Ask> {
+    set.asks
+        .iter()
+        .find(|q| q.id == id)
+        .cloned()
+        .ok_or_else(|| not_found(format!("no request `{id}` (see `engine.grants.queue`)")))
+}
+
+/// The view of the concession an act just made or changed: a `concedi`'s id
+/// is the concession's; a restriction or a revoca names its concession.
+fn view_of_act(h: &EngineHandle, act_id: &str) -> Result<GrantView> {
+    with_registry(h, |r, now| {
+        let set = r.set().map_err(|e| transport_err("IO", e))?;
+        let acts = r.acts().map_err(|e| transport_err("IO", e))?;
+        let named = set
+            .grants
+            .iter()
+            .find(|g| g.id == act_id)
+            .cloned()
+            .or_else(|| {
+                let act = acts.iter().find(|a| a.id == act_id)?;
+                let grant = match &act.body {
+                    engramma_core::ActBody::Restringi { grant, .. }
+                    | engramma_core::ActBody::Revoca { grant, .. } => grant.clone()?,
+                    _ => return None,
+                };
+                set.grants.iter().find(|x| x.id == grant).cloned()
+            });
+        let grant = named.ok_or_else(|| transport_err("IO", "the act named no concession"))?;
+        Ok(grant_view(&grant, &set, now))
+    })
+}
+
+/// v0.7.0 (DESIGN § 8.7): the management of the concessions from the
+/// binding — `engine.grants`. A HUMAN surface: it may widen and restrict,
+/// as the CLI may, with the same rule of `decide()` in `docs/node.md` — the
+/// act is the person's, signed by the device the person is at. It never
+/// grants `manage` nor `share`: no act does.
+#[napi]
+pub struct Grants {
+    handle: EngineHandle,
+}
+
+macro_rules! grants_task {
+    ($self:ident, $env:ident, $ty:ty, $work:expr) => {{
+        let work: GrantsWork<$ty> = Box::new($work);
+        Ok(AsyncTask::new(GrantsTask {
+            handle: $self.handle.clone(),
+            work: Some(work),
+            _open: $self.handle.gate.enter_now().map_err(|e| recode($env, e))?,
+        }))
+    }};
+}
+
+#[napi]
+impl Grants {
+    /// The concessions of the root, and the open requests. The list is a
+    /// sensitive datum — it says which cells exist and who uses them — and
+    /// the binding is the owner's surface.
+    #[napi(ts_return_type = "Promise<GrantsListView>")]
+    pub fn list(
+        &self,
+        env: Env,
+        opts: Option<GrantsListOpts>,
+    ) -> Result<AsyncTask<GrantsTask<GrantsListView>>> {
+        let on = opts.as_ref().and_then(|o| o.on.clone());
+        let tool = opts.as_ref().and_then(|o| o.tool.clone());
+        let host = opts.as_ref().and_then(|o| o.host.clone());
+        let all_hosts = opts.as_ref().and_then(|o| o.all_hosts).unwrap_or(false);
+        grants_task!(self, env, GrantsListView, move |h: &EngineHandle| {
+            let on = cell_of(on.as_deref())?;
+            let named = tool.is_some() || host.is_some() || all_hosts;
+            with_registry(h, |r, now| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let subject = if named {
+                    Some(subject_of(
+                        tool.as_deref(),
+                        host.as_deref(),
+                        all_hosts,
+                        &set,
+                    )?)
+                } else {
+                    None
+                };
+                let mut rows: Vec<GrantView> = set
+                    .grants
+                    .iter()
+                    .filter(|g| {
+                        on.as_ref()
+                            .is_none_or(|c| g.cell.as_deref().is_none_or(|gc| gc == c))
+                    })
+                    .filter(|g| subject.as_ref().is_none_or(|s| s == &g.subject))
+                    .map(|g| grant_view(g, &set, now))
+                    .collect();
+                rows.sort_by(|a, b| a.id.cmp(&b.id));
+                let queue = set
+                    .asks
+                    .iter()
+                    .filter(|q| q.closed.is_none())
+                    .map(ask_view)
+                    .collect::<Vec<_>>();
+                Ok(GrantsListView {
+                    preset: if set.is_libero_at(now) {
+                        "libero"
+                    } else {
+                        "gestisci"
+                    }
+                    .to_string(),
+                    grants: rows,
+                    queue,
+                })
+            })
+        })
+    }
+
+    /// The open requests.
+    #[napi(ts_return_type = "Promise<AskView[]>")]
+    pub fn queue(&self, env: Env) -> Result<AsyncTask<GrantsTask<Vec<AskView>>>> {
+        grants_task!(self, env, Vec<AskView>, move |h: &EngineHandle| {
+            with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                Ok(set
+                    .asks
+                    .iter()
+                    .filter(|q| q.closed.is_none())
+                    .map(ask_view)
+                    .collect())
+            })
+        })
+    }
+
+    /// What `actor` holds on `cell` right now, in English (`read`,
+    /// `propose`, `write`, `delete`); the owner holds everything.
+    #[napi(ts_return_type = "Promise<string[]>")]
+    pub fn of(
+        &self,
+        env: Env,
+        actor: String,
+        cell: String,
+    ) -> Result<AsyncTask<GrantsTask<Vec<String>>>> {
+        grants_task!(self, env, Vec<String>, move |h: &EngineHandle| {
+            cell_of(Some(&cell))?;
+            if engramma_core::cell::conflicts::classify_actor(&actor)
+                == engramma_core::cell::conflicts::ActorClass::Human
+            {
+                return Ok(engramma_core::Action::ALL
+                    .iter()
+                    .map(|a| a.english().to_string())
+                    .collect());
+            }
+            let p = h
+                .grants
+                .handle
+                .current()
+                .map_err(|e| transport_err("IO", e))?;
+            let held = p
+                .holds(&actor, &cell, h.grants.handle.now_ms())
+                .map_err(|e| transport_err("IO", e))?;
+            // the canonical order of `Action::ALL` — the one `list` and the
+            // owner's road speak (the judge's own order is not a contract)
+            Ok(canonical(&held)
+                .into_iter()
+                .map(|a| a.english().to_string())
+                .collect())
+        })
+    }
+
+    /// What the judge answers now for `actor` on `cell`, action by action,
+    /// with the words.
+    #[napi(ts_return_type = "Promise<ExplainRow[]>")]
+    pub fn explain(
+        &self,
+        env: Env,
+        actor: String,
+        cell: String,
+    ) -> Result<AsyncTask<GrantsTask<Vec<ExplainRow>>>> {
+        grants_task!(self, env, Vec<ExplainRow>, move |h: &EngineHandle| {
+            cell_of(Some(&cell))?;
+            let p = h
+                .grants
+                .handle
+                .current()
+                .map_err(|e| transport_err("IO", e))?;
+            let now = h.grants.handle.now_ms();
+            let mut rows = Vec::new();
+            for a in engramma_core::Action::ALL {
+                let v = p
+                    .judge_with_words(&actor, &cell, a, now)
+                    .map_err(|e| transport_err("IO", e))?;
+                rows.push(ExplainRow {
+                    action: a.english().to_string(),
+                    allowed: v.permits(),
+                    words: match &v {
+                        engramma_core::Verdict::Refused { words, has_proponi } => {
+                            let mut w = words.clone();
+                            if *has_proponi {
+                                w.push_str(" (you hold `propose` on the cell: use `propose`)");
+                            }
+                            w
+                        }
+                        _ => String::new(),
+                    },
+                });
+            }
+            Ok(rows)
+        })
+    }
+
+    /// Grant — **only from a user's gesture** (`docs/node.md`). A new
+    /// concession is born; the renewal is a new one too.
+    #[napi(ts_return_type = "Promise<GrantView>")]
+    pub fn concede(&self, env: Env, input: GrantInput) -> Result<AsyncTask<GrantsTask<GrantView>>> {
+        // the arguments are read INSIDE the task: a refusal thrown here, in
+        // the synchronous half, would reach JS as `GenericFailure` with the
+        // code still in the message — the stable `e.code` is the task's road
+        let (on, words, until_words) =
+            (input.on.clone(), input.actions.clone(), input.until.clone());
+        let (tool, host, all_hosts) = (
+            input.tool.clone(),
+            input.host.clone(),
+            input.all_hosts.unwrap_or(false),
+        );
+        let note = input.note.clone().unwrap_or_default();
+        grants_task!(self, env, GrantView, move |h: &EngineHandle| {
+            let cell = cell_of(on.as_deref())?;
+            let actions = actions_of(&words)?;
+            let until = until_of(until_words.as_deref())?;
+            let act = with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let subject = subject_of(tool.as_deref(), host.as_deref(), all_hosts, &set)?;
+                r.append(
+                    engramma_core::ActBody::Concedi {
+                        subject: subject.wire(),
+                        cell: cell.clone(),
+                        actions: actions.clone(),
+                        until_ms: until,
+                        seen: vec![],
+                        answers: None,
+                        note: note.clone(),
+                    },
+                    h.signer.as_ref(),
+                )
+                .map_err(|e| invalid_argument(e.to_string()))
+            })?;
+            after_act(h)?;
+            view_of_act(h, &act.id)
+        })
+    }
+
+    /// Restrict a concession — **only from a user's gesture**: it loses the
+    /// actions not named and its expiry comes no later. Never widens.
+    #[napi(ts_return_type = "Promise<GrantView>")]
+    pub fn restrict(
+        &self,
+        env: Env,
+        id: String,
+        opts: Option<RestrictInput>,
+    ) -> Result<AsyncTask<GrantsTask<GrantView>>> {
+        let words = opts.as_ref().and_then(|o| o.actions.clone());
+        let until_words = opts.as_ref().and_then(|o| o.until.clone());
+        let note = opts
+            .as_ref()
+            .and_then(|o| o.note.clone())
+            .unwrap_or_default();
+        grants_task!(self, env, GrantView, move |h: &EngineHandle| {
+            let actions = match words.as_ref() {
+                Some(words) => actions_of(words)?,
+                None => vec![],
+            };
+            let until = until_of(until_words.as_deref())?;
+            let act = with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let g = find_grant(&set, id.trim())?;
+                r.append(
+                    engramma_core::ActBody::Restringi {
+                        subject: g.subject.wire(),
+                        cell: g.cell.clone(),
+                        grant: Some(g.id.clone()),
+                        actions: actions.clone(),
+                        until_ms: until,
+                        note: note.clone(),
+                    },
+                    h.signer.as_ref(),
+                )
+                .map_err(|e| invalid_argument(e.to_string()))
+            })?;
+            after_act(h)?;
+            view_of_act(h, &act.id)
+        })
+    }
+
+    /// Revoke — **only from a user's gesture**: the concession `id`, or
+    /// (without an id) everything a subject holds on `on`. The promise
+    /// says what the act took: the concessions it reached, as they stand
+    /// now — none, when the subject held nothing.
+    #[napi(ts_return_type = "Promise<GrantView[]>")]
+    pub fn revoke(
+        &self,
+        env: Env,
+        id: Option<String>,
+        opts: Option<RevokeInput>,
+    ) -> Result<AsyncTask<GrantsTask<Vec<GrantView>>>> {
+        let on = opts.as_ref().and_then(|o| o.on.clone());
+        let note = opts
+            .as_ref()
+            .and_then(|o| o.note.clone())
+            .unwrap_or_default();
+        let (tool, host, all_hosts) = (
+            opts.as_ref().and_then(|o| o.tool.clone()),
+            opts.as_ref().and_then(|o| o.host.clone()),
+            opts.as_ref().and_then(|o| o.all_hosts).unwrap_or(false),
+        );
+        let id = id.map(|s| s.trim().to_string());
+        grants_task!(self, env, Vec<GrantView>, move |h: &EngineHandle| {
+            let cell = cell_of(on.as_deref())?;
+            let before = with_registry(h, |r, now| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let before: Vec<(String, bool, Vec<String>)> = set
+                    .grants
+                    .iter()
+                    .map(|g| {
+                        let v = grant_view(g, &set, now);
+                        (v.id, v.in_force, v.actions)
+                    })
+                    .collect();
+                let body = match id.as_deref() {
+                    Some(id) if ulid::Ulid::from_string(id).is_ok() => {
+                        let g = find_grant(&set, id)?;
+                        engramma_core::ActBody::Revoca {
+                            subject: g.subject.wire(),
+                            cell: g.cell.clone(),
+                            grant: Some(g.id.clone()),
+                            note: note.clone(),
+                        }
+                    }
+                    _ => {
+                        let subject =
+                            subject_of(tool.as_deref(), host.as_deref(), all_hosts, &set)?;
+                        engramma_core::ActBody::Revoca {
+                            subject: subject.wire(),
+                            cell: cell.clone(),
+                            grant: None,
+                            note: note.clone(),
+                        }
+                    }
+                };
+                r.append(body, h.signer.as_ref())
+                    .map_err(|e| invalid_argument(e.to_string()))?;
+                Ok(before)
+            })?;
+            after_act(h)?;
+            with_registry(h, |r, now| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let mut rows: Vec<GrantView> = Vec::new();
+                for g in &set.grants {
+                    let v = grant_view(g, &set, now);
+                    let was = before.iter().find(|(id, _, _)| *id == g.id);
+                    // what the act took: in force before, not now — or
+                    // holding less
+                    let taken = match was {
+                        Some((_, true, actions)) => !v.in_force || *actions != v.actions,
+                        _ => false,
+                    };
+                    if taken {
+                        rows.push(v);
+                    }
+                }
+                rows.sort_by(|a, b| a.id.cmp(&b.id));
+                Ok(rows)
+            })
+        })
+    }
+
+    /// Ask for a concession (the tool's side): the request lands in the
+    /// queue a person answers from any device.
+    #[napi(ts_return_type = "Promise<AskView>")]
+    pub fn request(&self, env: Env, input: GrantInput) -> Result<AsyncTask<GrantsTask<AskView>>> {
+        let (on, words, until_words) =
+            (input.on.clone(), input.actions.clone(), input.until.clone());
+        let (tool, host, all_hosts) = (
+            input.tool.clone(),
+            input.host.clone(),
+            input.all_hosts.unwrap_or(false),
+        );
+        let note = input.note.clone().unwrap_or_default();
+        grants_task!(self, env, AskView, move |h: &EngineHandle| {
+            let cell = cell_of(on.as_deref())?
+                .ok_or_else(|| invalid_argument("a request names one cell (`on`)"))?;
+            let actions = actions_of(&words)?;
+            let until = until_of(until_words.as_deref())?;
+            let act = with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let subject = subject_of(tool.as_deref(), host.as_deref(), all_hosts, &set)?;
+                r.append(
+                    engramma_core::ActBody::Richiedi {
+                        subject: subject.wire(),
+                        cell: cell.clone(),
+                        actions: actions.clone(),
+                        until_ms: until,
+                        note: note.clone(),
+                    },
+                    h.signer.as_ref(),
+                )
+                .map_err(|e| invalid_argument(e.to_string()))
+            })?;
+            after_act(h)?;
+            with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                find_ask(&set, &act.id).map(|q| ask_view(&q))
+            })
+        })
+    }
+
+    /// Answer a request with a concession — **only from a user's gesture**.
+    #[napi(ts_return_type = "Promise<GrantView>")]
+    pub fn answer(
+        &self,
+        env: Env,
+        id: String,
+        opts: Option<AnswerInput>,
+    ) -> Result<AsyncTask<GrantsTask<GrantView>>> {
+        let until_words = opts.as_ref().and_then(|o| o.until.clone());
+        let note = opts
+            .as_ref()
+            .and_then(|o| o.note.clone())
+            .unwrap_or_default();
+        grants_task!(self, env, GrantView, move |h: &EngineHandle| {
+            let until = until_of(until_words.as_deref())?;
+            let act = with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let q = find_ask(&set, id.trim())?;
+                if q.closed.is_some() {
+                    return Err(invalid_argument(format!(
+                        "the request {} is already closed",
+                        q.id
+                    )));
+                }
+                r.append(
+                    engramma_core::ActBody::Concedi {
+                        subject: q.subject.wire(),
+                        cell: Some(q.cell.clone()),
+                        actions: q.actions.clone(),
+                        until_ms: until.or(q.until_ms),
+                        seen: vec![],
+                        answers: Some(q.id.clone()),
+                        note: note.clone(),
+                    },
+                    h.signer.as_ref(),
+                )
+                .map_err(|e| invalid_argument(e.to_string()))
+            })?;
+            after_act(h)?;
+            view_of_act(h, &act.id)
+        })
+    }
+
+    /// Say no to a request — **only from a user's gesture**.
+    #[napi(ts_return_type = "Promise<AskView>")]
+    pub fn deny(
+        &self,
+        env: Env,
+        id: String,
+        note: Option<String>,
+    ) -> Result<AsyncTask<GrantsTask<AskView>>> {
+        let note = note.unwrap_or_default();
+        grants_task!(self, env, AskView, move |h: &EngineHandle| {
+            let asked = with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                let q = find_ask(&set, id.trim())?;
+                r.append(
+                    engramma_core::ActBody::Nega {
+                        grant: q.id.clone(),
+                        note: note.clone(),
+                    },
+                    h.signer.as_ref(),
+                )
+                .map_err(|e| invalid_argument(e.to_string()))?;
+                Ok(q.id)
+            })?;
+            after_act(h)?;
+            with_registry(h, |r, _| {
+                let set = r.set().map_err(|e| transport_err("IO", e))?;
+                find_ask(&set, &asked).map(|q| ask_view(&q))
+            })
+        })
+    }
+
+    /// The events of the grants — nothing here carries note text:
+    /// `grant_requested` (a tool asked: the queue has a new request),
+    /// `grant_expiring` (a concession ends within the window — 3 days by
+    /// default, once per concession), `grant_revoked` (a revocation or a
+    /// restriction arrived, from the sync or from another process; the
+    /// open cells followed it). Returns the function that unsubscribes.
+    #[napi(ts_return_type = "() => void")]
+    pub fn on_event(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "(e: GrantsEvent) => void")] cb: Function<
+            'static,
+            (serde_json::Value,),
+        >,
+        opts: Option<GrantsEventOpts>,
+    ) -> Result<napi::sys::napi_value> {
+        let tsfn = cb
+            .build_threadsafe_function::<(serde_json::Value,)>()
+            // an UNREFERENCED tsfn — the listener alone must not hold the
+            // event loop; the engine does, while it is open
+            .weak::<true>()
+            .build_callback(|ctx| Ok(ctx.value.0))?;
+        let listener: Listener = Box::new(move |event: serde_json::Value| {
+            tsfn.call(
+                (event,),
+                napi::threadsafe_function::ThreadsafeFunctionCallMode::Blocking,
+            );
+        });
+        let window = opts
+            .as_ref()
+            .and_then(|o| o.expiring_window_ms)
+            .map_or(GRANTS_WINDOW_DEFAULT_MS, |w| w.max(0.0) as u64);
+        let (watch, start, id) = {
+            let mut slot = self
+                .handle
+                .watch
+                .lock()
+                .map_err(|_| transport_err("IO", "grants watch lock poisoned"))?;
+            let watch = match slot.as_ref() {
+                Some(w) => Arc::clone(w),
+                None => {
+                    let w = Arc::new(GrantsWatch {
+                        window_ms: window,
+                        ..GrantsWatch::default()
+                    });
+                    // what already happened is not news: the acts the
+                    // registry holds are heard of, and nothing is said
+                    if let Ok(r) = self.handle.grants.registry.lock()
+                        && let Ok(acts) = r.acts()
+                        && let Ok(mut seen) = w.seen.lock()
+                    {
+                        seen.extend(acts.into_iter().map(|a| a.id));
+                    }
+                    *slot = Some(Arc::clone(&w));
+                    w
+                }
+            };
+            let id = watch.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            watch
+                .listeners
+                .lock()
+                .map_err(|_| transport_err("IO", "grants watch poisoned"))?
+                .push((id, listener));
+            let start = !watch
+                .started
+                .swap(true, std::sync::atomic::Ordering::SeqCst);
+            (watch, start, id)
+        };
+        if start {
+            start_grants_watcher(Arc::clone(&watch), self.handle.clone());
+        }
+        let off_watch = Arc::clone(&watch);
+        let off: napi::bindgen_prelude::Function<(), ()> =
+            env.create_function_from_closure("unsubscribe", move |_ctx| {
+                if let Ok(mut ls) = off_watch.listeners.lock() {
+                    ls.retain(|(i, _)| *i != id);
+                }
+                Ok(())
+            })?;
+        // the raw handle crosses back as the JS function itself (a
+        // `Function<'_>` cannot be returned: it borrows the Env — the
+        // raw `napi_value` is the one owned shape `ToNapiValue` takes)
+        use napi::bindgen_prelude::JsValue;
+        Ok(off.raw())
+    }
+}
+
+/// How long before an expiry the `grant_expiring` event fires.
+const GRANTS_WINDOW_DEFAULT_MS: u64 = 3 * 86_400_000;
+/// The watcher looks at the registry this often.
+const GRANTS_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// v0.7.0 (tappa 3): what the watcher of an engine already said, and its
+/// stop — one per engine, started by the first listener, stopped by
+/// `close`.
+#[derive(Default)]
+pub struct GrantsWatch {
+    /// The acts already heard of.
+    seen: Mutex<std::collections::BTreeSet<String>>,
+    /// The concessions whose expiry was announced.
+    expiring: Mutex<std::collections::BTreeSet<String>>,
+    listeners: Mutex<Vec<(u64, Listener)>>,
+    stop: std::sync::atomic::AtomicBool,
+    started: std::sync::atomic::AtomicBool,
+    next: std::sync::atomic::AtomicU64,
+    window_ms: u64,
+}
+
+/// The stamp of `grants.db` — modified time and length.
+fn grants_db_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+fn grant_json(
+    g: &engramma_core::grants::Grant,
+    set: &engramma_core::Set,
+    now: u64,
+) -> serde_json::Value {
+    let v = grant_view(g, set, now);
+    serde_json::json!({
+        "id": v.id,
+        "subject": v.subject,
+        "actor": v.actor,
+        "cell": v.cell,
+        "actions": v.actions,
+        "inForce": v.in_force,
+        "until": v.until,
+        "note": v.note,
+    })
+}
+
+fn ask_json(q: &engramma_core::grants::Ask) -> serde_json::Value {
+    let v = ask_view(q);
+    serde_json::json!({
+        "id": v.id,
+        "subject": v.subject,
+        "cell": v.cell,
+        "actions": v.actions,
+        "until": v.until,
+        "note": v.note,
+        "at": v.at,
+        "closed": v.closed,
+    })
+}
+
+fn start_grants_watcher(watch: Arc<GrantsWatch>, handle: EngineHandle) {
+    let registry = Arc::clone(&handle.grants.registry);
+    let judge = Arc::clone(&handle.grants.handle);
+    let cells = Arc::clone(&handle.cells);
+    let path = handle.root.join("grants.db");
+    std::thread::Builder::new()
+        .name("engramma-grants-watch".into())
+        .spawn(move || {
+            let mut last = grants_db_stamp(&path);
+            loop {
+                if watch.stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(GRANTS_POLL);
+                if watch.stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let stamp = grants_db_stamp(&path);
+                let moved = stamp != last;
+                last = stamp;
+                let Ok(r) = registry.lock() else {
+                    continue;
+                };
+                let (Ok(set), Ok(acts)) = (r.set(), r.acts()) else {
+                    continue;
+                };
+                drop(r);
+                if moved {
+                    // the open cells of the engine follow the registry now
+                    if let Ok(open) = cells.lock() {
+                        for cell in open.values() {
+                            let _ = cell.follow_grants();
+                        }
+                    }
+                }
+                let mut events: Vec<serde_json::Value> = Vec::new();
+                if let Ok(mut seen) = watch.seen.lock() {
+                    for a in &acts {
+                        if !seen.insert(a.id.clone()) {
+                            continue;
+                        }
+                        match &a.body {
+                            engramma_core::ActBody::Richiedi { .. } => {
+                                if let Some(q) = set.asks.iter().find(|q| q.id == a.id) {
+                                    events.push(serde_json::json!({
+                                        "type": "grant_requested",
+                                        "request": ask_json(q),
+                                    }));
+                                }
+                            }
+                            engramma_core::ActBody::Revoca { .. }
+                            | engramma_core::ActBody::Restringi { .. } => {
+                                events.push(serde_json::json!({
+                                    "type": "grant_revoked",
+                                    "kind": a.body.kind().as_str(),
+                                    "id": a.id,
+                                    "subject": a.body.subject(),
+                                    "cell": a.body.cell(),
+                                    "grant": match &a.body {
+                                        engramma_core::ActBody::Revoca { grant, .. }
+                                        | engramma_core::ActBody::Restringi { grant, .. } => {
+                                            grant.clone()
+                                        }
+                                        _ => None,
+                                    },
+                                    "by": a.by,
+                                    "at": engramma_core::grants::iso(a.ms()),
+                                }));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // the expiring ones, once each
+                let now = judge.now_ms();
+                if let Ok(mut announced) = watch.expiring.lock() {
+                    for g in &set.grants {
+                        let Some(until) = g.until_ms else {
+                            continue;
+                        };
+                        if g.is_in_force_at(now, g.cell.as_deref())
+                            && until > now
+                            && until <= now + watch.window_ms
+                            && announced.insert(g.id.clone())
+                        {
+                            events.push(serde_json::json!({
+                                "type": "grant_expiring",
+                                "grant": grant_json(g, &set, now),
+                                "windowMs": watch.window_ms as f64,
+                            }));
+                        }
+                    }
+                }
+                if !events.is_empty()
+                    && let Ok(ls) = watch.listeners.lock()
+                {
+                    for e in &events {
+                        for (_, l) in ls.iter() {
+                            l(e.clone());
+                        }
+                    }
+                }
+            }
+        })
+        .ok();
 }
 
 // ---------------------------------------------------------------------------
@@ -4269,20 +5506,23 @@ fn arm_shared_signer(root: &std::path::Path, cell: &CoreCell, name: &str) {
 /// v0.7.0 (DESIGN § 8.7): open the grants of a data-root — the registry
 /// (an older root gets it here, at the engine's first open), its era (the
 /// basic concession of «personale libero», which opens it) when the root
-/// has none — and the judge the cells hold. The registry stays behind the
-/// judge's loader: the management API (`engine.grants`, tappa 3) reaches it
-/// from there.
+/// has none — and the judge the cells hold (`engramma_core::RootGrants`).
+/// The management API (`engine.grants`, tappa 3) reaches the registry
+/// through it, and signs with this device.
 fn open_root_grants(
     root: &std::path::Path,
-) -> std::result::Result<Arc<engramma_core::PolicyHandle>, String> {
+) -> std::result::Result<
+    (
+        Arc<engramma_core::RootGrants>,
+        Arc<engramma_sync::arrival::DeviceSigner>,
+    ),
+    String,
+> {
     let key = engramma_sync::device::DeviceKey::load_or_create(root).map_err(|e| e.to_string())?;
-    let signer = engramma_sync::arrival::DeviceSigner::new(&key);
-    let mut registry = engramma_core::GrantRegistry::open(root).map_err(|e| e.to_string())?;
-    if registry.era_ms().map_err(|e| e.to_string())?.is_none() {
-        registry.open_the_era(&signer).map_err(|e| e.to_string())?;
-    }
-    engramma_core::PolicyHandle::for_registry(Arc::new(Mutex::new(registry)))
-        .map_err(|e| e.to_string())
+    let signer = Arc::new(engramma_sync::arrival::DeviceSigner::new(&key));
+    let grants =
+        engramma_core::RootGrants::open(root, signer.as_ref()).map_err(|e| e.to_string())?;
+    Ok((Arc::new(grants), signer))
 }
 
 /// v0.6.3 (C5.3): the stamp of `devices.db` — modified time and length,

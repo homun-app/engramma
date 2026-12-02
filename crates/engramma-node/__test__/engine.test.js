@@ -2054,3 +2054,242 @@ test('NOT_GRANTED: a cell that already exists is judged at the open (the restart
     await again.close();
   }
 });
+
+// v0.7.0 (tappa 3, DESIGN § 8.7): the management of the concessions from
+// the binding. The round trip of a tool: linked by hand, conceded,
+// restricted, asked for, answered, denied, revoked — and the owner, who
+// never asks. Conceding and restricting are the USER's gestures
+// (`docs/node.md`); the contract proves the surface, not the gesture.
+test('engine.grants: the concessions round trip — of, explain, concede, restrict, request, queue, answer, deny, revoke, list', async () => {
+  const e = await engine();
+  try {
+    const tool = await e.addTool('my-tool');
+    assert.match(tool.id, /^tool:[0-9a-f]{64}$/, 'the id is the public key');
+    assert.equal(tool.actor, 'mcp:my-tool');
+    assert.equal(tool.label, 'my-tool');
+    // a fresh tool holds nothing
+    assert.deepEqual(await e.grants.of(tool.actor, 'mem'), []);
+    const granted = await e.grants.concede({
+      tool: 'my-tool', on: 'mem', actions: ['write', 'propose', 'read'], until: '+1h', note: 'per provare',
+    });
+    assert.equal(granted.subject, tool.id);
+    assert.equal(granted.actor, tool.actor, 'the alias resolves in the tool');
+    assert.equal(granted.cell, 'mem');
+    assert.deepEqual(granted.actions, ['read', 'propose', 'write']);
+    assert.equal(granted.inForce, true);
+    assert.ok(granted.until, 'the expiry is said');
+    assert.deepEqual(await e.grants.of(tool.actor, 'mem'), ['read', 'propose', 'write']);
+    assert.deepEqual(await e.grants.of(tool.actor, 'other'), [], 'on another cell: nothing');
+    // `propose` and no `write`: the words say the way (a restriction only
+    // takes away — `propose` must already be held)
+    await e.grants.restrict(granted.id, { actions: ['read', 'propose'] });
+    const explained = await e.grants.explain(tool.actor, 'mem');
+    const write = explained.find((r) => r.action === 'write');
+    assert.equal(write.allowed, false);
+    assert.match(write.words, /use `propose`/);
+    assert.equal(explained.find((r) => r.action === 'read').allowed, true);
+    // and the cell answers the same: NOT_GRANTED, the pointer, nothing written
+    const cell = await e.cell('mem', { actor: tool.actor });
+    await assert.rejects(
+      () => cell.put({ body: 'x', source: 'homun:test', confidence: 'stated' }),
+      (err) => err.code === 'NOT_GRANTED' && /use `propose`/.test(err.message),
+    );
+    assert.equal((await cell.list()).length, 0, 'nothing was written');
+    // the list, filtered — and the preset
+    const mine = await e.grants.list({ tool: 'my-tool' });
+    assert.equal(mine.grants.length, 1);
+    assert.equal(mine.preset, 'libero');
+    const all = await e.grants.list();
+    assert.ok(all.grants.some((g) => g.subject === 'host:*'), 'the basic concession is there');
+    assert.ok(all.grants.length >= 2);
+    // the queue: a request answered, another denied
+    const ask = await e.grants.request({ tool: 'my-tool', on: 'mem', actions: ['delete'], note: 'per pulire' });
+    assert.equal(ask.subject, tool.id);
+    assert.equal(ask.closed, undefined, 'open while nobody answered (absent, as the dts says)');
+    assert.equal((await e.grants.queue()).map((q) => q.id).join(), ask.id);
+    const answered = await e.grants.answer(ask.id, { until: '+2h', note: 'va bene' });
+    assert.deepEqual(answered.actions, ['delete']);
+    assert.equal((await e.grants.queue()).length, 0);
+    assert.deepEqual(await e.grants.of(tool.actor, 'mem'), ['read', 'propose', 'delete'], 'the canonical order');
+    const ask2 = await e.grants.request({ tool: 'my-tool', on: 'mem', actions: ['write'] });
+    const denied = await e.grants.deny(ask2.id, 'no');
+    assert.equal(denied.id, ask2.id);
+    assert.equal(denied.closed, 'denied');
+    assert.equal((await e.grants.queue()).length, 0);
+    assert.deepEqual(await e.grants.of(tool.actor, 'mem'), ['read', 'propose', 'delete'], 'a denial grants nothing');
+    // everything the tool holds on the cell, with one act — and the
+    // promise says what it took: the two concessions that were in force
+    const taken = await e.grants.revoke(undefined, { tool: 'my-tool', on: 'mem' });
+    assert.deepEqual(taken.map((g) => g.id).sort(), [answered.id, granted.id].sort(), 'the two that were in force');
+    assert.equal(taken.every((g) => g.inForce === false), true, 'none is in force now');
+    assert.deepEqual(await e.grants.of(tool.actor, 'mem'), []);
+    // a subject that holds nothing: the act lands, and takes nothing
+    assert.deepEqual(await e.grants.revoke(undefined, { tool: 'my-tool', on: 'other' }), []);
+    assert.equal((await e.grants.list({ tool: 'my-tool' })).grants.every((g) => !g.inForce), true);
+    // the owner never asks; the errors of use
+    assert.deepEqual(await e.grants.of('homun:user', 'mem'), ['read', 'propose', 'write', 'delete', 'share', 'manage']);
+    await assert.rejects(
+      () => e.grants.concede({ tool: 'my-tool', on: 'mem', actions: ['manage'] }),
+      (err) => err.code === 'INVALID_ARGUMENT' && /owner's alone/.test(err.message),
+    );
+    await assert.rejects(
+      () => e.grants.concede({ tool: 'nobody', on: 'mem', actions: ['read'] }),
+      (err) => err.code === 'NOT_FOUND',
+    );
+    await assert.rejects(
+      () => e.grants.concede({ on: 'mem', actions: ['read'] }),
+      (err) => err.code === 'INVALID_ARGUMENT' && /ONE subject/.test(err.message),
+    );
+    await assert.rejects(
+      () => e.grants.request({ tool: 'my-tool', actions: ['read'] }),
+      (err) => err.code === 'INVALID_ARGUMENT' && /one cell/.test(err.message),
+    );
+  } finally {
+    await e.close();
+  }
+});
+
+// v0.7.0 (tappa 3): the events of the grants — a request, an expiry
+// within the window (once), a revocation — and `off()`.
+test('grants events: grant_requested, grant_expiring once, grant_revoked — and off() stops them', async () => {
+  const e = await engine();
+  const events = [];
+  const off = e.grants.onEvent((ev) => events.push(ev), { expiringWindowMs: 3_600_000 });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const tool = await e.addTool('the-tool');
+    // a concession that ends within the hour: announced once
+    const g = await e.grants.concede({ tool: 'the-tool', on: 'mem', actions: ['write', 'propose', 'read'], until: '+30m' });
+    await sleep(1500);
+    const expiring = events.filter((ev) => ev.type === 'grant_expiring');
+    assert.equal(expiring.length, 1, 'the expiring concession is announced once');
+    assert.equal(expiring[0].grant.id, g.id);
+    assert.equal(expiring[0].windowMs, 3_600_000);
+    await sleep(1200);
+    assert.equal(events.filter((ev) => ev.type === 'grant_expiring').length, 1, 'and not again');
+    // the tool writes on an OPEN cell of this engine, granted
+    const cell = await e.cell('mem', { actor: tool.actor });
+    const written = await cell.put({ body: 'scritta dallo strumento', source: 'mcp:the-tool', confidence: 'inferred' });
+    assert.equal((await cell.list()).length, 1);
+    // a request: the queue has a new one
+    const ask = await e.grants.request({ tool: 'the-tool', on: 'mem', actions: ['delete'], note: 'per favore' });
+    await sleep(1500);
+    const requested = events.filter((ev) => ev.type === 'grant_requested');
+    assert.equal(requested.length, 1);
+    assert.equal(requested[0].request.id, ask.id);
+    // a revocation — the CLI's road from another process lands the same way
+    await e.grants.revoke(g.id, { note: 'basta' });
+    await sleep(1500);
+    const revoked = events.filter((ev) => ev.type === 'grant_revoked');
+    assert.equal(revoked.length, 1);
+    assert.equal(revoked[0].kind, 'revoca');
+    assert.equal(revoked[0].grant, g.id);
+    // the tool holds nothing now: the OPEN cell answers NOT_GRANTED at the
+    // next write (the judge at creation reads the registry at every
+    // write). The write of before the revocation keeps its effect — the
+    // revoca does not change the past; the operations a device wrote
+    // AFTER it, offline, are the core's proof (`grants_arrival.rs`: the
+    // shape cannot be written from the binding, whose judge is never
+    // stale)
+    assert.deepEqual(await e.grants.of(tool.actor, 'mem'), [], 'the tool holds nothing now');
+    await assert.rejects(
+      () => cell.put({ body: 'dopo', source: 'mcp:the-tool', confidence: 'inferred' }),
+      (err) => err.code === 'NOT_GRANTED',
+    );
+    assert.equal((await cell.get(written.id)).status, 'active', 'the past keeps its effect');
+    assert.equal((await cell.list()).length, 1, 'nothing more was written');
+    off();
+    await e.grants.concede({ tool: 'the-tool', on: 'mem', actions: ['read'] });
+    await sleep(1200);
+    assert.equal(events.length, 3, 'after off() nothing more arrives');
+  } finally {
+    off();
+    await e.close();
+  }
+});
+
+// v0.6.18 (F3), in the contract (v0.7.0 tappa 3): `STALE_TARGET` was sent
+// but never listed among the codes — the client read `IO`, and went
+// looking for a disk fault.
+test('STALE_TARGET: a second correction of a target already corrected is refused with its own code', async () => {
+  const cli = engrammaBin();
+  if (!cli) return; // no binary around: the policy is the CLI's to set
+  const run = (args) => {
+    const r = require('node:child_process').spawnSync(cli, args, { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${args.join(' ')}\n${r.stdout}${r.stderr}`);
+    return r;
+  };
+  const rootDir = root();
+  const e = await Engine.open({ root: rootDir, embedder: 'none', actor: 'homun' });
+  try {
+    const cell = await e.cell('stale');
+    const base = await cell.put({ body: 'il treno parte alle nove [[Roma]]', source: 'homun:test', confidence: 'stated' });
+    run(['--root', rootDir, '--cell', 'stale', 'policy', 'set', 'write=propose']);
+    const user = await e.cell('stale', { actor: 'homun:user' });
+    const first = await cell.propose({
+      note: { body: 'il treno parte alle dieci [[Roma]]', source: 'homun:test', confidence: 'stated' },
+      mode: 'supersede', target: base.id,
+    });
+    const second = await cell.propose({
+      note: { body: 'il treno parte alle undici [[Roma]]', source: 'homun:test', confidence: 'stated' },
+      mode: 'supersede', target: base.id,
+    });
+    assert.equal(first.status, 'pending');
+    assert.equal(second.status, 'pending');
+    await user.decide(first.id, { action: 'accept' });
+    await assert.rejects(
+      () => user.decide(second.id, { action: 'accept' }),
+      (err) => err.code === 'STALE_TARGET' && /no longer active/.test(err.message),
+      'the code is STALE_TARGET, not IO',
+    );
+    const rows = await cell.proposals();
+    assert.equal(rows.find((r) => r.id === second.id).state, 'pending', 'the proposal stays in the queue');
+  } finally {
+    await e.close();
+  }
+});
+
+// v0.7.0 (tappa 3): `user:x` looks like a person and is not one — the
+// human class is `user`, `<something>:user`, `user@<something>`.
+test('`user:x` is not of the human class: INVALID_ARGUMENT, the three forms in the words', async () => {
+  const e = await engine();
+  try {
+    const cell = await e.cell('mem', { actor: 'user:fabio' });
+    await assert.rejects(
+      () => cell.put({ body: 'x', source: 'homun:test', confidence: 'stated' }),
+      (err) =>
+        err.code === 'INVALID_ARGUMENT' &&
+        /`user`/.test(err.message) &&
+        /<something>:user/.test(err.message) &&
+        /user@<something>/.test(err.message),
+    );
+    assert.equal((await cell.list()).length, 0, 'nothing was written');
+    // the three forms of the class are the owner's
+    for (const actor of ['user', 'homun:user', 'user@cli']) {
+      const owner = await e.cell('mem', { actor });
+      await owner.put({ body: `da ${actor}`, source: 'homun:test', confidence: 'stated' });
+    }
+    assert.equal((await cell.list()).length, 3);
+  } finally {
+    await e.close();
+  }
+});
+
+// v0.7.0 (tappa 3): the types of the management API are in the contract.
+test('index.d.ts declares engine.grants, addTool and the GrantsEvent union', () => {
+  const dts = fs.readFileSync(path.join(__dirname, '..', 'index.d.ts'), 'utf8');
+  assert.match(dts, /export declare class Grants \{/);
+  assert.match(dts, /get grants\(\): Grants/);
+  assert.match(dts, /addTool\(label: string\): Promise<ToolView>/);
+  const grants = dts.match(/export declare class Grants \{[\s\S]*?\n\}/);
+  assert.ok(grants, 'the Grants class is declared');
+  for (const m of ['list', 'queue', 'of', 'explain', 'concede', 'restrict', 'revoke', 'request', 'answer', 'deny', 'onEvent']) {
+    assert.match(grants[0], new RegExp(`\\b${m}\\(`), `Grants declares ${m}`);
+  }
+  assert.match(dts, /export type GrantsEvent =/);
+  for (const t of ['grant_requested', 'grant_expiring', 'grant_revoked']) {
+    assert.match(dts, new RegExp(`type: '${t}'`), `the union has ${t}`);
+  }
+  // the rule, next to decide()'s
+  assert.match(grants[0], /only from a user's gesture/i);
+});
