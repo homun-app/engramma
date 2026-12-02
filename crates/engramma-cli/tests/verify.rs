@@ -71,7 +71,7 @@ fn verify_reports_coverage_per_model() {
     let dir = common::test_dir();
     let root = dir.path().join("root");
     std::fs::create_dir_all(root.join("cells")).unwrap(/* test-only */);
-    let cell = Cell::create(&root.join("cells/default.sqlite"), "default", "t")
+    let cell = Cell::create_unjudged(&root.join("cells/default.sqlite"), "default", "t")
         .unwrap(/* test-only */);
     for i in 1..=3_u16 {
         cell.put_note(&note(i, "corpo della nota"), "t")
@@ -127,7 +127,7 @@ fn cli_purge_reaches_the_view_or_exits_five() {
     plain.arg("--root").arg(&root);
     plain.arg("init").output().unwrap(/* test-only */);
     // a cell with one note, and a view bound to it
-    let cell = Cell::create(&root.join("cells/cli-vault.sqlite"), "cli-vault", "t")
+    let cell = Cell::create_unjudged(&root.join("cells/cli-vault.sqlite"), "cli-vault", "t")
         .unwrap(/* test-only */);
     let n = note(21, "segreta quokkaviolaceo da purgare");
     cell.put_note(&n, "t").unwrap(/* test-only */);
@@ -168,7 +168,7 @@ fn cli_purge_reaches_the_view_or_exits_five() {
 
     // back in place: the purge completes (exit 0) and takes the file
     std::fs::rename(&away, &view).unwrap(/* test-only */);
-    let cell = Cell::open(&root.join("cells/cli-vault.sqlite")).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&root.join("cells/cli-vault.sqlite")).unwrap(/* t */);
     assert!(cell.get(&n.id).is_err(), "the note is gone already");
     // the note is gone; re-run purge via CLI is a no-op — instead check the
     // sync finishes the work on the restored view
@@ -264,7 +264,7 @@ fn verify_of_a_cell_an_old_engine_derived_says_it_awaits_the_rebuild() {
     );
 
     // one open for writing, and the same audit is green
-    drop(Cell::open(&cell_path).expect(/* t */ "opens for writing"));
+    drop(Cell::open_unjudged(&cell_path).expect(/* t */ "opens for writing"));
     let (ok, out, err) = verify(false);
     assert!(ok, "after one open for writing: {out}{err}");
     assert!(out.contains("log verified"), "{out}");

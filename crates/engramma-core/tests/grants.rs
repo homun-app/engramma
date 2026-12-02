@@ -838,18 +838,18 @@ fn the_presets_are_the_state_of_one_act() {
     let err = cell.put_note(&note("tre"), "homun:bot-9").unwrap_err();
     assert!(matches!(err, CellError::NotGranted { .. }), "{err:?}");
     let path = root.path().join("nuova.sqlite");
-    let err = Cell::create_with_judge(&path, "nuova", "homun:bot-9", Some(root.handle.as_judge()))
-        .err()
-        .expect(
-            /* refused */ "a host actor that holds nothing does not create a cell",
-        );
+    // through the factory (tappa 3): the judge comes with the creation
+    let cells = engramma_core::RootCells::new(root.path(), root.handle.as_judge());
+    let err = cells.create(&path, "nuova", "homun:bot-9").err().expect(
+        /* refused */ "a host actor that holds nothing does not create a cell",
+    );
     assert!(
         matches!(&err, CellError::NotGranted { action, .. } if action == "write"),
         "{err:?}"
     );
     assert!(!path.exists(), "nothing was written");
     // the owner creates it
-    Cell::create_with_judge(&path, "nuova", "user@cli", Some(root.handle.as_judge())).unwrap(/* t */);
+    cells.create(&path, "nuova", "user@cli").unwrap(/* t */);
     assert!(path.exists());
     // back to «libero»: a concedi that SAW the revoca is a new basic act
     root.at(T0 + 2);
@@ -907,7 +907,8 @@ fn reserved_actors_are_refused_at_every_surface() {
     }
     cell.put_note(&note("y"), "user@cli").unwrap(/* t */);
     // without a judge the rule holds the same: it is the engine's name
-    let bare = Cell::create(&root.dir.path().join("bare.sqlite"), "bare", "user").unwrap(/* t */);
+    let bare =
+        Cell::create_unjudged(&root.dir.path().join("bare.sqlite"), "bare", "user").unwrap(/* t */);
     assert!(matches!(
         bare.put_note(&note("x"), "reviewer:r").unwrap_err(),
         CellError::ReservedActor(_)
@@ -1175,6 +1176,80 @@ fn the_list_is_seen_only_with_gestisci() {
     cell.may_read("homun:bot-7").unwrap(/* t */);
     let err = cell.may_read("mcp:nobody").unwrap_err();
     assert!(matches!(err, CellError::NotGranted { .. }), "{err:?}");
+}
+
+/// v0.7.0 (tappa 3): the FACTORY. Every cell a root's factory opens comes
+/// with the root's judge — opened, created, or the bare file of a copy that
+/// joins — and the naked roads say what they are: `open_unjudged` and
+/// `create_unjudged` judge nothing.
+#[test]
+fn the_factory_arms_every_cell_it_opens() {
+    let root = Root::new();
+    // «gestisci i permessi»: the basic concession is revoked
+    let basic = root
+        .set()
+        .grants
+        .iter()
+        .find(|g| g.subject == Subject::HostAll)
+        .map(|g| g.id.clone())
+        .expect(/* the era */ "the basic concession");
+    root.at(T0 + 1);
+    root.with_registry(|r| {
+        r.append(
+            ActBody::Revoca {
+                subject: "host:*".into(),
+                cell: None,
+                grant: Some(basic),
+                note: String::new(),
+            },
+            &root.device,
+        )
+    })
+    .unwrap(/* t */);
+    let agent = "homun:bot-7";
+    // the naked roads judge nothing — their name says so
+    let naked = Cell::create_unjudged(&root.dir.path().join("nuda.sqlite"), "nuda", "user")
+        .unwrap(/* t */);
+    naked.put_note(&note("nessuno giudica"), agent).unwrap(/* t */);
+    let opened_naked = Cell::open_unjudged(&root.dir.path().join("nuda.sqlite")).unwrap(/* t */);
+    opened_naked.put_note(&note("ancora"), agent).unwrap(/* t */);
+    // the factory: the creation asks `init`
+    let cells = engramma_core::RootCells::new(root.path(), root.handle.as_judge());
+    let path = cells.path("aperta");
+    let err = cells.create(&path, "aperta", agent).err().expect(
+        /* refused */ "a host actor that holds nothing does not create a cell",
+    );
+    assert!(matches!(err, CellError::NotGranted { .. }), "{err:?}");
+    assert!(!path.exists(), "a refused creation leaves no file");
+    let cell = cells.create(&path, "aperta", "user@cli").unwrap(/* t */);
+    assert!(path.exists());
+    // …and the open arms the judge on a cell that already exists
+    drop(cell);
+    let cell = cells.open_name("aperta").unwrap(/* t */);
+    let err = cell.put_note(&note("rifiutata"), agent).unwrap_err();
+    assert!(matches!(err, CellError::NotGranted { .. }), "{err:?}");
+    cell.put_note(&note("dalla persona"), "homun:user").unwrap(/* t */);
+    // the bare file of a copy that joins: armed too
+    let bare = cells.open_bare(&cells.path("copia")).unwrap(/* t */);
+    let err = bare.put_note(&note("rifiutata"), agent).unwrap_err();
+    assert!(matches!(err, CellError::NotGranted { .. }), "{err:?}");
+    // a name that is not a cell's is refused before any file is touched
+    let err = cells
+        .open_name("Non")
+        .err()
+        .expect(/* refused */ "a name that is not a cell's");
+    assert!(matches!(err, CellError::Invalid(_)), "{err:?}");
+    // the names of the root: the two cells of its folder, not a snapshot
+    // (`nuda` lives at the root's top, outside `cells/`: not one of them)
+    std::fs::write(
+        root.path().join("cells").join("aperta-snap-7.sqlite"),
+        b"not a cell",
+    )
+    .unwrap(/* t */);
+    assert_eq!(
+        cells.names().unwrap(/* t */),
+        vec!["aperta".to_string(), "copia".to_string()]
+    );
 }
 
 /// The judge reloads when the registry moves — from this process and from

@@ -28,7 +28,7 @@ fn phantom_stage(name: &str) -> (tempfile::TempDir, Cell, Ulid, Ulid) {
         .unwrap(/* fixture */);
     let alive = Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), 2))
         .unwrap(/* fixture */);
-    let cell = Cell::open(&path).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* test-only */);
     (dir, cell, phantom, alive)
 }
 
@@ -182,7 +182,7 @@ fn repair_moves_the_phantom_content_under_a_new_id() {
     // closing and reopening keeps the promise (the file on disk is the
     // state, not the memory)
     drop(cell);
-    let cell = Cell::open(&dir.path().join("riparata.sqlite")).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&dir.path().join("riparata.sqlite")).unwrap(/* t */);
     let check = cell.verify().unwrap(/* t */);
     assert!(check.ok(), "{:?}", check.mismatch);
 }
@@ -225,7 +225,7 @@ fn an_interrupted_resumable_repair_ends_clean() {
     }
     // reopen: the crafted row is visible
     drop(cell);
-    let cell = Cell::open(&dir.path().join("interrotta.sqlite")).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&dir.path().join("interrotta.sqlite")).unwrap(/* t */);
     let ids = cell.note_ids_all().unwrap(/* t */);
     assert!(
         ids.contains(&phantom) && ids.contains(&second),
@@ -282,7 +282,7 @@ fn an_interrupted_resumable_repair_ends_clean() {
 fn repair_settles_the_j1_leftover_of_an_old_cell() {
     let dir = test_dir();
     let path = dir.path().join("residuo.sqlite");
-    let cell = Cell::create(&path, "residuo", "tester").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&path, "residuo", "tester").unwrap(/* t */);
     let target = note(1, "la nota che il mondo vede");
     let mut proposal = note(2, "la rettifica che la corregge");
     proposal.status = engramma_core::Status::Quarantined;
@@ -326,7 +326,7 @@ fn repair_settles_the_j1_leftover_of_an_old_cell() {
         .unwrap(/* t */);
     }
     drop(cell);
-    let cell = Cell::open(&path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* t */);
     let red = cell.verify().unwrap(/* t */);
     assert!(
         !red.ok(),

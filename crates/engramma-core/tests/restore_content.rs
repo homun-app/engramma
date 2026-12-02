@@ -56,7 +56,7 @@ fn note_of(id: u16, body: &str) -> Note {
 
 fn cell(prefix: &str) -> (tempfile::TempDir, Cell) {
     let dir = common::test_dir();
-    let c = Cell::create(&dir.path().join(format!("{prefix}.sqlite")), "p", "n2").unwrap(/* t */);
+    let c = Cell::create_unjudged(&dir.path().join(format!("{prefix}.sqlite")), "p", "n2").unwrap(/* t */);
     (dir, c)
 }
 

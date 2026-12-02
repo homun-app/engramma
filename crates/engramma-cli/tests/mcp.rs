@@ -84,7 +84,8 @@ fn plain_note(title: &str, body: &str) -> Note {
 }
 
 fn make_cell(dir: &std::path::Path, name: &str, body: &str) -> Note {
-    let cell = Cell::create(&dir.join(format!("{name}.sqlite")), name, "test").unwrap(/* t */);
+    let cell =
+        Cell::create_unjudged(&dir.join(format!("{name}.sqlite")), name, "test").unwrap(/* t */);
     let note = plain_note(name, body);
     cell.put_note(&note, "test").unwrap(/* t */);
     note
@@ -136,7 +137,7 @@ fn mcp_stdio_roundtrip_and_isolation() {
     );
     // a quarantined web rumour about Fabio: invisible to the whole server
     let rumour = {
-        let cell = Cell::open(&cells.join("famiglia.sqlite")).unwrap(/* t */);
+        let cell = Cell::open_unjudged(&cells.join("famiglia.sqlite")).unwrap(/* t */);
         let mut n = plain_note(
             "voce dal web",
             "Si dice che [[Fabio]] sia campione di crossfit.",
@@ -547,7 +548,7 @@ impl Mcp {
 }
 
 fn open_with_policy(cells_dir: &std::path::Path, name: &str, policy: serde_json::Value) {
-    let cell = Cell::open(&cells_dir.join(format!("{name}.sqlite"))).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&cells_dir.join(format!("{name}.sqlite"))).unwrap(/* t */);
     cell.set_policy(policy, "test").unwrap(/* t */);
 }
 
@@ -685,7 +686,7 @@ fn a_proposal_lands_in_the_queue_and_a_duplicate_is_refused() {
     assert!(payload["id"].as_str().is_some(), "{payload}");
 
     // it is in the queue, quarantined, signed by the actor
-    let cell = Cell::open(&cells.join("mem.sqlite")).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&cells.join("mem.sqlite")).unwrap(/* t */);
     let queue = engramma_core::cell::proposals::ProposalsFilter::default();
     let rows = cell.proposals(&queue).unwrap(/* t */);
     assert_eq!(rows.len(), 1);
@@ -793,7 +794,7 @@ fn confirm_with_the_server_requested_form_accepts_rejects_and_cancels() {
     assert_eq!(payload["status"], "accepted", "{payload}");
     assert_eq!(payload["decided_by"], "user@mcp:claude", "{payload}");
     let id = payload["id"].as_str().unwrap(/* t */).to_string();
-    let cell = Cell::open(&cells.join("mem.sqlite")).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&cells.join("mem.sqlite")).unwrap(/* t */);
     let note = cell
         .get(&ulid::Ulid::from_string(&id).unwrap(/* t */))
         .unwrap(/* t */);
@@ -874,7 +875,7 @@ fn confirm_with_the_2026_input_required_round() {
 
     // the proposal is ALREADY queued: a client that never retries loses
     // nothing
-    let cell = Cell::open(&cells.join("mem.sqlite")).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&cells.join("mem.sqlite")).unwrap(/* t */);
     assert_eq!(
         cell.proposals(&engramma_core::cell::proposals::ProposalsFilter::default())
             .unwrap(/* t */)
@@ -946,7 +947,8 @@ fn mcp_search_is_indistinguishable_with_hidden_notes() {
     let dir = common::test_dir();
     let cells = cell_root(dir.path());
     {
-        let cell = Cell::create(&cells.join("gatti.sqlite"), "gatti", "test").unwrap(/* t */);
+        let cell =
+            Cell::create_unjudged(&cells.join("gatti.sqlite"), "gatti", "test").unwrap(/* t */);
         for (title, body) in [
             ("nero", "Il gatto nero dorme tutta la giornata sul divano."),
             ("rosso", "Il gatto rosso gioca con la palla ogni sera."),
@@ -991,7 +993,7 @@ fn mcp_search_is_indistinguishable_with_hidden_notes() {
     // from ANOTHER process (the server keeps its cell open): a quarantined
     // note and a tombstone, both matching the question
     {
-        let cell = Cell::open(&cells.join("gatti.sqlite")).unwrap(/* t */);
+        let cell = Cell::open_unjudged(&cells.join("gatti.sqlite")).unwrap(/* t */);
         let mut hidden = plain_note("web", "Il gatto del web vince tutti i premi.");
         hidden.confidence = Confidence::External;
         hidden.status = Status::Quarantined;
@@ -1046,7 +1048,7 @@ fn the_auto_reviewers_acceptance_is_found_by_meaning_right_away() {
     let cells = cell_root(root);
     // an empty cell, its target model, the auto policy and the reviewer
     {
-        let cell = Cell::create(&cells.join("c.sqlite"), "c", "test").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&cells.join("c.sqlite"), "c", "test").unwrap(/* t */);
         cell.add_model("http:fake", 8).unwrap(/* t */);
         cell.set_policy(
             serde_json::json!({ "write": "auto", "reviewer": "r", "min_confidence": 0.9 }),
@@ -1129,7 +1131,7 @@ fn the_auto_reviewers_acceptance_is_found_by_meaning_right_away() {
 fn actor_without_write_is_a_usage_error_of_the_cli() {
     let dir = common::test_dir();
     let cells = cell_root(dir.path());
-    Cell::create(&cells.join("famiglia.sqlite"), "famiglia", "test").unwrap(/* t */);
+    Cell::create_unjudged(&cells.join("famiglia.sqlite"), "famiglia", "test").unwrap(/* t */);
     let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
         .arg("--root")
         .arg(dir.path())
@@ -1297,7 +1299,7 @@ fn stdio_actor_links_from_config_once_and_the_judgment_follows() {
         .to_string();
     assert!(said.starts_with("NOT_GRANTED:"), "{res}");
     assert!(said.contains("revoked"), "{said}");
-    let cell = Cell::open(&cells.join("mem.sqlite")).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&cells.join("mem.sqlite")).unwrap(/* t */);
     assert_eq!(
         cell.proposals(&engramma_core::cell::proposals::ProposalsFilter::default())
             .unwrap(/* t */)

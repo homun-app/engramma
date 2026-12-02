@@ -66,7 +66,7 @@ fn the_golden_cell_opens_verifies_and_holds_its_facts() {
             }
         }
         assert!(copied >= 2, "the golden holds the cell and its snapshot");
-        let cell = Cell::open(&dir.path().join(format!("{name}.sqlite"))).unwrap(/* t */);
+        let cell = Cell::open_unjudged(&dir.path().join(format!("{name}.sqlite"))).unwrap(/* t */);
 
         // verify is green, and it says it replayed FROM THE SNAPSHOT
         let report = cell.verify().unwrap(/* t */);

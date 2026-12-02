@@ -1037,26 +1037,24 @@ fn wal_checkpoint(conn: &Connection) -> Result<bool, CellError> {
 }
 
 impl Cell {
-    /// Create a new cell file (fails when it already exists). The creation
-    /// is the OWNER's: no judge is installed, nothing is judged. A surface
-    /// that lets a host actor create cells passes the root's judge
-    /// ([`Cell::create_with_judge`]).
+    /// Create a new cell file (fails when it already exists) with NO judge:
+    /// nothing is judged. The road of the tests and the benches — a SURFACE
+    /// never takes it: whoever opens a cell of a data-root opens it through
+    /// the root's factory ([`crate::RootCells`]), which arms the root's
+    /// judge, and `init` asks `scrivi` on the cell there (DESIGN § 8.7).
     ///
     /// # Errors
     /// [`CellError::Io`] when the file exists or cannot be created;
     /// [`CellError::Db`] on SQL failure.
-    pub fn create(path: &Path, name: &str, actor: &str) -> Result<Cell, CellError> {
-        Self::create_with_judge(path, name, actor, None)
+    pub fn create_unjudged(path: &Path, name: &str, actor: &str) -> Result<Cell, CellError> {
+        Self::create_with(path, name, actor, None)
     }
 
-    /// v0.7.0: [`Cell::create`] under the root's grants judge — `init` asks
-    /// `scrivi` on the cell (DESIGN § 8.7), so a host actor that holds
-    /// nothing is refused with [`CellError::NotGranted`] before the file
-    /// exists.
-    ///
-    /// # Errors
-    /// As [`Cell::create`]; [`CellError::NotGranted`]; [`CellError::Judge`].
-    pub fn create_with_judge(
+    /// [`Cell::create_unjudged`] under a judge — the factory's road
+    /// ([`crate::RootCells::create`]): `init` asks `scrivi` on the cell, so
+    /// an actor that holds nothing is refused with [`CellError::NotGranted`]
+    /// before the file exists.
+    pub(crate) fn create_with(
         path: &Path,
         name: &str,
         actor: &str,
@@ -1107,12 +1105,17 @@ impl Cell {
     /// Open an existing cell for writing (runs pending migrations,
     /// restores the HLC, and — v0.6.22 — rebuilds the projection when an
     /// older engine derived the state under other rules:
-    /// [`Cell::catch_up`]).
+    /// [`Cell::catch_up`]) with NO judge: nothing is judged. The road of
+    /// the tests and the benches — a SURFACE never takes it (v0.7.0): whoever
+    /// opens a cell of a data-root opens it through the root's factory
+    /// ([`crate::RootCells::open`]), which arms the root's judge; the audit
+    /// opens [`Cell::open_as_is`]. The name says what it is: a cell nobody
+    /// judges.
     ///
     /// # Errors
     /// [`CellError::NotACell`] when the file is not a cell;
     /// [`CellError::Db`] on SQL failure.
-    pub fn open(path: &Path) -> Result<Cell, CellError> {
+    pub fn open_unjudged(path: &Path) -> Result<Cell, CellError> {
         if !path.exists() {
             return Err(CellError::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -1125,7 +1128,7 @@ impl Cell {
     /// v0.6.22: open a cell AS IT IS — to read it and to audit it. What
     /// a writer owes the cell is left undone: the one-time rebuild of the
     /// projection, when an older engine derived the state under other
-    /// rules ([`Cell::catch_up`]). The connection is the one [`Cell::open`]
+    /// rules ([`Cell::catch_up`]). The connection is the one [`Cell::open_unjudged`]
     /// uses — the audit of [`Cell::verify`] needs a connection that CAN
     /// write (its FTS integrity-check opens a write transaction by
     /// construction) and always rolls back — and a caller must not write
@@ -1266,8 +1269,8 @@ impl Cell {
     /// whole.
     /// The row of `meta` that says «derived under these rules» is written
     /// LAST, so a stopped rebuild is simply done again at the next open.
-    /// Every open for writing calls it ([`Cell::open`], [`Cell::open_bare`],
-    /// [`Cell::create`]); an audit opened as the cell is
+    /// Every open for writing calls it ([`Cell::open_unjudged`], [`Cell::open_bare`],
+    /// [`Cell::create_unjudged`]); an audit opened as the cell is
     /// ([`Cell::open_as_is`]) never does. Back comes how many notes were
     /// rebuilt — 0 when the cell owed nothing.
     ///
@@ -5690,7 +5693,7 @@ mod tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("r.sqlite");
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         for i in 1..=3_u16 {
             cell.put_note(&note(i, "una nota che produce wal"), "t")
                 .unwrap(/* test-only */);
@@ -5765,7 +5768,7 @@ mod tests {
     fn test_cell() -> (tempfile::TempDir, Cell) {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("t.sqlite"), "test", "tester")
+        let cell = Cell::create_unjudged(&dir.path().join("t.sqlite"), "test", "tester")
             .unwrap(/* test-only */);
         (dir, cell)
     }
@@ -6099,8 +6102,8 @@ mod tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("two.sqlite");
-        let a = Cell::create(&path, "p", "a").unwrap(/* test-only */);
-        let b = Cell::open(&path).unwrap(/* test-only */);
+        let a = Cell::create_unjudged(&path, "p", "a").unwrap(/* test-only */);
+        let b = Cell::open_unjudged(&path).unwrap(/* test-only */);
         let ahead = now_ms() + 3_600_000;
         b.inject_clock(crate::hlc::HlcClock::new("b", move || ahead))
             .unwrap(/* test-only */);
@@ -6232,7 +6235,7 @@ mod tests {
             let dir =
                 tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
             let path = dir.path().join(format!("inc-{seed}.sqlite"));
-            let cell = Cell::create(&path, "inc", "t").unwrap(/* test-only */);
+            let cell = Cell::create_unjudged(&path, "inc", "t").unwrap(/* test-only */);
             replay_mix(&cell, seed, 36);
             let all = cell.ops().unwrap(/* test-only */);
             assert!(!all.is_empty());
@@ -6362,7 +6365,7 @@ mod tests {
         let n = note(1, "nota vecchia [[Roma]]");
         // 1. a real (v2) cell with one note — the reference state
         let v2path = dir.path().join("ref.sqlite");
-        let cell = Cell::create(&v2path, "famiglia", "v1-writer").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&v2path, "famiglia", "v1-writer").unwrap(/* test-only */);
         cell.put_note(&n, "v1-writer").unwrap(/* test-only */);
         let reference_ops = cell.ops().unwrap(/* test-only */);
         // 2. the v0.2.1 file: schema 1–4, same state, log in v1 form
@@ -6432,7 +6435,7 @@ mod tests {
             tx.commit().unwrap(/* test-only */);
         }
         // 3. open: the v5 migration runs
-        let migrated = Cell::open(&v1path).unwrap(/* test-only */);
+        let migrated = Cell::open_unjudged(&v1path).unwrap(/* test-only */);
         let report = migrated.verify().unwrap(/* test-only */);
         assert!(report.ok(), "verify after migration: {:?}", report.mismatch);
         assert_eq!(migrated.get(&n.id).unwrap(/* test-only */), n);
@@ -6462,7 +6465,7 @@ mod tests {
             )
             .unwrap(/* test-only */);
         }
-        let err = Cell::open(&broken);
+        let err = Cell::open_unjudged(&broken);
         assert!(
             err.as_ref()
                 .is_err_and(|e| e.to_string().contains("broken")),
@@ -6479,7 +6482,7 @@ mod tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("purge.sqlite");
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         let secret = "il codice segreto di Sofia e la parola d'ordine zanzara";
         let mut n = note(1, secret);
         n.body = format!("Sofia scrive: {secret}. Vive a [[Roma]].");
@@ -6504,7 +6507,7 @@ mod tests {
         }
         // 2. verify: chain whole, replay equal (the redacted creating ops
         //    skip their state change; the purge removed the live note too)
-        let cell = Cell::open(&path).unwrap(/* test-only */);
+        let cell = Cell::open_unjudged(&path).unwrap(/* test-only */);
         let report = cell.verify().unwrap(/* test-only */);
         assert!(report.ok(), "verify after purge: {:?}", report.mismatch);
         // 3. the note is gone, the other one stays
@@ -6541,7 +6544,7 @@ mod tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("sup.sqlite");
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         let mut old = note(1, "Sofia abitava a [[Roma]]");
         old.valid_from = Some(Validity(
             time::Date::from_calendar_date(2020, time::Month::January, 1)
@@ -6596,7 +6599,7 @@ mod tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("c.sqlite");
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         for i in 1..=5_u16 {
             cell.put_note(&note(i, &format!("nota {i} [[Milano]]")), "t")
                 .unwrap(/* test-only */);
@@ -6643,7 +6646,7 @@ mod tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("k.sqlite");
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         for i in 1..=4_u16 {
             cell.put_note(&note(i, &format!("nota {i} [[Roma]]")), "t")
                 .unwrap(/* test-only */);
@@ -6677,7 +6680,7 @@ mod tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("c.sqlite");
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         cell.put_note(&note(1, "da compattare [[Milano]]"), "t")
             .unwrap(/* test-only */);
         let head = cell
@@ -6696,7 +6699,7 @@ mod tests {
             conn.execute("UPDATE notes SET title = 'manomesso' WHERE id LIKE '%'", [])
                 .unwrap(/* test-only */);
         }
-        let cell = Cell::open(&path).unwrap(/* test-only */);
+        let cell = Cell::open_unjudged(&path).unwrap(/* test-only */);
         let report = cell.verify().unwrap(/* test-only */);
         assert!(
             !report.ok() && !report.snapshot_ok,

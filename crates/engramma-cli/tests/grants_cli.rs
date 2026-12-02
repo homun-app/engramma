@@ -211,7 +211,7 @@ fn an_older_root_gets_its_registry_at_the_first_access() {
         extensions: vec![],
     };
     {
-        let cell = engramma_core::Cell::create(&root.join("cells/default.sqlite"), "default", "user").unwrap(/* t */);
+        let cell = engramma_core::Cell::create_unjudged(&root.join("cells/default.sqlite"), "default", "user").unwrap(/* t */);
         cell.put_note(&note, "cli").unwrap(/* t */);
     }
     assert!(!root.join("grants.db").exists());

@@ -71,7 +71,7 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap(/* the outdir */);
     let path = out.join("v043.sqlite");
     let _ = std::fs::remove_file(&path);
-    let cell = Cell::create(&path, "oro", "golden").unwrap(/* a fresh cell */);
+    let cell = Cell::create_unjudged(&path, "oro", "golden").unwrap(/* a fresh cell */);
     let user = "homun:user";
     let bot = "homun:bot-01";
 

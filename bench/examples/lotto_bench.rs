@@ -312,7 +312,7 @@ fn main() {
             return;
         }
         let db = work.join(format!("{name}.sqlite"));
-        let cell = Cell::create(&db, name, ACTOR).expect(/* bench */ "create");
+        let cell = Cell::create_unjudged(&db, name, ACTOR).expect(/* bench */ "create");
         let schema = cell
             .debug_column("SELECT value FROM meta WHERE key = 'schema_version'")
             .expect(/* bench */ "the schema")

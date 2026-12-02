@@ -613,7 +613,7 @@ fn frozen_prefix_body(seed: u64) {
     // non-compact non-purge operation, then the purge exception
     {
         let dir = common::test_dir();
-        let cell = Cell::create(&dir.path().join("gelo.sqlite"), "p", "prop")
+        let cell = Cell::create_unjudged(&dir.path().join("gelo.sqlite"), "p", "prop")
             .unwrap(/* t */);
         run_random_ops(&cell, seed, ops_count(seed));
         let head: i64 = cell
@@ -1085,7 +1085,7 @@ fn purge_takes_only_its_family_body(seed: u64) {
     // decisions, edges, conflict copies, one compaction in the middle
     {
         let dir = common::test_dir();
-        let cell = Cell::create(&dir.path().join("meta.sqlite"), "p", "prop")
+        let cell = Cell::create_unjudged(&dir.path().join("meta.sqlite"), "p", "prop")
                 .unwrap(/* t */);
         run_random_ops(&cell, seed, ops_count(seed) / 2);
         // the compaction the story owes: a cut at (or below) the head,
@@ -1254,7 +1254,7 @@ fn compaction_h2_second_layer_seeds_stay_green() {
     for seed in [11476711120049502961_u64, 10840318560449401940] {
         let dir = common::test_dir();
         let path = dir.path().join("c.sqlite");
-        let cell = Cell::create(&path, "p", "prop").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&path, "p", "prop").unwrap(/* t */);
         run_random_ops(&cell, seed, ops_count(seed));
         let before = cell.verify().unwrap(/* t */);
         assert!(before.ok(), "pre-compaction verify: {:?}", before.mismatch);
@@ -1843,7 +1843,7 @@ fn random_ops_cover_every_kind() {
     let mut totals = std::collections::HashMap::<OpKind, usize>::new();
     for seed in 0..256u64 {
         let dir = common::test_dir();
-        let cell = Cell::create(&dir.path().join("c.sqlite"), "p", "prop").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "p", "prop").unwrap(/* t */);
         cell.set_policy(serde_json::json!({ "write": "propose" }), "prop")
             .unwrap(/* t */);
         // the cell's own creation is the init op
@@ -1986,7 +1986,7 @@ fn quarantine_exits_body(seed: u64) {
     // --- the single-device form, with the compactions
     {
         let dir = test_dir();
-        let cell = Cell::create(&dir.path().join("quarantena.sqlite"), "p", "prop")
+        let cell = Cell::create_unjudged(&dir.path().join("quarantena.sqlite"), "p", "prop")
             .unwrap(/* t */);
         cell.set_policy(serde_json::json!({ "write": "propose" }), "prop")
             .unwrap(/* t */);
@@ -2373,7 +2373,8 @@ fn replay_equals_state_body(seed: u64) -> Result<(), proptest::test_runner::Test
         .expect(/* t */ "the strategy builds its tree")
         .current();
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "p", "prop").unwrap(/* test-only */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("c.sqlite"), "p", "prop").unwrap(/* test-only */);
     run_random_ops(&cell, seed, ops_count(seed));
     let report = cell.verify().unwrap(/* test-only */);
     prop_assert!(report.ok(), "verify failed: {:?}", report.mismatch);
@@ -2394,7 +2395,7 @@ fn compaction_keeps_verify_and_state_body(
         .current();
     let dir = common::test_dir();
     let path = dir.path().join("c.sqlite");
-    let cell = Cell::create(&path, "p", "prop").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "p", "prop").unwrap(/* test-only */);
     run_random_ops(&cell, seed, ops_count(seed));
     // the full replay, before any compaction: verify compares it with
     // the live state, and the digest of that state is the reference
@@ -2458,7 +2459,7 @@ fn random_ops_compact_and_purge_leave_no_roots_body(
         .current();
     let dir = common::test_dir();
     let path = dir.path().join("dimenticare.sqlite");
-    let cell = Cell::create(&path, "p", "prop").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "p", "prop").unwrap(/* test-only */);
     let mut s = seed | 1;
     let mut next = move || {
         s ^= s << 13;
@@ -2668,12 +2669,14 @@ fn export_import_equality_body(seed: u64) -> Result<(), proptest::test_runner::T
         .expect(/* t */ "the strategy builds its tree")
         .current();
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "p", "prop").unwrap(/* test-only */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("c.sqlite"), "p", "prop").unwrap(/* test-only */);
     run_random_ops(&cell, seed, ops_count(seed));
     // close open-ended state: delete nothing, just export
     let out = dir.path().join("exp");
     export(&cell, &out).unwrap(/* test-only */);
-    let cell2 = Cell::create(&dir.path().join("c2.sqlite"), "p", "prop").unwrap(/* test-only */);
+    let cell2 =
+        Cell::create_unjudged(&dir.path().join("c2.sqlite"), "p", "prop").unwrap(/* test-only */);
     let summary = import_cell(&cell2, &out, "prop").unwrap(/* export folders import cleanly */);
     prop_assert!(summary.errors.is_empty(), "{summary:?}");
     // compare notes and edges

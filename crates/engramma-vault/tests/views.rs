@@ -45,7 +45,7 @@ fn note(id: u16, title: &str, body: &str) -> Note {
 }
 
 fn setup(dir: &Path) -> (Vault, Note) {
-    let cell = Cell::create(&dir.join("c.sqlite"), "t", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&dir.join("c.sqlite"), "t", "tester").unwrap(/* test-only */);
     let vault = Vault::open(cell, &dir.join("vault")).unwrap(/* test-only */);
     let n = note(1, "Nota della vista", "il corpo segreto quokkaviolaceo");
     vault.cell().put_note(&n, "t").unwrap(/* test-only */);
@@ -208,7 +208,7 @@ fn unbind_removes_the_bindings_and_keeps_the_files() {
 fn v032_cell_migrates_roots_to_views_and_the_first_sync_adopts() {
     let dir = common::test_dir();
     let db = dir.path().join("v032.sqlite");
-    let cell = Cell::create(&db, "t", "tester").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&db, "t", "tester").unwrap(/* t */);
     let vault_dir = dir.path().join("vista");
     let vault = Vault::open(cell, &vault_dir).unwrap(/* test-only */);
     let n = note(2, "Nota v0.3.2", "corpo della nota v0.3.2");
@@ -278,7 +278,7 @@ fn v032_cell_migrates_roots_to_views_and_the_first_sync_adopts() {
     drop(vault);
 
     // reopen: the v12 migration runs
-    let cell = Cell::open(&db).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&db).unwrap(/* t */);
     let views = cell.vault_views().unwrap(/* test-only */);
     assert_eq!(views.len(), 1, "{views:?}");
     assert_eq!(

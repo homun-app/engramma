@@ -10,9 +10,12 @@ use std::time::Instant;
 fn main() {
     let n: usize = 10_000;
     let dir = tempfile::tempdir().expect(/* probe */ "tempdir");
-    let cell =
-        engramma_core::Cell::create(&dir.path().join("purge-probe.sqlite"), "bench", "bench")
-            .expect(/* probe */ "create");
+    let cell = engramma_core::Cell::create_unjudged(
+        &dir.path().join("purge-probe.sqlite"),
+        "bench",
+        "bench",
+    )
+    .expect(/* probe */ "create");
     let t = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* fixed */);
     let mut first = ulid::Ulid::nil();
     let mut started = Instant::now();

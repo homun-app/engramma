@@ -113,7 +113,7 @@ fn union_of(cells: &[&Cell]) -> BTreeMap<String, Op> {
 fn the_censored_supersede_keeps_its_identity_on_every_copy() {
     // A creates the cell and the original note
     let dir_a = test_dir();
-    let a = Cell::create(&dir_a.path().join("a.sqlite"), "id", "device-a").unwrap(/* t */);
+    let a = Cell::create_unjudged(&dir_a.path().join("a.sqlite"), "id", "device-a").unwrap(/* t */);
     let original = note(1, "la verità prima");
     let old_id = original.id;
     a.put_note(&original, "device-a").unwrap(/* t */);
@@ -303,7 +303,8 @@ impl Signer for FakeSigner {
 #[test]
 fn purge_compact_and_censorship_never_move_the_identity() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("p.sqlite"), "id", "device-a").unwrap(/* t */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("p.sqlite"), "id", "device-a").unwrap(/* t */);
     cell.set_signer(std::sync::Arc::new(FakeSigner {
         device: "fakesigningdevice".into(),
         key: [7; 32],
@@ -532,7 +533,7 @@ fn the_identity_never_moves_on_generated_histories_with(
     cut: f64,
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("g.sqlite"), "gen", "device-a")
+    let cell = Cell::create_unjudged(&dir.path().join("g.sqlite"), "gen", "device-a")
         .unwrap(/* t */);
     cell.set_signer(std::sync::Arc::new(FakeSigner {
         device: "fakesigningdevice".into(),

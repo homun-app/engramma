@@ -60,15 +60,15 @@ fn scene_cells(
     let root = dir.path().join(tag);
     std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
     for name in names {
-        Cell::create(&root.join("cells").join(format!("{name}.sqlite")), name, "cli")
+        Cell::create_unjudged(&root.join("cells").join(format!("{name}.sqlite")), name, "cli")
             .unwrap(/* t */);
         share_cell(&root, name).unwrap(/* t */);
     }
     // the guard watches; a SECOND handle writes, as another process would
-    let writer = Cell::open(&root.join("cells").join(format!("{}.sqlite", names[0])))
+    let writer = Cell::open_unjudged(&root.join("cells").join(format!("{}.sqlite", names[0])))
         .unwrap(/* t */);
     let other = names.last().filter(|last| **last != names[0]).map(|last| {
-        Cell::open(&root.join("cells").join(format!("{last}.sqlite"))).unwrap(/* t */)
+        Cell::open_unjudged(&root.join("cells").join(format!("{last}.sqlite"))).unwrap(/* t */)
     });
     let watch = DataVersionWatch::new(&root).unwrap(/* t */);
     (dir, watch, writer, other)

@@ -92,7 +92,7 @@ impl Fixture {
             .unwrap(/* t */);
         let reg_b = DeviceRegistry::open(dir_b.path()).unwrap(/* t */);
         reg_b.arrive_rows(&reg_a.rows_json()).unwrap(/* t */);
-        let cell = Cell::create(&dir_a.path().join("cells").join("memoria.sqlite"), "conv", "cli")
+        let cell = Cell::create_unjudged(&dir_a.path().join("cells").join("memoria.sqlite"), "conv", "cli")
                 .unwrap(/* t */);
         cell.put_note(&note(1, "la base di A"), "cli").unwrap(/* t */);
         let sync_id = share_cell(dir_a.path(), "memoria").unwrap(/* t */);
@@ -107,7 +107,7 @@ impl Fixture {
 
     /// A's side: the shared cell bound to A's registry, the signer armed.
     fn side_a(&self) -> SharedCell {
-        let cell = Cell::open(&self.dir_a.path().join("cells").join("memoria.sqlite"))
+        let cell = Cell::open_unjudged(&self.dir_a.path().join("cells").join("memoria.sqlite"))
             .unwrap(/* t */);
         let reg = DeviceRegistry::open(self.dir_a.path()).unwrap(/* t */);
         cell.set_signer(std::sync::Arc::new(DeviceSigner::new(&self.key_a)))

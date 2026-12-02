@@ -128,7 +128,7 @@ fn start_at(root: &std::path::Path, port: Option<u16>) -> Server {
 
 impl Server {
     fn cell(&self) -> Cell {
-        Cell::open(&self.root.join("cells/default.sqlite")).unwrap(/* t */)
+        Cell::open_unjudged(&self.root.join("cells/default.sqlite")).unwrap(/* t */)
     }
 
     fn propose(&self, body: &str) -> ulid::Ulid {

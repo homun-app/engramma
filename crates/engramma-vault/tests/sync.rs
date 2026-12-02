@@ -44,7 +44,7 @@ fn note(id: u16, title: &str, body: &str) -> Note {
 }
 
 fn setup(dir: &Path) -> Vault {
-    let cell = Cell::create(&dir.join("c.sqlite"), "t", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&dir.join("c.sqlite"), "t", "tester").unwrap(/* test-only */);
     let vault_dir = dir.join("vault");
     let vault = Vault::open(cell, &vault_dir).unwrap(/* test-only */);
     vault.init().unwrap(/* test-only */);
@@ -654,7 +654,7 @@ fn obsidian_import_reads_the_header_too() {
         "---\ntitle: Nuova da file\ntags: [frutta]\naliases: [Nuova]\n---\n[[Fabio]] ama i fichi.\n",
     )
     .unwrap(/* test-only */);
-    let cell = engramma_core::Cell::create(&dir.path().join("c.sqlite"), "t", "t")
+    let cell = engramma_core::Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t")
         .unwrap(/* test-only */);
     let s = engramma_core::port::import_obsidian(&cell, &src, "t")
         .unwrap(/* test-only */);

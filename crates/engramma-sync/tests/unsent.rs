@@ -101,7 +101,7 @@ async fn an_unsendable_op_is_a_summary_row_and_an_event_without_note_text() {
         let reg_b = DeviceRegistry::open(dir_b.path()).unwrap(/* t */);
         reg_b.arrive_rows(&reg_a.rows_json()).unwrap(/* t */);
         // A: the cell, the notes, the share, the adopt (signed)
-        let cell = Cell::create(
+        let cell = Cell::create_unjudged(
             &dir_a.path().join("cells").join("memoria.sqlite"),
             "conv",
             "cli",

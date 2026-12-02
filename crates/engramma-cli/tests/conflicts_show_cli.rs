@@ -120,7 +120,7 @@ fn sync(a: &engramma_core::Cell, b: &engramma_core::Cell) {
 fn conflicts_show_reads_the_quarantined_copy() {
     let root = common::test_dir();
     std::fs::create_dir(root.path().join("cells")).unwrap(/* t */);
-    let a = engramma_core::Cell::create(
+    let a = engramma_core::Cell::create_unjudged(
         &root.path().join("cells").join("a.sqlite"),
         "memoria",
         "user",

@@ -432,7 +432,7 @@ impl Session<'_> {
 // --- the engine, by hand: the CLI proposes nothing (that is the assistants' job) ---
 
 fn open(root: &Path) -> Cell {
-    Cell::open(&root.join("cells/default.sqlite")).unwrap(/* t */)
+    Cell::open_unjudged(&root.join("cells/default.sqlite")).unwrap(/* t */)
 }
 
 /// A note of the session's English data, as an assistant proposes it.

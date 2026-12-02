@@ -67,7 +67,7 @@ fn note_of(id: u16, body: &str) -> Note {
 /// `supersedes` row.
 fn decided_stage(name: &str) -> (tempfile::TempDir, Cell, Ulid, Ulid) {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join(name), "p", "tester").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&dir.path().join(name), "p", "tester").unwrap(/* t */);
     let target = note_of(1, "la nota che il mondo vede");
     let mut proposal = note_of(2, "la rettifica che la corregge");
     proposal.status = Status::Quarantined;
@@ -165,7 +165,7 @@ fn the_target_half_of_a_decide_does_not_replay_over_the_purge_of_the_proposal_se
         .find(|op| op.kind == OpKind::PutNote)
         .cloned()
         .unwrap(/* the stage wrote one */);
-    let writer = Cell::create(
+    let writer = Cell::create_unjudged(
         &(_dir.path().join("scrittore-14903.sqlite")),
         "p",
         "tester",
@@ -227,7 +227,7 @@ fn the_proposal_half_of_a_decide_does_not_replay_over_the_purge_of_the_target() 
         .find(|op| op.kind == OpKind::Propose)
         .cloned()
         .unwrap(/* the stage wrote one */);
-    let writer = Cell::create(
+    let writer = Cell::create_unjudged(
         &(_dir.path().join("scrittore-bersaglio.sqlite")),
         "p",
         "tester",
@@ -270,7 +270,7 @@ fn the_proposal_half_of_a_decide_does_not_replay_over_the_purge_of_the_target() 
 #[test]
 fn the_old_half_of_a_supersede_does_not_replay_over_the_purge_of_the_new() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("supersede-purga.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("supersede-purga.sqlite"), "p", "tester")
         .unwrap(/* t */);
     let old = note_of(1, "la nota vecchia");
     let mut new = note_of(2, "la nota nuova");
@@ -315,7 +315,7 @@ fn the_old_half_of_a_supersede_does_not_replay_over_the_purge_of_the_new() {
 #[test]
 fn a_link_arriving_after_the_purge_of_an_endpoint_does_not_recreate_the_edge() {
     let dir = test_dir();
-    let writer = Cell::create(&dir.path().join("scrittore.sqlite"), "p", "tester")
+    let writer = Cell::create_unjudged(&dir.path().join("scrittore.sqlite"), "p", "tester")
         .unwrap(/* t */);
     // the cited note: the edge's `note_id` — the note that declares it.
     // The endpoints stay ENTITIES (an edge between entities checks no
@@ -335,7 +335,7 @@ fn a_link_arriving_after_the_purge_of_an_endpoint_does_not_recreate_the_edge() {
 
     // the reader holds the note, purges it, and only then receives the
     // link
-    let reader = Cell::create(&dir.path().join("lettore.sqlite"), "p", "tester")
+    let reader = Cell::create_unjudged(&dir.path().join("lettore.sqlite"), "p", "tester")
         .unwrap(/* t */);
     for op in writer.ops().unwrap(/* t */).iter().skip(1) {
         if op.kind == OpKind::PutNote {
@@ -377,7 +377,7 @@ fn a_link_arriving_after_the_purge_of_an_endpoint_does_not_recreate_the_edge() {
 #[test]
 fn an_unlink_of_an_edge_that_cited_a_purged_note_does_not_wait() {
     let dir = test_dir();
-    let writer = Cell::create(&dir.path().join("scollega-scr.sqlite"), "p", "tester")
+    let writer = Cell::create_unjudged(&dir.path().join("scollega-scr.sqlite"), "p", "tester")
         .unwrap(/* t */);
     let left = note_of(1, "un capo del legame che finisce");
     let right = note_of(2, "l'altro capo del legame che finisce");
@@ -395,7 +395,7 @@ fn an_unlink_of_an_edge_that_cited_a_purged_note_does_not_wait() {
     let edge_id = writer.link(&edge, "tester").unwrap(/* t */);
     writer.unlink(&edge_id, "tester").unwrap(/* t */);
 
-    let reader = Cell::create(&dir.path().join("scollega-leg.sqlite"), "p", "tester")
+    let reader = Cell::create_unjudged(&dir.path().join("scollega-leg.sqlite"), "p", "tester")
         .unwrap(/* t */);
     for op in writer.ops().unwrap(/* t */).iter().skip(1) {
         if op.kind == OpKind::PutNote {
@@ -453,7 +453,7 @@ fn an_unlink_of_an_edge_that_cited_a_purged_note_does_not_wait() {
 #[test]
 fn a_propose_for_a_purged_target_keeps_its_queue_row_and_names_nothing_purged() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("proposta-purga.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("proposta-purga.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let target = note_of(1, "la nota che il mondo correggeva");
     let mut proposal = note_of(2, "la rettifica orfana");

@@ -54,7 +54,7 @@ fn vault_files() -> Vec<PathBuf> {
 
 fn golden_cell() -> (tempfile::TempDir, Cell) {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("famiglia.sqlite"), "famiglia", "golden")
+    let cell = Cell::create_unjudged(&dir.path().join("famiglia.sqlite"), "famiglia", "golden")
         .unwrap(/* test-only */);
     for f in vault_files() {
         let text = std::fs::read_to_string(&f).unwrap(/* test-only */);

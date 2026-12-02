@@ -85,11 +85,11 @@ impl Pair {
     }
 
     fn cell_of_a(&self) -> Cell {
-        Cell::open(&self.dir_a.path().join("cells").join("memoria.sqlite")).unwrap(/* t */)
+        Cell::open_unjudged(&self.dir_a.path().join("cells").join("memoria.sqlite")).unwrap(/* t */)
     }
 
     fn cell_of_b(&self) -> Cell {
-        Cell::open(&self.dir_b.path().join("cells").join("memoria.sqlite")).unwrap(/* t */)
+        Cell::open_unjudged(&self.dir_b.path().join("cells").join("memoria.sqlite")).unwrap(/* t */)
     }
 }
 
@@ -112,7 +112,7 @@ async fn pairing_and_sync_ride_the_relay_and_the_summary_says_so() {
                 let reg =
                     engramma_sync::registry::DeviceRegistry::open(p.dir_a.path()).unwrap(/* t */);
                 reg.create_first(&p.key_a, "portatile").unwrap(/* t */);
-                let cell = Cell::create(
+                let cell = Cell::create_unjudged(
                 &p.dir_a.path().join("cells").join("memoria.sqlite"),
                 "conv",
                 "cli",
@@ -303,7 +303,7 @@ async fn no_relay_fails_the_same_round_cleanly() {
                 .unwrap(/* t */)
                 .arrive_rows(&reg.rows_json())
                 .unwrap(/* t */);
-            let cell = Cell::create(
+            let cell = Cell::create_unjudged(
                 &p.dir_a.path().join("cells").join("memoria.sqlite"),
                 "conv",
                 "cli",

@@ -70,11 +70,11 @@ fn two_processes_share_one_cell_without_lost_writes_or_locks() {
     let dir = test_dir();
     let path = dir.path().join("c.sqlite");
     if let Ok(child_path) = std::env::var("ENGRAMMA_TWO_WRITERS") {
-        let cell = Cell::open(std::path::Path::new(&child_path)).unwrap(/* t */);
+        let cell = Cell::open_unjudged(std::path::Path::new(&child_path)).unwrap(/* t */);
         child(&cell);
         return;
     }
-    let cell = Cell::create(&path, "t", "t").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* t */);
     cell.set_policy(serde_json::json!({ "write": "propose" }), "t")
         .unwrap(/* t */);
     let exe = std::env::current_exe().unwrap(/* t */);
@@ -97,7 +97,7 @@ fn two_processes_share_one_cell_without_lost_writes_or_locks() {
     assert!(status.success(), "the child writer failed: {status}");
 
     // nothing lost: reopen (a fresh HLC and view of the file) and count
-    let cell = Cell::open(&path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* t */);
     let ops = cell.ops().unwrap(/* t */);
     assert_eq!(
         ops.len(),

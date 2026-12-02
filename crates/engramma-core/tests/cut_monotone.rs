@@ -98,8 +98,7 @@ struct Stage {
 
 fn accepted_proposal(prefix: &str) -> Stage {
     let dir = common::test_dir();
-    let cell =
-        Cell::create(&dir.path().join(format!("{prefix}.sqlite")), "p", "n1").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&dir.path().join(format!("{prefix}.sqlite")), "p", "n1").unwrap(/* t */);
     cell.put_note(&note_of(1, "nota qualunque"), "user").unwrap(/* t */);
     cell.set_policy(serde_json::json!({ "write": "propose" }), "cli").unwrap(/* t */);
     let out = cell
@@ -505,7 +504,7 @@ fn assert_repaired(cell: &Cell, pid: &Ulid, ctx: &str) {
 #[test]
 fn the_migration_rebuilds_from_the_copy_file() {
     let d = damaged_cell("ripara-copia", true);
-    let cell = Cell::open(&d.path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&d.path).unwrap(/* t */);
     assert_eq!(
         registered_cut(&cell),
         5,
@@ -530,7 +529,7 @@ fn the_migration_rebuilds_from_the_copy_file() {
 #[test]
 fn without_the_copy_file_the_corner_is_declared() {
     let d = damaged_cell("ripara-angolo", false);
-    let cell = Cell::open(&d.path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&d.path).unwrap(/* t */);
     assert_eq!(
         registered_cut(&cell),
         5,
@@ -568,7 +567,7 @@ fn without_the_copy_file_the_corner_is_declared() {
 #[test]
 fn with_the_copy_file_the_corner_is_not() {
     let d = damaged_cell("ripara-angolo-copia", true);
-    let cell = Cell::open(&d.path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&d.path).unwrap(/* t */);
     assert_eq!(registered_cut(&cell), 5);
     assert_repaired(&cell, &d.pid, "from the copy file");
 }
@@ -589,7 +588,7 @@ fn a_backward_cut_nobody_wrote_over_declares_no_corner() {
     drop(raw);
     let pid = s.pid;
     drop(s.cell);
-    let cell = Cell::open(&path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* t */);
     assert_eq!(
         registered_cut(&cell),
         h,
@@ -625,7 +624,7 @@ fn a_cell_whose_cut_never_went_back_is_left_alone() {
     let raw = rusqlite::Connection::open(&path).unwrap(/* t */);
     raw.execute("UPDATE meta SET value = '23' WHERE key = 'schema_version'", []).unwrap(/* t */);
     drop(raw);
-    let cell = Cell::open(&path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* t */);
     assert_eq!(registered_cut(&cell), h, "the record did not move");
     let marker: Vec<String> = cell
         .debug_column("SELECT value FROM meta WHERE key = 'cut_repair_corner'")

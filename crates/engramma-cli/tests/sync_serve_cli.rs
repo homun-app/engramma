@@ -402,7 +402,7 @@ fn serve_receives_and_converges_beside_a_second_writer() {
         let a = Root::new("srv-a");
         let b = Root::new("srv-b");
         // a cell on A, shared
-        let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
         for i in 1..=3_u16 {
             cell.put_note(&note(i, &format!("corpo {i}")), "cli").unwrap(/* t */);
         }
@@ -451,8 +451,8 @@ fn serve_receives_and_converges_beside_a_second_writer() {
         std::thread::sleep(Duration::from_secs(4));
         let _ = run(&b.root, &["--json", "sync", "run", "--no-relay"]);
         // the three copies of the truth agree: A, B, and A's own verify
-        let ca = Cell::open(&a.cell_path("memoria")).unwrap(/* t */);
-        let cb = Cell::open(&b.cell_path("memoria")).unwrap(/* t */);
+        let ca = Cell::open_unjudged(&a.cell_path("memoria")).unwrap(/* t */);
+        let cb = Cell::open_unjudged(&b.cell_path("memoria")).unwrap(/* t */);
         assert_eq!(
             ca.replicated_digest().unwrap(/* t */),
             cb.replicated_digest().unwrap(/* t */),
@@ -473,7 +473,7 @@ fn a_direct_pass_says_diretta_in_json_and_direct_on_the_line() {
     bounded("via_diretta", 300, || {
         let a = Root::new("via-a");
         let b = Root::new("via-b");
-        let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
         cell.put_note(&note(1, "la base comune"), "cli").unwrap(/* t */);
         drop(cell);
         let (ok, _, err) = run(&a.root, &["sync", "share", "memoria"]);
@@ -535,7 +535,7 @@ fn the_blind_node_carries_and_forgets() {
         let node_root = node_dir.path().join("node");
         std::fs::create_dir_all(&node_root).unwrap(/* t */);
         // the cell with a SECRET body (the needle the node must never hold)
-        let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
         let secret = note(7, "il segreto quokkaviola del nodo cieco");
         let secret_id = secret.id;
         for n in [note(5, "nota pubblica"), secret, note(9, "altra nota")] {
@@ -657,7 +657,7 @@ fn three_devices_concurrent_and_one_returns() {
         let a = Root::new("tri-a");
         let b = Root::new("tri-b");
         let c = Root::new("tri-c");
-        let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
         cell.put_note(&note(1, "la base comune"), "cli").unwrap(/* t */);
         drop(cell);
         run(&a.root, &["sync", "share", "memoria"]);
@@ -721,7 +721,7 @@ fn three_devices_concurrent_and_one_returns() {
             let d: Vec<String> = [&a, &b, &c]
                 .iter()
                 .map(|r| {
-                    Cell::open(&r.cell_path("memoria"))
+                    Cell::open_unjudged(&r.cell_path("memoria"))
                     .unwrap(/* t */)
                     .replicated_digest()
                     .unwrap(/* t */)
@@ -736,7 +736,8 @@ fn three_devices_concurrent_and_one_returns() {
         if digests[0] != digests[1] {
             use std::collections::BTreeSet;
             let ids_of = |root: &std::path::PathBuf| -> BTreeSet<String> {
-                let c = Cell::open(&root.join("cells").join("memoria.sqlite")).unwrap(/* t */);
+                let c =
+                    Cell::open_unjudged(&root.join("cells").join("memoria.sqlite")).unwrap(/* t */);
                 c.debug_column("SELECT op_id FROM ops")
                     .unwrap_or_default()
                     .into_iter()
@@ -750,7 +751,7 @@ fn three_devices_concurrent_and_one_returns() {
         assert_eq!(digests[1], digests[2], "C caught up (rounds {rounds})");
         for r in [&a, &b, &c] {
             assert!(
-                Cell::open(&r.cell_path("memoria"))
+                Cell::open_unjudged(&r.cell_path("memoria"))
             .unwrap(/* t */)
             .verify()
             .unwrap(/* t */)
@@ -773,7 +774,7 @@ fn digests_of(roots: &[&Root]) -> Vec<String> {
     roots
         .iter()
         .map(|r| {
-            Cell::open(&r.cell_path("memoria"))
+            Cell::open_unjudged(&r.cell_path("memoria"))
                 .unwrap(/* t */)
                 .replicated_digest()
                 .unwrap(/* t */)
@@ -787,7 +788,7 @@ fn the_removal_rotates_and_the_removed_stays_out() {
         let a = Root::new("rem-a");
         let b = Root::new("rem-b");
         let c = Root::new("rem-c");
-        let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
         cell.put_note(&note(1, "la base comune"), "cli").unwrap(/* t */);
         drop(cell);
         run(&a.root, &["sync", "share", "memoria"]);
@@ -889,13 +890,13 @@ fn the_removal_rotates_and_the_removed_stays_out() {
             raw.try_into().expect(/* 32 */ "the sync id")
         };
         let a_shared = engramma_sync::sharedcell::SharedCell::new(
-            Cell::open(&a.cell_path("memoria")).unwrap(/* t */),
+            Cell::open_unjudged(&a.cell_path("memoria")).unwrap(/* t */),
             engramma_sync::registry::DeviceRegistry::open(&a.root).unwrap(/* t */),
             sync_id,
             &a.root,
         );
         let c_shared = engramma_sync::sharedcell::SharedCell::new(
-            Cell::open(&c.cell_path("memoria")).unwrap(/* t */),
+            Cell::open_unjudged(&c.cell_path("memoria")).unwrap(/* t */),
             engramma_sync::registry::DeviceRegistry::open(&c.root).unwrap(/* t */),
             sync_id,
             &c.root,
@@ -946,7 +947,7 @@ fn the_short_code_pairs_and_the_second_attempt_burns() {
         let node_root = node_dir.path().join("node");
         std::fs::create_dir_all(&node_root).unwrap(/* t */);
         // the cell on A, shared
-        let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
         cell.put_note(&note(3, "la nota del codice"), "cli").unwrap(/* t */);
         drop(cell);
         run(&a.root, &["sync", "share", "memoria"]);
@@ -1079,11 +1080,11 @@ fn the_short_code_pairs_and_the_second_attempt_burns() {
         let (ok, out, _) = run(&a.root, &["--json", "devices", "list"]);
         assert!(ok && out.contains("mac"), "B entered: {out}");
         assert!(
-            Cell::open(&b.cell_path("memoria"))
+            Cell::open_unjudged(&b.cell_path("memoria"))
                 .unwrap(/* t */)
                 .replicated_digest()
                 .unwrap(/* t */)
-                == Cell::open(&a.cell_path("memoria"))
+                == Cell::open_unjudged(&a.cell_path("memoria"))
                     .unwrap(/* t */)
                     .replicated_digest()
                     .unwrap(/* t */),
@@ -1153,7 +1154,7 @@ fn the_write_to_read_latency() {
     let a = Root::new("lat-a");
     let b = Root::new("lat-b");
     // the shared cell, paired the real way
-    let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
     cell.put_note(&note(1, "la base"), "cli").unwrap(/* t */);
     drop(cell);
     run(&a.root, &["sync", "share", "memoria"]);
@@ -1202,7 +1203,7 @@ fn the_write_to_read_latency() {
         // the write is SIGNED, as every local write of the sync era (the
         // CLI arms the signer; an unsigned write would be refused by B's
         // gate — and rightly so)
-        let cell = Cell::open(&a.cell_path("memoria")).unwrap(/* t */);
+        let cell = Cell::open_unjudged(&a.cell_path("memoria")).unwrap(/* t */);
         cell.set_signer(std::sync::Arc::new(engramma_sync::arrival::DeviceSigner::new(
             &engramma_sync::device::DeviceKey::load_or_create(&a.root).unwrap(/* t */),
         )))
@@ -1265,7 +1266,7 @@ fn the_write_to_read_latency() {
 fn the_serve_cycle_pushes_a_second_process_write() {
     let a = Root::new("push-a");
     let b = Root::new("push-b");
-    let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
     cell.put_note(&note(1, "la base"), "cli").unwrap(/* t */);
     drop(cell);
     run(&a.root, &["sync", "share", "memoria"]);
@@ -1389,7 +1390,7 @@ impl ServedPair {
     fn new(tag_a: &str, tag_b: &str) -> Self {
         let a = Root::new(tag_a);
         let b = Root::new(tag_b);
-        let cell = Cell::create(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&a.cell_path("memoria"), "memoria", "cli").unwrap(/* t */);
         cell.put_note(&note(1, "la base"), "cli").unwrap(/* t */);
         drop(cell);
         run(&a.root, &["sync", "share", "memoria"]);

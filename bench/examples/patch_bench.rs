@@ -14,9 +14,12 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(10_000);
     let dir = tempfile::tempdir().expect(/* bench */ "tempdir");
-    let cell =
-        engramma_core::Cell::create(&dir.path().join("patch-bench.sqlite"), "bench", "bench")
-            .expect(/* bench */ "create");
+    let cell = engramma_core::Cell::create_unjudged(
+        &dir.path().join("patch-bench.sqlite"),
+        "bench",
+        "bench",
+    )
+    .expect(/* bench */ "create");
     let t = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* fixed */);
     let mut ids: Vec<ulid::Ulid> = Vec::with_capacity(n);
     for i in 0..n {

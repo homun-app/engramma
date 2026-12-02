@@ -39,7 +39,7 @@ fn note(n: u16, body: &str) -> Note {
 /// The compaction cut in force: 0 when the cell never compacted (the
 /// checkpoint row lives in `snapshots`, file or no file).
 fn cut_of(path: &std::path::Path) -> i64 {
-    let cell = Cell::open(path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(path).unwrap(/* t */);
     cell.debug_column("SELECT CAST(COALESCE(MAX(seq), 0) AS TEXT) FROM snapshots")
         .unwrap(/* t */)
         .first()
@@ -54,7 +54,7 @@ fn compact_without_the_switch_refuses_and_moves_nothing() {
     std::fs::create_dir_all(&cells).unwrap(/* t */);
     let db = cells.join("gate.sqlite");
     {
-        let cell = Cell::create(&db, "gate", "test").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&db, "gate", "test").unwrap(/* t */);
         cell.put_note(&note(1, "una nota [[Roma]]"), "test").unwrap(/* t */);
         cell.put_note(&note(2, "un'altra [[Roma]]"), "test").unwrap(/* t */);
     }

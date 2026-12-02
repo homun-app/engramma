@@ -1183,22 +1183,25 @@ impl EngineHandle {
             return Ok(cell.clone());
         }
         let path = self.cell_path(name)?;
+        // v0.7.0 (tappa 3): the cell opens through the root's FACTORY —
+        // `engramma_core::RootCells` — and the judge comes with the open,
+        // created or not (the two roads below used to arm it by hand)
+        let cells = engramma_core::RootCells::new(&self.root, self.grants.as_judge());
         let cell = if create {
             if path.exists() {
-                CoreCell::open(&path).map_err(cell_error)?
+                cells.open(&path).map_err(cell_error)?
             } else {
                 std::fs::create_dir_all(path.parent().unwrap_or(&self.root))
                     .map_err(|e| transport_err("IO", e))?;
                 // v0.7.0: `init` asks `scrivi` on the cell — a host actor
                 // that holds nothing does not create it (NOT_GRANTED)
-                CoreCell::create_with_judge(&path, name, &self.actor, Some(self.grants.as_judge()))
-                    .map_err(cell_error)?
+                cells.create(&path, name, &self.actor).map_err(cell_error)?
             }
         } else {
             if !path.exists() {
                 return Err(not_found(format!("no such cell: {name}")));
             }
-            CoreCell::open(&path).map_err(cell_error)?
+            cells.open(&path).map_err(cell_error)?
         };
         self.cells
             .lock()
@@ -1383,11 +1386,9 @@ impl Task for CellOpenTask {
         arm_shared_signer(&self.handle.root, &cell, &self.name);
         // v0.7.0 (DESIGN § 8.7): every local write of this cell is judged
         // before the operation exists — an action the actor does not hold
-        // on the cell answers NOT_GRANTED, nothing written
-        let judge = self.handle.grants.as_judge();
-        if let Err(e) = cell.set_judge(judge) {
-            return Err(cell_error(e));
-        }
+        // on the cell answers NOT_GRANTED, nothing written. The judge came
+        // with the open (tappa 3: the factory arms it, `RootCells::open`,
+        // and a cell taken from the cache was armed when it entered it)
         // v0.6.3 (C5.3): and again at every WRITE, when the registry moved
         // under the open cell — a share by the CLI in another process
         // arms the first write after it. ENGRAMMA_BENCH_NO_SIGNER_GATE

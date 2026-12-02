@@ -58,7 +58,7 @@ fn bench(n: u32) {
     let reg = DeviceRegistry::open(dir.path()).unwrap(/* t */);
     reg.create_first(&key, "portatile").unwrap(/* t */);
     let build_t0 = std::time::Instant::now();
-    let cell = Cell::create(&dir.path().join("cells").join("memoria.sqlite"), "conv", "cli")
+    let cell = Cell::create_unjudged(&dir.path().join("cells").join("memoria.sqlite"), "conv", "cli")
         .unwrap(/* t */);
     for i in 1..=n {
         cell.put_note(&note(i, &format!("corpo della nota {i}")), "cli")
@@ -72,7 +72,7 @@ fn bench(n: u32) {
     drop(cell);
     let build = build_t0.elapsed();
     let shared = SharedCell::new(
-        Cell::open(&dir.path().join("cells").join("memoria.sqlite")).unwrap(/* t */),
+        Cell::open_unjudged(&dir.path().join("cells").join("memoria.sqlite")).unwrap(/* t */),
         DeviceRegistry::open(dir.path()).unwrap(/* t */),
         sync_id,
         dir.path(),

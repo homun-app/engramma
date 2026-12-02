@@ -1470,7 +1470,12 @@ fn share_cell(root: &Path, cell: &str) -> SResult<ShareView> {
     if !path.exists() {
         return Err(ServiceError::NotFound(format!("the cell \"{cell}\"")));
     }
-    let c = engramma_core::Cell::open(&path).map_err(ServiceError::io)?;
+    // v0.7.0 (tappa 3): the cell opens through the root's factory, with
+    // the root's judge — the adopt below is judged like every write
+    let c = sharedcell::cells_of(root)
+        .map_err(ServiceError::io)?
+        .open(&path)
+        .map_err(ServiceError::io)?;
     let dk = DeviceKey::load_or_create(root).map_err(ServiceError::io)?;
     let reg = DeviceRegistry::open(root).map_err(ServiceError::io)?;
     if reg.live_members().map_err(ServiceError::io)?.is_empty() {

@@ -64,7 +64,7 @@ fn cut_at(cell: &Cell, cut: i64) {
 #[test]
 fn purge_of_the_new_note_leaves_the_old_ones_history_whole() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("sonda.sqlite"), "p", "test")
+    let cell = Cell::create_unjudged(&dir.path().join("sonda.sqlite"), "p", "test")
         .unwrap(/* t */);
     let old = common::base_note(1, "la prima mano [[Roma]]");
     cell.put_note(&old, "user:test").unwrap(/* t */);
@@ -124,7 +124,7 @@ fn purge_of_the_new_note_leaves_the_old_ones_history_whole() {
 #[test]
 fn compact_then_purge_of_the_new_note_succeeds() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("chirurgo.sqlite"), "p", "test")
+    let cell = Cell::create_unjudged(&dir.path().join("chirurgo.sqlite"), "p", "test")
         .unwrap(/* t */);
     let old = common::base_note(1, "la prima mano [[Roma]]");
     cell.put_note(&old, "user:test").unwrap(/* t */);
@@ -175,7 +175,7 @@ fn compact_then_purge_of_the_new_note_succeeds() {
 #[test]
 fn purge_of_the_old_note_leaves_the_new_ones_history_whole() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("sup-volta.sqlite"), "p", "test")
+    let cell = Cell::create_unjudged(&dir.path().join("sup-volta.sqlite"), "p", "test")
         .unwrap(/* t */);
     let old = common::base_note(1, "la vecchia [[Roma]]");
     cell.put_note(&old, "user:test").unwrap(/* t */);
@@ -212,7 +212,7 @@ fn purge_of_the_old_note_leaves_the_new_ones_history_whole() {
 #[test]
 fn purge_of_the_proposal_leaves_the_targets_history_whole() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("dec-p.sqlite"), "p", "test")
+    let cell = Cell::create_unjudged(&dir.path().join("dec-p.sqlite"), "p", "test")
         .unwrap(/* t */);
     cell.set_policy(serde_json::json!({ "write": "propose" }), "test")
         .unwrap(/* t */);
@@ -278,7 +278,7 @@ fn purge_of_the_proposal_leaves_the_targets_history_whole() {
 #[test]
 fn purge_of_the_target_leaves_the_proposals_history_whole() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("dec-t.sqlite"), "p", "test")
+    let cell = Cell::create_unjudged(&dir.path().join("dec-t.sqlite"), "p", "test")
         .unwrap(/* t */);
     cell.set_policy(serde_json::json!({ "write": "propose" }), "test")
         .unwrap(/* t */);
@@ -329,7 +329,7 @@ fn purge_of_the_target_leaves_the_proposals_history_whole() {
 #[test]
 fn purge_of_the_target_leaves_the_queued_proposal_whole() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("prop-t.sqlite"), "p", "test")
+    let cell = Cell::create_unjudged(&dir.path().join("prop-t.sqlite"), "p", "test")
         .unwrap(/* t */);
     cell.set_policy(serde_json::json!({ "write": "propose" }), "test")
         .unwrap(/* t */);
@@ -374,7 +374,7 @@ fn purge_of_the_target_leaves_the_queued_proposal_whole() {
 #[test]
 fn purge_of_an_endpoint_leaves_the_other_notes_whole() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("link.sqlite"), "p", "test")
+    let cell = Cell::create_unjudged(&dir.path().join("link.sqlite"), "p", "test")
         .unwrap(/* t */);
     let left = common::base_note(1, "l'estremo di sinistra [[Roma]]");
     let right = common::base_note(2, "l'estremo di destra [[Roma]]");

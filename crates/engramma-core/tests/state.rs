@@ -39,7 +39,8 @@ fn note(id: u16, body: &str, confidence: Confidence, status: Status) -> Note {
 
 fn cell() -> (tempfile::TempDir, Cell) {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* test-only */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* test-only */);
     (dir, cell)
 }
 

@@ -598,7 +598,7 @@ fn the_v23_migration_rebuilds_the_anchor_of_a_checkpoint_cell() {
     }
     // la riapertura: la migrazione v23 gira sul checkpoint (rollback,
     // nessun file) e la purga del bersaglio riesce con la coda intatta
-    let cell = Cell::open(&path).unwrap(/* t */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* t */);
     let pid = nid(10);
     assert_eq!(
         cell.get(&pid).unwrap(/* t */).status,

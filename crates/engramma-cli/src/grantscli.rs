@@ -34,31 +34,36 @@ pub struct RootGrants {
 }
 
 /// Open the grants registry of a data-root — creating it, and its era (the
-/// basic concession of «personale libero») when the root has none — with
-/// the judge the cells hold.
+/// basic concession of «personale libero») when the root has none — with the
+/// judge the cells hold, and the factory that opens the root's cells under
+/// it (v0.7.0, tappa 3: every cell the CLI opens goes through it).
 ///
 /// # Errors
 /// [`CliError::internal`] when the registry or the judge cannot be built.
 pub fn open_root_grants(root: &Path, key: &DeviceKey) -> Result<RootGrants, CliError> {
     let signer = Arc::new(DeviceSigner::new(key));
-    let mut registry = GrantRegistry::open(root).map_err(CliError::from_registry)?;
-    if registry
-        .era_ms()
-        .map_err(CliError::from_registry)?
-        .is_none()
-    {
-        registry
-            .open_the_era(signer.as_ref())
-            .map_err(CliError::from_registry)?;
-    }
-    let registry = Arc::new(Mutex::new(registry));
-    let handle =
-        PolicyHandle::for_registry(Arc::clone(&registry)).map_err(CliError::from_registry)?;
+    let grants =
+        engramma_core::RootGrants::open(root, signer.as_ref()).map_err(CliError::from_registry)?;
     Ok(RootGrants {
-        registry,
-        handle,
+        registry: grants.registry,
+        handle: grants.handle,
         signer,
     })
+}
+
+impl RootGrants {
+    /// The factory of this root's cells: the cells the CLI opens, under the
+    /// root's judge.
+    ///
+    /// # Errors
+    /// [`CliError`] as the open of a cell, when the root's registry cannot
+    /// be read.
+    pub fn open_cell(&self, root: &Path, path: &Path) -> Result<Cell, CliError> {
+        let judge = self.handle.as_judge();
+        engramma_core::RootCells::new(root, judge)
+            .open(path)
+            .map_err(|e| crate::open_cell_error(path, e))
+    }
 }
 
 impl CliError {
@@ -77,17 +82,10 @@ impl CliError {
     }
 }
 
-/// Install the root's judge on an open cell (the cells a surface opens are
-/// judged from then on).
-///
-/// # Errors
-/// [`CliError::Db`] through `CellError` when the cell's lock is poisoned.
-pub fn arm_judge(cell: &Cell, root: &Path, key: &DeviceKey) -> Result<(), CliError> {
-    let grants = open_root_grants(root, key)?;
-    cell.set_judge(grants.handle.as_judge())
-        .map_err(CliError::from)?;
-    Ok(())
-}
+// v0.7.0 (tappa 3): the arming of the judge is the factory's
+// (`engramma_core::RootCells::open`, reached through `RootGrants::open_cell`)
+// — the point per surface that `arm_judge` was is gone, and with it the
+// place to forget it.
 
 /// v0.7.0: `oauth approve` is also the linking — the grant becomes a tool
 /// with its concessions (`engramma_mcp::grants::link_grant`: `leggi` on the
@@ -942,7 +940,7 @@ mod tests {
         let path = root.join("cells").join("mem.sqlite");
         std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
         {
-            Cell::create(&path, "mem", "user@cli").expect(/* t */ "the cell");
+            Cell::create_unjudged(&path, "mem", "user@cli").expect(/* t */ "the cell");
         }
         // the CLI's own road: `open_cell` is `open_cell_armed`
         let cell = crate::open_cell_armed(&path).expect(/* t */ "the open");

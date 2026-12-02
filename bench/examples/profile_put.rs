@@ -58,7 +58,7 @@ fn main() {
         let db = dir
             .path()
             .join(format!("prof-{}.sqlite", label.replace(' ', "-")));
-        let cell = Cell::create(&db, "prof", "bench").expect(/* fresh */ "create");
+        let cell = Cell::create_unjudged(&db, "prof", "bench").expect(/* fresh */ "create");
         if signed {
             let root = tempfile::tempdir().expect(/* t */ "tempdir");
             let key = engramma_sync::device::DeviceKey::load_or_create(root.path())

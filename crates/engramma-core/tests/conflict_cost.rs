@@ -54,7 +54,7 @@ fn note(id: u32, body: &str) -> Note {
 /// A cell whose clock reads a wall the bench MOVES between writes, so
 /// the HLCs follow the script (who writes first, who is concurrent).
 fn bench_cell(name: &str, dir: &std::path::Path) -> (Cell, Arc<AtomicU64>) {
-    let cell = Cell::create(&dir.join(format!("{name}.sqlite")), "bench", "bench").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&dir.join(format!("{name}.sqlite")), "bench", "bench").unwrap(/* t */);
     let wall = Arc::new(AtomicU64::new(K));
     let w = Arc::clone(&wall);
     cell.inject_clock(engramma_core::hlc::HlcClock::new(

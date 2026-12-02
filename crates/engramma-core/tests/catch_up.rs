@@ -92,7 +92,7 @@ fn the_first_open_for_writing_rebuilds_it_and_the_audit_is_green() {
     let dir = common::test_dir();
     let path = a_copy(&dir);
     {
-        let cell = Cell::open(&path).expect(/* t */ "opens for writing");
+        let cell = Cell::open_unjudged(&path).expect(/* t */ "opens for writing");
         assert_eq!(
             status_of(&cell, &the_proposal()),
             "deleted",
@@ -121,9 +121,9 @@ fn the_first_open_for_writing_rebuilds_it_and_the_audit_is_green() {
 fn the_second_open_touches_nothing() {
     let dir = common::test_dir();
     let path = a_copy(&dir);
-    drop(Cell::open(&path).expect(/* t */ "the first open"));
+    drop(Cell::open_unjudged(&path).expect(/* t */ "the first open"));
     let after_the_first = bytes_of(&path);
-    let cell = Cell::open(&path).expect(/* t */ "the second open");
+    let cell = Cell::open_unjudged(&path).expect(/* t */ "the second open");
     assert_eq!(
         cell.catch_up().expect(/* t */ "nothing to do"),
         0,
@@ -138,7 +138,7 @@ fn the_second_open_touches_nothing() {
 #[test]
 fn a_cell_born_today_never_awaits() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("nuova.sqlite"), "nuova", "t")
+    let cell = Cell::create_unjudged(&dir.path().join("nuova.sqlite"), "nuova", "t")
         .expect(/* t */ "the cell");
     let vr = cell.verify().expect(/* t */ "verify");
     assert!(vr.ok(), "{:?}", vr.mismatch);
@@ -233,7 +233,7 @@ fn the_rebuild_takes_every_note_of_the_cell() {
     // …and the first open for writing is that same work
     drop(cell);
     leave_an_old_row(&shapes.under_a_lapide);
-    let cell = Cell::open(&path).expect(/* t */ "opens for writing");
+    let cell = Cell::open_unjudged(&path).expect(/* t */ "opens for writing");
     whole(&cell);
 }
 
@@ -273,7 +273,7 @@ fn the_rebuild_never_touches_a_phantom_nor_a_conflict_copy() {
         let path = copy_golden(&dir, "v068-put-after-purge");
         let phantom = Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), 895))
             .expect(/* fixture */ "the phantom's id");
-        let cell = Cell::open(&path).expect(/* t */ "opens for writing");
+        let cell = Cell::open_unjudged(&path).expect(/* t */ "opens for writing");
         assert!(
             cell.note_ids_all()
                 .expect(/* t */ "the notes")

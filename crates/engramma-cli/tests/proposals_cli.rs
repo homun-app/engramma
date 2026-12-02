@@ -62,7 +62,7 @@ impl Fixture {
     }
 
     fn cell(&self) -> Cell {
-        Cell::open(&self.root.join("cells/default.sqlite")).unwrap(/* t */)
+        Cell::open_unjudged(&self.root.join("cells/default.sqlite")).unwrap(/* t */)
     }
 
     fn policy(&self, pairs: &str) {

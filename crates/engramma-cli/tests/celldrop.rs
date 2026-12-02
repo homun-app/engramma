@@ -54,7 +54,7 @@ impl Fixture {
 
     fn cell(&self, name: &str, bodies: &[&str]) -> std::path::PathBuf {
         let path = self.root.join("cells").join(format!("{name}.sqlite"));
-        let cell = Cell::create(&path, name, "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, name, "t").unwrap(/* test-only */);
         for (i, body) in bodies.iter().enumerate() {
             cell.put_note(&note((i + 1) as u16, body), "t")
                 .unwrap(/* test-only */);
@@ -103,7 +103,7 @@ fn cell_drop_spares_the_snapshot_named_neighbor() {
     let archivio = cells.join("storia-snap-archivio.sqlite");
     assert!(archivio.is_file(), "the neighbor went too: {left:?}");
     // and it re-reads WHOLE (the data survived, not a RAM ghost)
-    let cell = Cell::open(&archivio).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&archivio).unwrap(/* test-only */);
     assert_eq!(cell.note_ids_all().unwrap(/* test-only */).len(), 1);
     drop(cell);
     assert!(cells.join("storia2.sqlite").is_file(), "{left:?}");
@@ -116,7 +116,7 @@ fn cell_drop_spares_the_snapshot_named_neighbor() {
 fn cell_list_skips_the_real_snapshots_and_they_go_with_their_cell() {
     let fx = Fixture::new();
     let storia = fx.cell("storia", &["prima", "seconda", "terza"]);
-    let cell = Cell::open(&storia).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&storia).unwrap(/* test-only */);
     let head: i64 = cell
         .debug_column("SELECT CAST(MAX(seq) AS TEXT) FROM ops")
         .unwrap(/* test-only */)[0]
@@ -207,7 +207,7 @@ fn compact_footprint_counts_only_the_cells_own_snapshots() {
         archivio_len > storia_len * 2,
         "the fixture must separate the bills: storia {storia_len}, archivio {archivio_len}"
     );
-    let cell = Cell::open(&storia).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&storia).unwrap(/* test-only */);
     let head: i64 = cell
         .debug_column("SELECT CAST(MAX(seq) AS TEXT) FROM ops")
         .unwrap(/* test-only */)[0]

@@ -655,7 +655,8 @@ fn run_fake(n: usize, loops: usize, dir: &std::path::Path) -> FakeReport {
         let _ = std::fs::remove_file(dir.join(format!("{stem}.sqlite{suffix}")));
     }
     let db = dir.join(format!("{stem}.sqlite"));
-    let cell = Cell::create(&db, "bench", "bench").expect(/* fresh file */ "create cell");
+    let cell =
+        Cell::create_unjudged(&db, "bench", "bench").expect(/* fresh file */ "create cell");
     let t = At(OffsetDateTime::from_unix_timestamp(1_800_000_000).expect(/* valid */ "ts"));
     let t0 = Instant::now();
     for i in 0..n {
@@ -784,7 +785,7 @@ fn multihop_debug(target: usize, how_many: usize, dir: &std::path::Path) {
     let corpus = build_corpus(target, false);
     let db = dir.join(format!("mh-{target}.sqlite"));
     let _ = std::fs::remove_file(&db);
-    let cell = Cell::create(&db, "bench", "bench").expect(/* fresh */ "create cell");
+    let cell = Cell::create_unjudged(&db, "bench", "bench").expect(/* fresh */ "create cell");
     for note in &corpus.notes {
         cell.put_note(note, "bench").expect(/* valid */ "put");
     }
@@ -1052,7 +1053,8 @@ fn run_semantic(
     let corpus = build_corpus(target, uniform_updated_at);
     let db = dir.join(format!("bench-{target}.sqlite"));
     let _ = std::fs::remove_file(&db);
-    let cell = Cell::create(&db, "bench", "bench").expect(/* fresh file */ "create cell");
+    let cell =
+        Cell::create_unjudged(&db, "bench", "bench").expect(/* fresh file */ "create cell");
 
     // insert
     let t0 = Instant::now();
@@ -1066,7 +1068,7 @@ fn run_semantic(
     let mut open_times: Vec<f64> = Vec::new();
     for _ in 0..5 {
         let t = Instant::now();
-        let c = Cell::open(&db).expect(/* just created */ "open");
+        let c = Cell::open_unjudged(&db).expect(/* just created */ "open");
         let _ = c.meta();
         open_times.push(t.elapsed().as_secs_f64() * 1000.0);
     }
@@ -1818,7 +1820,7 @@ fn graph_probe(target: usize, dir: &std::path::Path) {
     let corpus = build_corpus(target, false);
     let db = dir.join(format!("probe-{target}.sqlite"));
     let _ = std::fs::remove_file(&db);
-    let cell = Cell::create(&db, "probe", "bench").expect(/* fresh */ "create");
+    let cell = Cell::create_unjudged(&db, "probe", "bench").expect(/* fresh */ "create");
     let t0 = Instant::now();
     for note in &corpus.notes {
         cell.put_note(note, "bench").expect(/* valid */ "put");
@@ -1880,7 +1882,7 @@ fn profile_insert(target: usize, seconds: u64, dir: &std::path::Path) {
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(dir.join(format!("prof-{target}.sqlite{suffix}")));
     }
-    let cell = Cell::create(&db, "prof", "bench").expect(/* fresh */ "create");
+    let cell = Cell::create_unjudged(&db, "prof", "bench").expect(/* fresh */ "create");
     let t0 = Instant::now();
     for note in &corpus.notes {
         cell.put_note(note, "bench").expect(/* valid */ "put");
@@ -1926,7 +1928,7 @@ fn probe_seeding(target: usize, dir: &std::path::Path) {
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(dir.join(format!("prob-{target}.sqlite{suffix}")));
     }
-    let cell = Cell::create(&db, "prob", "bench").expect(/* fresh */ "create");
+    let cell = Cell::create_unjudged(&db, "prob", "bench").expect(/* fresh */ "create");
     for note in &corpus.notes {
         cell.put_note(note, "bench").expect(/* valid */ "put");
     }
@@ -2202,7 +2204,7 @@ fn calibrate(sizes: &[usize], runs10k: usize, runs100k: usize, dir: &std::path::
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(dir.join(format!("cal-{target}.sqlite{suffix}")));
         }
-        let cell = Cell::create(&db, "cal", "bench").expect(/* fresh */ "create");
+        let cell = Cell::create_unjudged(&db, "cal", "bench").expect(/* fresh */ "create");
         for note in &corpus.notes {
             cell.put_note(note, "bench").expect(/* valid */ "put");
         }

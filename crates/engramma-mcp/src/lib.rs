@@ -297,17 +297,19 @@ impl MemoryServer {
         Ok(server)
     }
 
-    /// v0.7.0: open the exposed cells under the root's judge.
+    /// v0.7.0: open the exposed cells through the root's FACTORY — the
+    /// judge comes with the open (tappa 3: `engramma_core::RootCells`).
     fn open_cells(
         root: &Path,
         names: &[String],
         grants: &grants::Grants,
     ) -> anyhow::Result<HashMap<String, Cell>> {
+        let cells_of = engramma_core::RootCells::new(root, grants.handle.as_judge());
         let mut cells = HashMap::new();
         for name in names {
             let path = root.join("cells").join(format!("{name}.sqlite"));
-            let cell = Cell::open(&path).map_err(|e| anyhow::anyhow!("cell {name}: {e}"))?;
-            cell.set_judge(grants.handle.as_judge())
+            let cell = cells_of
+                .open(&path)
                 .map_err(|e| anyhow::anyhow!("cell {name}: {e}"))?;
             cells.insert(name.clone(), cell);
         }
@@ -2064,7 +2066,7 @@ mod grants_tests {
         std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
         // the cell exists before the server does — as at every start
         {
-            Cell::create(&path, name, "user@cli").expect(/* t */ "the cell");
+            Cell::create_unjudged(&path, name, "user@cli").expect(/* t */ "the cell");
         }
         // «libero»: an agent of the host holds the basic concession
         {

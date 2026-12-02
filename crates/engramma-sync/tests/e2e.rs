@@ -97,7 +97,7 @@ impl Fixture {
         reg_b.arrive_rows(&reg_a.rows_json()).unwrap(/* t */);
         // the shared cell: notes first, then share — the order of
         // `sync share`
-        let cell = Cell::create(&dir_a.path().join("cells").join("memoria.sqlite"), "conv", "cli")
+        let cell = Cell::create_unjudged(&dir_a.path().join("cells").join("memoria.sqlite"), "conv", "cli")
                 .unwrap(/* t */);
         for i in 1..=3_u32 {
             cell.put_note(&note(i, &format!("nota {i} di A")), "cli").unwrap(/* t */);
@@ -114,7 +114,7 @@ impl Fixture {
 
     /// A's side: the shared cell bound to A's registry, the signer armed.
     fn side_a(&self) -> SharedCell {
-        let cell = Cell::open(&self.dir_a.path().join("cells").join("memoria.sqlite"))
+        let cell = Cell::open_unjudged(&self.dir_a.path().join("cells").join("memoria.sqlite"))
             .unwrap(/* t */);
         let reg = DeviceRegistry::open(self.dir_a.path()).unwrap(/* t */);
         cell.set_signer(std::sync::Arc::new(DeviceSigner::new(&self.key_a)))

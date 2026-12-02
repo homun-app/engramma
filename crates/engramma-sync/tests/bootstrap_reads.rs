@@ -57,7 +57,7 @@ fn the_bootstrap_of_a_thousand_ops_reads_the_log_a_fixed_number_of_times() {
     let key = DeviceKey::load_or_create(dir.path()).unwrap(/* t */);
     let reg = DeviceRegistry::open(dir.path()).unwrap(/* t */);
     reg.create_first(&key, "portatile").unwrap(/* t */);
-    let cell = Cell::create(&dir.path().join("cells").join("memoria.sqlite"), "conv", "cli")
+    let cell = Cell::create_unjudged(&dir.path().join("cells").join("memoria.sqlite"), "conv", "cli")
         .unwrap(/* t */);
     for i in 1..=1000_u32 {
         cell.put_note(&note(i, &format!("corpo della nota {i}")), "cli")
@@ -71,7 +71,7 @@ fn the_bootstrap_of_a_thousand_ops_reads_the_log_a_fixed_number_of_times() {
     cell.mark_shared().unwrap(/* t */);
     drop(cell);
     let shared = SharedCell::new(
-        Cell::open(&dir.path().join("cells").join("memoria.sqlite")).unwrap(/* t */),
+        Cell::open_unjudged(&dir.path().join("cells").join("memoria.sqlite")).unwrap(/* t */),
         DeviceRegistry::open(dir.path()).unwrap(/* t */),
         sync_id,
         dir.path(),

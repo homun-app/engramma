@@ -50,7 +50,7 @@ impl Fixture {
         plain.arg("--root").arg(&root).arg("init");
         plain.output().unwrap(/* test-only */);
         let cell_path = root.join("cells/purge-view.sqlite");
-        let cell = Cell::create(&cell_path, "purge-view", "t").unwrap(/* t */);
+        let cell = Cell::create_unjudged(&cell_path, "purge-view", "t").unwrap(/* t */);
         for i in 1..=notes {
             cell.put_note(&note(i, &format!("corpo segreto quokkaviolaceo{i}")), "t")
                 .unwrap(/* test-only */);
@@ -112,7 +112,7 @@ fn purge_after_the_view_moved_exits_zero() {
         String::from_utf8_lossy(&out.stderr)
     );
     // one view, the new root
-    let cell = Cell::open(&fx.cell_path).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&fx.cell_path).unwrap(/* test-only */);
     let views = cell.vault_views().unwrap(/* test-only */);
     assert_eq!(views.len(), 1, "{views:?}");
     assert!(views[0].root.contains("nuovo-posto"), "{views:?}");
@@ -164,7 +164,7 @@ fn purge_after_unbind_exits_zero() {
     let fx = Fixture::new(1);
     let view = fx.bind_view("vista");
     let vid = {
-        let cell = Cell::open(&fx.cell_path).unwrap(/* t */);
+        let cell = Cell::open_unjudged(&fx.cell_path).unwrap(/* t */);
         cell.vault_views().unwrap(/* t */)[0].view_id.clone()
     };
     std::fs::remove_dir_all(&view).unwrap(/* test-only */);
@@ -215,7 +215,7 @@ fn unreachable_view_holding_the_note_exits_five_and_names_itself() {
     let view = fx.bind_view("vista");
     // note 2 is born AFTER the view was bound: nothing of it is there
     let n2 = note(2, "corpo quokkaviolaceo2 mai esportato");
-    let cell = Cell::open(&fx.cell_path).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&fx.cell_path).unwrap(/* test-only */);
     cell.put_note(&n2, "t").unwrap(/* test-only */);
     drop(cell);
 
@@ -300,7 +300,7 @@ fn the_purge_prompt_answers_to_one_line() {
     }
     drop(stdin);
     assert_eq!(status.and_then(|s| s.code()), Some(0));
-    let cell = Cell::open(&fx.cell_path).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&fx.cell_path).unwrap(/* test-only */);
     assert!(
         cell.get(&ulid::Ulid::from_string(&format!("01{:024}", 1)).unwrap(/* t */))
             .is_err(),
@@ -359,7 +359,7 @@ fn the_confirmation_accepts_y_yes_and_still_s() {
             !stdout.contains("[s/N]"),
             "the prompt is not [s/N] anymore: {stdout}"
         );
-        let cell = Cell::open(&fx.cell_path).unwrap(/* test-only */);
+        let cell = Cell::open_unjudged(&fx.cell_path).unwrap(/* test-only */);
         assert_eq!(
             cell.get(&ulid::Ulid::from_string(&format!("01{:024}", n)).unwrap(/* t */))
                 .is_err(),

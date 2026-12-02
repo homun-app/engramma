@@ -2987,7 +2987,7 @@ mod tests {
     fn setup() -> (tempfile::TempDir, Cell) {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("t.sqlite"), "t", "tester")
+        let cell = Cell::create_unjudged(&dir.path().join("t.sqlite"), "t", "tester")
             .unwrap(/* test-only */);
         // people
         let mut fabio = note(1, "Fabio", "Fabio.", NoteType::Person);
@@ -3072,7 +3072,7 @@ mod tests {
     fn short_questions_cell() -> (tempfile::TempDir, Cell) {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("corte.sqlite"), "corte", "t")
+        let cell = Cell::create_unjudged(&dir.path().join("corte.sqlite"), "corte", "t")
             .unwrap(/* test-only */);
         cell.put_note(
             &note(
@@ -3213,7 +3213,7 @@ mod tests {
     fn an_english_cell_expands_only_in_english() {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("en.sqlite"), "en", "t")
+        let cell = Cell::create_unjudged(&dir.path().join("en.sqlite"), "en", "t")
             .unwrap(/* test-only */);
         for (i, body) in [
             "The gardener waters the orchard every morning before the heat.",
@@ -3260,7 +3260,7 @@ mod tests {
     fn k_beyond_the_candidate_window_is_respected() {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("k.sqlite"), "k", "tester")
+        let cell = Cell::create_unjudged(&dir.path().join("k.sqlite"), "k", "tester")
             .unwrap(/* test-only */);
         const TOTAL: u16 = 120;
         for i in 0..TOTAL {
@@ -3715,7 +3715,7 @@ mod tests {
         // terms that discriminate; the dropped term still counts as found.
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("freq.sqlite"), "t", "tester")
+        let cell = Cell::create_unjudged(&dir.path().join("freq.sqlite"), "t", "tester")
             .unwrap(/* test-only */);
         let mut pinco_id = None;
         for i in 1..=1100_u32 {
@@ -4085,7 +4085,7 @@ mod semantic_tests {
     fn setup() -> (tempfile::TempDir, Cell) {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("s.sqlite"), "t", "tester")
+        let cell = Cell::create_unjudged(&dir.path().join("s.sqlite"), "t", "tester")
             .unwrap(/* test-only */);
         // "In che città vive?" -> "Fabio abita a Milano" (Milano starts with M)
         cell.put_note(&note(1, "Fabio abita a Milano", "Fabio vive a [[Milano]]."), "t")
@@ -4284,12 +4284,12 @@ mod semantic_tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("two.sqlite");
-        let a = Cell::create(&path, "t", "tester").unwrap(/* test-only */);
+        let a = Cell::create_unjudged(&path, "t", "tester").unwrap(/* test-only */);
         a.put_note(&note(1, "Fabio abita a Milano", "Fabio vive a [[Milano]]."), "t")
             .unwrap(/* test-only */);
         a.add_model("semi@1", 8).unwrap(/* test-only */);
         // b writes a new note after a's index exists
-        let b = Cell::open(&path).unwrap(/* test-only */);
+        let b = Cell::open_unjudged(&path).unwrap(/* test-only */);
         b.put_note(&note(2, "Marco sta a Modena", "Marco risiede a [[Modena]]."), "t")
             .unwrap(/* test-only */);
         // warm a's index, then embed from b: a's next search must see it
@@ -4323,7 +4323,7 @@ mod semantic_tests {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
         let path = dir.path().join("bg.sqlite");
-        let cell = Cell::create(&path, "t", "tester").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "tester").unwrap(/* test-only */);
         cell.put_note(&note(1, "Fabio abita a Milano", "Fabio vive a [[Milano]]."), "t")
             .unwrap(/* test-only */);
         cell.put_note(&note(2, "Marco sta a Modena", "Marco risiede a [[Modena]]."), "t")
@@ -4399,7 +4399,7 @@ mod semantic_tests {
     fn no_ready_model_means_text_only_behaviour() {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("n.sqlite"), "t", "tester")
+        let cell = Cell::create_unjudged(&dir.path().join("n.sqlite"), "t", "tester")
             .unwrap(/* test-only */);
         cell.put_note(&note(1, "Fabio abita a Milano", "Fabio vive a [[Milano]]."), "t")
             .unwrap(/* test-only */);

@@ -126,7 +126,7 @@ fn test_dir() -> tempfile::TempDir {
 #[test]
 fn the_new_note_of_a_supersede_survives_the_purge_of_the_old() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("nuova-vive.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("nuova-vive.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let a = note_of(1, "il mio colore preferito è il rosso");
     let mut n = note_of(3, "il mio colore preferito è il nero");
@@ -163,7 +163,7 @@ fn the_new_note_of_a_supersede_survives_the_purge_of_the_old() {
 #[test]
 fn the_accepted_correction_survives_the_purge_of_its_target() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("correzione-vive.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("correzione-vive.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let a = note_of(1, "il mio colore preferito è il rosso");
     let mut p = note_of(3, "il mio colore preferito è il nero");
@@ -233,7 +233,7 @@ fn the_accepted_correction_survives_the_purge_of_its_target() {
 #[test]
 fn the_old_note_reopens_unchanged_when_the_new_is_purged() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("vecchia-riapre.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("vecchia-riapre.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let old = note_of(1, "la nota vecchia");
     let mut new = note_of(2, "la nota nuova");
@@ -265,7 +265,7 @@ fn the_old_note_reopens_unchanged_when_the_new_is_purged() {
 #[test]
 fn the_target_reopens_unchanged_when_the_proposal_is_purged() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("bersaglio-riapre.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("bersaglio-riapre.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let target = note_of(1, "la nota che il mondo vede");
     let mut proposal = note_of(2, "la rettifica che la corregge");
@@ -320,7 +320,7 @@ fn the_target_reopens_unchanged_when_the_proposal_is_purged() {
 #[test]
 fn link_the_other_endpoint_and_the_declaring_note_stay_identical() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("arco-vive.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("arco-vive.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let left = note_of(1, "un capo del legame");
     let right = note_of(2, "l'altro capo, che sarà dimenticato");
@@ -375,7 +375,7 @@ fn link_the_other_endpoint_and_the_declaring_note_stay_identical() {
 #[test]
 fn unlink_after_the_purge_leaves_the_other_endpoint_identical() {
     let dir = test_dir();
-    let writer = Cell::create(&dir.path().join("scollega-scr.sqlite"), "p", "tester")
+    let writer = Cell::create_unjudged(&dir.path().join("scollega-scr.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let left = note_of(1, "un capo del legame che finisce");
     let right = note_of(2, "l'altro capo, che sarà dimenticato");
@@ -393,7 +393,7 @@ fn unlink_after_the_purge_leaves_the_other_endpoint_identical() {
     let edge_id = writer.link(&edge, "tester").unwrap(/* test-only */);
     writer.unlink(&edge_id, "tester").unwrap(/* test-only */);
 
-    let reader = Cell::create(&dir.path().join("scollega-leg.sqlite"), "p", "tester")
+    let reader = Cell::create_unjudged(&dir.path().join("scollega-leg.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     for op in writer.ops().unwrap(/* test-only */).iter().skip(1) {
         if matches!(op.kind, OpKind::PutNote | OpKind::Link) {
@@ -434,7 +434,7 @@ fn unlink_after_the_purge_leaves_the_other_endpoint_identical() {
 #[test]
 fn a_correction_of_a_purged_target_keeps_its_text_in_the_queue() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("proposta-vive.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("proposta-vive.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let target = note_of(1, "la nota che il mondo correggeva");
     let mut proposal = note_of(2, "la rettifica orfana");
@@ -501,7 +501,7 @@ fn a_correction_of_a_purged_target_keeps_its_text_in_the_queue() {
 #[test]
 fn a_correction_of_a_purged_target_lands_as_a_new_note_when_accepted() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("proposta-atterra.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("proposta-atterra.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let target = note_of(1, "la nota che il mondo correggeva");
     let mut proposal = note_of(2, "la rettifica che diventa nota");
@@ -553,7 +553,7 @@ fn a_correction_of_a_purged_target_lands_as_a_new_note_when_accepted() {
 #[test]
 fn the_new_note_survives_the_purge_arriving_by_sync() {
     let dir = test_dir();
-    let writer = Cell::create(&dir.path().join("scrittore.sqlite"), "p", "tester")
+    let writer = Cell::create_unjudged(&dir.path().join("scrittore.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let a = note_of(1, "il mio colore preferito è il rosso");
     let mut n = note_of(3, "il mio colore preferito è il nero");
@@ -562,7 +562,7 @@ fn the_new_note_survives_the_purge_arriving_by_sync() {
     writer.supersede(&a.id, &n, None, "user").unwrap(/* t */);
     let before = content_of(&writer, &n.id);
 
-    let reader = Cell::create(&dir.path().join("lettore.sqlite"), "p", "tester")
+    let reader = Cell::create_unjudged(&dir.path().join("lettore.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     for op in writer.ops().unwrap(/* test-only */).iter().skip(1) {
         if matches!(op.kind, OpKind::PutNote | OpKind::Supersede) {
@@ -606,7 +606,7 @@ fn the_new_note_survives_the_purge_arriving_by_sync() {
 #[test]
 fn a_decide_accepted_over_a_purged_target_survives_the_purge_of_the_proposal() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("decide-censura.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("decide-censura.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let target = note_of(1, "la nota che il mondo correggeva");
     let mut proposal = note_of(2, "la rettifica che resta sola");
@@ -659,7 +659,7 @@ fn a_decide_accepted_over_a_purged_target_survives_the_purge_of_the_proposal() {
 #[test]
 fn purge_preview_names_the_reopenings_before_the_purge() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("anticipo.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("anticipo.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let a = note_of(1, "il mio colore preferito è il rosso");
     let mut n = note_of(3, "il mio colore preferito è il nero");

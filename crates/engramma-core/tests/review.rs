@@ -48,7 +48,7 @@ fn note(body: &str) -> Note {
 
 fn cell() -> (tempfile::TempDir, Cell) {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
     (dir, cell)
 }
 

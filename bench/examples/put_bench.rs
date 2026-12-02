@@ -372,7 +372,7 @@ fn scenario(
     args: &Args,
 ) {
     let db = dir.join(format!("{name}.sqlite"));
-    let cell = Cell::create(&db, name, ACTOR).expect(/* bench */ "create");
+    let cell = Cell::create_unjudged(&db, name, ACTOR).expect(/* bench */ "create");
     let schema = schema_of(&cell);
     let put = Put {
         cell: &cell,

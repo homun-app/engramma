@@ -124,7 +124,7 @@ fn union_logs(a: &[Op], b: &[Op]) -> BTreeMap<String, Op> {
 fn concurrent_patches_converge_on_every_copy() {
     // A creates the cell and writes one note
     let dir_a = common::test_dir();
-    let a = Cell::create(&dir_a.path().join("a.sqlite"), "conv", "device-a")
+    let a = Cell::create_unjudged(&dir_a.path().join("a.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     let note = base_note(1, "il corpo iniziale");
     let id = note.id;
@@ -269,7 +269,7 @@ fn concurrent_patches_converge_on_every_copy() {
 #[test]
 fn the_losing_body_becomes_a_conflict_copy() {
     let dir_a = common::test_dir();
-    let a = Cell::create(&dir_a.path().join("a.sqlite"), "conv", "device-a")
+    let a = Cell::create_unjudged(&dir_a.path().join("a.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     let note = base_note(7, "il corpo iniziale");
     let id = note.id;
@@ -395,7 +395,7 @@ fn the_losing_body_becomes_a_conflict_copy() {
 #[test]
 fn a_tombstone_wins_over_an_unseen_modification() {
     let dir_a = common::test_dir();
-    let a = Cell::create(&dir_a.path().join("a.sqlite"), "conv", "device-a")
+    let a = Cell::create_unjudged(&dir_a.path().join("a.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     let note = base_note(9, "il corpo iniziale");
     let id = note.id;
@@ -475,7 +475,7 @@ fn a_tombstone_wins_over_an_unseen_modification() {
 #[test]
 fn the_purge_dominates_whatever_the_arrival_order() {
     let dir_a = common::test_dir();
-    let a = Cell::create(&dir_a.path().join("a.sqlite"), "conv", "device-a")
+    let a = Cell::create_unjudged(&dir_a.path().join("a.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     let note = base_note(11, "il segreto da dimenticare");
     let id = note.id;
@@ -579,7 +579,7 @@ fn dir_of(cell: &Cell) -> std::path::PathBuf {
 #[test]
 fn a_shared_cell_compacts_only_under_the_stable_frontier() {
     let dir = common::test_dir();
-    let cell = Cell::create(&dir.path().join("f.sqlite"), "conv", "device-a")
+    let cell = Cell::create_unjudged(&dir.path().join("f.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     for i in 1..=3_u32 {
         cell.put_note(&base_note(i, &format!("nota {i} della frontiera")), "device-a")
@@ -641,7 +641,7 @@ fn a_shared_cell_compacts_only_under_the_stable_frontier() {
 #[test]
 fn the_adopt_root_covers_the_unsigned_era_identically_on_every_copy() {
     let dir_a = common::test_dir();
-    let a = Cell::create(&dir_a.path().join("a.sqlite"), "conv", "device-a")
+    let a = Cell::create_unjudged(&dir_a.path().join("a.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     for i in 1..=3_u32 {
         a.put_note(&base_note(i, &format!("nota {i} dell'era senza firma")), "device-a")
@@ -2248,7 +2248,7 @@ fn a_saved_seed_reproduces_the_same_op_set_byte_for_byte() {
 #[test]
 fn the_watermark_keeps_the_maximum_across_out_of_order_arrivals() {
     let dir_a = common::test_dir();
-    let a = Cell::create(&dir_a.path().join("a.sqlite"), "conv", "device-a")
+    let a = Cell::create_unjudged(&dir_a.path().join("a.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     a.put_note(&base_note(21, "prima"), "device-a").unwrap(/* t */);
     a.put_note(&base_note(22, "seconda"), "device-a").unwrap(/* t */);
@@ -2275,7 +2275,7 @@ fn the_watermark_keeps_the_maximum_across_out_of_order_arrivals() {
 #[test]
 fn rematerializing_a_hundred_version_note_stays_cheap() {
     let dir = common::test_dir();
-    let a = Cell::create(&dir.path().join("m.sqlite"), "conv", "device-a")
+    let a = Cell::create_unjudged(&dir.path().join("m.sqlite"), "conv", "device-a")
         .unwrap(/* test-only */);
     let note = base_note(31, "la nota dalle cento versioni");
     let id = note.id;
@@ -2325,7 +2325,7 @@ fn concurrent_creates_of_the_same_note_converge() {
 
 fn concurrent_creates_case(authors: u32) {
     let dir0 = common::test_dir();
-    let seed = Cell::create(&dir0.path().join("seed.sqlite"), "conv", "device-0")
+    let seed = Cell::create_unjudged(&dir0.path().join("seed.sqlite"), "conv", "device-0")
         .unwrap(/* t */);
     let note = base_note(41, "il corpo di 0");
     let id = note.id;

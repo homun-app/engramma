@@ -568,7 +568,7 @@ mod tests {
     fn cell_with_notes() -> (tempfile::TempDir, Cell, Vec<Note>) {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("v.sqlite"), "t", "tester")
+        let cell = Cell::create_unjudged(&dir.path().join("v.sqlite"), "t", "tester")
             .unwrap(/* test-only */);
         let notes: Vec<Note> = (1..=5)
             .map(|i| note(i, &format!("corpo {i} su [[Milano]]")))
@@ -629,7 +629,7 @@ mod tests {
 
         let d2 =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let b = Cell::create(&d2.path().join("b.sqlite"), "t", "tester")
+        let b = Cell::create_unjudged(&d2.path().join("b.sqlite"), "t", "tester")
             .unwrap(/* test-only */);
         for n in &notes {
             b.put_note(n, "t").unwrap(/* test-only */);
@@ -764,7 +764,7 @@ mod tests {
         let measure = |max: usize| -> (usize, u64) {
             let dir =
                 tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-            let cell = Cell::create(&dir.path().join("rows.sqlite"), "t", "tester")
+            let cell = Cell::create_unjudged(&dir.path().join("rows.sqlite"), "t", "tester")
                 .unwrap(/* test-only */);
             let notes: Vec<Note> = (1..=300)
                 .map(|i| note(i as u16, &format!("corpo {i}")))

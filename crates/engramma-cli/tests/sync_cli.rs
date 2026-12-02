@@ -52,7 +52,7 @@ impl Root {
     }
 
     fn cell(&self, name: &str) -> Cell {
-        Cell::open(&self.root.join("cells").join(format!("{name}.sqlite"))).unwrap(/* t */)
+        Cell::open_unjudged(&self.root.join("cells").join(format!("{name}.sqlite"))).unwrap(/* t */)
     }
 }
 
@@ -164,7 +164,7 @@ fn invite_and_join_share_the_cells() {
     let a = Root::new("root-a");
     let b = Root::new("root-b");
     // A has a cell with notes, shared
-    let cell = Cell::create(
+    let cell = Cell::create_unjudged(
         &a.root.join("cells").join("memoria.sqlite"),
         "memoria",
         "cli",
@@ -216,7 +216,7 @@ fn invite_and_join_share_the_cells() {
 #[test]
 fn sync_status_shows_what_waits() {
     let a = Root::new("root-waiting");
-    let cell = Cell::create(
+    let cell = Cell::create_unjudged(
         &a.root.join("cells").join("memoria.sqlite"),
         "memoria",
         "cli",
@@ -236,7 +236,7 @@ fn sync_status_shows_what_waits() {
 
     // another device's patch arrives before its put: the patch alone
     let scratch = common::test_dir();
-    let other = Cell::create(
+    let other = Cell::create_unjudged(
         &scratch.path().join("altrove.sqlite"),
         "altrove",
         "altro",

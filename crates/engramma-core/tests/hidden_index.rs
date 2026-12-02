@@ -94,7 +94,8 @@ fn test_dir() -> tempfile::TempDir {
 #[test]
 fn status_passages_move_the_row_inside_the_operation() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("p.sqlite"), "p", "t").unwrap(/* test-only */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("p.sqlite"), "p", "t").unwrap(/* test-only */);
 
     let visible = note(1, "Fabio lavora a Milano");
     cell.put_note(&visible, "t").unwrap(/* test-only */);
@@ -154,7 +155,7 @@ fn status_passages_move_the_row_inside_the_operation() {
 fn a_v13_cell_migrates_its_hidden_rows() {
     let dir = test_dir();
     let path = dir.path().join("p.sqlite");
-    let cell = Cell::create(&path, "p", "t").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "p", "t").unwrap(/* test-only */);
     cell.put_note(&note(1, "Fabio lavora a Milano"), "t")
         .unwrap(/* test-only */);
     cell.put_note(&note(2, "Giulia studio a Roma"), "t")
@@ -191,7 +192,7 @@ fn a_v13_cell_migrates_its_hidden_rows() {
         .unwrap(/* test-only */);
     }
 
-    let cell = Cell::open(&path).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* test-only */);
     assert_eq!(
         one(&cell, "SELECT value FROM meta WHERE key = 'schema_version'"),
         engramma_core::cell::schema::SCHEMA_VERSION
@@ -243,7 +244,8 @@ fn a_v13_cell_migrates_its_hidden_rows() {
 #[test]
 fn the_owners_view_searches_both_indices() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("p.sqlite"), "p", "t").unwrap(/* test-only */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("p.sqlite"), "p", "t").unwrap(/* test-only */);
     cell.put_note(&note(1, "Fabio porta il tonno a casa"), "t")
         .unwrap(/* test-only */);
     let hidden = hidden_note(2, "Zebedeo compra il tonno");
@@ -276,7 +278,7 @@ fn the_owners_view_searches_both_indices() {
 fn verify_catches_a_rotten_hidden_index() {
     let dir = test_dir();
     let path = dir.path().join("p.sqlite");
-    let cell = Cell::create(&path, "p", "t").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "p", "t").unwrap(/* test-only */);
     cell.put_note(&hidden_note(1, "Zebedeo compra il tonno"), "t")
         .unwrap(/* test-only */);
     assert!(cell.verify().unwrap(/* test-only */).ok());

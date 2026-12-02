@@ -56,7 +56,7 @@ fn assert_tags_derived(cell: &Cell) {
 
 /// A carries `a`, B carries `b`; A is purged; back comes `tags`.
 fn tags_after_the_purge_of_a(a: &[&str], b: &[&str]) -> Vec<String> {
-    let cell = Cell::create(&common::test_dir().path().join("tag.sqlite"), "tag", "user")
+    let cell = Cell::create_unjudged(&common::test_dir().path().join("tag.sqlite"), "tag", "user")
         .expect(/* test */ "create");
     let a_id = put(&cell, 1, a);
     put(&cell, 2, b);
@@ -123,7 +123,7 @@ fn a_tag_with_only_another_case_below_it_is_an_orphan() {
 /// replay never creates that tag again, and `verify` compares the two.
 #[test]
 fn a_rewrite_that_drops_a_tag_prunes_it() {
-    let cell = Cell::create(&common::test_dir().path().join("tag.sqlite"), "tag", "user")
+    let cell = Cell::create_unjudged(&common::test_dir().path().join("tag.sqlite"), "tag", "user")
         .expect(/* test */ "create");
     let id = put(&cell, 1, &["x", "a/b/c"]);
     put(&cell, 1, &["y"]);

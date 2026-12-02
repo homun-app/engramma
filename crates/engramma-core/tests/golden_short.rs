@@ -90,7 +90,7 @@ fn short_question_recall_on_the_golden_vault() {
 
     // the golden cell, exactly as golden.rs builds it
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("famiglia.sqlite"), "famiglia", "golden")
+    let cell = Cell::create_unjudged(&dir.path().join("famiglia.sqlite"), "famiglia", "golden")
         .unwrap(/* t */);
     let mut files: Vec<PathBuf> = Vec::new();
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {

@@ -122,7 +122,7 @@ fn test_dir() -> tempfile::TempDir {
 fn purge_scrubs_the_stems_from_the_file() {
     let dir = test_dir();
     let path = dir.path().join("oblio.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "quokkaviolaceo zibellinotremante ovoviviparo");
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
     let innocent = note_of(2, "passeggiata lungo larghissimo fiume");
@@ -153,7 +153,7 @@ fn purge_scrubs_the_stems_from_the_file() {
 fn purge_of_a_quarantined_note_scrubs_the_hidden_index() {
     let dir = test_dir();
     let path = dir.path().join("oblio-nascosto.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let mut secret = note_of(1, "quokkaviolaceo zibellinotremante ovoviviparo");
     secret.confidence = Confidence::External;
     secret.source = "import:web".into();
@@ -189,7 +189,7 @@ fn purge_of_a_quarantined_note_scrubs_the_hidden_index() {
 fn purge_of_a_released_quarantined_note_scrubs_the_hidden_index() {
     let dir = test_dir();
     let path = dir.path().join("oblio-rilasciata.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let mut secret = note_of(1, "quokkaviolaceo zibellinotremante ovoviviparo");
     secret.status = Status::Quarantined;
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
@@ -221,7 +221,7 @@ fn purge_of_a_released_quarantined_note_scrubs_the_hidden_index() {
 fn purge_after_a_quarantined_body_edit_scrubs_the_hidden_index() {
     let dir = test_dir();
     let path = dir.path().join("oblio-modificata.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let mut secret = note_of(1, "quokkaviolaceo zibellinotremante");
     secret.status = Status::Quarantined;
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
@@ -256,7 +256,7 @@ fn purge_after_a_quarantined_body_edit_scrubs_the_hidden_index() {
 fn purge_with_an_open_reader_completes_the_scrub_on_the_next_write() {
     let dir = test_dir();
     let path = dir.path().join("lettore.sqlite");
-    let cell = Cell::create(&path, "lettore", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "lettore", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "zibellinotremante quokkaviolaceo");
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
     let needles = roots_of(&secret.body, Some(Lang::It));
@@ -341,7 +341,7 @@ fn snapshots_of(cell: &Cell) -> Vec<SnapshotRow> {
 fn compact_then_purge_scrubs_the_snapshot() {
     let dir = test_dir();
     let path = dir.path().join("istantanea.sqlite");
-    let cell = Cell::create(&path, "istantanea", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "istantanea", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "zibellinotremante quokkaviolaceo");
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
     let innocent = note_of(2, "una nota che resta");
@@ -404,7 +404,7 @@ fn compact_then_purge_scrubs_the_snapshot() {
 fn snapshot_purge_censors_the_supersede_inside_it() {
     let dir = test_dir();
     let path = dir.path().join("sopr.sqlite");
-    let cell = Cell::create(&path, "t", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "t", "tester").unwrap(/* test-only */);
     let mut old = note_of(1, "la vecchia versione resta");
     old.valid_from = Some(engramma_core::Validity::parse("2024-01-01").unwrap(/* t */));
     cell.put_note(&old, "tester").unwrap(/* test-only */);
@@ -458,7 +458,7 @@ fn snapshot_purge_censors_the_supersede_inside_it() {
 fn purge_redacts_the_checkpoint_and_scrubs_the_file() {
     let dir = test_dir();
     let path = dir.path().join("redazione.sqlite");
-    let cell = Cell::create(&path, "redazione", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "redazione", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "zibellinotremante quokkaviolaceo");
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
     cell.put_note(&note_of(2, "una nota che resta"), "tester")
@@ -502,7 +502,7 @@ fn purge_redacts_the_checkpoint_and_scrubs_the_file() {
 
     // with the FILE, the v0.3.1 behavior: scrubbed, digest updated, named
     let path2 = dir.path().join("file.sqlite");
-    let cell = Cell::create(&path2, "file", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path2, "file", "tester").unwrap(/* test-only */);
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
     let head2: i64 = cell
         .debug_column("SELECT CAST(MAX(seq) AS TEXT) FROM ops")
@@ -544,7 +544,7 @@ fn chain_only_catches_tampering_below_the_replay() {
     let dir = test_dir();
     // 1. a tampered DERIVED EDGE fails the coherence check
     let path = dir.path().join("archi.sqlite");
-    let cell = Cell::create(&path, "archi", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "archi", "tester").unwrap(/* test-only */);
     cell.put_note(&note_of(1, "una nota che cita [[Roma]]"), "tester")
         .unwrap(/* test-only */);
     let head: i64 = cell
@@ -575,7 +575,7 @@ fn chain_only_catches_tampering_below_the_replay() {
 
     // 2. a VECTOR for a note that is not living fails too
     let path2 = dir.path().join("vettori.sqlite");
-    let cell = Cell::create(&path2, "vettori", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path2, "vettori", "tester").unwrap(/* test-only */);
     cell.put_note(&note_of(1, "un'altra nota [[Roma]]"), "tester")
         .unwrap(/* test-only */);
     let head2: i64 = cell
@@ -600,7 +600,7 @@ fn chain_only_catches_tampering_below_the_replay() {
     // 3. the digest at the head: a note row changed by hand moves the state
     //    digest away from the checkpoint's record
     let path3 = dir.path().join("digest.sqlite");
-    let cell = Cell::create(&path3, "digest", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path3, "digest", "tester").unwrap(/* test-only */);
     cell.put_note(&note_of(1, "la nota del digest [[Roma]]"), "tester")
         .unwrap(/* test-only */);
     let head3: i64 = cell
@@ -631,7 +631,7 @@ fn chain_only_catches_tampering_below_the_replay() {
 fn compact_makes_a_logical_snapshot_and_keeps_only_the_last() {
     let dir = test_dir();
     let path = dir.path().join("logica.sqlite");
-    let cell = Cell::create(&path, "logica", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "logica", "tester").unwrap(/* test-only */);
     for i in 1..=3_u16 {
         cell.put_note(&note_of(i, &format!("nota {i} che resta")), "tester")
             .unwrap(/* test-only */);
@@ -735,7 +735,7 @@ fn compact_makes_a_logical_snapshot_and_keeps_only_the_last() {
 fn compact_default_is_a_checkpoint_on_disk() {
     let dir = test_dir();
     let path = dir.path().join("punto.sqlite");
-    let cell = Cell::create(&path, "punto", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "punto", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "zibellinotremante quokkaviolaceo");
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
     // enough payload bytes that forgetting them shrinks the file
@@ -817,7 +817,7 @@ fn compact_fails_cleanly_when_the_old_file_cannot_go() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = test_dir();
     let path = dir.path().join("ordine.sqlite");
-    let cell = Cell::create(&path, "ordine", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "ordine", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "zibellinotremante quokkaviolaceo");
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
     cell.put_note(&note_of(2, "una nota che resta"), "tester")
@@ -900,7 +900,7 @@ fn compact_fails_cleanly_when_the_old_file_cannot_go() {
 fn a_v031_cell_with_a_snapshot_migrates_and_compacts_to_a_checkpoint() {
     let dir = test_dir();
     let path = dir.path().join("vecchia.sqlite");
-    let cell = Cell::create(&path, "vecchia", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "vecchia", "tester").unwrap(/* test-only */);
     for i in 1..=3_u16 {
         cell.put_note(&note_of(i, &format!("nota {i} che resta [[Roma]]")), "tester")
             .unwrap(/* test-only */);
@@ -1015,7 +1015,7 @@ fn a_v031_cell_with_a_snapshot_migrates_and_compacts_to_a_checkpoint() {
     }
 
     // it opens (the v10 migration runs), and verify is as before
-    let cell = Cell::open(&path).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* test-only */);
     let vr = cell.verify().unwrap(/* test-only */);
     assert!(vr.ok(), "{vr:?}");
     assert_eq!(vr.replay, Replay::FromSnapshot { seq: head });

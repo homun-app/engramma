@@ -21,7 +21,7 @@ e la `v0617` di questa release — con il motore di oggi, e `verify` è
 verde su ognuna. La regola sta in `docs/DESIGN.md` § 8.
 
 **2. Una versione più vecchia rifiuta una cella più nuova, e non la tocca.**
-Il controllo è `SchemaTooNew` in `Cell::open` prima di ogni migrazione e
+Il controllo è `SchemaTooNew` in ogni apertura (la fabbrica `RootCells`, l'audit `open_as_is`) prima di ogni migrazione e
 di ogni scrittura. Cosa vede chi usa la CLI:
 
 ```

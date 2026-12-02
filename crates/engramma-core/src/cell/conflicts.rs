@@ -2643,7 +2643,8 @@ mod fast_path_route {
             .prefix("engramma-test-")
             .tempdir()
             .unwrap(/* test-only */);
-        let cell = crate::Cell::create(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
+        let cell =
+            crate::Cell::create_unjudged(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
         (cell, dir)
     }
 

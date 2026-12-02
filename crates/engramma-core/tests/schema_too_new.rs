@@ -25,7 +25,7 @@ fn a_schema_newer_than_the_binary_refuses_to_open() {
     let dir = test_dir();
     let path = dir.path().join("c.sqlite");
     {
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         cell.checkpoint().unwrap(/* test-only */); // fold the WAL in
     }
     // A newer binary migrated this cell one step further.
@@ -36,7 +36,7 @@ fn a_schema_newer_than_the_binary_refuses_to_open() {
     )
     .unwrap(/* test-only */);
     drop(conn);
-    match Cell::open(&path) {
+    match Cell::open_unjudged(&path) {
         Err(CellError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, SCHEMA_VERSION + 1);
             assert_eq!(supported, SCHEMA_VERSION);
@@ -67,7 +67,7 @@ fn the_own_schema_still_opens() {
     let dir = test_dir();
     let path = dir.path().join("c.sqlite");
     {
-        let cell = Cell::create(&path, "t", "t").unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&path, "t", "t").unwrap(/* test-only */);
         cell.checkpoint().unwrap(/* test-only */);
     }
     let conn = rusqlite::Connection::open(&path).unwrap(/* test-only */);
@@ -80,5 +80,5 @@ fn the_own_schema_still_opens() {
         .unwrap(/* test-only */);
     drop(conn);
     assert_eq!(v.parse::<i64>().unwrap(/* test-only */), SCHEMA_VERSION);
-    Cell::open(&path).unwrap(/* test-only */);
+    Cell::open_unjudged(&path).unwrap(/* test-only */);
 }

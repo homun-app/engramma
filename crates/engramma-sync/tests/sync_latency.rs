@@ -78,7 +78,7 @@ async fn the_fifty_writes_latency() {
             .unwrap(/* t */);
         let reg_b = DeviceRegistry::open(dir_b.path()).unwrap(/* t */);
         reg_b.arrive_rows(&reg_a.rows_json()).unwrap(/* t */);
-        let cell = Cell::create(
+        let cell = Cell::create_unjudged(
             &dir_a.path().join("cells").join("memoria.sqlite"),
             "conv",
             "cli",

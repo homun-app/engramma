@@ -69,7 +69,7 @@ fn golden_now() -> OffsetDateTime {
 /// Build the golden cell from the vault files (deterministic order).
 fn golden_cell() -> (tempfile::TempDir, Cell) {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("famiglia.sqlite"), "famiglia", "golden")
+    let cell = Cell::create_unjudged(&dir.path().join("famiglia.sqlite"), "famiglia", "golden")
         .unwrap(/* test-only */);
     let files = vault_files();
     assert!(files.len() >= 55, "golden vault too small: {}", files.len());

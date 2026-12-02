@@ -14,6 +14,7 @@ pub mod hlc;
 pub mod id;
 pub mod port;
 pub mod review;
+pub mod root;
 pub mod search;
 pub mod text;
 pub mod vector;
@@ -40,6 +41,7 @@ pub use grants::{
 };
 pub use hlc::{Hlc, HlcClock};
 pub use port::{export, import_cell, import_obsidian};
+pub use root::{RootCells, RootGrants};
 pub use search::{
     CosNorm, Explain, Filters, Fusion, GraphExplain, GraphOverride, GraphPolicy, GraphSeeding, Hit,
     Mode, Query, SearchOutcome, Semantic, Weights,

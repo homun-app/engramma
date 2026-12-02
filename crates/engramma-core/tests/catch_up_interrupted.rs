@@ -50,7 +50,7 @@ fn open_stopping_after(path: &Path, n: usize) -> Cell {
     unsafe {
         std::env::set_var(STOP_AFTER, n.to_string());
     }
-    let opened = Cell::open(path);
+    let opened = Cell::open_unjudged(path);
     unsafe {
         std::env::remove_var(STOP_AFTER);
     }
@@ -116,7 +116,7 @@ fn an_interrupted_rebuild_leaves_every_note_whole_and_the_relaunch_ends_clean() 
     drop(stopped);
 
     // the relaunch ends clean
-    let cell = Cell::open(&path).expect(/* t */ "opens for writing");
+    let cell = Cell::open_unjudged(&path).expect(/* t */ "opens for writing");
     let vr = cell.verify().expect(/* t */ "verify");
     assert!(vr.ok(), "{:?}", vr.mismatch);
     assert!(!vr.awaits_catch_up());
@@ -128,7 +128,7 @@ fn an_interrupted_rebuild_leaves_every_note_whole_and_the_relaunch_ends_clean() 
     drop(cell);
     // and from there nothing is left to do
     assert_eq!(
-        Cell::open(&path)
+        Cell::open_unjudged(&path)
             .expect(/* t */ "opens again")
             .catch_up()
             .expect(/* t */ "nothing to do"),

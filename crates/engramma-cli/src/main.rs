@@ -850,35 +850,44 @@ fn open_cell_to_audit(cli: &Cli) -> Result<Cell, CliError> {
     })
 }
 
+/// The words of an open that failed: a newer schema is said as itself, the
+/// rest is internal and names the cell.
+pub(crate) fn open_cell_error(path: &std::path::Path, e: CellError) -> CliError {
+    if matches!(e, CellError::SchemaTooNew { .. }) {
+        CliError::from(e)
+    } else {
+        CliError::internal(format!(
+            "cell `{}`: {e} (run `engramma init` first?)",
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        ))
+    }
+}
+
 /// Open a cell and arm the sync era's signer when this root has a device
 /// key: every LOCAL write on a shared cell must carry its device and
 /// signature, or the peers' gate refuses it (rightly).
+///
+/// v0.7.0 (tappa 3): the cell opens through the root's FACTORY — the root's
+/// grants (the registry, its era at the first access) and the judge come
+/// with the open, in one place ([`RootGrants::open_cell`]).
 fn open_cell_armed(path: &std::path::Path) -> Result<Cell, CliError> {
-    let cell = Cell::open(path).map_err(|e| {
-        if matches!(e, CellError::SchemaTooNew { .. }) {
-            CliError::from(e)
-        } else {
-            CliError::internal(format!(
-                "cell `{}`: {e} (run `engramma init` first?)",
-                path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            ))
-        }
-    })?;
     // the root two levels up from cells/<name>.sqlite
-    if let Some(root) = path.parent().and_then(|c| c.parent())
-        && let Ok(key) = engramma_sync::device::DeviceKey::load_or_create(root)
-    {
-        cell.set_signer(std::sync::Arc::new(
-            engramma_sync::arrival::DeviceSigner::new(&key),
-        ))
-        .ok();
-        // v0.7.0: the root's grants judge — an older root gets its registry
-        // (and its era) here, at the first access; from now on every write
-        // through this cell is judged before it exists
-        grantscli::arm_judge(&cell, root, &key)?;
-    }
+    let Some(root) = path.parent().and_then(|c| c.parent()) else {
+        return Cell::open_unjudged(path).map_err(|e| open_cell_error(path, e));
+    };
+    let key = match engramma_sync::device::DeviceKey::load_or_create(root) {
+        Ok(key) => key,
+        // a root without a device key is no root of ours: the cell as it is
+        Err(_) => return Cell::open_unjudged(path).map_err(|e| open_cell_error(path, e)),
+    };
+    let grants = grantscli::open_root_grants(root, &key)?;
+    let cell = grants.open_cell(root, path)?;
+    cell.set_signer(std::sync::Arc::new(
+        engramma_sync::arrival::DeviceSigner::new(&key),
+    ))
+    .ok();
     Ok(cell)
 }
 
@@ -976,16 +985,24 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Init => {
             let r = root(cli);
             std::fs::create_dir_all(cells_dir(&r))?;
-            let default = cell_path(cli, "default")?;
-            if !default.exists() {
-                Cell::create(&default, "default", USER_AT_CLI)?;
-            }
             // v0.7.0: the grants registry is born with the root — the first
             // act is the basic concession of «personale libero», which
-            // opens the era — and the device key with it
+            // opens the era — and the device key with it; the cell
+            // `default` is born AFTER it, through the factory (tappa 3: the
+            // registry exists before the first cell, and the cell opens
+            // under the judge)
             let key = engramma_sync::device::DeviceKey::load_or_create(&r)
                 .map_err(|e| CliError::internal(e.to_string()))?;
-            grantscli::open_root_grants(&r, &key)?;
+            let grants = grantscli::open_root_grants(&r, &key)?;
+            let default = cell_path(cli, "default")?;
+            if !default.exists() {
+                let judge = grants.handle.as_judge();
+                engramma_core::RootCells::new(&r, judge).create(
+                    &default,
+                    "default",
+                    USER_AT_CLI,
+                )?;
+            }
             if cli.json {
                 print_json(&serde_json::json!({ "root": r.display().to_string() }));
             } else {
@@ -2283,7 +2300,14 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
                 )));
             }
             let path = cell_path(cli, name)?;
-            Cell::create(&path, name, USER_AT_CLI)?;
+            // v0.7.0 (tappa 3): the cell is born through the factory, under
+            // the root's judge
+            let r = root(cli);
+            let key = engramma_sync::device::DeviceKey::load_or_create(&r)
+                .map_err(|e| CliError::internal(e.to_string()))?;
+            let grants = grantscli::open_root_grants(&r, &key)?;
+            let judge = grants.handle.as_judge();
+            engramma_core::RootCells::new(&r, judge).create(&path, name, USER_AT_CLI)?;
             report_ok(cli, "created", name);
             Ok(())
         }
@@ -2300,8 +2324,11 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
             // files they hold for this cell NOW, and the honest report says
             // what could not be reached. The old code just unlinked the
             // file: the bound views kept their copies forever.
-            let cell =
-                Cell::open(&path).map_err(|e| CliError::internal(format!("cell `{name}`: {e}")))?;
+            // v0.7.0 (tappa 3): opened through the factory, like every cell
+            let r = root(cli);
+            let key = engramma_sync::device::DeviceKey::load_or_create(&r)
+                .map_err(|e| CliError::internal(e.to_string()))?;
+            let cell = grantscli::open_root_grants(&r, &key)?.open_cell(&r, &path)?;
             let report = engramma_vault::drop_cell_everywhere(&cell).map_err(|e| match e {
                 engramma_vault::VaultError::Cell(c) => c.into(),
                 other => CliError::internal(format!("drop: {other}")),

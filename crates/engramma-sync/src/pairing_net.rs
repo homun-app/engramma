@@ -20,7 +20,6 @@
 //! Every refusal is silent about note text: the errors say which turn
 //! failed, nothing else.
 
-use engramma_core::Cell;
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointAddr};
 use serde_json::{Value, json};
@@ -492,9 +491,12 @@ pub async fn join<C: SasConfirm>(
                         ks.store_key(&sync_id, epoch, &k)?;
                     }
                 }
-                // the bare cell of this copy
+                // the bare cell of this copy — through the root's factory
+                // (v0.7.0, tappa 3): the judge comes with the open, and the
+                // grants arrived above, before the operations
                 std::fs::create_dir_all(root.join("cells"))?;
-                let cell = Cell::open_bare(&root.join("cells").join(format!("{cell_name}.sqlite")))
+                let cell = crate::sharedcell::cells_of(root)?
+                    .open_bare(&root.join("cells").join(format!("{cell_name}.sqlite")))
                     .map_err(|e| Error::Io(std::io::Error::other(e.to_string())))?;
                 registry.conn().execute(
                     "INSERT INTO shared_cells (name, sync_id) VALUES (?1, ?2)

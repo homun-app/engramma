@@ -53,7 +53,7 @@ fn test_dir() -> tempfile::TempDir {
 #[test]
 fn contradictions_on_a_hand_built_cell() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
     // one subject, one note, TWO lives_in with overlapping validity: the
     // open contradiction the golden vault models for Luca
     let mut luca = note(
@@ -100,7 +100,7 @@ fn contradictions_on_a_hand_built_cell() {
 #[test]
 fn quiet_cell_has_none() {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
     cell.put_note(&note(5, "una", "una nota su [[Milano]]"), "t")
         .unwrap(/* t */);
     cell.put_note(

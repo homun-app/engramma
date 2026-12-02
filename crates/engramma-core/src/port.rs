@@ -453,7 +453,7 @@ mod tests {
     fn export_then_import_reproduces_state() {
         let dir =
             tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("c.sqlite"), "famiglia", "t")
+        let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "famiglia", "t")
             .unwrap(/* test-only */);
         let fabio = note(
             1,
@@ -476,7 +476,7 @@ mod tests {
         // the short id is the ULID's random suffix, not its timestamp prefix
         assert!(out.join("person").join("fabio-00000001.md").is_file());
 
-        let cell2 = Cell::create(&dir.path().join("c2.sqlite"), "famiglia", "t")
+        let cell2 = Cell::create_unjudged(&dir.path().join("c2.sqlite"), "famiglia", "t")
             .unwrap(/* test-only */);
         let s2 = import_cell(&cell2, &out, "t").unwrap(/* test-only */);
         assert_eq!(s2.imported, 2);
@@ -531,7 +531,7 @@ mod tests {
         fs::write(src.join("zz-old.md"), old).unwrap(/* t */);
         fs::write(src.join("new.md"), new).unwrap(/* t */);
 
-        let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t")
+        let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t")
             .unwrap(/* test-only */);
         let s = import_obsidian(&cell, &src, "t").unwrap(/* test-only */);
         assert_eq!(s.imported, 2, "{s:?}");
@@ -558,7 +558,7 @@ mod tests {
             r#"{"format_version":0,"cell":"t","exported_at":"2026-11-05T00:00:00Z","note_count":1}"#,
         )
         .unwrap(/* t */);
-        let cell2 = Cell::create(&dir.path().join("c2.sqlite"), "t", "t")
+        let cell2 = Cell::create_unjudged(&dir.path().join("c2.sqlite"), "t", "t")
             .unwrap(/* test-only */);
         let s2 = import_cell(&cell2, &exp, "t").unwrap(/* test-only */);
         assert!(
@@ -588,7 +588,7 @@ mod tests {
         std::os::unix::fs::symlink(vault.join("appunti.md"), vault.join("link.md"))
             .unwrap(/* test-only */);
 
-        let cell = Cell::create(&dir.path().join("c.sqlite"), "import", "t")
+        let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "import", "t")
             .unwrap(/* test-only */);
         let s = import_obsidian(&cell, &vault, "t").unwrap(/* test-only */);
         assert_eq!(s.imported, 1, "{s:?}");
@@ -613,7 +613,7 @@ mod tests {
         std::fs::create_dir_all(&vault).unwrap(/* test-only */);
         std::fs::write(vault.join("Mele rosse.md"), "Mi piacciono.\n")
             .unwrap(/* test-only */);
-        let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t")
+        let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t")
             .unwrap(/* test-only */);
         let s = import_obsidian(&cell, &vault, "t").unwrap(/* test-only */);
         assert_eq!(s.imported, 1, "{s:?}");

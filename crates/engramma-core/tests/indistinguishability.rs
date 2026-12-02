@@ -164,7 +164,7 @@ fn now() -> At {
 
 /// Build a cell from the base notes (all active), embedding included.
 fn cell_of(dir: &std::path::Path, bodies: &[String]) -> Cell {
-    let cell = Cell::create(&dir.join("p.sqlite"), "p", "t").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&dir.join("p.sqlite"), "p", "t").unwrap(/* test-only */);
     for (i, b) in bodies.iter().enumerate() {
         cell.put_note(&base_note(i as u32 + 1, b, now()), "t")
             .unwrap(/* test-only */);

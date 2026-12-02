@@ -43,7 +43,7 @@ fn note(body: &str) -> Note {
 
 fn cell() -> (tempfile::TempDir, Cell) {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
+    let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* t */);
     // v0.5 (P2): the default policy is closed (write: off); these tests
     // exercise the queue, so they open it
     cell.set_policy(serde_json::json!({ "write": "propose" }), "t")

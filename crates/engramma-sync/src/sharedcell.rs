@@ -22,6 +22,7 @@ use rusqlite::OptionalExtension;
 
 use crate::arrival;
 use crate::crypto::{self, Envelope, EpochKey};
+use crate::device::DeviceKey;
 use crate::keystore::KeyStore;
 use crate::protocol::SyncedCell;
 use crate::registry::DeviceRegistry;
@@ -124,11 +125,15 @@ impl SharedCell {
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
         };
         let mut out = Vec::new();
+        // v0.7.0 (tappa 3): every cell opens through the root's factory,
+        // with the root's judge
+        let cells = cells_of(root)?;
         for (name, id) in rows {
-            let Ok(sync_id) = <[u8; 32]>::try_from(id.as_slice()) else {
-                continue;
+            let sync_id: [u8; 32] = match id.as_slice().try_into() {
+                Ok(id) => id,
+                Err(_) => continue,
             };
-            let Ok(cell) = Cell::open(&cell_file(root, &name)) else {
+            let Ok(cell) = cells.open(&cell_file(root, &name)) else {
                 continue;
             };
             let Ok(keys) = DeviceRegistry::open(root) else {
@@ -523,6 +528,25 @@ impl SharedCell {
 #[must_use]
 pub fn cell_file(root: &std::path::Path, name: &str) -> std::path::PathBuf {
     root.join("cells").join(format!("{name}.sqlite"))
+}
+
+/// v0.7.0 (tappa 3): the factory of a root's cells — the root's grants (the
+/// registry, its era at the first access, signed by this device) and the
+/// judge every cell opens with (`engramma_core::RootCells`). The sync is a
+/// surface like the CLI and the binding: `SharedCell::all_of`, `share_cell`
+/// and the pairing open through here.
+///
+/// # Errors
+/// [`Error::Registry`] when the grants of the root cannot be opened.
+pub fn cells_of(root: &std::path::Path) -> Result<engramma_core::RootCells> {
+    let key = DeviceKey::load_or_create(root)?;
+    let signer = crate::arrival::DeviceSigner::new(&key);
+    let grants = engramma_core::RootGrants::open(root, &signer)
+        .map_err(|e| Error::Registry(format!("the grants of the root: {e}")))?;
+    Ok(engramma_core::RootCells::new(
+        root,
+        grants.handle.as_judge(),
+    ))
 }
 
 fn unhex32(hex: &str) -> Option<[u8; 32]> {

@@ -55,7 +55,7 @@ impl Root {
     }
 
     fn cell(&self, name: &str) -> Cell {
-        Cell::open(&self.root.join("cells").join(format!("{name}.sqlite"))).unwrap(/* t */)
+        Cell::open_unjudged(&self.root.join("cells").join(format!("{name}.sqlite"))).unwrap(/* t */)
     }
 }
 
@@ -92,7 +92,7 @@ fn invite_join_share_write_remove_roundtrip() {
         let a = Root::new("svc-a");
         let b = Root::new("svc-b");
         // A holds a cell with three notes
-        let cell = Cell::create(
+        let cell = Cell::create_unjudged(
             &a.root.join("cells").join("memoria.sqlite"),
             "memoria",
             "cli",
@@ -442,7 +442,7 @@ fn the_code_without_a_mailbox_is_refused() {
 #[test]
 fn unsharing_a_stranger_is_not_shared() {
     let a = Root::new("nsh-a");
-    Cell::create(
+    Cell::create_unjudged(
         &a.root.join("cells").join("solitaria.sqlite"),
         "solitaria",
         "cli",
@@ -479,7 +479,8 @@ fn the_last_device_stays() {
 /// A cell handle armed with the device's signer: every local write of the
 /// sync era carries its signature, or the peers' gate refuses it.
 fn signed(root: &std::path::Path, name: &str) -> Cell {
-    let cell = Cell::open(&root.join("cells").join(format!("{name}.sqlite"))).unwrap(/* t */);
+    let cell =
+        Cell::open_unjudged(&root.join("cells").join(format!("{name}.sqlite"))).unwrap(/* t */);
     let dk = engramma_sync::device::DeviceKey::load_or_create(root).unwrap(/* t */);
     cell.set_signer(std::sync::Arc::new(engramma_sync::arrival::DeviceSigner::new(&dk)))
         .unwrap(/* t */);

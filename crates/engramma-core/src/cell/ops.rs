@@ -4788,7 +4788,8 @@ mod tag_prune_cost {
             .prefix("engramma-test-")
             .tempdir()
             .unwrap(/* test-only */);
-        let cell = crate::Cell::create(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
+        let cell =
+            crate::Cell::create_unjudged(&dir.path().join("a.sqlite"), "a", "user").unwrap(/* t */);
         for i in 0..n {
             cell.put_note(&note(i, "il corpo"), "user")
                 .expect(/* t */ "put");

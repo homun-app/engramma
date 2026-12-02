@@ -71,7 +71,7 @@ fn test_dir() -> tempfile::TempDir {
 fn a_local_put_on_a_purged_id_is_refused_seed_1207() {
     let dir = test_dir();
     let path = dir.path().join("oblio-torno.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "quokkaviolaceo zibellinotremante");
     let id = secret.id;
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
@@ -102,7 +102,7 @@ fn a_local_put_on_a_purged_id_is_refused_seed_1207() {
 /// LIVING control note. The purged id is `1`, the living one is `2`.
 fn stage() -> (tempfile::TempDir, Cell, Ulid, Ulid) {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("stage.sqlite"), "p", "tester")
+    let cell = Cell::create_unjudged(&dir.path().join("stage.sqlite"), "p", "tester")
         .unwrap(/* test-only */);
     let secret = note_of(1, "quokkaviolaceo zibellinotremante");
     let purged = secret.id;
@@ -347,7 +347,7 @@ fn a_v068_cell_with_a_put_after_a_purge_signals_and_repairs_explicitly() {
         Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), 895)).unwrap(/* fixture */);
     let alive = Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), 2)).unwrap(/* fixture */);
 
-    let cell = Cell::open(&path).unwrap(/* test-only */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* test-only */);
     assert!(
         cell.note_ids_all().unwrap(/* t */).contains(&phantom),
         "the fixture holds the phantom row"
@@ -387,7 +387,7 @@ fn a_v068_cell_with_a_put_after_a_purge_signals_and_repairs_explicitly() {
 fn a_new_note_after_a_purge_writes_normally() {
     let dir = test_dir();
     let path = dir.path().join("oblio-nuovo.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "quokkaviolaceo zibellinotremante");
     let purged = secret.id;
     cell.put_note(&secret, "tester").unwrap(/* test-only */);
@@ -413,7 +413,7 @@ fn a_new_note_after_a_purge_writes_normally() {
 fn an_old_export_skips_the_purged_note_and_names_it() {
     let dir = test_dir();
     let path = dir.path().join("oblio-import.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "quokkaviolaceo zibellinotremante");
     let purged = secret.id;
     let innocent = note_of(2, "passeggiata lungo larghissimo fiume");
@@ -461,7 +461,7 @@ fn an_old_export_skips_the_purged_note_and_names_it() {
 fn an_obsidian_folder_skips_the_purged_note_and_names_it() {
     let dir = test_dir();
     let path = dir.path().join("oblio-obsidian.sqlite");
-    let cell = Cell::create(&path, "oblio", "tester").unwrap(/* test-only */);
+    let cell = Cell::create_unjudged(&path, "oblio", "tester").unwrap(/* test-only */);
     let secret = note_of(1, "quokkaviolaceo zibellinotremante");
     let purged = secret.id;
     cell.put_note(&secret, "tester").unwrap(/* test-only */);

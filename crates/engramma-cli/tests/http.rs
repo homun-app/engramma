@@ -1116,7 +1116,7 @@ fn the_tool_list_is_per_token_and_search_works() {
         updated_at: engramma_core::format::At(t),
         extensions: vec![],
     };
-    engramma_core::Cell::open(&s.root.join("cells/default.sqlite"))
+    engramma_core::Cell::open_unjudged(&s.root.join("cells/default.sqlite"))
         .unwrap(/* t */)
         .put_note(&note, "test")
         .unwrap(/* t */);
@@ -1379,7 +1379,8 @@ fn the_confirmation_form_arrives_over_http_prefilled() {
         "one prefix, not two: {res}"
     );
     let id = payload["id"].as_str().unwrap_or_default().to_string();
-    let cell = engramma_core::Cell::open(&s.root.join("cells/default.sqlite")).unwrap(/* t */);
+    let cell =
+        engramma_core::Cell::open_unjudged(&s.root.join("cells/default.sqlite")).unwrap(/* t */);
     let note = cell
         .get(&ulid::Ulid::from_string(&id).unwrap(/* t */))
         .unwrap(/* t */);
@@ -1546,7 +1547,8 @@ fn the_old_invariants_hold_over_http() {
     });
     // a living note, and a quarantined proposal
     let t = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* t */);
-    let cell = engramma_core::Cell::open(&s.root.join("cells/default.sqlite")).unwrap(/* t */);
+    let cell =
+        engramma_core::Cell::open_unjudged(&s.root.join("cells/default.sqlite")).unwrap(/* t */);
     for body in ["Fabio nuota il giovedì.", "Fabio vince le gare di tuffi."] {
         let note = engramma_core::Note {
             id: engramma_core::id::new_ulid().unwrap(/* t */),
@@ -1741,7 +1743,7 @@ fn search_and_fetch_wrap_the_engine_over_http() {
     std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
     {
         let dir = common::test_dir();
-        let c = engramma_core::Cell::create(&dir.path().join("x.sqlite"), "default", "t")
+        let c = engramma_core::Cell::create_unjudged(&dir.path().join("x.sqlite"), "default", "t")
             .unwrap(/* t */);
         drop(c);
         std::fs::copy(dir.path().join("x.sqlite"), root.join("cells/default.sqlite"))
@@ -1769,7 +1771,8 @@ fn search_and_fetch_wrap_the_engine_over_http() {
     );
     // a living note (and a quarantined one to stay honest)
     let t = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* t */);
-    let cell = engramma_core::Cell::open(&root.join("cells/default.sqlite")).unwrap(/* t */);
+    let cell =
+        engramma_core::Cell::open_unjudged(&root.join("cells/default.sqlite")).unwrap(/* t */);
     let make = |body: &str, status| {
         let note = engramma_core::Note {
             id: engramma_core::id::new_ulid().unwrap(/* t */),
@@ -2402,7 +2405,7 @@ fn compat_wrappers_belong_to_the_chatgpt_grant_alone() {
         {
             // a real (empty) cell: the server opens it at startup
             let dir = common::test_dir();
-            let c = engramma_core::Cell::create(&dir.path().join("x.sqlite"), "famiglia", "t")
+            let c = engramma_core::Cell::create_unjudged(&dir.path().join("x.sqlite"), "famiglia", "t")
                 .unwrap(/* t */);
             drop(c);
             std::fs::read(dir.path().join("x.sqlite")).unwrap(/* t */)
@@ -2749,7 +2752,7 @@ fn the_session_map_is_bounded_and_the_evicted_answer_404() {
     std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
     {
         let dir = common::test_dir();
-        let c = engramma_core::Cell::create(&dir.path().join("x.sqlite"), "famiglia", "t")
+        let c = engramma_core::Cell::create_unjudged(&dir.path().join("x.sqlite"), "famiglia", "t")
             .unwrap(/* t */);
         drop(c);
         std::fs::copy(

@@ -139,7 +139,8 @@ fn proposal_sequences_keep_the_invariants_with(
     steps: Vec<u8>,
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* test-only */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* test-only */);
     cell.set_policy(serde_json::json!({ "write": "propose" }), "t")
         .unwrap(/* test-only */);
     let mut rng = Rng(seed);
@@ -392,7 +393,8 @@ fn a_supersede_chain_keeps_at_most_one_active_note_with(
     steps: Vec<u8>,
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let dir = test_dir();
-    let cell = Cell::create(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* test-only */);
+    let cell =
+        Cell::create_unjudged(&dir.path().join("c.sqlite"), "t", "t").unwrap(/* test-only */);
     cell.set_policy(serde_json::json!({ "write": "propose" }), "t")
         .unwrap(/* test-only */);
     let mut rng = Rng(seed);

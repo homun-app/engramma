@@ -131,7 +131,7 @@ fn main() {
     let mut rng = Rng(SEED);
     let ids: Vec<Ulid> = (0..n).map(|i| entry_id(i, &mut rng)).collect();
     let ((), built) = timed(|| {
-        let cell = Cell::create(&path, "bench", ACTOR).expect(/* bench */ "the cell");
+        let cell = Cell::create_unjudged(&path, "bench", ACTOR).expect(/* bench */ "the cell");
         for (first, lot) in ids.chunks(1_000).enumerate() {
             let base = first * 1_000;
             let notes: Vec<Note> = lot
@@ -148,7 +148,7 @@ fn main() {
     // reopens the note — the selection reads the log, not the outcome)
     let under_a_lapide: Vec<Ulid> = ids.iter().step_by(100).copied().collect();
     let ((), shaped) = timed(|| {
-        let cell = Cell::open(&path).expect(/* bench */ "the cell");
+        let cell = Cell::open_unjudged(&path).expect(/* bench */ "the cell");
         for id in &under_a_lapide {
             cell.delete_note(id, ACTOR).expect(/* bench */ "the lapide");
             cell.patch_note(
@@ -168,7 +168,7 @@ fn main() {
     let mut plain_opens = Vec::new();
     let mut probes = Vec::new();
     for _ in 0..5 {
-        let (cell, took) = timed(|| Cell::open(&path).expect(/* bench */ "the cell"));
+        let (cell, took) = timed(|| Cell::open_unjudged(&path).expect(/* bench */ "the cell"));
         plain_opens.push(took);
         // the read itself, a thousand times (the lock of the cell
         // included): per call
@@ -196,7 +196,7 @@ fn main() {
         drop(cell);
     }
 
-    let the_cell = Cell::open(&path).expect(/* bench */ "the cell");
+    let the_cell = Cell::open_unjudged(&path).expect(/* bench */ "the cell");
     let verified = the_cell.verify().expect(/* bench */ "verify").ok();
     drop(the_cell);
     let _ = std::fs::remove_dir_all(&work);

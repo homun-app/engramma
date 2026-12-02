@@ -579,7 +579,7 @@ fn run_question(
         std::fs::create_dir_all(parent)
             .unwrap_or_else(|e| die(format!("cannot create {}: {e}", parent.display())));
     }
-    let cell = Cell::create(&db, &name, "longmemeval")
+    let cell = Cell::create_unjudged(&db, &name, "longmemeval")
         .unwrap_or_else(|e| die(format!("{}: cell create: {e}", q.question_id)));
     let mut by_id: HashMap<Ulid, usize> = HashMap::with_capacity(rounds.len());
     for (i, round) in rounds.iter().enumerate() {

@@ -29,7 +29,7 @@ fn a_v043_cell_migrates_its_rewrites_as_a_sequence() {
         &path,
     )
     .unwrap(/* t */);
-    let cell = Cell::open(&path).unwrap(/* today's engine migrates it */);
+    let cell = Cell::open_unjudged(&path).unwrap(/* today's engine migrates it */);
 
     let copies = cell.conflicts().unwrap(/* t */);
     assert!(

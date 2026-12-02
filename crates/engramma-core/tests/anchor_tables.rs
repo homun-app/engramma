@@ -39,8 +39,9 @@ const NOTE_COLUMNS: &[&str] = &[
 #[test]
 fn every_table_with_a_note_column_is_anchor_or_declared_out() {
     let dir = test_dir();
-    let cell = engramma_core::Cell::create(&dir.path().join("tabelle.sqlite"), "p", "tabelle")
-        .expect(/* t */ "a fresh cell holds the whole schema");
+    let cell =
+        engramma_core::Cell::create_unjudged(&dir.path().join("tabelle.sqlite"), "p", "tabelle")
+            .expect(/* t */ "a fresh cell holds the whole schema");
     let mut stmt = cell
         .debug_column("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
         .expect(/* t */ "sqlite_master is readable")
