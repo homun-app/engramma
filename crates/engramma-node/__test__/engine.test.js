@@ -167,7 +167,11 @@ test('propose() then decide() then compact() then purge(): the queue row survive
       reason: "l'utente l'ha detto",
     });
     assert.equal(out.status, 'pending', 'the correction waits in the queue');
-    await cell.decide(out.id, { action: 'accept' });
+    // v0.7.0: the decision is the USER's gesture — the human actor
+    // (`homun:user`, as Homun's interface does); an agent never holds
+    // `manage`, and the engine would answer NOT_GRANTED
+    const user = await e.cell('ancora-intera', { actor: 'homun:user', experimental: ['compaction'] });
+    await user.decide(out.id, { action: 'accept' });
     let rows = await cell.proposals();
     let row = rows.find((r) => r.id === out.id);
     assert.ok(row, 'the row is in the queue');
@@ -229,7 +233,9 @@ test('compact() with a larger keepLast does not drag the cut back: the accepted 
       reason: "l'utente l'ha detto",
     });
     assert.equal(out.status, 'pending', 'the proposal waits in the queue');
-    await cell.decide(out.id, { action: 'accept' });
+    // v0.7.0: the decision is the user's gesture (the human actor)
+    const user = await e.cell('taglio-avanti', { actor: 'homun:user', experimental: ['compaction'] });
+    await user.decide(out.id, { action: 'accept' });
     let row = (await cell.proposals()).find((r) => r.id === out.id);
     assert.ok(row, 'the row is in the queue');
     assert.equal(row.state, 'accepted', 'the user accepted it');
@@ -444,7 +450,8 @@ test('quarantine: born external, hidden, then confirmed', async () => {
   const quarantined = await cell.list({ status: ['quarantined'] });
   assert.deepEqual(quarantined.map((n) => n.id), [ext.id]);
   // confirm promotes it
-  await cell.confirm(ext.id);
+  // v0.7.0: the confirmation is the user's gesture (the human actor)
+  await (await e.cell('storia', { actor: 'homun:user' })).confirm(ext.id);
   assert.equal((await cell.get(ext.id)).status, 'active');
   const _ = clean;
   await e.close();
@@ -523,7 +530,9 @@ test('errors carry a stable code', async () => {
   await expectCode('NOT_FOUND', e.cell('inesistente', { create: false }));
   // confirm of a NON-quarantined note is QUARANTINED
   const active = await cell.put({ body: 'y', source: 's', confidence: 'stated' });
-  await expectCode('QUARANTINED', cell.confirm(active.id));
+  // v0.7.0: the human actor confirms — an agent would answer NOT_GRANTED
+  const user = await e.cell('errori', { actor: 'homun:user' });
+  await expectCode('QUARANTINED', user.confirm(active.id));
   assert.deepEqual(Object.keys(codes).sort(), [
     'INVALID_ARGUMENT',
     'INVALID_NOTE',
@@ -1630,7 +1639,8 @@ test('PROPOSAL_REJECTED: a write does not bring back a refused proposal', async 
   const rootDir = root();
   const e = await Engine.open({ root: rootDir, embedder: 'none', actor: 'homun' });
   try {
-    const cell = await e.cell('rifiuto-js');
+    const cellName = 'rifiuto-js';
+    const cell = await e.cell(cellName);
     const base = await cell.put({
       body: 'il mio colore preferito è il rosso [[Roma]]',
       source: 'homun:test',
@@ -1647,7 +1657,8 @@ test('PROPOSAL_REJECTED: a write does not bring back a refused proposal', async 
       target: base.id,
       reason: "l'utente l'ha detto",
     });
-    await cell.decide(out.id, { action: 'reject' });
+    // v0.7.0: the refusal is the user's gesture (the human actor)
+    await (await e.cell(cellName, { actor: 'homun:user' })).decide(out.id, { action: 'reject' });
 
     // the body write: refused, by code, with the id in the message
     await assert.rejects(
@@ -1686,7 +1697,8 @@ test('PROPOSAL_REJECTED: the title, the status, and over a delete too', async ()
   const rootDir = root();
   const e = await Engine.open({ root: rootDir, embedder: 'none', actor: 'homun' });
   try {
-    const cell = await e.cell('rifiuto-titolo');
+    const cellName = 'rifiuto-titolo';
+    const cell = await e.cell(cellName);
     const base = await cell.put({
       body: 'il mio colore preferito è il rosso [[Roma]]',
       source: 'homun:test',
@@ -1703,20 +1715,28 @@ test('PROPOSAL_REJECTED: the title, the status, and over a delete too', async ()
       target: base.id,
       reason: "l'utente l'ha detto",
     });
-    await cell.decide(out.id, { action: 'reject' });
+    // v0.7.0: the refusal is the user's gesture (the human actor)
+    await (await e.cell(cellName, { actor: 'homun:user' })).decide(out.id, { action: 'reject' });
 
     const byCode = (err) => err.code === 'PROPOSAL_REJECTED';
     // the title: a header-only patch
     await assert.rejects(cell.patch(out.id, { title: 'un titolo ritoccato' }), byCode);
-    // the status
-    await assert.rejects(cell.setStatus(out.id, 'active'), byCode);
+    // v0.7.0: the status is a `manage` action, and two gates stand before
+    // it — for the AGENT the grants refuse first (NOT_GRANTED: an agent
+    // never holds `manage`), for the PERSON the lapide of v0.6.23 stands
+    // (PROPOSAL_REJECTED: the way back is reverting the decision)
+    const user = await e.cell(cellName, { actor: 'homun:user' });
+    const notGranted = (err) => err.code === 'NOT_GRANTED';
+    await assert.rejects(cell.setStatus(out.id, 'active'), notGranted);
+    await assert.rejects(user.setStatus(out.id, 'active'), byCode);
     // a delete over the bin lands — and is no road around the refusal
     await cell.delete(out.id);
     await assert.rejects(
       cell.patch(out.id, { body: 'il nero torna per mano dell’agente' }),
       byCode,
     );
-    await assert.rejects(cell.setStatus(out.id, 'quarantined'), byCode);
+    await assert.rejects(cell.setStatus(out.id, 'quarantined'), notGranted);
+    await assert.rejects(user.setStatus(out.id, 'quarantined'), byCode);
     // nothing of it was written: the proposal is in the bin (`get` speaks
     // the bin — H1 — and answers null), and the target is the note it was
     assert.equal(await cell.get(out.id), null, 'the proposal is in the bin');
@@ -1966,7 +1986,8 @@ test('NOT_GRANTED: a host actor that holds nothing does not write; the owner doe
     assert.equal(fs.existsSync(path.join(rootDir, 'cells', 'mai-nata.sqlite')), false);
 
     // the owner still writes — through the same engine, with its own actor
-    const owner = await e.cell('permessi', { actor: 'user:fabio' });
+    // the human class is `user`, `*:user`, `user@*` (Homun's interface: homun:user)
+    const owner = await e.cell('permessi', { actor: 'homun:user' });
     await owner.put({ body: 'del proprietario', source: 'homun:test', confidence: 'stated' });
     assert.equal((await cell.list()).length, 2);
 
