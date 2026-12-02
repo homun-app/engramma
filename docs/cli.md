@@ -296,7 +296,7 @@ old model retires and its vectors are deleted, in one transaction).
 `add` and `import` run the pass automatically (`--no-embed` skips it: the
 notes stay pending).
 
-### `mcp --cells a,b [--write a --actor name]`
+### `mcp --cells a,b [--write a] [--actor name]`
 Starts the read-only MCP server on stdio (the HTTP transport is a v0.5.2
 flag of the same command, see below). Without `--cells` it refuses to
 start (no cell would be exposed). `memory_search` joins the vector branch
@@ -545,7 +545,7 @@ Dalla v0.7.0 ogni sessione riconcilia anche **le concessioni** (`grants.db`): do
 - `share <cell>` — `adopt` + epoca 0; dopo la conferma la cella viaggia verso tutti i dispositivi
 - `unshare <cell>` — smette da qui; le copie altrove restano (e lo dice)
 - `run [--relay <url>|--no-relay]` — una passata con ogni dispositivo vivo raggiungibile e il nodo cieco configurato, poi esce; il riepilogo JSON dice inviate/ricevute/rifiuti/conflitti/frontiera per cella, e per dispositivo se la sessione è avvenuta e per quale strada (`diretta` o `relay` in JSON — valori stabili, restano italiani; sulla riga per umani `direct`) — un irraggiungibile è una riga, non un errore
-- `serve [--relay <url>|--no-relay]` — in ascolto (ALPN `engramma/sync/12`), cancello all'accettazione, sincronizza a ogni scrittura locale (rimbalzo 2 s) e ogni 5 minuti; stop pulito su SIGINT/SIGTERM; convive con un altro processo che scrive sulla stessa radice. La scelta del relay si salva nella radice: la si dà una volta, non a ogni avvio (un flag esplicito vince)
+- `serve [--relay <url>|--no-relay]` — in ascolto (ALPN `engramma/sync/13`), cancello all'accettazione, sincronizza a ogni scrittura locale (rimbalzo 2 s) e ogni 5 minuti; stop pulito su SIGINT/SIGTERM; convive con un altro processo che scrive sulla stessa radice. La scelta del relay si salva nella radice: la si dà una volta, non a ogni avvio (un flag esplicito vince)
 - `status` — per cella: dispositivi, ultima sessione, operazioni non ancora confermate altrove, frontiera stabile, epoca; e (v0.6.22) gli oggetti che **aspettano** (`waiting`): un'operazione arrivata che poggia su ciò che un altro dispositivo non ha ancora mandato — una patch prima della sua put, un ripristino prima della fotografia della sua versione — è registrata e si applica quando quella arriva; sulla riga compare solo se ce ne sono, in `--json` sempre (`waiting` per cella, e `waiting_objects` con oggetto e operazione)
 
 ## `engramma conflicts` (v0.6.4)
@@ -614,4 +614,15 @@ lo strumento non riceve nulla finché `grants answer` non la concede.
 strumento e la sua concessione: `read` sulle celle, `propose` con
 l'ambito, fino alla scadenza del grant); `oauth revoke` toglie le
 concessioni dello strumento. Un server stdio **senza** `--actor` non ha
-identità da giudicare ed espone le sue celle come prima.
+identità da giudicare ed espone le sue celle come prima — ma solo nel
+«personale libero» (tappa 3): nel «gestisci i permessi» non parte, con
+un errore d'uso che dice di dargli un'identità. `--actor` **senza**
+`--write` è lecito (tappa 3): è un'identità per le letture e per i due
+strumenti delle concessioni dell'MCP (`memory_grants`, le proprie, e
+`memory_request_grant`, la richiesta che finisce in `grants queue`). Mai
+uno strumento dell'MCP che concede.
+
+**Un attore che sembra una persona e non lo è** (`user:fabio`, tappa 3):
+la classe umana è `user`, `<qualcosa>:user`, `user@<qualcosa>`; `user:x`
+non lo è, e la CLI lo rifiuta come errore d'uso (uscita 2) con le tre
+forme nel messaggio. Le operazioni di prima restano come erano.

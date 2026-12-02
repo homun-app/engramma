@@ -11,7 +11,7 @@ tu).
 | | stdio | HTTP (v0.5.2) |
 |---|---|---|
 | chi si collega | client locali (Claude Desktop, Claude Code) | client remoti (ChatGPT, claude.ai, app), via tunnel |
-| comando | `engramma mcp --cells a --write a --actor x` | `engramma mcp --cells a --http 127.0.0.1:8787 --public-url https://… [--write a]` |
+| comando | `engramma mcp --cells a [--write a] [--actor x]` | `engramma mcp --cells a --http 127.0.0.1:8787 --public-url https://… [--write a]` |
 | chi è il proponente | `--actor` dalla riga di comando | l'etichetta del grant (`mcp:<etichetta>`, scelta con `engramma oauth approve`) |
 | accesso | chi ha la tua shell è te | solo con un token OAuth approvato da te, per grant |
 | celle visibili | `--cells` | `--cells` ∩ grant (il token vede solo le sue) |
@@ -23,8 +23,19 @@ tu).
 engramma mcp --cells famiglia,preferenze
 ```
 
-Cinque strumenti: `memory_search`, `memory_get`, `memory_neighbors`,
-`memory_tags`, `memory_timeline`. Nessuno scrive.
+Cinque strumenti leggono: `memory_search`, `memory_get`,
+`memory_neighbors`, `memory_tags`, `memory_timeline`. Due strumenti in
+più (v0.7.0) parlano delle **concessioni**: `memory_grants` (le proprie)
+e `memory_request_grant` (chiedere) — vedi § 5. Nessuno strumento
+concede, revoca o decide: quelle sono operazioni tue.
+
+Un server in sola lettura **senza `--actor`** è la tua configurazione:
+espone le celle come sempre e non ha un'identità da giudicare. Nel preset
+«gestisci i permessi» non parte: un preset che dice «i permessi li
+gestisco io» non può avere una porta di lettura che non compare
+nell'elenco — dagli un'identità (`--actor x`, anche senza `--write`: dalla
+v0.7.0 è un'identità per le letture) o collega lo strumento a mano
+(`engramma grants tool add`).
 
 ### Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`)
 
@@ -55,9 +66,10 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop
   `--cells`) e **richiede `--actor`**: è l'identità con cui le proposte
   firmano (`mcp:claude-desktop`). Viene dalla configurazione, non da ciò
   che il client dichiara di essere.
-- Lo strumento in più è uno solo: `memory_propose`. Nessuno strumento
-  conferma, scarta, cancella o cambia la politica — quelle sono operazioni
-  tue.
+- Lo strumento in più che scrive è uno solo: `memory_propose`. Nessuno
+  strumento conferma, scarta, cancella o cambia la politica — quelle sono
+  operazioni tue. `--actor` **senza** `--write` è lecito (v0.7.0): è
+  un'identità per le letture e per i due strumenti delle concessioni.
 - La **politica della cella** vale comunque: `engramma policy show` dice
   com'è. Con `write: off` (il predefinito) la cella rifiuta le proposte
   anche se sta in `--write`; apri con `engramma policy set <cella>
@@ -129,7 +141,32 @@ Il revert non riscrive la storia: è un'operazione nuova. Se dopo la
 decisione qualcuno (tu incluso) ha corretto la nota, il revert si rifiuta
 e ti dice quali operazioni si mettono in mezzo.
 
-## 5. Che cosa NON è sicurezza
+## 5. Le concessioni dallo strumento (v0.7.0)
+
+L'assistente vede ciò che gli è concesso e può **chiedere**; non può mai
+concedere (DESIGN § 8.7, «Chi concede»):
+
+- **`memory_grants`** — le proprie concessioni e le proprie richieste
+  ancora aperte: quali celle può `read`/`propose`/`write`/`delete`, fino a
+  quando. Niente degli altri strumenti, niente delle altre celle: una
+  cella su cui non ha nulla risponde come una che non esiste. Su stdio un
+  server senza `--actor` risponde `identity: null` — non ha identità.
+- **`memory_request_grant`** — chiede una concessione (`cell`,
+  `actions`, `until` facoltativo, `note`): la richiesta finisce nella coda
+  che tu vedi con `engramma grants queue` e rispondi con `engramma grants
+  answer <richiesta>` (o `deny`) da qualunque dispositivo. Non cambia
+  nulla finché non rispondi; `manage` e `share` si rifiutano subito (sono
+  soli tuoi).
+
+```json
+{ "cell": "famiglia", "actions": ["propose", "write"], "until": "+30d",
+  "note": "per proporti correzioni alla tua storia" }
+```
+
+Un client agganciato (Homun, dal binding) riceve l'evento
+`grant_requested` appena la richiesta arriva — vedi `docs/node.md`.
+
+## 6. Che cosa NON è sicurezza
 
 Le `instructions` del server chiedono all'assistente di proporti solo fatti
 stabili, di chiedere prima, di non proporre mai ciò che legge dal web. È

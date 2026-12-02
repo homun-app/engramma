@@ -99,10 +99,10 @@ Un estraneo che si finge un dispositivo: la connessione si chiude **prima di qua
 
 **Quello che il dispositivo aveva già lo tiene**: la revoca non cancella i dischi altrui. Le sei cifre e il biglietto monouso sono le difese dell'**abbinamento**; la rotazione è la difesa del **dopo**.
 
-## La versione delle regole (v0.6.5; la 4 in v0.6.7; la 5 in v0.6.10; la 6 in v0.6.11; la 7 in v0.6.12; la 8 in v0.6.13; la 9 in v0.6.14; la 10 in v0.6.22; la 11 in v0.6.23; la 12 in v0.6.24)
+## La versione delle regole (v0.6.5; la 4 in v0.6.7; la 5 in v0.6.10; la 6 in v0.6.11; la 7 in v0.6.12; la 8 in v0.6.13; la 9 in v0.6.14; la 10 in v0.6.22; la 11 in v0.6.23; la 12 in v0.6.24); la 13 in v0.7.0
 
 L'ALPN **è** la versione delle regole di materializzazione:
-`engramma/sync/12` (e `engramma/mailbox/12` per la casella postale).
+`engramma/sync/13` (e `engramma/mailbox/13` per la casella postale).
 La v0.6.12 porta la `7`: **il prefisso congelato è immutabile** — le
 righe di versione nate a o sotto il taglio di compattazione non si
 toccano, le metà dominate dalla purga (e le scritture battute dalla
@@ -177,6 +177,16 @@ tiene una lapide riporta la nota allo stato che aveva prima di lei, non
 `active`. Le regole 11 contro le 12 derivano stati diversi dallo stesso
 insieme e si rifiutano a vicenda: **tutti i dispositivi si aggiornano
 insieme**.
+
+La v0.7.0 porta la `13`: **lo stato di una cella è funzione delle sue
+operazioni e degli atti delle concessioni che la toccano** (DESIGN
+§ 8.7). Un'operazione di un agente, dall'era in poi, si giudica all'arrivo
+al suo HLC; per questo la sessione riconcilia gli atti **prima** delle
+celle e ogni cella segue il registro appena gli atti sono arrivati. Un
+pari della v0.6.24 non manda atti e deriverebbe ogni operazione come
+scritta: l'ALPN lo rifiuta prima di una sola operazione, e `sync` dice
+`PEER_OUTDATED` con il dispositivo da aggiornare. Tutti i dispositivi si
+aggiornano insieme.
 
 ## I conflitti
 

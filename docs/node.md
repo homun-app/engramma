@@ -61,7 +61,7 @@ difetti sono aperti, non sta al motore deciderla. `revertDecision` non
 è nel binding (v0.6.19), e ci resta finché una fase non decide di
 esporlo: il test del contratto che legge `index.d.ts` lo controlla.
 
-**Le due regole che restano**, a monte di ogni API:
+**Le tre regole che restano**, a monte di ogni API:
 
 1. **`decide()` solo da un gesto dell'utente.** La coda delle proposte
    esiste perché l'agente propone e la persona decide: nessun codice di
@@ -72,6 +72,10 @@ esporlo: il test del contratto che legge `index.d.ts` lo controlla.
    confermata è una fonte: il suo contenuto non si modifica, cambia
    solo per una nuova versione che la sostituisce (il flusso correctione
    e approvazione). Homun la legge, non la riscrive.
+3. **Concedere e restringere, da JS, solo da un gesto dell'utente**
+   (v0.7.0, § «La gestione: `engine.grants`»): `concede`, `restrict`,
+   `revoke`, `answer`, `deny` sono gesti della persona, come `decide()`;
+   la strada dello strumento è `request`, e non tocca lo stato.
 
 ## Costruzione
 
@@ -958,14 +962,14 @@ soliti `NOT_FOUND`, `INVALID_ARGUMENT`, `CONFLICT`, `CLOSED`, `IO`.
 prima `unshare`. Il nodo cieco resta della CLI (`mailbox add/remove`):
 non si gestisce da JS in questa fase.
 
-## v0.7.0: le concessioni (tappa 2)
+## v0.7.0: le concessioni (tappa 2 e tappa 3)
 
 **Chi può fare che cosa su quale cella** (DESIGN § 8.7). L'Engine apre il
 registro delle concessioni della radice a `Engine.open` (una radice di
 prima lo riceve lì, con la concessione di base del «personale libero»),
-e **ogni cella** che apre — creata o no — porta il giudice: ogni
-scrittura locale è giudicata alla creazione, prima che l'operazione
-esista.
+e **ogni cella** che apre — creata o no — nasce dalla **fabbrica** del
+nucleo (`RootCells`): il giudice viene con l'apertura, in un posto solo,
+e non si dimentica più.
 
 - **Il codice nuovo è `NOT_GRANTED`**: `put`, `putNotes`, `patch`,
   `delete`, `supersede`, `propose`, `setStatus`, `confirm`, `decide` con
@@ -974,15 +978,104 @@ esista.
   perché (e, se l'attore ha `propose`, che la strada è `propose`). Così
   anche `e.cell(nome)` quando l'attore dell'Engine non ha `write` e la
   cella dovrebbe nascere.
-- **Chi decide è l'insieme degli atti** (`engramma grants …`, la CLI): il
-  binding li legge e li obbedisce; l'API di gestione da JS (`engine.grants`)
-  e gli eventi arrivano nella tappa 3.
+- **`user:x` non è della classe umana**: la classe è `user`,
+  `<qualcosa>:user`, `user@<qualcosa>`; `user:x` sembra una persona e non
+  lo è — sarebbe un agente come un altro, che cade in silenzio fra gli
+  agenti. Un Cell che lo dichiara risponde `INVALID_ARGUMENT`, con le tre
+  forme nel messaggio; le operazioni scritte prima restano com'erano.
+- **`STALE_TARGET`** (v0.6.18) entra nell'elenco dei codici noti: fino
+  alla tappa 3 il binding lo emetteva senza elencarlo, e il cliente leggeva
+  `IO` — un codice che si legge come un guasto di disco manda a cercare
+  un guasto di disco.
+- **Chi decide è l'insieme degli atti.** Il binding ora li **governa**
+  (`engine.grants`, qui sotto) e li **obbedisce**; una revoca scritta
+  altrove — la CLI in un altro processo, il sync da un altro dispositivo
+  — arriva come evento e le celle aperte la seguono: ciò che la revoca
+  tocca si ri-deriva prima della scrittura dopo.
 - **Il proprietario non chiede**: un attore di classe umana (`user`,
   `*:user`, `user@*`) ha tutto; gli attori dell'host (`homun`,
   `homun:bot-<id>`, `homun:story`) hanno la concessione di base nel
   «personale libero» e nulla nel «gestisci i permessi» finché una
-  persona non concede. La regola di `decide()` resta («solo da un gesto
-  dell'utente») e si allarga: **concedere e restringere, da JS, solo da
-  un gesto dell'utente**.
+  persona non concede.
 - `engramma:` e `reviewer:` sono del motore: un Cell che li dichiara
   risponde `INVALID_ARGUMENT`, mai `NOT_GRANTED`.
+
+### La gestione: `engine.grants`
+
+```ts
+export interface GrantView {
+  id: string            // l'id della concessione (quello del suo atto)
+  subject: string       // `tool:<id>`, `host:*`, o l'etichetta di un attore dell'host
+  actor?: string        // `mcp:<etichetta>`, quando lo strumento è legato
+  cell?: string         // assente: su ogni cella
+  actions: string[]     // ciò che vale ORA, nell'ordine canonico: 'read' | 'propose' | 'write' | 'delete'
+  inForce: boolean
+  until?: string        // RFC 3339
+  note: string
+}
+export interface AskView {
+  id: string; subject: string; cell: string; actions: string[]
+  until?: string; note: string; at: string
+  closed?: 'granted' | 'denied'   // assente finché è aperta
+}
+export interface GrantsListView { preset: 'libero' | 'gestisci'; grants: GrantView[]; queue: AskView[] }
+export interface GrantInput {
+  tool?: string; host?: string; allHosts?: boolean   // UN soggetto
+  on?: string; actions: string[]; until?: string; note?: string
+}
+export class Engine {
+  readonly grants: Grants
+  addTool(label: string): Promise<{ id: string; actor: string; label: string }>   // v0.7.0
+}
+export class Grants {
+  list(opts?: { on?: string; tool?: string; host?: string; allHosts?: boolean }): Promise<GrantsListView>
+  queue(): Promise<AskView[]>
+  of(actor: string, cell: string): Promise<string[]>          // ciò che l'attore ha ORA, nell'ordine canonico; il proprietario: tutto
+  explain(actor: string, cell: string): Promise<{ action: string; allowed: boolean; words: string }[]>
+  concede(input: GrantInput): Promise<GrantView>              // SOLO da un gesto dell'utente
+  restrict(id: string, opts?: { actions?: string[]; until?: string; note?: string }): Promise<GrantView>
+  revoke(id?: string, opts?: { tool?: string; host?: string; allHosts?: boolean; on?: string; note?: string }): Promise<GrantView[]>
+                                                                           // ciò che l'atto ha tolto, com'è ora; nulla se il soggetto non teneva nulla
+  request(input: GrantInput): Promise<AskView>                // la strada dello strumento
+  answer(id: string, opts?: { until?: string; note?: string }): Promise<GrantView>
+  deny(id: string, note?: string): Promise<AskView>
+  onEvent(cb: (e: GrantsEvent) => void, opts?: { expiringWindowMs?: number }): () => void
+}
+export type GrantsEvent =
+  | { type: 'grant_requested'; request: AskView }
+  | { type: 'grant_expiring'; grant: GrantView; windowMs: number }
+  | { type: 'grant_revoked'; kind: 'revoca' | 'restringi'; id: string; subject?: string; cell?: string; grant?: string; by: string; at: string }
+```
+
+**L'ordine delle azioni è canonico** ovunque (`read`, `propose`, `write`,
+`delete`, `share`, `manage`): `of`, `list` e gli eventi dicono le stesse
+stringhe nello stesso ordine, qualunque sia l'ordine in cui il giudice ha
+risposto — un cliente confronta, non riordina.
+
+**Le regole, a monte dell'API.** Tre, come quella di `decide()`:
+
+3. **Concedere e restringere, da JS, solo da un gesto dell'utente.** La
+   coda delle concessioni esiste perché lo strumento chiede e la persona
+   decide: nessun codice di Homun chiama `concede`, `restrict`, `revoke`,
+   `answer` o `deny` per conto dell'utente, mai — nemmeno con le
+   migliori intenzioni. Un agente che si concede un permesso è la minaccia
+   che tutta la fase chiude; il binding è una superficie umana come la
+   CLI, e ciò che il motore garantisce è l'**audit** (ogni atto è firmato,
+   dice chi l'ha chiesto e da quale dispositivo), non il gesto. Le passkey
+   (v0.7.2) sono ciò che rende un client compromesso incapace di allargare
+   da solo. `request` è la strada dello strumento e non tocca lo stato.
+
+**Gli eventi** (`engine.grants.onEvent`) escono da un osservatore per
+Engine, partito dal primo ascoltatore e fermato da `close()`:
+`grant_requested` (uno strumento ha chiesto: la coda ha una richiesta
+nuova), `grant_expiring` (una concessione finisce entro la finestra — 3
+giorni di base, `expiringWindowMs` — detta **una volta sola** per
+concessione: il rinnovo è una concessione nuova), `grant_revoked` (una
+revoca o una restrizione è arrivata, dal sync o da un altro processo: le
+celle aperte dell'Engine l'hanno seguita prima dell'evento). Nulla di
+ciò porta il testo di una nota. L'ascoltatore da solo non tiene vivo il
+processo, come quello del sync.
+
+**Il collegamento a mano**: `engine.addTool(label)` genera la coppia di
+chiavi nel registro della radice e dà l'id (`tool:<chiave pubblica>`);
+lo strumento firma `mcp:<label>` — `e.cell(nome, { actor })` con quell'attore — e non ha nulla finché una persona non concede. Il collegamento dalla configurazione (`engramma mcp --actor`) e quello di `oauth approve` fanno lo stesso, dalla CLI e dall'MCP.

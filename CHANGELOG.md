@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased] — the road to 0.7.0-beta.1
 
-Tappa 2 of the v0.7.0 (the registry, the identity of the tools, the
-judgment at creation). The release entry is written at the end of the
-phase; this section collects what the phase adds, in the user's words.
+Tappa 2 and tappa 3 of the v0.7.0 (the registry, the identity of the
+tools, the judgment at creation; then the judgment at arrival, the
+binding's management API, the MCP's side). The release entry is written at
+the end of the phase; this section collects what the phase adds, in the
+user's words.
 
 ### Added
 
@@ -46,9 +48,47 @@ phase; this section collects what the phase adds, in the user's words.
   `e.code === 'NOT_GRANTED'`, in the CLI exit code 8, from the MCP an
   error whose message starts with `NOT_GRANTED:`. The message says why,
   and the way when `propose` is it.
+- **A revocation reaches the device that stayed offline** (tappa 3). An
+  operation is judged by the concessions in force at its own instant, on
+  every device: the writes a tool made after a revocation — in the total
+  order — lose their effect when the revocation arrives, on every copy
+  included the one that wrote them (a write the tool could have proposed
+  becomes a proposal in quarantine; anything else is without effect, and
+  the text never leaves the log). What was written before the concessions
+  existed (the era) keeps its effect: nothing of the past moves.
+- **The binding manages the concessions** (tappa 3): `engine.grants` —
+  `list`, `of`, `explain`, `concede`, `restrict`, `revoke`, `request`,
+  `queue`, `answer`, `deny` — with `engine.addTool(label)` to link a tool
+  by hand. **Conceding and restricting are the user's gestures**, like
+  `decide()` (`docs/node.md`). The events `grant_requested`,
+  `grant_expiring` (once per concession, 3 days before by default) and
+  `grant_revoked` arrive on `engine.grants.onEvent`; the open cells follow
+  a revocation written elsewhere (the CLI in another process, the sync)
+  before the event does.
+- **The MCP asks, never grants** (tappa 3): `memory_grants` (its own
+  concessions) and `memory_request_grant` (the queue a person answers from
+  any device), on stdio and HTTP. No tool concedes.
+- `engramma mcp --actor <label>` **without `--write`** is an identity for
+  the reads; under «gestisci i permessi» a server without an identity does
+  not start.
+- `STALE_TARGET` is listed among the binding's codes (it was sent and
+  read as `IO`).
 
 ### Changed
 
+- **The sync speaks `engramma/sync/13` (and `mailbox/13`)**: the state of
+  a cell is now a function of its operations and of the concessions that
+  touch it, so a peer of the v0.6.24 is refused before a single operation
+  moves — every device upgrades together. At the first open for writing
+  every cell re-derives once, as from the v0.6.22.
+- **Every cell opens with the judge of its root** (`RootCells` in the
+  core): the CLI, the binding, the MCP and the sync open through one
+  factory; `init`, `cell create`, `cell drop` and the sync's openings
+  included.
+- **An actor that looks like a person and is not one** (`user:x`) is
+  refused on every surface as a usage error: the human class is `user`,
+  `<something>:user`, `user@<something>`; the operations written before
+  stay as they were.
 - **The CLI writes as a person.** Every operation of the CLI now carries
   the actor `user@cli` (before, `cli` and `cli-user`, which the grants
   would have refused as an agent's hand in `confirm` and `policy set`);

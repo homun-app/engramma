@@ -40,7 +40,7 @@ leggibile, uscita 6, file identico byte per byte).
 
 Due dispositivi con versioni diverse del protocollo **si rifiutano a
 vicenda**, prima che una sola operazione si muova. Il rifiuto è doppio:
-l'ALPN della connessione è `engramma/sync/12` (il numero è la versione
+l'ALPN della connessione è `engramma/sync/13` (il numero è la versione
 delle regole di materializzazione) e l'handshake muore lì; e l'`hello`
 dentro `engramma-sync/src/protocol.rs` rifiuta ogni versione che non sia
 `PROTOCOL_VERSION` (12). Le regole diverse derivano stati diversi dalle
