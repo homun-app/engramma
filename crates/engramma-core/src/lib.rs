@@ -8,6 +8,7 @@ pub mod consolidation;
 pub mod embed;
 pub mod error;
 pub mod format;
+pub mod grants;
 pub mod graph;
 pub mod hlc;
 pub mod id;
@@ -32,6 +33,11 @@ pub use consolidation::{Candidate, CandidateKind, Consolidation};
 pub use embed::{Embedder, TextKind};
 pub use error::{CellError, EmbedError, FormatError, PortError, SearchError};
 pub use format::{Confidence, Lang, Note, NoteType, ParseMode, Status, Validity};
+// v0.7.0: actors and grants (DESIGN § 8.7).
+pub use grants::registry::{GrantRegistry, Members, PolicyHandle, ToolKey, ToolRow};
+pub use grants::{
+    Act, ActBody, ActKind, Action, GrantsError, Judge, Policy, Set, Subject, Verdict,
+};
 pub use hlc::{Hlc, HlcClock};
 pub use port::{export, import_cell, import_obsidian};
 pub use search::{

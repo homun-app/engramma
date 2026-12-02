@@ -1,8 +1,13 @@
 // Il PolicySet che l'insieme d'esempio (`esempio-atti.json`, accanto) genera:
-// sette atti, tre strumenti, due celle; otto politiche. Non si scrive a mano:
-// lo genera il motore, con un testo canonico (le concessioni nell'ordine
-// totale dei loro `concedi`, le azioni in un ordine fisso), e lo valida lo
-// schema (`schema.cedar-schema`) a ogni versione dell'insieme (DESIGN § 8.7).
+// dieci atti (un `concedi` di base, tre `collega`, quattro `concedi`, una
+// `restringi`, una `revoca`), tre strumenti, due celle; otto politiche, sei
+// con un id. Non si scrive a mano: lo genera il motore, con un testo
+// canonico (le concessioni nell'ordine totale dei loro `concedi`, le azioni
+// in un ordine fisso), e lo valida lo schema (`schema.cedar-schema`) a ogni
+// versione dell'insieme (DESIGN § 8.7). Il test `the_example_set_decides_as_
+// documented` (crates/engramma-core/tests/grants.rs) rigenera questo file
+// con ENGRAMMA_UPDATE_SPEC=1 e, a ogni corsa, controlla che sia ciò che il
+// motore genera.
 //
 // Come si legge (le lettere sono l'ultimo carattere dell'id di ogni atto):
 // - le prime due `forbid` sono le regole fisse di base: valgono comunque sia
@@ -17,10 +22,12 @@
 // - l'ultima `forbid` (G) è la revoca senza concessione nominata: vieta a T3
 //   ogni azione su «famiglia» dal suo HLC in poi, finché una concessione che
 //   l'ha vista non la chiude. La concessione F di T3, concorrente e non vista,
-//   non c'è: dominata, mai in vigore qualunque sia l'ordine d'arrivo.
+//   non c'è: dominato, mai in vigore qualunque sia l'ordine d'arrivo.
+// - i `collega` (H, I, J) non generano politiche: dicono di chi è ogni attore
+//   (`mcp:claude-desktop` è T1, `mcp:cursor` è T2, `mcp:chatgpt` è T3), e il
+//   giudice risolve l'attore nello strumento prima di chiedere a Cedar.
 //
-// Le 17 decisioni che questo insieme prende, lette e ASSETUTE dalla sonda
-// della tappa 1 (i registri della misura, fuori dal repo):
+// Le decisioni che questo insieme prende sono quelle del test, asserite:
 // T1 legge e propone su «famiglia», non scrive, non legge «lavoro»; T2 scrive
 // su «lavoro» a dicembre e al 15 gennaio (due concessioni vive), non scrive al
 // 3 febbraio (rinnovo ristretto), non legge al 1 marzo (scaduto); T3 non
@@ -36,19 +43,19 @@ forbid(principal, action == Engramma::Action::"gestisci", resource);
 // 01JCQZ0000000000000000000A: in vigore dal 2025-12-09T09:00:00.000Z al mai
 @id("g-01JCQZ0000000000000000000A-0")
 permit(principal in Engramma::Hosts::"", action in [Engramma::Action::"leggi", Engramma::Action::"proponi", Engramma::Action::"scrivi", Engramma::Action::"cancella"], resource in Engramma::Cells::"") when { datetime("2025-12-09T09:00:00.000Z") <= context.now };
-// 01JCQZ0000000000000000000B: in vigore dal 2025-12-10T10:00:00.000Z al mai
+// 01JCQZ0000000000000000000B: in vigore dal 2025-12-10T10:00:00.000Z al mai, su «famiglia»
 @id("g-01JCQZ0000000000000000000B-0")
-permit(principal == Engramma::Agent::"tool:9f3a5c21e7d84b06a1c0f5d2e8b37a4c6d9e1f0a2b4c6d8e0f2a4b6c8d0e1f", action in [Engramma::Action::"leggi", Engramma::Action::"proponi"], resource == Engramma::Cell::"famiglia") when { datetime("2025-12-10T10:00:00.000Z") <= context.now };
-// 01JCQZ0000000000000000000C: in vigore dal 2025-12-10T10:05:00.000Z al 2026-01-31T00:00:00.000Z
+permit(principal == Engramma::Agent::"tool:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", action in [Engramma::Action::"leggi", Engramma::Action::"proponi"], resource == Engramma::Cell::"famiglia") when { datetime("2025-12-10T10:00:00.000Z") <= context.now };
+// 01JCQZ0000000000000000000C: in vigore dal 2025-12-10T10:05:00.000Z al 2026-01-31T00:00:00.000Z, su «lavoro»
 @id("g-01JCQZ0000000000000000000C-0")
-permit(principal == Engramma::Agent::"tool:4d2e9f61c3a54e08b7d9c1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d", action in [Engramma::Action::"leggi", Engramma::Action::"proponi", Engramma::Action::"scrivi"], resource == Engramma::Cell::"lavoro") when { datetime("2025-12-10T10:05:00.000Z") <= context.now && context.now < datetime("2026-01-31T00:00:00.000Z") };
-// 01JCQZ0000000000000000000D: in vigore dal 2026-01-28T09:00:00.000Z al 2026-02-01T08:00:00.000Z
+permit(principal == Engramma::Agent::"tool:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", action in [Engramma::Action::"leggi", Engramma::Action::"proponi", Engramma::Action::"scrivi"], resource == Engramma::Cell::"lavoro") when { datetime("2025-12-10T10:05:00.000Z") <= context.now && context.now < datetime("2026-01-31T00:00:00.000Z") };
+// 01JCQZ0000000000000000000D: in vigore dal 2026-01-28T09:00:00.000Z al 2026-02-01T08:00:00.000Z, su «lavoro»
 @id("g-01JCQZ0000000000000000000D-0")
-permit(principal == Engramma::Agent::"tool:4d2e9f61c3a54e08b7d9c1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d", action in [Engramma::Action::"leggi", Engramma::Action::"proponi", Engramma::Action::"scrivi"], resource == Engramma::Cell::"lavoro") when { datetime("2026-01-28T09:00:00.000Z") <= context.now && context.now < datetime("2026-02-01T08:00:00.000Z") };
-// 01JCQZ0000000000000000000D: in vigore dal 2026-02-01T08:00:00.000Z al 2026-02-15T00:00:00.000Z
+permit(principal == Engramma::Agent::"tool:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", action in [Engramma::Action::"leggi", Engramma::Action::"proponi", Engramma::Action::"scrivi"], resource == Engramma::Cell::"lavoro") when { datetime("2026-01-28T09:00:00.000Z") <= context.now && context.now < datetime("2026-02-01T08:00:00.000Z") };
+// 01JCQZ0000000000000000000D: in vigore dal 2026-02-01T08:00:00.000Z al 2026-02-15T00:00:00.000Z, su «lavoro»
 @id("g-01JCQZ0000000000000000000D-1")
-permit(principal == Engramma::Agent::"tool:4d2e9f61c3a54e08b7d9c1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d", action in [Engramma::Action::"leggi", Engramma::Action::"proponi"], resource == Engramma::Cell::"lavoro") when { datetime("2026-02-01T08:00:00.000Z") <= context.now && context.now < datetime("2026-02-15T00:00:00.000Z") };
+permit(principal == Engramma::Agent::"tool:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", action in [Engramma::Action::"leggi", Engramma::Action::"proponi"], resource == Engramma::Cell::"lavoro") when { datetime("2026-02-01T08:00:00.000Z") <= context.now && context.now < datetime("2026-02-15T00:00:00.000Z") };
 // 01JCQZ0000000000000000000F: dominato da 01JCQZ0000000000000000000G (concorrente, non visto): mai in vigore
 // 01JCQZ0000000000000000000G: vietato dal 2025-12-11T16:45:00.000Z al mai
 @id("v-01JCQZ0000000000000000000G-0")
-forbid(principal == Engramma::Agent::"tool:7a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f", action in [Engramma::Action::"leggi", Engramma::Action::"proponi", Engramma::Action::"scrivi", Engramma::Action::"cancella"], resource == Engramma::Cell::"famiglia") when { datetime("2025-12-11T16:45:00.000Z") <= context.now };
+forbid(principal == Engramma::Agent::"tool:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", action in [Engramma::Action::"leggi", Engramma::Action::"proponi", Engramma::Action::"scrivi", Engramma::Action::"cancella"], resource == Engramma::Cell::"famiglia") when { datetime("2025-12-11T16:45:00.000Z") <= context.now };

@@ -1020,17 +1020,45 @@ impl Cell {
             .write_lock
             .lock()
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
-        self.decide_locked(id, input, actor)
+        self.decide_locked(id, input, actor, super::Hand::Surface)
     }
 
-    /// [`Cell::decide`] for a caller that already holds the write lock (the
-    /// breaker's atomic apply, below).
-    fn decide_locked(
+    /// v0.7.0, TEST HOOK: [`Cell::decide`] with the ENGINE's hand — the
+    /// road the reviewer's decision takes under `write: auto`
+    /// (`decide_under_breaker`). The tests that build a history holding
+    /// the machine's decisions use it; a surface never does: the reserved
+    /// actors are refused on every surface, and the engine reaches this
+    /// hand only through the policy's reviewer.
+    #[doc(hidden)]
+    pub fn decide_as_the_engine_for_test(
         &self,
         id: &Ulid,
         input: &DecisionInput,
         actor: &str,
     ) -> Result<Ulid, CellError> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .map_err(|_| CellError::Db("write lock poisoned".into()))?;
+        self.decide_locked(id, input, actor, super::Hand::Engine)
+    }
+
+    /// [`Cell::decide`] for a caller that already holds the write lock (the
+    /// breaker's atomic apply, below). v0.7.0: `hand` says whose decision it
+    /// is — a surface's, judged like every declared actor, or the engine's
+    /// (the reviewer under `write: auto`), which no concession governs.
+    fn decide_locked(
+        &self,
+        id: &Ulid,
+        input: &DecisionInput,
+        actor: &str,
+        hand: super::Hand,
+    ) -> Result<Ulid, CellError> {
+        // v0.7.0: a surface never decides in the engine's name — said here,
+        // before any state is read, so the usage error is the first answer
+        if hand == super::Hand::Surface && crate::grants::is_reserved_actor(actor) {
+            return Err(CellError::ReservedActor(actor.to_string()));
+        }
         let decided_at = self.now_at()?;
         let (target, target_before, target_closing, edited) = {
             let inner = self.lock()?;
@@ -1157,7 +1185,7 @@ impl Cell {
             payload["target_closing"] = Value::String(closing);
         }
         let mut inner = self.lock()?;
-        super::execute_op(&mut inner, OpKind::Decide, Some(*id), actor, payload)
+        super::execute_op_as(&mut inner, OpKind::Decide, Some(*id), actor, payload, hand)
     }
 
     /// Apply a MACHINE decision atomically with the breaker's count: the
@@ -1196,6 +1224,9 @@ impl Cell {
                 review: Some(meta),
             },
             &reviewer_actor,
+            // the engine's hand: the reviewer's authority is the cell's
+            // policy (above, under the breaker), never a concession
+            super::Hand::Engine,
         )?;
         Ok(true)
     }

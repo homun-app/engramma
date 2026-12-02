@@ -19,6 +19,7 @@ use engramma_sync::protocol::{
     SessionCtx, SyncedCell, authorize, bind_endpoint, connect, run_answerer, run_initiator,
 };
 use engramma_sync::registry::DeviceRegistry;
+use engramma_sync::serve;
 use engramma_sync::sharedcell::{SharedCell, op_aad, share_cell};
 use engramma_sync::wire;
 use time::OffsetDateTime;
@@ -226,8 +227,12 @@ async fn two_devices_converge_over_loopback() {
                                 .ok();
                         });
                         let ks = KeyStore::new(reg.conn());
+                        let grants_a = std::sync::Mutex::new(
+                            engramma_core::GrantRegistry::open(&dir).unwrap(/* t */),
+                        );
                         let ctx = SessionCtx {
                             registry: &reg,
+                            grants: &grants_a,
                             keys: ks,
                             device: &dk,
                             cells: cells.iter().map(|c| c as &dyn SyncedCell).collect(),
@@ -242,8 +247,12 @@ async fn two_devices_converge_over_loopback() {
                 let reg_b = DeviceRegistry::open(fx.dir_b.path()).unwrap(/* t */);
                 let ks_b = KeyStore::new(reg_b.conn());
                 let conn = connect(&ep_b, addr_a.clone()).await.unwrap(/* t */);
+                let grants_b = std::sync::Mutex::new(
+                    engramma_core::GrantRegistry::open(fx.dir_b.path()).unwrap(/* t */),
+                );
                 let ctx_b = SessionCtx {
                     registry: &reg_b,
+                    grants: &grants_b,
                     keys: ks_b,
                     device: &fx.key_b,
                     cells: vec![&b as &dyn SyncedCell],
@@ -283,6 +292,143 @@ async fn two_devices_converge_over_loopback() {
     })
     .await;
     bound.expect("la convergenza su loopback non è finita in 120 s");
+}
+
+/// v0.7.0 (DESIGN § 8.7): the grants reconcile in the session — after the
+/// devices, before the cells. A writes acts the other device has not seen
+/// (the era, a linked tool, a concession, a revoca written offline); one
+/// session later B holds the same set, generates the same text, and its
+/// judge says what A's says. This is how a revoca reaches the device that
+/// stayed offline.
+#[tokio::test(flavor = "current_thread")]
+async fn the_grants_reconcile_in_the_session_before_the_cells() {
+    let fx = Fixture::new();
+    let _a = fx.side_a();
+    let b = fx.side_b();
+    // A: the era, a tool, a concession, and the revoca of it — signed by A
+    let signer_a = DeviceSigner::new(&fx.key_a);
+    let tool = {
+        let mut reg = engramma_core::GrantRegistry::open(fx.dir_a.path()).unwrap(/* t */);
+        reg.open_the_era(&signer_a).unwrap(/* t */).unwrap(/* t */);
+        let tool = reg
+            .link_tool("claude", "stdio", None, None, &signer_a)
+            .unwrap(/* t */);
+        let g = reg
+            .append(
+                engramma_core::ActBody::Concedi {
+                    subject: tool.id.clone(),
+                    cell: Some("memoria".into()),
+                    actions: vec![engramma_core::Action::Leggi, engramma_core::Action::Proponi],
+                    until_ms: None,
+                    seen: vec![],
+                    answers: None,
+                    note: "the concession".into(),
+                },
+                &signer_a,
+            )
+            .unwrap(/* t */);
+        reg.append(
+            engramma_core::ActBody::Revoca {
+                subject: tool.id.clone(),
+                cell: Some("memoria".into()),
+                grant: Some(g.id.clone()),
+                note: "changed my mind, offline".into(),
+            },
+            &signer_a,
+        )
+        .unwrap(/* t */);
+        tool
+    };
+    let text_a = engramma_core::grants::policy_text(
+        &engramma_core::GrantRegistry::open(fx.dir_a.path())
+            .unwrap(/* t */)
+            .set()
+            .unwrap(/* t */),
+    );
+    let now = {
+        let reg_a = engramma_core::GrantRegistry::open(fx.dir_a.path()).unwrap(/* t */);
+        reg_a.set().unwrap(/* t */).last_ms.unwrap(/* t */) + 1
+    };
+    assert!(
+        !engramma_core::GrantRegistry::open(fx.dir_a.path())
+            .unwrap(/* t */)
+            .policy()
+            .unwrap(/* t */)
+            .may_read(&tool.actor, "memoria", now)
+            .unwrap(/* t */),
+        "A refuses the revoked tool"
+    );
+
+    let ep_a = bind_endpoint(&fx.key_a, "127.0.0.1:0", &engramma_sync::relay::RelayChoice::Disabled)
+        .await
+        .unwrap(/* t */);
+    let ep_b = bind_endpoint(&fx.key_b, "127.0.0.1:0", &engramma_sync::relay::RelayChoice::Disabled)
+        .await
+        .unwrap(/* t */);
+    let addr_a = ep_a.addr();
+
+    // the SQLite handles are not Send: everything on the current thread
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let server = {
+                let ep = ep_a.clone();
+                let dir = fx.dir_a.path().to_path_buf();
+                tokio::task::spawn_local(async move {
+                    while let Some(incoming) = ep.accept().await {
+                        let Ok(conn) = incoming.await else {
+                            continue;
+                        };
+                        if let Err(e) = serve::answer_session(&dir, conn).await {
+                            eprintln!("the answerer: {e}");
+                        }
+                    }
+                })
+            };
+            // B: nothing of it yet
+            {
+                let reg_b = engramma_core::GrantRegistry::open(fx.dir_b.path()).unwrap(/* t */);
+                assert!(reg_b.set().unwrap(/* t */).grants.is_empty());
+            }
+            let reg_b = DeviceRegistry::open(fx.dir_b.path()).unwrap(/* t */);
+            let ks_b = KeyStore::new(reg_b.conn());
+            let grants_b = std::sync::Mutex::new(
+                engramma_core::GrantRegistry::open(fx.dir_b.path()).unwrap(/* t */),
+            );
+            let conn = connect(&ep_b, addr_a.clone()).await.unwrap(/* t */);
+            let ctx_b = SessionCtx {
+                registry: &reg_b,
+                grants: &grants_b,
+                keys: ks_b,
+                device: &fx.key_b,
+                cells: vec![&b as &dyn SyncedCell],
+            };
+            if let Err(e) = run_initiator(conn, &ctx_b).await {
+                panic!("the session: {e}");
+            }
+            server.abort();
+        })
+        .await;
+
+    // B holds the same set: same text, same decisions
+    let reg_b = engramma_core::GrantRegistry::open(fx.dir_b.path()).unwrap(/* t */);
+    let set_b = reg_b.set().unwrap(/* t */);
+    assert_eq!(
+        reg_b.acts().unwrap(/* t */).len(),
+        4,
+        "the era, the collega, the concedi, the revoca"
+    );
+    assert_eq!(engramma_core::grants::policy_text(&set_b), text_a);
+    reg_b.verify_chain().unwrap(/* t */);
+    let now = set_b.last_ms.unwrap(/* t */) + 1;
+    let judge_b = reg_b.policy().unwrap(/* t */);
+    assert!(
+        !judge_b.may_read(&tool.actor, "memoria", now).unwrap(/* t */),
+        "the revoca reached B: the tool reads nothing"
+    );
+    assert!(
+        judge_b.may_read("homun:story", "memoria", now).unwrap(/* t */),
+        "the basic concession travelled too"
+    );
 }
 
 /// The gate at acceptance: a caller whose transport key is not a live

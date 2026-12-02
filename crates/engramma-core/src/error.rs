@@ -136,6 +136,36 @@ pub enum CellError {
         /// The refused proposal the write named.
         proposal: String,
     },
+    /// v0.7.0 (DESIGN § 8.7): the operation is not granted to its actor on
+    /// the cell — refused at CREATION, before anything is written, with the
+    /// stable code `NOT_GRANTED`. `has_proponi`: the caller holds `proponi`
+    /// there, and the words say the way (no conversion at creation, D4).
+    #[error(
+        "not granted: `{actor}` may not `{action}` on cell `{cell}` — {words}{hint}",
+        hint = if *has_proponi { " (you hold `proponi` on the cell: use `propose`)" } else { "" }
+    )]
+    NotGranted {
+        /// Who asked.
+        actor: String,
+        /// Where.
+        cell: String,
+        /// What.
+        action: String,
+        /// Why nothing covers it.
+        words: String,
+        /// The caller holds `proponi` on the cell.
+        has_proponi: bool,
+    },
+    /// v0.7.0: the actor is one the ENGINE signs with (`engramma:repair`,
+    /// `reviewer:<x>`): a surface that declares it is refused as a usage
+    /// error — never `NOT_GRANTED`, which is about a permission.
+    #[error("the actor `{0}` is reserved for the engine: a surface never declares it")]
+    ReservedActor(String),
+    /// v0.7.0: the grants judge could not evaluate (the set does not
+    /// validate, a request does not build). An error of the engine, never a
+    /// refusal: a judge that cannot speak must not look like a closed door.
+    #[error("the grants judge failed: {0}")]
+    Judge(String),
 }
 
 /// Errors returned by import/export.

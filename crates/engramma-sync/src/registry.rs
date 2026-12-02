@@ -641,6 +641,26 @@ impl DeviceRegistry {
     }
 }
 
+/// v0.7.0: the device list answers the grants registry — who may sign an
+/// act, and whether a signature verifies. The registry of the devices
+/// reconciles FIRST, so when the grants rows arrive this answer is current:
+/// an act of a device that was removed is refused by every copy (the
+/// revocation dominates, as for the devices).
+impl engramma_core::grants::registry::Members for DeviceRegistry {
+    fn is_live(&self, device: &str) -> bool {
+        self.live_signing_key(device).ok().flatten().is_some()
+    }
+
+    fn verifies(&self, device: &str, content: &[u8], sig: &str) -> bool {
+        use base64ct::{Base64UrlUnpadded as B64, Encoding};
+        let mut key = [0_u8; 32];
+        let Ok(sig) = B64::decode_vec(sig) else {
+            return false;
+        };
+        hex_decode(device, &mut key) && DeviceKey::verify(&key, content, &sig).is_ok()
+    }
+}
+
 fn decode_row(row: &serde_json::Value) -> Result<RegistryOp> {
     use base64ct::{Base64UrlUnpadded as B64, Encoding};
     let op_id = ulid::Ulid::from_string(

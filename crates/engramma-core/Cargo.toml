@@ -21,11 +21,21 @@ thiserror.workspace = true
 # v0.5 (P2): the `openai` reviewer — ureq is already in the lock (via
 # engramma-embed), declaring it here adds no crate to Cargo.lock.
 ureq.workspace = true
+# v0.7.0 (DESIGN § 8.7): the grants — Cedar evaluates the PolicySet the set
+# of signed acts generates; a tool's identity is an Ed25519 key pair, its
+# seed from the OS CSPRNG. Both are already in the lock (via engramma-sync).
+cedar-policy.workspace = true
+ed25519-dalek.workspace = true
+getrandom = "0.4"
 
 tempfile.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# v0.7.0: the tests' own signing devices (the registry's `Members`)
+ed25519-dalek.workspace = true
+getrandom = "0.4"
+base64ct = { version = "1", features = ["alloc"] }
 
 # v0.6.17 (F2): not a distributed package — only engramma-cli ships
 [package.metadata.dist]

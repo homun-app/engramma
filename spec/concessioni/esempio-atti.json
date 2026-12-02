@@ -1,84 +1,143 @@
 {
-  "insieme": "esempio della tappa 1 della v0.7.0 (DESIGN § 8.7): sette atti, tre strumenti, due celle",
+  "insieme": "esempio della v0.7.0 (DESIGN § 8.7): dieci atti, tre strumenti, due celle. La forma è quella dell'elenco (`engramma grants list --json`); ciò che viaggia è la stessa cosa con la firma (`rows_json` della tappa 2).",
   "attivi": [
     {
       "id": "01JCQZ0000000000000000000A",
       "kind": "concedi",
       "subject": "host:*",
       "cell": null,
-      "actions": ["leggi", "proponi", "scrivi", "cancella"],
+      "actions": [
+        "leggi",
+        "proponi",
+        "scrivi",
+        "cancella"
+      ],
       "until_ms": null,
-      "hlc_ms": 1765270800000,
       "seen": [],
-      "note": "il preset «personale libero» è un atto come gli altri: gli attori dell'host (le etichette di classe agente che Homun e la CLI scrivono per conto loro) hanno tutto tranne gestisci e condividi, su ogni cella. Il preset «gestisci i permessi» è la revoca di questo atto; tornare indietro è un concedi nuovo."
+      "note": "il primo atto del registro: apre l'era. Il preset «personale libero» è un atto come gli altri: gli attori dell'host hanno tutto tranne gestisci e condividi, su ogni cella. Il preset «gestisci i permessi» è la revoca di questo atto; tornare indietro è un concedi nuovo.",
+      "hlc_ms": 1765270800000
+    },
+    {
+      "id": "01JCQZ0000000000000000000H",
+      "kind": "collega",
+      "tool": "tool:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "actor": "mcp:claude-desktop",
+      "label": "Claude Desktop",
+      "source": "stdio",
+      "note": "il collegamento da `--actor claude-desktop`: l'id è la chiave pubblica dello strumento, l'attore delle sue op resta `mcp:claude-desktop`.",
+      "hlc_ms": 1765358100000
     },
     {
       "id": "01JCQZ0000000000000000000B",
       "kind": "concedi",
-      "subject": "tool:9f3a5c21e7d84b06a1c0f5d2e8b37a4c6d9e1f0a2b4c6d8e0f2a4b6c8d0e1f",
+      "subject": "tool:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "cell": "famiglia",
-      "actions": ["leggi", "proponi"],
+      "actions": [
+        "leggi",
+        "proponi"
+      ],
       "until_ms": null,
-      "hlc_ms": 1765360800000,
-      "seen": ["01JCQZ0000000000000000000A"],
-      "note": "il collegamento di Claude Desktop (stdio): appena collegato ha solo proponi, e leggi sulla cella che ha chiesto. Nessuna scadenza."
+      "seen": [],
+      "note": "il collegamento di Claude Desktop (stdio): appena collegato ha solo proponi, e leggi sulla cella che ha chiesto. Nessuna scadenza.",
+      "hlc_ms": 1765360800000
+    },
+    {
+      "id": "01JCQZ0000000000000000000I",
+      "kind": "collega",
+      "tool": "tool:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "actor": "mcp:cursor",
+      "label": "Cursor",
+      "source": "oauth",
+      "note": "il grant OAuth di Cursor, migrato: chi lo aveva non ha rifatto il collegamento.",
+      "hlc_ms": 1765361000000
     },
     {
       "id": "01JCQZ0000000000000000000C",
       "kind": "concedi",
-      "subject": "tool:4d2e9f61c3a54e08b7d9c1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d",
+      "subject": "tool:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
       "cell": "lavoro",
-      "actions": ["leggi", "proponi", "scrivi"],
+      "actions": [
+        "leggi",
+        "proponi",
+        "scrivi"
+      ],
       "until_ms": 1769817600000,
-      "hlc_ms": 1765361100000,
-      "seen": ["01JCQZ0000000000000000000A"],
-      "note": "il grant OAuth di Cursor, migrato: leggere, proporre e scrivere su «lavoro», fino al 31 gennaio 2026 (l'absolute_expiry del grant)."
-    },
-    {
-      "id": "01JCQZ0000000000000000000D",
-      "kind": "concedi",
-      "subject": "tool:4d2e9f61c3a54e08b7d9c1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d",
-      "cell": "lavoro",
-      "actions": ["leggi", "proponi", "scrivi"],
-      "until_ms": 1774915200000,
-      "hlc_ms": 1769590800000,
-      "seen": ["01JCQZ0000000000000000000A", "01JCQZ0000000000000000000C"],
-      "note": "il rinnovo: una concessione NUOVA (31 marzo), che ha visto quella di dicembre. Le due si sovrappongono fino a gennaio; l'evento «scadenza vicina» l'ha chiesto."
-    },
-    {
-      "id": "01JCQZ0000000000000000000E",
-      "kind": "restringi",
-      "subject": "tool:4d2e9f61c3a54e08b7d9c1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d",
-      "cell": "lavoro",
-      "grant": "01JCQZ0000000000000000000D",
-      "actions": ["leggi", "proponi"],
-      "until_ms": 1771113600000,
-      "hlc_ms": 1769932800000,
-      "seen": ["01JCQZ0000000000000000000A", "01JCQZ0000000000000000000C", "01JCQZ0000000000000000000D"],
-      "note": "restringere (1° febbraio 2026): del rinnovo restano leggi e proponi, e scade il 15 febbraio. La persona presente basta. Nell'ordine totale taglia il rinnovo in due tratti."
-    },
-    {
-      "id": "01JCQZ0000000000000000000F",
-      "kind": "concedi",
-      "subject": "tool:7a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f",
-      "cell": "famiglia",
-      "actions": ["proponi"],
-      "until_ms": null,
-      "hlc_ms": 1765537200000,
-      "seen": ["01JCQZ0000000000000000000A"],
-      "note": "il collegamento di ChatGPT via HTTP (12 dicembre, ore 11): scritto su un dispositivo che NON aveva ancora ricevuto la revoca dell'atto G."
+      "seen": [],
+      "note": "il grant OAuth di Cursor, migrato: leggere, proporre e scrivere su «lavoro», fino al 31 gennaio 2026 (l'absolute_expiry del grant).",
+      "hlc_ms": 1765361100000
     },
     {
       "id": "01JCQZ0000000000000000000G",
       "kind": "revoca",
-      "subject": "tool:7a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f",
+      "subject": "tool:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
       "cell": "famiglia",
       "grant": null,
       "actions": [],
       "until_ms": null,
-      "hlc_ms": 1765471500000,
-      "seen": ["01JCQZ0000000000000000000A"],
-      "note": "revoca di TUTTO ciò che ChatGPT ha su «famiglia» (11 dicembre, ore 16:45), dal telefono, offline. L'atto F non l'ha vista: i due sono concorrenti, e vince la revoca — F non è mai in vigore, qualunque sia l'ordine d'arrivo."
+      "seen": [],
+      "note": "revoca di TUTTO ciò che ChatGPT ha su «famiglia» (11 dicembre, ore 16:45), dal telefono, offline. L'atto F non l'ha vista: i due sono concorrenti, e vince la revoca — F non è mai in vigore, qualunque sia l'ordine d'arrivo.",
+      "hlc_ms": 1765471500000
+    },
+    {
+      "id": "01JCQZ0000000000000000000J",
+      "kind": "collega",
+      "tool": "tool:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "actor": "mcp:chatgpt",
+      "label": "ChatGPT",
+      "source": "oauth",
+      "note": "il collegamento di ChatGPT via HTTP (12 dicembre, ore 10:55): scritto su un dispositivo che NON aveva ancora ricevuto la revoca G.",
+      "hlc_ms": 1765536600000
+    },
+    {
+      "id": "01JCQZ0000000000000000000F",
+      "kind": "concedi",
+      "subject": "tool:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "cell": "famiglia",
+      "actions": [
+        "proponi"
+      ],
+      "until_ms": null,
+      "seen": [
+        "01JCQZ0000000000000000000A",
+        "01JCQZ0000000000000000000J"
+      ],
+      "note": "la concessione di ChatGPT (12 dicembre, ore 11:00): appena collegato ha solo proponi. Non ha visto la revoca G: dominata, mai in vigore.",
+      "hlc_ms": 1765537200000
+    },
+    {
+      "id": "01JCQZ0000000000000000000D",
+      "kind": "concedi",
+      "subject": "tool:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "cell": "lavoro",
+      "actions": [
+        "leggi",
+        "proponi",
+        "scrivi"
+      ],
+      "until_ms": 1774915200000,
+      "seen": [
+        "01JCQZ0000000000000000000C"
+      ],
+      "note": "il rinnovo: una concessione NUOVA (31 marzo), che ha visto quella di dicembre. Le due si sovrappongono fino a gennaio.",
+      "hlc_ms": 1769590800000
+    },
+    {
+      "id": "01JCQZ0000000000000000000E",
+      "kind": "restringi",
+      "subject": "tool:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "cell": "lavoro",
+      "grant": "01JCQZ0000000000000000000D",
+      "actions": [
+        "leggi",
+        "proponi"
+      ],
+      "until_ms": 1771113600000,
+      "seen": [
+        "01JCQZ0000000000000000000000C",
+        "01JCQZ0000000000000000000000D"
+      ],
+      "note": "restringere (1° febbraio 2026): del rinnovo restano leggi e proponi, e scade il 15 febbraio. Nell'ordine totale taglia il rinnovo in due tratti.",
+      "hlc_ms": 1769932800000
     }
   ]
 }

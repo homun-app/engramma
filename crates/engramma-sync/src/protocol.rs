@@ -22,6 +22,8 @@ use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointAddr};
 use serde_json::{Value, json};
 
+use engramma_core::GrantRegistry;
+
 use crate::device::DeviceKey;
 use crate::keystore::KeyStore;
 use crate::registry::DeviceRegistry;
@@ -152,6 +154,10 @@ pub struct SessionReport {
 pub struct SessionCtx<'a> {
     /// The registry (devices.db).
     pub registry: &'a DeviceRegistry,
+    /// v0.7.0 (DESIGN § 8.7): the grants (grants.db). They reconcile in
+    /// the session AFTER the devices — who may sign an act is current
+    /// then — and BEFORE the cells.
+    pub grants: &'a std::sync::Mutex<GrantRegistry>,
     /// The epoch keys.
     pub keys: KeyStore<'a>,
     /// This device's key.
@@ -260,6 +266,27 @@ fn io_err(e: impl std::fmt::Display) -> Error {
     Error::Io(std::io::Error::other(e.to_string()))
 }
 
+/// v0.7.0: our grants as they travel (each act carries its signature).
+fn grants_rows(grants: &std::sync::Mutex<GrantRegistry>) -> Vec<Value> {
+    grants.lock().map(|g| g.rows_json()).unwrap_or_default()
+}
+
+/// v0.7.0: their grants, verified against the device list — which has
+/// just reconciled, so a removed device's act is refused here.
+fn arrive_grants(ctx: &SessionCtx<'_>, rows: Option<&Value>) -> Result<()> {
+    let Some(rows) = rows.and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let mut grants = ctx
+        .grants
+        .lock()
+        .map_err(|_| Error::Malformed("grants lock poisoned".into()))?;
+    grants
+        .arrive_rows(rows, ctx.registry)
+        .map_err(|e| Error::Registry(e.to_string()))?;
+    Ok(())
+}
+
 /// Run one full session as the INITIATOR (we connected out).
 ///
 /// # Errors
@@ -272,6 +299,7 @@ pub async fn run_initiator(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Ses
             "kind": "hello", "version": PROTOCOL_VERSION,
             "device": ctx.device.device_id(),
             "registry": ctx.registry.rows_json(),
+            "grants": grants_rows(ctx.grants),
         }),
     )
     .await?;
@@ -289,6 +317,9 @@ pub async fn run_initiator(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Ses
     }
     ctx.registry
         .arrive_rows(answer["ops"].as_array().unwrap_or(&Vec::new()))?;
+    // v0.7.0: their grants, after their devices (a peer of before the
+    // v0.7.0 sends none: nothing arrives)
+    arrive_grants(ctx, answer.get("grants"))?;
     // the epoch-key wraps addressed to US (a rotation reaches everyone
     // through the sessions: the remover wraps for every live device)
     if let Some(peer) = answer.get("device").and_then(Value::as_str) {
@@ -345,10 +376,13 @@ pub async fn run_answerer(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Sess
     }
     ctx.registry
         .arrive_rows(hello["registry"].as_array().unwrap_or(&Vec::new()))?;
+    // v0.7.0: their grants, after their devices
+    arrive_grants(ctx, hello.get("grants"))?;
     send_frame(
         &conn,
         &json!({"kind": "registry", "device": ctx.device.device_id(),
-                "ops": ctx.registry.rows_json()}),
+                "ops": ctx.registry.rows_json(),
+                "grants": grants_rows(ctx.grants)}),
     )
     .await?;
     // the epoch-key wraps addressed to US

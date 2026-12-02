@@ -69,6 +69,13 @@ confidence-threshold = 0.93
 exceptions = [
   { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
   { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+  # v0.7.0 (2026-12-02): `ar_archive_writer` is a BUILD dependency of
+  # `cedar-policy` (via `psm` ← `stacker` ← `cedar-policy-core`), and its
+  # licence is `Apache-2.0 WITH LLVM-exception` — the LLVM exception to
+  # Apache 2.0, permissive. It is allowed for THIS crate only, as
+  # `webpki-roots` above is: the `allow` list stays as it was, and a second
+  # crate under the same licence would be refused until it is reasoned here.
+  { crate = "ar_archive_writer", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]
 
 [bans]

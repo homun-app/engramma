@@ -196,8 +196,12 @@ async fn an_unsendable_op_is_a_summary_row_and_an_event_without_note_text() {
                     let conn = protocol::connect(&ep_b, addr_a.clone())
                         .await
                         .unwrap(/* t */);
+                    let grants_b = std::sync::Mutex::new(
+                        engramma_core::GrantRegistry::open(dir_b.path()).unwrap(/* t */),
+                    );
                     let ctx_b = protocol::SessionCtx {
                         registry: &reg_b,
+                        grants: &grants_b,
                         keys: ks_b,
                         device: &key_b,
                         cells: vec![&b as &dyn SyncedCell],

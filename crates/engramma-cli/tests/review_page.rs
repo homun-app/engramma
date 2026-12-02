@@ -550,7 +550,9 @@ fn the_decisions_page_reverts_single_and_bulk() {
     let b = s.propose("Fabio parla francese.");
     let cell = s.cell();
     for id in [&a, &b] {
-        cell.decide(
+        // the reviewer's decision is the ENGINE's hand (v0.7.0): a surface
+        // never declares `reviewer:<x>`
+        cell.decide_as_the_engine_for_test(
             id,
             &DecisionInput {
                 action: DecisionAction::Accept { edited: None },

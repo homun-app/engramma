@@ -112,6 +112,206 @@ impl std::ops::Deref for Kept {
     }
 }
 
+/// v0.7.0: the example set of `spec/concessioni/esempio-atti.json`, as acts
+/// (the documentation's flat form: `hlc_ms` is the instant, the node and
+/// the signature are the example's). The tests assert that this set
+/// decides what the DESIGN says it decides.
+#[must_use]
+pub fn example_acts() -> Vec<engramma_core::Act> {
+    use engramma_core::{Act, ActBody, Action};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/concessioni/esempio-atti.json");
+    let text = std::fs::read_to_string(&path).unwrap(/* the example is in the repo */);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap(/* t */);
+    let s = |a: &serde_json::Value, k: &str| a[k].as_str().unwrap_or_default().to_string();
+    let opt = |a: &serde_json::Value, k: &str| a[k].as_str().map(str::to_string);
+    let ms = |a: &serde_json::Value, k: &str| a[k].as_u64();
+    let acts = |a: &serde_json::Value| {
+        a["actions"]
+            .as_array()
+            .map(|xs| {
+                xs.iter()
+                    .map(|x| Action::parse(x.as_str().unwrap_or_default()).unwrap(/* t */))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let list = |a: &serde_json::Value, k: &str| {
+        a[k].as_array()
+            .map(|xs| {
+                xs.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    v["attivi"]
+        .as_array()
+            .unwrap(/* t */)
+        .iter()
+        .map(|a| {
+            let body = match s(a, "kind").as_str() {
+                "collega" => ActBody::Collega {
+                    tool: s(a, "tool"),
+                    actor: s(a, "actor"),
+                    label: s(a, "label"),
+                    source: s(a, "source"),
+                    oauth_grant: opt(a, "oauth_grant"),
+                },
+                "concedi" => ActBody::Concedi {
+                    subject: s(a, "subject"),
+                    cell: opt(a, "cell"),
+                    actions: acts(a),
+                    until_ms: ms(a, "until_ms"),
+                    seen: list(a, "seen"),
+                    answers: opt(a, "answers"),
+                    note: s(a, "note"),
+                },
+                "restringi" => ActBody::Restringi {
+                    subject: s(a, "subject"),
+                    cell: opt(a, "cell"),
+                    grant: opt(a, "grant"),
+                    actions: acts(a),
+                    until_ms: ms(a, "until_ms"),
+                    note: s(a, "note"),
+                },
+                "revoca" => ActBody::Revoca {
+                    subject: s(a, "subject"),
+                    cell: opt(a, "cell"),
+                    grant: opt(a, "grant"),
+                    note: s(a, "note"),
+                },
+                "richiedi" => ActBody::Richiedi {
+                    subject: s(a, "subject"),
+                    cell: s(a, "cell"),
+                    actions: acts(a),
+                    until_ms: ms(a, "until_ms"),
+                    note: s(a, "note"),
+                },
+                "nega" => ActBody::Nega {
+                    grant: s(a, "grant"),
+                    note: s(a, "note"),
+                },
+                other => panic!("the example names a kind the set does not know: {other}"),
+            };
+            Act {
+                id: s(a, "id"),
+                hlc: engramma_core::hlc::Hlc {
+                    physical_ms: a["hlc_ms"].as_u64().unwrap_or_default(),
+                    counter: 0,
+                    node: "esempio".into(),
+                },
+                body,
+                by: "esempio".into(),
+                sig: String::new(),
+            }
+        })
+        .collect()
+}
+
+/// v0.7.0: a test device that signs acts — an Ed25519 key, the id is the
+/// public key (as the sync crate's `DeviceKey`, without the derivation).
+#[derive(Clone)]
+pub struct TestDevice {
+    /// The signing key.
+    pub key: ed25519_dalek::SigningKey,
+    /// The device id (the public key, hex).
+    pub id: String,
+}
+
+impl TestDevice {
+    /// A new random device.
+    #[must_use]
+    pub fn new() -> Self {
+        let mut seed = [0_u8; 32];
+        getrandom::fill(&mut seed).expect(/* test-only */ "randomness");
+        Self::from_seed(seed)
+    }
+
+    /// A device from a known seed.
+    #[must_use]
+    pub fn from_seed(seed: [u8; 32]) -> Self {
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let id = key
+            .verifying_key()
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Self { key, id }
+    }
+
+    /// Sign `content`, base64url — the form the registry stores.
+    #[must_use]
+    pub fn sign(&self, content: &[u8]) -> String {
+        use base64ct::{Base64UrlUnpadded as B64, Encoding};
+        use ed25519_dalek::Signer;
+        B64::encode_string(&self.key.sign(content).to_bytes())
+    }
+
+    /// Verify a signature of `device` over `content`.
+    #[must_use]
+    pub fn verifies(device: &str, content: &[u8], sig: &str) -> bool {
+        use base64ct::{Base64UrlUnpadded as B64, Encoding};
+        use ed25519_dalek::Verifier;
+        let bytes = device.as_bytes();
+        if bytes.len() != 64 {
+            return false;
+        }
+        let mut key = [0_u8; 32];
+        for (i, chunk) in bytes.chunks(2).enumerate() {
+            let (Some(hi), Some(lo)) = (
+                (chunk[0] as char).to_digit(16),
+                (chunk[1] as char).to_digit(16),
+            ) else {
+                return false;
+            };
+            key[i] = ((hi as u8) << 4) | lo as u8;
+        }
+        let (Ok(sig), Ok(pk)) = (
+            B64::decode_vec(sig),
+            ed25519_dalek::VerifyingKey::from_bytes(&key),
+        ) else {
+            return false;
+        };
+        let Ok(sig) = ed25519_dalek::Signature::from_slice(&sig) else {
+            return false;
+        };
+        pk.verify(content, &sig).is_ok()
+    }
+}
+
+impl Default for TestDevice {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The root's live members, as the tests hold them: the ids that may sign.
+pub struct LiveDevices(pub Vec<String>);
+
+impl engramma_core::grants::registry::Members for LiveDevices {
+    fn is_live(&self, device: &str) -> bool {
+        self.0.iter().any(|d| d == device)
+    }
+    fn verifies(&self, device: &str, content: &[u8], sig: &str) -> bool {
+        TestDevice::verifies(device, content, sig)
+    }
+}
+
+/// The test device as the cell's and the registry's signer.
+impl engramma_core::cell::ops::Signer for TestDevice {
+    fn device_id(&self) -> String {
+        self.id.clone()
+    }
+    fn sign(&self, msg: &[u8]) -> String {
+        TestDevice::sign(self, msg)
+    }
+    fn verify(device: &str, msg: &[u8], sig: &str) -> bool {
+        TestDevice::verifies(device, msg, sig)
+    }
+}
+
 /// A cell with a hand-set wall clock (the test moves it between writes)
 /// and a deterministic mint, so every HLC and every id is chosen by the
 /// case, not by the machine.

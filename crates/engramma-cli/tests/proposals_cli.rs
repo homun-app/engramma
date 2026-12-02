@@ -124,17 +124,21 @@ impl Fixture {
     }
 
     fn accept(&self, id: &ulid::Ulid, actor: &str) {
-        self.cell()
-            .decide(
-                id,
-                &DecisionInput {
-                    action: DecisionAction::Accept { edited: None },
-                    reason: Some("detto dall'utente".into()),
-                    review: None,
-                },
-                actor,
-            )
-            .unwrap(/* t */);
+        let input = DecisionInput {
+            action: DecisionAction::Accept { edited: None },
+            reason: Some("detto dall'utente".into()),
+            review: None,
+        };
+        // v0.7.0: a reviewer's decision is the ENGINE's hand — a surface
+        // that declares `reviewer:<x>` is refused; the tests reach it
+        // through the engine's road
+        let cell = self.cell();
+        if engramma_core::grants::is_reserved_actor(actor) {
+            cell.decide_as_the_engine_for_test(id, &input, actor)
+        } else {
+            cell.decide(id, &input, actor)
+        }
+        .unwrap(/* t */);
     }
 }
 

@@ -54,3 +54,8 @@ crates/engramma-mcp/tests/oauth_props.rs ports_matter_except_on_loopback_http cr
 crates/engramma-mcp/tests/oauth_props.rs the_path_must_match_even_on_loopback_http crates/engramma-mcp/src/oauth/net.rs
 crates/engramma-core/tests/props.rs quarantine_exits_only_by_decision crates/engramma-core/src/cell/mod.rs,crates/engramma-core/src/cell/ops.rs,crates/engramma-core/src/cell/material.rs,crates/engramma-core/src/cell/conflicts.rs,crates/engramma-core/src/cell/schema.rs,crates/engramma-core/src/cell/proposals.rs
 crates/engramma-core/tests/proposals_props.rs a_supersede_chain_keeps_at_most_one_active_note crates/engramma-core/src/cell/proposals.rs,crates/engramma-core/src/cell/mod.rs,crates/engramma-core/src/cell/ops.rs,crates/engramma-core/src/cell/material.rs,crates/engramma-core/src/cell/conflicts.rs,crates/engramma-core/src/cell/schema.rs
+crates/engramma-core/tests/grants_props.rs an_agent_never_holds_gestisci crates/engramma-core/src/grants/mod.rs,crates/engramma-core/src/grants/registry.rs,crates/engramma-core/src/cell/conflicts.rs
+crates/engramma-core/tests/grants_props.rs the_judgment_is_a_function_of_the_set crates/engramma-core/src/grants/mod.rs,crates/engramma-core/src/grants/registry.rs
+crates/engramma-core/tests/grants_props.rs restricting_wins_over_a_concurrent_grant crates/engramma-core/src/grants/mod.rs
+crates/engramma-core/tests/grants_props.rs expiry_does_not_come_back_with_the_clock crates/engramma-core/src/grants/mod.rs,crates/engramma-core/src/grants/registry.rs,crates/engramma-core/src/cell/mod.rs,crates/engramma-core/src/hlc.rs
+crates/engramma-core/tests/grants_props.rs the_cache_equals_cedar crates/engramma-core/src/grants/mod.rs

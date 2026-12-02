@@ -141,6 +141,13 @@ impl HlcClock {
         self.now.tick((self.now_ms)())
     }
 
+    /// Produce the next timestamp from an explicit wall reading — the cell
+    /// passes `max(orologio, segnaposto)` (v0.7.0), so an operation's HLC is
+    /// born from the root's «now» and never behind it.
+    pub fn tick_at(&mut self, now_ms: u64) -> Hlc {
+        self.now.tick(now_ms)
+    }
+
     /// Observe a remote timestamp.
     pub fn observe(&mut self, other: &Hlc) -> Hlc {
         self.now.observe(other)

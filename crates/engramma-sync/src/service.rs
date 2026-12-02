@@ -1481,7 +1481,10 @@ fn share_cell(root: &Path, cell: &str) -> SResult<ShareView> {
     c.set_signer(Arc::new(crate::arrival::DeviceSigner::new(&dk)))
         .map_err(ServiceError::io)?;
     let adopt = c
-        .adopt_log("cli")
+        // v0.7.0 (D10): the adopt is the person's command (`engramma sync
+        // share`) run through the sync service — a human hand, never `cli`
+        // (an agent's label, which the grants would refuse for `condividi`)
+        .adopt_log("user@sync")
         .map_err(|e| ServiceError::io(format!("cell \"{cell}\": {e}")))?;
     c.mark_shared().map_err(ServiceError::io)?;
     let sync_id = sharedcell::share_cell(root, cell).map_err(ServiceError::io)?;

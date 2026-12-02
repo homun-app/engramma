@@ -560,7 +560,7 @@ impl Vault {
             if let Ok(id) = Ulid::from_string(&row.note_id)
                 && self.cell.get(&id).is_ok()
             {
-                self.cell.delete_note(&id, "vault")?;
+                self.cell.delete_note(&id, "user@vault")?;
                 report.deleted.push(row.path.clone());
             }
             self.cell.vault_file_delete(&view_id, &row.path)?;
@@ -808,7 +808,7 @@ impl Vault {
                 // left alone — the id does not return, the next
                 // reconciliations will name it again until the user drops
                 // the file or rewrites it with a new id
-                if let Err(e) = self.cell.put_note(&file_note, "vault") {
+                if let Err(e) = self.cell.put_note(&file_note, "user@vault") {
                     if let engramma_core::CellError::NotePurged(id) = &e {
                         report.skipped_purged.push(id.clone());
                         report

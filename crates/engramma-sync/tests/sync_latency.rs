@@ -152,8 +152,12 @@ async fn the_fifty_writes_latency() {
                     let conn = protocol::connect(&ep_b, ep_a.addr())
                         .await
                         .unwrap(/* t */);
+                    let grants_b = std::sync::Mutex::new(
+                        engramma_core::GrantRegistry::open(dir_b.path()).unwrap(/* t */),
+                    );
                     let ctx_b = protocol::SessionCtx {
                         registry: &reg_b,
+                        grants: &grants_b,
                         keys: ks_b,
                         device: &key_b,
                         cells: vec![&b_bare as &dyn SyncedCell],

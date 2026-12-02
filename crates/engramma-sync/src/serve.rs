@@ -293,8 +293,12 @@ pub async fn session_with(
             .ok();
     }
     let ks = KeyStore::new(registry.conn());
+    // v0.7.0: the grants of the root (created if the root has none — the
+    // era is a surface's to write)
+    let grants = open_grants(root)?;
     let ctx = SessionCtx {
         registry: &registry,
+        grants: &grants,
         keys: ks,
         device: &dk,
         cells: cells.iter().map(|c| c as &dyn SyncedCell).collect(),
@@ -330,13 +334,22 @@ pub async fn answer_session(root: &Path, conn: Connection) -> Result<protocol::S
             .ok();
     }
     let ks = KeyStore::new(registry.conn());
+    let grants = open_grants(root)?;
     let ctx = SessionCtx {
         registry: &registry,
+        grants: &grants,
         keys: ks,
         device: &dk,
         cells: cells.iter().map(|c| c as &dyn SyncedCell).collect(),
     };
     run_answerer(conn, &ctx).await
+}
+
+/// v0.7.0: the grants registry of a root, opened for a session.
+fn open_grants(root: &Path) -> Result<std::sync::Mutex<engramma_core::GrantRegistry>> {
+    engramma_core::GrantRegistry::open(root)
+        .map(std::sync::Mutex::new)
+        .map_err(|e| Error::Registry(e.to_string()))
 }
 
 /// Which road a connection rode (R2): the SELECTED path says it — a relay

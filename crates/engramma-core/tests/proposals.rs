@@ -190,15 +190,19 @@ fn different_text_is_not_a_duplicate() {
 // ---------------------------------------------------------------------------
 
 fn accept(cell: &Cell, id: &Ulid, actor: &str) {
-    cell.decide(
-        id,
-        &DecisionInput {
-            action: DecisionAction::Accept { edited: None },
-            reason: Some("corretto".into()),
-            review: None,
-        },
-        actor,
-    )
+    let input = DecisionInput {
+        action: DecisionAction::Accept { edited: None },
+        reason: Some("corretto".into()),
+        review: None,
+    };
+    // v0.7.0: a reviewer's decision is the ENGINE's hand — a surface that
+    // declares `reviewer:<x>` is refused (`reserved_actors_are_refused_at_
+    // every_surface`); the tests reach it through the engine's road
+    if engramma_core::grants::is_reserved_actor(actor) {
+        cell.decide_as_the_engine_for_test(id, &input, actor)
+    } else {
+        cell.decide(id, &input, actor)
+    }
     .unwrap(/* t */);
 }
 
@@ -627,7 +631,8 @@ fn proposals_and_decisions_filters() {
     let b = propose(&cell, "Fabio parla francese.");
     let c = propose(&cell, "Fabio parla tedesco.");
     accept(&cell, &a.id.unwrap(/* t */), "reviewer:strict");
-    cell.decide(
+    // the reviewer's rejection: the engine's hand, as above
+    cell.decide_as_the_engine_for_test(
         &b.id.unwrap(/* t */),
         &DecisionInput {
             action: DecisionAction::Reject,

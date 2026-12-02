@@ -758,6 +758,14 @@ pub(crate) struct Inner {
     /// clock; random ULIDs were half of why a failing seed did not
     /// reproduce).
     pub(crate) minter: Option<Minter>,
+    /// v0.7.0: the grants judge of the root (DESIGN § 8.7) — asked at every
+    /// LOCAL write, before the operation exists. `None`: no judge installed
+    /// (the engines that never open a registry; the tests) and nothing is
+    /// judged, as before.
+    pub(crate) judge: Option<Arc<dyn crate::grants::Judge>>,
+    /// v0.7.0: the cell's name as the grants name it — the file's stem,
+    /// which is what every surface's `--cell` says (`cells/<name>.sqlite`).
+    pub(crate) cell_name: String,
 }
 
 /// The injectable source of op ids and payload salts (tests only).
@@ -1029,12 +1037,31 @@ fn wal_checkpoint(conn: &Connection) -> Result<bool, CellError> {
 }
 
 impl Cell {
-    /// Create a new cell file (fails when it already exists).
+    /// Create a new cell file (fails when it already exists). The creation
+    /// is the OWNER's: no judge is installed, nothing is judged. A surface
+    /// that lets a host actor create cells passes the root's judge
+    /// ([`Cell::create_with_judge`]).
     ///
     /// # Errors
     /// [`CellError::Io`] when the file exists or cannot be created;
     /// [`CellError::Db`] on SQL failure.
     pub fn create(path: &Path, name: &str, actor: &str) -> Result<Cell, CellError> {
+        Self::create_with_judge(path, name, actor, None)
+    }
+
+    /// v0.7.0: [`Cell::create`] under the root's grants judge — `init` asks
+    /// `scrivi` on the cell (DESIGN § 8.7), so a host actor that holds
+    /// nothing is refused with [`CellError::NotGranted`] before the file
+    /// exists.
+    ///
+    /// # Errors
+    /// As [`Cell::create`]; [`CellError::NotGranted`]; [`CellError::Judge`].
+    pub fn create_with_judge(
+        path: &Path,
+        name: &str,
+        actor: &str,
+        judge: Option<Arc<dyn crate::grants::Judge>>,
+    ) -> Result<Cell, CellError> {
         if path.exists() {
             return Err(CellError::Io(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
@@ -1045,12 +1072,23 @@ impl Cell {
             std::fs::create_dir_all(dir)?;
         }
         let cell = Self::open_raw(path, false, true)?;
+        if let Some(judge) = judge {
+            cell.set_judge(judge)?;
+        }
         // init op
         let cell_id = crate::id::new_ulid()?;
         let mut payload = serde_json::Map::new();
         payload.insert("cell_id".into(), cell_id.to_string().into());
         payload.insert("name".into(), name.into());
-        cell.execute(OpKind::Init, None, actor, Value::Object(payload))?;
+        // a creation that does not land leaves NOTHING behind (v0.7.0: the
+        // init refused with `NotGranted` must not leave an empty file where
+        // a cell would be)
+        if let Err(e) = cell.execute(OpKind::Init, None, actor, Value::Object(payload)) {
+            let _ = cell.retire();
+            drop(cell);
+            let _ = std::fs::remove_file(path);
+            return Err(e);
+        }
         Ok(cell)
     }
 
@@ -1179,6 +1217,11 @@ impl Cell {
                 clock.restore(&h);
             }
         }
+        let cell_name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
         let cell = Cell {
             path: path.to_path_buf(),
             inner: Arc::new(Mutex::new(Inner {
@@ -1195,6 +1238,8 @@ impl Cell {
                 query_cache_cap: crate::graph::QUERY_CACHE_CAPACITY,
                 pending_scrub: Vec::new(),
                 minter: None,
+                judge: None,
+                cell_name,
             })),
             write_lock: per_cell_lock(path),
         };
@@ -1493,6 +1538,44 @@ impl Cell {
         let mut inner = self.lock()?;
         inner.signer_gate = Some(gate);
         Ok(())
+    }
+
+    /// v0.7.0: install the root's grants judge (DESIGN § 8.7). From then on
+    /// every LOCAL write is judged before the operation exists: an action
+    /// the actor does not hold on the cell is refused with
+    /// [`CellError::NotGranted`] — nothing written — and the operation's HLC
+    /// is born from `max(orologio, segnaposto)`, so setting the clock back
+    /// reopens nothing. A cell without a judge is never judged, as before.
+    ///
+    /// # Errors
+    /// [`CellError::Db`] when the cell lock is poisoned.
+    pub fn set_judge(&self, judge: Arc<dyn crate::grants::Judge>) -> Result<(), CellError> {
+        let mut inner = self.lock()?;
+        inner.judge = Some(judge);
+        Ok(())
+    }
+
+    /// v0.7.0: whether `actor` may read the cell now — `leggi` (the reads
+    /// are not operations: they are judged at the moment of the reading,
+    /// with the creation's «now»). The owner reads everything.
+    ///
+    /// # Errors
+    /// [`CellError::NotGranted`]; [`CellError::Judge`] when the judge
+    /// failed; without a judge, never.
+    pub fn may_read(&self, actor: &str) -> Result<(), CellError> {
+        let inner = self.lock()?;
+        let Some(judge) = inner.judge.clone() else {
+            return Ok(());
+        };
+        let cell = inner.cell_name.clone();
+        drop(inner);
+        crate::grants::registry::at_read(judge.as_ref(), actor, &cell)
+    }
+
+    /// v0.7.0: the cell's name as the grants name it (the file's stem).
+    #[must_use]
+    pub fn cell_name(&self) -> String {
+        self.lock().map(|i| i.cell_name.clone()).unwrap_or_default()
     }
 
     /// Replace the HLC clock — tests inject skewed wall clocks to play
@@ -2371,17 +2454,21 @@ impl Cell {
         let tx = inner
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let judge = inner.judge.clone();
         let mut appended: Vec<Op> = Vec::with_capacity(notes.len());
         for (note, minted) in notes.iter().zip(minted) {
             let (op, existed) = append_local_op(
                 &tx,
                 &mut inner.clock,
                 inner.signer.as_ref(),
+                judge.as_ref(),
                 LocalWrite {
                     kind: OpKind::PutNote,
                     note_id: Some(note.id),
                     actor,
                     payload: serde_json::json!({ "note": note.to_json() }),
+                    hand: Hand::Surface,
+                    cell: &inner.cell_name,
                 },
                 minted,
             )
@@ -4998,11 +5085,28 @@ fn refuse_purged_objects(
 /// kind, the note it is about, the author and the payload. The identity
 /// — the id, the HLC, the salt, the signature — is minted and sealed by
 /// [`append_local_op`], whoever calls it.
+/// v0.7.0: whose hand writes an operation. `Surface`: it comes from a
+/// surface (the CLI, the binding, the MCP) with a declared actor — judged
+/// against the grants like every declared actor, and a reserved one
+/// (`engramma:`, `reviewer:`) is refused. `Engine`: the engine's own hand —
+/// the reviewer's decision under `write: auto` — never judged, and the only
+/// way a reserved actor enters the log from a local write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hand {
+    /// A surface, with a declared actor.
+    Surface,
+    /// The engine itself.
+    Engine,
+}
+
 struct LocalWrite<'a> {
     kind: OpKind,
     note_id: Option<Ulid>,
     actor: &'a str,
     payload: Value,
+    hand: Hand,
+    /// The cell's name as the grants name it (the file's stem).
+    cell: &'a str,
 }
 
 /// Build and append one LOCAL operation inside an open transaction, and
@@ -5011,10 +5115,13 @@ struct LocalWrite<'a> {
 /// transaction opened. Back come the operation and whether its note was
 /// already there. (v0.6.21, F3: `execute_op` and `put_notes` share this
 /// step — one operation, one identity, one signature, whoever calls.)
+/// v0.7.0: with a judge installed, the operation is judged here — the one
+/// funnel of every local write — before it exists.
 fn append_local_op(
     tx: &rusqlite::Transaction<'_>,
     clock: &mut HlcClock,
     signer: Option<&Arc<dyn ops::Signer>>,
+    judge: Option<&Arc<dyn crate::grants::Judge>>,
     write: LocalWrite<'_>,
     minted: (Ulid, [u8; 16]),
 ) -> Result<(Op, bool), CellError> {
@@ -5023,8 +5130,15 @@ fn append_local_op(
         note_id,
         actor,
         payload,
+        hand,
+        cell,
     } = write;
     let (op_id, salt) = minted;
+    // v0.7.0: the engine's names are the engine's — a surface that declares
+    // one is a usage error, never a permission refused
+    if hand == Hand::Surface && crate::grants::is_reserved_actor(actor) {
+        return Err(CellError::ReservedActor(actor.to_string()));
+    }
     // v0.6.9 (I1): before anything is minted or leaned on, the purged-id
     // rule has its word — every note this write holds as its object must
     // be one the set did not forget
@@ -5042,7 +5156,14 @@ fn append_local_op(
     {
         clock.observe(&h);
     }
-    let mut hlc = clock.tick();
+    // v0.7.0: the operation's HLC is born from the root's «now» — the max
+    // of the clock and the registry's segnaposto — so the judgment at its
+    // HLC is the judgment of a «now» that never goes back
+    let wall = match judge {
+        Some(j) => clock.wall_ms().max(j.watermark_ms()),
+        None => clock.wall_ms(),
+    };
+    let mut hlc = clock.tick_at(wall);
     // the author enters the identity (v0.6.1, R1): when the signer is
     // armed, the HLC node of a LOCAL operation is the DEVICE id — the
     // clock keeps its physical part and counter, only the node changes.
@@ -5102,6 +5223,8 @@ fn append_local_op(
     } else {
         None
     };
+    // v0.7.0: the instant the operation is judged at — its own HLC
+    let op_ms = hlc.physical_ms;
     // The salt is minted at creation, like the op id and the HLC: `apply`
     // stays deterministic and the digest can be recomputed forever.
     let mut op = ops::make_op(ops::OpParts {
@@ -5121,6 +5244,18 @@ fn append_local_op(
     }
     op.seq = prev_seq + 1;
     op.seal(&prev_hash);
+    // v0.7.0 (DESIGN § 8.7): THE JUDGMENT AT CREATION, once, before the
+    // operation exists anywhere but this transaction: the action of the
+    // kind, the cell, the actor, at the operation's HLC. Not granted is
+    // `NotGranted` — nothing is written — and no write is converted into
+    // a proposal (D4): the words say the way. The engine's own hand
+    // (`Hand::Engine`) is not judged: the reviewer's authority is the
+    // cell's policy, not a concession.
+    if hand == Hand::Surface
+        && let Some(judge) = judge
+    {
+        crate::grants::registry::at_creation(judge.as_ref(), kind, actor, cell, op_ms)?;
+    }
     // v0.6.22 (tappa 5): a write the lapide would hold BY RULE is refused
     // here, by name. `apply` reads the row as it stands — it cannot see
     // what the materializer will hold (the lapide of a refused proposal, a
@@ -5214,7 +5349,21 @@ fn execute_op(
     actor: &str,
     payload: Value,
 ) -> Result<Ulid, CellError> {
+    execute_op_as(inner, kind, note_id, actor, payload, Hand::Surface)
+}
+
+/// v0.7.0: [`execute_op`] with the hand that writes it — the engine's for
+/// the reviewer's decision under `write: auto`.
+fn execute_op_as(
+    inner: &mut Inner,
+    kind: OpKind,
+    note_id: Option<Ulid>,
+    actor: &str,
+    payload: Value,
+    hand: Hand,
+) -> Result<Ulid, CellError> {
     let minted = mint_ids(inner)?;
+    let judge = inner.judge.clone();
     let tx = inner
         .conn
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -5222,11 +5371,14 @@ fn execute_op(
         &tx,
         &mut inner.clock,
         inner.signer.as_ref(),
+        judge.as_ref(),
         LocalWrite {
             kind,
             note_id,
             actor,
             payload,
+            hand,
+            cell: &inner.cell_name,
         },
         minted,
     )?;

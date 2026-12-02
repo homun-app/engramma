@@ -919,6 +919,17 @@ const READS_OTHER: &[(&str, &str)] = &[
         "i conflitti di file della vista, locali",
     ),
     ("vault_conflicts_of_view", "come sopra"),
+    // v0.7.0 (DESIGN § 8.7): the grants — the judgment of a read (no note
+    // is read: the judge is asked `leggi` for the actor), and the cell's
+    // name as the grants know it
+    (
+        "may_read",
+        "v0.7.0: il giudice delle concessioni, non le note",
+    ),
+    (
+        "cell_name",
+        "v0.7.0: il nome della cella per le concessioni",
+    ),
 ];
 
 /// Internals and diagnostics that see the tables BY DESIGN (tests,
@@ -971,6 +982,11 @@ const WRITES: &[&str] = &[
     "build_graph",
     "set_signer",
     "set_signer_gate",
+    // v0.7.0: the root's grants judge — local bookkeeping, no operation
+    "set_judge",
+    // v0.7.0: the tests' road to the reviewer's decision (the engine's
+    // hand) — a write, like `decide`
+    "decide_as_the_engine_for_test",
     "inject_clock",
     "inject_minter",
     "ingest_op",

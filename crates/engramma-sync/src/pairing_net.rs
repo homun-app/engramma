@@ -263,11 +263,15 @@ pub async fn invite<C: SasConfirm>(
         .add(&key, &device, &name, &transport, &hpke)
         .map_err(|e| Error::Registry(e.to_string()))?;
     let peer = Some((name.clone(), device.clone()));
-    // the registry rows travel first
+    // the registry rows travel first — and the grants with them (v0.7.0:
+    // the new device receives the whole set of the concessions)
+    let grants =
+        engramma_core::GrantRegistry::open(root).map_err(|e| Error::Registry(e.to_string()))?;
     send_frame(
         &conn,
         &json!({"kind": "registry", "device": key.device_id(),
-                "ops": registry.rows_json()}),
+                "ops": registry.rows_json(),
+                "grants": grants.rows_json()}),
     )
     .await?;
     // then every shared cell: sync id, the wrapped keys, the sealed ops
@@ -410,6 +414,13 @@ pub async fn join<C: SasConfirm>(
     let registry = DeviceRegistry::open(root)?;
     let before = registry.rows_json().len();
     registry.arrive_rows(reg_frame["ops"].as_array().unwrap_or(&Vec::new()))?;
+    // v0.7.0: the grants, after the devices (who may sign is current now)
+    if let Some(rows) = reg_frame.get("grants").and_then(Value::as_array) {
+        engramma_core::GrantRegistry::open(root)
+            .map_err(|e| Error::Registry(e.to_string()))?
+            .arrive_rows(rows, &registry)
+            .map_err(|e| Error::Registry(e.to_string()))?;
+    }
     // the address book learns the inviter's endpoint (the address we
     // dialed is the best there is) — the ticket's relay rides with it
     // (R2: without the relay URL, a device behind NAT would never be

@@ -12,7 +12,9 @@ use engramma_core::{CellError, PortError, SearchError};
 pub struct CliError {
     /// Exit code: 2 usage, 3 note not found, 4 internal, 5 incomplete
     /// forgetting (a purge left bytes in the WAL), 6 the cell schema is
-    /// newer than this binary (v0.5, P0).
+    /// newer than this binary (v0.5, P0), 7 another sync service holds the
+    /// root, 8 the operation is not granted to its actor (v0.7.0:
+    /// `NOT_GRANTED`, the message says why).
     pub code: i32,
     /// Human-readable message.
     pub message: String,
@@ -117,6 +119,15 @@ impl From<CellError> for CliError {
                  the decision stands (`engramma revert <decision>` returns the \
                  proposal to the queue)"
             )),
+            // v0.7.0 (DESIGN § 8.7): the operation is not granted to its
+            // actor on the cell — the stable code, and its own exit code (8)
+            CellError::NotGranted { .. } => CliError {
+                code: 8,
+                message: format!("NOT_GRANTED: {e}"),
+            },
+            // v0.7.0: a surface never declares the engine's actors — a
+            // usage error, never a permission refused
+            CellError::ReservedActor(_) => CliError::usage(e.to_string()),
             other => CliError::internal(other.to_string()),
         }
     }
