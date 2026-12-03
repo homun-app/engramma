@@ -889,6 +889,19 @@ fn the_hlc_is_born_from_the_watermark() {
     let ops = cell.ops().unwrap(/* t */);
     let last = ops.last().unwrap(/* t */);
     assert!(last.hlc.physical_ms >= T0 + 10, "{last:?}");
+    // v0.7.0 (the fine fase): the cell above had already ticked at T0+10 —
+    // its refused write coined an instant — and an HLC never goes back by
+    // itself, so it said nothing of the segnaposto. A cell that NEVER
+    // ticked (a copy on a device whose clock is behind the registry's last
+    // instant) is born after it all the same: the segnaposto is the root's
+    let other = root.cell("q");
+    other.put_note(&note("su un'altra cella"), "user@cli").unwrap(/* t */);
+    let ops = other.ops().unwrap(/* t */);
+    let last = ops.last().unwrap(/* t */);
+    assert!(
+        last.hlc.physical_ms >= T0 + 10,
+        "a cell that never ticked: {last:?}"
+    );
 }
 
 /// `engramma:` and `reviewer:` are the engine's: a surface that declares
