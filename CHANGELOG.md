@@ -132,7 +132,22 @@ Changed, the migration).
   old side takes the row back, as it does for a closing the bin holds.
   The same when the corrected note's birth is held on the copies that
   know the act and a later correction brings the note back: the closing
-  never applies there, and the row its first application wrote goes.
+- **A write the concessions hold brings nothing back from the bin.** A
+  tool that no longer holds `write` patches a deleted note: on the
+  copies that know the revocation the write is held, but it had reopened
+  the bin first — on arrival and in the replay — and the note was
+  `active` again without a decision, the text index without its row
+  (`verify` red on every copy). The concessions are asked first now,
+  once per operation.
+- **The audit of a cancelled decision keeps its body on every road.** A
+  decision is cancelled after its proposal was purged: the cancel writes
+  an audit operation, and nothing comes back. When a later cancel
+  rematerialized the purged note (a cancel's target replays from the
+  whole set), the purge's scrub censored that audit in the replay only:
+  `verify` was red on one cell alone. The scrub leaves an audit cancel as
+  the writer wrote it — it carries no content of the purged note and
+  moves no state. A cell written by 0.6.24 verifies green again, in
+  either shape it may hold.
 
 ### Known issues
 

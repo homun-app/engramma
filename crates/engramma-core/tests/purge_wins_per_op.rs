@@ -22,12 +22,14 @@
 //! - `link` e `unlink` (i due estremi e la nota che dichiara);
 //! - `propose` con un bersaglio (v0.6.11: la proposta resta in coda, il
 //!   suo testo è contenuto dell'agente — la prova nuova sta in
-//!   `purge_own_content.rs`).
+//!   `purge_own_content.rs`);
+//! - `revert_decision`, l'AUDIT di un annullamento scritto dopo la purga
+//!   (v0.7.0): lo scrub della purga lo lascia com'è, su ogni strada.
 
 use engramma_core::cell::EdgeInput;
 use engramma_core::cell::ops::OpKind;
 use engramma_core::cell::proposals::{
-    DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext,
+    DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext, RevertOutcome,
 };
 use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::{Cell, Confidence, NotePatch, Status};
@@ -508,6 +510,122 @@ fn a_propose_for_a_purged_target_keeps_its_queue_row_and_names_nothing_purged() 
 
     let report = cell.verify().unwrap(/* test-only */);
     assert!(report.ok(), "{:?}", report.mismatch);
+}
+
+/// v0.7.0 (the fine fase, the third hunt: seed `5380907713099072890`,
+/// reduced by hand): a proposal is accepted, a second one is queued to
+/// correct it, the first is purged, and its decision is cancelled — the
+/// proposal is gone, so the cancel is AUDIT ONLY (`RevertOutcome::Purged`:
+/// the op is written with `purged` true, and nothing comes back). That
+/// audit is the one operation a hand still writes about a purged note,
+/// AFTER the purge: the live purge never saw it. Then the correction is
+/// accepted (its target is gone: it closes nothing) and that decision is
+/// cancelled — and a cancel's TARGET replays from the whole set (v0.6.24):
+/// the purge op was applied again on that road, and its scrub censored
+/// the audit there only. The replay held the audit censored, the live
+/// state whole: `verify` was red on one cell alone — and the censor had
+/// dropped the very flag `the_ruling` reads to tell an audit from a
+/// cancel that took effect.
+///
+/// The rule: the scrub leaves an audit cancel as the writer wrote it, on
+/// every road — it carries no content of the purged note and moves no
+/// state.
+#[test]
+fn the_audit_of_a_cancel_written_after_the_purge_keeps_its_body_on_every_road() {
+    let dir = test_dir();
+    let cell = Cell::create_unjudged(&dir.path().join("audit-purga.sqlite"), "p", "tester")
+        .unwrap(/* test-only */);
+    cell.set_policy(serde_json::json!({ "write": "propose" }), "tester")
+        .unwrap(/* test-only */);
+    let accept = |id: &Ulid| {
+        cell.decide(
+            id,
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: Some("accettata".into()),
+                review: None,
+            },
+            "tester",
+        )
+        .unwrap(/* test-only */)
+    };
+    cell.propose(
+        &ProposalInput {
+            note: note_of(2, "la proposta che la persona accetta"),
+            mode: ProposalMode::New,
+            client: None,
+            reason: None,
+        },
+        "mcp:tester",
+        &ProposeContext::default(),
+    )
+    .unwrap(/* test-only */);
+    let proposal = proposal_id(&cell, 2);
+    let decision = accept(&proposal);
+    // queued BEFORE the purge: its cancel will name the purged note
+    cell.propose(
+        &ProposalInput {
+            note: note_of(3, "la correzione della proposta"),
+            mode: ProposalMode::Supersede(proposal),
+            client: None,
+            reason: None,
+        },
+        "mcp:tester",
+        &ProposeContext::default(),
+    )
+    .unwrap(/* test-only */);
+    cell.purge(&proposal, "diritto all'oblio", "tester")
+        .unwrap(/* test-only */);
+
+    let outcome = cell
+        .revert_decision(&decision, "troppo tardi", "tester")
+        .unwrap(/* test-only */);
+    assert!(
+        matches!(outcome, RevertOutcome::Purged { .. }),
+        "the proposal is gone: the cancel is audit only"
+    );
+    let audit = cell
+        .debug_column(
+            "SELECT op_id FROM ops WHERE kind = 'revert_decision' ORDER BY seq LIMIT 1",
+        )
+        .unwrap(/* test-only */);
+    assert_eq!(audit.len(), 1, "the stage wrote the audit");
+
+    let second = accept(&proposal_id(&cell, 3));
+    cell.revert_decision(&second, "ripensata", "tester")
+        .unwrap(/* test-only */);
+
+    let report = cell.verify().unwrap(/* test-only */);
+    assert!(report.ok(), "{:?}", report.mismatch);
+    // the arrival road holds the same bytes: a copy receives the whole
+    // log, in order — and the cancel of the correction rematerializes the
+    // purged note there, the road on which the audit used to be censored
+    let copy = Cell::create_unjudged(&dir.path().join("audit-copia.sqlite"), "p", "tester")
+        .unwrap(/* test-only */);
+    for op in cell
+        .ops()
+        .unwrap(/* test-only */)
+        .into_iter()
+        .filter(|op| op.kind != OpKind::Init)
+    {
+        copy.ingest_op(&op).unwrap(/* t */);
+    }
+    let report = copy.verify().unwrap(/* test-only */);
+    assert!(report.ok(), "the copy: {:?}", report.mismatch);
+    // the audit is whole, as the writer wrote it, on the writer and on the
+    // copy alike — and each replay said the same (the verifies above)
+    let held = |cell: &Cell| {
+        cell.debug_column(&format!(
+            "SELECT o.payload_state || ' purged=' || json_extract(p.body, '$.purged')
+                    || ' reason=' || json_extract(p.body, '$.reason')
+               FROM ops o JOIN op_payloads p ON p.op_id = o.op_id WHERE o.op_id = '{}'",
+            audit[0]
+        ))
+        .unwrap(/* test-only */)
+    };
+    // SQLite prints a JSON `true` as 1
+    assert_eq!(held(&cell), ["whole purged=1 reason=troppo tardi"]);
+    assert_eq!(held(&copy), ["whole purged=1 reason=troppo tardi"]);
 }
 
 /// The proposal's id as the note_of(n) helper mints it (the row is gone

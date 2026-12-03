@@ -3457,6 +3457,9 @@ fn forget_note_payloads(tx: &Transaction<'_>, id: &Ulid) -> Result<(), CellError
 ///   replayable (the target is another note's history). Every other `decide`
 ///   op (rejects, plain accepts) carries nothing that outlives the proposal:
 ///   its payload is simply deleted.
+/// - v0.7.0, NOT the audit of a cancel: a `revert_decision` whose body is
+///   `purged` was written after the purge, carries no content of the note
+///   and moves nothing — it stays as the writer wrote it, on every road.
 fn censor_purged_ops(
     tx: &Transaction<'_>,
     id: &Ulid,
@@ -3486,7 +3489,22 @@ fn censor_purged_ops(
         // is gone with the purge, but a TARGET it reopened must stay
         // reopened in every replay — forgetting the whole body diverged the
         // target's version bumps (found by the replay property tests)
-        if op_note.as_deref() == Some(id_str.as_str())
+        //
+        // v0.7.0 (the fine fase): the AUDIT of a cancel is none of the
+        // purge's business. A cancel written when the proposal was ALREADY
+        // gone (`RevertOutcome::Purged`) carries `purged` true and moves
+        // nothing — and it is the one operation a hand still writes about
+        // a purged note, AFTER the purge, which the live purge never saw.
+        // A later rematerialization of the note replays the purge op, and
+        // this scrub censored the audit on that road only: the replay held
+        // it censored, the live state whole (`verify` red on one cell
+        // alone), and the censor dropped the very flag `the_ruling` reads
+        // to tell an audit from a cancel that took effect.
+        let is_an_audit = parsed
+            .as_ref()
+            .is_some_and(|b| b.get("purged").and_then(Value::as_bool) == Some(true));
+        if !is_an_audit
+            && op_note.as_deref() == Some(id_str.as_str())
             && parsed
                 .as_ref()
                 .is_some_and(|b| b.get("decision").is_some() && b.get("proposal").is_none())
