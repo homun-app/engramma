@@ -1504,14 +1504,16 @@ struct Notes {
 /// proposals, a note that is not here) is part of the model, never a
 /// failure.
 ///
-/// `spare_the_queue` (v0.7.0, the fine fase): an AGENT's correction does
-/// not name a note that waits in the queue. That shape is a declared
-/// defect of the engine (`tests/open-defects.txt`: a `supersede` of an
-/// agent closes a note in the queue — or makes it live — with no
-/// decision; it predates the grants, and no surface can write it: the
-/// binding has no `supersede`, the CLI writes as `user@cli`); the M3
-/// property spares it, so the gate judges everything else, while the
-/// fleet — which does not judge M3 — draws it like any other story.
+/// `spare_the_queue` (v0.7.0, the fine fase): the M3 property draws, of a
+/// correction, only what a surface can write — a PERSON's correction whose
+/// new note is a fresh one. Two shapes are declared defects of the engine
+/// (`tests/open-defects.txt`, and both predate the grants): a `supersede`
+/// of an AGENT naming a note that waits in the queue closes it — or makes
+/// it live — with no decision; and ANYBODY's `supersede` whose new side is
+/// a note that waits in the queue makes that note live. No surface can
+/// write either: the binding has no `supersede` (a correction is `propose`
+/// in mode `supersede`), and the CLI's `supersede` builds a fresh note.
+/// The fleet — which judges convergence, not M3 — draws everything.
 fn a_write(
     d: &Dev,
     r: &mut Rng,
@@ -1581,28 +1583,22 @@ fn a_write(
             let mut newer = common::base_note(notes.k, &format!("nota {}, corretta", notes.k));
             notes.k += 1;
             let onto = r.chance(50);
-            let spare = spare_the_queue
-                && engramma_core::cell::conflicts::classify_actor(actor)
-                    == engramma_core::cell::conflicts::ActorClass::Agent;
-            let live: Vec<ulid::Ulid> = notes
-                .all
-                .iter()
-                .copied()
-                .filter(|n| !notes.waiting.contains(n))
-                .collect();
-            if spare && live.is_empty() {
-                // nothing to correct outside the queue: a note of the person's
+            let an_agent = engramma_core::cell::conflicts::classify_actor(actor)
+                == engramma_core::cell::conflicts::ActorClass::Agent;
+            if spare_the_queue && an_agent {
+                // not a surface's write: a note of the person's instead
                 if d.cell.put_note(&note, "user").is_ok() {
                     notes.all.push(note.id);
                 }
                 return Ok(());
             }
             // the draws keep the order of the story that found the defect:
-            // the new side first, then the old one
-            if onto {
-                newer.id = *r.pick(if spare { &live } else { &notes.all });
+            // the new side first, then the old one. A person's correction
+            // under `spare_the_queue` has a fresh note (the CLI's shape)
+            if onto && !spare_the_queue {
+                newer.id = *r.pick(&notes.all);
             }
-            let old = *r.pick(if spare { &live } else { &notes.all });
+            let old = *r.pick(&notes.all);
             match d.cell.supersede(&old, &newer, None, actor) {
                 Ok(()) => notes.all.push(newer.id),
                 Err(e) if refused(&e) => {}
@@ -1748,20 +1744,25 @@ fn the_fleet_under_grants_converges_body(
     Ok(())
 }
 
-/// v0.7.0 (the fine fase): the DECLARED defect of an agent's correction
-/// over a note that waits in the queue (`tests/open-defects.txt`). The
-/// person proposes note 16; the host actor — which holds `write` —
-/// corrects it with a `supersede`: the note is `superseded`, its queue row
-/// gone, and no decision explains it (M3, by the judge's letter). The
-/// engine's, not the grants': on a bare cell, with no registry, an agent's
-/// `propose` and then its `supersede` give the same (the tag
-/// `fase-v0.6.24` too: `registri/v0700/fine/seme-sul-tag-coda.log`). No
-/// surface writes the operation — the binding has no `supersede`, the CLI
-/// corrects as `user@cli` — so it is declared, and the M3 generator spares
-/// the shape. IGNORED, run by hand; it FALLS while the defect is open.
+/// v0.7.0 (the fine fase): the DECLARED defects of a correction over a note
+/// that waits in the queue (`tests/open-defects.txt`). Two seeds, two
+/// shapes, both the engine's and not the grants' (the tag too, in a bare
+/// cell: `registri/v0700/fine/seme-sul-tag-coda.log`): (1) the person
+/// proposes note 16; a host actor — which holds `write` — corrects it with
+/// a `supersede`: the note is `superseded`, its queue row gone, and no
+/// decision explains it; (2) the person proposes note 02 and then corrects
+/// another note WITH it — the new side of the `supersede` is the note that
+/// waits: it comes out `active`, with the new text, and no decision. No
+/// surface writes either — the binding has no `supersede`, the CLI's builds
+/// a fresh note — so they are declared, and the M3 generator spares them.
+/// IGNORED, run by hand; it FALLS while the defects are open.
 #[test]
-#[ignore = "il difetto dichiarato: la correzione di un agente chiude una nota che aspetta in coda — cade finché resta aperto"]
-fn the_declared_defect_of_v0700_an_agents_correction_over_a_note_in_the_queue() {
-    quarantine_exits_only_by_decision_under_grants_with(9_988_646_168_160_369_108, false)
-        .expect(/* the declared defect */ "the story stands");
+#[ignore = "i difetti dichiarati: una correzione sopra una nota che aspetta in coda la chiude o la fa vivere — cade finché restano aperti"]
+fn the_declared_defects_of_v0700_a_correction_over_a_note_in_the_queue() {
+    // both run: the first would panic before the second
+    let one = quarantine_exits_only_by_decision_under_grants_with(9_988_646_168_160_369_108, false);
+    let two =
+        quarantine_exits_only_by_decision_under_grants_with(14_535_268_515_227_571_844, false);
+    one.expect(/* the declared defect 1 */ "the story stands");
+    two.expect(/* the declared defect 2 */ "the story stands");
 }
