@@ -96,6 +96,11 @@ const SET_SQL: &str = "SELECT value FROM meta WHERE key = 'grants_set'";
 const ERA_SQL: &str = "SELECT value FROM meta WHERE key = 'grants_era'";
 const CELL_SQL: &str = "SELECT value FROM meta WHERE key = 'grants_cell'";
 const OWED_SQL: &str = "SELECT value FROM meta WHERE key = 'grants_owed'";
+/// v0.7.0 (the fine fase): the two rows every local write reads, in ONE
+/// question — the fingerprint the state was derived under and the subjects
+/// still owed. Nothing else is read when the set did not move, which is
+/// every write of every day.
+const MARKS_SQL: &str = "SELECT key, value FROM meta WHERE key IN ('grants_set', 'grants_owed')";
 /// The queue line of a write that landed as a proposal: the words of the
 /// DESIGN, on a surface that speaks English.
 pub(crate) const NOT_GRANTED_WORDS: &str =
@@ -333,11 +338,7 @@ fn policy_at(conn: &Connection, index: &Index, op: &Op) -> Result<Option<CellPol
 /// Does this cell owe the re-derivation of the grants (a walk that was
 /// interrupted)? The audit says so instead of a mute red.
 pub(crate) fn owes(conn: &Connection) -> Result<bool, CellError> {
-    let owed: Option<String> = conn
-        .prepare_cached(OWED_SQL)?
-        .query_row([], |r| r.get(0))
-        .optional()?;
-    Ok(owed.is_some_and(|s| s != "[]"))
+    Ok(!owed_of(conn)?.is_empty())
 }
 
 /// The fingerprint the cell was derived under, when it holds a projection.
@@ -348,23 +349,55 @@ pub(crate) fn fingerprint_of(conn: &Connection) -> Result<Option<String>, CellEr
         .map_err(CellError::from)
 }
 
+/// v0.7.0 (the fine fase): what [`marks_of`] read — the two rows a local
+/// write asks the cell's `meta` in one question.
+pub(crate) struct Marks {
+    /// `meta.grants_set`: the fingerprint the state was derived under.
+    pub fingerprint: Option<String>,
+    /// `meta.grants_owed`: the subjects whose objects still owe the walk
+    /// of the grants (empty when none does).
+    pub owed: BTreeSet<String>,
+}
+
+/// v0.7.0 (the fine fase): the fingerprint and the owed subjects, in ONE
+/// question — the two reads of every local write when the set did not
+/// move ([`fingerprint_of`] and [`owed_of`] apart were two).
+pub(crate) fn marks_of(conn: &Connection) -> Result<Marks, CellError> {
+    let mut stmt = conn.prepare_cached(MARKS_SQL)?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut marks = Marks {
+        fingerprint: None,
+        owed: BTreeSet::new(),
+    };
+    for row in rows {
+        let (key, value) = row?;
+        match key.as_str() {
+            SET_KEY => marks.fingerprint = Some(value),
+            OWED_KEY => marks.owed = owed_set(&value),
+            _ => {}
+        }
+    }
+    Ok(marks)
+}
+
 /// Write the acts of the new projection and say which subjects are owed:
 /// the ones the acts ADD name (the table held none of them), with the ones
-/// an interrupted walk left owed. The fingerprint is written with the acts
-/// — the walk judges under the new set — and the owed row says, until the
-/// walk is over, that the state is not whole yet ([`owes`]).
+/// (`owed`) an interrupted walk left owed — read by the caller before, in
+/// the same question as the fingerprint. The fingerprint is written with
+/// the acts — the walk judges under the new set — and the owed row says,
+/// until the walk is over, that the state is not whole yet ([`owes`]).
 pub(crate) fn project(
     conn: &mut Connection,
     acts: &[Act],
     era_ms: Option<u64>,
     cell: &str,
     fingerprint: &str,
+    mut owed: BTreeSet<String>,
 ) -> Result<BTreeSet<String>, CellError> {
     // the table is born with the first projection — never at the migration,
     // so that the audit of a cell an older engine wrote changes no byte
     conn.execute_batch(TABLE)?;
     let before: BTreeSet<String> = acts_of(conn)?.into_iter().map(|a| a.id).collect();
-    let mut owed = owed_of(conn)?;
     for a in acts.iter().filter(|a| !before.contains(&a.id)) {
         match &a.body {
             ActBody::Collega { tool, .. } => {
@@ -412,11 +445,16 @@ pub(crate) fn owed_of(conn: &Connection) -> Result<BTreeSet<String>, CellError> 
         .prepare_cached(OWED_SQL)?
         .query_row([], |r| r.get(0))
         .optional()?;
-    let owed = owed.unwrap_or_else(|| "[]".to_string());
-    Ok(serde_json::from_str::<Vec<String>>(&owed)
+    Ok(owed_set(owed.as_deref().unwrap_or("[]")))
+}
+
+/// The subjects a row of `meta.grants_owed` names (a JSON list; a row that
+/// does not read owes nothing).
+fn owed_set(value: &str) -> BTreeSet<String> {
+    serde_json::from_str::<Vec<String>>(value)
         .unwrap_or_default()
         .into_iter()
-        .collect())
+        .collect()
 }
 
 fn write_owed(tx: &rusqlite::Transaction<'_>, owed: &BTreeSet<String>) -> Result<(), CellError> {

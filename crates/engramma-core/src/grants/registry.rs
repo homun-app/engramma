@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use ulid::Ulid;
 
 use super::{
-    Act, ActBody, Action, GrantsError, Judge, Policy, Projection, Set, Subject, Verdict,
+    Act, ActBody, Action, Followed, GrantsError, Judge, Policy, Set, Subject, Verdict,
     check_in_itself, derive,
 };
 use crate::cell::ops::{self, OpKind};
@@ -981,15 +981,8 @@ impl PolicyHandle {
 }
 
 impl Judge for PolicyHandle {
-    /// The root's «now» floor — REFRESHED: the cell asks this right before
-    /// it mints an operation's HLC, so an act that arrived a moment ago
-    /// (another process, another device) is seen before the instant is
-    /// born. One `stat`.
-    fn watermark_ms(&self) -> u64 {
-        let _ = self.refresh();
-        self.watermark.load(Ordering::Relaxed)
-    }
-
+    /// The root's «now» — REFRESHED: a read is judged at the instant it is
+    /// asked, and an act that arrived a moment ago counts. One `stat`.
     fn now_ms(&self) -> u64 {
         let _ = self.refresh();
         (self.now)().max(self.watermark.load(Ordering::Relaxed))
@@ -1016,10 +1009,20 @@ impl Judge for PolicyHandle {
         self.current.read().ok().and_then(|p| p.set().era_ms)
     }
 
-    /// The projection on the version the registry holds now: one `stat`,
-    /// and a reload when it moved.
-    fn projection(&self, cell: &str) -> Result<Arc<Projection>, GrantsError> {
-        Ok(self.current()?.projection(cell))
+    /// v0.7.0: the cell follows the registry on the version it holds now —
+    /// ONE `stat` ([`PolicyHandle::current`]), and a reload when it moved —
+    /// and takes the segnaposto THAT look loaded: the cell coins the HLC of
+    /// its operation from it, right after, and nothing inside the write
+    /// looks at the registry again (the fine fase: the segnaposto was read
+    /// a second time before the HLC, and the second `stat` was on every
+    /// write of every day).
+    fn follow(&self, cell: &str) -> Result<Followed, GrantsError> {
+        let current = self.current()?;
+        let watermark_ms = self.watermark.load(Ordering::Relaxed);
+        Ok(Followed {
+            projection: current.projection(cell),
+            watermark_ms,
+        })
     }
 }
 

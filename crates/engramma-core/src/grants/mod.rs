@@ -1597,12 +1597,25 @@ impl Verdict {
     }
 }
 
+/// v0.7.0 (the fine fase): what a cell gets from the judge when it follows
+/// the registry — ONCE per local write, before its transaction: the
+/// projection of its cell on the version the judge holds now, and the
+/// segnaposto of that version. The operation's HLC is coined from that
+/// segnaposto (`max(orologio, segnaposto)`): the registry is looked at once,
+/// and what the write is judged with and the instant it is born from are
+/// read from the same version.
+#[derive(Clone, Debug)]
+pub struct Followed {
+    /// The projection of the cell on the current version.
+    pub projection: Arc<Projection>,
+    /// The segnaposto of that version — the latest act's instant, the
+    /// root's «now» floor (`Policy::watermark_ms`).
+    pub watermark_ms: u64,
+}
+
 /// The judgment of one root, as a cell asks it at every local write: the
 /// segnaposto («now» never goes back) and the verdict at an instant.
 pub trait Judge: Send + Sync {
-    /// The root's «now» floor in ms: an operation's HLC is born from
-    /// `max(orologio, questo)`, so setting the clock back reopens nothing.
-    fn watermark_ms(&self) -> u64;
     /// The root's «now»: `max(orologio, segnaposto)` — what a read is
     /// judged at (the reads are not operations and have no HLC of their own).
     fn now_ms(&self) -> u64;
@@ -1620,12 +1633,19 @@ pub trait Judge: Send + Sync {
     ) -> Result<Verdict, GrantsError>;
     /// The era: the first act's instant; `None` when the set is empty.
     fn era_ms(&self) -> Option<u64>;
-    /// v0.7.0 (tappa 3): the projection of the grants a cell keeps — the
-    /// version the judge holds NOW (reloaded when the registry moved).
+    /// v0.7.0 (tappa 3): the cell follows the registry — the projection of
+    /// the grants it keeps on the version the judge holds NOW (reloaded
+    /// when the registry moved: ONE `stat` of it), with that version's
+    /// segnaposto ([`Followed`]). A local write asks this once, BEFORE its
+    /// transaction, and coins the HLC of its operation from the segnaposto
+    /// it read here: an act that arrived a moment ago is seen before the
+    /// instant is born, and the registry is not looked at again inside the
+    /// write (the fine fase: it was looked at twice, and the second look
+    /// cost a `stat` on every write of every day).
     ///
     /// # Errors
     /// [`GrantsError::Judge`] when the current version does not build.
-    fn projection(&self, cell: &str) -> Result<Arc<Projection>, GrantsError>;
+    fn follow(&self, cell: &str) -> Result<Followed, GrantsError>;
 }
 
 /// The words of a fixed rule.
@@ -2304,9 +2324,6 @@ impl Policy {
 }
 
 impl Judge for Policy {
-    fn watermark_ms(&self) -> u64 {
-        Policy::watermark_ms(self)
-    }
     fn now_ms(&self) -> u64 {
         Policy::watermark_ms(self)
     }
@@ -2322,7 +2339,10 @@ impl Judge for Policy {
     fn era_ms(&self) -> Option<u64> {
         self.set.era_ms
     }
-    fn projection(&self, cell: &str) -> Result<Arc<Projection>, GrantsError> {
-        Ok(self.projection(cell))
+    fn follow(&self, cell: &str) -> Result<Followed, GrantsError> {
+        Ok(Followed {
+            projection: self.projection(cell),
+            watermark_ms: Policy::watermark_ms(self),
+        })
     }
 }

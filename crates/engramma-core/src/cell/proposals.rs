@@ -753,8 +753,15 @@ impl Cell {
             }
             let mut inner = self.lock()?;
             // v0.7.0 (tappa 3): the projection follows the registry first
-            super::follow_grants_locked(&mut inner)?;
-            super::execute_op(&mut inner, OpKind::Propose, Some(note.id), actor, payload)?;
+            let segnaposto = super::follow_grants_locked(&mut inner)?;
+            super::execute_op(
+                &mut inner,
+                OpKind::Propose,
+                Some(note.id),
+                actor,
+                payload,
+                segnaposto,
+            )?;
         }
         // A machine decision applies right after its proposal, as its own
         // operation (actor `reviewer:<name>`, with the review metadata).
@@ -1189,8 +1196,16 @@ impl Cell {
         let mut inner = self.lock()?;
         // v0.7.0 (tappa 3): the projection follows the registry first (the
         // callers hold the write lock)
-        super::follow_grants_locked(&mut inner)?;
-        super::execute_op_as(&mut inner, OpKind::Decide, Some(*id), actor, payload, hand)
+        let segnaposto = super::follow_grants_locked(&mut inner)?;
+        super::execute_op_as(
+            &mut inner,
+            OpKind::Decide,
+            Some(*id),
+            actor,
+            payload,
+            hand,
+            segnaposto,
+        )
     }
 
     /// Apply a MACHINE decision atomically with the breaker's count: the
@@ -1398,7 +1413,7 @@ impl Cell {
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
         // v0.7.0 (tappa 3): the projection follows the registry first
-        super::follow_grants_locked(&mut inner)?;
+        let segnaposto = super::follow_grants_locked(&mut inner)?;
         match classify_revert(&inner.conn, decision_op, &[])? {
             Classified::Purged { note } => {
                 let payload = serde_json::json!({
@@ -1413,6 +1428,7 @@ impl Cell {
                     Some(note),
                     actor,
                     payload,
+                    segnaposto,
                 )?;
                 Ok(RevertOutcome::Purged {
                     decision: *decision_op,
@@ -1443,6 +1459,7 @@ impl Cell {
                     Some(note),
                     actor,
                     payload,
+                    segnaposto,
                 )?;
                 Ok(RevertOutcome::Reverted {
                     decision: *decision_op,

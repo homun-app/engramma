@@ -916,36 +916,49 @@ fn rebuild_the_projection(
     Ok((done, interrupted))
 }
 
+/// v0.7.0 (the fine fase): the segnaposto a write read when it followed
+/// the registry ([`follow_grants_locked`]) — the one thing the follow
+/// leaves to the operation, whose HLC is born from `max(orologio,
+/// segnaposto)`. A local operation cannot be appended without one: the
+/// caller followed the registry first, in the same write, and the
+/// segnaposto was read BEFORE the instant was coined — the order of the
+/// tappa 2, now the only road. The registry is looked at ONCE per write.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Segnaposto(u64);
+
 /// v0.7.0 (tappa 3): [`Cell::follow_grants`] on a locked `Inner` — the
-/// caller holds the write lock. One `stat` of the registry through the
-/// judge, one read of the fingerprint: nothing else when the set did not
-/// move, which is every write of every day.
-fn follow_grants_locked(inner: &mut Inner) -> Result<(), CellError> {
+/// caller holds the write lock. ONE `stat` of the registry through the
+/// judge and ONE question to the cell's `meta`: nothing else when the set
+/// did not move, which is every write of every day (the fine fase: the
+/// look was two and the question two). Back comes the segnaposto the judge
+/// read there, for the HLC of the operation this write appends.
+fn follow_grants_locked(inner: &mut Inner) -> Result<Segnaposto, CellError> {
     let Some(judge) = inner.judge.clone() else {
-        return Ok(());
+        return Ok(Segnaposto(0));
     };
-    let projection = judge
-        .projection(&inner.cell_name)
+    let followed = judge
+        .follow(&inner.cell_name)
         .map_err(|e| CellError::Judge(e.to_string()))?;
+    let segnaposto = Segnaposto(followed.watermark_ms);
     // a registry without an era judges nothing and projects nothing
-    let Some(era_ms) = projection.era_ms else {
-        return Ok(());
+    let Some(era_ms) = followed.projection.era_ms else {
+        return Ok(segnaposto);
     };
-    let current = grants_effect::fingerprint_of(&inner.conn)?;
-    let owed = if current.as_deref() == Some(projection.fingerprint.as_str()) {
+    let marks = grants_effect::marks_of(&inner.conn)?;
+    let owed = if marks.fingerprint.as_deref() == Some(followed.projection.fingerprint.as_str()) {
         // the set did not move: only a walk that was interrupted is owed
-        let owed = grants_effect::owed_of(&inner.conn)?;
-        if owed.is_empty() {
-            return Ok(());
+        if marks.owed.is_empty() {
+            return Ok(segnaposto);
         }
-        owed
+        marks.owed
     } else {
         grants_effect::project(
             &mut inner.conn,
-            &projection.acts,
+            &followed.projection.acts,
             Some(era_ms),
             &inner.cell_name,
-            &projection.fingerprint,
+            &followed.projection.fingerprint,
+            marks.owed,
         )?
     };
     // the index of the acts the cell holds NOW — the walk judges under them
@@ -956,10 +969,10 @@ fn follow_grants_locked(inner: &mut Inner) -> Result<(), CellError> {
     let (_, interrupted) = rebuild_the_projection(inner, &objects)?;
     if interrupted {
         // the owed row stays: the next open, write or session walks again
-        return Ok(());
+        return Ok(segnaposto);
     }
     grants_effect::settled(&mut inner.conn)?;
-    Ok(())
+    Ok(segnaposto)
 }
 
 /// v0.5 (P1): one-time adjustment of the compaction rows the schema-v13
@@ -1651,7 +1664,7 @@ impl Cell {
             .lock()
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
-        follow_grants_locked(&mut inner)
+        follow_grants_locked(&mut inner).map(|_| ())
     }
 
     /// v0.7.0: whether `actor` may read the cell now — `leggi` (the reads
@@ -1722,9 +1735,10 @@ impl Cell {
             inner.signer = Some(signer);
         }
         // v0.7.0 (tappa 3): the projection follows the registry BEFORE the
-        // transaction — what the judge sees now is what the write lands on
-        follow_grants_locked(&mut inner)?;
-        execute_op(&mut inner, kind, note_id, actor, payload)?;
+        // transaction — what the judge sees now is what the write lands on;
+        // the segnaposto it read there is the one the HLC is coined from
+        let segnaposto = follow_grants_locked(&mut inner)?;
+        execute_op(&mut inner, kind, note_id, actor, payload, segnaposto)?;
         Ok(())
     }
 
@@ -2349,7 +2363,7 @@ impl Cell {
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
         // v0.7.0 (tappa 3): the projection follows the registry first
-        follow_grants_locked(&mut inner)?;
+        let segnaposto = follow_grants_locked(&mut inner)?;
         let payloads_before: i64 =
             inner
                 .conn
@@ -2385,6 +2399,7 @@ impl Cell {
             Some(*id),
             actor,
             serde_json::json!({ "reason": reason }),
+            segnaposto,
         )?;
         // v0.3.1 (P0.1): the FTS5 `delete` only writes a tombstone into a NEW
         // segment; the terms stay in the old ones until a merge. `optimize`
@@ -2538,8 +2553,9 @@ impl Cell {
             inner.signer = Some(signer);
         }
         // v0.7.0 (tappa 3): and the projection follows the registry before
-        // the lot's transaction
-        follow_grants_locked(inner)?;
+        // the lot's transaction — every operation of the lot is coined from
+        // the segnaposto read there: one look for the whole lot
+        let segnaposto = follow_grants_locked(inner)?;
         let mut report = PutReport::default();
         if notes.is_empty() {
             return Ok(report);
@@ -2578,6 +2594,7 @@ impl Cell {
                     cell: &inner.cell_name,
                 },
                 minted,
+                segnaposto,
             )
             .map_err(|e| the_note_at_fault(e, &note.id))?;
             if existed {
@@ -5238,9 +5255,13 @@ struct LocalWrite<'a> {
 /// Build and append one LOCAL operation inside an open transaction, and
 /// apply it: the write's own step, before the derivation and before the
 /// commit. `minted` — the id and the salt — was minted BEFORE the
-/// transaction opened. Back come the operation and whether its note was
-/// already there. (v0.6.21, F3: `execute_op` and `put_notes` share this
-/// step — one operation, one identity, one signature, whoever calls.)
+/// transaction opened. `segnaposto` — what the write read when it followed
+/// the registry, before the transaction ([`follow_grants_locked`]) — is
+/// the floor the operation's HLC is coined from: the only road, so the
+/// registry is looked at once per write and never inside the transaction.
+/// Back come the operation and whether its note was already there.
+/// (v0.6.21, F3: `execute_op` and `put_notes` share this step — one
+/// operation, one identity, one signature, whoever calls.)
 /// v0.7.0: with a judge installed, the operation is judged here — the one
 /// funnel of every local write — before it exists.
 fn append_local_op(
@@ -5250,6 +5271,7 @@ fn append_local_op(
     judge: Option<&Arc<dyn crate::grants::Judge>>,
     write: LocalWrite<'_>,
     minted: (Ulid, [u8; 16]),
+    segnaposto: Segnaposto,
 ) -> Result<(Op, bool), CellError> {
     let LocalWrite {
         kind,
@@ -5296,11 +5318,11 @@ fn append_local_op(
     }
     // v0.7.0: the operation's HLC is born from the root's «now» — the max
     // of the clock and the registry's segnaposto — so the judgment at its
-    // HLC is the judgment of a «now» that never goes back
-    let wall = match judge {
-        Some(j) => clock.wall_ms().max(j.watermark_ms()),
-        None => clock.wall_ms(),
-    };
+    // HLC is the judgment of a «now» that never goes back. The segnaposto
+    // is the one the write read when it followed the registry, right
+    // before the transaction (the fine fase: it was read again here, one
+    // `stat` more on every write; without a judge it is zero)
+    let wall = clock.wall_ms().max(segnaposto.0);
     let mut hlc = clock.tick_at(wall);
     // the author enters the identity (v0.6.1, R1): when the signer is
     // armed, the HLC node of a LOCAL operation is the DEVICE id — the
@@ -5486,8 +5508,17 @@ fn execute_op(
     note_id: Option<Ulid>,
     actor: &str,
     payload: Value,
+    segnaposto: Segnaposto,
 ) -> Result<Ulid, CellError> {
-    execute_op_as(inner, kind, note_id, actor, payload, Hand::Surface)
+    execute_op_as(
+        inner,
+        kind,
+        note_id,
+        actor,
+        payload,
+        Hand::Surface,
+        segnaposto,
+    )
 }
 
 /// v0.7.0: [`execute_op`] with the hand that writes it — the engine's for
@@ -5499,6 +5530,7 @@ fn execute_op_as(
     actor: &str,
     payload: Value,
     hand: Hand,
+    segnaposto: Segnaposto,
 ) -> Result<Ulid, CellError> {
     let minted = mint_ids(inner)?;
     let judge = inner.judge.clone();
@@ -5519,6 +5551,7 @@ fn execute_op_as(
             cell: &inner.cell_name,
         },
         minted,
+        segnaposto,
     )?;
     // v0.6.3 (C1): the conflict set re-derives on a LOCAL write too — the
     // same reconciliation the arrival fast path pays, under the same

@@ -37,7 +37,8 @@ pub use format::{Confidence, Lang, Note, NoteType, ParseMode, Status, Validity};
 // v0.7.0: actors and grants (DESIGN § 8.7).
 pub use grants::registry::{GrantRegistry, Members, PolicyHandle, ToolKey, ToolRow};
 pub use grants::{
-    Act, ActBody, ActKind, Action, GrantsError, Judge, Policy, Projection, Set, Subject, Verdict,
+    Act, ActBody, ActKind, Action, Followed, GrantsError, Judge, Policy, Projection, Set, Subject,
+    Verdict,
 };
 pub use hlc::{Hlc, HlcClock};
 pub use port::{export, import_cell, import_obsidian};
