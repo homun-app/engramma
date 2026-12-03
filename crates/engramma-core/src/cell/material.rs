@@ -219,6 +219,12 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
         .query_row("SELECT value FROM meta WHERE key = 'hlc'", [], |r| r.get(0))
         .optional()?;
     let objects = ops::objects_of(op);
+    // v0.7.0: the grants' word on this operation — asked ONCE (it depends on
+    // the operation alone: the actor, the kind, the instant), and asked
+    // BEFORE the lapide's (the fine fase: the reopen over the lapide ran
+    // ahead of it, and a write the grants held took a deleted note out of
+    // the bin)
+    let effect = super::grants_effect::effect_of(tx, op)?;
     let touched_a_note = objects.iter().any(|o| o.starts_with("note:"));
     let mut to_materialize: Vec<String> = Vec::new();
     // v0.6.1 (P0): an operation whose base is not in the log waits — but
@@ -306,9 +312,13 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
                 // insert rate of K1's first cut paid two, +9% on the
                 // v0.6.3 base)
                 let dominated = half_dominated_by_purge(tx, op, object)?;
+                // v0.7.0 (the fine fase): a write the grants hold asks the
+                // lapide nothing — it reopens no note and wins nothing;
+                // `apply_half` keeps its photograph and its slot
                 if let Some(nid) = object.strip_prefix("note:")
                     && let Ok(nid) = Ulid::from_string(nid)
                     && !dominated
+                    && effect != super::grants_effect::Effect::Held
                     && questions_the_lapide(tx, op, &nid)?
                 {
                     match tombstone_rule(tx, op, &nid, is_body_write(op, &nid))? {
@@ -348,7 +358,7 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
                 }
                 // v0.7.0: a half the grants held wrote no body
                 let mut held = false;
-                match apply_half(tx, op, object, dominated) {
+                match apply_half(tx, op, object, dominated, effect) {
                     Ok(found) => held = matches!(found, ops::Applied::Held { .. }),
                     // v0.6.22: the note, or the VERSION a restore
                     // names, is not here yet: the object waits for
@@ -386,7 +396,13 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
             // whole set
             for object in &objects {
                 if !to_materialize.contains(object) {
-                    apply_half(tx, op, object, half_dominated_by_purge(tx, op, object)?)?;
+                    apply_half(
+                        tx,
+                        op,
+                        object,
+                        half_dominated_by_purge(tx, op, object)?,
+                        effect,
+                    )?;
                 }
             }
             for object in &to_materialize {
@@ -453,12 +469,15 @@ pub(crate) fn arrive(tx: &rusqlite::Transaction<'_>, op: &Op) -> Result<(), Cell
 /// The half of one operation that concerns one object. `dominated` is
 /// the purge's word on this half, already asked by the caller (the
 /// arrival's fast path needs it before the application too, and a put
-/// must not pay the question twice).
+/// must not pay the question twice); `effect` is the grants' word on the
+/// operation, asked once by the arrival before the lapide's (v0.7.0, the
+/// fine fase).
 fn apply_half(
     tx: &rusqlite::Transaction<'_>,
     op: &Op,
     object: &str,
     dominated: bool,
+    effect: super::grants_effect::Effect,
 ) -> Result<ops::Applied, CellError> {
     // v0.6.11 (K1): the purge dominates per HALF. The half of the purged
     // object, and a half that only references the purged one (a closing,
@@ -492,7 +511,6 @@ fn apply_half(
     // its photograph and version slot stay as the replay keeps them
     // (`held_half`). A half the CONTEXT holds keeps its own rule: no
     // photograph, as ever — only the grants' hold is photographed here.
-    let effect = super::grants_effect::effect_of(tx, op)?;
     let Some(id) = object.strip_prefix("note:") else {
         // an edge or the policy: the operation's whole state step is that
         // object's half
@@ -1154,6 +1172,22 @@ fn materialize_note_with(
             continue;
         }
         if is_body_write(op, id) {
+            // v0.7.0 (the fine fase): the grants' word comes FIRST, before
+            // the lapide's. A write they hold at its HLC lands no body and
+            // reopens nothing: the reopen over the lapide ran ahead of the
+            // judgment, and a held patch took the note out of the bin —
+            // `active`, with no decision — leaving the text index without
+            // its row (`verify` red on every copy: the hunt's seed
+            // `13042531078101806576`). The photograph and the slot stay, as
+            // for a write the lapide holds (L1).
+            if super::grants_effect::effect_of(tx, op)? == super::grants_effect::Effect::Held {
+                held_half(tx, op, id, purged)?;
+                events.push(ReplayEvent {
+                    hash: op.content_hash.clone(),
+                    body: None,
+                });
+                continue;
+            }
             match tombstone_rule(tx, op, id, true)? {
                 TombstoneOutcome::Wins => {
                     // the tombstone wins: the write is stored, without
@@ -1180,18 +1214,7 @@ fn materialize_note_with(
                 TombstoneOutcome::Reopens => ops::reopen_over_the_lapide(tx, id, op)?,
                 TombstoneOutcome::NoTombstone => {}
             }
-            // v0.7.0: the grants' word first — a write they held at its HLC
-            // lands no body; the photograph and the slot stay, as for a
-            // write the lapide holds (L1)
             let effect = super::grants_effect::effect_of(tx, op)?;
-            if effect == super::grants_effect::Effect::Held {
-                held_half(tx, op, id, purged)?;
-                events.push(ReplayEvent {
-                    hash: op.content_hash.clone(),
-                    body: None,
-                });
-                continue;
-            }
             match ops::apply_under(tx, op, Scope::Note(*id), effect) {
                 Ok(ops::Applied::Held { .. }) => {
                     // v0.7.0: the application held the write (a proposal

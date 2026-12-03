@@ -621,6 +621,91 @@ fn a_correction_onto_a_living_note_written_after_a_revoca_leaves_no_row() {
     b.is_whole();
 }
 
+/// A write the grants hold does not bring a note back from the bin (the
+/// fine fase; the hunt's seed `13042531078101806576`). The person deletes
+/// a note; an agent whose `write` was revoked patches it on a device that
+/// has not seen the revoca — granted, there. Where the act is known the
+/// patch is without effect, and the note must stay in the bin: in the
+/// replay the reopen-over-the-lapide ran BEFORE the grants' word, so a
+/// held patch took the note out — `active`, with no decision — and left
+/// the text index without its row (`verify` red on every copy). The
+/// grants' word comes first, as on the other roads.
+#[test]
+fn a_held_write_does_not_bring_a_note_back_from_the_bin() {
+    let owner = TestDevice::new();
+    let a = Device::new("a");
+    let b = Device::new("b");
+    a.open_the_era(&owner);
+    let members = common::LiveDevices(vec![owner.id.clone()]);
+    b.receive(&a.acts(), &members);
+    // the person's note, on b, carried to a
+    b.at(T0 + 2);
+    let n = note("della persona");
+    b.cell.put_note(&n, "user@cli").unwrap(/* t */);
+    a.ingest_from(&b);
+    // the person revokes the host actor's `write` on the cell at T0+10:
+    // b is offline
+    a.at(T0 + 10);
+    a.append(
+        ActBody::Revoca {
+            subject: "homun:story".into(),
+            cell: Some("p".into()),
+            grant: None,
+            note: String::new(),
+        },
+        &owner,
+    );
+    // on b: another host actor puts the note in the bin (granted: the
+    // basic concession), then homun:story patches it over the lapide —
+    // granted by the set b holds: the note comes back, with the new text
+    b.at(T0 + 20);
+    b.cell.delete_note(&n.id, "cli-x").unwrap(/* t */);
+    b.at(T0 + 21);
+    b.cell
+        .patch_note(
+            &n.id,
+            &engramma_core::NotePatch {
+                body: Some("cambiata sopra la lapide".into()),
+                ..Default::default()
+            },
+            "homun:story",
+        )
+        .unwrap(/* t */);
+    assert_eq!(b.status(&n.id), "active");
+    assert_eq!(b.body_of(&n.id), "cambiata sopra la lapide");
+    // a receives b's operations after the act: the delete lands, the
+    // patch is held — and the note stays in the bin, with its text
+    a.ingest_from(&b);
+    assert_eq!(
+        a.status(&n.id),
+        "deleted",
+        "a write the grants hold brings nothing back from the bin"
+    );
+    a.is_whole();
+    // a fresh copy that knows the act, in the orders that replay the patch
+    let ops = b.cell.ops().unwrap(/* t */);
+    for order in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
+        let x = Device::new("x");
+        x.receive(&a.acts(), &members);
+        for i in order {
+            x.cell.ingest_op(&ops[i]).unwrap(/* t */);
+        }
+        assert_eq!(x.status(&n.id), "deleted", "order {order:?}");
+        assert!(x.queue().is_empty(), "order {order:?}: {:?}", x.queue());
+        x.is_whole();
+        assert_eq!(x.digest(), a.digest(), "order {order:?}");
+    }
+    // the act reaches b: the same state, its audit green
+    b.receive(&a.acts(), &members);
+    assert_eq!(b.status(&n.id), "deleted");
+    assert_eq!(
+        b.digest(),
+        a.digest(),
+        "the writer and the receiver converge"
+    );
+    b.is_whole();
+}
+
 /// A note whose birth the grants hold, corrected by the person twice — the
 /// second correction's new side is that note (the fine fase; the fleet's
 /// seed `7082043265737340665`, found by the hunt). The host actor's note
