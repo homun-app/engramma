@@ -12,7 +12,10 @@
 //! adds its own golden and never touches the old ones; this test opens
 //! them ALL). The golden of a phase that changes no schema lands where
 //! its rule is judged: `v0621-lapide` (v0.6.22, written by the engine of
-//! the v0.6.21, with no compaction) is `catch_up.rs`'s.
+//! the v0.6.21, with no compaction) is `catch_up.rs`'s; `v0700` (v0.7.0,
+//! written by the engine of the v0.7.0 under the grants, with the
+//! projection of the acts in the file) is `golden_v0700.rs`'s; the golden
+//! of the v0.6.24 that today's engine migrates is `migration_v0624.rs`'s.
 
 use engramma_core::search::Query;
 use engramma_core::{Cell, Status};
