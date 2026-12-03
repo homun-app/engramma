@@ -509,6 +509,20 @@ fn apply_half(
     ops::apply_under(tx, op, Scope::Note(id), effect)
 }
 
+/// The new note of a supersede, from its body (`None`: a body the cut or
+/// the purge took, or another kind).
+fn the_new_note_of(op: &Op) -> Option<Ulid> {
+    if op.kind != OpKind::Supersede {
+        return None;
+    }
+    op.body
+        .as_ref()
+        .and_then(|b| b.get("note"))
+        .and_then(|n| n.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| Ulid::from_string(s).ok())
+}
+
 /// v0.7.0 (tappa 3): the half of an operation the grants held, in the
 /// replay — no body, no effect; the photograph of the pre-state it observed
 /// and its version slot stay, as for a write the lapide holds (v0.6.12,
@@ -525,15 +539,8 @@ fn held_half(
     id: &Ulid,
     purged: bool,
 ) -> Result<(), CellError> {
-    if op.kind == OpKind::Supersede
-        && op.note_id.is_some_and(|old| old == *id)
-        && let Some(new_id) = op
-            .body
-            .as_ref()
-            .and_then(|b| b.get("note"))
-            .and_then(|n| n.get("id"))
-            .and_then(serde_json::Value::as_str)
-            .and_then(|s| Ulid::from_string(s).ok())
+    if op.note_id.is_some_and(|old| old == *id)
+        && let Some(new_id) = the_new_note_of(op)
     {
         ops::take_back_the_row(tx, &new_id, id)?;
     }
@@ -1117,6 +1124,24 @@ fn materialize_note_with(
         // a purge always applies, on an empty object too: its scrub IS the
         // state it carries (the bodies it must forget arrived before it)
         if !note_exists(tx, id)? && !op_creates_note(op, id) && op.kind != OpKind::Purge {
+            // v0.7.0 (the fine fase): a correction whose OLD side is this
+            // note, and the note is not here at the closing's place — its
+            // birth is held (the grants), and nothing before this point of
+            // the total order brought it: causally the birth of a corrected
+            // note comes first, so if it is not here it never lands in this
+            // replay, and the closing never applies. A copy may hold the
+            // `supersedes` row from an application that ran before the acts
+            // arrived (the device that wrote the correction, granted), and a
+            // later operation may bring the note back as its NEW side — then
+            // nothing takes the row, and the writer holds a row its own
+            // replay does not write. The row is the old side's word alone:
+            // it goes here, as for a closing the bin holds (v0.6.24). Found
+            // by the fleet under the grants (seed `7082043265737340665`).
+            if op.note_id.is_some_and(|old| old == *id)
+                && let Some(new_id) = the_new_note_of(op)
+            {
+                ops::take_back_the_row(tx, &new_id, id)?;
+            }
             if !purged {
                 pending_since = Some(op.op_id.to_string());
             }

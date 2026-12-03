@@ -621,6 +621,104 @@ fn a_correction_onto_a_living_note_written_after_a_revoca_leaves_no_row() {
     b.is_whole();
 }
 
+/// A note whose birth the grants hold, corrected by the person twice — the
+/// second correction's new side is that note (the fine fase; the fleet's
+/// seed `7082043265737340665`, found by the hunt). The host actor's note
+/// is written on a device that has not seen the revoca of its concession,
+/// and its instant is after the revoca in the total order: on every copy
+/// that knows the act the birth is held, and the person's first correction
+/// (whose old side is that note) closes nobody. Where the corrections were
+/// written, granted, the first had closed the note and written the
+/// `supersedes` row; the second brought the note back as its new side — so
+/// when the act arrived and the note was re-derived, no closure was written
+/// and the row stayed: the writer held a row its own replay did not, and
+/// `verify` was red on it alone. The old side takes the row back at the
+/// closing's place, as for a closing the bin holds.
+#[test]
+fn a_correction_of_a_note_whose_birth_the_grants_hold_leaves_no_stale_row() {
+    let owner = TestDevice::new();
+    let a = Device::new("a");
+    let b = Device::new("b");
+    a.open_the_era(&owner);
+    let members = common::LiveDevices(vec![owner.id.clone()]);
+    b.receive(&a.acts(), &members);
+    // the person's note, on b
+    b.at(T0 + 2);
+    let mine = note("della persona");
+    b.cell.put_note(&mine, "user@cli").unwrap(/* t */);
+    a.ingest_from(&b);
+    // the person revokes the basic concession of the host actors at
+    // T0+10: b is offline and holds no word of it
+    let basic = a.with_registry(|r| {
+        r.set()
+            .unwrap(/* t */)
+            .grants
+            .iter()
+            .find(|g| g.subject == Subject::HostAll)
+            .map(|g| g.id.clone())
+            .expect(/* the era */ "the basic concession")
+    });
+    a.at(T0 + 10);
+    a.append(
+        ActBody::Revoca {
+            subject: "host:*".into(),
+            cell: None,
+            grant: Some(basic),
+            note: String::new(),
+        },
+        &owner,
+    );
+    // on b — its clock past the revoca, its set without it — the host
+    // actor writes, granted; then the person corrects that note with their
+    // own, and their own with that one: all land there, two rows
+    b.at(T0 + 20);
+    let held = note("dello strumento");
+    b.cell.put_note(&held, "homun:story").unwrap(/* t */);
+    b.at(T0 + 21);
+    let mut onto = note("della persona, corretta");
+    onto.id = mine.id;
+    b.cell.supersede(&held.id, &onto, None, "user@cli").unwrap(/* t */);
+    b.at(T0 + 22);
+    let mut back = note("dello strumento, riscritta");
+    back.id = held.id;
+    b.cell.supersede(&mine.id, &back, None, "user@cli").unwrap(/* t */);
+    assert_eq!(
+        b.supersedes_of(&mine.id),
+        1,
+        "where it landed, the first closed"
+    );
+    assert_eq!(b.supersedes_of(&held.id), 1);
+    // a receives b's operations after the act: the host actor's note was
+    // not born (held), so the first correction closes nobody and its row is
+    // not born; the second brings the note back as the person wrote it
+    a.ingest_from(&b);
+    assert_eq!(a.status(&held.id), "active");
+    assert_eq!(a.body_of(&held.id), "dello strumento, riscritta");
+    assert_eq!(a.status(&mine.id), "superseded");
+    assert_eq!(a.supersedes_of(&mine.id), 0, "nothing closed: no row");
+    assert_eq!(a.supersedes_of(&held.id), 1);
+    a.is_whole();
+    // the act reaches b: the same state — the row its first application
+    // wrote goes with the closure it was the work of
+    b.receive(&a.acts(), &members);
+    assert_eq!(b.status(&held.id), "active");
+    assert_eq!(b.body_of(&held.id), "dello strumento, riscritta");
+    assert_eq!(b.status(&mine.id), "superseded");
+    assert_eq!(
+        b.supersedes_of(&mine.id),
+        0,
+        "the device that wrote the corrections takes the stale row back"
+    );
+    assert_eq!(b.supersedes_of(&held.id), 1);
+    assert_eq!(
+        a.digest(),
+        b.digest(),
+        "the writer and the receiver converge"
+    );
+    a.is_whole();
+    b.is_whole();
+}
+
 /// The person revokes EVERYTHING a tool holds while the other device is
 /// offline. There the tool writes and deletes — granted, by the set it
 /// holds. When the revoca arrives, the write is without effect (no row),
