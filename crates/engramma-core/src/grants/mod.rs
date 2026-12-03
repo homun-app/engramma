@@ -26,7 +26,7 @@
 pub mod registry;
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use cedar_policy::{
     Authorizer, Context, Decision, Entities, Entity, EntityUid, PolicySet, Request, Schema,
@@ -1625,7 +1625,7 @@ pub trait Judge: Send + Sync {
     ///
     /// # Errors
     /// [`GrantsError::Judge`] when the current version does not build.
-    fn projection(&self, cell: &str) -> Result<Projection, GrantsError>;
+    fn projection(&self, cell: &str) -> Result<Arc<Projection>, GrantsError>;
 }
 
 /// The words of a fixed rule.
@@ -1667,6 +1667,12 @@ pub struct Policy {
     breakpoints: Vec<u64>,
     cache: Mutex<Cache>,
     watermark: std::sync::atomic::AtomicU64,
+    /// v0.7.0 (tappa 3, the measure of the phase): the projection of a
+    /// cell, by name — a function of the acts alone, so it is cut once per
+    /// version. Every local write asks for it (`Cell::follow_grants`):
+    /// recomputed, it cost the clone of every touching act and the
+    /// fingerprint of the set at each put.
+    projections: Mutex<HashMap<String, Arc<Projection>>>,
 }
 
 /// The cache: actor → cell → per tract `[judged, granted]`, two masks
@@ -1766,6 +1772,7 @@ impl Policy {
             breakpoints,
             cache: Mutex::new(HashMap::new()),
             watermark: std::sync::atomic::AtomicU64::new(watermark),
+            projections: Mutex::new(HashMap::new()),
         })
     }
 
@@ -1940,14 +1947,28 @@ impl Policy {
     /// of the same set computes the same value and the cell knows when its
     /// state owes a re-derivation.
     #[must_use]
-    pub fn projection(&self, cell: &str) -> Projection {
+    pub fn projection(&self, cell: &str) -> Arc<Projection> {
+        if let Ok(c) = self.projections.lock()
+            && let Some(p) = c.get(cell)
+        {
+            return Arc::clone(p);
+        }
         let acts = projection_of(cell, &self.acts);
-        Projection {
+        let made = Arc::new(Projection {
             cell: cell.to_string(),
             era_ms: self.set.era_ms,
             fingerprint: Projection::fingerprint(cell, self.set.era_ms, &acts),
             acts,
+        });
+        // a root has a few cells; a test binary may open a thousand: the
+        // map never grows past a bound, and starts over
+        if let Ok(mut c) = self.projections.lock() {
+            if c.len() >= 256 {
+                c.clear();
+            }
+            c.insert(cell.to_string(), Arc::clone(&made));
         }
+        made
     }
 
     /// The entities to evaluate with, grown to hold `actor` and `cell`.
@@ -2301,7 +2322,7 @@ impl Judge for Policy {
     fn era_ms(&self) -> Option<u64> {
         self.set.era_ms
     }
-    fn projection(&self, cell: &str) -> Result<Projection, GrantsError> {
+    fn projection(&self, cell: &str) -> Result<Arc<Projection>, GrantsError> {
         Ok(self.projection(cell))
     }
 }

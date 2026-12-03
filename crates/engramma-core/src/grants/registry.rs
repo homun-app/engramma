@@ -1018,7 +1018,7 @@ impl Judge for PolicyHandle {
 
     /// The projection on the version the registry holds now: one `stat`,
     /// and a reload when it moved.
-    fn projection(&self, cell: &str) -> Result<Projection, GrantsError> {
+    fn projection(&self, cell: &str) -> Result<Arc<Projection>, GrantsError> {
         Ok(self.current()?.projection(cell))
     }
 }

@@ -1048,6 +1048,16 @@ fn seed_unsigned_era(from: &Connection, into: &Connection) -> Result<(), CellErr
 }
 
 fn configure(conn: &Connection) -> Result<(), CellError> {
+    // v0.7.0 (tappa 3, the measure of the phase): rusqlite keeps 16 prepared
+    // statements per connection and evicts the least recently used. The
+    // write path under the judge touches more than sixteen (the grants'
+    // projection adds a few reads to every local write), and the cache
+    // thrashed: SQLite parsed the INSERT of a note again at every put —
+    // +20% on a new note, found by `sample` on the bench (`registri/v0700/
+    // t3/`). The tag already thrashed on a rewrite (eleven per cent faster
+    // with this). A compiled statement is a few KB: 128 is a megabyte at
+    // most, on the connection that holds the whole cell.
+    conn.set_prepared_statement_cache_capacity(128);
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
