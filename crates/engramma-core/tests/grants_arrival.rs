@@ -131,6 +131,18 @@ impl Device {
             .unwrap_or_else(|| "<no row>".into())
     }
 
+    /// How many `supersedes` rows name `id` as the new side.
+    fn supersedes_of(&self, id: &ulid::Ulid) -> usize {
+        self.cell
+            .debug_column(&format!(
+                "SELECT CAST(COUNT(*) AS TEXT) FROM supersedes WHERE new_id = '{id}'"
+            ))
+            .unwrap(/* t */)
+            .first()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
+    }
+
     fn status(&self, id: &ulid::Ulid) -> String {
         self.cell
             .debug_column(&format!("SELECT status FROM notes WHERE id = '{id}'"))
@@ -416,6 +428,197 @@ fn a_revoked_writes_lose_their_effect_when_the_revoca_arrives() {
         ),
         "{err:?}"
     );
+}
+
+/// A correction the tool wrote OFFLINE, after the person restricted it to
+/// `proponi` (the fine fase; found by the golden cell `v0700`). On the
+/// copy that receives it after the acts it is a proposal in mode
+/// `supersede`: the old side does not close and no `supersedes` row is
+/// born. On the device that wrote it — granted, by the set it held — it
+/// HAD closed the old side and written the row: when the acts arrive the
+/// walk must take the row back, or the two copies hold two states (the
+/// row stayed: the old side's replay skipped a write the grants turn
+/// into a proposal, and nothing took back what its first application
+/// wrote). The patch and the delete of the same device are here too: the
+/// family of a stale set's writes, on one state.
+#[test]
+fn a_correction_written_offline_closes_nobody_when_the_acts_arrive() {
+    let owner = TestDevice::new();
+    let a = Device::new("a");
+    let b = Device::new("b");
+    a.open_the_era(&owner);
+    let tool = a.link("t1", &owner);
+    a.at(T0 + 1);
+    let granted = a.append(
+        concedi(
+            &tool.id,
+            Some("p"),
+            &[Action::Scrivi, Action::Proponi, Action::Cancella],
+        ),
+        &owner,
+    );
+    let members = common::LiveDevices(vec![owner.id.clone()]);
+    b.receive(&a.acts(), &members);
+    // the tool writes on b, granted: the old side of the correction to come
+    b.at(T0 + 2);
+    let old = note("la prima");
+    b.cell.put_note(&old, &tool.actor).unwrap(/* t */);
+    a.ingest_from(&b);
+    // the person restricts the tool to `proponi`, at T0+10: b is offline
+    a.at(T0 + 10);
+    a.append(
+        ActBody::Restringi {
+            subject: tool.id.clone(),
+            cell: Some("p".into()),
+            grant: Some(granted.id.clone()),
+            actions: vec![Action::Proponi],
+            until_ms: None,
+            note: String::new(),
+        },
+        &owner,
+    );
+    // b corrects its own note, patches it and deletes it: all land there
+    b.at(T0 + 11);
+    let newer = note("la prima, corretta");
+    b.cell.supersede(&old.id, &newer, None, &tool.actor).unwrap(/* t */);
+    b.at(T0 + 12);
+    b.cell
+        .patch_note(
+            &old.id,
+            &engramma_core::NotePatch {
+                body: Some("la prima, cambiata".into()),
+                ..Default::default()
+            },
+            &tool.actor,
+        )
+        .unwrap(/* t */);
+    b.at(T0 + 13);
+    b.cell.delete_note(&old.id, &tool.actor).unwrap(/* t */);
+    assert_eq!(b.status(&old.id), "deleted");
+    assert_eq!(
+        b.supersedes_of(&newer.id),
+        1,
+        "the row was written where it landed"
+    );
+    // a receives b's operations: judged at arrival, under the acts a holds
+    a.ingest_from(&b);
+    assert_eq!(
+        a.status(&newer.id),
+        "quarantined",
+        "the correction is a proposal"
+    );
+    assert_eq!(
+        a.status(&old.id),
+        "active",
+        "the old side does not close; the patch and the delete are without effect"
+    );
+    assert_eq!(a.body_of(&old.id), "la prima");
+    assert_eq!(a.supersedes_of(&newer.id), 0, "no row was born");
+    assert_eq!(a.queue().len(), 1, "{:?}", a.queue());
+    // the acts reach b: the same state, by the same function — the row
+    // its first application wrote goes with the closing it was the work of
+    b.receive(&a.acts(), &members);
+    assert_eq!(b.status(&newer.id), "quarantined");
+    assert_eq!(b.status(&old.id), "active");
+    assert_eq!(b.body_of(&old.id), "la prima");
+    assert_eq!(
+        b.supersedes_of(&newer.id),
+        0,
+        "the device that wrote the correction takes its row back"
+    );
+    assert_eq!(b.queue().len(), 1, "{:?}", b.queue());
+    assert_eq!(
+        a.digest(),
+        b.digest(),
+        "the writer and the receiver converge"
+    );
+    a.is_whole();
+    b.is_whole();
+    // the person accepts the correction: now the old side closes, on both
+    a.cell.decide(&newer.id, &accepted(), "user@cli").unwrap(/* t */);
+    b.ingest_from(&a);
+    for d in [&a, &b] {
+        assert_eq!(d.status(&newer.id), "active");
+        assert_eq!(d.status(&old.id), "superseded");
+        assert_eq!(d.supersedes_of(&newer.id), 1, "{}", d.name);
+    }
+    assert_eq!(a.digest(), b.digest());
+    a.is_whole();
+    b.is_whole();
+}
+
+/// The same family, after a REVOCA and onto a note that LIVES: the tool
+/// had written two notes while it held `write`; the person revokes
+/// everything while the other device is offline, and there the tool
+/// corrects the first note WITH THE SECOND (a supersede onto an existing
+/// id closes the old side; the new one keeps its own text). Where it
+/// landed, the `supersedes` row was written. When the acts arrive the
+/// supersede is WITHOUT EFFECT: the first note is as it was — and the row
+/// goes, though the second note lives (the death of a new side takes its
+/// rows; a living one needs the old side to take the row back:
+/// `material::held_half`).
+#[test]
+fn a_correction_onto_a_living_note_written_after_a_revoca_leaves_no_row() {
+    let owner = TestDevice::new();
+    let a = Device::new("a");
+    let b = Device::new("b");
+    a.open_the_era(&owner);
+    let tool = a.link("t1", &owner);
+    a.at(T0 + 1);
+    let granted = a.append(concedi(&tool.id, Some("p"), &[Action::Scrivi]), &owner);
+    let members = common::LiveDevices(vec![owner.id.clone()]);
+    b.receive(&a.acts(), &members);
+    // the tool writes two notes on b, granted
+    b.at(T0 + 2);
+    let (old, second) = (note("la prima"), note("la seconda"));
+    b.cell.put_note(&old, &tool.actor).unwrap(/* t */);
+    b.cell.put_note(&second, &tool.actor).unwrap(/* t */);
+    a.ingest_from(&b);
+    // the person revokes everything, at T0+10: b is offline
+    a.at(T0 + 10);
+    a.append(
+        ActBody::Revoca {
+            subject: tool.id.clone(),
+            cell: Some("p".into()),
+            grant: Some(granted.id.clone()),
+            note: String::new(),
+        },
+        &owner,
+    );
+    // on b the tool corrects the first note with the second. Where it
+    // lands the old side closes and the row is written; the new side, that
+    // lives, keeps its own text (a supersede is not a body write of the
+    // new note: the engine's rule on every road, with or without grants)
+    b.at(T0 + 11);
+    let mut onto = note("la seconda, che corregge la prima");
+    onto.id = second.id;
+    b.cell.supersede(&old.id, &onto, None, &tool.actor).unwrap(/* t */);
+    assert_eq!(b.status(&old.id), "superseded");
+    assert_eq!(b.body_of(&second.id), "la seconda");
+    assert_eq!(b.supersedes_of(&second.id), 1);
+    // a receives it: without effect
+    a.ingest_from(&b);
+    assert_eq!(a.status(&old.id), "active");
+    assert_eq!(a.body_of(&second.id), "la seconda");
+    assert_eq!(a.supersedes_of(&second.id), 0);
+    assert!(a.queue().is_empty(), "nothing is proposed: no `proponi`");
+    // the act reaches b: the same state — the second note lives, and the
+    // row of the closing that never happened goes
+    b.receive(&a.acts(), &members);
+    assert_eq!(b.status(&old.id), "active");
+    assert_eq!(b.body_of(&second.id), "la seconda");
+    assert_eq!(
+        b.supersedes_of(&second.id),
+        0,
+        "the old side takes the row back though the new side lives"
+    );
+    assert_eq!(
+        a.digest(),
+        b.digest(),
+        "the writer and the receiver converge"
+    );
+    a.is_whole();
+    b.is_whole();
 }
 
 /// The person revokes EVERYTHING a tool holds while the other device is

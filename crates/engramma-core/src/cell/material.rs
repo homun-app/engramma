@@ -514,12 +514,29 @@ fn apply_half(
 /// and its version slot stay, as for a write the lapide holds (v0.6.12,
 /// L1): the version row is the note's own history, and the numbering does
 /// not drift between copies.
+/// v0.7.0 (the fine fase): a supersede the grants held closes nothing. A
+/// copy may hold the `supersedes` row from an application that ran before
+/// the acts arrived (the device that wrote it, granted by the set it
+/// held): the old side's half takes it back, as it does for a closing the
+/// lapide holds (v0.6.24).
 fn held_half(
     tx: &rusqlite::Transaction<'_>,
     op: &Op,
     id: &Ulid,
     purged: bool,
 ) -> Result<(), CellError> {
+    if op.kind == OpKind::Supersede
+        && op.note_id.is_some_and(|old| old == *id)
+        && let Some(new_id) = op
+            .body
+            .as_ref()
+            .and_then(|b| b.get("note"))
+            .and_then(|n| n.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| Ulid::from_string(s).ok())
+    {
+        ops::take_back_the_row(tx, &new_id, id)?;
+    }
     if ops::records_a_version(op.kind)
         && !purged
         && let Some(row) = ops::read_note_row(tx, id)?

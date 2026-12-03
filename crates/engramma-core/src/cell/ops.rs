@@ -2506,6 +2506,16 @@ fn apply_supersede(
             reindex_note(tx, &proposal.id, None)?;
             super::grants_effect::queue_row_of(tx, op, &proposal.id, Some(&old_id))?;
         }
+        // v0.7.0 (the fine fase): the closing does not happen — and a copy
+        // may hold the `supersedes` row from an application that ran BEFORE
+        // the acts that make this write a proposal arrived (the device that
+        // wrote it, granted by the set it held). The old side takes the row
+        // back at the closing's place, as it does for a closing the lapide
+        // holds (v0.6.24), so the row is a function of the set: found by
+        // the golden cell `v0700`, two copies diverging on that row alone.
+        if scope.wants(&old_id) {
+            take_back_the_row(tx, &new.id, &old_id)?;
+        }
         return Ok(Applied::Whole);
     }
     let valid_to = Validity::parse(&body_str(op, "valid_to")?)
@@ -4323,7 +4333,13 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
 /// an application that ran before the target became `external` (the
 /// closing's own half, or the new note's); the target's replay in total
 /// order takes it back, so the row is a function of the set.
-fn take_back_the_row(tx: &Transaction<'_>, new_id: &Ulid, old_id: &Ulid) -> Result<(), CellError> {
+/// v0.7.0: also for a closing the grants did not let happen (`material::
+/// held_half`, and the correction that lands as a proposal).
+pub(crate) fn take_back_the_row(
+    tx: &Transaction<'_>,
+    new_id: &Ulid,
+    old_id: &Ulid,
+) -> Result<(), CellError> {
     tx.execute(
         "DELETE FROM supersedes WHERE new_id = ?1 AND old_id = ?2",
         rusqlite::params![new_id.to_string(), old_id.to_string()],
