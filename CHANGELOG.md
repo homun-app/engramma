@@ -4,13 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — the road to 0.7.0-beta.1
+## [0.7.0-beta.1] - 2026-12-03
 
-Tappa 2 and tappa 3 of the v0.7.0 (the registry, the identity of the
-tools, the judgment at creation; then the judgment at arrival, the
-binding's management API, the MCP's side). The release entry is written at
-the end of the phase; this section collects what the phase adds, in the
-user's words.
+For the beta developers — **who may do what on which cell**. Every data
+root now holds a signed registry of concessions: a tool is linked with an
+identity of its own and holds only what a person granted, on which cell
+and until when; a person sees the list, changes it and revokes from any
+device; a revocation reaches the devices that stayed offline. The MCP
+contract and the binding's API only add (the binding's `put`, `patch`,
+`delete`, `propose`, `setStatus`, `confirm`, `decide` can answer a new
+code, `NOT_GRANTED`); the sync protocol goes to version 13 (see Changed):
+**every device upgrades together.** No one loses what they had (see
+Changed, the migration).
 
 ### Added
 
@@ -28,7 +33,8 @@ user's words.
 - **Seeing and revoking a tool's permissions.** `engramma grants list`
   shows every concession (and whether it is in force), `concede`,
   `restrict`, `revoke` change them, `explain` says what the judge answers
-  right now for an actor on a cell. A restriction never widens.
+  right now for an actor on a cell — and says when a label that looks
+  like a person's (`user:x`) is an agent's. A restriction never widens.
 - **Expiry.** A concession may end (`--until YYYY-MM-DD | +30d | never`);
   the renewal is a new concession. Setting the clock back reopens
   nothing.
@@ -41,33 +47,32 @@ user's words.
   permessi» (nothing implicit): passing from one to the other is revoking
   or granting the basic concession, one act like any other.
 - **The queue of requests.** A tool asks (`engramma grants request`, and
-  from the MCP in the next step); a person answers from any device
+  `memory_request_grant` from the MCP); a person answers from any device
   (`queue`, `answer`, `deny`).
 - **`NOT_GRANTED`**: a write the actor does not hold on the cell is
   refused before anything is written — in the binding
   `e.code === 'NOT_GRANTED'`, in the CLI exit code 8, from the MCP an
   error whose message starts with `NOT_GRANTED:`. The message says why,
   and the way when `propose` is it.
-- **A revocation reaches the device that stayed offline** (tappa 3). An
-  operation is judged by the concessions in force at its own instant, on
-  every device: the writes a tool made after a revocation — in the total
-  order — lose their effect when the revocation arrives, on every copy
+- **A revocation reaches the device that stayed offline.** An operation
+  is judged by the concessions in force at its own instant, on every
+  device: the writes a tool made after a revocation — in the total order
+  — lose their effect when the revocation arrives, on every copy
   included the one that wrote them (a write the tool could have proposed
   becomes a proposal in quarantine; anything else is without effect, and
   the text never leaves the log). What was written before the concessions
   existed (the era) keeps its effect: nothing of the past moves.
-- **The binding manages the concessions** (tappa 3): `engine.grants` —
-  `list`, `of`, `explain`, `concede`, `restrict`, `revoke`, `request`,
-  `queue`, `answer`, `deny` — with `engine.addTool(label)` to link a tool
-  by hand. **Conceding and restricting are the user's gestures**, like
-  `decide()` (`docs/node.md`). The events `grant_requested`,
-  `grant_expiring` (once per concession, 3 days before by default) and
-  `grant_revoked` arrive on `engine.grants.onEvent`; the open cells follow
-  a revocation written elsewhere (the CLI in another process, the sync)
-  before the event does.
-- **The MCP asks, never grants** (tappa 3): `memory_grants` (its own
-  concessions) and `memory_request_grant` (the queue a person answers from
-  any device), on stdio and HTTP. No tool concedes.
+- **The binding manages the concessions**: `engine.grants` — `list`, `of`,
+  `explain`, `concede`, `restrict`, `revoke`, `request`, `queue`,
+  `answer`, `deny` — with `engine.addTool(label)` to link a tool by hand.
+  **Conceding and restricting are the user's gestures**, like `decide()`
+  (`docs/node.md`). The events `grant_requested`, `grant_expiring` (once
+  per concession, 3 days before by default) and `grant_revoked` arrive on
+  `engine.grants.onEvent`; the open cells follow a revocation written
+  elsewhere (the CLI in another process, the sync) before the event does.
+- **The MCP asks, never grants**: `memory_grants` (its own concessions)
+  and `memory_request_grant` (the queue a person answers from any
+  device), on stdio and HTTP. No tool concedes.
 - `engramma mcp --actor <label>` **without `--write`** is an identity for
   the reads; under «gestisci i permessi» a server without an identity does
   not start.
@@ -81,6 +86,14 @@ user's words.
   touch it, so a peer of the v0.6.24 is refused before a single operation
   moves — every device upgrades together. At the first open for writing
   every cell re-derives once, as from the v0.6.22.
+- **The migration keeps what everyone had.** Existing installations start
+  in «personale libero»: the first act of the registry is the basic
+  concession of the host actors, and everything written before it keeps
+  its effect. The OAuth grants approved by the earlier versions become
+  tools with their concession at the first start of the HTTP server
+  (`engramma oauth approve` is also the linking, from now on), and nobody
+  re-does a connection; a server MCP on stdio started with `--actor` is
+  linked from the configuration at its first start.
 - **Every cell opens with the judge of its root** (`RootCells` in the
   core): the CLI, the binding, the MCP and the sync open through one
   factory; `init`, `cell create`, `cell drop` and the sync's openings
@@ -94,12 +107,8 @@ user's words.
   would have refused as an agent's hand in `confirm` and `policy set`);
   the markdown view writes `user@vault`, the sharing in sync `user@sync`.
   Operations written before stay as they were.
-- **`engramma oauth approve` is also the linking.** An OAuth grant becomes
-  a tool with its concession (`read` on the grant's cells, `propose` with
-  the scope, until the grant's absolute expiry); the grants approved by
-  the earlier versions are migrated at the first start of the HTTP
-  server, and nobody re-does a connection. `oauth revoke` takes the
-  tool's concessions away with the grant.
+- **`engramma oauth revoke` takes the tool's concessions away** with the
+  grant.
 - **A cell a tool may not read answers like a cell it never had** (over
   the MCP), and the permissions are asked before the cell's policy, so a
   tool that holds nothing learns nothing of the cell.
@@ -110,6 +119,33 @@ user's words.
   dependency of the v0.7.0 (`cedar-policy-core`) turns `preserve_order`
   on for the whole binary. The bytes are the same as every earlier
   version wrote; the golden cells prove it.
+
+### Fixed
+
+- **A correction written where a tool still held `write` closes nobody
+  once the restriction reaches that device.** The tool corrects a note on
+  a device that has not seen the restriction; where the correction was
+  written it had closed the old note and written the `supersedes` row.
+  On every other copy it arrives as a proposal in quarantine (or is
+  without effect). When the acts reached the device that wrote it, the
+  old note was back but the row stayed: two copies, two states. Now the
+  old side takes the row back, as it does for a closing the bin holds.
+  The same when the corrected note's birth is held on the copies that
+  know the act and a later correction brings the note back: the closing
+  never applies there, and the row its first application wrote goes.
+
+### Known issues
+
+- **A correction over a note that waits in the queue moves it without a
+  decision** (the invariant of the quarantine, by the letter): a tool's or
+  a host actor's `supersede` closes it, and anybody's `supersede` whose
+  new side is that note makes it live. Reachable from the core's Rust API
+  alone (`Cell::supersede`): the binding has no `supersede` (a correction
+  is `propose` in mode `supersede`, which waits like every proposal), the
+  CLI's `supersede` builds a fresh note, the MCP does not correct.
+  `verify` is green and no text is lost. Present in the earlier versions
+  too; declared, not fixed: closing it is a rule of the derivation, to
+  decide on its own.
 
 ## [0.6.24-beta.1] - 2026-11-30
 
