@@ -757,6 +757,17 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             };
             let policy = grants.handle.current().map_err(CliError::from_registry)?;
             let now = grants.handle.now_ms();
+            // v0.7.0 (the fine fase): `user:x` looks like a person and is
+            // not one — the judge answers for an agent, and the answer says
+            // so. A write with that label is refused as a usage error with
+            // the three forms; here nothing is written, and the person
+            // reads why every row is an agent's
+            let said = looks_like_a_person(actor).then(|| {
+                format!(
+                    "`{actor}` is not of the human class (the forms are `user`, \
+                     `<something>:user`, `user@<something>`): it is an agent"
+                )
+            });
             let mut rows = Vec::new();
             for a in actions {
                 match policy.judge_with_words(actor, cell, a, now) {
@@ -776,10 +787,17 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
                 }
             }
             if json_out {
-                crate::print_json(
-                    &json!({ "actor": actor, "cell": cell, "at": iso(now), "answers": rows }),
-                );
+                crate::print_json(&json!({
+                    "actor": actor,
+                    "cell": cell,
+                    "at": iso(now),
+                    "answers": rows,
+                    "note": said,
+                }));
             } else {
+                if let Some(line) = &said {
+                    println!("{line}");
+                }
                 for r in rows {
                     println!(
                         "{} {}",
@@ -806,6 +824,17 @@ fn append(grants: &RootGrants, body: ActBody) -> Result<Act, CliError> {
         .map_err(CliError::from_registry)?;
     grants.handle.mark_dirty();
     Ok(act)
+}
+
+/// v0.7.0: a label that starts with `user:` and is not a person — the
+/// gate of the surfaces refuses it with the three forms of the human class
+/// (`user`, `<something>:user`, `user@<something>`); to the judge it is an
+/// agent like any other, and `explain` says so instead of answering in
+/// silence.
+fn looks_like_a_person(actor: &str) -> bool {
+    actor.starts_with("user:")
+        && engramma_core::cell::conflicts::classify_actor(actor)
+            == engramma_core::cell::conflicts::ActorClass::Agent
 }
 
 fn find_grant(set: &Set, id: &str) -> Result<engramma_core::grants::Grant, CliError> {

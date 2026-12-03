@@ -361,6 +361,73 @@ fn concede_restrict_revoke_and_the_judges_answers() {
     );
 }
 
+/// v0.7.0 (the fine fase, the reviewer's fourth decision): `user:x` looks
+/// like a person and is not one. A surface refuses it as a usage error with
+/// the three forms of the human class; `explain` writes nothing, and says
+/// it is an agent — one line, the same in the JSON — instead of answering
+/// an agent's answers in silence. And an agent's they are: in «personale
+/// libero» the basic concession of the host actors covers the label (four
+/// actions allowed), and `share` and `manage` are denied — never an
+/// agent's. A person, by every form, and a host actor get no line.
+#[test]
+fn explain_says_that_user_x_is_an_agent() {
+    let f = Fixture::new();
+    let said = f
+        .ok(&["grants", "explain", "user:fabio", "default"])
+        .stdout_lossy();
+    let line = said
+        .lines()
+        .find(|l| l.starts_with("`user:fabio`"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert_eq!(
+        line,
+        "`user:fabio` is not of the human class (the forms are `user`, `<something>:user`, \
+         `user@<something>`): it is an agent"
+    );
+    // an agent's answers: the basic concession of the «libero» covers a
+    // host actor on every cell; `share` and `manage` are never an agent's
+    assert_eq!(
+        said.lines().filter(|l| l.starts_with("allow")).count(),
+        4,
+        "{said}"
+    );
+    for word in ["read", "propose", "write", "delete"] {
+        assert!(said.contains(&format!("allow {word}")), "{said}");
+    }
+    assert_eq!(
+        said.lines().filter(|l| l.starts_with("deny")).count(),
+        2,
+        "{said}"
+    );
+    assert!(
+        said.contains("deny share") && said.contains("deny manage"),
+        "{said}"
+    );
+    // the line comes first, before the answers
+    assert_eq!(said.lines().next().unwrap(/* t */), line, "{said}");
+    // the same in the JSON, beside the answers
+    let out = f.json(&["grants", "explain", "user:fabio", "default"]);
+    assert_eq!(out["note"], line, "{out}");
+    let allowed = out["answers"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .filter(|r| r["allowed"] == true)
+        .count();
+    assert_eq!(allowed, 4, "{out}");
+    // a person, by every form, and a host actor: nothing to say
+    for actor in [
+        "user",
+        "homun:user",
+        "user@cli",
+        "homun:bot-7",
+        "mcp:claude",
+    ] {
+        let out = f.json(&["grants", "explain", actor, "default"]);
+        assert!(out["note"].is_null(), "`{actor}`: {out}");
+    }
+}
+
 /// The queue: a request on behalf of a tool, answered with what it asked
 /// (the request closes), and one denied.
 #[test]

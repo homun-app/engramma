@@ -972,6 +972,13 @@ fn cli_session(gate: &mut Gate, dir: &Path) -> PathBuf {
         &["grants", "explain", "homun:bot-7", "default"],
         0,
     );
+    // v0.7.0 (the fine fase): a label that looks like a person and is an
+    // agent's — the line that says so is English like the rest
+    s.run(
+        "grants explain (a label that looks like a person)",
+        &["grants", "explain", "user:fabio", "default"],
+        0,
+    );
     s.run(
         "grants concede (an unknown action)",
         &["grants", "concede", "--tool", "claude", "--actions", "fly"],
