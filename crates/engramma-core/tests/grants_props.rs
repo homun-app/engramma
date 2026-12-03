@@ -29,6 +29,9 @@
 //! 9. **the fleet under the grants converges** — two devices write under
 //!    different versions of the set, the acts reconcile before the
 //!    operations, and the writers and two fresh copies hold one state.
+//! 10. **the projection says what the set says** — on its cell, the acts a
+//!     cell keeps derive the same judgment as the whole set: the judge at
+//!     creation and the judgment at arrival never disagree on one operation.
 //!
 //! The oracle is a second reading of the rule of § 8.7, written from the
 //! raw acts: a concession W grants `a` at `t` when `t ≥ W.hlc`, `t` is
@@ -511,6 +514,15 @@ proptest! {
     fn the_fleet_under_grants_converges(seed in any::<u64>()) {
         the_fleet_under_grants_converges_body(seed)?;
     }
+
+    /// **The projection says what the set says**: on its cell, the acts a
+    /// cell keeps derive the same judgment as the whole set — the judge at
+    /// creation speaks on the whole set, the derivation on the projection,
+    /// and the two never disagree.
+    #[test]
+    fn the_projection_says_what_the_set_says(seed in any::<u64>()) {
+        the_projection_says_what_the_set_says_body(seed)?;
+    }
 }
 
 fn probes(r: &mut Rng) -> Vec<(String, String, Action, u64)> {
@@ -854,6 +866,74 @@ fn expiry_does_not_come_back_with_the_clock_body(
         expired_seen,
         "the walk never reached the expiry: the seed says little"
     );
+    Ok(())
+}
+
+/// v0.7.0 (tappa 3, the gate of the phase): the acts a cell keeps
+/// ([`engramma_core::grants::projection_of`]) derive, on that cell, what the
+/// whole set derives. The judgment at creation reads the whole set, the
+/// judgment at arrival the projection: one operation must not be permitted
+/// by the one and held by the other.
+fn the_projection_says_what_the_set_says_body(
+    seed: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    // both shapes of the scenario: the stored seeds of the file were found
+    // under one or the other
+    for forbidden_attempts in [false, true] {
+        // the basic concession of «personale libero» first, as in every
+        // root: the window of a revoca forbids the KEY over it, and it is
+        // there that its closing shows
+        let mut acts = vec![era_act()];
+        acts.extend(scenario(seed, forbidden_attempts).acts);
+        let sc = Scenario { acts };
+        let whole = derive(&sc.acts);
+        let mut r = Rng(seed ^ 0x5E7);
+        let mut probes = probes(&mut r);
+        // the targeted ones: every revoca that names no concession (its
+        // window closes at a later concession of the key, on any cell),
+        // probed on each cell as the actor of the key, right after every
+        // later act and at the end of the timeline
+        for x in sc.acts.iter().filter(|x| {
+            matches!(&x.body, ActBody::Revoca { grant: None, subject, .. }
+                if Subject::parse(subject) != Some(Subject::HostAll))
+        }) {
+            let actor = match Subject::parse(x.body.subject().unwrap_or_default()) {
+                Some(Subject::Host(h)) => h,
+                Some(Subject::Tool(id)) => format!("tool:{id}"),
+                Some(Subject::HostAll) | None => continue,
+            };
+            let mut instants: Vec<u64> = sc
+                .acts
+                .iter()
+                .filter(|w| w.ms() >= x.ms())
+                .map(|w| w.ms() + 1)
+                .collect();
+            instants.extend([x.ms(), T0 + 120 * DAY]);
+            for t in instants {
+                for cell in CELLS {
+                    for a in AGENT_ACTIONS {
+                        probes.push((actor.clone(), cell.to_string(), a, t));
+                    }
+                }
+            }
+        }
+        for (actor, cell, action, now) in probes {
+            if matches!(action, Action::Gestisci | Action::Condividi) {
+                continue;
+            }
+            let part = derive(&engramma_core::grants::projection_of(&cell, &sc.acts));
+            prop_assert_eq!(
+                part.permits(&actor, &cell, action, now),
+                whole.permits(&actor, &cell, action, now),
+                "projection vs set: {} {} {:?} {} (forbidden_attempts: {})",
+                actor,
+                cell,
+                action,
+                now,
+                forbidden_attempts
+            );
+        }
+    }
     Ok(())
 }
 

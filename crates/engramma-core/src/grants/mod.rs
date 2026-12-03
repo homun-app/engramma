@@ -895,15 +895,28 @@ fn restrict(g: &mut Grant, t: u64, on_cell: Option<&str>, keep: &[Action], until
         if kept.is_empty() || end.is_some_and(|e| e <= t) {
             continue;
         }
+        // …and of the cells THIS tract covers: a restriction gives nothing
+        // back. A cell an earlier restriction took out of the tract
+        // (`AllExcept`) is not in it to be kept, and a later restriction on
+        // that cell must not put it there (found by the property
+        // `restricting_wins_over_a_concurrent_grant` in the gate of the
+        // v0.7.0, tappa 3: the second restriction on `p` gave back what the
+        // first had taken — Cedar and the tracts agreed, and were wrong)
         let named = match (on_cell, &seg.scope) {
-            (Some(c), Scope::All | Scope::AllExcept(_)) => Scope::Only(c.to_string()),
-            _ => seg.scope.clone(),
+            (None, scope) => Some(scope.clone()),
+            (Some(c), scope) => scope.covers(c).then(|| match scope {
+                Scope::All | Scope::AllExcept(_) => Scope::Only(c.to_string()),
+                Scope::Only(_) => scope.clone(),
+            }),
+        };
+        let Some(scope) = named else {
+            continue;
         };
         next.push(Segment {
             start: seg.start.max(t),
             end,
             actions: kept,
-            scope: named,
+            scope,
         });
     }
     next.sort_by(|a, b| (a.start, &a.scope).cmp(&(b.start, &b.scope)));
@@ -1142,19 +1155,34 @@ impl Set {
                     .filter(|g| grant.as_deref().is_none_or(|id| id == g.id))
                     .collect();
                 for g in named {
-                    if let Some(held) =
-                        g.actions_at(self.last_ms.unwrap_or(u64::MAX), cell.as_deref())
-                    {
-                        for a in actions {
-                            if !held.contains(a) {
-                                return Err(GrantsError::Refused(format!(
-                                    "restringing `{}` on `{}` would give `{}`: a restriction never widens",
-                                    g.subject.wire(),
-                                    g.cell.as_deref().unwrap_or("*"),
-                                    a.name()
-                                )));
+                    match g.actions_at(self.last_ms.unwrap_or(u64::MAX), cell.as_deref()) {
+                        Some(held) => {
+                            for a in actions {
+                                if !held.contains(a) {
+                                    return Err(GrantsError::Refused(format!(
+                                        "restringing `{}` on `{}` would give `{}`: a restriction never widens",
+                                        g.subject.wire(),
+                                        g.cell.as_deref().unwrap_or("*"),
+                                        a.name()
+                                    )));
+                                }
                             }
                         }
+                        // v0.7.0 (tappa 3, the gate of the phase): the
+                        // concession holds NOTHING on that cell — a
+                        // restriction that names an action would give it
+                        // there. The derivation gives nothing back; the
+                        // person reads why
+                        None if !actions.is_empty() => {
+                            return Err(GrantsError::Refused(format!(
+                                "restringing `{}` on `{}` would give `{}`: the concession holds \
+                                 nothing there, and a restriction never widens",
+                                g.subject.wire(),
+                                g.cell.as_deref().unwrap_or("*"),
+                                actions[0].name()
+                            )));
+                        }
+                        None => {}
                     }
                     let end = g.next_end_after(self.last_ms.unwrap_or(0), cell.as_deref());
                     if let (Some(now_end), Some(new_end)) = (end, *until_ms)
@@ -1294,6 +1322,45 @@ impl Set {
 // ---------------------------------------------------------------------------
 // the projection a cell keeps
 // ---------------------------------------------------------------------------
+
+/// The acts a cell keeps of the set (DESIGN § 8.7, «la proiezione»): those
+/// that [`touch`] it — and the concessions that CLOSE THE WINDOW of a revoca
+/// among them. The window of a revoca that names no concession, on every
+/// cell, closes at the first later concession of the same key that saw it,
+/// on ANY cell (the key is forgiven again): that concession is not on this
+/// cell, and still decides here. Without it the judge at creation — the
+/// whole set — said permitted, and the projection said forbidden, on the
+/// same operation (found by the property `the_past_keeps_its_effect` in the
+/// gate of the v0.7.0, tappa 3). The property
+/// `the_projection_says_what_the_set_says` holds the two together.
+#[must_use]
+pub fn projection_of(cell: &str, all: &[Act]) -> Vec<Act> {
+    all.iter()
+        .filter(|a| {
+            if touches(&a.body, cell) {
+                return true;
+            }
+            let ActBody::Concedi { subject, seen, .. } = &a.body else {
+                return false;
+            };
+            all.iter().any(|r| {
+                matches!(
+                    &r.body,
+                    ActBody::Revoca {
+                        subject: rs,
+                        cell: None,
+                        grant: None,
+                        ..
+                    } if rs == subject
+                        && Subject::parse(rs) != Some(Subject::HostAll)
+                        && r.ms() <= a.ms()
+                        && seen.contains(&r.id)
+                )
+            })
+        })
+        .cloned()
+        .collect()
+}
 
 /// Does an act touch `cell`? The concessions and the restrictions on every
 /// cell or on that one; every `collega` (a tool's alias resolves on any
@@ -1865,19 +1932,16 @@ impl Policy {
     }
 
     /// v0.7.0 (tappa 3): the projection of the grants a cell keeps — the
-    /// acts that touch `cell` (the concessions and the restrictions on every
-    /// cell or on that one, and every `collega`: the bindings resolve an
-    /// alias on any cell), the era, and the fingerprint of the set: a
-    /// function of the acts alone, so every copy of the same set computes
-    /// the same value and the cell knows when its state owes a re-derivation.
+    /// acts that touch `cell` ([`projection_of`]: the concessions and the
+    /// restrictions on every cell or on that one, every `collega` — the
+    /// bindings resolve an alias on any cell — and the concessions that
+    /// close the window of a revoca among them), the era, and the
+    /// fingerprint of the set: a function of the acts alone, so every copy
+    /// of the same set computes the same value and the cell knows when its
+    /// state owes a re-derivation.
     #[must_use]
     pub fn projection(&self, cell: &str) -> Projection {
-        let acts: Vec<Act> = self
-            .acts
-            .iter()
-            .filter(|a| touches(&a.body, cell))
-            .cloned()
-            .collect();
+        let acts = projection_of(cell, &self.acts);
         Projection {
             cell: cell.to_string(),
             era_ms: self.set.era_ms,
