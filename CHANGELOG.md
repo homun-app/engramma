@@ -132,6 +132,7 @@ Changed, the migration).
   old side takes the row back, as it does for a closing the bin holds.
   The same when the corrected note's birth is held on the copies that
   know the act and a later correction brings the note back: the closing
+  never applies there, and the row its first application wrote goes.
 - **A write the concessions hold brings nothing back from the bin.** A
   tool that no longer holds `write` patches a deleted note: on the
   copies that know the revocation the write is held, but it had reopened
