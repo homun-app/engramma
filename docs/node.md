@@ -972,7 +972,8 @@ nucleo (`RootCells`): il giudice viene con l'apertura, in un posto solo,
 e non si dimentica più.
 
 - **Il codice nuovo è `NOT_GRANTED`**: `put`, `putNotes`, `patch`,
-  `delete`, `supersede`, `propose`, `setStatus`, `confirm`, `decide` con
+  `delete`, `propose` (anche in modalità `supersede`), `setStatus`,
+  `confirm`, `decide` con
   un attore di classe agente che non ha l'azione sulla cella rifiutano
   con `e.code === 'NOT_GRANTED'` e non scrivono nulla; il messaggio dice
   perché (e, se l'attore ha `propose`, che la strada è `propose`). Così
