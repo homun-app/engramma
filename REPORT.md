@@ -127,8 +127,14 @@ restano nel file delle regressioni; quelli dei dichiarati no.
 Release; Homun: gli SHA qui sotto e in `per-homun.md` — **tutti i dispositivi insieme**
 (`sync/13`), `NOT_GRANTED` nella mappa `DAL_CODE` dell'interfaccia prima di armare il giudice.
 
-**La build sul tag.** Il tag `fase-v0.7.0`, annotato e solo locale, è su questa pagina;
-`scripts/build-sha.sh` col repo sul tag: gli SHA nel commit che segue.
+**La build sul tag.** Il tag `fase-v0.7.0`, annotato e solo locale, punta a
+`d761aa8`. `scripts/build-sha.sh` col repo sul tag (costruisce su `d761aa8`):
+`engramma.darwin-arm64.node` 58 728 344 B, `1892ef29…d608e5`; `index.js`
+36 452 B, `2c3e6d68…6600f0`; `index.d.ts` 43 494 B, `051318f0…f67b09` (era
+33 689 B nella v0.6.24). Il contratto JS sull'addon del tag (`npm test`): **78 pass, 0
+falliti**. Il tag resta lì: questo commit è sola documentazione. L'addon
+porta nel marchio il commit della build (`ENGRAMMA_BUILD_COMMIT`), e solo una
+build su `d761aa8` ridà questi SHA.
 
 **Il disco.** Mai sotto i 13 GB liberi (il 3 dicembre: 16 dopo la seconda caccia e la build
 dell'addon, 13 sotto la suite finale — mai sotto i 12): l'incrementale di debug via due volte,
