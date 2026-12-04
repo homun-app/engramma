@@ -149,6 +149,20 @@ Changed, the migration).
   the writer wrote it — it carries no content of the purged note and
   moves no state. A cell written by 0.6.24 verifies green again, in
   either shape it may hold.
+- **Purging a correction reopens the note it closed, under a compaction
+  too** (present since 0.6.13; declared in 0.7.0-beta.1 as a red
+  `verify` «reachable without options» — read again from its story, the
+  compaction is there, behind `experimental: ['compaction']`): after a
+  compaction, when the closing sits at or below the cut and the
+  correction — or the superseding note — is purged above it, the note
+  kept the closing of a note that no longer existed. `verify` was red
+  (`state differs around … valid_to`) when a second correction of the
+  same note had been refused, or when the person had changed the note's
+  status above the cut. Three words of the derivation: a refusal is not
+  a closing; a closing stands while its closer lives, whatever its
+  decision says; the correction of an anchor is written into the anchor.
+  The first open for writing rebuilds a cell written by 0.6.24 with that
+  row, and `verify` is green — under the rules 13, no new version.
 
 ### Known issues
 
@@ -162,17 +176,16 @@ Changed, the migration).
   `verify` is green and no text is lost. Present in the earlier versions
   too; declared, not fixed: closing it is a rule of the derivation, to
   decide on its own.
-- **`engramma verify` can be red on a note put back in quarantine after
-  its correction was purged** (declared; present in the earlier versions
-  too — 0.6.23, 0.6.24): a correction is accepted (the corrected note
-  closes), the correcting note is then put in quarantine and purged, and
-  the corrected note is put back in quarantine. The live row keeps the end
-  date of that closing while the replay from the log doesn't: `verify`
-  reports `state differs around … valid_to`. No text is lost (the one row
-  that differs differs by its end date alone) and the note stays in
-  quarantine; reachable from the stable API (`put`, `propose` in mode
-  `supersede`, `decide`, `setStatus`, `purge`). Declared, not fixed: it is
-  a rule of the derivation, to decide on its own.
+- **Under a compaction, three shapes of the same family stay open**
+  (declared; found by reading, no property walks them: the stories are
+  the ignored tests of `crates/engramma-core/tests/purge_wins_per_op.rs`):
+  a status written on the old note **before** the cut keeps the closing
+  of a closer purged above the cut (`verify` stays green — the cell and
+  its copy file agree on a word the cell without the cut does not say);
+  two closings in a chain leave the date of the purged one in the live
+  cell; a cancel whose payload the cut took away reads as a decision
+  that stands. Behind `experimental: ['compaction']` alone; closing them
+  is a rule of the derivation, to decide on its own.
 
 ## [0.6.24-beta.1] - 2026-11-30
 

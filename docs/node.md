@@ -47,26 +47,18 @@ opzione della v0.5.
 i suoi eventi: tutto ciò che la sezione «Il contratto» e le sezioni che
 seguono documentano, con i codici d'errore stabili. La release locale si
 dichiara su questo: nessun difetto aperto è raggiungibile da quest'API
-senza un'opzione esplicita.
-
-**Un difetto aperto è raggiungibile da quest'API (v0.7.0, detto come
-tale).** La frase qui sopra non vale per uno, dichiarato nella Fine fase
-(`crates/engramma-core/tests/open-defects.txt`, la seconda riga di
-`quarantine_exits_only_by_decision`): una correzione accettata, la nota
-della correzione messa in quarantena e purgata, la nota corretta rimessa in
-quarantena con `setStatus` — la riga viva tiene il `valid_to` della
-chiusura e `verify` è rosso («state differs around … valid_to»). Nessun
-testo perduto, la nota sta in quarantena come l'ha lasciata la persona.
-Precede la fase (cade su `fase-v0.6.23`, con la stessa storia); dichiarato,
-non corretto: se chiuderlo prima di dichiarare la release lo decide il
-revisore.
+senza un'opzione esplicita. (La Fine fase della v0.7.0 l'aveva sospesa per
+un difetto che diceva raggiungibile: riletto dalla storia, il taglio
+c'è, ed è della famiglia del taglio — dietro l'opzione sperimentale —;
+l'ha chiuso la tappa correttiva del 2026-12-04.)
 
 **Sperimentale (dietro un interruttore): la compattazione.** `compact()`
 funziona solo su una cella aperta con
 `e.cell(nome, { experimental: ['compaction'] })`; senza, rifiuta con
-`e.code === 'EXPERIMENTAL'` e un messaggio che dice perché (i difetti
-dichiarati del taglio, `crates/engramma-core/tests/open-defects.txt`,
-sono aperti), e la cella non cambia. La CLI fa lo stesso con
+`e.code === 'EXPERIMENTAL'` e un messaggio che dice perché (le tre forme
+aperte della famiglia del taglio sono i test `--ignored` di
+`crates/engramma-core/tests/purge_wins_per_op.rs`), e la cella non
+cambia. La CLI fa lo stesso con
 `engramma compact --sperimentale`. La compattazione è la manutenzione di
 una memoria che cresce, non una funzione dell'utente: finché i suoi
 difetti sono aperti, non sta al motore deciderla. `revertDecision` non
