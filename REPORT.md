@@ -3,6 +3,139 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## v0.7.0 — gli attori e le concessioni: chi può fare che cosa su quale cella
+
+2026-12-04. Base `main` @ `a52f86f`; esce come `0.7.0-beta.1`. Tre tappe, ognuna rivista
+prima della successiva (`81de7e8`; `397f9e3..496746e`; `f428a92..51a1f11`), poi la Fine fase
+(`f7b569a..2731fb3`). Lo schema delle celle non cambia; nasce un registro per radice,
+`grants.db`. **La sync passa a `sync/13` e le regole a 13**: tutti i dispositivi insieme, e al
+primo accesso in scrittura ogni cella si ri-deriva una volta. L'MCP e il binding solo
+aggiungono (`memory_grants`, `memory_request_grant`; `engine.grants`, `engine.addTool`,
+`GrantsEvent`), più un code nuovo, `NOT_GRANTED`. Nessuno perde ciò che ha: il primo atto è
+la concessione di base del «libero», i grant OAuth diventano strumenti al primo avvio del
+server HTTP. Le scelte in DESIGN § 8.7; i registri in `registri/v0700/`, fuori dal repo.
+
+**Il modello.** Le concessioni sono un **insieme di atti firmati** (`collega`, `concedi`,
+`restringi`, `revoca`, `richiedi`, `nega`) in un registro per radice sul modello di
+`devices.db`, riconciliato **prima** delle celle: lo stato è **funzione dell'insieme**, uguale
+su ogni copia qualunque sia l'ordine d'arrivo, e fra due atti concorrenti **vince chi
+restringe**. Cedar è il **linguaggio di valutazione** (l'insieme genera il `PolicySet`; le tre
+regole fisse stanno fuori dal suo testo libero: nessun agente ha mai `gestisci`, uno strumento
+appena collegato ha solo `proponi`, il proprietario ha tutto). **L'identità di uno strumento è
+una chiave**, che viaggia col registro. **Il giudizio**: alla creazione l'imbuto unico delle
+scritture rifiuta con `NOT_GRANTED`; all'arrivo e nel rigioco ogni operazione di un agente è
+giudicata **alle concessioni in vigore al suo HLC**, lette dalla **proiezione** degli atti nel
+file — ciò che `proponi` copre nasce proposta in quarantena, il resto è senza effetto: così
+una revoca raggiunge il dispositivo rimasto offline.
+
+**Gli scostamenti dalle decisioni** (DESIGN § 14): niente documento Cedar firmato in catena
+(gli atti generano il `PolicySet`: una catena firmata da due dispositivi offline si biforca);
+niente passkey (firma la chiave del dispositivo; le firme del telefono con la v0.7.2); dal
+revisore, `collega` è un sesto atto e il canone JSON è una funzione del valore —
+`cedar-policy-core` accende `preserve_order` di serde_json sull'intero binario, e i byte
+firmati e salvati restano quelli di sempre (le celle d'oro lo provano).
+
+**Trovato facendo.** Nelle tappe (i registri `t2`, `t3`): un `permit` che dà `gestisci` a un
+agente passava la validazione dello schema; nessuna prova chiedeva l'armamento del giudice
+sulle superfici — da qui la fabbrica; una `set_policy` tardiva, una restrizione che ridava,
+una proiezione non chiusa; la cache dei 16 statement preparati, che soffocava già sul tag
+(ora 128). **Nella Fine fase**, quattro difetti corretti — tre della fase, uno aperto dalla
+v0.6.24 — e due dichiarati. (1) **La riga di una correzione che le concessioni annullano**
+(`f7b569a`; l'ha trovata la cella d'oro `v0700`) e (2) **quella di una correzione il cui lato
+vecchio non nasce** (`3955c8b`): la riga `supersedes` restava dove la correzione non era più
+una scrittura — due copie, due stati. (3) **Una scrittura trattenuta tirava la nota fuori dal
+cestino** (`76e5db4`): la patch di un agente senza più `scrivi` sopra una nota cancellata
+riapriva la lapide PRIMA del giudizio; le concessioni vengono prima, una volta per operazione.
+(4) **L'audit di un annullamento, censurato nel rigioco soltanto** (`b6f0858`; seme
+`5380907713099072890`, che cade su `fase-v0.6.24` e non su `fase-v0.6.23`: aperto dalla
+v0.6.24, lo si corregge, la regola della v0.6.19): lo scrittore lo teneva intero e il rigioco
+lo censurava — `verify` rosso su una cella sola; lo scrub ora lo lascia com'è. (5) **Due
+forme di una correzione sopra una nota che aspetta in coda** (dichiarate, semi
+`9988646168160369108` e `14535268515227571844`): un `supersede` di un agente la chiude, e uno
+di chiunque il cui lato nuovo è quella nota la fa vivere, senza decisione; dall'API Rust del
+nucleo sola. Per la prima forma la proposta è sul tavolo (un `supersede` di un agente il cui
+lato vecchio è in quarantena, trattenuto come una chiusura sulla lapide e rifiutato alla
+creazione); non chiude la seconda. (6) **Una nota chiusa e rimessa in quarantena dopo la purga
+del suo chiudente tiene il `valid_to` della chiusura** (dichiarato, `2731fb3`: la corsa
+supplementare della caccia, seme `4508092127571963564`, che cade su `fase-v0.6.24` e
+`fase-v0.6.23` con la stessa storia): senza taglio, solo operazioni stabili — `put`, `propose`,
+`decide`, `setStatus`, `purge` —, `verify` rosso, nessun testo perduto; il primo dichiarato
+raggiungibile dal binding (`docs/node.md` lo dice). **Chiuderli è una regola della derivazione,
+e se (6) va chiuso prima del rilascio: lo lascio decidere al revisore.**
+
+**I due tocchi e il verdetto** (la decisione 6). Una scrittura guardava il registro due volte e
+faceva due domande al `meta`; ora il seguito legge entrambe **una volta, prima della
+transazione**, e consegna il segnaposto all'operazione: chi non ha seguito il registro non
+compila, e un lotto è un istante solo. La misura finale, sul codice finale e in tre corse
+(`misura-finale.sh`; sotto carico: tre processi orfani non dell'agente, la base il 22% più
+lenta del giorno prima — le coppie alternate tengono onesto il confronto, nessuna corsa
+scartata): le note nuove passano da **+0,9% / +1,5% / +2,5%** (il 3 dicembre, sul codice di
+prima delle ultime due correzioni) a **+2,6% / +2,2% / +1,8%** — una corsa dentro il cancello,
+due fuori per meno di un punto, gli intervalli tutti attraverso il +2%. Lo scambio lo si
+prende come l'ha detto il revisore: riscritture e ri-indicizzazione stanno l'8–11% sotto la
+base, e il costo compra il giudizio all'arrivo; il giudice da solo (il seguito a vuoto, a
+insieme fermo — cioè sempre) costa 3,7–4,0 µs (3,0 il giorno prima a macchina scarica). **La
+passeggiata della proiezione** (decisione 7): un atto che nomina un soggetto con 10 000
+oggetti li ripercorre in **3,45–3,60 s** (2,8 s a macchina scarica), una volta per atto, su
+ogni copia; uno strumento nuovo 3 ms, un'altra cella 0,4 ms.
+
+| che cosa (tre corse, cinque coppie) | head senza il giudice | **head col giudice** | cancello |
+|---|---|---|---|
+| note nuove (µs a nota: 379 / 377 / 370) | −0,2% / −0,5% / +0,1% | **+2,6% / +2,2% / +1,8%** | +2% |
+| riscritture (544 / 543 / 530) | −12,4% / −12,8% / −11,7% | **−11,4% / −10,4% / −8,5%** | +2% |
+| ri-indicizzazione (537 / 534 / 522) | −13,4% / −13,2% / −12,5% | **−11,5% / −11,3% / −10,7%** | +2% |
+| ricostruzione di 10 000 note (ms: 4109 / 4205 / 4041) | +0,7% / −1,0% / +1,0% | **+0,5% / −1,1% / +1,7%** | +5% |
+| apertura di 10 000 note (≈1 330 µs) | +0,3% / −0,6% / +0,8% | **+1,4% / +0,7% / +1,7%** | +2% |
+| arrivo di 10 201 operazioni firmate (≈337 µs) | +0,8% / −0,7% / +0,9% | **+0,8% / +0,8% / +0,7%** | +5% |
+
+**I denti.** Cinquantatré mutazioni, tutte mordono: diciannove nella tappa 2, ventidue nella
+tappa 3, dodici nella Fine fase (`denti-fine.py`: la prova a mano di ciascun difetto, la cella
+d'oro `v0700`, la flotta sotto concessioni); sette all'inizio non mordevano, e avevano ragione.
+
+**Le prove.** Suite del workspace col seme del CI (128 casi) sul codice finale (`b6f0858`;
+dopo, sola documentazione e una dichiarazione, le prove toccate rifatte verdi): **102 binari,
+896 passati, 0 caduti, 13 ignorati** (le misure e i due casi fissi dei difetti dichiarati);
+ogni commit che tocca il codice, le prove o la versione verificato da solo — `fmt`, le prove
+che lo toccano, `clippy --all-targets --locked -- -D warnings`, `deny`. `golden_cell` verde
+(`v043`, `v0612`, `v0621-lapide`), la cella della v0.6.24 sotto le regole 13 e la nuova
+**`v0700`** con concessioni (uno strumento scrive offline dopo una restrizione e una revoca;
+l'altra copia deriva). Contratto JS del binding (`npm test` sull'addon della versione): **78
+pass, 0 falliti**. `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D
+warnings` e `cargo deny check` puliti a ogni commit e di nuovo sul codice del tag.
+
+**La caccia** (`CACCIABASE=a52f86f`, l'intera fase). Nella tappa 3, tre corse: quattro rossi
+corretti (`4cf188e`), zero, e uno della famiglia del taglio, dichiarato (`51a1f11`). Nella
+Fine fase, cinque. **Il cancello intero** (`.caccia/20261203-122443`, 6 049 s): 44 verdi e la
+suite a 2 048 rossa su due proprietà nuove della fase — la flotta sotto concessioni (seme
+`7082043265737340665`: il difetto (2)) e la quarantena sotto concessioni (seme
+`14535268515227571844`: la seconda forma del (5)); corretto il primo. **Il secondo giro**
+(`CACCIABASE=518d523`, 4 581 s): 43 verdi e un rosso, la flotta (seme `13042531078101806576`:
+il difetto (3), corretto). **Il terzo, interrotto a mano** (`CACCIABASE=3210a5c`, 40 min): 31
+verdi e due rossi, le due proprietà del rigioco (il difetto (4), corretto). **Il cancello
+sull'albero finale** (`CACCIABASE=3955c8b`, l'albero che il secondo giro ha giudicato: le 28
+proprietà toccate da allora e la suite a 2 048): la corsa della sera, fermata dallo stop del
+Mac coi tempi falsi, rifatta da capo il giorno dopo (`.caccia/20261204-092017`, 6 769 s): **28
+proprietà verdi — 216 921 casi, da 256 a 20 014 — e la suite a 2 048 verde: 0 rossi.** Sei di
+esse, rifatte a budget intero (600 s l'una; `.caccia/20261204-121251`, 4 041 s): via rapida
+1 670 casi, rigioco 14 719, compattazione 7 874, quarantena sotto concessioni 11 014, flotta
+sotto concessioni 6 605, verdi; **la quarantena rossa al 7 148° caso**, il seme del (6) —
+ricade su HEAD, cade anche sui due tag, dichiarato. I semi dei quattro difetti corretti
+restano nel file delle regressioni; quelli dei dichiarati no.
+
+**Il rilascio e la build** (lo decide l'utente: da qui nessun push, nessuna release). Push di
+`main` fino al commit degli SHA; tag `v0.7.0-beta.1` sul commit del REPORT; la GitHub
+Release; Homun: gli SHA qui sotto e in `per-homun.md` — **tutti i dispositivi insieme**
+(`sync/13`), `NOT_GRANTED` nella mappa `DAL_CODE` dell'interfaccia prima di armare il giudice.
+
+**La build sul tag.** Il tag `fase-v0.7.0`, annotato e solo locale, è su questa pagina;
+`scripts/build-sha.sh` col repo sul tag: gli SHA nel commit che segue.
+
+**Il disco.** Mai sotto i 13 GB liberi (il 3 dicembre: 16 dopo la seconda caccia e la build
+dell'addon, 13 sotto la suite finale — mai sotto i 12): l'incrementale di debug via due volte,
+`cargo sweep` tre volte, `cargo clean --profile dev` due, sempre con la cartella esplicita. Il
+4 dicembre i due worktree della misura tolti (2,5 GB), `cargo sweep --maxsize 15GB` senza
+nulla da togliere. A fine fase **72 GB liberi, `target` 5,6 GB**.
+
 ## v0.6.24 — dalla quarantena si esce solo per decisione, anche annullando
 
 2026-12-01. Base `main` @ `5002c76`; esce come `0.6.24-beta.1`. Schema, registro e contratti
