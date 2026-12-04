@@ -186,6 +186,23 @@ Changed, the migration).
   cell; a cancel whose payload the cut took away reads as a decision
   that stands. Behind `experimental: ['compaction']` alone; closing them
   is a rule of the derivation, to decide on its own.
+- **The fleet's judge reads as lost a text that two losers carried
+  together, on one copy the person then closed** (declared; found by the
+  corrective step's hunt at full budget, seed `2651872470166719382`; it
+  falls on `v0.6.24-beta.1` too, so it predates the 0.7.0): two
+  concurrent patches and the loser's copy; the note rewritten with the
+  loser's own text (that write is the copy's witness: the copy closes);
+  a write of the human class, concurrent with it, that wins: the rewrite
+  loses in turn and opens a copy of its own — the same text again —,
+  because a copy's id is born from its loser's hash and time and a copy
+  closed with a witness never reopens; the person closes that copy. The
+  judge looks for an operation on the id computed from the FIRST loser,
+  and the copy the text lived in carries the other's. The text is not
+  lost — it stays in the closed copy and in two operations of the log,
+  `verify` is green —, and the story can be written from the stable API
+  (seven acts, by hand, give the same red). Whether the judge (in (c),
+  to accept a copy whose loser carries the same text, as (b) already
+  does) or the derivation is to change: the reviewer decides.
 
 ## [0.6.24-beta.1] - 2026-11-30
 

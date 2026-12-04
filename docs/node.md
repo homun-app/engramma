@@ -50,7 +50,14 @@ dichiara su questo: nessun difetto aperto è raggiungibile da quest'API
 senza un'opzione esplicita. (La Fine fase della v0.7.0 l'aveva sospesa per
 un difetto che diceva raggiungibile: riletto dalla storia, il taglio
 c'è, ed è della famiglia del taglio — dietro l'opzione sperimentale —;
-l'ha chiuso la tappa correttiva del 2026-12-04.)
+l'ha chiuso la tappa correttiva del 2026-12-04.) La caccia di quella
+tappa ha dichiarato un altro difetto, la cui storia si scrive da
+quest'API — due `patch` concorrenti, la nota riscritta col testo del
+perdente, una mano umana che vince, il `delete` sulla copia — ma che,
+per quanto se ne vede, il motore non ha: nessun testo si perde e
+`verify` è verde; è il giudice della proprietà, nei test, a leggerlo
+perso, e se il giudice o la derivazione debbano cambiare lo decide il
+revisore (`open-defects.txt`).
 
 **Sperimentale (dietro un interruttore): la compattazione.** `compact()`
 funziona solo su una cella aperta con
