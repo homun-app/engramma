@@ -3220,6 +3220,11 @@ pub(crate) fn purge_state(tx: &Transaction<'_>, id: &Ulid) -> Result<(), CellErr
             if trow.note.status != Status::Superseded {
                 continue; // open already, or a later word stands (a lapide)
             }
+            // v0.7.0 (the corrective step): the NEWEST CLOSING — the refusal
+            // of another correction of this note is none
+            // (`material::CLOSINGS_OF`); it used to be read as «another
+            // closing, whose closer lives», and the purge reopened nothing
+            // (the hunt's seed `4508092127571963564`)
             let newest = super::material::newest_closing_of(tx, &a)?;
             let Some((closing_op, closer, dominated)) = newest else {
                 continue;

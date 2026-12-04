@@ -964,8 +964,24 @@ fn materialize_note_with(
     // goes back to what it was before the closing, exactly like the
     // whole-log replay leaves it (there the dominated closing never
     // applies)
-    if let Some((note, _)) = &mut cut_state {
-        correct_anchor_for_dominated_closing(tx, id, cut, note)?;
+    //
+    // v0.7.0 (the corrective step): when the correction MOVES the anchor,
+    // the anchor ROW moves with it. The purge scrubs the copy file with
+    // the same reopening, and the rebuild that starts from it photographs
+    // the corrected state again; a live cell that kept the photograph as
+    // it read it disagreed with its own reconstruction on that row alone
+    // (`verify` red: the seeds `16922671521162889620` and
+    // `386298494626352986`). The correction is a function of the set —
+    // the frozen photographs below the cut, the purges and the decisions
+    // — so the anchor written is the same on every copy, and a second
+    // materialization reads it already corrected and moves nothing: the
+    // rule of the v0.6.12 (the anchor does not age) holds where it was
+    // written, against a refresh that fed on itself.
+    let mut corrected_anchor: Option<String> = None;
+    if let Some((note, _)) = &mut cut_state
+        && correct_anchor_for_dominated_closing(tx, id, cut, note)?
+    {
+        corrected_anchor = Some(ops::canonical_json(&note.to_json()));
     }
     // the derived rows read BEFORE the delete step: the fallback for a
     // photograph the older engine never took (v0.6.13, M1 — the
@@ -1453,6 +1469,9 @@ fn materialize_note_with(
     if let Some((note_id, version, op_id, json)) = anchor_row
         && !purged
     {
+        // v0.7.0: an anchor the set corrected is written back CORRECTED
+        // (the whole note, serialized as every photograph is)
+        let json = corrected_anchor.as_deref().unwrap_or(&json);
         tx.execute(
             "INSERT INTO note_versions (note_id, version, op_id, snapshot_json)
              VALUES (?1, ?2, ?3, ?4)
@@ -1905,8 +1924,37 @@ pub(crate) fn the_write_the_lapide_holds(
     ))))
 }
 
-/// v0.6.13 (M1): the NEWEST closing of a note — the `supersede` or
-/// `decide` operation that closed it over another note (the closer),
+/// v0.7.0 (the corrective step): what makes an operation a CLOSING of the
+/// note `?1` — a `supersede` whose old side it is, or the ACCEPT of a
+/// proposal that names it as the target (`?2` is the note's object). A
+/// REFUSAL closes nothing: it is the lapide of its own proposal, never of
+/// the target it names (DESIGN § 4.3), and K1 gives the closing of a
+/// target to the accepted proposal alone. Until now the newest `decide`
+/// that named a note was read as its newest closing, a refusal too: the
+/// purge of the accepted correction found «another closing, whose closer
+/// lives» in the refusal of a second one and reopened nothing — the note
+/// stayed closed by a note that no longer existed (the hunt's seed
+/// `4508092127571963564`). The word of a `decide` is its body's
+/// `decision`; where the cut took the body, the photograph tells — the
+/// accept's half photographs the target it closes (`ops::apply_decide`),
+/// the refusal's half never touches it — and a decide that says nothing
+/// and photographed nothing closed nothing. One fragment for the two
+/// readers, [`newest_closing_of`] and [`closings_of`]: the live cell, the
+/// copy file and the reconstruction ask the same question.
+const CLOSINGS_OF: &str = "FROM ops o
+     LEFT JOIN op_payloads p ON p.op_id = o.op_id
+     JOIN op_objects oo1 ON oo1.op_id = o.op_id AND oo1.object = ?2
+     JOIN op_objects oo2 ON oo2.op_id = o.op_id
+          AND oo2.object != ?2 AND oo2.object LIKE 'note:%'
+     WHERE ((o.kind = 'supersede' AND o.note_id = ?1)
+            OR (o.kind = 'decide' AND o.note_id IS NOT NULL AND o.note_id != ?1
+                AND (json_extract(p.body, '$.decision') = 'accept'
+                     OR (p.body IS NULL
+                         AND EXISTS (SELECT 1 FROM note_versions nv
+                                     WHERE nv.note_id = ?1 AND nv.op_id = o.op_id)))))";
+
+/// v0.6.13 (M1): the NEWEST closing of a note — the `supersede` or the
+/// accepted `decide` that closed it over another note (the closer),
 /// with the word of the set on that closer: when the closer is PURGED,
 /// the closing was its work, and the right to be forgotten (K1: the
 /// closing of a supersede's old side is the NEW note's work) takes it
@@ -1916,7 +1964,8 @@ pub(crate) fn the_write_the_lapide_holds(
 /// OLD side (`note_id`); for a `decide` it is the TARGET (the proposal
 /// is `note_id`). The `op_objects` index answers both — the ids only,
 /// alive under any redaction, so a closing at or below the cut is
-/// found long after its payload is gone.
+/// found long after its payload is gone. A refusal is no closing
+/// ([`CLOSINGS_OF`], v0.7.0).
 pub(crate) fn newest_closing_of(
     tx: &rusqlite::Transaction<'_>,
     id: &Ulid,
@@ -1927,17 +1976,13 @@ pub(crate) fn newest_closing_of(
             // the closer in the OBJECT form (`note:<ulid>`), both branches:
             // the supersede's other object comes indexed with the prefix,
             // the decide's `note_id` column does not
-            "SELECT o.op_id,
-                    CASE WHEN o.note_id = ?1 THEN oo2.object
-                         ELSE 'note:' || o.note_id END
-             FROM ops o
-             JOIN op_objects oo1 ON oo1.op_id = o.op_id AND oo1.object = ?2
-             JOIN op_objects oo2 ON oo2.op_id = o.op_id
-                  AND oo2.object != ?2 AND oo2.object LIKE 'note:%'
-             WHERE o.kind IN ('supersede', 'decide')
-               AND ((o.kind = 'supersede' AND o.note_id = ?1)
-                    OR (o.kind = 'decide' AND o.note_id IS NOT NULL AND o.note_id != ?1))
-             ORDER BY o.seq DESC LIMIT 1",
+            &format!(
+                "SELECT o.op_id,
+                        CASE WHEN o.note_id = ?1 THEN oo2.object
+                             ELSE 'note:' || o.note_id END
+                 {CLOSINGS_OF}
+                 ORDER BY o.seq DESC LIMIT 1"
+            ),
             rusqlite::params![id.to_string(), format!("note:{id}")],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1955,26 +2000,20 @@ pub(crate) fn newest_closing_of(
 }
 
 /// v0.6.24: EVERY closing of a note, as `newest_closing_of` reads them
-/// — the `supersede` or `decide` operation, its `seq`, and the closer in
-/// the OBJECT form — newest first.
+/// — the `supersede` or accepted `decide` operation, its `seq`, and the
+/// closer in the OBJECT form — newest first.
 fn closings_of(
     tx: &rusqlite::Transaction<'_>,
     id: &Ulid,
 ) -> Result<Vec<(String, i64, String, String)>, CellError> {
-    let mut stmt = tx.prepare(
+    let mut stmt = tx.prepare(&format!(
         "SELECT o.op_id, o.seq,
                 CASE WHEN o.note_id = ?1 THEN oo2.object
                      ELSE 'note:' || o.note_id END,
                 o.kind
-         FROM ops o
-         JOIN op_objects oo1 ON oo1.op_id = o.op_id AND oo1.object = ?2
-         JOIN op_objects oo2 ON oo2.op_id = o.op_id
-              AND oo2.object != ?2 AND oo2.object LIKE 'note:%'
-         WHERE o.kind IN ('supersede', 'decide')
-           AND ((o.kind = 'supersede' AND o.note_id = ?1)
-                OR (o.kind = 'decide' AND o.note_id IS NOT NULL AND o.note_id != ?1))
-         ORDER BY o.seq DESC",
-    )?;
+         {CLOSINGS_OF}
+         ORDER BY o.seq DESC"
+    ))?;
     let rows: Vec<(String, i64, String, String)> = stmt
         .query_map(
             rusqlite::params![id.to_string(), format!("note:{id}")],
@@ -2037,8 +2076,19 @@ fn pre_closing_state(
 /// status; when something did, the anchor carries that word already and
 /// this correction stays out of the way.
 ///
-/// Every closing of the note at or below the cut is read, newest first:
-/// the note is closed, rightly, when ONE of them stands; when none does,
+/// v0.7.0 (the corrective step): a closing stands while its CLOSER lives.
+/// The rewrite of the v0.6.24 asked of a `decide` only whether its
+/// decision stood — and the decision that accepted a correction stands
+/// though the proposal is purged, since nothing annuls it — and the
+/// purge of the proposal, asked by the v0.6.13, went lost: a note closed
+/// at or below the cut stayed closed, in the live cell, after the purge
+/// of its closer above the cut (the hunts' seeds
+/// `16922671521162889620` and `4508092127571963564`). Both words now: the
+/// decision stands, and the closer is in the set.
+///
+/// Every closing of the note at or below the cut is read, newest first
+/// ([`closings_of`]: a refusal is none): the note is closed, rightly,
+/// when ONE of them stands; when none does,
 /// it reopens to the state it had before the OLDEST that ever ruled — a
 /// decision that lost never closed anything, and its photograph shows
 /// the note as the ruling one had left it.
@@ -2047,9 +2097,9 @@ fn correct_anchor_for_dominated_closing(
     id: &Ulid,
     cut: i64,
     note: &mut crate::format::Note,
-) -> Result<(), CellError> {
+) -> Result<bool, CellError> {
     if note.status != crate::format::Status::Superseded {
-        return Ok(());
+        return Ok(false);
     }
     let mut reopen_with: Option<Ulid> = None;
     for (op_id, seq, closer, kind) in closings_of(tx, id)? {
@@ -2065,30 +2115,40 @@ fn correct_anchor_for_dominated_closing(
             .strip_prefix("note:")
             .and_then(|n| Ulid::from_string(n).ok());
         // does this closing stand? A supersede stands while its new note
-        // lives; a decision stands while it rules and nothing annuls it
+        // lives; a decision while it rules, nothing annuls it, and the
+        // proposal it accepted lives (v0.7.0: the closing was the
+        // proposal's work, K1 — its purge takes it whatever the decision
+        // says)
         let (stands, ruled) = match (kind.as_str(), closer) {
             ("supersede", Some(new)) => (!note_purged_in_set(tx, &new)?, true),
             ("decide", Some(proposal)) => {
                 let standing = decision_standing_in_set(tx, &op, &proposal)?;
-                (standing.stands(), standing != Standing::Lost)
+                (
+                    standing.stands() && !note_purged_in_set(tx, &proposal)?,
+                    standing != Standing::Lost,
+                )
             }
             _ => (true, true),
         };
         if stands {
-            return Ok(());
+            return Ok(false);
         }
         if ruled {
             reopen_with = Some(op);
         }
     }
     let Some(op_id) = reopen_with else {
-        return Ok(());
+        return Ok(false);
     };
     if let Some(before) = pre_closing_state(tx, id, &op_id.to_string())? {
+        if note.status == before.status && note.valid_to == before.valid_to {
+            return Ok(false);
+        }
         note.status = before.status;
         note.valid_to = before.valid_to;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 /// The deterministic id of a conflict copy (DESIGN §4.3):

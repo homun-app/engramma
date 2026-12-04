@@ -24,15 +24,22 @@
 //!   suo testo è contenuto dell'agente — la prova nuova sta in
 //!   `purge_own_content.rs`);
 //! - `revert_decision`, l'AUDIT di un annullamento scritto dopo la purga
-//!   (v0.7.0): lo scrub della purga lo lascia com'è, su ogni strada.
+//!   (v0.7.0): lo scrub della purga lo lascia com'è, su ogni strada;
+//! - `decide` con la chiusura A O SOTTO UN TAGLIO e la purga del chiudente
+//!   SOPRA (v0.7.0, tappa correttiva): il bersaglio riapre come nel rigioco
+//!   integrale — un rifiuto non è una chiusura, e una chiusura il cui
+//!   chiudente è purgato non sta in piedi anche se la sua decisione sta.
+
+use std::path::{Path, PathBuf};
 
 use engramma_core::cell::EdgeInput;
 use engramma_core::cell::ops::OpKind;
 use engramma_core::cell::proposals::{
     DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext, RevertOutcome,
 };
-use engramma_core::format::{At, Lang, Note, NoteType};
+use engramma_core::format::{At, Lang, Note, NoteType, Validity};
 use engramma_core::{Cell, Confidence, NotePatch, Status};
+use rusqlite::OptionalExtension as _;
 use time::OffsetDateTime;
 use ulid::Ulid;
 
@@ -626,6 +633,572 @@ fn the_audit_of_a_cancel_written_after_the_purge_keeps_its_body_on_every_road() 
     // SQLite prints a JSON `true` as 1
     assert_eq!(held(&cell), ["whole purged=1 reason=troppo tardi"]);
     assert_eq!(held(&copy), ["whole purged=1 reason=troppo tardi"]);
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.0 (the corrective step): the purge of a CLOSER above the cut
+// ---------------------------------------------------------------------------
+//
+// The family of the cut, as `open-defects.txt` told it: above a cut, the
+// purge of a note that had closed others is not applied as the whole
+// replay applies it. Two words were missing, and both are read on every
+// road — the live cell, the copy file the purge itself scrubs, the
+// reconstruction `verify` makes from it:
+//
+// - **a refusal is not a closing.** The newest closing of a note was read
+//   as the newest `decide` that named it — a refusal too. The purge of the
+//   accepted correction found «another closing, whose closer lives» in the
+//   refusal of a second one, and the target stayed closed by a note that
+//   no longer existed (the seed `4508092127571963564` of the fine fase:
+//   `verify` red, the person's `setStatus` keeping a closing of nobody);
+// - **a closing whose closer is purged does not stand, though its
+//   decision does.** The anchor's correction (v0.6.24) asked only whether
+//   the decision stood — and it does, nothing annuls it. The purge of the
+//   proposal was asked until the v0.6.23 and went lost in the rewrite (the
+//   seed `16922671521162889620` of the v0.6.24).
+//
+// Every story runs in three shapes — without a cut, with a cut and its
+// copy file, with a cut and no file (a checkpoint) — and must give the
+// same word in all three: the cut freezes a state, it does not change it
+// (DESIGN § 4.3.1). Without the file `verify` cannot replay (`ChainOnly`):
+// the state is what is compared, never only the audit.
+
+/// How a story runs: without a cut, with a cut and its copy file (`verify`
+/// replays from the file), or with a cut and no file (a checkpoint).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    NoCut,
+    CutWithFile,
+    Checkpoint,
+}
+
+const SHAPES: [Shape; 3] = [Shape::NoCut, Shape::CutWithFile, Shape::Checkpoint];
+
+/// The head of the log: the seq of the last operation.
+fn head_of(cell: &Cell) -> i64 {
+    cell.debug_column("SELECT CAST(COALESCE(MAX(seq), 0) AS TEXT) FROM ops")
+        .unwrap(/* t */)
+        .first()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Cut the cell where its log stands, in the shape's form: `None` without
+/// a cut and for a checkpoint, the copy file otherwise.
+fn cut_here(cell: &Cell, shape: Shape) -> Option<PathBuf> {
+    if shape == Shape::NoCut {
+        return None;
+    }
+    let head = head_of(cell);
+    let report = cell
+        .compact(
+            head,
+            &engramma_core::cell::CompactOptions {
+                keep_snapshot: shape == Shape::CutWithFile,
+            },
+        )
+        .unwrap(/* t */);
+    assert!(
+        report.compacted && report.cut_seq == head,
+        "the cut falls where the log stands: {report:?}"
+    );
+    assert_eq!(
+        report.snapshot.is_some(),
+        shape == Shape::CutWithFile,
+        "the file only in the shape that asks it"
+    );
+    report.snapshot
+}
+
+/// A second correction of the same target, proposed by the agent.
+fn a_second_correction(cell: &Cell, target: &Ulid, id: u16) -> Ulid {
+    let mut second = note_of(id, "la seconda correzione dello stesso bersaglio");
+    second.status = Status::Quarantined;
+    let pid = second.id;
+    cell.propose(
+        &ProposalInput {
+            note: second,
+            mode: ProposalMode::Supersede(*target),
+            client: None,
+            reason: None,
+        },
+        "mcp:tester",
+        &ProposeContext::default(),
+    )
+    .unwrap(/* t */);
+    pid
+}
+
+fn refused(cell: &Cell, id: &Ulid) {
+    cell.decide(
+        id,
+        &DecisionInput {
+            action: DecisionAction::Reject,
+            reason: Some("no".into()),
+            review: None,
+        },
+        "tester",
+    )
+    .unwrap(/* t */);
+}
+
+/// The target's row on the LIVE cell: its status and its closing.
+fn live_row(cell: &Cell, id: &Ulid) -> (Status, Option<Validity>) {
+    let note = cell.get(id).unwrap(/* t */);
+    (note.status, note.valid_to)
+}
+
+/// The target's row in the COPY FILE, read-only — the file the purge
+/// itself scrubs: the state at the cut, with the purge applied to it.
+fn row_in_the_file(file: &Path, id: &Ulid) -> Option<(Status, Option<Validity>)> {
+    let raw = rusqlite::Connection::open(file).unwrap(/* t */);
+    raw.pragma_update(None, "query_only", "ON")
+        .unwrap(/* t */);
+    raw.query_row(
+        "SELECT status, valid_to FROM notes WHERE id = ?1",
+        [id.to_string()],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+    )
+    .optional()
+    .unwrap(/* t */)
+    .map(|(status, closing)| {
+        (
+            Status::parse(&status).unwrap(/* t */),
+            closing.map(|c| Validity::parse(&c).unwrap(/* t */)),
+        )
+    })
+}
+
+/// The story of the seed `4508092127571963564` (the fine fase of the
+/// v0.7.0), by hand: the correction is accepted — the target closes —,
+/// the cut falls on the closing, and above it a SECOND correction of the
+/// same target is refused; then the first one is purged. The refusal named
+/// the target too, and the purge read it as the newest closing, one whose
+/// closer lived: the target stayed `superseded` with the closing of a note
+/// that no longer existed, and the `setStatus` that followed kept that
+/// closing — `verify` red, the reconstruction saying a note without one.
+///
+/// The rule: a refusal closes nothing. The closing was the purged note's
+/// work (K1) and goes with it: the target is back as the accept found it,
+/// and the status the person gives it now finds no closing to keep.
+#[test]
+fn a_refusal_is_not_a_closing_the_purged_closer_reopens_its_target_above_the_cut() {
+    for shape in SHAPES {
+        let (_dir, cell, first, target) = decided_stage("rifiuto-non-chiude.sqlite");
+        let file = cut_here(&cell, shape);
+        refused(&cell, &a_second_correction(&cell, &target, 3));
+        // the refusal touched nothing of the target: the first correction's
+        // closing stands, its closer lives
+        let (status, closing) = live_row(&cell, &target);
+        assert_eq!(status, Status::Superseded, "{shape:?}: the stage");
+        assert!(closing.is_some(), "{shape:?}: the closing stands");
+        cell.purge(&first, "diritto all'oblio", "tester")
+            .unwrap(/* t */);
+        assert_eq!(
+            live_row(&cell, &target),
+            (Status::Active, None),
+            "{shape:?}: the closing was the purged note's work"
+        );
+        assert_eq!(supersedes_rows(&cell, &first), 0, "{shape:?}");
+        if let Some(file) = &file {
+            assert_eq!(
+                row_in_the_file(file, &target),
+                Some((Status::Active, None)),
+                "{shape:?}: the copy file says the same word"
+            );
+        }
+        cell.set_status(&target, Status::Quarantined, "tester")
+            .unwrap(/* t */);
+        assert_eq!(
+            live_row(&cell, &target),
+            (Status::Quarantined, None),
+            "{shape:?}: the status finds no closing to keep"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{shape:?}: {:?}", report.mismatch);
+    }
+}
+
+/// The story of the seed `16922671521162889620` (the v0.6.24), by hand:
+/// the cut falls on the closing, and above it the person puts the target
+/// in quarantine — the closing stays, its closer lives —; then the
+/// correction is purged. The live row kept the closing of a note that no
+/// longer existed: the anchor's correction asked only whether the decision
+/// stood.
+///
+/// The rule: a closing stands while its CLOSER lives. The decision stands
+/// — nothing annuls it — and it does not matter: the purge of the
+/// proposal took the closing with it, as the whole replay does where the
+/// dominated half never applies. The target keeps the word the person
+/// gave it and loses the closing; a write that comes after, whose
+/// photograph is taken on the reopened note, does not bring it back.
+#[test]
+fn a_closing_whose_closer_is_purged_does_not_stand_above_the_cut() {
+    for shape in SHAPES {
+        let (_dir, cell, first, target) = decided_stage("chiusura-purgata.sqlite");
+        let file = cut_here(&cell, shape);
+        cell.set_status(&target, Status::Quarantined, "tester")
+            .unwrap(/* t */);
+        let (status, closing) = live_row(&cell, &target);
+        assert_eq!(status, Status::Quarantined, "{shape:?}: the stage");
+        assert!(
+            closing.is_some(),
+            "{shape:?}: the closing stays while its closer lives"
+        );
+        cell.purge(&first, "diritto all'oblio", "tester")
+            .unwrap(/* t */);
+        assert_eq!(
+            live_row(&cell, &target),
+            (Status::Quarantined, None),
+            "{shape:?}: the closing was the purged note's work"
+        );
+        if let Some(file) = &file {
+            // the file holds the state AT THE CUT — the target as the
+            // accept found it, reopened by the purge's own scrub
+            assert_eq!(
+                row_in_the_file(file, &target),
+                Some((Status::Active, None)),
+                "{shape:?}: the copy file"
+            );
+        }
+        // a write above the purge photographs the note it finds: reopened
+        cell.patch_note(
+            &target,
+            &NotePatch {
+                body: Some("la nota riscritta dopo la purga".into()),
+                ..Default::default()
+            },
+            "tester",
+        )
+        .unwrap(/* t */);
+        assert_eq!(
+            live_row(&cell, &target),
+            (Status::Quarantined, None),
+            "{shape:?}: the closing does not come back with a write"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{shape:?}: {:?}", report.mismatch);
+    }
+}
+
+/// The refusal BELOW the cut, whose body the cut took away: nothing in
+/// the log says «refusal» anymore. What tells is the photograph — the
+/// accept's half photographs the target it closes, the refusal's half
+/// never touches it. A decide that says nothing and photographed nothing
+/// closed nothing: the purge of the first correction, above the cut,
+/// reopens the target. Here `verify` used to stay GREEN — the live cell
+/// and the copy file agreed on the wrong word — and only the state tells.
+#[test]
+fn a_refusal_below_the_cut_whose_body_is_gone_is_not_a_closing() {
+    for shape in SHAPES {
+        let (_dir, cell, first, target) = decided_stage("rifiuto-sotto-il-taglio.sqlite");
+        refused(&cell, &a_second_correction(&cell, &target, 3));
+        let file = cut_here(&cell, shape); // the cut falls on the refusal
+        cell.purge(&first, "diritto all'oblio", "tester")
+            .unwrap(/* t */);
+        assert_eq!(
+            live_row(&cell, &target),
+            (Status::Active, None),
+            "{shape:?}: the closing was the purged note's work"
+        );
+        if let Some(file) = &file {
+            assert_eq!(
+                row_in_the_file(file, &target),
+                Some((Status::Active, None)),
+                "{shape:?}: the copy file says the same word"
+            );
+        }
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{shape:?}: {:?}", report.mismatch);
+    }
+}
+
+/// DECLARED, open after the corrective step of the v0.7.0 — IGNORED, run
+/// by hand: it FALLS while the shape stays open. The same rule where no
+/// `superseded` row is left to reopen: the person had ALREADY moved the
+/// status of the closed note — before the cut — and the status keeps the
+/// closing while its closer lives. Then the closer is purged above the
+/// cut. The no-cut replay never applies the closing, so the person's
+/// status lands on an open note: no closing. Under the cut the closing
+/// stays on the note — a date nothing closes anymore — and `verify`
+/// stays GREEN: the live cell and the copy file agree on the wrong word
+/// (the scrub of the file reopens a `superseded` row alone). Only the
+/// twin without the cut tells; no property does. Found by reading, not
+/// by a hunt: none of the fourteen declared seeds walks it.
+#[test]
+#[ignore = "il residuo dichiarato della famiglia del taglio: uno stato mosso PRIMA del taglio tiene la chiusura di un chiudente purgato sopra il taglio"]
+fn a_status_moved_before_the_cut_loses_the_closing_of_a_closer_purged_above_it() {
+    for shape in SHAPES {
+        let (dir, cell, first, target) = decided_stage("stato-prima-del-taglio.sqlite");
+        cell.set_status(&target, Status::Quarantined, "tester")
+            .unwrap(/* t */);
+        let (status, closing) = live_row(&cell, &target);
+        assert_eq!(status, Status::Quarantined, "{shape:?}: the stage");
+        assert!(
+            closing.is_some(),
+            "{shape:?}: the closing stays while its closer lives"
+        );
+        let file = cut_here(&cell, shape);
+        // a write above the cut, BEFORE the purge: its photograph is the
+        // note's anchor, and it freezes the closing too
+        cell.patch_note(
+            &target,
+            &NotePatch {
+                body: Some("la nota riscritta sopra il taglio".into()),
+                ..Default::default()
+            },
+            "tester",
+        )
+        .unwrap(/* t */);
+        cell.purge(&first, "diritto all'oblio", "tester")
+            .unwrap(/* t */);
+        assert_eq!(
+            live_row(&cell, &target),
+            (Status::Quarantined, None),
+            "{shape:?}: the person's word stays, the closing goes"
+        );
+        if let Some(file) = &file {
+            // the file keeps the state at the cut as its scrub leaves it:
+            // the row was not `superseded`, and the scrub reopened nothing
+            // — the TAIL corrects it, where the purge is
+            assert!(
+                row_in_the_file(file, &target).is_some_and(|(_, c)| c.is_some()),
+                "{shape:?}: the copy file still holds the closing"
+            );
+        }
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{shape:?}: {:?}", report.mismatch);
+        drop(dir);
+    }
+}
+
+/// DECLARED, open after the corrective step of the v0.7.0 — IGNORED, run
+/// by hand: it FALLS while the shape stays open. Two closings in a chain
+/// — the note superseded twice, by two notes — and the NEWER closer
+/// purged above the cut: the older closing stands, and the note is
+/// closed by it, with ITS date. The anchor's correction stops at the
+/// first closing that stands («closed, rightly») and leaves the date the
+/// purged one had written; the scrub of the copy file reopened the row
+/// to the older one — `verify` red on the date. Found by reading: a
+/// `supersede` closes whatever state the old note is in, and no
+/// generator of the properties closes a note twice.
+#[test]
+#[ignore = "il residuo dichiarato della famiglia del taglio: la chiusura più vecchia sta, quella più nuova è purgata sopra il taglio, e la data resta quella della purgata"]
+fn the_older_closing_stands_when_the_newer_closer_is_purged_above_the_cut() {
+    for shape in SHAPES {
+        let (dir, cell, target) = a_note_closed_twice("catena-di-chiusure.sqlite");
+        let file = cut_here(&cell, shape);
+        cell.patch_note(
+            &target,
+            &NotePatch {
+                body: Some("la nota riscritta sopra il taglio".into()),
+                ..Default::default()
+            },
+            "tester",
+        )
+        .unwrap(/* t */);
+        cell.purge(&proposal_id(&cell, 4), "diritto all'oblio", "tester")
+            .unwrap(/* t */);
+        if let Some(file) = &file {
+            // the scrub of the copy file reopened the row to the state
+            // the second closing photographed: closed by the first
+            assert_eq!(
+                row_in_the_file(file, &target),
+                Some((
+                    Status::Superseded,
+                    Some(Validity::parse("2027-01-01").unwrap(/* t */))
+                )),
+                "{shape:?}: the copy file says the older closing"
+            );
+        }
+        assert_eq!(
+            live_row(&cell, &target),
+            (
+                Status::Superseded,
+                Some(Validity::parse("2027-01-01").unwrap(/* t */))
+            ),
+            "{shape:?}: closed by the first, with its date"
+        );
+        let report = cell.verify().unwrap(/* t */);
+        assert!(report.ok(), "{shape:?}: {:?}", report.mismatch);
+        drop(dir);
+    }
+}
+
+/// DECLARED — the cut's own limit, said by hand: IGNORED, run by hand,
+/// it FALLS while the limit stands. `the_ruling` reads the LOG, and «one
+/// [cancel] whose payload the cut took away cannot be read — the frozen
+/// prefix is the declared limit of the cut» (v0.6.24). Here that limit
+/// meets this family: a correction accepted, the accept CANCELLED, the
+/// note closed again by a `supersede`; the cut; above it a write on the
+/// note, the refusal of the cancelled proposal (back in the queue), and
+/// the purge of the supersede's new note. The cancel sits below the cut:
+/// nothing says the accept was annulled, the accept reads as a closing
+/// that STANDS, and the anchor keeps the second closing's date — while
+/// the scrub of the copy file reopened the note. `verify` red.
+#[test]
+#[ignore = "il limite dichiarato del taglio: un annullamento il cui payload il taglio ha preso non si legge, e la chiusura annullata sta per l'ancora"]
+fn a_cancel_the_cut_silenced_leaves_the_annulled_closing_stand() {
+    let (dir, cell, target) = a_note_closed_after_a_cancel("annullo-sotto-il-taglio.sqlite");
+    cell.patch_note(
+        &target,
+        &NotePatch {
+            body: Some("la nota riscritta sopra il taglio".into()),
+            ..Default::default()
+        },
+        "tester",
+    )
+    .unwrap(/* t */);
+    cell.decide(
+        &proposal_id(&cell, 2),
+        &DecisionInput {
+            action: DecisionAction::Reject,
+            reason: Some("no".into()),
+            review: None,
+        },
+        "tester",
+    )
+    .unwrap(/* t */);
+    cell.purge(&proposal_id(&cell, 3), "diritto all'oblio", "tester")
+        .unwrap(/* t */);
+    let report = cell.verify().unwrap(/* t */);
+    assert!(
+        report.ok(),
+        "the scrubbed file reopened the note, the anchor kept the closing: {:?}",
+        report.mismatch
+    );
+    drop(dir);
+}
+
+/// A refusal must not hide the closing from the LIVE row either — where
+/// the anchor's correction cannot take it back. The stage of the declared
+/// limit (a correction accepted, the accept cancelled below the cut, the
+/// note superseded again; the cut, with its copy file): above the cut the
+/// cancelled proposal — back in the queue — is refused, and the
+/// supersede's new note is purged, with no other write on the note. The
+/// refusal is the newest `decide` naming the note, and its closer lives:
+/// read as «the newest closing, whose closer lives», it left the live row
+/// closed — and the anchor's correction cannot reopen it, since the
+/// cancelled accept reads as a closing that stands (the cut's limit) —
+/// while the scrub of the copy file, whose log holds no refusal above the
+/// cut, reopened it. A refusal closes nothing: the live row goes back to
+/// the state the supersede photographed — `active`: the accept was
+/// cancelled. (The story of the sixth seed does not need this word: with
+/// no cancelled accept below the cut, the anchor's correction reopens
+/// the note on its own.)
+#[test]
+fn a_refusal_does_not_hide_the_closing_from_the_live_row() {
+    let (dir, cell, target) = a_note_closed_after_a_cancel("rifiuto-non-nasconde.sqlite");
+    cell.decide(
+        &proposal_id(&cell, 2),
+        &DecisionInput {
+            action: DecisionAction::Reject,
+            reason: Some("no".into()),
+            review: None,
+        },
+        "tester",
+    )
+    .unwrap(/* t */);
+    cell.purge(&proposal_id(&cell, 3), "diritto all'oblio", "tester")
+        .unwrap(/* t */);
+    assert_eq!(
+        live_row(&cell, &target),
+        (Status::Active, None),
+        "the refusal hid nothing: the supersede's closing went with its note"
+    );
+    let report = cell.verify().unwrap(/* t */);
+    assert!(report.ok(), "{:?}", report.mismatch);
+    drop(dir);
+}
+
+/// The stage of the declared limit: the target corrected and accepted
+/// (note `2`), the accept cancelled — the target is `active` again —,
+/// then superseded by note `3`; the cut, with its copy file, falls on
+/// the supersede.
+fn a_note_closed_after_a_cancel(name: &str) -> (tempfile::TempDir, Cell, Ulid) {
+    let dir = test_dir();
+    let cell = Cell::create_unjudged(&dir.path().join(name), "p", "tester").unwrap(/* t */);
+    let target = note_of(1, "la nota corretta, poi chiusa di nuovo");
+    let mut correction = note_of(2, "la correzione accettata e annullata");
+    correction.status = Status::Quarantined;
+    cell.put_note(&target, "tester").unwrap(/* t */);
+    cell.set_policy(serde_json::json!({ "write": "propose" }), "tester")
+        .unwrap(/* t */);
+    cell.propose(
+        &ProposalInput {
+            note: correction,
+            mode: ProposalMode::Supersede(target.id),
+            client: None,
+            reason: None,
+        },
+        "mcp:tester",
+        &ProposeContext::default(),
+    )
+    .unwrap(/* t */);
+    let accept = cell
+        .decide(
+            &proposal_id(&cell, 2),
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: None,
+                review: None,
+            },
+            "tester",
+        )
+        .unwrap(/* t */);
+    cell.revert_decision(&accept, "ripensata", "tester")
+        .unwrap(/* t */);
+    assert_eq!(
+        live_row(&cell, &target.id),
+        (Status::Active, None),
+        "the stage: the cancel reopened the target"
+    );
+    let mut again = note_of(3, "la seconda chiusura");
+    again.supersedes = vec![target.id];
+    cell.supersede(&target.id, &again, None, "tester")
+        .unwrap(/* t */);
+    let file = cut_here(&cell, Shape::CutWithFile);
+    assert!(file.is_some(), "the stage: the cut, with its file");
+    (dir, cell, target.id)
+}
+
+/// A note closed TWICE: superseded by note `3` until 2027-01-01, then by
+/// note `4` until 2028-01-01 (a `supersede` closes whatever state the old
+/// note is in). Answers the cell and the target's id.
+fn a_note_closed_twice(name: &str) -> (tempfile::TempDir, Cell, Ulid) {
+    let dir = test_dir();
+    let cell = Cell::create_unjudged(&dir.path().join(name), "p", "tester").unwrap(/* t */);
+    let target = note_of(1, "la nota chiusa due volte");
+    cell.put_note(&target, "tester").unwrap(/* t */);
+    let (mut first, mut second) = (
+        note_of(3, "la prima che la chiude"),
+        note_of(4, "la seconda che la chiude"),
+    );
+    first.supersedes = vec![target.id];
+    second.supersedes = vec![target.id];
+    cell.supersede(
+        &target.id,
+        &first,
+        Some(Validity::parse("2027-01-01").unwrap(/* t */)),
+        "tester",
+    )
+    .unwrap(/* t */);
+    cell.supersede(
+        &target.id,
+        &second,
+        Some(Validity::parse("2028-01-01").unwrap(/* t */)),
+        "tester",
+    )
+    .unwrap(/* t */);
+    assert_eq!(
+        live_row(&cell, &target.id),
+        (
+            Status::Superseded,
+            Some(Validity::parse("2028-01-01").unwrap(/* t */))
+        ),
+        "the stage: closed by the second, with its date"
+    );
+    (dir, cell, target.id)
 }
 
 /// The proposal's id as the note_of(n) helper mints it (the row is gone

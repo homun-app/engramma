@@ -3144,6 +3144,61 @@ fn the_hunt_seed_of_the_local_cancel_under_a_cut_stays_green() {
     quarantine_exits_only_by_decision_body(16_763_048_165_811_052_290);
 }
 
+/// v0.7.0 (the corrective step): the seed of the fine fase's supplementary
+/// run (`4508092127571963564`, `.caccia/20261204-121251`, the 7148th case;
+/// declared open by `2731fb3` as «a note put back in quarantine after the
+/// purge of its closer keeps the closing», and said to be without a cut).
+/// Read again from the story: the cut IS there — `compact(17)` with its
+/// copy file, the closing at seq 16 —, and the story is of the cut's
+/// family. Above the cut a second correction of the note is refused, the
+/// accepted one is put in quarantine and purged, the note goes back to
+/// quarantine. The live cell kept the closing — the refusal was read as
+/// «the newest closing, whose closer lives», then the anchor's correction
+/// let the closing stand though its closer was purged — while the file
+/// the purge scrubbed, and the rebuild from it, reopened the note. The
+/// story by hand, step by step, and the rule: `tests/purge_wins_per_op.rs`.
+#[test]
+fn the_seed_of_the_v0700_supplementary_run_stays_green() {
+    quarantine_exits_only_by_decision_body(4_508_092_127_571_963_564);
+}
+
+/// v0.7.0 (the corrective step): the other five seeds of the cut's family
+/// that still fell on `775a870` — the last tree before the correction —
+/// out of the thirteen `open-defects.txt` declared (the other eight had
+/// not fallen for phases: closed by later rules, never taken off the
+/// list). The same three words close them all: a refusal is not a
+/// closing; a closing whose closer the set purged does not stand, though
+/// its decision does; the correction of an anchor is written into the
+/// anchor. Read from each story, by the instrumentation of the diagnosis:
+/// - `2008146196850474940` (the v0.6.14, shape B): a refusal ABOVE the
+///   cut hid the `supersede` that sat on the cut, and the purge of its new
+///   note reopened nothing;
+/// - `386298494626352986` (the v0.6.22): a patch above the cut was the
+///   old side's anchor, and its frozen closing came back at the purge of
+///   the accepted correction;
+/// - `16922671521162889620` (the v0.6.24): the person had put the target
+///   in quarantine above the cut before the purge — the anchor's
+///   correction asked only whether the decision stood;
+/// - `12491316143042888141` and `12491316143042888140` (the third step of
+///   the v0.7.0, «the story was never diagnosed»): the same, and the
+///   photograph the rebuild took from the scrubbed file said the
+///   reopened word while the live cell kept the closing.
+///
+/// A fixed case from here; the stories by hand, shape by shape, in
+/// `tests/purge_wins_per_op.rs`.
+#[test]
+fn the_seeds_of_the_cut_family_that_fell_on_775a870_stay_green() {
+    for seed in [
+        2_008_146_196_850_474_940_u64,
+        386_298_494_626_352_986,
+        16_922_671_521_162_889_620,
+        12_491_316_143_042_888_141,
+        12_491_316_143_042_888_140,
+    ] {
+        quarantine_exits_only_by_decision_body(seed);
+    }
+}
+
 /// v0.6.24: the THIRD form of the revert family, declared in the v0.6.23
 /// (`open-defects.txt`; the gate of that phase found it at the 671st case
 /// and the suite at 2 048 on the same seed). Two devices. A proposes P and
@@ -3164,31 +3219,31 @@ fn the_declared_defect_of_v0623_the_target_reopens_from_a_photograph() {
     quarantine_exits_only_by_decision_body(2_339_631_127_619_409_434);
 }
 
-/// v0.6.14: the SECOND defect the hunts of this phase found, DECLARED
-/// OPEN (`open-defects.txt`; REPORT, «Il cancello nuovo»), on three seeds
-/// — the first from the night proof, the others from the final gate and
-/// from the full-budget run of this property. One cell. The story, read
-/// from the logs — facts, not a diagnosis: after a compaction (a cut),
-/// above the cut the purge of a note that had closed others is not
-/// applied as the whole replay applies it. Two shapes:
-/// - `4712539371536976430`, `2309209543203644442`: the state WITH the cut
-///   is the state of the whole replay, but the reconstruction FROM THE COPY
-///   FILE says another — `verify` is red with the file («state differs
-///   around …»), green without;
-/// - `2008146196850474940`: a note closed by a supersede that sits ON the
-///   cut does not reopen when, above the cut, its closing note is purged —
-///   the whole replay reopens it. The wrong state is there WITHOUT the file
-///   too, and `verify` does not see it (green without the file, red with);
+/// v0.6.14: the SECOND defect the hunts of that phase found, DECLARED
+/// OPEN until the v0.7.0 (`open-defects.txt`; REPORT, «Il cancello
+/// nuovo»), on three seeds — the first from the night proof, the others
+/// from the final gate and from the full-budget run of this property. One
+/// cell. The story, read from the logs: after a compaction (a cut), above
+/// the cut the purge of a note that had closed others was not applied as
+/// the whole replay applies it. Two shapes:
+/// - `4712539371536976430`, `2309209543203644422`: the state WITH the cut
+///   was the state of the whole replay, but the reconstruction FROM THE
+///   COPY FILE said another — `verify` was red with the file («state
+///   differs around …»), green without;
+/// - `2008146196850474940`: a note closed by a supersede that sat ON the
+///   cut did not reopen when, above the cut, its closing note was purged —
+///   the whole replay reopened it;
 /// - `3784521736327746000`: shape A again, from the redo for `props.rs`.
 ///
-/// The judge of the single-cell form falls at its last assert in all
-/// three. All fall on `fase-v0.6.13` with the same message
-/// (`seme-sul-tag.sh`), and for the third the three variants of the story
-/// give, on the tag, the same states as today: pre-existing. IGNORED, run
-/// by hand; it FALLS while the defect is open.
+/// CLOSED by the corrective step of the v0.7.0 (the rules 13): a refusal
+/// is not a closing, a closing whose closer is purged does not stand
+/// though its decision does, and the correction of an anchor is written
+/// into the anchor (`tests/purge_wins_per_op.rs`). A fixed case from
+/// here. On `775a870` the third seed still fell; the first two and the
+/// fourth had not fallen for phases — closed by a later rule and never
+/// taken off the list.
 #[test]
-#[ignore = "il difetto dichiarato: dopo un taglio, la purga di un chiudente sopra il taglio non è quella del rigioco integrale — cade finché resta aperto"]
-fn the_declared_defect_of_v0614_after_a_cut() {
+fn the_declared_defect_of_v0614_after_a_cut_stays_closed() {
     quarantine_exits_only_by_decision_body(4_712_539_371_536_976_430);
     quarantine_exits_only_by_decision_body(2_309_209_543_203_644_442);
     quarantine_exits_only_by_decision_body(2_008_146_196_850_474_940);
