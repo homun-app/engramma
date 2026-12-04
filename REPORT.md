@@ -7,7 +7,8 @@ fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-a
 
 2026-12-04. Base `main` @ `a52f86f`; esce come `0.7.0-beta.1`. Tre tappe, ognuna rivista
 prima della successiva (`81de7e8`; `397f9e3..496746e`; `f428a92..51a1f11`), poi la Fine fase
-(`f7b569a..2731fb3`). Lo schema delle celle non cambia; nasce un registro per radice,
+(`f7b569a..2731fb3`) e la tappa correttiva (`33bf7c0`, `6d0b1fd`, `61d9330`, più il commit di
+questo REPORT). Lo schema delle celle non cambia; nasce un registro per radice,
 `grants.db`. **La sync passa a `sync/13` e le regole a 13**: tutti i dispositivi insieme, e al
 primo accesso in scrittura ogni cella si ri-deriva una volta. L'MCP e il binding solo
 aggiungono (`memory_grants`, `memory_request_grant`; `engine.grants`, `engine.addTool`,
@@ -56,12 +57,79 @@ di chiunque il cui lato nuovo è quella nota la fa vivere, senza decisione; dall
 nucleo sola. Per la prima forma la proposta è sul tavolo (un `supersede` di un agente il cui
 lato vecchio è in quarantena, trattenuto come una chiusura sulla lapide e rifiutato alla
 creazione); non chiude la seconda. (6) **Una nota chiusa e rimessa in quarantena dopo la purga
-del suo chiudente tiene il `valid_to` della chiusura** (dichiarato, `2731fb3`: la corsa
-supplementare della caccia, seme `4508092127571963564`, che cade su `fase-v0.6.24` e
-`fase-v0.6.23` con la stessa storia): senza taglio, solo operazioni stabili — `put`, `propose`,
-`decide`, `setStatus`, `purge` —, `verify` rosso, nessun testo perduto; il primo dichiarato
-raggiungibile dal binding (`docs/node.md` lo dice). **Chiuderli è una regola della derivazione,
-e se (6) va chiuso prima del rilascio: lo lascio decidere al revisore.**
+del suo chiudente tiene il `valid_to` della chiusura** (dichiarato in `2731fb3` — la corsa
+supplementare della caccia, seme `4508092127571963564` — e **corretto nella tappa
+correttiva**, il paragrafo dopo). **Nella tappa correttiva** un settimo, **dichiarato** (la sua
+caccia, sotto): (7) **Il giudice della flotta dà per perso un testo che due perdenti portano
+insieme, su una copia sola poi chiusa dalla persona** (seme `2651872470166719382`, che cade su
+`v0.6.24-beta.1`: c'era già): nessun testo si perde — sta nella copia chiusa e in due operazioni
+del registro, `verify` è verde —; se sia il giudice o la derivazione a dover cambiare, lo decide
+il revisore, e la strada proposta è il giudice (la caccia, sotto). **Chiuderli è una regola
+della derivazione: (6) l'ha chiusa il revisore prima del rilascio (decisione dell'utente);
+(5) e (7) restano dichiarati.**
+
+**La tappa correttiva (2026-12-04; `33bf7c0`, `6d0b1fd`, `61d9330`).** *La diagnosi, in tre righe.*
+(1) La storia del seme **ha un taglio** — `compact(17)` col file di copia, la chiusura al
+seq 16 —, che la dichiarazione leggeva «senza taglio» dal fatto che il log non si accorcia
+(vero: il taglio lascia gli scheletri): è la famiglia del taglio, dietro
+`experimental: ['compaction']`, non l'API stabile. (2) Vivo e ricostruzione divergono **alla
+purga del chiudente sopra il taglio**: lo stato vivo teneva la chiusura di una nota che non
+esisteva più — `newest_closing_of` leggeva il **rifiuto** della seconda correzione (il `decide`
+più recente che nomina la nota) come «un'altra chiusura, il cui chiudente vive»; la correzione
+dell'àncora, riscritta nella v0.6.24, chiedeva solo se la **decisione** stava (e sta: nulla la
+annulla) e aveva dimenticato la **purga della proposta**, che la v0.6.13 leggeva; e la
+fotografia dell'àncora si riscriveva com'era stata letta mentre il file, riaperto dallo scrub
+della purga, la rifaceva diversa — mentre il file di copia e la ricostruzione che ne partono
+dicevano la nota riaperta. (3) Ha ragione la **ricostruzione**, e il DESIGN lo dice (K1: «Purga
+della proposta: il bersaglio si RIAPRE»; M1: «dentro il vivo e dentro il file dell'istantanea»).
+*Il criterio del revisore* — la stessa `set_status` dà lo stesso `valid_to` che darebbe se il
+chiudente non fosse stato purgato — regge così: una `set_status` **non scrive mai una
+chiusura**, trova la nota come l'hanno lasciata le operazioni prima di lei; nel mondo senza
+purga trova la chiusura (il chiudente vive), nel mondo con la purga trova la nota che la purga
+ha riaperto — la differenza è l'effetto dichiarato della purga, non un cambio di effetto della
+`set_status`. *La regola in una riga* (DESIGN § 4.3.1): una `set_status` non scrive mai una
+chiusura, e la purga di un chiudente gliela toglie PRIMA, sopra o sotto il taglio — nello stato
+vivo, nel file di copia e nella fotografia che fa da àncora; un **rifiuto non è una chiusura**
+(la parola di un `decide` è il `decision` del suo corpo; dove il taglio ha preso il corpo lo
+dice la fotografia: l'accetto fotografa il bersaglio che chiude, il rifiuto non lo tocca), e
+una chiusura **sta finché il suo chiudente vive**, qualunque cosa dica la sua decisione.
+L'eccezione alla regola 4 dell'àncora (non invecchia) sta in § 4.4: la correzione si scrive
+nell'àncora, ed è una funzione dell'insieme. *Rosso → verde*: il caso fisso col seme
+(`the_seed_of_the_v0700_supplementary_run_stays_green`), rosso prima («state differs around …
+`"status":"quarantined"` … `"valid_to":"2026-12-04"`») e verde dopo; quattro storie a mano in
+`tests/purge_wins_per_op.rs`, ciascuna nelle tre forme (senza taglio, col file di copia, col
+punto di controllo: il taglio congela uno stato, non lo cambia), rosse prima nella forma col
+file. *Il seme `16922671521162889620`*: la stessa correzione lo chiude — la sua storia è la
+seconda forma (lo stato della nota mosso sopra il taglio prima della purga: quella scrittura è
+l'àncora) — ed esce da `open-defects.txt` con gli altri quattro che cadevano su `775a870`
+(`2008146196850474940`, forma B della v0.6.14; `386298494626352986`; `12491316143042888141` e
+`…140`, mai diagnosticati): tutti e quattordici i semi dichiarati della famiglia sono casi
+fissi (`open-defects.txt` resta con la sola correzione sopra una nota in coda — finché la caccia
+della tappa non vi ha messo il (7) —; gli altri otto non cadevano più da fasi). *Dentro le regole 13, nessuna versione nuova*: la cella d'oro
+**`v0624-chiusura`**, scritta dal motore del tag `v0.6.24-beta.1`
+(`examples/make_golden_cell_v0624_chiusura.rs`, in un worktree del tag sotto `target/`, tolto
+dopo; il `verify` della v0.6.24 su di essa è rosso — il difetto —, e il generatore lo stampa),
+aperta com'è nomina la riga stantia; al primo accesso in scrittura si rifà (12 → 13, come ogni
+cella) e `verify` è verde (`migration_v0624`). *La misura non serve*: la correzione non tocca
+l'inserimento, né l'arrivo, né l'apertura — `CLOSINGS_OF` si chiede solo alla purga di una nota
+che ne aveva chiuse altre (una domanda in più per lato vecchio) e nella correzione dell'àncora,
+che gira su una cella compattata e solo quando l'àncora dice `superseded`; il rigioco e la via
+rapida senza taglio non la vedono. *Le tre forme che restano aperte*, trovate leggendo, non da
+una caccia — nessuna proprietà le cammina (i tre test `--ignored` di `purge_wins_per_op.rs`,
+che cadono finché restano aperte; DESIGN § 4.3.1, «Il limite»; CHANGELOG, Known issues): (1)
+una parola di stato scritta sul lato vecchio **prima** del taglio tiene la chiusura di un
+chiudente purgato sopra il taglio (`verify` verde: il vivo e il file dicono la stessa parola
+sbagliata — lo scrub riapre una riga `superseded` da sola); (2) due chiusure in catena — un
+`supersede` chiude qualunque stato trovi —, la più nuova purgata sopra il taglio: il vivo tiene
+la data della purgata, il file dice l'altra; (3) un annullamento a o sotto il taglio, il cui
+payload il taglio ha preso, legge come una decisione che sta (il limite già dichiarato da
+`the_ruling`). Dietro l'opzione sperimentale, tutte e tre. **La domanda al revisore**: le prime
+due si chiudono con una regola sola — l'àncora si rilegge come l'insieme la dice oggi,
+chiusura dopo chiusura dalla più nuova: lo stato torna a quello che la chiusura trovò se la
+chiusura lo lasciò `superseded`, la data a quella di prima se la nota la porta ancora —;
+chiuderle ora sta dentro le regole 13, dopo costerebbe le 14. La terza resta nel limite del
+taglio finché `the_ruling` non impara a leggere, di un annullamento che il taglio ha taciuto,
+la traccia che sopravvive (il registro della proposta).
 
 **I due tocchi e il verdetto** (la decisione 6). Una scrittura guardava il registro due volte e
 faceva due domande al `meta`; ora il seguito legge entrambe **una volta, prima della
@@ -88,59 +156,124 @@ ogni copia; uno strumento nuovo 3 ms, un'altra cella 0,4 ms.
 | apertura di 10 000 note (≈1 330 µs) | +0,3% / −0,6% / +0,8% | **+1,4% / +0,7% / +1,7%** | +2% |
 | arrivo di 10 201 operazioni firmate (≈337 µs) | +0,8% / −0,7% / +0,9% | **+0,8% / +0,8% / +0,7%** | +5% |
 
-**I denti.** Cinquantatré mutazioni, tutte mordono: diciannove nella tappa 2, ventidue nella
+**I denti.** Sessantuna mutazioni, tutte mordono: diciannove nella tappa 2, ventidue nella
 tappa 3, dodici nella Fine fase (`denti-fine.py`: la prova a mano di ciascun difetto, la cella
-d'oro `v0700`, la flotta sotto concessioni); sette all'inizio non mordevano, e avevano ragione.
+d'oro `v0700`, la flotta sotto concessioni), **otto nella tappa correttiva**
+(`denti-correttiva.py`, corsa pulita 14:51–14:56, la tabella sotto); sette all'inizio non
+mordevano, e avevano ragione — e una storia della tappa correttiva con loro: quella del sesto
+seme non ha bisogno della parola «un rifiuto non è una chiusura» (l'àncora la copre da sola), e
+la storia che ne ha bisogno è un'altra, scritta allora (lo stadio del limite dichiarato, con un
+rifiuto sopra il taglio: dove l'àncora non può correggere, la riga viva la riapre solo la purga).
 
-**Le prove.** Suite del workspace col seme del CI (128 casi) sul codice finale (`b6f0858`;
-dopo, sola documentazione e una dichiarazione, le prove toccate rifatte verdi): **102 binari,
-896 passati, 0 caduti, 13 ignorati** (le misure e i due casi fissi dei difetti dichiarati);
-ogni commit che tocca il codice, le prove o la versione verificato da solo — `fmt`, le prove
-che lo toccano, `clippy --all-targets --locked -- -D warnings`, `deny`. `golden_cell` verde
-(`v043`, `v0612`, `v0621-lapide`), la cella della v0.6.24 sotto le regole 13 e la nuova
-**`v0700`** con concessioni (uno strumento scrive offline dopo una restrizione e una revoca;
-l'altra copia deriva). Contratto JS del binding (`npm test` sull'addon della versione): **78
-pass, 0 falliti**. `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D
-warnings` e `cargo deny check` puliti a ogni commit e di nuovo sul codice del tag.
+| la parola spenta (tappa correttiva) | cade |
+|---|---|
+| il motore di `775a870` (i due file del motore) | otto prove: le quattro storie, i tre casi fissi dei semi, la cella d'oro `v0624-chiusura` |
+| un `decide` qualsiasi è una chiusura | la storia del rifiuto sotto il taglio, quella del limite, il caso della v0.6.14, i cinque semi |
+| un `decide` col corpo è una chiusura (il `decision` non si guarda) | la storia del limite, **da sola**: i semi dichiarati non ne hanno bisogno |
+| un `decide` senza corpo è una chiusura (la fotografia non si guarda) | la storia del rifiuto sotto il taglio, i cinque semi |
+| la chiusura sta senza il chiudente | la storia dello stato mosso sopra il taglio, i cinque semi, la cella d'oro |
+| l'àncora si riscrive com'è stata letta | le stesse tre |
+| l'àncora non si corregge | le stesse tre |
+| la purga viva non riapre la riga `superseded` | le storie del rifiuto e dello stato mosso (la riga del file di copia) |
+
+**Le prove.** Suite del workspace col seme del CI (128 casi) sul codice della tappa correttiva
+(`61d9330`, release, una corsa pulita): **102 binari, 904 passati, 0 caduti, 15 ignorati** (le
+misure, il caso fisso dei difetti dichiarati della coda, i tre residui della famiglia del taglio);
+ogni commit che tocca il codice, le prove o la versione verificato da solo — `fmt`, le prove che lo
+toccano, `clippy --all-targets --locked -- -D warnings`, `deny`. `golden_cell` verde (`v043`,
+`v0612`, `v0621-lapide` e le altre), la cella della v0.6.24 sotto le regole 13, la **`v0700`** con
+concessioni (uno strumento scrive offline dopo una restrizione e una revoca; l'altra copia deriva)
+e la **`v0624-chiusura`** con la riga stantia. Contratto JS del binding (`npm test` sull'addon del
+tag): **78 pass, 0 falliti**. `cargo fmt --all --check`,
+`cargo clippy --all-targets --locked -- -D warnings` e `cargo deny check` puliti a ogni commit e di
+nuovo sul codice del tag.
 
 **La caccia** (`CACCIABASE=a52f86f`, l'intera fase). Nella tappa 3, tre corse: quattro rossi
-corretti (`4cf188e`), zero, e uno della famiglia del taglio, dichiarato (`51a1f11`). Nella
-Fine fase, cinque. **Il cancello intero** (`.caccia/20261203-122443`, 6 049 s): 44 verdi e la
-suite a 2 048 rossa su due proprietà nuove della fase — la flotta sotto concessioni (seme
+corretti (`4cf188e`), zero, e uno della famiglia del taglio, dichiarato (`51a1f11`). Nella Fine
+fase, cinque. **Il cancello intero** (`.caccia/20261203-122443`, 6 049 s): 44 verdi e la suite a
+2 048 rossa su due proprietà nuove della fase — la flotta sotto concessioni (seme
 `7082043265737340665`: il difetto (2)) e la quarantena sotto concessioni (seme
 `14535268515227571844`: la seconda forma del (5)); corretto il primo. **Il secondo giro**
-(`CACCIABASE=518d523`, 4 581 s): 43 verdi e un rosso, la flotta (seme `13042531078101806576`:
-il difetto (3), corretto). **Il terzo, interrotto a mano** (`CACCIABASE=3210a5c`, 40 min): 31
-verdi e due rossi, le due proprietà del rigioco (il difetto (4), corretto). **Il cancello
-sull'albero finale** (`CACCIABASE=3955c8b`, l'albero che il secondo giro ha giudicato: le 28
-proprietà toccate da allora e la suite a 2 048): la corsa della sera, fermata dallo stop del
-Mac coi tempi falsi, rifatta da capo il giorno dopo (`.caccia/20261204-092017`, 6 769 s): **28
-proprietà verdi — 216 921 casi, da 256 a 20 014 — e la suite a 2 048 verde: 0 rossi.** Sei di
-esse, rifatte a budget intero (600 s l'una; `.caccia/20261204-121251`, 4 041 s): via rapida
-1 670 casi, rigioco 14 719, compattazione 7 874, quarantena sotto concessioni 11 014, flotta
-sotto concessioni 6 605, verdi; **la quarantena rossa al 7 148° caso**, il seme del (6) —
-ricade su HEAD, cade anche sui due tag, dichiarato. I semi dei quattro difetti corretti
-restano nel file delle regressioni; quelli dei dichiarati no.
+(`CACCIABASE=518d523`, 4 581 s): 43 verdi e un rosso, la flotta (seme `13042531078101806576`: il
+difetto (3), corretto). **Il terzo, interrotto a mano** (`CACCIABASE=3210a5c`, 40 min): 31 verdi e
+due rossi, le due proprietà del rigioco (il difetto (4), corretto). **Il cancello sull'albero
+finale** (`CACCIABASE=3955c8b`, l'albero che il secondo giro ha giudicato: le 28 proprietà toccate
+da allora e la suite a 2 048): la corsa della sera, fermata dallo stop del Mac coi tempi falsi,
+rifatta da capo il giorno dopo (`.caccia/20261204-092017`, 6 769 s): **28 proprietà verdi — 216 921
+casi, da 256 a 20 014 — e la suite a 2 048 verde: 0 rossi.** Sei di esse, rifatte a budget intero
+(600 s l'una; `.caccia/20261204-121251`, 4 041 s): via rapida 1 670 casi, rigioco 14 719,
+compattazione 7 874, quarantena sotto concessioni 11 014, flotta sotto concessioni 6 605, verdi;
+**la quarantena rossa al 7 148° caso**, il seme del (6) — ricade su HEAD, cade anche sui due tag,
+dichiarato — **e l'ha chiuso la tappa correttiva**. I semi dei quattro difetti corretti restano nel
+file delle regressioni; quelli dei dichiarati no. **La caccia della tappa correttiva**
+(`CACCIABASE=775a870`, `.caccia/20261204-152356`, 18 919 s): le 25 proprietà che la diff tocca
+(`ops.rs` e `material.rs` stanno nella mappa di quasi tutte; `props.rs` è l'oracolo di dieci) a
+budget intero — 600 s l'una, `OBIETTIVO=340`: nessun budget scalato — e le altre 19 dell'inventario
+col loro budget corto: **43 verdi e un rosso, 648 338 casi corsi, da 1 354 a 20 030**; le due della
+quarantena 6 588 e 9 564 casi, la flotta sotto concessioni 5 774, il rigioco 12 539, la via rapida
+1 354, la compattazione 8 497; **la suite a 2 048 verde (4 021 s; 555 test passati, 11 ignorati,
+0 caduti)**. Il rosso della Fine fase, rifatto correre, non c'è più: il seme del (6) è un caso
+fisso che cade sotto ogni dente della correzione. **Il rosso nuovo è il (7)**:
+`no_body_text_is_lost`, rossa al 514° s dopo 10 978 casi (nel cancello della Fine fase ne aveva
+corsi 1 341, col budget scalato a 48 s), seme `2651872470166719382` — «device 2 LOST the body of …
+`MES1EC` … on note … `0091`». *I tre passi* (`docs/caccia.md`; i registri in
+`registri/v0700/correttiva/`): ricade su HEAD, deterministicamente (`rosso-no_body-HEAD.log`); cade
+su `fase-v0.7.0`, su `775a870` — l'albero di prima della correzione — e su `v0.6.24-beta.1` — la
+release pubblica prima, che è anche il tag prima dell'ultima fase che ha toccato i moduli della
+proprietà: lo stesso commit, `cbb659c` —, con lo stesso messaggio e il motore verificato dallo
+script (`seme-sul-tag.sh`); **c'era già, e non dalla v0.7.0: dichiarato** (`61d9330`), e il seme
+che la caccia aveva scritto nel file delle regressioni ne esce, come chiede il cancello. *I fatti*
+(la traccia, `traccia-no_body-2651872470166719382.log`: tre dispositivi, 26 giri; sulla nota
+nessuna purga e nessuna decisione, e nessun taglio su nessun dispositivo — la correzione di questa
+tappa, che vive nella purga di un chiudente e nell'àncora sotto taglio, qui non gira): due `patch`
+concorrenti sulla stessa base, `MES1EC` (dispositivo 0) e `MNH626` (dispositivo 2); alla sync vince
+`MNH626` e la copia `2TCDWA` porta il testo di `MES1EC`; il dispositivo 2 riscrive la nota con un
+attore di classe umana (`B9C6M2`, `user@mcp:…`) e il dispositivo 0 con **lo stesso testo** di
+`MES1EC` (`CZ0GTY`, che ha letto il corpo di `MNH626`, non il suo): la copia si chiude — quella
+scrittura la contiene, ed è il testimone — e, chiusa senza un'operazione sulla sua id, la sua riga
+va via; alla sync vince la mano umana: `CZ0GTY` perde e apre una copia **nuova**, `YEWWV0`, con lo
+stesso testo — l'id di una copia nasce dall'hash e dal tempo del suo perdente, e una copia chiusa
+con un testimone non si riapre mai —; il dispositivo 2 la cancella (`delete` sulla copia:
+`open = 0`, la lapide tiene il corpo). Il giudice, per `MES1EC`: (a) la nota non contiene il testo;
+(b) nessuna copia aperta lo porta; (c) cerca un'operazione sull'id calcolato dal **suo** perdente —
+`2TCDWA`, che non c'è più — e non su quella che il testo abitava, `YEWWV0`, dove sta il `delete`;
+(d) nessuna scrittura dopo l'ha letto. Per `CZ0GTY`, lo stesso testo, è verde: la sua copia è
+quella cancellata. **La storia, riscritta a mano** — sette atti dall'API pubblica, senza generatore
+(`zz_storia_a_mano_no_body.rs` e `storia-a-mano-no_body.log`, nei registri) — **dà lo stesso
+rosso**: verde finché la copia è aperta, rosso appena il dispositivo 2 la cancella. **Il testo non
+si perde**: sta nella copia chiusa e in due operazioni del registro; `verify` è verde sui tre
+dispositivi e la flotta converge. *La domanda al revisore*: il giudice, in (c), accetta una copia
+il cui perdente porta lo stesso testo — come già fa in (b), che guarda il testo e non l'id —,
+oppure è la derivazione a non cambiare copia quando il testo è lo stesso. La prima è una correzione
+del solo oracolo, senza toccare le regole; la seconda è una regola nuova, e costerebbe le 14.
+Proporrò la prima, e la storia a mano, fissata come caso, cadrà finché non sarà decisa. La diagnosi
+di un difetto pre-esistente spetta alla fase che lo chiude (`docs/caccia.md`): qui i fatti, non la
+cura.
 
 **Il rilascio e la build** (lo decide l'utente: da qui nessun push, nessuna release). Push di
 `main` fino al commit degli SHA; tag `v0.7.0-beta.1` sul commit del REPORT; la GitHub
 Release; Homun: gli SHA qui sotto e in `per-homun.md` — **tutti i dispositivi insieme**
 (`sync/13`), `NOT_GRANTED` nella mappa `DAL_CODE` dell'interfaccia prima di armare il giudice.
 
-**La build sul tag.** Il tag `fase-v0.7.0`, annotato e solo locale, punta a
-`d761aa8`. `scripts/build-sha.sh` col repo sul tag (costruisce su `d761aa8`):
-`engramma.darwin-arm64.node` 58 728 344 B, `1892ef29…d608e5`; `index.js`
-36 452 B, `2c3e6d68…6600f0`; `index.d.ts` 43 494 B, `051318f0…f67b09` (era
-33 689 B nella v0.6.24). Il contratto JS sull'addon del tag (`npm test`): **78 pass, 0
-falliti**. Il tag resta lì: questo commit è sola documentazione. L'addon
-porta nel marchio il commit della build (`ENGRAMMA_BUILD_COMMIT`), e solo una
-build su `d761aa8` ridà questi SHA.
+**La build sul tag.** Il tag `fase-v0.7.0`, annotato e solo locale, è spostato su questa pagina
+(stava su `d761aa8`, mai pubblicato: gli SHA del 4 dicembre al mattino, costruiti lì, non valgono
+più). `scripts/build-sha.sh` col repo sul tag: gli SHA nel commit che segue; il contratto JS
+sull'addon del tag (`npm test`) è lo stesso della Fine fase — 78 test, il binding non è cambiato —,
+e la corsa sul tag nuovo sta in quel commit. Il tag resta lì: quel commit è sola documentazione.
+L'addon porta nel marchio il commit della build (`ENGRAMMA_BUILD_COMMIT`), e solo una build sul
+commit del REPORT ridà quegli SHA.
 
 **Il disco.** Mai sotto i 13 GB liberi (il 3 dicembre: 16 dopo la seconda caccia e la build
 dell'addon, 13 sotto la suite finale — mai sotto i 12): l'incrementale di debug via due volte,
 `cargo sweep` tre volte, `cargo clean --profile dev` due, sempre con la cartella esplicita. Il
-4 dicembre i due worktree della misura tolti (2,5 GB), `cargo sweep --maxsize 15GB` senza
-nulla da togliere. A fine fase **72 GB liberi, `target` 5,6 GB**.
+4 dicembre i due worktree della misura tolti (2,5 GB), `cargo sweep --maxsize 15GB` senza nulla da
+togliere. A fine fase **72 GB liberi, `target` 5,6 GB**. Nella tappa correttiva mai sotto i 56 GB
+liberi: il worktree del tag `v0.6.24-beta.1` (387 MB, la cella d'oro `v0624-chiusura`) tolto dopo
+la generazione; una corsa della suite partita in debug per errore — il risultato del comando era
+andato perso, ed è corsa accanto a quella in release — fermata a mano, e
+`cargo clean --profile dev` con la cartella esplicita ne ha tolto 8,9 GB; e una seconda suite,
+partita per errore accanto a quella pulita, fermata subito: aspettava il lucchetto della build e
+non ha corso nulla. A fine tappa **56 GB liberi, `target` 7,6 GB**.
 
 ## v0.6.24 — dalla quarantena si esce solo per decisione, anche annullando
 
