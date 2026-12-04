@@ -49,6 +49,18 @@ seguono documentano, con i codici d'errore stabili. La release locale si
 dichiara su questo: nessun difetto aperto è raggiungibile da quest'API
 senza un'opzione esplicita.
 
+**Un difetto aperto è raggiungibile da quest'API (v0.7.0, detto come
+tale).** La frase qui sopra non vale per uno, dichiarato nella Fine fase
+(`crates/engramma-core/tests/open-defects.txt`, la seconda riga di
+`quarantine_exits_only_by_decision`): una correzione accettata, la nota
+della correzione messa in quarantena e purgata, la nota corretta rimessa in
+quarantena con `setStatus` — la riga viva tiene il `valid_to` della
+chiusura e `verify` è rosso («state differs around … valid_to»). Nessun
+testo perduto, la nota sta in quarantena come l'ha lasciata la persona.
+Precede la fase (cade su `fase-v0.6.23`, con la stessa storia); dichiarato,
+non corretto: se chiuderlo prima di dichiarare la release lo decide il
+revisore.
+
 **Sperimentale (dietro un interruttore): la compattazione.** `compact()`
 funziona solo su una cella aperta con
 `e.cell(nome, { experimental: ['compaction'] })`; senza, rifiuta con

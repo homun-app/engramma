@@ -162,6 +162,17 @@ Changed, the migration).
   `verify` is green and no text is lost. Present in the earlier versions
   too; declared, not fixed: closing it is a rule of the derivation, to
   decide on its own.
+- **`engramma verify` can be red on a note put back in quarantine after
+  its correction was purged** (declared; present in the earlier versions
+  too — 0.6.23, 0.6.24): a correction is accepted (the corrected note
+  closes), the correcting note is then put in quarantine and purged, and
+  the corrected note is put back in quarantine. The live row keeps the end
+  date of that closing while the replay from the log doesn't: `verify`
+  reports `state differs around … valid_to`. No text is lost (the one row
+  that differs differs by its end date alone) and the note stays in
+  quarantine; reachable from the stable API (`put`, `propose` in mode
+  `supersede`, `decide`, `setStatus`, `purge`). Declared, not fixed: it is
+  a rule of the derivation, to decide on its own.
 
 ## [0.6.24-beta.1] - 2026-11-30
 
