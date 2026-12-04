@@ -183,10 +183,10 @@ ogni commit che tocca il codice, le prove o la versione verificato da solo — `
 toccano, `clippy --all-targets --locked -- -D warnings`, `deny`. `golden_cell` verde (`v043`,
 `v0612`, `v0621-lapide` e le altre), la cella della v0.6.24 sotto le regole 13, la **`v0700`** con
 concessioni (uno strumento scrive offline dopo una restrizione e una revoca; l'altra copia deriva)
-e la **`v0624-chiusura`** con la riga stantia. Contratto JS del binding (`npm test` sull'addon del
-tag): **78 pass, 0 falliti**. `cargo fmt --all --check`,
-`cargo clippy --all-targets --locked -- -D warnings` e `cargo deny check` puliti a ogni commit e di
-nuovo sul codice del tag.
+e la **`v0624-chiusura`** con la riga stantia. Contratto JS del binding (`npm test` sull'addon
+costruito sul commit del REPORT): **78 pass, 0 falliti**. `cargo fmt --all --check`,
+`cargo clippy --all-targets --locked -- -D warnings` e `cargo deny check` puliti a ogni commit, e
+di nuovo sull'albero del commit del REPORT.
 
 **La caccia** (`CACCIABASE=a52f86f`, l'intera fase). Nella tappa 3, tre corse: quattro rossi
 corretti (`4cf188e`), zero, e uno della famiglia del taglio, dichiarato (`51a1f11`). Nella Fine
@@ -255,13 +255,18 @@ cura.
 Release; Homun: gli SHA qui sotto e in `per-homun.md` — **tutti i dispositivi insieme**
 (`sync/13`), `NOT_GRANTED` nella mappa `DAL_CODE` dell'interfaccia prima di armare il giudice.
 
-**La build sul tag.** Il tag `fase-v0.7.0`, annotato e solo locale, è spostato su questa pagina
-(stava su `d761aa8`, mai pubblicato: gli SHA del 4 dicembre al mattino, costruiti lì, non valgono
-più). `scripts/build-sha.sh` col repo sul tag: gli SHA nel commit che segue; il contratto JS
-sull'addon del tag (`npm test`) è lo stesso della Fine fase — 78 test, il binding non è cambiato —,
-e la corsa sul tag nuovo sta in quel commit. Il tag resta lì: quel commit è sola documentazione.
-L'addon porta nel marchio il commit della build (`ENGRAMMA_BUILD_COMMIT`), e solo una build sul
-commit del REPORT ridà quegli SHA.
+**La build sul tag.** Il tag `fase-v0.7.0`, annotato e solo locale, **è ancora su `d761aa8` e va
+spostato su `9a7d946`**, il commit del REPORT della tappa correttiva (mai pubblicato: gli SHA del
+4 dicembre al mattino, costruiti su `d761aa8`, non valgono più). Lo sposta una persona — il
+terminale dell'agente non può cancellare un tag (una regola di permesso), e una forma equivalente
+non è stata usata senza il via libera di nessuno —:
+`git tag -f -a fase-v0.7.0 -m "fase v0.7.0: gli attori e le concessioni — chi può fare che cosa su quale cella" 9a7d946`.
+La build di `9a7d946`, albero pulito (`scripts/build-sha.sh`, che stamperà `(tag: fase-v0.7.0)`
+solo dopo lo spostamento; l'addon porta nel marchio il solo commit, quindi gli SHA non cambiano):
+`engramma.darwin-arm64.node` 58 728 344 B, `d63a71cb…4eabe4`; `index.js` 36 452 B,
+`2c3e6d68…6600f0`; `index.d.ts` 43 494 B, `051318f0…f67b09` (era 33 689 B nella v0.6.24). Rispetto
+alla Fine fase cambia il solo `.node` (motore diverso); il contratto JS su quell'addon (`npm test`,
+una corsa sola): **78 pass, 0 falliti**. Solo una build su `9a7d946` ridà questi SHA.
 
 **Il disco.** Mai sotto i 13 GB liberi (il 3 dicembre: 16 dopo la seconda caccia e la build
 dell'addon, 13 sotto la suite finale — mai sotto i 12): l'incrementale di debug via due volte,
@@ -273,7 +278,8 @@ la generazione; una corsa della suite partita in debug per errore — il risulta
 andato perso, ed è corsa accanto a quella in release — fermata a mano, e
 `cargo clean --profile dev` con la cartella esplicita ne ha tolto 8,9 GB; e una seconda suite,
 partita per errore accanto a quella pulita, fermata subito: aspettava il lucchetto della build e
-non ha corso nulla. A fine tappa **56 GB liberi, `target` 7,6 GB**.
+non ha corso nulla. Lo stesso errore, poi, con `npm test` — tre corse una accanto all'altra,
+fermate e rifatte da sola —: buona la corsa sola. A fine tappa **56 GB liberi, `target` 7,7 GB**.
 
 ## v0.6.24 — dalla quarantena si esce solo per decisione, anche annullando
 
