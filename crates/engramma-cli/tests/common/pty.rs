@@ -92,7 +92,8 @@ impl Pty {
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut size,
+                // a raw pointer: macOS asks `*mut winsize`, Linux `*const`
+                std::ptr::addr_of_mut!(size),
             )
         };
         assert_eq!(rc, 0, "openpty");
