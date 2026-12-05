@@ -9,6 +9,7 @@ mod mailboxcli;
 mod output;
 mod review;
 mod synccli;
+mod update;
 
 // v0.4.4 (P1) → v0.4.5 (P2): the executable picks the allocator, and it
 // picks it PER PLATFORM: mimalloc on macOS (the system allocator keeps
@@ -107,6 +108,11 @@ enum Command {
     Disconnect {
         /// The client, by id
         client: String,
+    },
+    /// Update engramma itself with the release installer (v0.7.0.1)
+    Self_ {
+        #[command(subcommand)]
+        action: SelfAction,
     },
     /// Manage cells
     Cell {
@@ -447,6 +453,17 @@ enum Command {
         /// `search`/`fetch` tools its connectors want
         #[arg(long)]
         compat: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SelfAction {
+    /// Take the newest release and install it over this one
+    Update {
+        /// Only say whether a newer version is out: exit 0 when this is the
+        /// newest, 10 when one is out
+        #[arg(long)]
+        check: bool,
     },
 }
 
@@ -1023,11 +1040,28 @@ pub(crate) fn print_json(v: &serde_json::Value) {
 }
 
 fn main() -> ExitCode {
+    // v0.7.0.1: the client of the updater brought rustls a second provider
+    // of cryptography (aws-lc-rs) next to `ring`, the one this binary always
+    // spoke — and a rustls with two cannot pick one on its own. `ring` is
+    // the process's, as it was before: no road of the binary finds the
+    // choice missing.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
-    match run(&cli) {
+    // v0.7.0.1: the check for a newer version starts before the command
+    // does its work, and is said at its end (update.rs)
+    let notice = update::Notice::start(&cli);
+    let result = run(&cli);
+    if let Some(notice) = notice {
+        notice.finish();
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("engramma: {e}");
+            // a command that said it all and ends with a code of its own
+            // says nothing more
+            if !e.message.is_empty() {
+                eprintln!("engramma: {e}");
+            }
             ExitCode::from(e.code.clamp(1, 255) as u8)
         }
     }
@@ -1065,6 +1099,9 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             },
         ),
         Command::Disconnect { client } => connect::disconnect(cli, client),
+        Command::Self_ { action } => match action {
+            SelfAction::Update { check } => update::self_update(cli, *check),
+        },
         Command::Cell { action } => run_cell(cli, action),
         Command::Add {
             file,
@@ -3095,6 +3132,10 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
             // The configuration follows the choice: <root>/config.json now
             // embeds with this model (remote embedders are configured by
             // writing the file by hand, see docs/cli.md).
+            // v0.7.0.1: surgically — the file is the root's and says more
+            // than the embedder now (`update_check`): what else is written
+            // there stays, and a file that is not plain JSON is left as it
+            // is (said), never written over.
             let cfg_path = root(cli).join("config.json");
             let cfg = engramma_embed::config::EmbedderConfig {
                 kind: "builtin".into(),
@@ -3104,11 +3145,21 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
                 dim: None,
                 max_tokens: None,
             };
-            std::fs::write(
-                &cfg_path,
-                serde_json::to_string_pretty(&serde_json::json!({ "embedder": cfg }))
-                    .unwrap_or_default(),
-            )?;
+            let shown = cfg_path.display().to_string();
+            let mut doc = connect::jsonfile::JsonFile::load(&cfg_path).map_err(|e| match e {
+                connect::jsonfile::ReadError::Io(e) => CliError::internal(format!("{shown}: {e}")),
+                other => CliError::usage(format!(
+                    "{shown} is {other}: take your notes out of it by hand, then `engramma \
+                     model use` again — nothing was written"
+                )),
+            })?;
+            doc.set(
+                &[],
+                "embedder",
+                serde_json::to_value(&cfg).unwrap_or_default(),
+            )
+            .map_err(|e| CliError::usage(format!("{shown} is not a configuration: {e}")))?;
+            doc.write()?;
             if cli.json {
                 print_json(&serde_json::json!({
                     "model": spec.model_id(),

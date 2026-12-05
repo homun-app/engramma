@@ -51,7 +51,9 @@ fn status_says_when_the_binary_is_gone() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(/* t */), text);
     let v = m.json(&["connect", "--status", "--json"]);
     assert_eq!(v["version"], VERSION);
-    assert_eq!(v["update"], Value::Null);
+    // the update check is off in a proof that does not ask for it
+    // (`Machine::cmd`, v0.7.0.1): said, not guessed
+    assert_eq!(v["update"]["state"], "off", "{v}");
     let clients = v["clients"].as_array().unwrap(/* t */);
     assert_eq!(clients.len(), 1, "Cursor alone is on this computer: {v}");
     let row = &clients[0];

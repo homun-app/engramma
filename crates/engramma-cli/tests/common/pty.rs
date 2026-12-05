@@ -3,7 +3,9 @@
 //! A pseudo-terminal, for the proofs that `connect` asks before it writes.
 //! The CLI runs with a pty as stdin, stdout and stderr — and as its
 //! controlling terminal, as a terminal window gives — and the test types
-//! into it and reads what it draws.
+//! into it and reads what it draws. `on_stderr` puts the terminal on
+//! stderr alone and a pipe on stdout (v0.7.0.1): the proof that the notice
+//! of an update goes to one stream and never to the other.
 //!
 //! A key is typed only when the CLI is ready to read one: a prompt that
 //! reads keys puts the terminal in raw mode (no echo), and puts it back
@@ -14,7 +16,7 @@
 #![allow(dead_code)]
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -29,6 +31,24 @@ pub struct Pty {
     out: Arc<Mutex<Vec<u8>>>,
     stop: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
+    /// stdout when it is a pipe — the terminal is stderr's alone
+    /// ([`Pty::on_stderr`]); drained as it fills.
+    stdout: Option<JoinHandle<Vec<u8>>>,
+}
+
+/// A run under a terminal, ended: how, what the terminal showed, and what
+/// stdout carried when it was a pipe of its own.
+pub struct Ended {
+    pub status: ExitStatus,
+    pub terminal: String,
+    pub stdout: Vec<u8>,
+}
+
+impl Ended {
+    /// stdout as text.
+    pub fn said(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
 }
 
 /// The request of `ioctl` that makes a terminal the controlling one, in
@@ -46,6 +66,17 @@ fn tiocsctty() -> libc::c_ulong {
 impl Pty {
     /// Run `cmd` under a terminal.
     pub fn spawn(cmd: &mut Command) -> Self {
+        Self::start(cmd, false)
+    }
+
+    /// Run `cmd` with stderr on a terminal and stdout on a pipe (stdin is
+    /// nothing): the proof that a word goes to one stream and not to the
+    /// other.
+    pub fn on_stderr(cmd: &mut Command) -> Self {
+        Self::start(cmd, true)
+    }
+
+    fn start(cmd: &mut Command, stderr_alone: bool) -> Self {
         let mut master: RawFd = 0;
         let mut slave: RawFd = 0;
         let mut size = libc::winsize {
@@ -67,22 +98,44 @@ impl Pty {
         assert_eq!(rc, 0, "openpty");
         // SAFETY: both were just created by openpty and are owned from here on
         let (master, slave) = unsafe { (File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        let stdin = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
-        let stdout = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
-        cmd.stdin(stdin).stdout(stdout).stderr(Stdio::from(slave));
+        if stderr_alone {
+            cmd.stdin(Stdio::null()).stdout(Stdio::piped());
+        } else {
+            let stdin = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
+            let stdout = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
+            cmd.stdin(stdin).stdout(stdout);
+        }
+        cmd.stderr(Stdio::from(slave));
         // SAFETY: between fork and exec, in the child alone: a session of
         // its own, and the pty as its controlling terminal (what /dev/tty
-        // resolves to) — as forkpty(3) does it
+        // resolves to) — as forkpty(3) does it. On the descriptor that
+        // carries the terminal: stdin, or stderr when the terminal is
+        // stderr's alone (stdin is nothing there, and has no ioctl).
+        let ctty = if stderr_alone {
+            libc::STDERR_FILENO
+        } else {
+            libc::STDIN_FILENO
+        };
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 libc::setsid();
-                if libc::ioctl(libc::STDIN_FILENO, tiocsctty(), 0) != 0 {
+                if libc::ioctl(ctty, tiocsctty(), 0) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
             });
         }
-        let child = cmd.spawn().expect(/* t */ "the CLI runs under a terminal");
+        let mut child = cmd.spawn().expect(/* t */ "the CLI runs under a terminal");
+        // a stdout that is a pipe is drained as it fills: a lot of output
+        // would otherwise wait for a reader that only comes when it ends
+        let stdout = child.stdout.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                use std::io::Read as _;
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                buf
+            })
+        });
         let out = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let reader = {
@@ -90,6 +143,7 @@ impl Pty {
             let out = Arc::clone(&out);
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
+                use std::io::Read as _;
                 let mut buf = [0_u8; 4096];
                 while !stop.load(Ordering::Relaxed) {
                     match master.read(&mut buf) {
@@ -108,6 +162,7 @@ impl Pty {
             out,
             stop,
             reader: Some(reader),
+            stdout,
         }
     }
 
@@ -168,11 +223,32 @@ impl Pty {
 
     /// Wait for the CLI to end (killed past the deadline), then for the
     /// terminal to drain: its exit and everything it showed.
-    pub fn finish(mut self) -> (ExitStatus, String) {
+    pub fn finish(self) -> (ExitStatus, String) {
+        let ended = self.ended(false);
+        (ended.status, ended.terminal)
+    }
+
+    /// As [`Pty::finish`], with what stdout carried when it was a pipe of
+    /// its own ([`Pty::on_stderr`]); empty when the terminal carried it too.
+    pub fn finish_both(self) -> Ended {
+        self.ended(false)
+    }
+
+    /// Stop the CLI — a server that would not end on its own — and drain
+    /// the terminal.
+    pub fn stop(self) -> Ended {
+        self.ended(true)
+    }
+
+    fn ended(mut self, kill: bool) -> Ended {
         let deadline = Instant::now() + Duration::from_secs(60);
         let status = loop {
             if let Some(status) = self.child.try_wait().expect(/* t */ "the child") {
                 break status;
+            }
+            if kill {
+                let _ = self.child.kill();
+                break self.child.wait().expect(/* t */ "the child, stopped");
             }
             if Instant::now() > deadline {
                 let _ = self.child.kill();
@@ -192,7 +268,29 @@ impl Pty {
             }
             self.stop.store(true, Ordering::Relaxed);
         }
-        (status, self.output())
+        let stdout = self
+            .stdout
+            .take()
+            .and_then(|drain| drain.join().ok())
+            .unwrap_or_default();
+        Ended {
+            status,
+            terminal: self.output(),
+            stdout,
+        }
+    }
+}
+
+impl Drop for Pty {
+    /// A proof that ends before the CLI does — a deadline, a panic — takes
+    /// the CLI with it: no proof leaves an `engramma` behind, waiting on a
+    /// terminal nobody holds.
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 

@@ -286,7 +286,9 @@ fn mode_of(path: &Path) -> Option<u32> {
 
 /// A file written whole: created, filled, flushed to the disk, with the
 /// permissions of the one it replaces (a new file gets the usual ones).
-fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+/// Also the write of the root's own files (v0.7.0.1: the cache of the
+/// update check, with a mode of its own).
+pub(crate) fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -304,7 +306,7 @@ fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
 }
 
 /// What a rename leaves for the folder to remember: said when it cannot.
-fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
 }
 

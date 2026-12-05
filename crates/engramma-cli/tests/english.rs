@@ -20,6 +20,8 @@
 //! one failure a gate must not have.
 
 mod common;
+#[path = "common/update_server.rs"]
+mod update_server;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1053,6 +1055,9 @@ fn cli_session(gate: &mut Gate, dir: &Path) -> PathBuf {
     let nobody_env = [
         ("HOME", home.to_str().unwrap(/* t */)),
         ("PATH", bin.to_str().unwrap(/* t */)),
+        // v0.7.0.1: the update check is off — the surfaces of the update
+        // have a server of the gate's own, in `cli_update`
+        ("ENGRAMMA_NO_UPDATE_CHECK", "1"),
     ];
     s.with_env("connect --status", &["connect", "--status"], &nobody_env, 0);
     s.with_env(
@@ -2085,6 +2090,177 @@ fn mcp_http(gate: &mut Gate, dir: &Path, root: &Path) {
 // the gate
 // ---------------------------------------------------------------------------
 
+/// The update (v0.7.0.1): what `self update` says with and without a
+/// receipt, what `--check` answers, what `--status` says of the version —
+/// with a server of the gate's own on the loopback: GitHub is never read
+/// from a proof. A fake HOME, and the session's root for the file of the
+/// check.
+fn cli_update(gate: &mut Gate, root: &Path) {
+    use update_server::{Mode, Release, newer_than, tag_of};
+    let mut s = Session { root, gate };
+    let current = env!("CARGO_PKG_VERSION");
+    let newer = newer_than(current);
+    let tag = tag_of(&newer);
+    let server = update_server::Server::start(Mode::List(vec![
+        Release::new(&tag).with_notes("sync-rules: 999\n"),
+    ]));
+    let api = server.api();
+    // a HOME without a receipt
+    let home = root.parent().unwrap(/* t */).join("no-receipt");
+    std::fs::create_dir_all(&home).unwrap(/* t */);
+    let home = home.to_str().unwrap(/* t */).to_string();
+    let env = [
+        ("HOME", home.as_str()),
+        ("ENGRAMMA_UPDATE_API_URL", api.as_str()),
+    ];
+
+    s.run("self --help", &["self", "--help"], 0);
+    s.run("self (no subcommand)", &["self"], 2);
+    s.with_env("self update (no receipt)", &["self", "update"], &env, 3);
+    s.with_env(
+        "self update --json (no receipt)",
+        &["self", "update", "--json"],
+        &env,
+        3,
+    );
+    s.with_env(
+        "self update --check (a version is out)",
+        &["self", "update", "--check"],
+        &env,
+        10,
+    );
+    s.with_env(
+        "self update --check --json (a version is out)",
+        &["self", "update", "--check", "--json"],
+        &env,
+        10,
+    );
+    let off = [
+        ("HOME", home.as_str()),
+        ("ENGRAMMA_UPDATE_API_URL", api.as_str()),
+        ("ENGRAMMA_NO_UPDATE_CHECK", "1"),
+    ];
+    s.with_env(
+        "connect --status (the check is off)",
+        &["connect", "--status"],
+        &off,
+        0,
+    );
+    s.with_env(
+        "connect --status --json (the check is off)",
+        &["connect", "--status", "--json"],
+        &off,
+        0,
+    );
+    s.with_env(
+        "connect --status (a version is out)",
+        &["connect", "--status"],
+        &env,
+        0,
+    );
+    s.with_env(
+        "connect --status --json (a version is out)",
+        &["connect", "--status", "--json"],
+        &env,
+        0,
+    );
+
+    // at the newest
+    server.set(Mode::List(vec![Release::new(&format!("v{current}"))]));
+    let _ = std::fs::remove_file(root.join("update-check.json"));
+    s.with_env("self update (at the newest)", &["self", "update"], &env, 0);
+    s.with_env(
+        "self update --json (at the newest)",
+        &["self", "update", "--json"],
+        &env,
+        0,
+    );
+    s.with_env(
+        "self update --check (at the newest)",
+        &["self", "update", "--check"],
+        &env,
+        0,
+    );
+    let _ = std::fs::remove_file(root.join("update-check.json"));
+    s.with_env(
+        "connect --status (at the newest)",
+        &["connect", "--status"],
+        &env,
+        0,
+    );
+
+    // nothing learned: said, and not hidden
+    server.set(Mode::Status(
+        403,
+        "{\"message\": \"API rate limit exceeded\"}".into(),
+    ));
+    let _ = std::fs::remove_file(root.join("update-check.json"));
+    s.with_env(
+        "self update --check (a rate limit)",
+        &["self", "update", "--check"],
+        &env,
+        4,
+    );
+    s.with_env(
+        "connect --status (a rate limit)",
+        &["connect", "--status"],
+        &env,
+        0,
+    );
+
+    // a receipt for another binary
+    let prefix = Path::new(&home).join(".cargo");
+    std::fs::create_dir_all(&prefix).unwrap(/* t */);
+    let receipt = Path::new(&home).join(".config").join("engramma-cli");
+    std::fs::create_dir_all(&receipt).unwrap(/* t */);
+    let receipt = receipt.join("engramma-cli-receipt.json");
+    let said = serde_json::json!({
+        "binaries": ["engramma"], "cdylibs": [],
+        "install_prefix": prefix.display().to_string(),
+        "provider": {"source": "cargo-dist", "version": "0.34.0"},
+        "source": {"app_name": "engramma-cli", "name": "engramma", "owner": "homun-app", "release_type": "github"},
+        "version": current, "modify_path": true,
+    });
+    server.set(Mode::List(vec![Release::new(&tag)]));
+    std::fs::write(&receipt, serde_json::to_string_pretty(&said).unwrap(/* t */)).unwrap(/* t */);
+    let _ = std::fs::remove_file(root.join("update-check.json"));
+    s.with_env(
+        "self update (not the installed binary)",
+        &["self", "update"],
+        &env,
+        2,
+    );
+    s.with_env(
+        "self update --json (not the installed binary)",
+        &["self", "update", "--json"],
+        &env,
+        2,
+    );
+    // a receipt that cannot be read
+    std::fs::write(&receipt, "{ not a receipt").unwrap(/* t */);
+    s.with_env(
+        "self update (a receipt that cannot be read)",
+        &["self", "update"],
+        &env,
+        4,
+    );
+
+    // `model use` writes the root's config.json: one that is not JSON is
+    // said, and left alone (v0.7.0.1 — the file keeps the update switch)
+    let dir = root.parent().unwrap(/* t */).join("model-use");
+    cli(&dir, &["init"], None, &[]);
+    std::fs::write(dir.join("config.json"), "{ // mine\n}\n").unwrap(/* t */);
+    let mut s = Session {
+        root: &dir,
+        gate: s.gate,
+    };
+    s.run(
+        "model use (a config.json that is not JSON)",
+        &["model", "use", "granite-embedding-97m-multilingual-r2"],
+        2,
+    );
+}
+
 #[test]
 fn everything_a_user_or_a_client_reads_is_english() {
     let dir = common::test_dir();
@@ -2094,5 +2270,6 @@ fn everything_a_user_or_a_client_reads_is_english() {
     review_page(&mut gate, dir.path(), &root);
     mcp_http(&mut gate, dir.path(), &root);
     cli_devices(&mut gate, &root);
+    cli_update(&mut gate, &root);
     gate.finish();
 }

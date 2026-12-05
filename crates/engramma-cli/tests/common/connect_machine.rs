@@ -22,12 +22,14 @@ use serde_json::Value;
 pub const BIN: &str = env!("CARGO_BIN_EXE_engramma");
 
 /// A fake computer: `…/engramma-test-XXXX/home with space`, a `bin` that is
-/// the whole PATH, a `logs` folder.
+/// the whole PATH, a `logs` folder, a `tmp` for whatever a run puts in a
+/// temporary folder (the updater's download: nothing lands in the real one).
 pub struct Machine {
     pub _dir: tempfile::TempDir,
     pub home: PathBuf,
     pub bin: PathBuf,
     pub logs: PathBuf,
+    pub tmp: PathBuf,
 }
 
 /// What a fake CLI answers.
@@ -69,7 +71,8 @@ impl Machine {
         let home = dir.path().join("home with space");
         let bin = dir.path().join("bin");
         let logs = dir.path().join("logs");
-        for p in [&home, &bin, &logs] {
+        let tmp = dir.path().join("tmp");
+        for p in [&home, &bin, &logs, &tmp] {
             std::fs::create_dir_all(p).unwrap(/* t */);
         }
         Self {
@@ -77,6 +80,7 @@ impl Machine {
             home,
             bin,
             logs,
+            tmp,
         }
     }
 
@@ -97,11 +101,57 @@ impl Machine {
     }
 
     /// The command, under the fake HOME and the fake PATH, without a
-    /// terminal (stdin is `/dev/null`).
+    /// terminal (stdin is `/dev/null`), and **with the update check off**
+    /// (v0.7.0.1): a proof that does not ask for the check never finds the
+    /// network — the ones that do use [`Machine::update_cmd`].
     pub fn cmd(&self) -> Command {
+        let mut cmd = self.base();
+        cmd.env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+        cmd
+    }
+
+    /// The command with the update check speaking with `api` — the base of a
+    /// releases API on the loopback (`common/update_server.rs`) — and its
+    /// switch unset: the notice runs where a terminal is.
+    pub fn update_cmd(&self, api: &str) -> Command {
+        let mut cmd = self.base();
+        cmd.env("ENGRAMMA_UPDATE_API_URL", api);
+        cmd
+    }
+
+    /// A run of [`Machine::update_cmd`], with more environment on it.
+    pub fn update_run(&self, api: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let mut cmd = self.update_cmd(api);
+        cmd.args(args);
+        for (name, value) in env {
+            cmd.env(name, value);
+        }
+        cmd.output().expect(/* t */ "the CLI runs")
+    }
+
+    /// Its `--json` twin, parsed: a run that must exit 0.
+    pub fn update_json(&self, api: &str, args: &[&str], env: &[(&str, &str)]) -> Value {
+        let mut all = args.to_vec();
+        if !all.contains(&"--json") {
+            all.push("--json");
+        }
+        let out = self.update_run(api, &all, env);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`{all:?}`\nstdout: {}\nstderr: {}",
+            out.stdout_lossy(),
+            out.stderr_lossy()
+        );
+        serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("`{all:?}`: not JSON: {e}\n{}", out.stdout_lossy()))
+    }
+
+    fn base(&self) -> Command {
         let mut cmd = Command::new(BIN);
         cmd.env("HOME", &self.home)
             .env("PATH", &self.bin)
+            .env("TMPDIR", &self.tmp)
             .env_remove("ENGRAMMA_ROOT")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("COPILOT_HOME")

@@ -28,7 +28,9 @@ mod clients;
 mod detect;
 mod entry;
 mod identity;
-mod jsonfile;
+// v0.7.0.1: the root's own `config.json` is written the same way (`model
+// use`, main.rs)
+pub(crate) mod jsonfile;
 mod plan;
 mod report;
 
@@ -674,26 +676,38 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
             ),
         ));
     }
+    // v0.7.0.1: the version — from the file of the update check when a check
+    // completed within the day, asked now otherwise (update.rs). It never
+    // makes a root.
+    let update = super::update::status(&root);
     if cli.json {
         crate::print_json(&json!({
             "version": version,
             "binary": wanted.bin.display().to_string(),
             "root": root.display().to_string(),
             "cells": wanted.cells,
-            "update": serde_json::Value::Null,
+            "update": update.json(),
             "clients": rows,
         }));
         return Ok(());
     }
+    let update_line = match &update.state {
+        super::update::State::Off(super::update::Off::Config(file)) => format!(
+            "update: check off, {} says `update_check: false`",
+            tilde(file, m)
+        ),
+        _ => update.line(),
+    };
     println!("engramma {version} at {}", tilde(&wanted.bin, m));
     println!(
-        "root: {} · memory: {} · update: not checked yet",
+        "root: {} · memory: {} · {}",
         if root.is_dir() {
             tilde(&root, m)
         } else {
             "none (connect creates it)".to_string()
         },
-        wanted.cells.join(", ")
+        wanted.cells.join(", "),
+        update_line
     );
     for line in lines {
         println!("{line}");
