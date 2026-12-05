@@ -137,6 +137,113 @@ nome (il punto 4 di sopra dice perché non si lancia una CLI per mostrarla); un 
 un symlink (scelta 4); una CLI V1 di OpenCode, che non conosce `--global` — fallisce, e la riga
 dice il comando da fare a mano.
 
+## v0.7.0.1 — aggiornare (tappa 2: `engramma self update` e l'avviso), e la fine fase
+
+2026-12-05. Base `main` @ `a6e009a` (la tappa 1, approvata); esce come **`0.7.0-beta.3`**.
+Sempre senza motore: schema, formato delle operazioni, ALPN `sync/13`, contratti MCP e JS non
+cambiano, e **l'addon Node è lo stesso** (gli SHA non sono stati ricalcolati). Le dipendenze sono
+`8781bb4`, il codice `74648d1` e `f8b3ff1`, le docs `252692a`, la versione `647d149`.
+
+**La struttura.** `crates/engramma-cli/src/update/`, cinque moduli: `releases.rs` — il modello
+puro (una release, il canale, `latest_for`, il cambio delle regole della sync); `github.rs` —
+l'unica richiesta e la lettura della risposta; `cache.rs` — `<root>/update-check.json`, `0600`,
+scritto intero; `mod.rs` — l'avviso e `connect --status`; `install.rs` — `self update`.
+
+**Le scelte del revisore.**
+- *8, `self update` con la ricevuta* — tenuta. Cosa è «fuori» lo decide **la stessa richiesta
+  dell'avviso**: i due non possono dirsi diversamente. Il canale è quello di npm (`latest` e
+  `next`): un binario su una `-beta` segue le pre-release, uno stabile solo le stabili — finché
+  esistono solo `-beta` vale la frase della spec, e quando esce una stabile nessuno resta su una
+  beta. **Lo sha256 è il controllo dell'installer**: axoupdater scarica `engramma-cli-installer.sh`,
+  l'installer scarica l'archivio e lo rifiuta se l'hash non è quello che cargo-dist vi ha
+  scritto; Engramma non ne verifica di suoi. Senza ricevuta (3) o con la ricevuta di un altro
+  binario (2) non si tocca niente; `--check` risponde e basta (0, o 10).
+- *7, l'avviso* — tenute tutte le regole; **cambiato il mezzo**: non un filo del comando, ma un
+  processo che il comando lascia dietro di sé. *Misurato a mano, con la rete vera:* una richiesta
+  all'API impiega 0,28–0,5 s (curl: 0,50–1,12 s), `engramma cell list` finisce in 0,05 s e la
+  grazia era di 0,1 s: il filo moriva col comando prima di scrivere il file (restava
+  `attempted_at`, mai `checked_at`) e l'avviso arrivava solo a un comando lento. Ora il comando
+  non aspetta niente e non dice niente; il controllo è `engramma self update --check` in un
+  processo suo (stessa radice, nessuno stream, finisce da solo entro 1,5 s anche con la rete
+  appesa) e **l'avviso è del comando dopo**. Un controllo che non finisce lascia il tentativo a
+  registro: per un'ora non ne parte un altro.
+
+**Trovato facendo.** (1) **axoupdater porta aws-lc-rs.** «Senza OpenSSL, solo rustls» regge
+(`cargo tree -i openssl-sys` non trova nulla), ma axoupdater 0.10.3 → axoasset 2.0 → reqwest 0.13
+con `default-tls`, cioè rustls col provider **aws-lc-rs** (C, costruito da cmake o cc: 2 min 38 s
+la prima build). Con due provider rustls non ne sceglie uno: `main` installa `ring` come provider
+del processo (com'era prima), e il client dell'updater lo chiede per nome, con le radici Mozilla.
+26 crate entrano nel lock; l'alternativa (axoupdater 0.9.1 con reqwest 0.12 e ring) ne porta 34,
+due reqwest, e non ha `set_client` né `modify_path`. `deny` resta verde senza eccezioni nuove.
+(2) **`model use` riscriveva `config.json`** col solo embedder: avrebbe cancellato
+`update_check: false` — ora scrive chirurgicamente (il `jsonfile` di `connect`) e un file che non
+è JSON resta com'è, detto. (3) **`/releases/latest` di GitHub risponde 404** finché esistono solo
+pre-release: si legge la lista (una pagina di dieci, con l'`ETag` della risposta prima) e si
+sceglie. (4) **Tre `engramma connect` orfani** dei terminali delle prove della tappa 1 giravano
+dalle 14:43 (cwd `crates/engramma-cli`, nice 19): terminati; `Pty` ora ha un `Drop` che porta
+via la CLI. (5) **Il carico**: due `tr` e `atuin` al 100% da trenta ore (non di Engramma) hanno
+tenuto il load sopra 8 quasi per tutta la tappa; le corse sono partite nelle discese.
+
+**Le prove.** Nate col codice, e rosse tre volte per difetti veri prima di restare verdi (con
+`--json` due documenti in stdout; il server finto che rispondeva alla richiesta del tag con la
+lista; un `ETag` che non cambiava col contenuto). Verdi: **16 prove della CLI**
+(`tests/update_check.rs` 11, `tests/self_update.rs` 5: le 8 della spec e 8 in più) e **15 di
+unità** dei moduli. Ogni prova parla con un server suo su loopback (`common/update_server.rs`:
+le liste, il tag, l'installer scaricato, un 403, una connessione che non risponde e conta quelle
+che se ne vanno) sotto una HOME e un `PATH` finti: `Machine::cmd` spegne il controllo per tutti i
+proof di `connect`, quelli dell'aggiornamento lo accendono con `ENGRAMMA_UPDATE_API_URL`. Il
+terminale è di stderr da solo (`Pty::on_stderr`): stdout resta una pipe e si prova che l'avviso
+va a uno e non all'altro. `self update` vero **non è mai stato eseguito**: è provato con un
+installer finto, servito dal server della prova, che scrive un segno nella cartella della prova e
+null'altro; il binario sotto prova è confrontato con se stesso prima e dopo. Il cancello inglese
+legge 189 superfici (quelle nuove: `self`, `--check`, `--json`, `--status` con la versione,
+`model use` su un file che non è JSON).
+
+**A mano, una volta** — HOME finta `engramma-test-manual-*`, **la rete vera**: una GET in
+lettura all'API di GitHub, l'unica volta che Engramma è uscito in rete in questa fase. Nessun
+self update reale, sotto nessuna HOME:
+
+```
+$ engramma connect --status
+engramma 0.7.0-beta.3 at ~/Projects/Bot/engramma/target/debug/engramma
+root: ~/.engramma · memory: default · update: engramma 0.7.0-beta.3 is the latest
+$ engramma self update --check
+engramma 0.7.0-beta.3 is the latest                     → exit 0
+$ engramma cell list                                   → under a terminal, the first of the day: 0.106 s
+default
+$ grep checked_at ~/.engramma/update-check.json        → a second later: the check left behind ended
+  "checked_at": 1796487169,
+$ engramma cell list                                   → the command after: nothing is out
+default
+```
+
+L'API vera ha listato 9 release (da `v0.7.0-beta.2` a `v0.6.17-beta.1`: tutte pre-release, ognuna
+col suo installer) e dato un `ETag` vero; nessuna porta la riga `sync-rules`. Il binario a
+`0.7.0-beta.3` è davanti a tutte: l'avviso non può dirsi, per ora, che con la versione finta.
+
+**Fine fase.** La versione `0.7.0-beta.3` va insieme in `Cargo.toml`, nel `Cargo.toml` della CLI,
+in `package.json` e nel suo lock, in `Cargo.lock` e nel test di `--version` (gli stessi sette file
+della release precedente). Il CHANGELOG ha `[0.7.0-beta.3]` in inglese, in parole d'utente.
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` e
+`cargo deny check` sono puliti; `openssl-sys` non è nell'albero. La suite del workspace con
+`PROPTEST_RNG_SEED=20261124` (compreso `engramma-core --test test_folder_names`), corsa dal revisore
+alla chiusura: **990 prove in 108 binari, nessuna rossa**. Il binario release è 69,2 MB.
+Il disco: prima 40 GB liberi e `target` 15 GB; dopo la build release `target` a 29 GB, riportato a
+15 GB con `cargo sweep --maxsize 15GB` (cartella esplicita): 24 GB liberi (il resto l'hanno preso
+processi fuori da Engramma).
+
+**Le domande al revisore.** (1) **Il processo lasciato dietro**: vale la pena o torna il filo,
+con l'avviso solo ai comandi lenti? (2) **aws-lc-rs**: si tiene (26 crate, un provider in più
+morto) o si scende ad axoupdater 0.9 (34 crate, due reqwest)? (3) **Le note di `v0.7.0-beta.3`
+devono portare `sync-rules: 13`** (`docs/fasi.md`): nessuna release finora ce l'ha, e chi oggi
+aggiorna da una `0.6.x` non è avvisato che le regole della sync sono cambiate. (4) Il README
+ancora nomina `v0.6.17-beta.1` nel comando d'installazione e `0.6.17-beta.1` nello Status: non
+l'ho toccato, è della release. (5) La dimensione del binario con aws-lc-rs non è stata misurata.
+
+**Fuori da questa fase:** il sito; il bundle `.mcpb`; i client remoti; Windows e i Mac Intel; e
+per l'aggiornamento, il `self update` vero contro una release vera (lo sarà dalla prima release
+dopo questa), un binario raggiunto da un symlink, la firma di macOS.
+
 ## v0.7.0 — gli attori e le concessioni: chi può fare che cosa su quale cella
 
 2026-12-04. Base `main` @ `a52f86f`; esce come `0.7.0-beta.1`. Tre tappe, ognuna rivista

@@ -811,11 +811,12 @@ Updates the binary with the release installer — the one of cargo-dist that
 `~/.config/engramma-cli/engramma-cli-receipt.json`).
 
 1. **What is out.** One `GET` to the releases API of GitHub — the same
-   request the notice makes, so the two cannot disagree. The release to
-   install is the newest of the binary's channel that is newer than this
-   one and carries the installer: a binary on a `-beta` follows the
-   prereleases (while only `-beta` versions exist, everybody does), a
-   binary on a stable version is offered stable versions only.
+   request the notice makes, so the two cannot disagree — asked now,
+   whatever the file of an earlier check says. The release to install is
+   the newest of the binary's channel that is newer than this one and
+   carries the installer: a binary on a `-beta` follows the prereleases
+   (while only `-beta` versions exist, everybody does), a binary on a
+   stable version is offered stable versions only.
 2. **The receipt.** axoupdater reads it. **No receipt** (`cargo install`, a
    build of a checkout): nothing is touched, and the command says why, with
    the two ways to take the new version — its installer, `cargo install`
@@ -870,8 +871,9 @@ update, gets a check.
 - `outdated`: a release of the channel is newer. `check`: the run was a
   `--check`.
 - `updated`: `null` until an install happened, `true` after.
-- `receipt`: the installer's receipt is there; `installed_binary`: it is
-  for the binary that is running.
+- `receipt`: the installer's receipt is there (`null` until it was looked
+  for, when nothing could be learned); `installed_binary`: it is for the
+  binary that is running.
 - `installer`: the shell installer of the new release; `install_prefix`:
   where the installer was told to put the binary.
 - `error`, `by_hand`: when the command stopped — why, and the commands to
