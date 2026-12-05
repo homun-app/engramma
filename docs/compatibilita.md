@@ -43,7 +43,7 @@ vicenda**, prima che una sola operazione si muova. Il rifiuto è doppio:
 l'ALPN della connessione è `engramma/sync/13` (il numero è la versione
 delle regole di materializzazione) e l'handshake muore lì; e l'`hello`
 dentro `engramma-sync/src/protocol.rs` rifiuta ogni versione che non sia
-`PROTOCOL_VERSION` (12). Le regole diverse derivano stati diversi dalle
+`PROTOCOL_VERSION` (13). Le regole diverse derivano stati diversi dalle
 stesse operazioni: rifiutarsi è l'unica risposta sicura.
 
 Cosa vede l'utente (il servizio dice chi aggiornare):
@@ -93,13 +93,15 @@ silenzio a una forma vecchia.
 ## Il contratto MCP
 
 I nomi e gli argomenti degli strumenti di `docs/mcp.md` sono stabili per
-tutta la serie `0.6.x-beta`: `memory_search`, `memory_get`,
-`memory_neighbors`, `memory_tags`, `memory_timeline` (lettura) e
-`memory_propose` (scrittura, solo con `--write`). Un cambiamento
+tutta la serie beta: `memory_search`, `memory_get`, `memory_neighbors`,
+`memory_tags`, `memory_timeline` (lettura), `memory_propose` (scrittura,
+solo con `--write`) e, dalla v0.7.0, `memory_grants` e
+`memory_request_grant` (lo strumento legge le proprie concessioni e ne
+chiede; nessuno strumento concede). Un cambiamento
 rompente — un nome che sparisce, un argomento che cambia significato — si
 annuncia nel `CHANGELOG.md` prima di uscire. La prova:
-`crates/engramma-cli/tests/mcp.rs` inchioda la `tools/list` ai cinque
-strumenti di lettura, con i loro schemi, e l'isolamento delle celle.
+`crates/engramma-cli/tests/mcp.rs` inchioda la `tools/list` — ogni
+strumento, col suo schema — e l'isolamento delle celle.
 
 ## Cosa non è promesso
 
