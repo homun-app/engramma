@@ -711,6 +711,12 @@ binary that exists («binary gone», with the command that mends it), and
 where the entry is. It reads: no CLI runs, no data root is born. The first
 line says the version.
 
+Claude Code keeps a **local** scope for every project: an `engramma` entry
+there — what `claude mcp add` writes without `--scope user` — wins, in that
+project, over the user-scope one `connect` writes. `connect` and `--status`
+say so, with the projects and the `claude mcp remove engramma` to run in
+each (`also_in` in the JSON), and never touch them.
+
 ### `engramma disconnect <client>`
 
 Takes the client's entry away — by its CLI when it has a remove

@@ -928,6 +928,52 @@ fn connect_does_not_mistake_cursors_cli_for_vs_code() {
     );
 }
 
+/// An `engramma` entry Claude Code keeps in the LOCAL scope of a project
+/// wins there over the user-scope one `connect` writes — it is what its
+/// command writes without `--scope user`. Said in the summary and in
+/// `--status`, with the way; never touched.
+#[test]
+fn connect_says_when_older_entries_hide_in_projects() {
+    // a computer where Claude Code holds an `engramma` entry in one project
+    let computer = || {
+        let m = Machine::new();
+        m.fake("claude", Fake::Claude);
+        let one = m.folder("proj/one");
+        let two = m.folder("proj/two");
+        let doc = json!({
+            "projects": {
+                one.display().to_string(): { "mcpServers": { "engramma": { "command": "/old/engramma", "args": [] } } },
+                two.display().to_string(): { "mcpServers": { "other": {} } },
+            },
+            "mcpServers": {},
+        });
+        std::fs::write(m.home.join(".claude.json"), doc.to_string()).unwrap(/* t */);
+        m
+    };
+    let m = computer();
+    let file = m.home.join(".claude.json");
+    let before = std::fs::read(&file).unwrap(/* t */);
+    let said = words(&m.ok(&["connect", "--status"]));
+    assert!(
+        said.contains("1 other project holds an `engramma` entry of its own (local scope)")
+            && said.contains("claude mcp remove engramma")
+            && said.contains("~/proj/one"),
+        "{said}"
+    );
+    assert!(!said.contains("~/proj/two"), "{said}");
+    // said, not touched
+    assert_eq!(std::fs::read(&file).unwrap(/* t */), before);
+    let said = words(&m.ok(&["connect", "--yes", "--client", "claude-code"]));
+    assert!(
+        said.contains("1 other project holds") && said.contains("~/proj/one"),
+        "{said}"
+    );
+    // the JSON twin
+    let m = computer();
+    let v = m.json(&["connect", "--yes", "--client", "claude-code", "--json"]);
+    assert_eq!(row(&v, "claude-code")["also_in"], json!(["~/proj/one"]));
+}
+
 /// `engramma init` ends by saying what comes next — and its JSON stays
 /// what it was.
 #[test]

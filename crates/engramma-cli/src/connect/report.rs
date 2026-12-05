@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::clients::Client;
 use super::detect::{Machine, tilde};
-use super::entry::Entry;
+use super::entry::{Entry, NAME};
 use super::identity::Identity;
 use super::plan::{Action, Written};
 
@@ -96,6 +96,9 @@ pub struct Row {
     pub at: Option<PathBuf>,
     /// How the entry is written, for the words.
     pub how: String,
+    /// The projects where another `engramma` entry of this client hides
+    /// and wins over the one connect writes.
+    pub shadows: Vec<String>,
     /// A dry run's own lines: the command that would run, the diff that
     /// would land.
     pub preview: Vec<String>,
@@ -111,6 +114,27 @@ impl Row {
             Action::Refuse => "refuse",
         }
     }
+}
+
+/// The entries of a client that hide elsewhere and win there: said under
+/// the client's line, with the way to take them away.
+pub fn shadow_lines(name: &str, shadows: &[String], remove: &str) -> Vec<String> {
+    if shadows.is_empty() {
+        return Vec::new();
+    }
+    let one = shadows.len() == 1;
+    let mut out = vec![format!(
+        "  ⚠ {name}: {} other project{} hold{} an `engramma` entry of {} own (local scope) — \
+         there {} win{} over this one. In each, `{remove}`:",
+        shadows.len(),
+        if one { "" } else { "s" },
+        if one { "s" } else { "" },
+        if one { "its" } else { "their" },
+        if one { "it" } else { "they" },
+        if one { "s" } else { "" },
+    )];
+    out.extend(shadows.iter().map(|p| format!("      {p}")));
+    out
 }
 
 /// The whole run.
@@ -309,6 +333,17 @@ impl Report {
                     }
                 }
             }
+            // the entries of this client that hide elsewhere, and win there
+            if !row.shadows.is_empty() {
+                out.extend(shadow_lines(
+                    row.client.name,
+                    &row.shadows,
+                    &format!(
+                        "{} mcp remove {NAME}",
+                        row.client.program_name().unwrap_or("claude")
+                    ),
+                ));
+            }
         }
         out.push(self.count_line());
         out.extend(self.closed_lines());
@@ -388,6 +423,7 @@ impl Report {
                     "identity": row.identity.as_ref().map(|i| i.actor.clone()),
                     "grants": row.identity.as_ref().map(|i| i.holds.clone()),
                     "asked": row.identity.as_ref().map(|i| i.asked.clone()),
+                    "also_in": row.shadows,
                     "restart": row.client.restart,
                     "error": error,
                     "by_hand": by_hand,

@@ -45,7 +45,7 @@ use clients::{CLIENTS, Client, Container};
 use detect::{Machine, tilde};
 use entry::{Entry, NAME, Wanted, shell_word};
 use plan::{Action, Current, Failure, Seen};
-use report::{NotDone, Outcome, Report, Row};
+use report::{NotDone, Outcome, Report, Row, shadow_lines};
 
 /// The flags of `connect`.
 pub struct ConnectArgs<'a> {
@@ -428,6 +428,7 @@ fn planned_report(
                 identity: None,
                 at: s.current.at().map(ToOwned::to_owned),
                 how: s.how(m),
+                shadows: s.shadows.clone(),
                 preview: if dry_run {
                     preview(s, m, wanted)
                 } else {
@@ -630,6 +631,7 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
             "how": s.how(m),
             "grants": holds,
             "error": error,
+            "also_in": s.shadows,
         }));
         let name = s.client.padded();
         let mark = if unreadable || gone.is_some() {
@@ -663,6 +665,14 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
             words.push("not connected".to_string());
         }
         lines.push(format!("{mark} {name}{}", words.join(" · ")));
+        lines.extend(shadow_lines(
+            s.client.name,
+            &s.shadows,
+            &format!(
+                "{} mcp remove {NAME}",
+                s.client.program_name().unwrap_or("claude")
+            ),
+        ));
     }
     if cli.json {
         crate::print_json(&json!({

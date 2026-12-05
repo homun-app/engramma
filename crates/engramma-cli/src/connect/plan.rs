@@ -86,6 +86,11 @@ pub struct Seen {
     /// Its CLI, when it is in the PATH.
     pub program: Option<PathBuf>,
     pub current: Current,
+    /// Where else an `engramma` entry of this client hides — and wins
+    /// over the one `connect` writes (Claude Code: the local scope of a
+    /// project, which is what its command writes without `--scope user`).
+    /// Said, never touched: `connect` changes what is its own.
+    pub shadows: Vec<String>,
 }
 
 /// What connect would do with a client.
@@ -147,7 +152,34 @@ pub fn see(client: &'static Client, m: &Machine) -> Option<Seen> {
         client,
         program,
         current: read_current(client, m),
+        shadows: shadows(client, m),
     })
+}
+
+/// Where else an `engramma` entry hides and wins: Claude Code keeps the
+/// local scope of every project in `~/.claude.json`, under the project's
+/// folder — and a definition there beats the one of the user scope. The
+/// projects whose entry is there, as a person writes their folder.
+fn shadows(client: &Client, m: &Machine) -> Vec<String> {
+    if client.id != "claude-code" {
+        return Vec::new();
+    }
+    let Some(path) = m.under_home(".claude.json") else {
+        return Vec::new();
+    };
+    let Ok(doc) = JsonFile::load(&path) else {
+        return Vec::new();
+    };
+    let Some(projects) = doc.get(&["projects"]).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = projects
+        .iter()
+        .filter(|(_, v)| v.get("mcpServers").is_some_and(|s| s.get(NAME).is_some()))
+        .map(|(folder, _)| tilde(Path::new(folder), m))
+        .collect();
+    found.sort();
+    found
 }
 
 /// What the client holds: the first of its files that holds the entry
