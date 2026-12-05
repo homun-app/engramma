@@ -11,6 +11,11 @@
 //! A terminal here is a pseudo-terminal on **stderr alone**
 //! (`pty::Pty::on_stderr`): stdout is a pipe of its own, so a proof can say
 //! that the notice went to one and not to the other.
+//!
+//! The command that starts a check does not wait for it: it leaves it
+//! behind (`engramma self update --check`, in a process of its own) and
+//! says nothing; the notice is for the command after, which reads the file.
+//! So a proof runs a command, waits for the file, and runs another.
 
 mod common;
 #[path = "common/connect_machine.rs"]
@@ -91,6 +96,59 @@ fn serving(
     shown(&out)
 }
 
+/// Wait until a check completed after `after`: the file the one left
+/// behind wrote.
+fn wait_for_the_file(path: &std::path::Path, after: u64) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Ok(file) = read_json_quiet(path)
+            && let Some(at) = file["checked_at"].as_u64()
+            && at > after
+        {
+            return file;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the check left behind did not end"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A JSON file as text, parsed — `Err` when it is not there (yet).
+fn read_json_quiet(path: &std::path::Path) -> Result<Value, ()> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or(())
+}
+
+/// Wait until the server got `n` requests.
+fn wait_until_asked(s: &Server, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while s.requests().len() < n {
+        assert!(
+            Instant::now() < deadline,
+            "{} of {n} requests arrived",
+            s.requests().len()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Wait until `n` connections the server left hanging went away.
+fn wait_until_gone(s: &Server, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while s.gone() < n {
+        assert!(
+            Instant::now() < deadline,
+            "{} of {n} checks left behind ended",
+            s.gone()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Move the instants of the cache back in time.
 fn age_the_file(m: &Machine, back: u64) {
     let path = cache_of(m);
@@ -101,13 +159,6 @@ fn age_the_file(m: &Machine, back: u64) {
         }
     }
     std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap(/* t */)).unwrap(/* t */);
-}
-
-/// What `connect --status` prints, with this environment on it.
-fn status_of(m: &Machine, s: &Server, env: &[(&str, &str)]) -> String {
-    let out = m.update_run(&s.api(), &["connect", "--status"], env);
-    assert!(out.status.success(), "{}", out.stderr_lossy());
-    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// The shortest of a few runs: the time of a command at its best.
@@ -124,10 +175,18 @@ fn quickest(before: impl Fn(), run: impl Fn() -> Duration) -> Duration {
     best
 }
 
+/// What `connect --status` prints, with this environment on it.
+fn status_of(m: &Machine, s: &Server, env: &[(&str, &str)]) -> String {
+    let out = m.update_run(&s.api(), &["connect", "--status"], env);
+    assert!(out.status.success(), "{}", out.stderr_lossy());
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 /// A completed check stands a day in the root — `0600`, with the answer —
 /// and the commands after it read the file: one request, however many run.
-/// Twenty-five hours later the file is stale, and one more request is made
-/// (a conditional one: a `304` keeps the list).
+/// The command that starts it says nothing and waits nothing: the notice
+/// is for the command after. Twenty-five hours later the file is stale, and
+/// one more request is made (a conditional one: a `304` keeps the list).
 #[test]
 fn update_check_runs_at_most_once_a_day() {
     let newer = newer_than(VERSION);
@@ -135,15 +194,15 @@ fn update_check_runs_at_most_once_a_day() {
     let cache = cache_of(&m);
     assert!(!cache.exists(), "no check, no file");
 
-    // the first command of the day asks, and says it at its end
+    // the first command of the day leaves a check behind, and says nothing:
+    // stdout and stderr are its own
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
     assert_eq!(out, "default\n", "stdout is the command's own");
-    assert_eq!(
-        err,
-        notice(&newer),
-        "the notice is on stderr, and nowhere else"
-    );
+    assert!(err.is_empty(), "nothing is known yet: {err}");
+
+    // the check ends by itself: one request, and the file with the answer
+    let file = wait_for_the_file(&cache_of(&m), 0);
     let asked = s.api_requests();
     assert_eq!(asked.len(), 1, "one request: {asked:?}");
     assert_eq!(asked[0].method, "GET");
@@ -170,14 +229,13 @@ fn update_check_runs_at_most_once_a_day() {
         std::fs::metadata(&cache).unwrap(/* t */).permissions().mode() & 0o777,
         0o600
     );
-    let file = read_json(&cache);
     assert!(file["checked_at"].is_u64(), "{file}");
     assert!(file["attempted_at"].is_u64(), "{file}");
     assert_eq!(file["releases"][0]["version"], newer);
     let etag = file["etag"].as_str().unwrap(/* t */).to_string();
     assert!(etag.starts_with("W/\"list-"), "a tag of the answer: {file}");
 
-    // the day: read, not asked over — and said again
+    // the day: read, not asked over — and said from now on, on stderr only
     for _ in 0..2 {
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
@@ -197,11 +255,15 @@ fn update_check_runs_at_most_once_a_day() {
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
     assert_eq!(out, "default\n");
-    assert_eq!(err, notice(&newer));
+    assert_eq!(
+        err,
+        notice(&newer),
+        "what the old file said is said while the new check is on its way"
+    );
+    let file = wait_for_the_file(&cache_of(&m), aged);
     let asked = s.api_requests();
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert_eq!(asked[1].header("if-none-match"), Some(etag.as_str()));
-    let file = read_json(&cache);
     assert_eq!(
         file["releases"][0]["version"], newer,
         "a 304 keeps the list"
@@ -212,9 +274,39 @@ fn update_check_runs_at_most_once_a_day() {
     );
 }
 
+/// The check left behind is the same command on the same root — the root
+/// the command was given, not the one of HOME.
+#[test]
+fn the_check_left_behind_reads_the_root_it_was_given() {
+    let newer = newer_than(VERSION);
+    let m = Machine::new();
+    let s = Server::start(Mode::List(vec![Release::new(&tag_of(&newer))]));
+    let root = m.home.join("a root of its own");
+    m.cmd()
+        .args(["--root", root.to_str().unwrap(/* t */), "init"])
+        .output()
+        .expect(/* t */ "the CLI runs");
+    let mut cmd = m.update_cmd(&s.api());
+    cmd.args(["--root", root.to_str().unwrap(/* t */), "cell", "list"])
+        .env("TERM", "xterm");
+    let ended = pty::Pty::on_stderr(&mut cmd).finish_both();
+    assert!(ended.status.success(), "{}", ended.said());
+    assert!(ended.terminal.trim().is_empty());
+    let file = root.join("update-check.json");
+    assert_eq!(
+        wait_for_the_file(&file, 0)["releases"][0]["version"],
+        newer,
+        "in the root it was given"
+    );
+    assert!(
+        !m.home.join(".engramma").exists(),
+        "and the root of HOME is not born for it"
+    );
+}
+
 /// Never in the commands a program reads — `--json`, an MCP server — nor
 /// in the ones that do not end (`sync serve`, the review page, the
-/// mailbox): nothing is printed, and nothing is asked.
+/// mailbox): nothing is printed, and nothing is asked — not even behind.
 #[test]
 fn update_check_never_prints_in_mcp_or_json() {
     let newer = newer_than(VERSION);
@@ -264,15 +356,18 @@ fn update_check_never_prints_in_mcp_or_json() {
     assert!(ok);
     assert_eq!(out, "no mailbox configured\n");
     assert!(err.is_empty(), "{err}");
+    // and none left a check behind: a while after, nothing was asked
+    std::thread::sleep(Duration::from_millis(700));
     assert!(
         s.requests().is_empty(),
         "none of them reached the network: {:?}",
         s.requests()
     );
+    assert!(!cache_of(&m).exists(), "and no file was written");
 }
 
-/// Without a terminal there is no notice — and no request: a script never
-/// finds Engramma on the network.
+/// Without a terminal there is no notice — and no request, none left
+/// behind: a script never finds Engramma on the network.
 #[test]
 fn update_check_never_prints_without_a_tty() {
     let newer = newer_than(VERSION);
@@ -286,8 +381,9 @@ fn update_check_never_prints_without_a_tty() {
 }
 
 /// A network that does not answer does not make the command slow: it ends
-/// within a fifth of a second of its own time. The attempt is on record,
-/// and the next command does not start another.
+/// within a fifth of a second of its own time. The checks left behind wait
+/// for their answer up to their timeout, then end by themselves; the
+/// attempt is on record, and the next command does not start another.
 #[test]
 fn update_check_does_not_delay_the_command() {
     let (m, _) = staged(vec![]);
@@ -322,16 +418,28 @@ fn update_check_does_not_delay_the_command() {
         slow < own + Duration::from_millis(200),
         "with a network that hangs the command took {slow:?}, on its own {own:?}"
     );
-    // the attempt is on record, nothing was learned
-    let file = read_json(&cache);
-    assert!(file["checked_at"].is_null(), "{file}");
-    assert!(file["attempted_at"].is_u64(), "{file}");
-    // and the next command does not start another
+
+    // the checks left behind asked, and are waiting — they are not the
+    // command
+    wait_until_asked(&hanging, 5);
     assert_eq!(
         hanging.requests().len(),
         5,
         "one a run, while the file was taken away"
     );
+    let left = Instant::now();
+    wait_until_gone(&hanging, 5);
+    assert!(
+        left.elapsed() < Duration::from_secs(10),
+        "each ends by itself within its timeout: {:?}",
+        left.elapsed()
+    );
+
+    // the attempt is on record, nothing was learned
+    let file = read_json(&cache);
+    assert!(file["checked_at"].is_null(), "{file}");
+    assert!(file["attempted_at"].is_u64(), "{file}");
+    // and the next command does not start another
     let (out, err, ok) = under_a_terminal(&m, &hanging.api(), &["cell", "list"]);
     assert!(ok);
     assert_eq!(out, "default\n");
@@ -344,8 +452,9 @@ fn update_check_does_not_delay_the_command() {
 }
 
 /// Offline, or refused by a rate limit: no output, no error, the command
-/// ends as it would. The one that asks out loud — `--status` — says it
-/// could not, and ends well all the same.
+/// ends as it would, and the check left behind ends without a word. The one
+/// that asks out loud — `--status` — says it could not, and ends well all
+/// the same.
 #[test]
 fn update_check_is_silent_offline_and_on_rate_limit() {
     let (m, s) = staged(vec![]);
@@ -381,6 +490,14 @@ fn update_check_is_silent_offline_and_on_rate_limit() {
             "the attempt is on record: {file}"
         );
     }
+    wait_until_asked(&s, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        s.api_requests().len(),
+        1,
+        "the rate limit was asked once: not again within the hour"
+    );
+
     // `--status` says it could not — and ends well
     let out = m.update_run(&s.api(), &["connect", "--status"], &[]);
     assert!(out.status.success());
@@ -398,18 +515,24 @@ fn update_check_is_silent_offline_and_on_rate_limit() {
     assert_eq!(v["update"]["state"], "failed", "{v}");
     assert_eq!(v["update"]["latest"], Value::Null, "{v}");
     assert_eq!(v["update"]["reason"], "the releases API answered 403");
+
     // an answer that is not the list is the same silence
     s.set(Mode::Status(200, "{\"message\": \"not a list\"}".into()));
-    let _ = std::fs::remove_file(cache_of(&m));
+    let m = Machine::new();
+    m.ok(&["init"]);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
     assert_eq!(out, "default\n");
     assert!(err.is_empty(), "{err}");
+    std::thread::sleep(Duration::from_millis(700));
+    let file = read_json(&cache_of(&m));
+    assert!(file["checked_at"].is_null(), "{file}");
+    assert!(file["attempted_at"].is_u64(), "{file}");
 }
 
 /// `ENGRAMMA_NO_UPDATE_CHECK=1`, or `"update_check": false` in the root's
-/// `config.json`: no notice, no request. `--status` says the check is off;
-/// the commands that ask out loud still ask.
+/// `config.json`: no notice, no request, nothing left behind. `--status`
+/// says the check is off; the commands that ask out loud still ask.
 #[test]
 fn update_check_respects_the_env_and_the_config() {
     let newer = newer_than(VERSION);
@@ -424,7 +547,11 @@ fn update_check_respects_the_env_and_the_config() {
     let ended = pty::Pty::on_stderr(&mut cmd).finish_both();
     assert!(ended.status.success());
     assert!(ended.terminal.trim().is_empty(), "off: no notice");
-    assert!(s.api_requests().is_empty(), "off: no request");
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(
+        s.api_requests().is_empty(),
+        "off: no request, none left behind"
+    );
     let said = status_of(&m, &s, &[(CHECK, "1")]);
     assert!(
         said.contains(&format!("update: check off, {CHECK} is set")),
@@ -446,7 +573,8 @@ fn update_check_respects_the_env_and_the_config() {
     assert!(ok);
     assert_eq!(out, "default\n");
     assert!(err.is_empty(), "off by the config: {err}");
-    assert!(s.api_requests().is_empty());
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(s.api_requests().is_empty(), "off by the config: no request");
     let said = status_of(&m, &s, &[]);
     assert!(
         said.contains("update: check off, ~/.engramma/config.json says `update_check: false`"),
@@ -464,13 +592,19 @@ fn update_check_respects_the_env_and_the_config() {
         "a file that is read is not written"
     );
 
-    // `true`, or a value of another kind: on again
+    // `true`, or a value of another kind: on again — a check is left
+    // behind, and the notice comes with the command after
     for text in [
         "{\"embedder\": {\"kind\": \"ollama\", \"model\": \"m\"}, \"update_check\": true}",
         "{\"update_check\": 1}",
     ] {
         let _ = std::fs::remove_file(cache_of(&m));
         std::fs::write(&config, text).unwrap(/* t */);
+        let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
+        assert!(ok);
+        assert_eq!(out, "default\n");
+        assert!(err.is_empty(), "nothing is known yet: {err}");
+        wait_for_the_file(&cache_of(&m), 0);
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
         assert_eq!(out, "default\n");
@@ -537,6 +671,13 @@ fn update_notice_names_a_sync_rules_change() {
     ];
     for (release, changes) in cases {
         let (m, s) = staged(vec![release]);
+        // the command that leaves the check behind says nothing
+        let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
+        assert!(ok);
+        assert_eq!(out, "default\n");
+        assert!(err.is_empty(), "{err}");
+        wait_for_the_file(&cache_of(&m), 0);
+        // the one after says it
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
         assert_eq!(out, "default\n");
@@ -586,6 +727,10 @@ fn update_notice_names_a_sync_rules_change() {
             .without_installer(),
         Release::new(&tag_of(&newer)),
     ]);
+    let (_, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
+    assert!(ok);
+    assert!(err.is_empty());
+    wait_for_the_file(&cache_of(&m), 0);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
     assert_eq!(out, "default\n");
@@ -599,6 +744,10 @@ fn update_notice_names_a_sync_rules_change() {
         Release::new(&tag_of(&higher)).without_installer(),
         Release::new(&tag_of(&newer)),
     ]);
+    let (_, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
+    assert!(ok);
+    assert!(err.is_empty());
+    wait_for_the_file(&cache_of(&m), 0);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
     assert_eq!(out, "default\n");
@@ -616,8 +765,13 @@ fn the_notice_is_silence_at_the_newest() {
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
     assert_eq!(out, "default\n");
-    assert!(err.is_empty(), "nothing is out: {err}");
+    assert!(err.is_empty(), "nothing is known yet: {err}");
+    wait_for_the_file(&cache_of(&m), 0);
     assert_eq!(s.api_requests().len(), 1, "but it asked, once");
+    let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
+    assert!(ok);
+    assert_eq!(out, "default\n");
+    assert!(err.is_empty(), "nothing is out: {err}");
     let said = status_of(&m, &s, &[]);
     assert!(
         said.contains(&format!("update: engramma {VERSION} is the latest")),

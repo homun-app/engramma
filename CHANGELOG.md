@@ -26,14 +26,15 @@ and the Node addon is the same.
   binary that exists, and whether your version is the latest. `engramma
   disconnect <client>` takes one away and revokes what it holds.
 - **Be told when a version is out, and update.** On a terminal, at the end
-  of a command, Engramma says `engramma <new> is out (you have <old>) — run:
-  engramma self update`; when the new version changes the sync rules, it
-  says to update every device. `engramma self update` installs it through
-  the release installer, in the same place; `engramma self update --check`
-  only says whether there is one. The check is one request a day to the
-  releases API of GitHub and sends nothing of yours (README: *What Engramma
-  sends over the network*); `ENGRAMMA_NO_UPDATE_CHECK=1`, or
-  `"update_check": false` in the data root's `config.json`, turn it off.
+  of an interactive command (the one after the first of the day, which
+  leaves a short check behind), Engramma says `engramma <new> is out (you
+  have <old>) — run: engramma self update`; when the new version changes
+  the sync rules, it says to update every device. `engramma self update`
+  installs it through the release installer, in the same place; `engramma
+  self update --check` only says whether there is one. The check is one
+  request a day to the releases API of GitHub and sends nothing of yours
+  (README: *What Engramma sends over the network*); `ENGRAMMA_NO_UPDATE_CHECK=1`,
+  or `"update_check": false` in the data root's `config.json`, turn it off.
 
 ### Changed
 

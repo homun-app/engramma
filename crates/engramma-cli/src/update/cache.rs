@@ -7,10 +7,9 @@
 //! - `checked_at`: when a check last COMPLETED. For a day after it no
 //!   command asks again — the list is read from here;
 //! - `attempted_at`: when a check was last STARTED, completed or not. It is
-//!   written before the first byte is asked for, so a check that dies with
-//!   its command — a network that does not answer, a command that ends
-//!   first — is not started again by every command that follows: for an
-//!   hour;
+//!   written before the first byte is asked for, so a check that fails — a
+//!   network that does not answer, a rate limit — is not started again by
+//!   every command that follows: for an hour;
 //! - `releases`: what the API said, for every binary that reads this root.
 //!
 //! The file is the person's alone: `0600`, written whole (a temporary in

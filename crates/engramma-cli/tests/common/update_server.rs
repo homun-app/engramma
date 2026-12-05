@@ -15,9 +15,9 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -127,6 +127,9 @@ pub fn dead_port() -> u16 {
 
 struct Shared {
     stop: AtomicBool,
+    /// The connections that asked for an answer that never came and then
+    /// went away: the checks left behind that ended.
+    gone: AtomicUsize,
     requests: Mutex<Vec<Request>>,
     mode: Mutex<Mode>,
     files: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -155,6 +158,7 @@ impl Server {
         let port = listener.local_addr().expect(/* t */ "the address").port();
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
+            gone: AtomicUsize::new(0),
             requests: Mutex::new(Vec::new()),
             mode: Mutex::new(mode),
             files: Mutex::new(BTreeMap::new()),
@@ -220,6 +224,12 @@ impl Server {
             .into_iter()
             .filter(|r| r.path.starts_with("/api/v3/"))
             .collect()
+    }
+
+    /// How many of the connections left hanging went away: a check that
+    /// waited for an answer that never came, and ended.
+    pub fn gone(&self) -> usize {
+        self.shared.gone.load(Ordering::Relaxed)
     }
 }
 
@@ -324,12 +334,22 @@ fn answer(mut stream: TcpStream, shared: &Shared) {
                 }
                 Mode::Status(code, body) => (code, "application/json", body.into_bytes(), None),
                 Mode::Hang => {
-                    // never an answer: the connection stays until the server goes
+                    // never an answer. The connection stays until the one
+                    // that asked lets it go — it ended — or the server goes.
+                    stream.set_nonblocking(true).ok();
                     let until = std::time::Instant::now() + Duration::from_secs(60);
                     while !shared.stop.load(Ordering::Relaxed) && std::time::Instant::now() < until
                     {
+                        let mut byte = [0_u8; 1];
+                        match stream.read(&mut byte) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                            Err(_) => break,
+                        }
                         std::thread::sleep(Duration::from_millis(20));
                     }
+                    shared.gone.fetch_add(1, Ordering::Relaxed);
                     return;
                 }
             }

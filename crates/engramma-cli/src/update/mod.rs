@@ -15,12 +15,15 @@
 //! after it reads the file. `ENGRAMMA_NO_UPDATE_CHECK=1`, or
 //! `"update_check": false` in the root's `config.json`, turn it off.
 //!
-//! **How it runs.** In a thread of its own, started before the command
-//! does its work, with a timeout of 1.5 s. At the end of the command the
-//! notice waits for it no longer than [`GRACE`]: a check that is not done
-//! by then dies with the command — its start is on record, and for an hour
-//! no other begins (the limit of a thread against a network that hangs;
-//! REPORT, the questions to the reviewer).
+//! **How it runs.** In a process of its own, left behind by the command:
+//! the same check as `engramma self update --check`, on the same root,
+//! heard by nobody, ended by itself within [`TIMEOUT`]. The command waits
+//! nothing for it — a network that hangs makes no command slow — and the
+//! notice is said from the command after, which reads the file. (A thread
+//! of the command was the design; measured against the real API, a check
+//! takes three to five tenths of a second and a fast command ends in a
+//! twentieth of one: the thread died with the command and the notice never
+//! came. REPORT, the choices changed.)
 //!
 //! `engramma connect --status` and `engramma self update` ask out loud:
 //! they check when the file is stale, and say.
@@ -31,8 +34,9 @@ mod install;
 pub mod releases;
 
 use std::io::IsTerminal as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::process::{Command as Process, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use semver::Version;
@@ -50,9 +54,6 @@ pub use install::self_update;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long a check may take, start to end.
 pub const TIMEOUT: Duration = Duration::from_millis(1500);
-/// How long a command waits, at its end, for a check it started and that is
-/// not done. A tenth of a second: the command is not made slow by it.
-pub const GRACE: Duration = Duration::from_millis(100);
 /// Set it, and no check runs (`1`; empty, `0` and `false` leave it on).
 pub const NO_CHECK: &str = "ENGRAMMA_NO_UPDATE_CHECK";
 /// The key of `<root>/config.json` that turns the check off: `false`.
@@ -175,23 +176,22 @@ impl Words {
     }
 }
 
-/// A check started for a run of the command, to be finished when the
-/// command ends. Dropping it without [`Notice::finish`] says nothing and
-/// saves nothing.
+/// The notice of a run of the command: what the file said when the command
+/// began, to be said at its end. Dropping it without [`Notice::finish`]
+/// says nothing.
 pub struct Notice {
-    /// The file's word, from before the check: a release that was out is
-    /// still out while the check is on its way.
+    /// The file's word: a release that was out is still out, and one just
+    /// found is for the command after (the check left behind writes the
+    /// file while this command runs).
     from_the_file: Option<Words>,
-    /// The check, when one was started.
-    check: Option<Receiver<Result<github::Answer, github::Failure>>>,
-    root: PathBuf,
 }
 
 impl Notice {
     /// Start the check for a run of the CLI — when one applies: a terminal,
     /// a command that carries the notice, the check not off, a root to keep
-    /// the file in. A fresh file, or an attempt on record, are read and not
-    /// asked over.
+    /// the file in. A fresh file, or an attempt on record, is read and not
+    /// asked over; otherwise a check is left behind (see
+    /// [`leave_a_check_behind`]).
     pub fn start(cli: &Cli) -> Option<Self> {
         if !carries(cli) || !std::io::stderr().is_terminal() {
             return None;
@@ -203,54 +203,20 @@ impl Notice {
         let mut file = cache::Cache::load(&root);
         let from_the_file = Words::about(&file.releases);
         let at = now();
-        if file.is_fresh(at) || file.on_hold(at) {
-            return Some(Self {
-                from_the_file,
-                check: None,
-                root,
-            });
+        if !file.is_fresh(at) && !file.on_hold(at) {
+            // the attempt is on record BEFORE the first byte is asked for:
+            // a check that fails is not restarted by every command that
+            // follows
+            file.attempted_at = Some(at);
+            let _ = file.save(&root);
+            leave_a_check_behind(&root);
         }
-        // the attempt is on record BEFORE the first byte is asked for: a
-        // check that dies with the command is not restarted by the next one
-        file.attempted_at = Some(at);
-        let _ = file.save(&root);
-        let etag = file.etag.clone();
-        let (say, hear) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("update-check".into())
-            .spawn(move || {
-                let _ = say.send(github::check(etag.as_deref(), TIMEOUT));
-            })
-            .ok()?;
-        Some(Self {
-            from_the_file,
-            check: Some(hear),
-            root,
-        })
+        Some(Self { from_the_file })
     }
 
-    /// The end of the command: the word — from the file, or from the check
-    /// when it is done within [`GRACE`] — on stderr, and the file written
-    /// when the check ended.
+    /// The end of the command: the word on stderr.
     pub fn finish(self) {
-        let Self {
-            from_the_file,
-            check,
-            root,
-        } = self;
-        let mut words = from_the_file;
-        if let Some(hear) = check {
-            match hear.recv_timeout(GRACE) {
-                // a check that ended: on record, for a day
-                Ok(Ok(answer)) => words = kept(&root, answer),
-                // offline, a rate limit, an answer that is not the list:
-                // silence (the attempt stays on record, for an hour)
-                Ok(Err(_)) => {}
-                // not done in time: nothing more is waited for it
-                Err(_) => {}
-            }
-        }
-        let Some(words) = words else {
+        let Some(words) = self.from_the_file else {
             return;
         };
         eprintln!("{}", words.first_line());
@@ -260,21 +226,39 @@ impl Notice {
     }
 }
 
-/// Write what a check learned, and say what it means to this binary.
-fn kept(root: &Path, answer: github::Answer) -> Option<Words> {
-    let mut file = cache::Cache::load(root);
-    match answer {
-        github::Answer::List { releases, etag } => {
-            file.releases = releases;
-            file.etag = etag;
+/// Leave a check behind: `engramma self update --check` — the same check,
+/// on the same root — in a process of its own, heard by nobody, in a group
+/// of its own. It outlives the command that left it and ends by itself
+/// within [`TIMEOUT`], writing the file; so a network that hangs makes no
+/// command slow, and a slow one does not lose the check. `false` when it
+/// could not be started: nothing is asked then, and the attempt on record
+/// holds for the hour as any other would.
+fn leave_a_check_behind(root: &Path) -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let mut command = Process::new(exe);
+    command
+        .args(["self", "update", "--check"])
+        .env("ENGRAMMA_ROOT", root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    match command.spawn() {
+        Ok(mut child) => {
+            // a thread of the command waits for it, so a command that lives
+            // long (a `watch`) does not keep a process that ended
+            std::thread::Builder::new()
+                .name("update-reaper".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                })
+                .ok();
+            true
         }
-        github::Answer::Unchanged => {}
+        Err(_) => false,
     }
-    let at = now();
-    file.checked_at = Some(at);
-    file.attempted_at = Some(at);
-    let _ = file.save(root);
-    Words::about(&file.releases)
 }
 
 /// Ask, and keep the answer: the check of the commands that ask out loud.

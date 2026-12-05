@@ -205,12 +205,14 @@ address the request comes from, as with any request. Nothing is sent to
 anybody else: the answer stays in your data root
 (`<root>/update-check.json`).
 
-The check runs on its own only **on a terminal, at the end of an
-interactive command** — never from `engramma mcp`, `sync serve`, `review`
-or `mailbox`, never with `--json`, never without a terminal: there no
-request is made at all. When you ask — `engramma self update`,
-`engramma self update --check`, `engramma connect --status` — it checks even
-with the notice off.
+The check runs on its own only **on a terminal, in an interactive
+command**: the first one of the day leaves a check behind — a process of
+its own, heard by nobody, ended within 1.5 s — and the command after says
+the result. Never from `engramma mcp`, `sync serve`, `review` or
+`mailbox`, never with `--json`, never without a terminal: there no request
+is made at all. When you ask — `engramma self update`, `engramma self
+update --check`, `engramma connect --status` — it checks even with the
+notice off.
 
 **To turn it off**: `ENGRAMMA_NO_UPDATE_CHECK=1` in the environment, or in
 the data root's `config.json`:

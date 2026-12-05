@@ -898,11 +898,14 @@ The second line only when the move changes the sync rules. Its rules:
   `<root>/update-check.json` (`0600`), and the commands after it read the
   file; twenty-four hours later a check runs again. The next request carries
   the `ETag` of the last answer, and a `304` brings no list.
-- **In a thread of its own, with a timeout of 1.5 s**, started before the
-  command does its work. At the end of the command the notice waits for it
-  at most a tenth of a second: a check that is not done by then dies with
-  the command — its start is on record, and for an hour no other begins, so
-  a network that hangs is not asked by every command.
+- **In a process of its own, left behind by the command.** The command
+  that starts a check waits nothing for it — a network that hangs makes no
+  command slow — and says nothing yet: the check is the same one as
+  `engramma self update --check`, on the same root, heard by nobody, and it
+  ends by itself within 1.5 s. **The notice is for the command after**,
+  which reads the file. A check that could not end (no network) leaves its
+  start on record, and for an hour no other begins, so a network that hangs
+  is not asked by every command.
 - **Silent when it cannot know**: offline, a rate limit (403), an answer
   that is not the list. No output, no error, the same exit code.
 - **Off** with `ENGRAMMA_NO_UPDATE_CHECK=1`, or `"update_check": false` in
