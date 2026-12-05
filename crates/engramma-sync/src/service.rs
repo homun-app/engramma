@@ -2095,7 +2095,17 @@ async fn serve_loop(
                     };
                     let book = serve::peer_addr_of_conn(&conn).ok();
                     let before = member_rows(&root).unwrap_or_default();
-                    if let Ok(report) = serve::answer_session(&root, conn).await {
+                    // the report counts what landed even when the session
+                    // breaks after it: the rows are on disk, so the guard
+                    // note, the arrivals and the registry's news below run
+                    // WHATEVER the outcome — an error used to drop them all
+                    let (report, outcome) = serve::answer_session_with_report(&root, conn).await;
+                    if let Err(e) = &outcome
+                        && trace()
+                    {
+                        eprintln!("accept: session error {e}");
+                    }
+                    {
                         // the guard learns what this session ingested and
                         // from WHOM (K1), PER CELL (v0.6.2)
                         let rows: Vec<(String, i64)> = report
@@ -2103,8 +2113,15 @@ async fn serve_loop(
                             .iter()
                             .filter_map(|c| {
                                 let id: [u8; 32] = c.sync_id.as_slice().try_into().ok()?;
-                                let name = serve::cell_name(&root, &id).ok()?;
-                                Some((name, c.received as i64))
+                                match serve::cell_name(&root, &id) {
+                                    Ok(name) => Some((name, c.received as i64)),
+                                    Err(e) => {
+                                        if trace() {
+                                            eprintln!("accept: a cell without a name: {e}");
+                                        }
+                                        None
+                                    }
+                                }
                             })
                             .collect();
                         if let Ok(mut w) = watch.lock() {
@@ -2120,8 +2137,9 @@ async fn serve_loop(
                             }
                         }
                         // the book keeps only what it has: the minimal row
-                        // when none exists
-                        if let Some(book) = book {
+                        // when none exists — and only from a session that
+                        // went through
+                        if let Some(book) = book.filter(|_| outcome.is_ok()) {
                             serve::remember_addr_if_absent(&root, &device, &book).ok();
                         }
                         // the registry this session brought: devices may

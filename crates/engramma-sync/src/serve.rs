@@ -23,7 +23,9 @@ use serde_json::json;
 
 use crate::device::{DeviceKey, hex};
 use crate::keystore::KeyStore;
-use crate::protocol::{self, SessionCtx, SyncedCell, bind_endpoint, run_answerer, run_initiator};
+use crate::protocol::{
+    self, SessionCtx, SyncedCell, bind_endpoint, run_answerer_into, run_initiator_into,
+};
 use crate::registry::DeviceRegistry;
 use crate::sharedcell::SharedCell;
 use crate::{Error, Result};
@@ -283,6 +285,21 @@ pub async fn session_with(
     peer_device: &str,
     peer_addr: &EndpointAddr,
 ) -> Result<SessionOutcome> {
+    let mut report = protocol::SessionReport::default();
+    let via = session_into(root, conn, peer_device, peer_addr, &mut report).await?;
+    Ok(SessionOutcome { report, via })
+}
+
+/// [`session_with`], counted into `report` as it goes: what landed before
+/// a failure stays in it (the rows are on disk), so the pass still counts
+/// and announces it. Returns the road on success.
+async fn session_into(
+    root: &Path,
+    conn: Connection,
+    peer_device: &str,
+    peer_addr: &EndpointAddr,
+    report: &mut protocol::SessionReport,
+) -> Result<&'static str> {
     let registry = DeviceRegistry::open(root)?;
     let dk = DeviceKey::load_or_create(root)?;
     let cells = SharedCell::all_of(root)?;
@@ -305,9 +322,12 @@ pub async fn session_with(
     };
     // a bounded session: a wedged exchange must not hang the pass (the
     // one-shot run above all — nothing else would ever unblock it)
-    let report = tokio::time::timeout(Duration::from_secs(90), run_initiator(conn.clone(), &ctx))
-        .await
-        .map_err(|_| Error::Malformed("the session did not end within 90 s".into()))??;
+    tokio::time::timeout(
+        Duration::from_secs(90),
+        run_initiator_into(conn.clone(), &ctx, report),
+    )
+    .await
+    .map_err(|_| Error::Malformed("the session did not end within 90 s".into()))??;
     // which road the session rode (the connection outlives the exchange)
     let via = via_of_conn(&conn);
     // the session ended: both sides hold the same sets — the acks move the
@@ -316,7 +336,7 @@ pub async fn session_with(
         shared.cell().record_session_ack(peer_device).ok();
     }
     remember_addr(root, peer_device, peer_addr)?;
-    Ok(SessionOutcome { report, via })
+    Ok(via)
 }
 
 /// Serve ONE inbound session (the gate already passed).
@@ -324,6 +344,29 @@ pub async fn session_with(
 /// # Errors
 /// Whatever the session fails with.
 pub async fn answer_session(root: &Path, conn: Connection) -> Result<protocol::SessionReport> {
+    let (report, outcome) = answer_session_with_report(root, conn).await;
+    outcome.map(|()| report)
+}
+
+/// Serve ONE inbound session and say what it brought WHATEVER its end: the
+/// report holds every envelope ingested before a failure (they are on
+/// disk), so the continuous service still notes the session and still
+/// announces the arrivals when the exchange breaks after them. The second
+/// value is the session's own outcome.
+pub async fn answer_session_with_report(
+    root: &Path,
+    conn: Connection,
+) -> (protocol::SessionReport, Result<()>) {
+    let mut report = protocol::SessionReport::default();
+    let outcome = answer_session_into(root, conn, &mut report).await;
+    (report, outcome)
+}
+
+async fn answer_session_into(
+    root: &Path,
+    conn: Connection,
+    report: &mut protocol::SessionReport,
+) -> Result<()> {
     let registry = DeviceRegistry::open(root)?;
     let dk = DeviceKey::load_or_create(root)?;
     let cells = SharedCell::all_of(root)?;
@@ -342,7 +385,7 @@ pub async fn answer_session(root: &Path, conn: Connection) -> Result<protocol::S
         device: &dk,
         cells: cells.iter().map(|c| c as &dyn SyncedCell).collect(),
     };
-    run_answerer(conn, &ctx).await
+    run_answerer_into(conn, &ctx, report).await
 }
 
 /// v0.7.0: the grants registry of a root, opened for a session.
@@ -428,20 +471,28 @@ pub async fn run_pass(root: &Path, endpoint: &Endpoint, skip: &[String]) -> Resu
         let mut via = None;
         let outcome = match dialed {
             Err(e) => Err(e.to_string()),
-            Ok(conn) => match session_with(root, conn, &member.device, &endpoint_addr).await {
-                Ok(session) => {
-                    for cell in &session.report.cells {
-                        let entry = per_cell.entry(cell.sync_id.clone()).or_insert((0, 0, 0, 0));
-                        entry.0 += cell.sent;
-                        entry.1 += cell.received;
-                        entry.2 += cell.refused;
-                        entry.3 += cell.unsent;
-                    }
-                    via = Some(session.via);
-                    Ok(())
+            Ok(conn) => {
+                // the counts are taken WHATEVER the session's end: what
+                // landed before a failure is on disk, and the pass says so
+                // (the peer row still says the session did not go through)
+                let mut session = protocol::SessionReport::default();
+                let outcome =
+                    session_into(root, conn, &member.device, &endpoint_addr, &mut session).await;
+                for cell in &session.cells {
+                    let entry = per_cell.entry(cell.sync_id.clone()).or_insert((0, 0, 0, 0));
+                    entry.0 += cell.sent;
+                    entry.1 += cell.received;
+                    entry.2 += cell.refused;
+                    entry.3 += cell.unsent;
                 }
-                Err(e) => Err(e.to_string()),
-            },
+                match outcome {
+                    Ok(road) => {
+                        via = Some(road);
+                        Ok(())
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            }
         };
         report.peers.push(PeerOutcome {
             name: member.name.clone(),

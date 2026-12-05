@@ -308,6 +308,22 @@ fn arrive_grants(ctx: &SessionCtx<'_>, rows: Option<&Value>) -> Result<()> {
 /// # Errors
 /// Any protocol error.
 pub async fn run_initiator(conn: Connection, ctx: &SessionCtx<'_>) -> Result<SessionReport> {
+    let mut report = SessionReport::default();
+    run_initiator_into(conn, ctx, &mut report).await?;
+    Ok(report)
+}
+
+/// The initiator's session, counted IN PLACE (the twin of
+/// [`run_answerer_into`]): `report` holds what landed even when the
+/// session fails after it.
+///
+/// # Errors
+/// Any protocol error — `report` holds what happened before it.
+pub async fn run_initiator_into(
+    conn: Connection,
+    ctx: &SessionCtx<'_>,
+    report: &mut SessionReport,
+) -> Result<()> {
     // 1. hello: version, device, our registry rows
     send_frame(
         &conn,
@@ -353,11 +369,15 @@ pub async fn run_initiator(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Ses
         }
     }
     // 3. every shared cell: offer, reconcile, exchange envelopes
-    let mut report = SessionReport::default();
     for cell in ctx.cells.iter().copied() {
-        report
-            .cells
-            .push(cell_exchange_initiator(&conn, cell).await?);
+        report.cells.push(CellReport {
+            sync_id: cell.sync_id(),
+            ..CellReport::default()
+        });
+        let row = report.cells.last_mut().expect(/* just pushed */ "the row");
+        let exchanged = cell_exchange_initiator(&conn, cell, row).await;
+        row.head = cell.head_seq();
+        exchanged?;
     }
     // 4. ack: the heads we now hold (the frontier's ack)
     send_frame(
@@ -372,7 +392,7 @@ pub async fn run_initiator(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Ses
     )
     .await?;
     let _ = recv_frame(&conn).await; // their ack, or the stream's end
-    Ok(report)
+    Ok(())
 }
 
 /// Run one full session as the ANSWERER: the caller was authorized at
@@ -381,6 +401,25 @@ pub async fn run_initiator(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Ses
 /// # Errors
 /// Any protocol error.
 pub async fn run_answerer(conn: Connection, ctx: &SessionCtx<'_>) -> Result<SessionReport> {
+    let mut report = SessionReport::default();
+    run_answerer_into(conn, ctx, &mut report).await?;
+    Ok(report)
+}
+
+/// The answerer's session, counted IN PLACE: what was ingested is in
+/// `report` the moment it is on disk, so a session that fails AFTER the
+/// envelopes landed (a receipt or the ack that cannot leave, the peer
+/// gone mid-exchange) still says what it brought. The caller reads the
+/// report whatever the result: the rows are on disk either way, and the
+/// arrivals a UI waits for must not vanish with the error.
+///
+/// # Errors
+/// Any protocol error — `report` holds what happened before it.
+pub async fn run_answerer_into(
+    conn: Connection,
+    ctx: &SessionCtx<'_>,
+    report: &mut SessionReport,
+) -> Result<()> {
     let hello = recv_frame(&conn).await?;
     if hello.get("kind").and_then(Value::as_str) != Some("hello") {
         return Err(Error::Malformed("expected hello first".into()));
@@ -414,11 +453,15 @@ pub async fn run_answerer(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Sess
         send_wraps(&conn, ctx, peer).await?;
         recv_wraps(&conn, ctx).await?;
     }
-    let mut report = SessionReport::default();
     for cell in ctx.cells.iter().copied() {
-        report
-            .cells
-            .push(cell_exchange_answerer(&conn, cell).await?);
+        report.cells.push(CellReport {
+            sync_id: cell.sync_id(),
+            ..CellReport::default()
+        });
+        let row = report.cells.last_mut().expect(/* just pushed */ "the row");
+        let exchanged = cell_exchange_answerer(&conn, cell, row).await;
+        row.head = cell.head_seq();
+        exchanged?;
     }
     // our ack closes the session; theirs closes ours
     send_frame(
@@ -433,10 +476,14 @@ pub async fn run_answerer(conn: Connection, ctx: &SessionCtx<'_>) -> Result<Sess
     )
     .await?;
     let _ = recv_frame(&conn).await; // their ack, or the stream's end
-    Ok(report)
+    Ok(())
 }
 
-async fn cell_exchange_initiator(conn: &Connection, cell: &dyn SyncedCell) -> Result<CellReport> {
+async fn cell_exchange_initiator(
+    conn: &Connection,
+    cell: &dyn SyncedCell,
+    row: &mut CellReport,
+) -> Result<()> {
     let mut_cell = cell; // one exchange, one driver
     if trace() {
         eprintln!("I: my ids {}", mut_cell.ids().len());
@@ -480,9 +527,9 @@ async fn cell_exchange_initiator(conn: &Connection, cell: &dyn SyncedCell) -> Re
         have.extend(more.have);
         my_need.extend(more.need);
         // fall through with the extended lists
-        return finish_initiator_exchange(conn, mut_cell, have, my_need).await;
+        return finish_initiator_exchange(conn, mut_cell, have, my_need, row).await;
     }
-    finish_initiator_exchange(conn, mut_cell, have, my_need).await
+    finish_initiator_exchange(conn, mut_cell, have, my_need, row).await
 }
 
 /// The initiator's tail after the RBSR math: ask for what we lack, send
@@ -492,9 +539,8 @@ async fn finish_initiator_exchange(
     mut_cell: &dyn SyncedCell,
     have: Vec<[u8; 32]>,
     my_need: Vec<[u8; 32]>,
-) -> Result<CellReport> {
-    let mut received = 0_usize;
-    let mut refused = 0_usize;
+    row: &mut CellReport,
+) -> Result<()> {
     for chunk in my_need.chunks(64) {
         send_frame(
             conn,
@@ -513,23 +559,21 @@ async fn finish_initiator_exchange(
                     .ok()
                     .and_then(|v| <[u8; 32]>::try_from(v).ok())
                 else {
-                    refused += 1;
+                    row.refused += 1;
                     continue;
                 };
                 let nonce = unb64(env["nonce"].as_str().unwrap_or(""))?;
                 let ct = unb64(env["ct"].as_str().unwrap_or(""))?;
                 match mut_cell.ingest(epoch, &id, &nonce, &ct) {
-                    Ok(()) => received += 1,
+                    Ok(()) => row.received += 1,
                     // a refusal is an event, not an error: the session goes
                     // on and the summary carries it
-                    Err(e) if refusal(&e) => refused += 1,
+                    Err(e) if refusal(&e) => row.refused += 1,
                     Err(e) => return Err(e),
                 }
             }
         }
     }
-    let mut sent = 0;
-    let mut unsent = 0;
     for chunk in have.chunks(64) {
         let envs: Vec<Value> = chunk
             .iter()
@@ -541,24 +585,18 @@ async fn finish_initiator_exchange(
             })
             .collect();
         // R4: what did not seal is counted, never dropped in silence
-        unsent += chunk.len() - envs.len();
+        row.unsent += chunk.len() - envs.len();
+        let count = envs.len();
         send_frame(
             conn,
             &json!({"kind": "envelopes", "sync_id": sync_id_json(&mut_cell.sync_id()),
                      "envs": envs}),
         )
         .await?;
-        sent += envs.len();
+        row.sent += count;
         let _ = recv_frame(conn).await; // the receipt
     }
-    Ok(CellReport {
-        sync_id: mut_cell.sync_id(),
-        sent,
-        received,
-        refused,
-        unsent,
-        head: mut_cell.head_seq(),
-    })
+    Ok(())
 }
 
 /// Is this error a gate refusal (count and go on) rather than a failure
@@ -571,7 +609,12 @@ fn refusal(e: &Error) -> bool {
     )
 }
 
-async fn cell_exchange_answerer(conn: &Connection, cell: &dyn SyncedCell) -> Result<CellReport> {
+/// One cell's exchange as the answerer, counted into `row` as it goes.
+async fn cell_exchange_answerer(
+    conn: &Connection,
+    cell: &dyn SyncedCell,
+    row: &mut CellReport,
+) -> Result<()> {
     let mut_cell = cell;
     let offer = recv_frame(conn).await?;
     if offer.get("kind").and_then(Value::as_str) != Some("cell_offer") {
@@ -594,10 +637,6 @@ async fn cell_exchange_answerer(conn: &Connection, cell: &dyn SyncedCell) -> Res
                  "reply": b64(&reply)}),
     )
     .await?;
-    let mut received = 0_usize;
-    let mut refused = 0_usize;
-    let mut unsent = 0_usize;
-    let mut sent = 0_usize;
     // the initiator may run a second round — or close at once: when the
     // reconciliation found nothing to exchange (have and need both empty)
     // the initiator's ONLY next frame is the ack. Consuming it here and
@@ -619,16 +658,8 @@ async fn cell_exchange_answerer(conn: &Connection, cell: &dyn SyncedCell) -> Res
                 )
                 .await?;
             }
-            Some("need") => {
-                let (n, u) = serve_need(conn, mut_cell, &next).await?;
-                sent += n;
-                unsent += u;
-            }
-            Some("envelopes") => {
-                let (n, r) = ingest_envelopes(conn, mut_cell, &next).await?;
-                received = n;
-                refused = r;
-            }
+            Some("need") => serve_need(conn, mut_cell, &next, row).await?,
+            Some("envelopes") => ingest_envelopes(conn, mut_cell, &next, row).await?,
             // the ack closes the session
             _ => closed = true,
         }
@@ -639,28 +670,13 @@ async fn cell_exchange_answerer(conn: &Connection, cell: &dyn SyncedCell) -> Res
                 break;
             };
             match msg.get("kind").and_then(Value::as_str) {
-                Some("need") => {
-                    let (n, u) = serve_need(conn, mut_cell, &msg).await?;
-                    sent += n;
-                    unsent += u;
-                }
-                Some("envelopes") => {
-                    let (n, r) = ingest_envelopes(conn, mut_cell, &msg).await?;
-                    received += n;
-                    refused += r;
-                }
+                Some("need") => serve_need(conn, mut_cell, &msg, row).await?,
+                Some("envelopes") => ingest_envelopes(conn, mut_cell, &msg, row).await?,
                 _ => break, // the ack closes the session
             }
         }
     }
-    Ok(CellReport {
-        sync_id: mut_cell.sync_id(),
-        sent,
-        received,
-        refused,
-        unsent,
-        head: mut_cell.head_seq(),
-    })
+    Ok(())
 }
 
 /// Serve one need lot: the envelopes of the ids we hold, and the count of
@@ -669,7 +685,8 @@ async fn serve_need(
     conn: &Connection,
     cell: &dyn SyncedCell,
     msg: &Value,
-) -> Result<(usize, usize)> {
+    row: &mut CellReport,
+) -> Result<()> {
     let ids: Vec<[u8; 32]> = msg["ids"]
         .as_array()
         .unwrap_or(&Vec::new())
@@ -686,25 +703,28 @@ async fn serve_need(
             })
         })
         .collect();
-    let unsent = ids.len() - envs.len();
+    // what could not be sealed never leaves, whatever the send does
+    row.unsent += ids.len() - envs.len();
     let count = envs.len();
     send_frame(
         conn,
         &json!({"kind": "envelopes", "sync_id": msg["sync_id"].clone(), "envs": envs}),
     )
     .await?;
-    Ok((count, unsent))
+    row.sent += count;
+    Ok(())
 }
 
-/// Ingest one envelope lot, with the receipt. Returns the ingested count
-/// and the refused count.
+/// Ingest one envelope lot, with the receipt. Each ingested or refused
+/// envelope is counted into `row` AS IT HAPPENS: the rows are on disk
+/// before the receipt is sent, and a receipt that cannot leave must not
+/// erase them from the report.
 async fn ingest_envelopes(
     conn: &Connection,
     cell: &dyn SyncedCell,
     msg: &Value,
-) -> Result<(usize, usize)> {
-    let mut n = 0;
-    let mut refused = 0;
+    row: &mut CellReport,
+) -> Result<()> {
     if let Some(envs) = msg["envs"].as_array() {
         for env in envs {
             let epoch = env["epoch"].as_u64().unwrap_or(0);
@@ -712,20 +732,20 @@ async fn ingest_envelopes(
                 .ok()
                 .and_then(|v| <[u8; 32]>::try_from(v).ok())
             else {
-                refused += 1;
+                row.refused += 1;
                 continue;
             };
             let nonce = unb64(env["nonce"].as_str().unwrap_or(""))?;
             let ct = unb64(env["ct"].as_str().unwrap_or(""))?;
             match cell.ingest(epoch, &id, &nonce, &ct) {
-                Ok(()) => n += 1,
-                Err(e) if refusal(&e) => refused += 1,
+                Ok(()) => row.received += 1,
+                Err(e) if refusal(&e) => row.refused += 1,
                 Err(e) => return Err(e),
             }
         }
     }
     send_frame(conn, &json!({"kind": "receipt"})).await?;
-    Ok((n, refused))
+    Ok(())
 }
 
 /// Send every epoch-key wrap this root holds FOR one peer device (each wrap
@@ -883,4 +903,62 @@ pub struct ReconcileOutcome {
     pub have: Vec<[u8; 32]>,
     /// The ids we lack: we ask for these.
     pub need: Vec<[u8; 32]>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cell that takes every envelope: the gate is not under test here,
+    /// the COUNT is.
+    struct Takes;
+
+    impl SyncedCell for Takes {
+        fn sync_id(&self) -> Vec<u8> {
+            vec![7; 32]
+        }
+        fn head_seq(&self) -> i64 {
+            0
+        }
+        fn ids(&self) -> Vec<(u64, [u8; 32])> {
+            Vec::new()
+        }
+        fn envelope_of(&self, _: &[u8; 32]) -> Option<(u64, Vec<u8>, Vec<u8>)> {
+            None
+        }
+        fn ingest(&self, _: u64, _: &[u8; 32], _: &[u8], _: &[u8]) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The envelopes land, THEN the receipt cannot leave (the connection is
+    /// gone): the row still says what landed. Before, the count lived in a
+    /// local returned only on success — the session's error erased the
+    /// arrivals the rows on disk had already made true, and the service
+    /// never announced them (the macOS CI's `B never said the arrival`).
+    #[tokio::test]
+    async fn a_receipt_that_cannot_leave_keeps_the_count_of_what_landed() {
+        let dir_a = tempfile::tempdir().unwrap(/* t */);
+        let dir_b = tempfile::tempdir().unwrap(/* t */);
+        let key_a = DeviceKey::load_or_create(dir_a.path()).unwrap(/* t */);
+        let key_b = DeviceKey::load_or_create(dir_b.path()).unwrap(/* t */);
+        let off = crate::relay::RelayChoice::Disabled;
+        let ep_a = bind_endpoint(&key_a, "127.0.0.1:0", &off).await.unwrap(/* t */);
+        let ep_b = bind_endpoint(&key_b, "127.0.0.1:0", &off).await.unwrap(/* t */);
+        let addr_a = ep_a.addr();
+        let accept = tokio::spawn(async move {
+            let incoming = ep_a.accept().await.expect(/* one */ "a caller");
+            (incoming.await.unwrap(/* t */), ep_a)
+        });
+        let _dialer = connect(&ep_b, addr_a).await.unwrap(/* t */);
+        let (conn, _ep_a) = accept.await.unwrap(/* t */);
+        // the answerer's side is gone before the receipt
+        conn.close(0_u32.into(), b"gone");
+        let env = json!({"id": b64(&[1; 32]), "epoch": 0, "nonce": b64(&[0; 24]), "ct": b64(b"x")});
+        let lot = json!({"kind": "envelopes", "envs": [env.clone(), env]});
+        let mut row = CellReport::default();
+        let out = ingest_envelopes(&conn, &Takes, &lot, &mut row).await;
+        assert!(out.is_err(), "the receipt cannot leave a closed connection");
+        assert_eq!(row.received, 2, "what landed is counted all the same");
+    }
 }

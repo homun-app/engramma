@@ -23,6 +23,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in between, or a failed permission change, left it readable by other
   users for good. Every opening now tightens a looser file, before any
   write.
+- **A sync session that breaks after its data landed still says what it
+  brought.** The operations a session received were counted only when the
+  whole session ended cleanly: if the connection dropped after they were
+  saved (a receipt or the closing acknowledgement that could not leave),
+  the data stayed on disk but the continuous service announced no arrival,
+  the write guard did not learn the session, and a device removed during
+  that session did not stop its own service. The counts now grow as each
+  operation is saved, on both sides of the session, and the service reads
+  them whatever the outcome.
 
 ### Security
 
