@@ -709,7 +709,12 @@ identity (`mcp:<id>`, or «anonymous (before 0.7.0)» for an entry without
 `--actor`), what the tool holds, whether the entry still points at a
 binary that exists («binary gone», with the command that mends it), and
 where the entry is. It reads: no CLI runs, no data root is born. The first
-line says the version.
+line says the version. The second says whether it is the latest: from the
+file of the update check when one completed within the day, asked now
+otherwise (at most 1.5 s; never when the check is off) — `update: 0.7.1
+is out (you have 0.7.0-beta.3) — run: engramma self update`, `update:
+0.7.0-beta.3 is the latest`, `update: check off, …` or `update: could not
+check: …` (below, [the notice](#the-notice-of-an-update)).
 
 Claude Code keeps a **local** scope for every project: an `engramma` entry
 there — what `claude mcp add` writes without `--scope user` — wins, in that
@@ -766,7 +771,11 @@ without a terminal (the plan: `result` is `planned`):
 
 ```json
 { "version": "<this version>", "binary": "/home/you/.cargo/bin/engramma",
-  "root": "/home/you/.engramma", "cells": ["default"], "update": null,
+  "root": "/home/you/.engramma", "cells": ["default"],
+  "update": { "state": "outdated", "current": "0.7.0-beta.3",
+              "latest": "0.7.1", "tag": "v0.7.1",
+              "sync_rules_change": null, "checked_at": 1790000000,
+              "reason": null },
   "clients": [
     { "id": "cursor", "name": "Cursor", "connected": true,
       "identity": "mcp:cursor", "anonymous": false, "binary_exists": true,
@@ -776,7 +785,13 @@ without a terminal (the plan: `result` is `planned`):
       "grants": { "default": ["read", "propose"] }, "error": null } ] }
 ```
 
-`grants` is `null` without a data root, or for an anonymous entry.
+`grants` is `null` without a data root, or for an anonymous entry. `update`
+is one shape, whatever was learned: `state` is `outdated`, `current`, `off`
+(the check is off: `reason` says by what) or `failed` (nothing was learned
+now and no check completed within the day: `reason` says why); `latest`,
+`tag` and `sync_rules_change` are `null` at the newest and when nothing is
+known; `checked_at` is when the answer was learned, in seconds of the Unix
+epoch.
 
 `disconnect <client> --json`: `{ "client": "cursor", "entry": "removed",
 "how": "…", "file": "…", "backup": "…", "grants": "revoked", "error": null }`
@@ -785,3 +800,122 @@ without a terminal (the plan: `result` is `planned`):
 
 In the JSON every path is absolute and real; the lines for a person write
 them `~/…`.
+
+## v0.7.0.1: self update
+
+### `engramma self update [--check]`
+
+Updates the binary with the release installer — the one of cargo-dist that
+`curl … | sh` runs (`install-path = "CARGO_HOME"`: the binary is in
+`$CARGO_HOME/bin`, and the installer leaves a receipt in
+`~/.config/engramma-cli/engramma-cli-receipt.json`).
+
+1. **What is out.** One `GET` to the releases API of GitHub — the same
+   request the notice makes, so the two cannot disagree. The release to
+   install is the newest of the binary's channel that is newer than this
+   one and carries the installer: a binary on a `-beta` follows the
+   prereleases (while only `-beta` versions exist, everybody does), a
+   binary on a stable version is offered stable versions only.
+2. **The receipt.** axoupdater reads it. **No receipt** (`cargo install`, a
+   build of a checkout): nothing is touched, and the command says why, with
+   the two ways to take the new version — its installer, `cargo install`
+   (exit `3`). **A receipt for another binary** (`target/debug/engramma`
+   while `~/.cargo/bin/engramma` is the installed one): this one is left
+   alone and that one is named (exit `2`).
+3. **The install.** axoupdater downloads that release's
+   `engramma-cli-installer.sh` — over TLS, from the address the API gives —
+   and runs it with the install prefix of the receipt; the installer speaks
+   for itself on the terminal. **The sha256 is the installer's check**: it
+   downloads the archive and refuses it unless its hash is the one
+   cargo-dist wrote into it for that release (`checksum = "sha256"` in
+   `dist-workspace.toml`). Engramma verifies no hash of its own — one
+   check, in one place.
+
+When the new version changes the sync rules — its notes carry
+`sync-rules: <n>` with a number other than the protocol this binary speaks
+(`sync/13` today) — this line comes before the install:
+
+```
+this version changes the sync rules: update every device
+```
+
+The other devices stop talking to this one until they are updated too.
+
+`--check` says only whether a version is out: `engramma <new> is out (you
+have <old>) — run: engramma self update`, or `engramma <old> is the latest`.
+
+**Exit codes**: `0` at the newest, or updated; `10` a version is out
+(`--check`); `2` this binary is not the installed one; `3` no receipt; `4`
+nothing could be learned (no network, a rate limit) or the installer
+failed — the lines say which. With `--json` the exit code stays, and the
+answer is on stdout.
+
+The switches of the notice do not touch these commands: who asks for an
+update, gets a check.
+
+### JSON
+
+`self update --json` — `--check` too, with its exit code:
+
+```json
+{ "current": "0.7.0-beta.3", "latest": "0.7.1", "tag": "v0.7.1",
+  "sync_rules_change": null, "outdated": true, "check": false,
+  "updated": true, "receipt": true, "installed_binary": true,
+  "installer": "https://github.com/homun-app/engramma/releases/download/v0.7.1/engramma-cli-installer.sh",
+  "install_prefix": "/home/you/.cargo", "error": null, "by_hand": null }
+```
+
+- `latest`, `tag`: `null` at the newest. `sync_rules_change`: the number the
+  new release declares, when it is not the one this binary speaks.
+- `outdated`: a release of the channel is newer. `check`: the run was a
+  `--check`.
+- `updated`: `null` until an install happened, `true` after.
+- `receipt`: the installer's receipt is there; `installed_binary`: it is
+  for the binary that is running.
+- `installer`: the shell installer of the new release; `install_prefix`:
+  where the installer was told to put the binary.
+- `error`, `by_hand`: when the command stopped — why, and the commands to
+  run by hand (the installer of the new release; `cargo install`).
+
+### The notice of an update
+
+On a terminal, at the end of an interactive command, when a newer release
+is out:
+
+```
+engramma 0.7.1 is out (you have 0.7.0-beta.3) — run: engramma self update
+this version changes the sync rules: update every device
+```
+
+The second line only when the move changes the sync rules. Its rules:
+
+- **Only on stderr, and only if stderr is a terminal.**
+- **Never** in `mcp`, `sync serve`, `review`, `mailbox` or `self`, and never
+  with `--json`: in those **no request is made at all**. Without a terminal
+  neither: a script, a client or a server never finds Engramma on the
+  network behind their back.
+- **A completed check a day.** The answer stays in
+  `<root>/update-check.json` (`0600`), and the commands after it read the
+  file; twenty-four hours later a check runs again. The next request carries
+  the `ETag` of the last answer, and a `304` brings no list.
+- **In a thread of its own, with a timeout of 1.5 s**, started before the
+  command does its work. At the end of the command the notice waits for it
+  at most a tenth of a second: a check that is not done by then dies with
+  the command — its start is on record, and for an hour no other begins, so
+  a network that hangs is not asked by every command.
+- **Silent when it cannot know**: offline, a rate limit (403), an answer
+  that is not the list. No output, no error, the same exit code.
+- **Off** with `ENGRAMMA_NO_UPDATE_CHECK=1`, or `"update_check": false` in
+  `<root>/config.json`. (`engramma model use` writes that file too, and
+  keeps what else is written there; a file that is not JSON is left alone.)
+- **What it sends**: the request, and nothing of yours — README, *What
+  Engramma sends over the network*.
+
+`engramma connect --status` says the same in its own words, and checks when
+the file is stale.
+
+`ENGRAMMA_UPDATE_API_URL` replaces the base of the API
+(`https://api.github.com`): **the tests alone set it**, to speak with a
+server of theirs on the loopback (`http://127.0.0.1:PORT/api/v3`). In the
+same proofs, axoupdater is told by its own `ENGRAMMA_CLI_INSTALLER_GHE_BASE_URL`
+(its variable for a GitHub Enterprise).

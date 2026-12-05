@@ -58,3 +58,21 @@ leggere. Le regole:
    altrove). Le due cartelle di `relay_cli.rs` si tolgono anche con
    `CARGO_TARGET_DIR="$TMPDIR/engramma-cli-plain" cargo clean`, quando la
    shell non lascia cancellare a mano.
+
+## La release (v0.7.0.1)
+
+**Le note di ogni release portano la riga a macchina `sync-rules: <n>`**,
+con la `PROTOCOL_VERSION` di quella versione (oggi `13`, ALPN `sync/13`):
+una riga sola, così com'è — niente elenco, niente blocco di codice, niente
+altre parole dopo il numero. La legge la CLI: `engramma` la confronta con
+la `PROTOCOL_VERSION` del suo binario e, se è diversa, l'avviso di
+aggiornamento porta la riga `this version changes the sync rules: update
+every device` (sotto `engramma <nuova> is out …`), e `engramma self update`
+la dice prima di installare. Chi non la porta è letto come «non dice»:
+l'avviso non inventa nulla — ma se una release più nuova del binario ne
+porta una diversa dalla sua, l'avviso c'è lo stesso (meglio un avviso in
+più che dispositivi che smettono di parlarsi).
+
+La riga va nel corpo della release di GitHub, scritta dal processo di
+release PRIMA di pubblicarla: l'aggiornamento automatico della versione
+precedente la legge dalle note già al primo controllo.

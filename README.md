@@ -73,6 +73,20 @@ The URL names the version on purpose: GitHub's `releases/latest` link skips
 prereleases, so while only `-beta` versions exist it points at nothing. Newer
 versions are on the [releases page](https://github.com/homun-app/engramma/releases).
 
+When a newer version is out, Engramma says so on the terminal, at the end of
+a command:
+
+```console
+$ engramma search "traslocato"
+…
+engramma 0.7.1 is out (you have 0.7.0-beta.3) — run: engramma self update
+```
+
+`engramma self update` takes it through the same installer, in the same
+place (`engramma self update --check` only says whether there is one).
+[What Engramma sends over the network](#what-engramma-sends-over-the-network)
+says what the check is, and how to turn it off.
+
 **macOS, said honestly: the binaries are not signed.** A binary installed with
 the `curl` command above does **not** get the quarantine attribute, so
 Gatekeeper does not block it — the terminal installer is the recommended
@@ -176,6 +190,45 @@ command reference is [`docs/cli.md`](docs/cli.md).
 More of the surface: time-aware queries (`--as-of`), the Markdown vault view
 (`engramma vault`), the right to be forgotten (`engramma purge`), the review
 page (`engramma review`), export/import (`engramma export`).
+
+## What Engramma sends over the network
+
+By itself, Engramma makes **one** kind of request: the update check — **one
+`GET` to the releases API of GitHub**
+(`api.github.com/repos/homun-app/engramma/releases`), **at most once a day**,
+to learn whether a newer version is out.
+
+It sends **no data of yours**: no root, no notes, no name, no identifier of
+the computer. The request carries the address of the repository, the version
+of your binary (in the `User-Agent`) and nothing else. GitHub sees the
+address the request comes from, as with any request. Nothing is sent to
+anybody else: the answer stays in your data root
+(`<root>/update-check.json`).
+
+The check runs on its own only **on a terminal, at the end of an
+interactive command** — never from `engramma mcp`, `sync serve`, `review`
+or `mailbox`, never with `--json`, never without a terminal: there no
+request is made at all. When you ask — `engramma self update`,
+`engramma self update --check`, `engramma connect --status` — it checks even
+with the notice off.
+
+**To turn it off**: `ENGRAMMA_NO_UPDATE_CHECK=1` in the environment, or in
+the data root's `config.json`:
+
+```json
+{ "update_check": false }
+```
+
+The rules of the notice, and of `self update`, are in
+[`docs/cli.md`](docs/cli.md).
+
+Everything else that touches the network is something you start: `engramma
+model pull` downloads a model from `huggingface.co`; `engramma embed` talks
+to the Ollama or OpenAI-compatible endpoint you configured; `engramma sync`
+talks to your devices — and, to find them, to n0's public relays unless you
+set your own (`--relay`) or none (`--no-relay`); `engramma self update`
+downloads the release installer from GitHub, which downloads the new
+version.
 
 ## Give your memory to Claude
 
