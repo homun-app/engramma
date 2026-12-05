@@ -30,6 +30,24 @@ axum.workspace = true
 blake3.workspace = true
 ring.workspace = true
 serde.workspace = true
+# v0.7.0.1: the list to tick of `engramma connect` — and nothing more (no
+# editor, no password, no fuzzy matcher). `console`, its terminal, honours
+# NO_COLOR, CLICOLOR=0, TERM=dumb and a redirected output by itself, and
+# reads the keys from stdin when it is a terminal: no /dev/tty, no raw mode
+# on the controlling terminal. Four crates enter the lock: dialoguer,
+# console, shell-words and encode_unicode (the last for Windows alone);
+# libc and unicode-width were there. (inquire 0.9 honours NO_COLOR too, but
+# brings crossterm or console plus bitflags, dyn-clone,
+# unicode-segmentation, and its raw mode wants /dev/tty.)
+dialoguer = { version = "0.12", default-features = false }
+# v0.7.0.1: `connect` READS Codex's config.toml (it never writes it: the
+# Codex CLI does). Already in the lock (iroh-relay); parse and serde only.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# v0.7.0.1: one `libc` call of `connect` — `killpg`, to stop a client's CLI
+# that hangs together with whatever it started — and the pseudo-terminal of
+# its proofs (`openpty`, `TIOCSCTTY`: tests/common/pty.rs). Already in the
+# lock (rusqlite, tempfile, iroh…): no crate enters it.
+libc = "0.2"
 
 # v0.4.4 (P1) → v0.4.5 (P2): the executable chooses the allocator, per
 # platform (see the workspace entry): mimalloc on macOS only — on Linux

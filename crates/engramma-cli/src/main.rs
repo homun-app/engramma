@@ -3,6 +3,7 @@
 //! `engramma`: the command line. Layout of a data root:
 //! `<root>/cells/<name>.sqlite` (default root: `~/.engramma`).
 
+mod connect;
 mod grantscli;
 mod mailboxcli;
 mod output;
@@ -80,6 +81,33 @@ struct Cli {
 enum Command {
     /// Create the data root and the default cell
     Init,
+    /// Find the MCP clients on this computer and connect them, each with its
+    /// own identity of tool (v0.7.0.1)
+    Connect {
+        /// Only these clients, by id (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        client: Vec<String>,
+        /// The memory the assistants read (comma-separated; the `default` cell)
+        #[arg(long, value_delimiter = ',')]
+        cells: Vec<String>,
+        /// The assistants only read: no proposals
+        #[arg(long)]
+        no_propose: bool,
+        /// Skip the questions (for scripts)
+        #[arg(long)]
+        yes: bool,
+        /// Show what would be written, change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Say what is connected, change nothing
+        #[arg(long, conflicts_with_all = ["yes", "dry_run", "no_propose"])]
+        status: bool,
+    },
+    /// Remove a client's entry and revoke what its tool holds (v0.7.0.1)
+    Disconnect {
+        /// The client, by id
+        client: String,
+    },
     /// Manage cells
     Cell {
         #[command(subcommand)]
@@ -808,6 +836,29 @@ fn home_root() -> Option<PathBuf> {
         .map(|h| Path::new(&h).join(".engramma"))
 }
 
+/// Create the data root and the `default` cell — what `engramma init`
+/// does, and what `connect` does when it finds no root (v0.7.0.1).
+/// Idempotent: what is there stays. Back comes the root.
+fn init_root(cli: &Cli) -> Result<PathBuf, CliError> {
+    let r = root(cli);
+    std::fs::create_dir_all(cells_dir(&r))?;
+    // v0.7.0: the grants registry is born with the root — the first
+    // act is the basic concession of «personale libero», which
+    // opens the era — and the device key with it; the cell
+    // `default` is born AFTER it, through the factory (tappa 3: the
+    // registry exists before the first cell, and the cell opens
+    // under the judge)
+    let key = engramma_sync::device::DeviceKey::load_or_create(&r)
+        .map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = grantscli::open_root_grants(&r, &key)?;
+    let default = cell_path(cli, "default")?;
+    if !default.exists() {
+        let judge = grants.handle.as_judge();
+        engramma_core::RootCells::new(&r, judge).create(&default, "default", USER_AT_CLI)?;
+    }
+    Ok(r)
+}
+
 fn cells_dir(r: &Path) -> PathBuf {
     r.join("cells")
 }
@@ -985,33 +1036,35 @@ fn main() -> ExitCode {
 fn run(cli: &Cli) -> Result<(), CliError> {
     match &cli.command {
         Command::Init => {
-            let r = root(cli);
-            std::fs::create_dir_all(cells_dir(&r))?;
-            // v0.7.0: the grants registry is born with the root — the first
-            // act is the basic concession of «personale libero», which
-            // opens the era — and the device key with it; the cell
-            // `default` is born AFTER it, through the factory (tappa 3: the
-            // registry exists before the first cell, and the cell opens
-            // under the judge)
-            let key = engramma_sync::device::DeviceKey::load_or_create(&r)
-                .map_err(|e| CliError::internal(e.to_string()))?;
-            let grants = grantscli::open_root_grants(&r, &key)?;
-            let default = cell_path(cli, "default")?;
-            if !default.exists() {
-                let judge = grants.handle.as_judge();
-                engramma_core::RootCells::new(&r, judge).create(
-                    &default,
-                    "default",
-                    USER_AT_CLI,
-                )?;
-            }
+            let r = init_root(cli)?;
             if cli.json {
                 print_json(&serde_json::json!({ "root": r.display().to_string() }));
             } else {
                 println!("initialized: {}", r.display());
+                // v0.7.0.1: from the installation to the use in a minute
+                println!("Next: engramma connect");
             }
             Ok(())
         }
+        Command::Connect {
+            client,
+            cells,
+            no_propose,
+            yes,
+            dry_run,
+            status,
+        } => connect::run(
+            cli,
+            &connect::ConnectArgs {
+                client,
+                cells,
+                no_propose: *no_propose,
+                yes: *yes,
+                dry_run: *dry_run,
+                status: *status,
+            },
+        ),
+        Command::Disconnect { client } => connect::disconnect(cli, client),
         Command::Cell { action } => run_cell(cli, action),
         Command::Add {
             file,

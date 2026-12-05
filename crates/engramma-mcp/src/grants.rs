@@ -86,6 +86,83 @@ pub struct Linked {
     pub acts: Vec<Act>,
 }
 
+/// v0.7.0.1: the linking from a CONFIGURATION, shared by the two roads that
+/// give a stdio tool its initial set — the server's first start with
+/// `--actor <label>` (`MemoryServer::link_from_config`) and `engramma
+/// connect`, which links the tool as it writes the client's entry. One
+/// function, so the two roads cannot drift: `leggi` on `cells`, `proponi`
+/// on `write`, and never more; in the preset «personale libero» a
+/// concession, in «gestisci i permessi» only a request (the tool receives
+/// nothing until a person grants it). A label already linked is the same
+/// tool: the registry finds it again under its key.
+///
+/// `note` is the concession's note, `asked` the request's. The caller
+/// decides WHETHER to call (the server does only at the first start: from
+/// then on the concessions are the person's business) and marks its judge
+/// dirty afterwards.
+///
+/// # Errors
+///
+/// When the registry refuses or cannot be written, or the label is not one.
+pub fn link_stdio_tool(
+    registry: &mut GrantRegistry,
+    signer: &dyn Signer,
+    label: &str,
+    cells: &[String],
+    write: &[String],
+    note: &str,
+    asked: &str,
+) -> anyhow::Result<Linked> {
+    if !engramma_core::grants::is_label(label) {
+        return Err(anyhow::anyhow!(
+            "`--actor {label}`: a label is lowercase letters, digits and `-` (1–32)"
+        ));
+    }
+    let now: u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let libero = registry
+        .set()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .is_libero_at(now);
+    let tool = registry
+        .link_tool(label, "stdio", None, None, signer)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut acts = Vec::new();
+    for cell in cells {
+        let mut actions = vec![Action::Leggi];
+        if write.iter().any(|w| w == cell) {
+            actions.push(Action::Proponi);
+        }
+        let body = if libero {
+            ActBody::Concedi {
+                subject: tool.id.clone(),
+                cell: Some(cell.clone()),
+                actions,
+                until_ms: None,
+                seen: vec![],
+                answers: None,
+                note: note.to_string(),
+            }
+        } else {
+            ActBody::Richiedi {
+                subject: tool.id.clone(),
+                cell: cell.clone(),
+                actions,
+                until_ms: None,
+                note: asked.to_string(),
+            }
+        };
+        acts.push(
+            registry
+                .append(body, signer)
+                .map_err(|e| anyhow::anyhow!("{e}"))?,
+        );
+    }
+    Ok(Linked { tool, acts })
+}
+
 /// Bring ONE OAuth grant into the registry — at its approval (the new
 /// CLI), or in the migration of the old ones: a tool for its client and
 /// label (the same tool again on a re-approval: the renewal is a

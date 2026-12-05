@@ -1044,6 +1044,48 @@ fn cli_session(gate: &mut Gate, dir: &Path) -> PathBuf {
     );
     s.run("grants --help", &["grants", "--help"], 0);
 
+    // --- v0.7.0.1: connect, on a computer with no assistant — a fake HOME
+    // and a fake PATH: the computer of this session is never asked
+    let nobody = dir.join("nobody");
+    let (home, bin) = (nobody.join("home"), nobody.join("bin"));
+    std::fs::create_dir_all(&home).unwrap(/* t */);
+    std::fs::create_dir_all(&bin).unwrap(/* t */);
+    let nobody_env = [
+        ("HOME", home.to_str().unwrap(/* t */)),
+        ("PATH", bin.to_str().unwrap(/* t */)),
+    ];
+    s.with_env("connect --status", &["connect", "--status"], &nobody_env, 0);
+    s.with_env(
+        "connect --status --json",
+        &["connect", "--status", "--json"],
+        &nobody_env,
+        0,
+    );
+    s.with_env(
+        "connect --dry-run (nobody to connect)",
+        &["connect", "--dry-run"],
+        &nobody_env,
+        0,
+    );
+    s.with_env(
+        "connect --yes (nobody to connect)",
+        &["connect", "--yes"],
+        &nobody_env,
+        0,
+    );
+    s.with_env(
+        "connect --client (an unknown client)",
+        &["connect", "--yes", "--client", "nope"],
+        &nobody_env,
+        2,
+    );
+    s.with_env(
+        "disconnect (an unknown client)",
+        &["disconnect", "nope"],
+        &[],
+        2,
+    );
+
     // --- the help and the errors of use ---
     s.run("--help", &["--help"], 0);
     s.run("mcp --help", &["mcp", "--help"], 0);

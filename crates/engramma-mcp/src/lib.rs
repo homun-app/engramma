@@ -357,7 +357,6 @@ impl MemoryServer {
                 "`--actor {label}`: a label is lowercase letters, digits and `-` (1–32)"
             ));
         }
-        let now = now_ms();
         let mut reg = grants
             .registry
             .lock()
@@ -370,41 +369,20 @@ impl MemoryServer {
         {
             return Ok(());
         }
-        let libero = set.is_libero_at(now);
-        let tool = reg
-            .link_tool(label, "stdio", None, None, grants.signer.as_ref())
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        for cell in names {
-            let mut actions = vec![engramma_core::Action::Leggi];
-            if write.iter().any(|w| w == cell) {
-                actions.push(engramma_core::Action::Proponi);
-            }
-            let body = if libero {
-                engramma_core::ActBody::Concedi {
-                    subject: tool.id.clone(),
-                    cell: Some(cell.clone()),
-                    actions,
-                    until_ms: None,
-                    seen: vec![],
-                    answers: None,
-                    note: format!(
-                        "linked from the configuration (`--actor {label}`): the initial set"
-                    ),
-                }
-            } else {
-                engramma_core::ActBody::Richiedi {
-                    subject: tool.id.clone(),
-                    cell: cell.clone(),
-                    actions,
-                    until_ms: None,
-                    note: format!(
-                        "asked at the linking (`--actor {label}`): the preset grants nothing implicitly"
-                    ),
-                }
-            };
-            reg.append(body, grants.signer.as_ref())
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-        }
+        // v0.7.0.1: the initial set is written by `grants::link_stdio_tool`,
+        // which `engramma connect` shares — the tool a client was connected
+        // with is already linked, and this finds it under its label
+        grants::link_stdio_tool(
+            &mut reg,
+            grants.signer.as_ref(),
+            label,
+            names,
+            write,
+            &format!("linked from the configuration (`--actor {label}`): the initial set"),
+            &format!(
+                "asked at the linking (`--actor {label}`): the preset grants nothing implicitly"
+            ),
+        )?;
         drop(reg);
         grants.handle.mark_dirty();
         Ok(())
