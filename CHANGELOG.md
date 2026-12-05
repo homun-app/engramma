@@ -17,6 +17,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `grants.db` that no later opening could read. The choice is now made
   inside the write that creates the tables, and an empty file left behind
   is created again.
+- **`grants.db` is kept private at every opening.** The file (it will hold
+  the tools' key seeds) was made readable only by its owner just once, by
+  the process that created it and after its first write: a process killed
+  in between, or a failed permission change, left it readable by other
+  users for good. Every opening now tightens a looser file, before any
+  write.
 
 ### Security
 

@@ -193,6 +193,23 @@ impl GrantRegistry {
         // several handles may share one grants.db: a write waits, not fails
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| GrantsError::Db(e.to_string()))?;
+        // the tool seeds live here (v0.7.1 hands them to the tools): the
+        // file is 0600, tightened at EVERY open and before any write (SQLite
+        // gives its journal the database file's mode) — not only by the
+        // opener that creates the tables, after its commit, where a kill or
+        // a failed chmod left it loose for good
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path)
+                .map_err(|e| GrantsError::Db(e.to_string()))?
+                .permissions()
+                .mode();
+            if mode & 0o077 != 0 {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| GrantsError::Db(e.to_string()))?;
+            }
+        }
         // the journal stays the rollback one (never WAL): every commit
         // moves the file's stamp, and the cells' judge reloads on that.
         // Freshness is decided INSIDE the write transaction, never from
@@ -201,7 +218,7 @@ impl GrantRegistry {
         // would otherwise find a file without tables. IMMEDIATE serializes
         // the first openers; the loser sees the winner's schema and creates
         // nothing.
-        let created = {
+        {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| GrantsError::Db(e.to_string()))?;
@@ -222,16 +239,6 @@ impl GrantRegistry {
                 .map_err(|e| GrantsError::Db(e.to_string()))?;
             }
             tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
-            !has_schema
-        };
-        if created {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                // the tool seeds live here (v0.7.1 hands them to the tools)
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                    .map_err(|e| GrantsError::Db(e.to_string()))?;
-            }
         }
         let found: Option<i64> = conn
             .query_row(

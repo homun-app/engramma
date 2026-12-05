@@ -1418,3 +1418,22 @@ fn an_empty_grants_file_is_born_again_and_concurrent_opens_all_succeed() {
         }
     }
 }
+
+/// v0.7.0-beta.1, found by an outside review: the 0600 of `grants.db` (the
+/// tool seeds live there) was set only by the opener that created the
+/// tables, after the commit. A process killed in between, or a failed
+/// chmod, left the file readable by others for good: no later open set it
+/// again. Every open now tightens a file that is looser than 0600.
+#[cfg(unix)]
+#[test]
+fn a_loose_grants_file_is_tightened_at_the_next_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = common::test_dir();
+    let r = GrantRegistry::open(dir.path()).unwrap(/* t */);
+    let path = r.path().to_path_buf();
+    drop(r);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap(/* t */);
+    let r = GrantRegistry::open(dir.path()).unwrap(/* t */);
+    let mode = std::fs::metadata(r.path()).unwrap(/* t */).permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "the next open tightens a loose grants.db");
+}
