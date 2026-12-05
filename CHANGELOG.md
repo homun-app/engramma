@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0-beta.3] - 2026-12-05
+
+For the beta developers — **from the installation to the use in a minute**.
+The data format, the sync rules (`sync/13`), the MCP contract and the
+binding's API are those of 0.7.0-beta.2: nothing to change on your side,
+and the Node addon is the same.
+
+### Added
+
+- **Connect your assistants with one command.** `engramma connect` finds
+  the MCP clients on your computer (Claude Code, Claude Desktop, Cursor, VS
+  Code, Codex, Gemini CLI, OpenCode — the ones that are there), asks which
+  ones to connect and configures them, each with an identity of its own: it
+  may read the cells you chose and propose notes, which wait for your
+  decision — it never writes. `engramma init` says so as its next step.
+- **See what is connected.** `engramma connect --status` says which client
+  is linked, with which identity, whether its entry still points at a
+  binary that exists, and whether your version is the latest. `engramma
+  disconnect <client>` takes one away and revokes what it holds.
+- **Be told when a version is out, and update.** On a terminal, at the end
+  of a command, Engramma says `engramma <new> is out (you have <old>) — run:
+  engramma self update`; when the new version changes the sync rules, it
+  says to update every device. `engramma self update` installs it through
+  the release installer, in the same place; `engramma self update --check`
+  only says whether there is one. The check is one request a day to the
+  releases API of GitHub and sends nothing of yours (README: *What Engramma
+  sends over the network*); `ENGRAMMA_NO_UPDATE_CHECK=1`, or
+  `"update_check": false` in the data root's `config.json`, turn it off.
+
+### Changed
+
+- `engramma model use` rewrites the data root's `config.json` keeping what
+  else is written in it (the switch of the update check included), and
+  leaves alone a file that is not JSON.
+
 ## [0.7.0-beta.2] - 2026-12-05
 
 For the beta developers — **fixes only**, nothing to change on your side:

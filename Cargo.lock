@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-bench"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "engramma-core",
  "engramma-embed",
@@ -1557,7 +1557,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-cli"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "anyhow",
  "axoupdater",
@@ -1592,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-core"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "base64ct",
  "blake3",
@@ -1617,7 +1617,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-embed"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "engramma-core",
  "mimalloc",
@@ -1634,7 +1634,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-mcp"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -1660,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-node"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "engramma-core",
  "engramma-embed",
@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-sync"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "base64ct",
  "blake3",
@@ -1708,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-vault"
-version = "0.7.0-beta.2"
+version = "0.7.0-beta.3"
 dependencies = [
  "blake3",
  "engramma-core",
