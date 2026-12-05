@@ -3,6 +3,75 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## v0.7.0.1 — collegare e aggiornare (tappa 1: `engramma connect`)
+
+2026-12-05. Base `main` @ `5c80335`; esce come `0.7.0-beta.3` a fine fase. Fase di prodotto, senza
+motore: schema, formato delle operazioni, ALPN `sync/13`, contratti MCP e JS non cambiano. Il
+design approvato è `design-esperienza-connect-update.md`, la spec la sua esecuzione; due tappe,
+questa è la prima. *Il progetto viene prima del codice*: questo commit.
+
+**La struttura.** `crates/engramma-cli/src/connect/`, sei moduli e un comando in `main.rs`:
+- `clients.rs` — la tabella: per ogni id, come si rileva, dove si **legge** la voce `engramma`,
+  come si **scrive** (gli argv della CLI del client, o il file), come si toglie;
+- `detect.rs` — la macchina: `HOME`, il `PATH`, stdin è un terminale, il `~` nei percorsi;
+- `entry.rs` — la voce di un client (comando, argomenti), letta da JSON o da TOML: la sua identità
+  è l'`--actor` che porta, la sua età la sua assenza («anonymous (before 0.7.0)»);
+- `jsonfile.rs` — la scrittura chirurgica: si tocca una sola chiave, `.bak`, temporaneo e `rename`,
+  i symlink seguiti, il file che non è JSON mai riscritto;
+- `plan.rs` — prima il piano (cosa c'è, cosa si farebbe), poi l'esecuzione: ogni client è «fatto»
+  solo se la voce si rilegge come doveva uscire;
+- `report.rs` — le righe per la persona e il JSON stabile, dallo stesso modello.
+
+| id | come si rileva | come si scrive | dove si legge |
+|---|---|---|---|
+| `claude-code` | `claude` nel `PATH` | `claude mcp add --scope user engramma -- …` | `~/.claude.json` → `mcpServers` |
+| `claude-desktop` | `~/Library/Application Support/Claude/` | il file (poi riavviare l'app) | `…/Claude/claude_desktop_config.json` → `mcpServers` |
+| `cursor` | `~/.cursor/` | il file | `~/.cursor/mcp.json` → `mcpServers` |
+| `vscode` | `code` nel `PATH` | `code --add-mcp '<json>'` | il `mcp.json` del profilo → `servers`; anche `~/.copilot/mcp-config.json` → `mcpServers` |
+| `codex` | `codex` nel `PATH` | `codex mcp add engramma -- …` | `~/.codex/config.toml` → `[mcp_servers.engramma]` |
+| `gemini` | `~/.gemini/`, o `gemini` nel `PATH` | `gemini mcp add --scope user engramma -- …`, oppure il file | `~/.gemini/settings.json` → `mcpServers` |
+| `opencode` | `opencode` nel `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
+
+**La libreria della lista: `dialoguer` 0.12, senza feature** (porta il solo `console` 0.16; due
+crate nuovi nel `Cargo.lock`, `libc` e `unicode-width` c'erano). Onora da sé `NO_COLOR`,
+`CLICOLOR=0`, `TERM=dumb` e l'output reindirizzato — la condizione del design — e legge i tasti da
+stdin quando è un terminale, senza aprire `/dev/tty` né prendere il terminale di controllo in raw
+mode: gira anche sotto lo pseudo-terminale della prova. `inquire` 0.9.5 è più vivo e onora
+`NO_COLOR` da sé, ma porta `crossterm` (o `console`) più `bitflags`, `dyn-clone`,
+`unicode-segmentation`, e il suo raw mode vuole `/dev/tty`.
+
+**Le scelte del revisore, tenute** (e cosa ho trovato leggendo, il 5 dicembre, le docs correnti
+delle CLI: sono loro, non il design, a decidere gli argv della tabella):
+1. *La CLI del client quando c'è.* Tre cose. **VS Code**: `code --add-mcp` scrive nel `mcp.json` del
+   profilo, che la doc di VS Code chiama destinazione deprecata («For new Copilot configurations,
+   use these native destinations, not .vscode/mcp.json or profile mcp.json»; il Local harness «will
+   be removed in February 2027»). Tenuta — è ancora il comando documentato («Command-line
+   installation») e lascia a VS Code il cambiamento — ma `--status` legge **anche** la destinazione
+   nativa `~/.copilot/mcp-config.json`, così una voce fatta da lì non diventa un duplicato.
+   **OpenCode**: la CLI di oggi scrive nel progetto e usa `--global` (non `--scope user`), e non ha
+   `mcp remove`: `disconnect` passa dal file. **Codex** scrive TOML: lo legge `toml`, già nel
+   `Cargo.lock` (nessun crate nuovo). Una voce diversa si sostituisce con `remove` e poi `add`
+   (`claude mcp add` rifiuta un nome già presente nello scope).
+2. *La scrittura chirurgica.* Tenuta, più due aggiunte: il file tiene la sua indentazione (2 o 4
+   spazi, tab) e il suo ultimo a-capo, così il diff di `--dry-run` mostra solo la voce; il `.bak` si
+   copia anche prima di lasciare scrivere la CLI di un client, quando il file c'è già.
+3. *Idempotente.* Tenuta: la seconda corsa non scrive (stesso mtime, stesso contenuto).
+4. *Il binario canonicalizzato.* Tenuta. Limite detto: un binario raggiunto da un symlink viene
+   scritto nel suo percorso reale (su Linux è l'unico che l'OS dà); una formula Homebrew, che cambia
+   cartella a ogni versione, lo romperebbe — quando ci sarà un tap.
+5. *L'identità.* `connect` collega lo strumento esso stesso, al momento del collegamento — non solo
+   al primo avvio dell'MCP — con lo stesso insieme iniziale che scriverebbe il server (`read` sulle
+   celle, `propose` con `--write`, mai `write`); la funzione è una sola, in `engramma-mcp`, usata
+   da entrambe le strade. La fonte è `stdio`: il cancello degli atti accetta solo `stdio`, `oauth`,
+   `manual`. **La politica della cella non si tocca**: `write: off` è il predefinito (DESIGN § 8.5)
+   e si cambia solo da `engramma policy set`; la riga finale dice quando la cella rifiuta le
+   proposte e col comando che le apre.
+6. *Senza terminale non si chiede niente.* Tenuta: piano a schermo, uscita 2, nessuna scrittura.
+
+**Fuori dalla tappa, detto:** la versione del client accanto al nome (il design la lascia a chi
+costruisce): leggerla vorrebbe dire lanciare la CLI del client solo per mostrarla, con le sue
+chiamate di rete e i suoi effetti; `connect` lancia una CLI solo per scrivere.
+
 ## v0.7.0 — gli attori e le concessioni: chi può fare che cosa su quale cella
 
 2026-12-04. Base `main` @ `a52f86f`; esce come `0.7.0-beta.1`. Tre tappe, ognuna rivista
