@@ -938,8 +938,9 @@ mod tests {
     /// never announced them (the macOS CI's `B never said the arrival`).
     #[tokio::test]
     async fn a_receipt_that_cannot_leave_keeps_the_count_of_what_landed() {
-        let dir_a = tempfile::tempdir().unwrap(/* t */);
-        let dir_b = tempfile::tempdir().unwrap(/* t */);
+        let dir = || tempfile::Builder::new().prefix("engramma-test-").tempdir();
+        let dir_a = dir().unwrap(/* t */);
+        let dir_b = dir().unwrap(/* t */);
         let key_a = DeviceKey::load_or_create(dir_a.path()).unwrap(/* t */);
         let key_b = DeviceKey::load_or_create(dir_b.path()).unwrap(/* t */);
         let off = crate::relay::RelayChoice::Disabled;
