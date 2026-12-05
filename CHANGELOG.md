@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0-beta.2] - 2026-12-05
+
+For the beta developers — **fixes only**, nothing to change on your side:
+the data format, the sync rules (`sync/13`), the MCP contract and the
+binding's API are those of 0.7.0-beta.1.
+
 ### Fixed
 
 - **Two processes opening a new data root at once no longer trip over the

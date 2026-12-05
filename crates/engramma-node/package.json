@@ -1,6 +1,6 @@
 {
   "name": "engramma-node",
-  "version": "0.7.0-beta.1",
+  "version": "0.7.0-beta.2",
   "private": true,
   "description": "Node.js (N-API) binding of the Engramma memory engine",
   "license": "Apache-2.0",
