@@ -48,6 +48,25 @@ toml = { version = "1", default-features = false, features = ["std", "parse", "s
 # its proofs (`openpty`, `TIOCSCTTY`: tests/common/pty.rs). Already in the
 # lock (rusqlite, tempfile, iroh…): no crate enters it.
 libc = "0.2"
+# v0.7.0.1: `engramma self update` — axoupdater reads the receipt the
+# release installer of cargo-dist leaves, and runs the installer of the new
+# release (the one that checks the sha256 of the archive). No `blocking`
+# feature: the CLI has a runtime of its own. Its library brings reqwest 0.13
+# with rustls — never OpenSSL (`cargo tree -i openssl-sys` names none) — and
+# with it a second provider of cryptography, aws-lc-rs (C, built by cmake or
+# cc): main.rs makes `ring` the provider of the process, as the rest of the
+# binary speaks, and the client below asks for it by name.
+axoupdater = "0.10.3"
+# The client the updater is given — a limit on its patience, Mozilla's
+# roots, `ring`: no feature of its own, only the ones axoasset turns on.
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+webpki-roots = "1"
+# v0.7.0.1: the one request of the update check (a GET to the releases
+# API): ureq was already linked, for the embedders — `ring` and Mozilla's
+# roots, as the model downloads. `semver` (in the lock) reads the tags.
+ureq.workspace = true
+semver = "1"
 
 # v0.4.4 (P1) → v0.4.5 (P2): the executable chooses the allocator, per
 # platform (see the workspace entry): mimalloc on macOS only — on Linux
@@ -64,8 +83,6 @@ rusqlite.workspace = true
 # itself with the `test-relay` feature (never default)
 engramma-sync.workspace = true
 iroh = { workspace = true, features = ["test-utils"] }
-# v0.5 (P5): the review-page tests speak HTTP; ureq is already in the lock
-ureq.workspace = true
 
 [features]
 # v0.6.1 (C1): ONLY the relay-ticket tests build the binary with this —
