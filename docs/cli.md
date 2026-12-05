@@ -626,3 +626,156 @@ uno strumento dell'MCP che concede.
 la classe umana è `user`, `<qualcosa>:user`, `user@<qualcosa>`; `user:x`
 non lo è, e la CLI lo rifiuta come errore d'uso (uscita 2) con le tre
 forme nel messaggio. Le operazioni di prima restano come erano.
+
+## v0.7.0.1: connect
+
+### `engramma connect [--client a,b] [--cells c,d] [--no-propose] [--yes] [--dry-run] [--status]`
+
+Finds the MCP clients on this computer and connects them to the `default`
+cell (or to `--cells`), each with an identity of its own: the entry ends
+with `--actor <client>`, so the server links a tool under that label at its
+first start — `read` on the cells, `propose` on them too unless
+`--no-propose`, never `write` (the grants of the v0.7.0, above). `connect`
+links the tool itself, with the same initial set, so `engramma grants
+explain mcp:<client> <cell>` answers at once.
+
+| id | found by | a new entry is written | the entry is read from |
+|---|---|---|---|
+| `claude-code` | `claude` in the `PATH` | `claude mcp add --scope user engramma -- …` | `~/.claude.json` → `mcpServers` |
+| `claude-desktop` | `~/Library/Application Support/Claude/` | by connect, in the file | `…/Claude/claude_desktop_config.json` → `mcpServers` |
+| `cursor` | `~/.cursor/` | by connect, in the file | `~/.cursor/mcp.json` → `mcpServers` |
+| `vscode` | `code` in the `PATH`, when it is VS Code's own — Cursor installs a `code` of its own, and that one is not | `code --add-mcp '<json>'` | the user profile's `mcp.json` → `servers`; also `~/.copilot/mcp-config.json` → `mcpServers` |
+| `codex` | `codex` in the `PATH` | `codex mcp add engramma -- …` | `~/.codex/config.toml` → `[mcp_servers.engramma]` |
+| `gemini` | `~/.gemini/`, or `gemini` in the `PATH` | `gemini mcp add --scope user engramma -- …`, or by connect in the file when the CLI is not there | `~/.gemini/settings.json` → `mcpServers` |
+| `opencode` | `opencode` in the `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
+
+The entry is
+`<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --actor <id>`:
+the binary is this one, canonical and absolute. `--root` is there when the
+root is not the default one (`--root` or `ENGRAMMA_ROOT`): a client does
+not inherit this shell's variables.
+
+What happens, in order:
+
+1. **Read.** Every client found, with the entry it holds. Nothing is written.
+2. **Ask.** On a terminal: the list to tick — the clients already connected
+   stay out — then one question. An entry that differs from what `connect`
+   writes today (another binary, other arguments, an entry of before
+   without `--actor`) is shown old → new and replaced only on a yes of its
+   own. With `--client` there is no list. With `--yes` there is no question.
+   **Without a terminal and without `--yes`, `connect` prints the plan and
+   exits with 2: nothing is written.** `--json` never asks.
+3. **Link.** The tool of every chosen client gets the initial set. Under
+   «gestisci i permessi» nothing is granted implicitly: the tool asks, and
+   the line says to answer with `engramma grants queue`.
+4. **Write.** Through the client's CLI when there is one — with an argv,
+   never a string for a shell — else in the file, surgically: only the
+   `engramma` key of the container of the servers is touched, the other
+   servers keep their values and their order, the file keeps its
+   indentation. A copy `<file>.bak` is made first (also before a client's
+   CLI writes over a file that is there). The write is a temporary file in
+   the same folder and a `rename`; a symlink is followed and stays. **A
+   file that is not plain JSON — a comment is enough — is never
+   rewritten**: `connect` says which file and why, and shows the block to
+   paste by hand.
+5. **Prove.** A client is «done» only if its entry reads back as it should.
+   A CLI that fails, that exits 0 without writing what was expected, or
+   that does not end within 120 s is said with its own words, and the
+   others go on.
+
+Run again, `connect` changes nothing and says «already connected · up to
+date». It never changes a cell's policy: a cell with `write: off` (the
+default of a new cell) refuses proposals, and the last line says so with
+the command that opens it.
+
+The summary says, for each client, whether it is connected, how (the CLI,
+or the file — with the path of the copy), and whether the app wants a
+restart (Claude Desktop does: it reads its configuration at start).
+
+`--dry-run` shows what would change — the command a CLI would run, the
+`diff -u` of a file — and writes nothing, not even the data root. When the
+data root does not exist, `connect` creates it as `init` does and says so;
+no other cell is born: a `--cells` name that does not exist is a usage
+error.
+
+**Exit codes**: `0` done, or nothing to do; `2` a usage error, or no
+terminal to ask on (nothing written), or the question declined; `4` at
+least one client was not connected — the lines above say why.
+
+### `engramma connect --status`
+
+What is connected, for every client found on this computer: with which
+identity (`mcp:<id>`, or «anonymous (before 0.7.0)» for an entry without
+`--actor`), what the tool holds, whether the entry still points at a
+binary that exists («binary gone», with the command that mends it), and
+where the entry is. It reads: no CLI runs, no data root is born. The first
+line says the version.
+
+### `engramma disconnect <client>`
+
+Takes the client's entry away — by its CLI when it has a remove
+(`claude mcp remove --scope user engramma`, …), else from the file,
+surgically, with a copy — and revokes everything its tool holds, on every
+cell; its open requests are closed. The concessions die even when the entry
+could not be taken (a file that is not plain JSON): said, with the way.
+Exit `2` an id `connect` does not know, `3` a client that is not on this
+computer, `4` the entry stays. Connecting the client again links its tool
+again.
+
+### JSON
+
+`connect --json` — with `--yes`, with `--dry-run`, and on the exit 2
+without a terminal (the plan: `result` is `planned`):
+
+```json
+{ "root": "/home/you/.engramma", "created_root": false,
+  "binary": "/home/you/.cargo/bin/engramma",
+  "cells": ["default"], "propose": true, "dry_run": false,
+  "policy": { "default": "off" },
+  "clients": [
+    { "id": "cursor", "name": "Cursor", "selected": true,
+      "action": "connect", "result": "done", "via": "file",
+      "file": "/home/you/.cursor/mcp.json",
+      "backup": "/home/you/.cursor/mcp.json.bak",
+      "replaced": false, "verified": true, "note": null,
+      "before": null,
+      "after": { "command": "/home/you/.cargo/bin/engramma",
+                 "args": ["mcp", "--cells", "default", "--write", "default",
+                          "--actor", "cursor"] },
+      "identity": "mcp:cursor", "grants": { "default": ["read", "propose"] },
+      "asked": [], "restart": false, "error": null, "by_hand": null } ] }
+```
+
+- `action`: `connect`, `replace`, `up-to-date`, `refuse`.
+- `result`: `done`, `up-to-date`, `failed` (tried, and it did not go),
+  `refused` (connect would not touch the file), `planned`, `left-alone`
+  (its replacement was declined), `not-selected`.
+- `policy`: the cells whose policy is `off`, when the assistants may
+  propose.
+- `before`: the entry as it was — a local server's `command` and `args`,
+  or what sat under the name. `error` and `by_hand` when it did not go;
+  `asked`: the cells the tool asked for, under «gestisci i permessi».
+
+`connect --status --json`:
+
+```json
+{ "version": "<this version>", "binary": "/home/you/.cargo/bin/engramma",
+  "root": "/home/you/.engramma", "cells": ["default"], "update": null,
+  "clients": [
+    { "id": "cursor", "name": "Cursor", "connected": true,
+      "identity": "mcp:cursor", "anonymous": false, "binary_exists": true,
+      "entry": { "command": "/home/you/.cargo/bin/engramma", "args": ["…"] },
+      "file": "/home/you/.cursor/mcp.json", "via": "file",
+      "how": "~/.cursor/mcp.json",
+      "grants": { "default": ["read", "propose"] }, "error": null } ] }
+```
+
+`grants` is `null` without a data root, or for an anonymous entry.
+
+`disconnect <client> --json`: `{ "client": "cursor", "entry": "removed",
+"how": "…", "file": "…", "backup": "…", "grants": "revoked", "error": null }`
+— `entry` is `absent` when there was none, `failed` when it stays;
+`grants` is `revoked`, `held nothing` or `nothing to revoke`.
+
+In the JSON every path is absolute and real; the lines for a person write
+them `~/…`.

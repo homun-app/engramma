@@ -116,13 +116,39 @@ and are not covered: build from source there.
 
 ## The first minute
 
-Real output from a run (the CLI speaks English since v0.6.19; your notes
-stay in your own language):
+After the installer, one command finds the assistants on your computer and
+connects them to your memory — and creates the data root when there is
+none:
 
 ```console
-$ export ENGRAMMA_ROOT=~/engramma-demo
-$ engramma init
-initialized: /home/you/engramma-demo
+$ engramma connect
+```
+
+On a terminal it lists what it found (Claude Code, Claude Desktop, Cursor,
+VS Code, Codex, Gemini CLI, OpenCode — the ones that are there) and asks
+which to connect; the ones already connected stay out. Every client gets
+an identity of its own: it may read the cells you chose and propose notes,
+which wait for your decision — it never writes. Real output from a run
+without a terminal (`--yes` answers the question; the CLI speaks English
+since v0.6.19):
+
+```console
+$ engramma connect --yes
+The data root ~/.engramma was not there: created it as `engramma init` does.
+Found 2 assistants on this computer:
+✓ Claude Code     via `claude mcp add`, user scope
+✓ OpenCode        via `opencode mcp add --global`
+Connected 2 · 0 already up to date
+default refuses proposals (policy write: off): `engramma policy set default write=propose` opens it — every proposal then waits for you.
+```
+
+A new cell refuses proposals until you open it: that is the cell's policy,
+and `connect` never changes it — it says so. `engramma connect --status`
+says what is connected; `engramma disconnect <client>` takes one away.
+
+Your notes stay in your own language:
+
+```console
 $ printf 'Fabio ha traslocato a [[Milano]] con [[Giulia]] a settembre 2026.\n' > body.md
 $ engramma add body.md --source user --confidence stated \
     --title "Fabio abita a Milano" --type fact --tag casa/milano --valid-from 2026-09-01
@@ -153,8 +179,10 @@ page (`engramma review`), export/import (`engramma export`).
 
 ## Give your memory to Claude
 
-`engramma mcp` speaks MCP over stdio and exposes **only the cells you name**
-(when there is just one, tool calls may omit the `cell` argument):
+`engramma connect` writes the configuration of the clients it finds on
+your computer (above). By hand, `engramma mcp` speaks MCP over stdio and
+exposes **only the cells you name** (when there is just one, tool calls may
+omit the `cell` argument):
 
 ```sh
 engramma mcp --cells famiglia,preferenze
