@@ -8,9 +8,10 @@ fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-a
 2026-12-05. Base `main` @ `5c80335`; esce come `0.7.0-beta.3` a fine fase. Fase di prodotto, senza
 motore: schema, formato delle operazioni, ALPN `sync/13`, contratti MCP e JS non cambiano. Il
 design approvato è `design-esperienza-connect-update.md`, la spec la sua esecuzione; due tappe,
-questa è la prima. *Il progetto viene prima del codice*: questo commit.
+questa è la prima. *Il progetto è venuto prima del codice* (`2c6704e`); il codice è `fcb175d` ed
+`efcd549`, le docs `f3e91f0`.
 
-**La struttura.** `crates/engramma-cli/src/connect/`, sei moduli e un comando in `main.rs`:
+**La struttura.** `crates/engramma-cli/src/connect/`, sette moduli e due comandi in `main.rs`:
 - `clients.rs` — la tabella: per ogni id, come si rileva, dove si **legge** la voce `engramma`,
   come si **scrive** (gli argv della CLI del client, o il file), come si toglie;
 - `detect.rs` — la macchina: `HOME`, il `PATH`, stdin è un terminale, il `~` nei percorsi;
@@ -20,25 +21,26 @@ questa è la prima. *Il progetto viene prima del codice*: questo commit.
   i symlink seguiti, il file che non è JSON mai riscritto;
 - `plan.rs` — prima il piano (cosa c'è, cosa si farebbe), poi l'esecuzione: ogni client è «fatto»
   solo se la voce si rilegge come doveva uscire;
-- `report.rs` — le righe per la persona e il JSON stabile, dallo stesso modello.
+- `report.rs` — le righe per la persona e il JSON stabile, dallo stesso modello;
+- `identity.rs` — lo strumento del client: l'insieme iniziale, ciò che tiene, la revoca.
 
 | id | come si rileva | come si scrive | dove si legge |
 |---|---|---|---|
 | `claude-code` | `claude` nel `PATH` | `claude mcp add --scope user engramma -- …` | `~/.claude.json` → `mcpServers` |
 | `claude-desktop` | `~/Library/Application Support/Claude/` | il file (poi riavviare l'app) | `…/Claude/claude_desktop_config.json` → `mcpServers` |
 | `cursor` | `~/.cursor/` | il file | `~/.cursor/mcp.json` → `mcpServers` |
-| `vscode` | `code` nel `PATH` | `code --add-mcp '<json>'` | il `mcp.json` del profilo → `servers`; anche `~/.copilot/mcp-config.json` → `mcpServers` |
+| `vscode` | `code` nel `PATH`, quando è il suo (Cursor ne installa uno suo) | `code --add-mcp '<json>'` | il `mcp.json` del profilo → `servers`; anche `~/.copilot/mcp-config.json` → `mcpServers` |
 | `codex` | `codex` nel `PATH` | `codex mcp add engramma -- …` | `~/.codex/config.toml` → `[mcp_servers.engramma]` |
 | `gemini` | `~/.gemini/`, o `gemini` nel `PATH` | `gemini mcp add --scope user engramma -- …`, oppure il file | `~/.gemini/settings.json` → `mcpServers` |
 | `opencode` | `opencode` nel `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
 
-**La libreria della lista: `dialoguer` 0.12, senza feature** (porta il solo `console` 0.16; due
-crate nuovi nel `Cargo.lock`, `libc` e `unicode-width` c'erano). Onora da sé `NO_COLOR`,
+**La libreria della lista: `dialoguer` 0.12, senza feature** — `console` 0.16 e `shell-words`
+(`encode_unicode` resta per Windows): quattro crate nuovi nel `Cargo.lock`. Onora da sé `NO_COLOR`,
 `CLICOLOR=0`, `TERM=dumb` e l'output reindirizzato — la condizione del design — e legge i tasti da
-stdin quando è un terminale, senza aprire `/dev/tty` né prendere il terminale di controllo in raw
-mode: gira anche sotto lo pseudo-terminale della prova. `inquire` 0.9.5 è più vivo e onora
-`NO_COLOR` da sé, ma porta `crossterm` (o `console`) più `bitflags`, `dyn-clone`,
-`unicode-segmentation`, e il suo raw mode vuole `/dev/tty`.
+stdin quando è un terminale, senza `/dev/tty` né raw mode sul terminale di controllo: gira anche
+sotto lo pseudo-terminale della prova. `inquire` 0.9.5, più vivo, porta `crossterm` (o `console`)
+più `bitflags`, `dyn-clone`, `unicode-segmentation`, e il suo raw mode vuole `/dev/tty`. `libc`
+diventa dipendenza diretta per una chiamata (`killpg`) e per lo pseudo-terminale delle prove.
 
 **Le scelte del revisore, tenute** (e cosa ho trovato leggendo, il 5 dicembre, le docs correnti
 delle CLI: sono loro, non il design, a decidere gli argv della tabella):
@@ -68,9 +70,72 @@ delle CLI: sono loro, non il design, a decidere gli argv della tabella):
    proposte e col comando che le apre.
 6. *Senza terminale non si chiede niente.* Tenuta: piano a schermo, uscita 2, nessuna scrittura.
 
-**Fuori dalla tappa, detto:** la versione del client accanto al nome (il design la lascia a chi
-costruisce): leggerla vorrebbe dire lanciare la CLI del client solo per mostrarla, con le sue
-chiamate di rete e i suoi effetti; `connect` lancia una CLI solo per scrivere.
+**Trovato facendo.** (1) **Su questo computer `code` è il CLI di Cursor** (`Cursor.app/…/bin/code`):
+con la regola «`code` nel `PATH`» Cursor contava due volte, una come «VS Code», e a quel CLI
+sarebbe andata una bandiera di un altro; VS Code è `code` il cui percorso reale non passa per
+Cursor. (2) **Le voci locali di Claude Code**: la scheda del sito fa scrivere `claude mcp add
+engramma -- …` senza `--scope`, cioè nello scope *locale* del progetto, e quello vince sullo scope
+utente che `connect` scrive; `connect` e `--status` nominano i progetti e dicono cosa eseguire in
+ciascuno (`efcd549`), senza toccarli. (3) **Una CLI che non finisce** bloccerebbe `connect`: dopo
+120 s è fermata con il suo gruppo e detta, gli altri vanno avanti. (4) **Il `claude` vero, anche
+sotto una HOME finta, legge il portachiavi** e scrive `oauthAccount` nel suo file: la CLI di un
+client fa più che scrivere la sua configurazione — la conferma a non lanciarla per solo mostrare.
+
+**Le prove.** Rosse prima del comando (18 + 2 + 2: «unrecognized subcommand 'connect'»), verdi
+dopo: **28 prove della CLI** (`tests/connect.rs` 24, `connect_status.rs` 2, `connect_disconnect.rs`
+2 — le 14 della spec e 14 in più) e **19 di unità** dei moduli, ognuna su una HOME e un `PATH`
+finti (`engramma-test-*`, una HOME col nome con uno spazio); la lista si prova sotto uno
+pseudo-terminale vero, con `NO_COLOR`. Il cancello inglese legge anche le superfici nuove; verdi
+`grants_cli`, `mcp` (18) e la suite di `engramma-mcp`. `fmt`, `clippy --workspace --all-targets
+--locked -D warnings` e `deny` puliti sull'albero di ogni commit di codice.
+
+**A mano, una volta** (HOME finta `engramma-test-manual-*`, le CLI vere che ci sono — `claude`,
+`opencode`; `code` qui è quello di Cursor, perciò VS Code non compare):
+
+```
+$ engramma connect                 → il piano, uscita 2: senza terminale nulla si chiede, nulla si scrive
+$ engramma connect --yes
+The data root ~/.engramma was not there: created it as `engramma init` does.
+Found 2 assistants on this computer:
+✓ Claude Code     via `claude mcp add`, user scope
+✓ OpenCode        via `opencode mcp add --global`
+Connected 2 · 0 already up to date
+$ engramma connect --yes           → «already connected · up to date» ×2
+$ engramma connect --status
+engramma 0.7.0-beta.2 at ~/Projects/Bot/engramma/target/debug/engramma
+✓ Claude Code     mcp:claude-code · read, propose · via `claude mcp add`, user scope
+✓ OpenCode        mcp:opencode · read, propose · via `opencode mcp add --global`
+$ engramma disconnect claude-code
+disconnected: claude-code — entry removed via `claude mcp remove` (backup: ~/.claude.json.bak) · concessions of mcp:claude-code revoked
+$ engramma disconnect opencode
+disconnected: opencode — entry removed from ~/.config/opencode/opencode.json (backup: ~/.config/opencode/opencode.json.bak) · concessions of mcp:opencode revoked
+```
+
+Le CLI vere hanno scritto ciò che il lettore si aspettava: Claude Code `type: stdio`, `command`,
+`args`, `env: {}` in `~/.claude.json`; OpenCode `type: local`, `command: [bin, …argomenti]` in
+`~/.config/opencode/opencode.json`. **Le configurazioni vere non si sono mosse** (stessa data, voce
+`engramma` assente prima e dopo: `~/.claude.json`, `~/.cursor/mcp.json`,
+`~/.config/opencode/opencode.json`). *Un errore mio, detto*: dei backtick in un messaggio di commit
+hanno fatto lanciare alla shell `engramma` e `claude mcp add` **senza argomenti** sotto la HOME
+vera; `claude` è uscito per errore d'argomento e `~/.claude.json` ha la stessa data di prima. Da
+lì i messaggi di commit passano da un file.
+
+**Il disco.** Prima 47 GB liberi, `target` 15 GB; mai sotto i 38 GB liberi (`target` 20 GB al
+picco); `cargo sweep --maxsize 15GB` con la cartella esplicita (punto 7) alla fine: **41 GB liberi,
+`target` 15 GB**. Il load mai sopra 8 quando è partita una corsa lunga. Due cartelle di prova
+restano in `$TMPDIR` (`engramma-test-manual.*`, `engramma-test-scratch.*`: il terminale dell'agente
+non può cancellarle) — le toglie lo spazzino della suite al prossimo avvio, o una mano.
+
+**Le domande al revisore.** (1) **VS Code**: passare ora alla destinazione nativa
+(`~/.copilot/mcp-config.json`: una riga della tabella) invece che a `code --add-mcp`, che scrive
+dove VS Code dice di non scrivere più? (2) **Le voci locali di Claude Code**: farle togliere da
+`connect`, con la conferma, invece di dirle soltanto? (3) **La versione in `--status`**: `update`
+è `null` e la riga dice «not checked yet» finché non arriva l'avviso della tappa 2.
+
+**Fuori da questa tappa:** `self update` e l'avviso (tappa 2); la versione del client accanto al
+nome (il punto 4 di sopra dice perché non si lancia una CLI per mostrarla); un binario raggiunto da
+un symlink (scelta 4); una CLI V1 di OpenCode, che non conosce `--global` — fallisce, e la riga
+dice il comando da fare a mano.
 
 ## v0.7.0 — gli attori e le concessioni: chi può fare che cosa su quale cella
 
