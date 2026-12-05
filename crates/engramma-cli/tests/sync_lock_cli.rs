@@ -81,17 +81,24 @@ fn the_cli_serve_and_the_library_service_share_one_lock() {
     );
     let _ = child.kill();
     let _ = child.wait();
-    // the daemon is gone: the lock went with it (flock dies with the fd)
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // the daemon is gone (`wait` reaped it): the lock went with it (flock
+    // dies with the fd). Only `Busy` means the lock is still held: any other
+    // error is a different failure and is named as such. The deadline is
+    // generous because a loaded CI runner (debug build) can be slow to let
+    // the kernel release the descriptor; on a free machine it passes at once.
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let free = svc
-            .run_once(Some(engramma_sync::relay::RelayChoice::Disabled))
-            .is_ok();
-        if free || Instant::now() > deadline {
-            assert!(free, "the lock outlived the daemon that held it");
-            break;
+        match svc.run_once(Some(engramma_sync::relay::RelayChoice::Disabled)) {
+            Ok(_) => break,
+            Err(engramma_sync::service::ServiceError::Busy) => {
+                assert!(
+                    Instant::now() <= deadline,
+                    "the lock outlived the daemon that held it (still Busy after 30 s)"
+                );
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(e) => panic!("the lock is free, but the single pass failed otherwise: {e}"),
         }
-        std::thread::sleep(Duration::from_millis(200));
     }
 }
 

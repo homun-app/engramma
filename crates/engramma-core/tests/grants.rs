@@ -1372,3 +1372,49 @@ fn the_tracts_reading_keeps_the_fixed_rule() {
         "the owner never asks"
     );
 }
+
+/// v0.7.0-beta.1, found by the CI's lock test: the file's freshness was
+/// read from `path.exists()` BEFORE the schema's transaction, so a second
+/// opener arriving between the creation of the empty file and the commit
+/// read `meta` from a file without tables («no such table: meta») — and a
+/// process killed in that window left an empty `grants.db` that no later
+/// open could read. Freshness is now decided inside the write transaction.
+#[test]
+fn an_empty_grants_file_is_born_again_and_concurrent_opens_all_succeed() {
+    // the empty file a killed first opener leaves behind
+    let dir = common::test_dir();
+    std::fs::write(dir.path().join("grants.db"), b"").unwrap(/* t */);
+    let r = GrantRegistry::open(dir.path()).unwrap(/* t */);
+    assert!(r.era_ms().unwrap(/* t */).is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(r.path()).unwrap(/* t */).permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    drop(r);
+
+    // many first openers on one fresh root, at once
+    for _round in 0..20 {
+        let dir = common::test_dir();
+        let root = dir.path().to_path_buf();
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let root = root.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    GrantRegistry::open(&root).map(|r| r.era_ms().is_ok())
+                })
+            })
+            .collect();
+        for h in handles {
+            let opened = h.join().unwrap(/* t */);
+            assert!(
+                matches!(opened, Ok(true)),
+                "a concurrent first open failed: {opened:?}"
+            );
+        }
+    }
+}

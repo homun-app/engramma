@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Two processes opening a new data root at once no longer trip over the
+  concessions' registry.** The first opening of `grants.db` decided whether
+  the file was new before writing its tables, so a second process arriving
+  in between — the CLI's `sync serve` and a library's sync service on the
+  same root — read a file without tables and failed with
+  `no such table: meta`; a process killed in that instant left an empty
+  `grants.db` that no later opening could read. The choice is now made
+  inside the write that creates the tables, and an empty file left behind
+  is created again.
+
+### Security
+
+- `cookie` 0.18.3 (a transitive dependency): private cookie nonces could
+  repeat in processes that fork.
+
 ## [0.7.0-beta.1] - 2026-12-03
 
 For the beta developers — **who may do what on which cell**. Every data

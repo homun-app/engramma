@@ -189,25 +189,42 @@ impl GrantRegistry {
     ) -> Result<Self, GrantsError> {
         std::fs::create_dir_all(root).map_err(|e| GrantsError::Db(e.to_string()))?;
         let path = root.join("grants.db");
-        let fresh = !path.exists();
         let mut conn = Connection::open(&path).map_err(|e| GrantsError::Db(e.to_string()))?;
         // several handles may share one grants.db: a write waits, not fails
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| GrantsError::Db(e.to_string()))?;
         // the journal stays the rollback one (never WAL): every commit
-        // moves the file's stamp, and the cells' judge reloads on that
-        if fresh {
+        // moves the file's stamp, and the cells' judge reloads on that.
+        // Freshness is decided INSIDE the write transaction, never from
+        // `path.exists()`: `Connection::open` creates the file empty before
+        // any schema, so a second opener (or a first one killed in between)
+        // would otherwise find a file without tables. IMMEDIATE serializes
+        // the first openers; the loser sees the winner's schema and creates
+        // nothing.
+        let created = {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|e| GrantsError::Db(e.to_string()))?;
-            tx.execute_batch(SCHEMA)
+            let has_schema: bool = tx
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+                    [],
+                    |r| r.get(0),
+                )
                 .map_err(|e| GrantsError::Db(e.to_string()))?;
-            tx.execute(
-                "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
-                [SCHEMA_VERSION.to_string()],
-            )
-            .map_err(|e| GrantsError::Db(e.to_string()))?;
+            if !has_schema {
+                tx.execute_batch(SCHEMA)
+                    .map_err(|e| GrantsError::Db(e.to_string()))?;
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+                    [SCHEMA_VERSION.to_string()],
+                )
+                .map_err(|e| GrantsError::Db(e.to_string()))?;
+            }
             tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
+            !has_schema
+        };
+        if created {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
