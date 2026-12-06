@@ -14,6 +14,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   left for the other devices only with the five-minute clock. The baseline
   is now read before the answer.
 
+- **A reviewer's decision no longer turns `engramma verify` red.** Since
+  0.7.0, a proposal accepted or rejected by a reviewer (`reviewer=local` or
+  an LLM reviewer) kept the reviewer's metadata in a different key order
+  from the one the log replays: `verify` reported `replay=false` on that
+  cell from then on, and a copy that received the decision through the sync
+  computed a different digest. The metadata is now stored in its canonical
+  form, and the first open for writing mends the rows an engine of 0.7.0
+  wrote — no command to run, nothing lost, the sync rules unchanged.
+
 ## [0.7.0-beta.3] - 2026-12-06
 
 For the beta developers — **from the installation to the use in a minute**.
