@@ -1568,6 +1568,33 @@ impl Cell {
         Ok(report)
     }
 
+    /// v0.7.0.2: why the automatic review of a proposal failed when it was
+    /// made — the error its propose op carries (`reviewer \`x\` is not
+    /// configured`, a timeout, an unreadable answer). `None`: no error was
+    /// recorded. Read from the op, not from the queue row: the row is
+    /// derived state, and its shape is the sync's.
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQL failures.
+    pub fn review_error(&self, id: &Ulid) -> Result<Option<String>, CellError> {
+        let inner = self.lock()?;
+        let body: Option<String> = inner
+            .conn
+            .query_row(
+                "SELECT p.body FROM ops o
+                 JOIN op_objects oo ON oo.op_id = o.op_id
+                 JOIN op_payloads p ON p.op_id = o.op_id
+                 WHERE o.kind = 'propose' AND oo.object = ?1
+                 ORDER BY o.hlc DESC, o.op_id DESC LIMIT 1",
+                [format!("note:{id}")],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(body
+            .and_then(|b| serde_json::from_str::<Value>(&b).ok())
+            .and_then(|v| v.get("review_error")?.as_str().map(str::to_string)))
+    }
+
     /// Retry the FAILED automatic reviews (`engramma proposals review`):
     /// only proposals that are pending AND marked `auto_failed` — never the
     /// ones the reviewer deliberately passed to the human. A retry that

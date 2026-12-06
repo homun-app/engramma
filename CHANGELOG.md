@@ -55,6 +55,14 @@ The Node addon carries the search fix below.
 - The command `connect` said to open a memory to proposals now works:
   `engramma policy set write=propose` (`--cell <name>` for another
   memory), not `engramma policy set default write=propose`.
+- **An automatic review that cannot run says why.** `policy set
+  write=auto reviewer=<name>` with no `<name>` in `reviewers.yaml` was
+  stored in silence, and every proposal then waited for you marked
+  `automatic review failed`, with no word of the cause. Now `policy set`
+  warns (the policy is still stored: the file may come after), and
+  `proposals` / `proposals show` say the error the review met —
+  ``reviewer `demo` is not configured``, a timeout, an unreadable answer;
+  `proposals show --json` gains `review_error`.
 
 sync-rules: 13
 
