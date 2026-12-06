@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.7.0-beta.3] - 2026-12-05
+## [0.7.0-beta.3] - 2026-12-06
 
 For the beta developers — **from the installation to the use in a minute**.
 The data format, the sync rules (`sync/13`), the MCP contract and the
@@ -41,6 +41,8 @@ and the Node addon is the same.
 - `engramma model use` rewrites the data root's `config.json` keeping what
   else is written in it (the switch of the update check included), and
   leaves alone a file that is not JSON.
+
+sync-rules: 13
 
 ## [0.7.0-beta.2] - 2026-12-05
 
