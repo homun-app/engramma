@@ -1758,6 +1758,20 @@ async fn serve_start(
         relay,
         relay_warning,
     };
+    // the write guard's baseline is read HERE, before the answer leaves:
+    // the loop below is spawned and runs only at this thread's next
+    // yield, and a client that writes the moment it hears "serving" (the
+    // test on a busy runner, a daemon) must find its write NEWS, not
+    // swallowed into a baseline read after it — that write would wait
+    // for the five-minute clock
+    let watch = serve::DataVersionWatch::new(root).unwrap_or_else(|e| {
+        if trace() {
+            eprintln!("sync serve: data_version: {e}");
+        }
+        // an empty watch never fires: the periodic pass still runs, and
+        // the next start retries
+        serve::DataVersionWatch::empty(root)
+    });
     let stop = CancellationToken::new();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     {
@@ -1772,7 +1786,7 @@ async fn serve_start(
         let stop = stop.clone();
         let endpoint = endpoint.clone();
         tokio::task::spawn_local(async move {
-            serve_loop(&root, endpoint, pass_lock, stop, events).await;
+            serve_loop(&root, endpoint, watch, pass_lock, stop, events).await;
             let _ = done_tx.send(());
             // the loop may have ended BY ITSELF (this device was removed:
             // the accept loop cancelled the token): the state must say so,
@@ -1823,26 +1837,18 @@ async fn serve_stop(core: &Arc<std::sync::Mutex<WorkerCore>>) -> SResult<()> {
 async fn serve_loop(
     root: &Path,
     endpoint: iroh::Endpoint,
+    watch: serve::DataVersionWatch,
     pass_lock: Arc<tokio::sync::Mutex<()>>,
     stop: CancellationToken,
     events: EventTx,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Tick>();
-    // the write guard, shared by the watcher (it polls), the worker (it
-    // settles after every pass) and the accept loop (it notes what each
-    // inbound session ingested). All the tasks live on this one LocalSet
-    // thread: the mutex is held for short sync spans only, never across
-    // an await.
-    let watch = Arc::new(std::sync::Mutex::new(
-        serve::DataVersionWatch::new(root).unwrap_or_else(|e| {
-            if trace() {
-                eprintln!("sync serve: data_version: {e}");
-            }
-            // an empty watch never fires: the periodic pass still runs,
-            // and the next start retries
-            serve::DataVersionWatch::empty(root)
-        }),
-    ));
+    // the write guard (its baseline read by `serve_start`, before the
+    // answer), shared by the watcher (it polls), the worker (it settles
+    // after every pass) and the accept loop (it notes what each inbound
+    // session ingested). All the tasks live on this one LocalSet thread:
+    // the mutex is held for short sync spans only, never across an await.
+    let watch = Arc::new(std::sync::Mutex::new(watch));
     // the watcher
     {
         let tx = tx.clone();
@@ -2583,5 +2589,98 @@ mod sas_tests {
             ServiceError::from_pairing(inner, &Error::BadKey),
             ServiceError::Io(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod serve_start_tests {
+    use super::*;
+    use engramma_core::format::{At, Lang, Note, NoteType};
+    use engramma_core::{Cell, Confidence, Status};
+
+    fn note(n: u64) -> Note {
+        let t = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(/* fixed */);
+        Note {
+            id: ulid::Ulid::from_string(&format!("01F7ZQ6VTSATW2BQ5Z9R{n:06X}")).unwrap(/* t */),
+            note_type: NoteType::Fact,
+            title: Some(format!("nota {n}")),
+            body: format!("corpo della nota {n}"),
+            tags: vec![],
+            scope: None,
+            lang: Some(Lang::It),
+            source: "user".into(),
+            confidence: Confidence::Stated,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: At(t),
+            updated_at: At(t),
+            extensions: vec![],
+        }
+    }
+
+    /// The write guard's baseline is read BEFORE `serve_start` answers: a
+    /// write made the moment the service says it serves is news, never
+    /// part of the baseline. The loop used to read its baseline on its
+    /// first poll, after the answer had left — a client that wrote at once
+    /// (the macOS CI's busy runner: «B never said the arrival out loud»)
+    /// had its write swallowed until the five-minute clock.
+    ///
+    /// Deterministic: the test runs on the service's own LocalSet and
+    /// writes without yielding, so the spawned loop cannot run in between.
+    #[test]
+    fn a_write_right_after_serve_start_is_noticed() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
+        let path = root.join("cells").join("memoria.sqlite");
+        let cell = Cell::create_unjudged(&path, "memoria", "cli").unwrap(/* t */);
+        cell.put_note(&note(1), "cli").unwrap(/* t */);
+        drop(cell);
+        share_cell(&root, "memoria").unwrap(/* t */);
+        let (tx, rx) = std::sync::mpsc::channel::<ServiceEvent>();
+        let core = Arc::new(std::sync::Mutex::new(WorkerCore {
+            serving: None,
+            pass_lock: Arc::new(tokio::sync::Mutex::new(())),
+            pairings: Vec::new(),
+        }));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(/* t */);
+        let passed = rt.block_on(tokio::task::LocalSet::new().run_until(async {
+            serve_start(&root, Some(RelayChoice::Disabled), &tx, &core)
+                .await
+                .unwrap(/* t */);
+            // the write, at once: no await between the answer and it
+            let writer = Cell::open_unjudged(&path).unwrap(/* t */);
+            let dk = DeviceKey::load_or_create(&root).unwrap(/* t */);
+            writer
+                .set_signer(Arc::new(crate::arrival::DeviceSigner::new(&dk)))
+                .unwrap(/* t */);
+            writer.put_note(&note(2), "cli").unwrap(/* t */);
+            drop(writer);
+            // the watch tick, the debounce, the pass: well within 10 s
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let mut passed = false;
+            while std::time::Instant::now() < deadline && !passed {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                while let Ok(ev) = rx.try_recv() {
+                    if matches!(ev, ServiceEvent::Pass { .. }) {
+                        passed = true;
+                    }
+                }
+            }
+            serve_stop(&core).await.unwrap(/* t */);
+            passed
+        }));
+        assert!(
+            passed,
+            "a write made right after serve_start never armed a pass"
+        );
     }
 }
