@@ -895,6 +895,10 @@ const READS_OTHER: &[(&str, &str)] = &[
     ("policy", "la politica grezza, non le note"),
     ("decisions", "lo storico delle decisioni, non le note"),
     (
+        "review_error",
+        "v0.7.0.2: l'errore della revisione automatica di una proposta, non la nota",
+    ),
+    (
         "revert_preview",
         "v0.6.18 (F1): l'anteprima di un annullamento, non le note",
     ),

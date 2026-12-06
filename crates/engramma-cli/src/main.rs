@@ -3522,7 +3522,14 @@ fn run_proposals(
                         println!("      correction of {}", engramma_core::id::id8(t));
                     }
                     if r.auto_failed {
-                        println!("      automatic review failed: retry with `proposals review`");
+                        // v0.7.0.2: and why, when the propose recorded it
+                        let why = cell
+                            .review_error(&r.id)?
+                            .map(|e| format!(" ({e})"))
+                            .unwrap_or_default();
+                        println!(
+                            "      automatic review failed{why}: retry with `proposals review`"
+                        );
                     }
                     if let (Some(who), Some(at)) = (&r.decided_by, &r.decided_at) {
                         println!("      decided by {who} at {at}");
@@ -3539,7 +3546,10 @@ fn run_proposals(
                 .find(|r| r.id == id)
                 .ok_or_else(|| CliError::not_found(format!("proposal {id}")))?;
             if cli.json {
-                print_json(&proposal_json(&row));
+                let mut v = proposal_json(&row);
+                // v0.7.0.2: why the automatic review failed, when it did
+                v["review_error"] = serde_json::json!(cell.review_error(&row.id)?);
+                print_json(&v);
             } else {
                 println!(
                     "{}",
@@ -3554,6 +3564,13 @@ fn run_proposals(
                 }
                 if let Some(r) = &row.reason {
                     println!("reason: {r}");
+                }
+                if row.auto_failed {
+                    let why = cell
+                        .review_error(&row.id)?
+                        .map(|e| format!(" ({e})"))
+                        .unwrap_or_default();
+                    println!("automatic review failed{why}: retry with `proposals review`");
                 }
                 if let (Some(who), Some(at)) = (&row.decided_by, &row.decided_at) {
                     println!(
@@ -4061,12 +4078,37 @@ fn run_policy(cli: &Cli, action: &PolicyAction) -> Result<(), CliError> {
                 doc[k] = parse_policy_value(k, v)?;
             }
             // refuse to store what the engine could not read back
-            engramma_core::cell::policy::Policy::parse(&doc).map_err(CliError::from)?;
+            let parsed =
+                engramma_core::cell::policy::Policy::parse(&doc).map_err(CliError::from)?;
+            // v0.7.0.2: an automatic review by a reviewer that is not there
+            // fails every time, and the proposals land on the human: said
+            // now, not found out later. A warning, not a refusal — the file
+            // may come after the policy.
+            let missing = match (&parsed.write, &parsed.reviewer) {
+                (engramma_core::cell::policy::WritePolicy::Auto, Some(name)) => {
+                    match engramma_core::review::Reviewers::load(&root(cli)) {
+                        Ok(rs) if rs.get(name).is_some() => None,
+                        Ok(_) => Some(format!(
+                            "no reviewer `{name}` in {}: until it is there, every proposal \
+                             waits for you (`proposals review` retries them)",
+                            root(cli).join("reviewers.yaml").display()
+                        )),
+                        Err(e) => Some(format!(
+                            "{} cannot be read ({e}): until it can, every proposal waits for you",
+                            root(cli).join("reviewers.yaml").display()
+                        )),
+                    }
+                }
+                _ => None,
+            };
             cell.set_policy(doc.clone(), USER_AT_CLI)?;
             if cli.json {
                 print_json(&doc);
             } else {
                 println!("policy updated");
+            }
+            if let Some(warning) = missing {
+                eprintln!("warning: {warning}");
             }
             Ok(())
         }

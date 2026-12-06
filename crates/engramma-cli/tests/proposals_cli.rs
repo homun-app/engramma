@@ -774,3 +774,69 @@ fn history_shows_the_story_and_the_diff() {
     assert_eq!(json["proposal"]["proposer"], "mcp:claude");
     assert_eq!(json["proposal"]["decided_by"], "user@cli");
 }
+
+/// v0.7.0.2: an automatic review by a reviewer that is not in
+/// `reviewers.yaml` fails every time. `policy set` says so when it is set
+/// (a warning: the file may come after), and the queue says WHY a review
+/// failed, not only that it did.
+#[test]
+fn a_reviewer_that_is_not_there_is_said_and_so_is_the_failure() {
+    let f = Fixture::new();
+    let out = f.run(&["policy", "set", "write=auto", "reviewer=demo"]);
+    assert!(out.status.success(), "the policy is stored");
+    let warned = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        warned.contains("warning: no reviewer `demo` in") && warned.contains("reviewers.yaml"),
+        "{warned}"
+    );
+    // a propose with the reviewers loaded, as the MCP server makes it
+    let reviewers = engramma_core::review::Reviewers::load(&f.root).unwrap(/* t */);
+    let id = f
+        .cell()
+        .propose(
+            &ProposalInput {
+                note: note("Gaia preferisce il tè."),
+                mode: ProposalMode::New,
+                client: None,
+                reason: Some("detto".into()),
+            },
+            "mcp:claude",
+            &ProposeContext {
+                embedder: None,
+                reviewers: Some(&reviewers),
+            },
+        )
+        .unwrap(/* t */)
+        .id
+        .unwrap(/* t */);
+    let listed = String::from_utf8_lossy(&f.run(&["proposals"]).stdout).into_owned();
+    assert!(
+        listed.contains(
+            "automatic review failed (reviewer `demo` is not configured): retry with `proposals review`"
+        ),
+        "{listed}"
+    );
+    let shown = f.run_json(&["proposals", "show", &id.to_string(), "--json"]);
+    assert_eq!(shown["review_error"], "reviewer `demo` is not configured");
+    // with the reviewer described, no warning
+    std::fs::write(
+        f.root.join("reviewers.yaml"),
+        "reviewers:\n  demo:\n    command:\n      argv: [\"/bin/echo\", \"{\\\"decision\\\":\\\"accept\\\",\\\"reason\\\":\\\"demo\\\",\\\"confidence\\\":1}\"]\n      timeout_secs: 5\n",
+    )
+    .unwrap(/* t */);
+    let out = f.run(&["policy", "set", "write=auto", "reviewer=demo"]);
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // and the retry decides it
+    let out = f.run(&["proposals", "review"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let shown = f.run_json(&["proposals", "show", &id.to_string(), "--json"]);
+    assert_eq!(shown["decided_by"], "reviewer:demo", "{shown}");
+}
