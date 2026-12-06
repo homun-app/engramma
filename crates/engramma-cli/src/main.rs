@@ -38,7 +38,7 @@ use ulid::Ulid;
 /// Before, `cli` and `cli-user` were of class AGENT: with the grants judging
 /// every write, `engramma confirm` and `policy set` would have been refused
 /// as an agent's hand.
-const USER_AT_CLI: &str = "user@cli";
+pub(crate) const USER_AT_CLI: &str = "user@cli";
 
 /// v0.6.10 (J3): `--version` says WHICH sources built this binary — the
 /// commit (with the `-dirty` mark when the tree was not clean) and the
@@ -942,7 +942,7 @@ pub(crate) fn open_cell_error(path: &std::path::Path, e: CellError) -> CliError 
 /// v0.7.0 (tappa 3): the cell opens through the root's FACTORY — the root's
 /// grants (the registry, its era at the first access) and the judge come
 /// with the open, in one place ([`RootGrants::open_cell`]).
-fn open_cell_armed(path: &std::path::Path) -> Result<Cell, CliError> {
+pub(crate) fn open_cell_armed(path: &std::path::Path) -> Result<Cell, CliError> {
     // the root two levels up from cells/<name>.sqlite
     let Some(root) = path.parent().and_then(|c| c.parent()) else {
         return Cell::open_unjudged(path).map_err(|e| open_cell_error(path, e));
