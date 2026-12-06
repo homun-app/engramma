@@ -27,6 +27,23 @@ The Node addon carries the search fix below.
   refuses proposals; `--json` gains `opened` (connect) and `policy`
   (`--status`).
 
+### Added
+
+- **`engramma connect` reaches the ChatGPT app, Z Code and Grok.**
+  - Codex is found by its folder `~/.codex` too, not only by the `codex`
+    CLI: the ChatGPT app reads `~/.codex/config.toml` and brings no CLI.
+    Without the CLI, connect writes the TOML itself: only the
+    `[mcp_servers.engramma]` table moves (an entry of before — a remote
+    `url` — is shown and replaced whole), the comments and the order of
+    the rest stay, and the copy `config.toml.bak` is left beside it.
+    `disconnect codex` takes it away the same way.
+  - **Z Code**: `~/.zcode/cli/config.json`, under `mcp.servers`.
+  - **Grok**: `~/.grok/config.toml`, under `[mcp_servers]`. Grok also reads
+    Cursor's and Claude Code's files, below its own: the entry of its own
+    gives it its own identity (`mcp:grok`).
+  - Restart the ChatGPT app, Z Code and Grok after connecting: they read
+    their configuration at start.
+
 ### Fixed
 
 - **A note found by its words explains its own validity, source and

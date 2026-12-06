@@ -253,7 +253,7 @@ pub fn sibling(path: &Path, suffix: &str) -> PathBuf {
 /// Where the bytes of `path` really go: through the symlinks (a dangling
 /// one included) to the file; a file that is not there yet, in its real
 /// folder.
-fn real_target(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn real_target(path: &Path) -> io::Result<PathBuf> {
     let mut cur = path.to_path_buf();
     for _ in 0..16 {
         // a dangling symlink is followed too: its file is about to be born
@@ -277,7 +277,7 @@ fn real_target(path: &Path) -> io::Result<PathBuf> {
         .join(cur.file_name().ok_or_else(|| io::Error::other("no name"))?))
 }
 
-fn mode_of(path: &Path) -> Option<u32> {
+pub(crate) fn mode_of(path: &Path) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path)
         .ok()

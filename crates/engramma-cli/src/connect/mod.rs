@@ -33,6 +33,7 @@ mod identity;
 pub(crate) mod jsonfile;
 mod plan;
 mod report;
+mod tomlfile;
 
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
@@ -552,25 +553,32 @@ fn preview(s: &Seen, m: &Machine, wanted: &Wanted) -> Vec<String> {
             .map(|l| (l.path.clone(), Some(l.container.clone())))
             .unwrap_or((None, None)),
     };
-    let (Some(path), Some(Container::Json(keys))) = (path, container) else {
+    let (Some(path), Some(container)) = (path, container) else {
         return Vec::new();
     };
-    let Ok(mut doc) = jsonfile::JsonFile::load(&path) else {
-        return Vec::new();
+    let entry = wanted.entry_for(s.client.id);
+    let (before, after) = match container {
+        Container::Json(keys) => {
+            let Ok(mut doc) = jsonfile::JsonFile::load(&path) else {
+                return Vec::new();
+            };
+            if doc.set(keys, NAME, s.client.file_entry(&entry)).is_err() {
+                return Vec::new();
+            }
+            (doc.original.clone().unwrap_or_default(), doc.render())
+        }
+        Container::Toml(table) => {
+            let Ok(mut doc) = tomlfile::TomlFile::load(&path) else {
+                return Vec::new();
+            };
+            if doc.set(table, NAME, &entry).is_err() {
+                return Vec::new();
+            }
+            (doc.original.clone().unwrap_or_default(), doc.render())
+        }
     };
-    if doc
-        .set(
-            keys,
-            NAME,
-            s.client.file_entry(&wanted.entry_for(s.client.id)),
-        )
-        .is_err()
-    {
-        return Vec::new();
-    }
-    let before = doc.original.clone().unwrap_or_default();
     let mut out = vec![format!("  would write: {}", tilde(&path, m))];
-    for line in plan::unified(&before, &doc.render(), &tilde(&path, m)).lines() {
+    for line in plan::unified(&before, &after, &tilde(&path, m)).lines() {
         out.push(format!("  {line}"));
     }
     out

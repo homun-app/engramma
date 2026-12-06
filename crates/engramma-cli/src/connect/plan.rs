@@ -19,6 +19,7 @@ use super::clients::{Client, Container, Detect, Location, Writer, command_words}
 use super::detect::{Machine, tilde};
 use super::entry::{Entry, NAME, Wanted, shell_word};
 use super::jsonfile::{JsonFile, ReadError, kind, sibling};
+use super::tomlfile::TomlFile;
 
 /// What a client holds today.
 #[derive(Clone, Debug)]
@@ -416,18 +417,22 @@ fn via_file(
         why,
         by_hand: by_hand.clone(),
     };
-    let Container::Json(keys) = loc.container else {
-        return Err(Failure {
-            why: format!("{shown} is TOML: only the Codex CLI writes it"),
-            by_hand: client.command_by_hand(wanted),
-        });
-    };
-    let mut doc = JsonFile::load(&path).map_err(|e| fail(format!("{shown} {e}")))?;
-    doc.set(keys, NAME, client.file_entry(entry))
-        .map_err(|why| fail(format!("{shown} is not the client's configuration: {why}")))?;
-    let backup = doc
-        .write()
-        .map_err(|e| fail(format!("{shown} could not be written: {e}")))?;
+    let backup = match loc.container {
+        Container::Json(keys) => {
+            let mut doc = JsonFile::load(&path).map_err(|e| fail(format!("{shown} {e}")))?;
+            doc.set(keys, NAME, client.file_entry(entry))
+                .map_err(|why| fail(format!("{shown} is not the client's configuration: {why}")))?;
+            doc.write()
+        }
+        // v0.7.0.2: Codex without its CLI (the ChatGPT app), Grok
+        Container::Toml(table) => {
+            let mut doc = TomlFile::load(&path).map_err(|e| fail(format!("{shown} {e}")))?;
+            doc.set(table, NAME, entry)
+                .map_err(|why| fail(format!("{shown} is not the client's configuration: {why}")))?;
+            doc.write()
+        }
+    }
+    .map_err(|e| fail(format!("{shown} could not be written: {e}")))?;
     Ok(Written {
         how: shown,
         file: path,
@@ -623,17 +628,19 @@ pub fn remove(seen: &Seen, m: &Machine) -> Result<Option<Removed>, Failure> {
                 why,
                 by_hand: Some(by_hand.clone()),
             };
-            let Container::Json(keys) = container else {
-                return Err(Failure {
-                    why: format!("{shown} is TOML: only the Codex CLI writes it"),
-                    by_hand: Some(by_hand),
-                });
-            };
-            let mut doc = JsonFile::load(at).map_err(|e| fail(format!("{shown} {e}")))?;
-            doc.remove(keys, NAME);
-            let backup = doc
-                .write()
-                .map_err(|e| fail(format!("{shown} could not be written: {e}")))?;
+            let backup = match container {
+                Container::Json(keys) => {
+                    let mut doc = JsonFile::load(at).map_err(|e| fail(format!("{shown} {e}")))?;
+                    doc.remove(keys, NAME);
+                    doc.write()
+                }
+                Container::Toml(table) => {
+                    let mut doc = TomlFile::load(at).map_err(|e| fail(format!("{shown} {e}")))?;
+                    doc.remove(table, NAME);
+                    doc.write()
+                }
+            }
+            .map_err(|e| fail(format!("{shown} could not be written: {e}")))?;
             Ok(Some(Removed {
                 how: shown,
                 file: at.clone(),
