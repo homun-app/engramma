@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0-beta.5] - 2026-12-06
+
+For the beta developers — **one command, and the assistants can propose**.
+The data format, the sync rules (`sync/13`), the MCP contract and the
+binding's API are those of 0.7.0-beta.4: nothing to change on your side.
+The Node addon carries the search fix below.
+
 ### Changed
 
 - **`engramma connect` leaves a new installation ready to propose.** The
@@ -31,6 +38,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The command `connect` said to open a memory to proposals now works:
   `engramma policy set write=propose` (`--cell <name>` for another
   memory), not `engramma policy set default write=propose`.
+
+sync-rules: 13
 
 ## [0.7.0-beta.4] - 2026-12-06
 

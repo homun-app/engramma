@@ -46,7 +46,7 @@ came back.
 
 ## Status — a developer preview
 
-**Version `0.7.0-beta.4`.** A developer preview of the CLI and of the MCP
+**Version `0.7.0-beta.5`.** A developer preview of the CLI and of the MCP
 server. The engine is stable enough to trust with real notes: the
 [data promise](#the-data-promise) is written down line by line, each line
 with the test that proves it.
@@ -64,7 +64,7 @@ Three steps; the third is optional, and recommended.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.5/engramma-cli-installer.sh | sh
 ```
 
 **2. Connect your assistants** — it finds them, creates your memory in
@@ -96,7 +96,7 @@ keeping; you decide with `engramma proposals` or on the local page
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.5/engramma-cli-installer.sh | sh
 ```
 
 It downloads the archive for your platform, checks its sha256, and puts the
@@ -120,7 +120,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.7.1 is out (you have 0.7.0-beta.4) — run: engramma self update
+engramma 0.7.1 is out (you have 0.7.0-beta.5) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
@@ -194,10 +194,10 @@ engramma policy set write=propose      # take proposals (each waits for you)
 engramma policy set write=off          # refuse them
 ```
 
-> **On `0.7.0-beta.4`** `connect` never opens proposals, and the command it
-> suggests (`policy set default write=propose`) is wrong: run
-> `engramma policy set write=propose` once. The next release does it for
-> you, as described above.
+> **Installed `0.7.0-beta.4` or earlier?** There `connect` never opens
+> proposals, and the command it suggests (`policy set default
+> write=propose`) is wrong: run `engramma policy set write=propose` once,
+> or `engramma self update` and connect again.
 
 **Decide what was proposed:**
 
