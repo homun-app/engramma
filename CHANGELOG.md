@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.0-beta.4] - 2026-12-06
+
+A fix release over 0.7.0-beta.3. The data format, the sync rules
+(`sync/13`), the MCP contract and the binding's API do not change; the
+Node addon carries the engine fix, so rebuild or download it if you use
+reviewers.
+
 ### Fixed
 
 - **A write made right after the sync service starts is no longer missed.**
@@ -22,6 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   computed a different digest. The metadata is now stored in its canonical
   form, and the first open for writing mends the rows an engine of 0.7.0
   wrote — no command to run, nothing lost, the sync rules unchanged.
+
+sync-rules: 13
 
 ## [0.7.0-beta.3] - 2026-12-06
 

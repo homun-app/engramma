@@ -29,7 +29,7 @@ search** (text + graph + time) that **explains** every result.
 
 ## Status — a developer preview
 
-**Version `0.7.0-beta.3`.** A developer
+**Version `0.7.0-beta.4`.** A developer
 preview of the CLI and of the MCP server, for anyone who wants to give their
 memory to Claude or another MCP client. The engine is stable enough to trust
 with real notes — the [data promise](#the-data-promise) below is written down,
@@ -62,7 +62,7 @@ each line: [`docs/compatibilita.md`](docs/compatibilita.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.3/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.4/engramma-cli-installer.sh | sh
 ```
 
 It downloads the right archive for your platform, checks its sha256, and puts
@@ -79,7 +79,7 @@ a command:
 ```console
 $ engramma search "traslocato"
 …
-engramma 0.7.1 is out (you have 0.7.0-beta.3) — run: engramma self update
+engramma 0.7.1 is out (you have 0.7.0-beta.4) — run: engramma self update
 ```
 
 `engramma self update` takes it through the same installer, in the same
