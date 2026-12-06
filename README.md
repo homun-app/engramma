@@ -159,7 +159,8 @@ engramma connect
 ```
 
 `connect` looks for the MCP clients on your computer — **Claude Code,
-Claude Desktop, Cursor, VS Code, Codex, Gemini CLI, OpenCode**, the ones
+Claude Desktop, Cursor, VS Code, Codex (and the ChatGPT app, which reads
+Codex's configuration), Gemini CLI, OpenCode, Z Code, Grok**, the ones
 that are there — and, on a terminal, asks which to connect. It writes each
 client's configuration with the client's own CLI when there is one, or in
 its file with a backup beside it (`.bak`), touching nothing else in it.

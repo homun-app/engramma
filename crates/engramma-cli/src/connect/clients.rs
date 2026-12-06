@@ -8,8 +8,9 @@
 //! (read on 2026-12-05): they change there first, and here after.
 //!
 //! Written through a CLI: Claude Code, Codex, Gemini CLI, OpenCode, VS
-//! Code. Written by connect, in the file: Claude Desktop, Cursor, Gemini
-//! CLI without its CLI. Read always from the files — to ask is one thing,
+//! Code. Written by connect, in the file: Claude Desktop, Cursor, Z Code,
+//! Grok, Gemini CLI without its CLI, Codex without its CLI (v0.7.0.2: the
+//! ChatGPT app reads `~/.codex/config.toml` and brings no `codex`). Read always from the files — to ask is one thing,
 //! to know what is there another.
 
 use std::ffi::OsString;
@@ -102,8 +103,8 @@ pub struct Client {
     pub restart: bool,
 }
 
-/// The seven clients, in the order they are shown.
-pub const CLIENTS: [Client; 7] = [
+/// The nine clients, in the order they are shown.
+pub const CLIENTS: [Client; 9] = [
     Client {
         id: "claude-code",
         name: "Claude Code",
@@ -134,10 +135,14 @@ pub const CLIENTS: [Client; 7] = [
     },
     Client {
         id: "codex",
-        name: "Codex",
-        detect: Detect::Program("codex"),
+        // v0.7.0.2: the ChatGPT app reads Codex's file, without the CLI
+        name: "Codex / ChatGPT",
+        detect: Detect::FolderOrProgram {
+            folder: ".codex",
+            program: "codex",
+        },
         writer: Writer::Codex,
-        restart: false,
+        restart: true,
     },
     Client {
         id: "gemini",
@@ -155,6 +160,25 @@ pub const CLIENTS: [Client; 7] = [
         detect: Detect::Program("opencode"),
         writer: Writer::OpenCode,
         restart: false,
+    },
+    // v0.7.0.2: Z Code (Zhipu's desktop app) reads its file at start, and
+    // may write it back on its way out
+    Client {
+        id: "zcode",
+        name: "Z Code",
+        detect: Detect::Folder(".zcode"),
+        writer: Writer::File,
+        restart: true,
+    },
+    // v0.7.0.2: Grok — the Grok Build engine, behind the desktop app. It
+    // reads Cursor's and Claude Code's files too, below its own: an entry
+    // of its own carries its own identity.
+    Client {
+        id: "grok",
+        name: "Grok",
+        detect: Detect::Folder(".grok"),
+        writer: Writer::File,
+        restart: true,
     },
 ];
 
@@ -245,6 +269,11 @@ impl Client {
                 container: Container::Toml("mcp_servers"),
             }],
             "gemini" => vec![json(m.under_home(".gemini/settings.json"), MCP_SERVERS)],
+            "zcode" => vec![json(m.under_home(".zcode/cli/config.json"), OPENCODE)],
+            "grok" => vec![Location {
+                path: m.under_home(".grok/config.toml"),
+                container: Container::Toml("mcp_servers"),
+            }],
             "opencode" => OPENCODE_FILES
                 .iter()
                 .map(|f| {
@@ -337,8 +366,8 @@ impl Client {
     /// The entry as connect writes it in the client's file.
     pub fn file_entry(&self, entry: &Entry) -> Value {
         match self.id {
-            // Cursor's and VS Code's documents carry the type
-            "cursor" | "vscode" => json!({
+            // Cursor's, VS Code's and Z Code's documents carry the type
+            "cursor" | "vscode" | "zcode" => json!({
                 "type": "stdio",
                 "command": entry.command,
                 "args": entry.args,
@@ -375,6 +404,18 @@ impl Client {
             .path
             .map(|p| tilde(&p, m))
             .unwrap_or_else(|| "its configuration".to_string());
+        if let Container::Toml(table) = location.container {
+            let args = entry
+                .args
+                .iter()
+                .map(|a| toml_string(a))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!(
+                "paste this by hand in {file}:\n    [{table}.{NAME}]\n    command = {}\n    args = [{args}]",
+                toml_string(&entry.command)
+            );
+        }
         let mut body = Vec::new();
         serde_json::to_writer_pretty(&mut body, &self.file_entry(&entry)).ok();
         // the first line as it is (`{`), the others under the entry
@@ -429,6 +470,11 @@ impl Client {
     }
 }
 
+/// A TOML basic string: the JSON one, which TOML reads the same.
+fn toml_string(s: &str) -> String {
+    Value::String(s.to_string()).to_string()
+}
+
 /// The first of a command line, for the words: `codex mcp add`.
 pub fn command_words(program: &Path, argv: &[OsString]) -> String {
     let name = program
@@ -477,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_has_the_seven_in_the_order_they_are_shown() {
+    fn the_table_has_the_nine_in_the_order_they_are_shown() {
         let ids: Vec<&str> = CLIENTS.iter().map(|c| c.id).collect();
         assert_eq!(
             ids,
@@ -488,7 +534,9 @@ mod tests {
                 "vscode",
                 "codex",
                 "gemini",
-                "opencode"
+                "opencode",
+                "zcode",
+                "grok"
             ]
         );
         assert!(

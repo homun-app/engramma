@@ -40,9 +40,14 @@ serde.workspace = true
 # brings crossterm or console plus bitflags, dyn-clone,
 # unicode-segmentation, and its raw mode wants /dev/tty.)
 dialoguer = { version = "0.12", default-features = false }
-# v0.7.0.1: `connect` READS Codex's config.toml (it never writes it: the
-# Codex CLI does). Already in the lock (iroh-relay); parse and serde only.
+# v0.7.0.1: `connect` READS Codex's config.toml. Already in the lock
+# (iroh-relay); parse and serde only.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# v0.7.0.2: and WRITES it, with Grok's, when the Codex CLI is not there (the
+# ChatGPT app reads the same file): only the `engramma` table moves, the
+# comments and the order of the rest stay. Already in the lock (toml's
+# own family); parse and display only.
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 # v0.7.0.1: one `libc` call of `connect` — `killpg`, to stop a client's CLI
 # that hangs together with whatever it started — and the pseudo-terminal of
 # its proofs (`openpty`, `TIOCSCTTY`: tests/common/pty.rs). Already in the

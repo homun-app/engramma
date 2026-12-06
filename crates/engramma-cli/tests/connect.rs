@@ -19,12 +19,14 @@ use std::time::Duration;
 use machine::{Fake, Machine, binary, keys, read_json, said as words};
 use serde_json::{Value, json};
 
-const OTHERS: [&str; 5] = [
+const OTHERS: [&str; 7] = [
     "Claude Desktop",
     "VS Code",
     "Codex",
     "Gemini CLI",
     "OpenCode",
+    "Z Code",
+    "Grok",
 ];
 
 const OLD_ENTRY: &str =
@@ -123,6 +125,8 @@ fn connect_detects_only_what_is_there() {
     for absent in [
         ".codex",
         ".gemini",
+        ".zcode",
+        ".grok",
         ".config",
         "Library/Application Support/Claude",
         "Library/Application Support/Code",
@@ -678,7 +682,9 @@ fn connect_names_what_is_not_there_as_a_usage_error() {
     let said = words(&out);
     assert!(said.contains("unknown client `nope`"), "{said}");
     assert!(
-        said.contains("claude-code, claude-desktop, cursor, vscode, codex, gemini, opencode"),
+        said.contains(
+            "claude-code, claude-desktop, cursor, vscode, codex, gemini, opencode, zcode, grok"
+        ),
         "{said}"
     );
     let out = m.run(&["connect", "--yes", "--client", "cursor,vscode"]);
@@ -961,6 +967,120 @@ fn connect_writes_the_file_when_the_client_cli_is_missing() {
         words(&out)
     );
     assert!(read_json(&file)["mcpServers"].get("engramma").is_none());
+}
+
+/// v0.7.0.2: Codex without its CLI — the ChatGPT app reads
+/// `~/.codex/config.toml` and brings no `codex`. The folder is enough to
+/// find it; connect writes the TOML itself, surgically: an entry of before
+/// (a tunnel's `url`, long dead) is replaced whole, the comments and the
+/// other servers stay, the copy is left beside it. And it goes the same way.
+#[test]
+fn connect_writes_codex_toml_when_its_cli_is_missing() {
+    let m = Machine::new();
+    let file = m.folder(".codex").join("config.toml");
+    let before = "# mine\nmodel = \"gpt-5\"\n\n[mcp_servers.playwright]\ncommand = \"npx\" # the browser\nargs = [\"@playwright/mcp\"]\n\n[mcp_servers.engramma]\nenabled = true\nurl = \"https://old.example/mcp\"\n";
+    std::fs::write(&file, before).unwrap(/* t */);
+    let said = words(&m.ok(&["connect", "--status"]));
+    assert!(said.contains("Codex / ChatGPT"), "{said}");
+    let out = m.ok(&["connect", "--yes", "--client", "codex"]);
+    let said = words(&out);
+    assert!(said.contains("~/.codex/config.toml (backup:"), "{said}");
+    assert!(!said.contains("codex mcp add"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(bak_of(&file)).unwrap(/* t */),
+        before
+    );
+    let after = std::fs::read_to_string(&file).unwrap(/* t */);
+    assert!(
+        after.starts_with("# mine\nmodel = \"gpt-5\"\n\n[mcp_servers.playwright]\ncommand = \"npx\" # the browser\n"),
+        "{after}"
+    );
+    let v: toml::Value = toml::from_str(&after).unwrap(/* t */);
+    let e = &v["mcp_servers"]["engramma"];
+    assert_eq!(e["command"].as_str(), Some(bin().as_str()));
+    assert_eq!(
+        e["args"].as_array().unwrap(/* t */).last().and_then(|a| a.as_str()),
+        Some("codex")
+    );
+    assert!(
+        e.get("url").is_none() && e.get("enabled").is_none(),
+        "{after}"
+    );
+    let v = m.json(&["connect", "--status", "--json"]);
+    assert_eq!(row(&v, "codex")["connected"], true, "{v}");
+    assert_eq!(row(&v, "codex")["identity"], "mcp:codex", "{v}");
+    assert_eq!(row(&v, "codex")["via"], "file", "{v}");
+    let out = m.ok(&["disconnect", "codex"]);
+    assert!(
+        words(&out).contains("entry removed from ~/.codex/config.toml"),
+        "{}",
+        words(&out)
+    );
+    let after = std::fs::read_to_string(&file).unwrap(/* t */);
+    assert!(
+        !after.contains("engramma") && after.contains("[mcp_servers.playwright]"),
+        "{after}"
+    );
+}
+
+/// v0.7.0.2: Grok — found by its folder, its own `config.toml` born with
+/// the entry alone. Grok reads Cursor's file too, below its own: the entry
+/// of its own is what gives it its own identity.
+#[test]
+fn connect_writes_grok_its_own_entry() {
+    let m = Machine::new();
+    let dir = m.folder(".grok");
+    let out = m.ok(&["connect", "--yes", "--client", "grok"]);
+    assert!(
+        words(&out).contains("~/.grok/config.toml"),
+        "{}",
+        words(&out)
+    );
+    let text = std::fs::read_to_string(dir.join("config.toml")).unwrap(/* t */);
+    assert!(text.starts_with("[mcp_servers.engramma]\n"), "{text}");
+    let v: toml::Value = toml::from_str(&text).unwrap(/* t */);
+    assert_eq!(
+        v["mcp_servers"]["engramma"]["args"].as_array().unwrap(/* t */).last().and_then(|a| a.as_str()),
+        Some("grok")
+    );
+    assert!(
+        !bak_of(&dir.join("config.toml")).exists(),
+        "no copy of nothing"
+    );
+    m.ok(&["disconnect", "grok"]);
+    let text = std::fs::read_to_string(dir.join("config.toml")).unwrap(/* t */);
+    assert!(!text.contains("engramma"), "{text}");
+}
+
+/// v0.7.0.2: Z Code — `~/.zcode/cli/config.json`, under `mcp.servers`,
+/// with the type its document carries; its other servers stay.
+#[test]
+fn connect_writes_zcode_under_mcp_servers() {
+    let m = Machine::new();
+    let file = m.folder(".zcode/cli").join("config.json");
+    std::fs::write(
+        &file,
+        "{\n  \"mcp\": {\n    \"servers\": {\n      \"context7\": { \"type\": \"stdio\", \"command\": \"npx\", \"args\": [] }\n    }\n  }\n}\n",
+    )
+    .unwrap(/* t */);
+    let out = m.ok(&["connect", "--yes", "--client", "zcode"]);
+    let said = words(&out);
+    assert!(said.contains("~/.zcode/cli/config.json (backup:"), "{said}");
+    assert!(
+        said.contains("Restart Z Code") || said.to_lowercase().contains("restart"),
+        "{said}"
+    );
+    let after = read_json(&file);
+    assert_eq!(after["mcp"]["servers"]["context7"]["command"], "npx");
+    let e = &after["mcp"]["servers"]["engramma"];
+    assert_eq!(e["type"], "stdio");
+    assert_eq!(e["command"], bin());
+    assert_eq!(
+        e["args"].as_array().unwrap(/* t */).last().unwrap(/* t */),
+        "zcode"
+    );
+    m.ok(&["disconnect", "zcode"]);
+    assert!(read_json(&file)["mcp"]["servers"].get("engramma").is_none());
 }
 
 /// Under «gestisci i permessi» nothing is granted implicitly: the tool is
