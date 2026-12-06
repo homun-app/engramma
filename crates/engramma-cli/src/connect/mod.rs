@@ -85,7 +85,9 @@ fn open_grants(root: &Path) -> Result<RootGrants, CliError> {
 
 /// The cells whose policy refuses proposals — read as an audit reads, and
 /// a cell that is not born yet is born closed (`write: off` is the
-/// default). connect never changes a policy: DESIGN § 8.5.
+/// default). connect opens them on a root it creates, and on a root that
+/// was there only on the person's «yes» (DESIGN § 8.5: the policy changes
+/// only from the CLI, signed `user@cli`).
 fn closed_cells(root: &Path, cells: &[String]) -> Vec<String> {
     cells
         .iter()
@@ -100,6 +102,35 @@ fn closed_cells(root: &Path, cells: &[String]) -> Vec<String> {
         })
         .cloned()
         .collect()
+}
+
+/// A cell's `write`, read as an audit reads: `None` when the cell is not
+/// there or not readable.
+fn write_of(root: &Path, cell: &str) -> Option<String> {
+    let path = root.join("cells").join(format!("{cell}.sqlite"));
+    if !path.exists() {
+        return None;
+    }
+    engramma_core::Cell::open_as_is(&path)
+        .and_then(|cell| cell.policy_of())
+        .ok()
+        .map(|p| p.write.as_str().to_string())
+}
+
+/// Open a cell to proposals: its policy, with `write: propose` on top —
+/// the operation `engramma policy set write=propose` writes, signed
+/// `user@cli`, the rest of the policy kept.
+fn open_to_proposals(root: &Path, cell: &str) -> Result<(), CliError> {
+    let path = root.join("cells").join(format!("{cell}.sqlite"));
+    let cell = crate::open_cell_armed(&path)?;
+    let mut doc = cell
+        .policy()
+        .map_err(CliError::from)?
+        .unwrap_or_else(|| json!({}));
+    doc["write"] = json!("propose");
+    engramma_core::cell::policy::Policy::parse(&doc).map_err(CliError::from)?;
+    cell.set_policy(doc, crate::USER_AT_CLI)?;
+    Ok(())
 }
 
 /// `engramma connect`.
@@ -159,6 +190,9 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
             propose: wanted.propose,
             dry_run: a.dry_run,
             closed: Vec::new(),
+            opened: Vec::new(),
+            will_open: false,
+            root_flag: None,
             rows: Vec::new(),
         };
         if cli.json {
@@ -206,8 +240,13 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     } else {
         Vec::new()
     };
+    let root_flag = cli.root.as_ref().map(|r| r.display().to_string());
+    // a root connect creates is opened to proposals: nobody chose a policy
+    let will_open = root_missing && wanted.propose;
     let mut report = planned_report(&root, &machine, &wanted, &seen, &chosen, a.dry_run);
     report.closed = closed.clone();
+    report.will_open = will_open;
+    report.root_flag = root_flag.clone();
     if a.dry_run {
         if cli.json {
             crate::print_json(&report.json());
@@ -242,6 +281,8 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                     chosen = picked;
                     report = planned_report(&root, &machine, &wanted, &seen, &chosen, false);
                     report.closed = closed.clone();
+                    report.will_open = will_open;
+                    report.root_flag = root_flag.clone();
                 }
                 Ok(None) => return Err(CliError::usage("nothing was written: you left the list")),
                 Err(AskError::NoTerminal) => {
@@ -291,6 +332,18 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
             }
         }
     }
+    // a root that was there: its policy is the person's, asked in a
+    // terminal, never changed by `--yes`
+    let writing_any = chosen.iter().any(|&i| !declined.contains(&i));
+    let mut open_asked = false;
+    if interactive && !root_missing && writing_any && !closed.is_empty() {
+        println!(
+            "The assistants may propose, and {} takes no proposal yet (policy write: off): \
+             every proposal waits for you once it is open.",
+            closed.join(", ")
+        );
+        open_asked = ask(&format!("Open {} to proposals?", closed.join(", ")), true)?;
+    }
 
     // 3. the root, now that something is written
     let writing = chosen.iter().any(|&i| !declined.contains(&i));
@@ -300,6 +353,13 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     } else {
         false
     };
+    let mut opened = Vec::new();
+    if (created_root && wanted.propose) || open_asked {
+        for c in closed_cells(&root, &wanted.cells) {
+            open_to_proposals(&root, &c)?;
+            opened.push(c);
+        }
+    }
     let mut identities: Vec<Option<identity::Identity>> = vec![None; seen.len()];
     if writing || root.join("grants.db").exists() {
         let grants = open_grants(&root)?;
@@ -361,6 +421,10 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         report.rows[i].identity = identities[i].clone();
     }
     report.created_root = created_root;
+    report.will_open = false;
+    report.closed = closed.into_iter().filter(|c| !opened.contains(c)).collect();
+    report.opened = opened;
+    report.root_flag = root_flag;
 
     // 5. the summary
     if cli.json {
@@ -447,6 +511,9 @@ fn planned_report(
         propose: wanted.propose,
         dry_run,
         closed: Vec::new(),
+        opened: Vec::new(),
+        will_open: false,
+        root_flag: None,
         rows,
     }
 }
@@ -680,6 +747,27 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
     // completed within the day, asked now otherwise (update.rs). It never
     // makes a root.
     let update = super::update::status(&root);
+    // the cells' `write`: a cell that refuses proposals is said, or the
+    // assistants would look connected and be refused
+    let policy: serde_json::Map<String, serde_json::Value> = wanted
+        .cells
+        .iter()
+        .filter_map(|c| write_of(&root, c).map(|w| (c.clone(), json!(w))))
+        .collect();
+    let closed: Vec<String> = policy
+        .iter()
+        .filter(|(_, w)| w.as_str() == Some("off"))
+        .map(|(c, _)| c.clone())
+        .collect();
+    if wanted.propose && !closed.is_empty() && seen.iter().any(|s| s.current.is_there()) {
+        lines.push(report::refuses_line(
+            cli.root
+                .as_ref()
+                .map(|r| r.display().to_string())
+                .as_deref(),
+            &closed,
+        ));
+    }
     if cli.json {
         crate::print_json(&json!({
             "version": version,
@@ -687,6 +775,7 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
             "root": root.display().to_string(),
             "cells": wanted.cells,
             "update": update.json(),
+            "policy": policy,
             "clients": rows,
         }));
         return Ok(());

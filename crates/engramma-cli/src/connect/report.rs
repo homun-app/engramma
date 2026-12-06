@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::clients::Client;
 use super::detect::{Machine, tilde};
-use super::entry::{Entry, NAME};
+use super::entry::{Entry, NAME, shell_word};
 use super::identity::Identity;
 use super::plan::{Action, Written};
 
@@ -137,6 +137,34 @@ pub fn shadow_lines(name: &str, shadows: &[String], remove: &str) -> Vec<String>
     out
 }
 
+/// The command that sets a cell's `write`, as the person would type it:
+/// `default` is the cell `policy` takes without `--cell`.
+pub fn policy_command(root_flag: Option<&str>, cell: &str, write: &str) -> String {
+    let root = root_flag
+        .map(|r| format!(" --root {}", shell_word(std::ffi::OsStr::new(r))))
+        .unwrap_or_default();
+    if cell == "default" {
+        format!("engramma{root} policy set write={write}")
+    } else {
+        format!("engramma{root} policy set --cell {cell} write={write}")
+    }
+}
+
+/// The line of the cells that refuse proposals, with what opens them.
+pub fn refuses_line(root_flag: Option<&str>, closed: &[String]) -> String {
+    let it = if closed.len() == 1 { "it" } else { "them" };
+    let opens: Vec<String> = closed
+        .iter()
+        .map(|c| policy_command(root_flag, c, "propose"))
+        .collect();
+    format!(
+        "{} refuses proposals (policy write: off): `{}` opens {it} — every proposal then waits \
+         for you.",
+        closed.join(", "),
+        opens.join("; ")
+    )
+}
+
 /// The whole run.
 pub struct Report {
     pub root: PathBuf,
@@ -147,8 +175,16 @@ pub struct Report {
     pub propose: bool,
     pub dry_run: bool,
     /// The cells whose policy refuses proposals (`write: off`), when the
-    /// assistants may propose: connect never changes a policy.
+    /// assistants may propose: connect changes the policy of a root it
+    /// creates, and of a root that was there only on a «yes».
     pub closed: Vec<String>,
+    /// The cells connect opened to proposals (`write: propose`) in this run.
+    pub opened: Vec<String>,
+    /// The plan of a run that creates the root: it would open `closed`.
+    pub will_open: bool,
+    /// `--root <dir>` when the run was given one: the commands it says
+    /// must find the same root.
+    pub root_flag: Option<String>,
     pub rows: Vec<Row>,
 }
 
@@ -246,23 +282,39 @@ impl Report {
         out
     }
 
-    /// The cells that refuse proposals, and what opens them.
+    /// The cells that refuse proposals, and what opens them; the cells
+    /// opened in this run, and what closes them.
     fn closed_lines(&self) -> Vec<String> {
-        if !self.propose || self.closed.is_empty() {
+        if !self.propose {
             return Vec::new();
         }
+        let mut out = Vec::new();
+        if !self.opened.is_empty() {
+            let closes: Vec<String> = self
+                .opened
+                .iter()
+                .map(|c| policy_command(self.root_flag.as_deref(), c, "off"))
+                .collect();
+            out.push(format!(
+                "{} takes proposals now (policy write: propose) — every proposal waits for you; \
+                 `{}` closes it.",
+                self.opened.join(", "),
+                closes.join("; ")
+            ));
+        }
+        if self.closed.is_empty() {
+            return out;
+        }
         let cells = self.closed.join(", ");
-        let it = if self.closed.len() == 1 { "it" } else { "them" };
-        let opens: Vec<String> = self
-            .closed
-            .iter()
-            .map(|c| format!("engramma policy set {c} write=propose"))
-            .collect();
-        vec![format!(
-            "{cells} refuses proposals (policy write: off): `{}` opens {it} — every proposal then \
-             waits for you.",
-            opens.join("; ")
-        )]
+        if self.will_open {
+            out.push(format!(
+                "Would open {cells} to proposals (policy write: propose): connect creates the \
+                 data root, and every proposal waits for you."
+            ));
+        } else {
+            out.push(refuses_line(self.root_flag.as_deref(), &self.closed));
+        }
+        out
     }
 
     /// The summary after the run: what was found, a line a client, then
@@ -434,6 +486,7 @@ impl Report {
             .closed
             .iter()
             .map(|c| (c.clone(), json!("off")))
+            .chain(self.opened.iter().map(|c| (c.clone(), json!("propose"))))
             .collect();
         json!({
             "root": self.root.display().to_string(),
@@ -443,6 +496,7 @@ impl Report {
             "propose": self.propose,
             "dry_run": self.dry_run,
             "policy": policy,
+            "opened": self.opened,
             "clients": clients,
         })
     }

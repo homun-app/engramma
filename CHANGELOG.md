@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`engramma connect` leaves a new installation ready to propose.** The
+  assistants it connects hold `propose`, but a new memory refuses
+  proposals (`policy write: off`): a second command was owed, and the
+  one connect said was wrong. Now a data root that connect creates is
+  opened to proposals (`write: propose`, the operation `policy set`
+  writes, signed `user@cli`) — every proposal still waits for your
+  decision, and `engramma policy set write=off` closes it. On a root that
+  was there the policy stays yours: connect asks in a terminal, and with
+  `--yes` it only says the command. `connect --status` says a memory that
+  refuses proposals; `--json` gains `opened` (connect) and `policy`
+  (`--status`).
+
+### Fixed
+
+- The command `connect` said to open a memory to proposals now works:
+  `engramma policy set write=propose` (`--cell <name>` for another
+  memory), not `engramma policy set default write=propose`.
+
 ## [0.7.0-beta.4] - 2026-12-06
 
 A fix release over 0.7.0-beta.3. The data format, the sync rules
