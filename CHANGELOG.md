@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A write made right after the sync service starts is no longer missed.**
+  The service read its write baseline only after answering that it was
+  serving: a note written in that moment counted as already seen, and it
+  left for the other devices only with the five-minute clock. The baseline
+  is now read before the answer.
+
 ## [0.7.0-beta.3] - 2026-12-06
 
 For the beta developers — **from the installation to the use in a minute**.

@@ -167,6 +167,18 @@ fn invite_join_share_write_remove_roundtrip() {
         remember(&b.root, &device_of(&a.root, "laptop"), &sa);
         remember(&a.root, &device_of(&b.root, "mac"), &sb);
         // a SIGNED write on A crosses to B without anyone pulling
+        // B's count BEFORE the write: the join already brought genesis,
+        // adopt and the three notes, so a fixed threshold would be met
+        // before anything crossed (it hid where the macOS flake was)
+        let ops_of_b = || {
+            b.cell("memoria")
+                .debug_column("SELECT CAST(COUNT(*) AS TEXT) FROM ops")
+                .unwrap(/* t */)
+                .first()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0)
+        };
+        let before = ops_of_b();
         let writer = signed(&a.root, "memoria");
         writer.put_note(&note(4, "la nota che attraversa"), "cli").unwrap(/* t */);
         drop(writer);
@@ -174,14 +186,7 @@ fn invite_join_share_write_remove_roundtrip() {
             let deadline = std::time::Instant::now() + Duration::from_secs(25);
             loop {
                 std::thread::sleep(Duration::from_millis(100));
-                let there = b
-                    .cell("memoria")
-                    .debug_column("SELECT CAST(COUNT(*) AS TEXT) FROM ops")
-                    .unwrap(/* t */)
-                    .first()
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .unwrap_or(0);
-                if there >= 4 {
+                if ops_of_b() > before {
                     break true;
                 }
                 if std::time::Instant::now() > deadline {
