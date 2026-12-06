@@ -22,6 +22,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A note found by its words explains its own validity, source and
+  confidence.** When only the text branch carried a result — every search
+  without an embedding model — its explanation said `validity: always →
+  now`, an empty `source` and `confidence: stated`, whatever the note held;
+  the MCP server handed those to the assistants. They are now the note's,
+  as in the other branches. The ranking does not change.
 - The command `connect` said to open a memory to proposals now works:
   `engramma policy set write=propose` (`--cell <name>` for another
   memory), not `engramma policy set default write=propose`.

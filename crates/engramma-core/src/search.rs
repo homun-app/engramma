@@ -1202,6 +1202,11 @@ impl Cell {
                     lists,
                     support: Some("strong"),
                     fused_score: Some(raw),
+                    // the note's own, as every other branch says them
+                    confidence: row.note.confidence,
+                    valid_from: row.note.valid_from.as_ref().map(|v| v.to_db_string()),
+                    valid_to: row.note.valid_to.as_ref().map(|v| v.to_db_string()),
+                    source: row.note.source.clone(),
                     ..Explain::default()
                 },
                 note: row.note.clone(),
@@ -3029,6 +3034,40 @@ mod tests {
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::from_unix_timestamp(1_810_000_000).unwrap(/* test-only */)
+    }
+
+    /// A note the text branch finds carries its own validity, source and
+    /// confidence in the explanation — the CLI prints them, and the MCP
+    /// server hands them to the assistant. They stayed at the defaults
+    /// («always → now», no source, `stated`) when no vector or graph list
+    /// carried the note.
+    #[test]
+    fn a_text_hit_explains_the_notes_validity_source_and_confidence() {
+        let dir =
+            tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&dir.path().join("t.sqlite"), "t", "tester")
+            .unwrap(/* test-only */);
+        let mut fact = note(
+            1,
+            "Claudio abita a Milano",
+            "Claudio ha traslocato a settembre.",
+            NoteType::Fact,
+        );
+        fact.valid_from =
+            Some(crate::format::Validity::parse("2026-09-01").unwrap(/* test-only */));
+        fact.valid_to = Some(crate::format::Validity::parse("2027-06-30").unwrap(/* test-only */));
+        fact.source = "import:cli".into();
+        fact.confidence = Confidence::Inferred;
+        cell.put_note(&fact, "t").unwrap(/* test-only */);
+        let hits = cell
+            .search_with_now(&Query::text("traslocato").k(5), now())
+            .unwrap(/* test-only */);
+        let hit = hits.first().expect(/* test-only */ "the note is found");
+        assert_eq!(hit.explain.lists, vec!["text"]);
+        assert_eq!(hit.explain.valid_from.as_deref(), Some("2026-09-01"));
+        assert_eq!(hit.explain.valid_to.as_deref(), Some("2027-06-30"));
+        assert_eq!(hit.explain.source, "import:cli");
+        assert_eq!(hit.explain.confidence, Confidence::Inferred);
     }
 
     #[test]

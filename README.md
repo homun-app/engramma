@@ -71,8 +71,12 @@ curl --proto '=https' --tlsv1.2 -LsSf \
 `~/.engramma`, and connects every one:
 
 ```sh
-~/.cargo/bin/engramma connect
+engramma connect
 ```
+
+If the shell says `command not found`, open a new terminal: the installer
+adds `~/.cargo/bin` to your `PATH` for the shells that start after it (or
+run `~/.cargo/bin/engramma connect` this once).
 
 **3. Turn on search by meaning** — a local model, downloaded once (420 MB):
 
