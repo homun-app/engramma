@@ -1358,6 +1358,7 @@ impl Cell {
             .lock()
             .map_err(|_| CellError::Db("write lock poisoned".into()))?;
         let mut inner = self.lock()?;
+        mend_review_json(&mut inner.conn)?;
         if material::derived_rules_of(&inner.conn)? >= DERIVED_RULES {
             return Ok(0);
         }
@@ -5800,6 +5801,49 @@ fn stable_frontier(conn: &Connection) -> Result<i64, CellError> {
         .query_row("SELECT MIN(ack_seq) FROM device_acks", [], |r| r.get(0))
         .optional()?;
     Ok(min_ack.unwrap_or(0))
+}
+
+/// v0.7.0.2: the reviewer's metadata of the queue and of the registry in
+/// its canonical form. The engines of 0.7.0 kept it in the order the write
+/// built it — `serde_json` keeps the order of its maps in this workspace
+/// since cedar-policy came in — while the replay derives it from the stored
+/// canonical payload: a red `verify` and a digest the other copies did not
+/// share. The rows are few (a decision a reviewer took), the check is a
+/// read of them, and a row already canonical is not written; a value that
+/// is not JSON is left as it is, for `verify` to name. Every open for
+/// writing does it, before the rules' rebuild: a copy an older engine
+/// wrote in between is mended at the next open. Back comes how many rows
+/// changed.
+fn mend_review_json(conn: &mut Connection) -> Result<usize, CellError> {
+    let mut owed: Vec<(&'static str, &'static str, String, String)> = Vec::new();
+    for (table, key) in [("proposals", "note_id"), ("decisions", "op_id")] {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {key}, review_json FROM {table} WHERE review_json IS NOT NULL ORDER BY {key}"
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, text) = row?;
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let canonical = ops::canonical_json(&value);
+            if canonical != text {
+                owed.push((table, key, id, canonical));
+            }
+        }
+    }
+    if owed.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for (table, key, id, canonical) in &owed {
+        tx.execute(
+            &format!("UPDATE {table} SET review_json = ?1 WHERE {key} = ?2"),
+            rusqlite::params![canonical, id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(owed.len())
 }
 
 /// blake3 of the canonical dump of the REPLICATED tables (v0.6, P1): the

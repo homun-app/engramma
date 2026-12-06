@@ -4076,10 +4076,14 @@ fn apply_decide(tx: &Transaction<'_>, op: &Op, scope: Scope) -> Result<Applied, 
         }
     };
     let reason = body.get("reason").and_then(Value::as_str);
+    // v0.7.0.2: the canonical form, whatever the body's map order — the
+    // write builds it with `json!` (insertion order, since `serde_json`
+    // keeps the order of its maps in this workspace), the replay parses the
+    // stored canonical payload: `to_string` made two states of one log
     let review = body
         .get("review")
         .filter(|v| !v.is_null())
-        .map(|v| v.to_string());
+        .map(canonical_json);
     // the once-only rule belongs to the PROPOSAL's half: the target's half
     // of the same operation (a copy rematerializing the target alone) reads
     // the queue row after the proposal half has run — `accepted`, by then —

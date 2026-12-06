@@ -2186,3 +2186,79 @@ fn a_write_over_a_lapide_brings_the_note_back_to_the_state_it_had() {
     let report = cell.verify().unwrap(/* t */);
     assert!(report.ok(), "mismatch: {:?}", report.mismatch);
 }
+
+/// v0.7.0.2: a reviewer's decision leaves `verify` green. Its metadata rides
+/// in the operation as JSON; the state used to keep it in the order the
+/// write built it, the replay in the canonical order of the stored payload —
+/// two states for one log, as soon as `serde_json` keeps the order of its
+/// maps (cedar-policy turns that on for the whole workspace since 0.7.0).
+#[test]
+fn a_reviewers_decision_leaves_verify_green() {
+    let (_dir, cell) = cell();
+    let id = propose(&cell, "Il server usa OAuth 2.1").id.unwrap(/* t */);
+    let input = DecisionInput {
+        action: DecisionAction::Accept { edited: None },
+        reason: Some("A stable fact the user stated".into()),
+        review: Some(engramma_core::cell::proposals::ReviewMeta {
+            reviewer: "local".into(),
+            model: None,
+            prompt_hash: "a3b3df6091891f53c1800063c13edcacfd573f5f73bee4e7e80ba0d40883911e".into(),
+            confidence: 0.9,
+        }),
+    };
+    cell.decide_as_the_engine_for_test(&id, &input, "reviewer:local")
+        .unwrap(/* t */);
+    let report = cell.verify().unwrap(/* t */);
+    assert!(
+        report.ok(),
+        "verify after a reviewer's decision: {report:?}"
+    );
+}
+
+/// v0.7.0.2: a cell an engine of 0.7.0 wrote holds the reviewer's metadata
+/// in the order the write built it — a red `verify`, and a digest the other
+/// copies do not share. The first open for writing puts it in the canonical
+/// form, in the queue and in the registry, and `verify` is green again.
+#[test]
+fn the_first_open_for_writing_mends_a_reviewers_metadata_of_0_7_0() {
+    let (dir, cell) = cell();
+    let id = propose(&cell, "Il server usa OAuth 2.1").id.unwrap(/* t */);
+    let input = DecisionInput {
+        action: DecisionAction::Accept { edited: None },
+        reason: Some("A stable fact the user stated".into()),
+        review: Some(engramma_core::cell::proposals::ReviewMeta {
+            reviewer: "local".into(),
+            model: None,
+            prompt_hash: "a3b3".into(),
+            confidence: 0.9,
+        }),
+    };
+    cell.decide_as_the_engine_for_test(&id, &input, "reviewer:local")
+        .unwrap(/* t */);
+    let digest = cell.replicated_digest().unwrap(/* t */);
+    drop(cell);
+    // the row as 0.7.0 wrote it: the order of the `json!` that built it
+    let path = dir.path().join("c.sqlite");
+    let old = r#"{"name":"local","model":null,"prompt_hash":"a3b3","confidence":0.9}"#;
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap(/* t */);
+        let n = conn
+            .execute("UPDATE proposals SET review_json = ?1 WHERE review_json IS NOT NULL", [old])
+            .unwrap(/* t */)
+            + conn
+                .execute("UPDATE decisions SET review_json = ?1 WHERE review_json IS NOT NULL", [old])
+                .unwrap(/* t */);
+        assert_eq!(n, 2, "a queue row and a registry row carry the metadata");
+    }
+    let cell = Cell::open_unjudged(&path).unwrap(/* t */);
+    let report = cell.verify().unwrap(/* t */);
+    assert!(
+        report.ok(),
+        "verify after the first open for writing: {report:?}"
+    );
+    assert_eq!(
+        cell.replicated_digest().unwrap(/* t */),
+        digest,
+        "the digest every copy shares"
+    );
+}
