@@ -1,104 +1,128 @@
-# Engramma
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/engramma-lockup-dark.svg">
+    <img src="docs/assets/engramma-lockup-light.svg" alt="Engramma" width="420">
+  </picture>
+</p>
 
-An open-source **memory engine** for assistants, written in Rust.
+<p align="center">
+  <strong>The memory your assistants share — on your computer, in readable notes.</strong><br>
+  An open-source memory engine for assistants, written in Rust.
+</p>
 
-Engramma keeps what an assistant knows about a person, a family or a company as
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#connect-your-assistants">Connect your assistants</a> ·
+  <a href="#search-by-meaning-the-granite-model">Search by meaning</a> ·
+  <a href="docs/cli.md">Command reference</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+---
+
+Engramma keeps what your assistants know about you, a family or a company as
 **readable notes** (Markdown), tied into a **graph**, with **tags**, **time**
-(validity), **sources** and **confidence** — and it answers with a **mixed
-search** (text + graph + time) that **explains** every result.
+(validity), **sources** and **confidence**. Claude, Cursor, Gemini and the
+other MCP clients read the same memory, and every answer **explains** why it
+came back.
 
-- **Embedded**: one SQLite file per *cell* (a memory space). No server, no
-  external services; WAL mode allows concurrent readers.
-- **A change log, not a folder**: every write is one operation with a hybrid
-  logical clock and a hash chain. Replaying the log rebuilds exactly the same
-  state (`engramma verify` proves it).
-- **Time-aware**: notes carry `valid_from`/`valid_to` (bitemporal), so
-  "where did they live in August?" and "what do they eat now?" are different
-  questions with different answers. Facts that changed are superseded, not
-  overwritten.
-- **Quarantine by default**: content scraped or inferred from third parties is
-  born `quarantined` and never appears in results until a human confirms it.
-- **Mixed search**: text (BM25) and **meaning** (local embeddings) fused, with
-  the graph and time on top. Paraphrases with no word in common with the note
-  are found; the explanation says which branch carried each result.
-- **MCP**: access for Claude and other MCP clients, over stdio or HTTP with
-  OAuth 2.1, scoped to the cells you choose; writes follow each cell's policy
-  (proposals in quarantine, review, rollback).
-- **Sync**: end-to-end encrypted synchronization between one owner's devices
-  (`engramma sync`, see `docs/sync.md`).
+- **Yours, on your computer.** One SQLite file per *cell* (a memory space).
+  No server, no account, no cloud service.
+- **Assistants propose, you decide.** A connected assistant reads the cells
+  you chose and *proposes* notes; a proposal waits in quarantine — invisible
+  to every search — until you accept or reject it. Every decision can be
+  undone.
+- **Mixed search.** Words (BM25), **meaning** (local embeddings), the graph
+  and time, fused — with the explanation of which branch carried each
+  result.
+- **Time-aware.** Notes carry `valid_from`/`valid_to`: "where did they live
+  in August?" and "where do they live now?" have different answers. A fact
+  that changed is superseded, not overwritten.
+- **A log, not a folder.** Every write is an operation with a hybrid logical
+  clock and a hash chain; replaying the log rebuilds exactly the same state,
+  and `engramma verify` proves it.
+- **Sync between your devices**, end-to-end encrypted (`engramma sync`, see
+  [`docs/sync.md`](docs/sync.md)).
 
 ## Status — a developer preview
 
-**Version `0.7.0-beta.4`.** A developer
-preview of the CLI and of the MCP server, for anyone who wants to give their
-memory to Claude or another MCP client. The engine is stable enough to trust
-with real notes — the [data promise](#the-data-promise) below is written down,
-line by line, each line with the test that proves it.
+**Version `0.7.0-beta.4`.** A developer preview of the CLI and of the MCP
+server. The engine is stable enough to trust with real notes: the
+[data promise](#the-data-promise) is written down line by line, each line
+with the test that proves it.
 
-What is **not** stable yet: the CLI's command surface may still move, the
-Node.js binding tracks its consumer's needs (see `docs/node.md`), and search
-scores may improve between versions (results can change order; nothing is
-lost). See `docs/DESIGN.md` § 12 for the roadmap — organizations are next
-(v0.7).
+Not stable yet: the CLI's command surface may still move, the Node.js
+binding tracks its consumer's needs ([`docs/node.md`](docs/node.md)), and
+search scores may improve between versions (results can change order;
+nothing is lost). The roadmap is in [`docs/DESIGN.md`](docs/DESIGN.md) § 12.
 
-## The data promise
+## Quick start
 
-- **Every future version opens a cell written by this one, without losses.**
-  Each schema-changing release freezes a *golden cell* and every later version
-  must open and verify all of them.
-- **An older version refuses a cell written by a newer one, and does not touch
-  it**: a readable error, and the file stays byte for byte what it was.
-- **Sync refuses mismatched versions** before a single operation moves; you
-  update both devices and it resumes.
-- **The MCP tool names and arguments are stable** for the whole `0.6.x-beta`
-  series; a breaking change is announced in the `CHANGELOG.md`.
+Three steps; the third is optional, and recommended.
 
-The details, the limits (what an export is and is not), and the test behind
-each line: [`docs/compatibilita.md`](docs/compatibilita.md).
-
-## Install
-
-### The shell installer (macOS arm64, Linux arm64/x86_64)
+**1. Install** (macOS Apple Silicon, Linux arm64/x86_64):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
   https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.4/engramma-cli-installer.sh | sh
 ```
 
-It downloads the right archive for your platform, checks its sha256, and puts
-the `engramma` binary in cargo's bin directory (`$HOME/.cargo/bin`, created if
-missing).
+**2. Connect your assistants** — it finds them, creates your memory in
+`~/.engramma`, and connects every one:
 
-The URL names the version on purpose: GitHub's `releases/latest` link skips
-prereleases, so while only `-beta` versions exist it points at nothing. Newer
-versions are on the [releases page](https://github.com/homun-app/engramma/releases).
-
-When a newer version is out, Engramma says so on the terminal, at the end of
-a command:
-
-```console
-$ engramma search "traslocato"
-…
-engramma 0.7.1 is out (you have 0.7.0-beta.4) — run: engramma self update
+```sh
+~/.cargo/bin/engramma connect
 ```
 
-`engramma self update` takes it through the same installer, in the same
-place (`engramma self update --check` only says whether there is one).
-[What Engramma sends over the network](#what-engramma-sends-over-the-network)
-says what the check is, and how to turn it off.
+**3. Turn on search by meaning** — a local model, downloaded once (420 MB):
 
-**macOS, said honestly: the binaries are not signed.** A binary installed with
-the `curl` command above does **not** get the quarantine attribute, so
+```sh
+engramma model pull granite-embedding-97m-multilingual-r2
+engramma model use granite-embedding-97m-multilingual-r2
+engramma embed
+```
+
+That is all. Your assistants now read your memory and propose what is worth
+keeping; you decide with `engramma proposals` or on the local page
+`engramma review`. The sections below say what each step does.
+
+## Install
+
+### The shell installer
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.4/engramma-cli-installer.sh | sh
+```
+
+It downloads the archive for your platform, checks its sha256, and puts the
+`engramma` binary in `~/.cargo/bin` (created if missing). The URL names the
+version on purpose: GitHub's `releases/latest` link skips prereleases, so
+while only `-beta` versions exist it points at nothing. All versions are on
+the [releases page](https://github.com/homun-app/engramma/releases).
+
+**macOS, said honestly: the binaries are not signed.** A binary installed
+with the `curl` command above does **not** get the quarantine attribute, so
 Gatekeeper does not block it — the terminal installer is the recommended
-road. A tarball downloaded **from the browser** does get it; if you go that
-way, clear it once:
+road. A tarball downloaded **from the browser** does get it; clear it once:
 
 ```sh
 xattr -d com.apple.quarantine /path/to/engramma
 ```
 
-Signing and notarization need an Apple Developer certificate as a repository
-secret — a decision still open; see the notes at the bottom.
+### Updates
+
+When a newer version is out, Engramma says so at the end of a command on
+the terminal:
+
+```console
+engramma 0.7.1 is out (you have 0.7.0-beta.4) — run: engramma self update
+```
+
+`engramma self update` installs it through the same installer, in the same
+place; `engramma self update --check` only says whether there is one. The
+check is one request a day to GitHub, and it can be turned off — see
+[what Engramma sends over the network](#what-engramma-sends-over-the-network).
 
 ### Build from source
 
@@ -107,191 +131,282 @@ Requires Rust 1.95 (edition 2024):
 ```sh
 git clone https://github.com/homun-app/engramma.git
 cd engramma
-cargo build --release -p engramma-cli
+cargo build --release --locked -p engramma-cli
 # binary: target/release/engramma
 ```
-
-`Cargo.lock` pins every dependency (add `--locked` to build exactly those);
-the first build downloads them from crates.io.
 
 ### Platforms
 
 | Platform | Status |
 |---|---|
-| macOS arm64 (Apple Silicon) | **shipped** — the test suite runs on it in CI; the release binary was exercised by hand (`init`, `add`, `search`, `verify`, MCP handshake) |
-| Linux arm64 (glibc) | **shipped** — built on a native arm runner; test suite in CI; the binary exercised by hand in Docker |
-| Linux x86_64 (glibc) | **shipped** — test suite in CI; the binary exercised by hand in Docker |
-| macOS Intel | not shipped — its CI job is exploratory (non-blocking); it enters when it turns green and blocking |
+| macOS arm64 (Apple Silicon) | **shipped** — test suite in CI; the release binary exercised by hand |
+| Linux arm64 (glibc) | **shipped** — built on a native arm runner; test suite in CI; exercised in Docker |
+| Linux x86_64 (glibc) | **shipped** — test suite in CI; exercised in Docker |
+| macOS Intel | not shipped — its CI job is exploratory (non-blocking) |
 | Windows | not shipped — the engine does not compile there yet (Unix-only APIs in the sync and MCP layers) |
 
-The Linux binaries are built on Ubuntu 22.04 and need **glibc ≥ 2.35**
-(Ubuntu 22.04+, Debian 12+, Fedora 36+). RHEL 9 and its rebuilds ship 2.34
-and are not covered: build from source there.
+The Linux binaries need **glibc ≥ 2.35** (Ubuntu 22.04+, Debian 12+,
+Fedora 36+). RHEL 9 and its rebuilds ship 2.34: build from source there.
 
-## The first minute
+## Connect your assistants
 
-After the installer, one command finds the assistants on your computer and
-connects them to your memory — and creates the data root when there is
-none:
-
-```console
-$ engramma connect
+```sh
+engramma connect
 ```
 
-On a terminal it lists what it found (Claude Code, Claude Desktop, Cursor,
-VS Code, Codex, Gemini CLI, OpenCode — the ones that are there) and asks
-which to connect; the ones already connected stay out. Every client gets
-an identity of its own: it may read the cells you chose and propose notes,
-which wait for your decision — it never writes. Real output from a run
-without a terminal (`--yes` answers the question; the CLI speaks English
-since v0.6.19):
+`connect` looks for the MCP clients on your computer — **Claude Code,
+Claude Desktop, Cursor, VS Code, Codex, Gemini CLI, OpenCode**, the ones
+that are there — and, on a terminal, asks which to connect. It writes each
+client's configuration with the client's own CLI when there is one, or in
+its file with a backup beside it (`.bak`), touching nothing else in it.
+When there is no data root yet, it creates it, as `engramma init` would.
+
+A real run, without a terminal (`--yes` answers the question):
 
 ```console
 $ engramma connect --yes
 The data root ~/.engramma was not there: created it as `engramma init` does.
-Found 2 assistants on this computer:
-✓ Claude Code     via `claude mcp add`, user scope
-✓ OpenCode        via `opencode mcp add --global`
-Connected 2 · 0 already up to date
-default refuses proposals (policy write: off): `engramma policy set default write=propose` opens it — every proposal then waits for you.
+Found 3 assistants on this computer:
+✓ Claude Desktop  ~/Library/Application Support/Claude/claude_desktop_config.json · restart Claude Desktop
+✓ Cursor          ~/.cursor/mcp.json
+✓ Gemini CLI      ~/.gemini/settings.json (backup: ~/.gemini/settings.json.bak)
+Connected 3 · 0 already up to date
+default takes proposals now (policy write: propose) — every proposal waits for you; `engramma policy set write=off` closes it.
 ```
 
-A new cell refuses proposals until you open it: that is the cell's policy,
-and `connect` never changes it — it says so. `engramma connect --status`
-says what is connected; `engramma disconnect <client>` takes one away.
+**What a connected assistant may do.** Each client gets an identity of its
+own (`mcp:cursor`, `mcp:claude-code`, …) that may **read** the memory and
+**propose** notes — never write. A proposal waits for your decision; nothing
+it proposes reaches a search until you accept it.
 
-Your notes stay in your own language:
+**The memory's policy.** A memory decides whether it takes proposals at
+all (`engramma policy show`). On a memory that `connect` creates, it opens
+proposals for you, as shown above. On a memory you already had, the policy
+stays yours: `connect` asks on a terminal, and with `--yes` it only says the
+command:
+
+```sh
+engramma policy set write=propose      # take proposals (each waits for you)
+engramma policy set write=off          # refuse them
+```
+
+> **On `0.7.0-beta.4`** `connect` never opens proposals, and the command it
+> suggests (`policy set default write=propose`) is wrong: run
+> `engramma policy set write=propose` once. The next release does it for
+> you, as described above.
+
+**Decide what was proposed:**
+
+```sh
+engramma proposals              # the queue
+engramma proposals accept <id>  # the note becomes active (--edit to fix it first)
+engramma proposals reject <id>
+engramma review                 # the same, on a local page (127.0.0.1 only)
+```
+
+A reviewer can decide for you within limits you set (`write=auto`, a local
+model or an OpenAI-compatible endpoint), and every decision can be undone
+(`engramma revert`). See [`docs/cli.md`](docs/cli.md).
+
+**See and undo:** `engramma connect --status` says what is connected, with
+which identity and what it may do; `engramma disconnect <client>` removes a
+client's entry and revokes what it held.
+
+### By hand, or another MCP client
+
+`engramma mcp` speaks MCP over stdio and exposes **only the cells you
+name**:
+
+```sh
+claude mcp add engramma -- /absolute/path/to/engramma mcp --cells default --write default --actor claude-code
+```
+
+Five read tools — `memory_search`, `memory_get`, `memory_neighbors`,
+`memory_tags`, `memory_timeline` — and, with `--write`, `memory_propose`.
+Every result carries its explanation and its `source`; quarantined notes
+never appear. No tool ever confirms, deletes or changes a policy. Over HTTP
+with OAuth 2.1 (for ChatGPT and claude.ai): [`docs/mcp.md`](docs/mcp.md).
+
+## Search by meaning: the Granite model
+
+Engramma has its own embedding engine, built in: the model runs **on your
+computer**, in pure Rust (ONNX through `tract`), with no native library and
+no service to call. The model's **weights** are not inside the binary: you
+download them once.
+
+```sh
+engramma model pull granite-embedding-97m-multilingual-r2   # download, sha256-checked
+engramma model use granite-embedding-97m-multilingual-r2    # set it for the memory
+engramma embed                                              # compute the notes' vectors
+```
+
+- `pull` downloads a pinned revision from `huggingface.co` and checks its
+  sha256, into `~/.cache/engramma/models` (`ENGRAMMA_MODEL_DIR` moves it).
+- `use` sets the memory's model. The switch is blue/green: the new index is
+  built while search keeps going on the old one.
+- `embed` computes the vectors of the notes that are there; new notes are
+  embedded as they come. `engramma model list` says the state —
+  `building`, then `ready`.
+
+### What changes
+
+**Without the model**, search is words + graph + time: it finds a note when
+the query shares words (by their stem) or entities with it. **With the
+model** a meaning branch joins in: paraphrases, and notes written in
+another language.
+
+A note written in Italian, and a question in English that shares no word
+with it:
 
 ```console
-$ printf 'Fabio ha traslocato a [[Milano]] con [[Giulia]] a settembre 2026.\n' > body.md
-$ engramma add body.md --source user --confidence stated \
-    --title "Fabio abita a Milano" --type fact --tag casa/milano --valid-from 2026-09-01
-added: 01M8CMRGZGX0EW10R1WRRW65S0
-$ engramma search "traslocato"
-1. [active] Fabio abita a Milano (WRRW65S0)
+$ engramma search "moved house"
+no result above the threshold
+```
+
+After the three commands above, the same question:
+
+```console
+$ engramma search "moved house"
+1. [active] Claudio abita a Milano (HPX9ZKP4)
    score 1.0000 (raw 0.6500)
-   lists: text
-   terms: trasloc
-   BM25 rank: 1
-   support: strong
+   lists: vector
+   semantic rank: 1
+   cosine: 0.7474
+   support: weak
+   winning chunk: 0
    graph weight: 0.35 (gap 0.00)
-   validity: always → now
-   source:
-$ engramma verify
-log verified: 2 operations, hash chain, reconstruction and FTS index in place
+   validity: 2026-09-01 → now
+   source: user
 ```
 
-`[[Milano]]` and `[[Giulia]]` are entities: the graph grows with your notes.
-Semantic search (paraphrases, other languages) needs a local embedding model —
-`engramma model pull granite-embedding-97m-multilingual-r2`, then `engramma
-embed`; without one, search is text + graph, which is already mixed. The full
-command reference is [`docs/cli.md`](docs/cli.md).
+`lists: vector` says the meaning branch found it. The MCP server uses that
+branch on its own as soon as the memory has a `ready` model: your
+assistants get it without configuring anything.
 
-More of the surface: time-aware queries (`--as-of`), the Markdown vault view
-(`engramma vault`), the right to be forgotten (`engramma purge`), the review
-page (`engramma review`), export/import (`engramma export`).
+### How much it weighs
 
-## What Engramma sends over the network
+| Model | Download | Vectors | RAM while it works | MTEB Multilingual Retrieval |
+|---|---|---|---|---|
+| `granite-embedding-97m-multilingual-r2` — **the default** | 420 MB | 384 dimensions | about 0.9–1.3 GB | 59.6 |
+| `granite-embedding-311m-multilingual-r2` — more precise, heavier | 1277 MB | 768 dimensions | more (not measured here) | 64.0 |
 
-By itself, Engramma makes **one** kind of request: the update check — **one
-`GET` to the releases API of GitHub**
-(`api.github.com/repos/homun-app/engramma/releases`), **at most once a day**,
-to learn whether a newer version is out.
+The RAM is held while the model is loaded (an `embed`, a search, the MCP
+server) and given back when the process ends. Embedding runs at about
+135–148 notes a second (10 000 notes in a little over a minute). The scores
+are those of IBM's model card; the model reads up to 32 768 tokens.
 
-It sends **no data of yours**: no root, no notes, no name, no identifier of
-the computer. The request carries the address of the repository, the version
-of your binary (in the `User-Agent`) and nothing else. GitHub sees the
-address the request comes from, as with any request. Nothing is sent to
-anybody else: the answer stays in your data root
-(`<root>/update-check.json`).
+### Languages
 
-The check runs on its own only **on a terminal, in an interactive
-command**: the first one of the day leaves a check behind — a process of
-its own, heard by nobody, ended within 1.5 s — and the command after says
-the result. Never from `engramma mcp`, `sync serve`, `review` or
-`mailbox`, never with `--json`, never without a terminal: there no request
-is made at all. When you ask — `engramma self update`, `engramma self
-update --check`, `engramma connect --status` — it checks even with the
-notice off.
+Granite R2 was pretrained on text in more than 200 languages, with
+reinforced support — retrieval pairs and cross-lingual training — for 52 of
+them, and for code (Python, Go, Java, JavaScript, PHP, Ruby, SQL, C, C++).
 
-**To turn it off**: `ENGRAMMA_NO_UPDATE_CHECK=1` in the environment, or in
-the data root's `config.json`:
+<details>
+<summary>The 52 languages with reinforced support</summary>
 
-```json
-{ "update_check": false }
-```
+Albanian, Arabic, Azerbaijani, Bengali, Bulgarian, Catalan, Chinese,
+Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French,
+Georgian, German, Greek, Hebrew, Hindi, Hungarian, Icelandic, Indonesian,
+Italian, Japanese, Kazakh, Khmer, Korean, Latvian, Lithuanian, Malay,
+Marathi, Norwegian, Persian, Polish, Portuguese, Romanian, Russian,
+Serbian, Slovak, Slovenian, Spanish, Swahili, Swedish, Tagalog, Telugu,
+Thai, Turkish, Ukrainian, Urdu, Uzbek, Vietnamese.
 
-The rules of the notice, and of `self update`, are in
-[`docs/cli.md`](docs/cli.md).
+Source: the model card of
+[`ibm-granite/granite-embedding-97m-multilingual-r2`](https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2).
+</details>
 
-Everything else that touches the network is something you start: `engramma
-model pull` downloads a model from `huggingface.co`; `engramma embed` talks
-to the Ollama or OpenAI-compatible endpoint you configured; `engramma sync`
-talks to your devices — and, to find them, to n0's public relays unless you
-set your own (`--relay`) or none (`--no-relay`); `engramma self update`
-downloads the release installer from GitHub, which downloads the new
-version.
+The word search, without the model, stems six languages — Italian,
+English, French, German, Spanish, Portuguese — and matches whole words in
+the others. The model brings search by meaning to all the languages above.
 
-## Give your memory to Claude
+### Privacy, and other embedders
 
-`engramma connect` writes the configuration of the clients it finds on
-your computer (above). By hand, `engramma mcp` speaks MCP over stdio and
-exposes **only the cells you name** (when there is just one, tool calls may
-omit the `cell` argument):
+The model runs locally: your notes never leave the computer to be
+embedded. The only network request is the download of the weights, once.
 
-```sh
-engramma mcp --cells famiglia,preferenze
-```
-
-Five tools, all read-only: `memory_search`, `memory_get`, `memory_neighbors`,
-`memory_tags`, `memory_timeline`. Every result carries its explanation
-(matched terms, graph path, validity) and its `source`. Quarantined notes
-never appear.
-
-**Claude Desktop** — `~/Library/Application Support/Claude/claude_desktop_config.json`
-(format verified against the current MCP quickstart guide; not exercised on a
-live Claude Desktop for this release):
-
-```json
-{
-  "mcpServers": {
-    "engramma": {
-      "command": "/absolute/path/to/engramma",
-      "args": ["mcp", "--root", "/absolute/path/to/engramma-root", "--cells", "famiglia"]
-    }
-  }
-}
-```
-
-With `--write <cells>` (and `--actor <name>`) the assistant may *propose*
-facts through a sixth tool, `memory_propose`: proposals sit in a quarantine
-queue the search never sees, until you accept or reject them (`engramma
-proposals`, `engramma review`). No tool ever confirms, deletes or changes a
-policy — those stay yours. See [`docs/mcp.md`](docs/mcp.md).
-
-**Claude Code**:
-
-```sh
-claude mcp add engramma -- /absolute/path/to/engramma mcp --root ~/engramma-demo --cells famiglia
-```
-
-## Ollama or any OpenAI-compatible endpoint
-
-Write `<root>/config.json` (see `docs/cli.md`) and run `engramma embed`:
+Prefer Ollama or another OpenAI-compatible endpoint? Write
+`<root>/config.json` and run `engramma embed`:
 
 ```json
 { "embedder": { "kind": "ollama", "model": "nomic-embed-text",
                  "url": "http://127.0.0.1:11434", "dim": 768 } }
 ```
 
+## Your first notes
+
+Notes stay in your own language; `[[…]]` marks an entity, and the graph
+grows with them.
+
+```console
+$ printf 'Claudio ha traslocato a [[Milano]] con [[Gaia]] a settembre 2026.\n' > body.md
+$ engramma add body.md --source user --confidence stated \
+    --title "Claudio abita a Milano" --type fact --tag casa/milano --valid-from 2026-09-01
+added: 01M96HRA5HXVPK04EKHPX9ZKP4
+$ engramma verify
+log verified: 2 operations, hash chain, reconstruction and FTS index in place
+vector coverage: granite-embedding-97m-multilingual-r2@835ad140 [ready] 1/1 notes
+```
+
+More of the surface: time-aware queries (`--as-of`), the Markdown vault
+view (`engramma vault`), the right to be forgotten (`engramma purge`),
+export and import (`engramma export`), sync between devices
+(`engramma sync`). The full reference: [`docs/cli.md`](docs/cli.md).
+
+## What Engramma sends over the network
+
+By itself, Engramma makes **one** kind of request: the update check —
+**one `GET` to the releases API of GitHub**
+(`api.github.com/repos/homun-app/engramma/releases`), **at most once a
+day**. It sends **no data of yours**: no notes, no name, no identifier of
+the computer — the request carries the repository's address and your
+binary's version (in the `User-Agent`). The answer stays in your data root
+(`<root>/update-check.json`).
+
+It runs on its own only on a terminal, in an interactive command — never
+from `engramma mcp`, `sync serve`, `review` or `mailbox`, never with
+`--json`, never without a terminal. **To turn it off**:
+`ENGRAMMA_NO_UPDATE_CHECK=1` in the environment, or in the data root's
+`config.json`:
+
+```json
+{ "update_check": false }
+```
+
+Everything else that touches the network is something you start:
+`engramma model pull` downloads a model's weights from `huggingface.co`,
+once; `engramma embed` talks to the Ollama or OpenAI-compatible endpoint you
+configured, if you did; `engramma sync` talks to your devices — and, to find
+them, to n0's public relays unless you set your own (`--relay`) or none
+(`--no-relay`); `engramma self update` downloads the release installer from
+GitHub.
+
+## The data promise
+
+- **Every future version opens a cell written by this one, without
+  losses.** Each schema-changing release freezes a *golden cell*, and every
+  later version must open and verify all of them.
+- **An older version refuses a cell written by a newer one, and does not
+  touch it**: a readable error, and the file stays byte for byte what it
+  was.
+- **Sync refuses mismatched versions** before a single operation moves; you
+  update both devices and it resumes.
+- **The MCP tool names and arguments are stable** for the whole beta
+  series; a breaking change is announced in the
+  [`CHANGELOG.md`](CHANGELOG.md).
+
+The details, the limits, and the test behind each line:
+[`docs/compatibilita.md`](docs/compatibilita.md).
+
 ## Documentation
 
 - [`docs/cli.md`](docs/cli.md) — the full command reference
 - [`docs/mcp.md`](docs/mcp.md) — the MCP server (stdio and HTTP)
 - [`docs/sync.md`](docs/sync.md) — end-to-end encrypted sync between devices
+- [`docs/node.md`](docs/node.md) — the Node.js binding
 - [`docs/compatibilita.md`](docs/compatibilita.md) — the data promise, with
   the test that proves each line
-- [`docs/DESIGN.md`](docs/DESIGN.md) § 12 — the roadmap
+- [`docs/DESIGN.md`](docs/DESIGN.md) — the design; § 12 is the roadmap
 - [`CHANGELOG.md`](CHANGELOG.md) — what changed
 
 ## Layout
@@ -300,36 +415,32 @@ Write `<root>/config.json` (see `docs/cli.md`) and run `engramma embed`:
   (no network I/O)
 - `crates/engramma-embed` — the embedders: builtin ONNX via tract (pure
   Rust), Ollama, OpenAI-compatible HTTP
-- `crates/engramma-vault` — the bidirectional Markdown view (`engramma vault`)
+- `crates/engramma-vault` — the two-way Markdown view (`engramma vault`)
 - `crates/engramma-node` — the Node.js (N-API) binding, for in-process hosts
 - `crates/engramma-cli` — the `engramma` binary
 - `crates/engramma-mcp` — the MCP server
 - `crates/engramma-sync` — the end-to-end encrypted sync
-- `spec/` — the note format specification, with valid/invalid examples used
-  as tests
+- `spec/` — the note format specification, with valid and invalid examples
+  used as tests
 - `bench/` — the benchmark (`engramma-bench`, deterministic corpus)
-- `scripts/linux.sh` — the workspace checks inside the Linux arm64 Docker
-  image, offline
-- `dist-workspace.toml` — the release configuration (cargo-dist); the
-  workflow it generates is `.github/workflows/release.yml`
+- `dist-workspace.toml` — the release configuration (cargo-dist)
 
 ## Model licences
 
 The builtin Granite embedding models are Apache-2.0. **EmbeddingGemma** is
-supported only via a user-supplied folder with its own `manifest.json`:
-its Gemma licence terms do not allow bundling or auto-downloading the
-weights, so it is not included and no test runs with it.
+supported only through a folder you supply, with its own `manifest.json`:
+its Gemma licence does not allow bundling or downloading the weights for
+you, so it is not included and no test runs with it.
 
 Tests that need the real models fail with a clear message when the models
 are absent; CI without models sets `ENGRAMMA_SKIP_MODEL_TESTS=1`.
 
 ## License
 
-Apache-2.0 (see `LICENSE`).
+Apache-2.0 (see [`LICENSE`](LICENSE)).
 
 ---
 
-*Not in this release, on purpose: Apple codesigning/notarization (needs a
-certificate as a repository secret — a user decision), a Homebrew tap,
-crates.io publishing, Windows and macOS Intel builds. Each is tracked in the
-project's phase notes.*
+*Not in this release, on purpose: Apple code signing and notarization
+(they need a certificate as a repository secret), a Homebrew tap, crates.io
+publishing, Windows and macOS Intel builds.*
