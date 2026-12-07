@@ -88,6 +88,10 @@ rusqlite.workspace = true
 # itself with the `test-relay` feature (never default)
 engramma-sync.workspace = true
 iroh = { workspace = true, features = ["test-utils"] }
+# v0.7.1-a: the in-process tests of `serve` drive the Router through
+# `tower::ServiceExt::oneshot`. tower 0.5 is already in the lock (axum), and
+# `util` turns on nothing new: no crate enters the lock.
+tower = { version = "0.5", default-features = false, features = ["util"] }
 
 [features]
 # v0.6.1 (C1): ONLY the relay-ticket tests build the binary with this —

@@ -64,8 +64,10 @@ fn esc(s: &str) -> String {
 
 /// The per-form CSRF token: derived from the session token and the form's
 /// name — unguessable without the cookie, different on every form.
-fn csrf_of(review: &Review, form: &str) -> String {
-    blake3::hash(format!("{}:csrf:{form}", review.token).as_bytes())
+/// v0.7.1-a: free of `Review`, so `serve` derives the tokens of its API
+/// the same way from a session secret.
+pub(crate) fn csrf_of(secret: &str, form: &str) -> String {
+    blake3::hash(format!("{secret}:csrf:{form}").as_bytes())
         .to_hex()
         .to_string()[..32]
         .to_string()
@@ -82,8 +84,27 @@ fn cookie_name(port: u16) -> String {
 /// then the fixed 256-bit digests compared. A plain `==` on the strings
 /// would leak the token's length and prefix byte by byte; everything born
 /// in this phase (the OAuth tokens too) compares secrets this way.
-fn same_secret(a: &str, b: &str) -> bool {
+/// v0.7.1-a: `serve` compares its session secrets through it too.
+pub(crate) fn same_secret(a: &str, b: &str) -> bool {
     blake3::hash(a.as_bytes()) == blake3::hash(b.as_bytes())
+}
+
+/// v0.7.1-a: 256 random bits as 64 hex characters (ring) — a secret nobody
+/// can guess: the token of the review page, and the entry tokens and the
+/// session secrets of `serve`. One way to mint them, for every server of
+/// the binary.
+///
+/// # Errors
+///
+/// [`std::io::Error`] when the random source of the system does not answer:
+/// nothing minted without it would be secret.
+pub(crate) fn random_hex() -> std::io::Result<String> {
+    let mut bytes = [0_u8; 32];
+    use ring::rand::SecureRandom as _;
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn page(title: &str, body: &str) -> Response {
@@ -200,7 +221,7 @@ impl Review {
             if !origin_ok {
                 return Err(Box::new(forbidden("Missing or foreign Origin")));
             }
-            if form_csrf != Some(csrf_of(self, form_name).as_str()) {
+            if form_csrf != Some(csrf_of(&self.token, form_name).as_str()) {
                 return Err(Box::new(forbidden("Invalid CSRF token")));
             }
         }
@@ -315,7 +336,7 @@ async fn queue(State(review): State<Arc<Review>>, headers: HeaderMap) -> Respons
 <input type=\"hidden\" name=\"csrf\" value=\"{}\">\
 <textarea name=\"text\" placeholder=\"edit the text before accepting (optional)\">{}</textarea>\
 <button class=\"ok\">Accept</button></form> ",
-            csrf_of(&review, &format!("accept-{id}")),
+            csrf_of(&review.token, &format!("accept-{id}")),
             esc(&r.note.body)
         ));
         card.push_str(&format!(
@@ -323,7 +344,7 @@ async fn queue(State(review): State<Arc<Review>>, headers: HeaderMap) -> Respons
 <input type=\"hidden\" name=\"csrf\" value=\"{}\">\
 <input name=\"reason\" placeholder=\"why (optional)\">\
 <button class=\"no\">Reject</button></form>",
-            csrf_of(&review, &format!("reject-{id}")),
+            csrf_of(&review.token, &format!("reject-{id}")),
         ));
         card.push_str("</section>");
         body.push_str(&card);
@@ -580,7 +601,10 @@ async fn note_detail(
 <input type=\"hidden\" name=\"csrf\" value=\"{}\">\
 <input type=\"hidden\" name=\"version\" value=\"{}\">\
 <button>Restore this version</button></form>",
-            csrf_of(&review, &format!("restore-{}-{restore_action}", v.version)),
+            csrf_of(
+                &review.token,
+                &format!("restore-{}-{restore_action}", v.version)
+            ),
             v.version
         ));
     }
@@ -689,7 +713,7 @@ async fn decisions(
 <input type=\"hidden\" name=\"csrf\" value=\"{}\">\
 <button>Revert</button></form></td>",
                 r.op_id,
-                csrf_of(&review, &format!("revert-{}", r.op_id))
+                csrf_of(&review.token, &format!("revert-{}", r.op_id))
             ));
         } else {
             body.push_str("<td></td>");
@@ -710,7 +734,7 @@ async fn decisions(
 <label>since <input name=\"since\" placeholder=\"YYYY-MM-DD\" value=\"{}\"></label>\
 <label>until <input name=\"until\" placeholder=\"YYYY-MM-DD\" value=\"{}\"></label>\
 <button>Preview</button></form>",
-        csrf_of(&review, "bulk"),
+        csrf_of(&review.token, "bulk"),
         esc(&by),
         esc(&since),
         esc(&until)
@@ -808,7 +832,7 @@ async fn bulk(
                 .map(|c| format!("<li>{}</li>", esc(c)))
                 .collect::<Vec<_>>()
                 .join(""),
-            csrf_of(&review, "bulk-confirm"),
+            csrf_of(&review.token, "bulk-confirm"),
             esc(&form.by),
             esc(&form.since),
             esc(&form.until),
@@ -945,12 +969,7 @@ pub async fn run(cell: Cell, port: Option<u16>, open: bool) -> std::io::Result<(
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let bound = listener.local_addr()?;
     // 256 random bits (ring): printed once, then only in the cookie
-    let mut bytes = [0_u8; 32];
-    use ring::rand::SecureRandom as _;
-    ring::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let token = random_hex()?;
     let url = format!("http://127.0.0.1:{}/enter?token={token}", bound.port());
     println!("review: {url}");
     if open {

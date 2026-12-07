@@ -8,6 +8,7 @@ mod grantscli;
 mod mailboxcli;
 mod output;
 mod review;
+mod serve;
 mod synccli;
 mod update;
 
