@@ -11,6 +11,10 @@ pub mod conflicts;
 pub(crate) mod grants_effect;
 pub(crate) mod material;
 pub mod ops;
+// v0.7.1: the overview of the app's home (crate-private: its type is
+// exported from the crate's root, and `search::islands` speaks its living
+// notes)
+pub(crate) mod overview;
 pub mod policy;
 pub mod proposals;
 pub mod schema;

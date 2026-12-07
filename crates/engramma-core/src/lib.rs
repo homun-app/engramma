@@ -24,6 +24,9 @@ pub use cell::{
     VerifyReport, Waiting, snapshot_of,
 };
 pub use cell::{EmbedPendingReport, ModelCoverage, ModelRow, ModelState};
+// v0.7.1: the numbers of the app's home — `Cell::overview`'s answer (the
+// islands of `Cell::islands` are `search::Islands`, exported below).
+pub use cell::overview::Overview;
 // v0.5 (P1): proposals, decisions, rollback.
 pub use cell::proposals::{
     DecisionAction, DecisionInput, DecisionRow, DecisionState, DecisionsFilter, ProposalInput,
@@ -44,8 +47,8 @@ pub use hlc::{Hlc, HlcClock};
 pub use port::{export, import_cell, import_obsidian};
 pub use root::{RootCells, RootGrants};
 pub use search::{
-    CosNorm, Explain, Filters, Fusion, GraphExplain, GraphOverride, GraphPolicy, GraphSeeding, Hit,
-    Mode, Query, SearchOutcome, Semantic, Weights,
+    Bridge, CosNorm, Explain, Filters, Fusion, GraphExplain, GraphOverride, GraphPolicy,
+    GraphSeeding, Hit, Island, Islands, Mode, Query, SearchOutcome, Semantic, Weights,
 };
 pub use vector::{FlatI8, IndexHit, IndexRow, VectorIndex};
 
