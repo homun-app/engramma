@@ -1264,19 +1264,10 @@ fn free_port() -> u16 {
 }
 
 /// The agent that follows no redirect and turns no status into an error:
-/// every answer is read as it comes. It goes straight to the loopback
-/// server — a proxy of the environment would otherwise be handed the
-/// tokens these walks send, the token of an entry address included — and
-/// no answer is waited for longer than 10 s: a server that takes a
-/// request and never answers it must fail the gate, not hang it.
+/// every answer is read as it comes. It is the suites' loopback agent
+/// (`common::loopback_agent`).
 fn still() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .proxy(None)
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .new_agent()
+    common::loopback_agent()
 }
 
 /// An answer as the gate reads it: the status, the Location if any, the body.

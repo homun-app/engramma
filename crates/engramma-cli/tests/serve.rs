@@ -33,10 +33,6 @@ const STOP: Duration = Duration::from_secs(10);
 /// How long the drain must be seen waiting — the file gone, the child
 /// still up — before the second signal is sent.
 const DRAIN: Duration = Duration::from_millis(500);
-/// How long one request has, all the way: the client's defaults are all
-/// "no limit", and a server that takes a request and never answers it
-/// would hold the suite for good.
-const ASK: Duration = Duration::from_secs(10);
 
 /// The servers started so far: each leaves its stderr in a file of its own.
 static SERVERS: AtomicUsize = AtomicUsize::new(0);
@@ -375,18 +371,13 @@ impl Answer {
 }
 
 /// The agent of every request — a fresh one each time, dropped with the
-/// answer: no redirect followed, no status turned into an error, and no
-/// proxy of the environment. The connection is closed with the answer
-/// too, so no idle keep-alive is left for a server's shutdown to wait on,
-/// and nothing waits longer than [`ASK`].
+/// answer: the suites' loopback agent (`common::loopback_agent`: no
+/// redirect, no status turned into an error, no proxy of the
+/// environment, and no answer waited for longer than 10 s). The
+/// connection is closed with the answer too, so no idle keep-alive is
+/// left for a server's shutdown to wait on.
 fn still() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .proxy(None)
-        .timeout_global(Some(ASK))
-        .build()
-        .new_agent()
+    common::loopback_agent()
 }
 
 fn get(url: &str) -> Answer {

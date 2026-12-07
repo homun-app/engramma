@@ -240,6 +240,33 @@ pub fn link_claude(root: &std::path::Path) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// v0.7.1: the loopback agent of the suites
+// ---------------------------------------------------------------------------
+
+/// The one loopback agent of the suites — a fresh one per call, for a
+/// server of ours on `127.0.0.1`. Four settings, each there for a reason:
+///
+/// - **no proxy** — a proxy named by the environment (`HTTP_PROXY`,
+///   `ALL_PROXY`…) would otherwise be handed what these requests carry:
+///   the token of an entry address, a session cookie, a bearer;
+/// - **a 10 s limit on the whole request** — a server that takes a
+///   request and never answers it must fail the suite, not hang it;
+/// - **no redirect followed** — the binaries answer 3xx on purpose (the
+///   way in is a 303), and a redirect followed silently would hide the
+///   very thing under test;
+/// - **no status turned into an error** — they answer 4xx on purpose too:
+///   every guard has its own test, and reads the refusal as it comes.
+pub fn loopback_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .new_agent()
+}
+
 #[cfg(test)]
 mod sweep_gate {
     /// v0.6.13 (M4): the sweeper rides at the start of the suite —
