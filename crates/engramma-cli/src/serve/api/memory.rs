@@ -22,14 +22,17 @@
 //! superseded note always has a `valid_to`. No `superseded_by` travels
 //! here yet — the engine has no read from an old note to the one that
 //! corrected it.
+//!
+//! v0.7.1: every handler carries its `#[utoipa::path]` — what the query
+//! takes (read by hand, [`query`]), what it answers — and its class as
+//! the tag of its operation: a read is [`Class::PersonOrTool`], the one
+//! write, the restore, [`Class::Person`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::Router;
 use axum::extract::{Query, State as AxumState};
 use axum::response::Response;
-use axum::routing::{get, post};
 use engramma_core::cell::proposals::ProposalsFilter;
 use engramma_core::search::Query as SearchQuery;
 use engramma_core::{Cell, CellError, Note, Overview, Status};
@@ -37,31 +40,35 @@ use time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use ulid::Ulid;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use super::query::{self, Args};
 use super::session::{APP_ACTOR, Person};
 use super::{
-    ApiError, HitOut, Json, NeighborOut, NoteOut, Params, ProposalOut, State, TagOut, TheCell,
-    VersionOut, engine, ok,
+    A_WRITE_WITHOUT_GUARDS, ANOTHER_CELL, ApiError, ApiErrorOut, Class, FOREIGN_HOST, HitOut,
+    INTERNAL, Json, NO_SESSION, NeighborOut, NoteOut, Params, ProposalOut, State, THE_CELL, TagOut,
+    TheCell, VersionOut, engine, ok,
 };
 
 // ---------------------------------------------------------------------------
 // the routes
 // ---------------------------------------------------------------------------
 
-/// Routes only, under their full paths: [`super::v1`] merges them.
-pub(super) fn routes() -> Router<Arc<State>> {
-    Router::new()
-        .route("/cells/{cell}/overview", get(overview))
-        .route("/cells/{cell}/islands", get(islands))
-        .route("/cells/{cell}/proposals", get(proposals))
-        .route("/cells/{cell}/notes", get(notes))
-        .route("/cells/{cell}/notes/{id}", get(note))
-        .route("/cells/{cell}/notes/{id}/restore", post(restore))
-        .route("/cells/{cell}/search", get(search))
-        .route("/cells/{cell}/neighbors", get(neighbors))
-        .route("/cells/{cell}/timeline", get(timeline))
-        .route("/cells/{cell}/tags", get(tags))
+/// Routes only, each where its `#[utoipa::path]` says: [`super::v1`]
+/// merges them.
+pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
+    OpenApiRouter::new()
+        .routes(routes!(overview))
+        .routes(routes!(islands))
+        .routes(routes!(proposals))
+        .routes(routes!(notes))
+        .routes(routes!(note))
+        .routes(routes!(restore))
+        .routes(routes!(search))
+        .routes(routes!(neighbors))
+        .routes(routes!(timeline))
+        .routes(routes!(tags))
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +86,26 @@ const OVERVIEW_DEFAULT_DAYS: i64 = 30;
 /// `GET /overview?since=`: the numbers of the home. `since` is a day or
 /// an RFC 3339 datetime in UTC (absent: thirty days back); more than 366
 /// days back is refused.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/overview",
+    operation_id = "overview",
+    summary = "The numbers of the home",
+    description = "The living notes by type and in all, the proposals that wait — by actor, and one count per day from `since` to today.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("since" = Option<String>, Query, description = "Where the count starts: a day (`YYYY-MM-DD`) or an RFC 3339 datetime in UTC. Thirty days back when absent; more than 366 days back is refused."),
+    ),
+    responses(
+        (status = OK, description = "The numbers of the home.", body = OverviewOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A `since` that is not a day or an instant, or more than 366 days back.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn overview(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -105,22 +132,29 @@ async fn overview(
 }
 
 /// The numbers of the home.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct OverviewOut {
+    /// The living notes by type.
     notes_by_type: BTreeMap<String, u64>,
+    /// All the living notes.
     notes_total: u64,
+    /// Those born since `since`.
     notes_since: u64,
+    /// The proposals that wait for a decision.
     proposals_pending: u64,
+    /// The pending proposals by who proposed them.
     proposals_by_actor: BTreeMap<String, u64>,
     /// One element per day from `since` to today, UTC days, ascending.
     proposals_per_day: Vec<DayOut>,
 }
 
 /// One day of the queue.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct DayOut {
     /// `YYYY-MM-DD`.
+    #[schema(example = "2026-12-07")]
     date: String,
+    /// The proposals born that day.
     count: u64,
 }
 
@@ -146,6 +180,26 @@ impl From<Overview> for OverviewOut {
 
 /// `GET /islands?limit=`: the groups the living notes form. `limit`
 /// caps the tags listed (and so the bridges): 30 by default, 200 at most.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/islands",
+    operation_id = "islands",
+    summary = "The islands: the groups the living notes form",
+    description = "By type and by tag, with the notes that two of the listed tags share.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("limit" = Option<u32>, Query, description = "How many tags are listed — and so bridged. 30 when absent, 200 at most.", minimum = 0, maximum = 200),
+    ),
+    responses(
+        (status = OK, description = "The islands of the home.", body = IslandsOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A `limit` that is not a whole number from 0 to 200.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn islands(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -158,7 +212,7 @@ async fn islands(
 }
 
 /// The islands of the home.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct IslandsOut {
     by_type: Vec<GroupOut>,
     by_tag: Vec<GroupOut>,
@@ -166,14 +220,14 @@ struct IslandsOut {
 }
 
 /// One island — a type or a tag — and the living notes sitting in it.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct GroupOut {
     key: String,
     count: u64,
 }
 
 /// The notes two of the listed tags share.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct BridgeOut {
     a: String,
     b: String,
@@ -209,6 +263,22 @@ impl From<engramma_core::Islands> for IslandsOut {
 /// `GET /proposals`: what waits for a decision, each with the reason its
 /// automatic review failed and, for a correction, the text it would
 /// replace.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/proposals",
+    operation_id = "proposals",
+    summary = "The queue: what waits for a decision",
+    description = "Each proposal with the reason its automatic review failed and, for a correction, the text it would replace.",
+    params(("cell" = String, Path, description = THE_CELL)),
+    responses(
+        (status = OK, description = "The queue.", body = ProposalsOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn proposals(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -226,7 +296,7 @@ async fn proposals(
 }
 
 /// The queue.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct ProposalsOut {
     proposals: Vec<super::ProposalOut>,
 }
@@ -345,6 +415,33 @@ fn list(
 /// The list shows what the overview counts: the notes in quarantine (the
 /// proposals in the queue) are not in it — `/proposals` lists them —
 /// while a superseded note stays, faded.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/notes",
+    operation_id = "notes",
+    summary = "A page of the notes",
+    description = "The notes that pass the filters, at most `limit`, in the order of their ids; `next_cursor` is the last id of the page, to ask for the one after with. The list is the home's: a note in quarantine stays out (`/proposals` lists it), a superseded note stays, faded. The engine has no bulk listing: the notes are read one by one until the page is full.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("q" = Option<String>, Query, description = "A text in the title or in the body, whatever the case."),
+        ("tag" = Option<String>, Query, description = "An exact tag."),
+        ("type" = Option<String>, Query, description = "An exact type of note: `fact`, `person`…"),
+        ("actor" = Option<String>, Query, description = "Who wrote it: the note's `source`."),
+        ("since" = Option<String>, Query, description = "Born from that day on: `YYYY-MM-DD`."),
+        ("until" = Option<String>, Query, description = "Born up to that day: `YYYY-MM-DD`."),
+        ("limit" = Option<u32>, Query, description = "How many notes a page holds. 50 when absent, 200 at most.", minimum = 1, maximum = 200),
+        ("cursor" = Option<String>, Query, description = "The last id of the page before: the next page starts after it. A whole ULID."),
+    ),
+    responses(
+        (status = OK, description = "A page of the notes.", body = NotesOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A parameter that is not what it takes: a `limit` out of its range, a day that is not one, a `cursor` that is not a ULID.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn notes(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -362,7 +459,7 @@ async fn notes(
 }
 
 /// A page of the notes; `next_cursor` is `null` on the last one.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct NotesOut {
     notes: Vec<NoteOut>,
     next_cursor: Option<String>,
@@ -390,6 +487,25 @@ fn resolve(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
 }
 
 /// `GET /notes/{id}`: the note and its story.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/notes/{id}",
+    operation_id = "note",
+    summary = "A note by its id, with its story",
+    description = "The versions before the one the note has now — what a restore can bring back — the oldest first.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("id" = String, Path, description = "The note's id: the whole ULID, or a prefix or a suffix of at least four characters (the eight the app shows)."),
+    ),
+    responses(
+        (status = OK, description = "The note and its story.", body = NoteDetailOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "Another cell, or no such note: an id that is not one, one that names nothing, one that names too many things.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn note(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -411,21 +527,45 @@ async fn note(
 
 /// A note with its story: the versions before the one it has now — what
 /// a restore can bring back — the oldest first.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct NoteDetailOut {
     note: NoteOut,
     history: Vec<VersionOut>,
 }
 
 /// `{ "version": n }`: the body of a restore.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct RestoreBody {
+    /// The version to bring back: one of the `history` of the note.
+    #[schema(example = 1)]
     version: i64,
 }
 
 /// `POST /notes/{id}/restore`: a previous version becomes the note again.
 /// The person's act, signed `user@app`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/cells/{cell}/notes/{id}/restore",
+    operation_id = "restore",
+    summary = "A previous version becomes the note again",
+    description = "The person's act, signed `user@app`. The content comes back; the state does not move: a note in quarantine stays there.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("id" = String, Path, description = "The note's id: the whole ULID, or a prefix or a suffix of at least four characters."),
+    ),
+    request_body = RestoreBody,
+    responses(
+        (status = OK, description = "The id of the note restored.", body = RestoredOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "Another cell, no such note, or no such version of it.", body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A body that is not of this one: a key that is not one of its own, a version that is not a number.", body = ApiErrorOut),
+        (status = CONFLICT, description = "`NOTE_PURGED`: the note was purged, and that id never comes back.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
 async fn restore(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -446,7 +586,7 @@ async fn restore(
 }
 
 /// The id of the note restored.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct RestoredOut {
     ok: String,
 }
@@ -465,6 +605,28 @@ struct RestoredOut {
 /// nothing in that view — the engine sends out a note whose validity
 /// ended all the same — and a flag that promises what the engine does not
 /// do must not stay.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/search",
+    operation_id = "search",
+    summary = "The notes that answer a text",
+    description = "A superseded note is not among the hits of the present: it is read by id, or found again with `at`.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("q" = String, Query, description = "The text to look for."),
+        ("at" = Option<String>, Query, description = "An RFC 3339 instant: the memory as it stood then."),
+        ("limit" = Option<u32>, Query, description = "How many hits at most. 20 when absent, 100 at most.", minimum = 1, maximum = 100),
+    ),
+    responses(
+        (status = OK, description = "The hits, the best first.", body = SearchOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "No `q`; a `limit` out of its range; an `at` that is not an instant; a text the engine cannot use.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn search(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -493,7 +655,7 @@ async fn search(
 }
 
 /// The answer of a search.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct SearchOut {
     query: String,
     /// The instant the memory was asked at, when one was given.
@@ -512,6 +674,27 @@ const STEPS_A_DEPTH: usize = 40;
 /// `GET /neighbors?entity&depth`: the neighbours of an entity, one to
 /// three steps out. A depth that lists more than [`STEPS_A_DEPTH`] is cut
 /// there, and `more` says how many were left out.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/neighbors",
+    operation_id = "neighbors",
+    summary = "The neighbours of an entity",
+    description = "One to three steps out, nearest first. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("entity" = String, Query, description = "The entity the walk starts from."),
+        ("depth" = Option<u32>, Query, description = "How many steps out. 1 when absent, 3 at most.", minimum = 1, maximum = 3),
+    ),
+    responses(
+        (status = OK, description = "The walk around the entity.", body = NeighborsOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "No `entity`, or a `depth` that is not a whole number from 1 to 3.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn neighbors(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -562,7 +745,7 @@ fn cut(neighbors: Vec<engramma_core::search::Neighbor>) -> (Vec<NeighborOut>, Ve
 }
 
 /// The walk around an entity.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct NeighborsOut {
     entity: String,
     depth: u8,
@@ -573,7 +756,7 @@ struct NeighborsOut {
 }
 
 /// The steps a depth left out.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct OmittedOut {
     depth: u8,
     omitted: usize,
@@ -581,6 +764,26 @@ struct OmittedOut {
 
 /// `GET /timeline?entity`: the notes about an entity, in the order of
 /// their validity — the story of a change.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/timeline",
+    operation_id = "timeline",
+    summary = "The notes about an entity, in the order of their validity",
+    description = "The story of a change: the fact that held, then the one that took its place.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("entity" = String, Query, description = "The entity the notes are about."),
+    ),
+    responses(
+        (status = OK, description = "The timeline of the entity.", body = TimelineOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "No `entity`.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn timeline(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -597,7 +800,7 @@ async fn timeline(
 }
 
 /// The timeline of an entity.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct TimelineOut {
     entity: String,
     notes: Vec<NoteOut>,
@@ -605,6 +808,24 @@ struct TimelineOut {
 
 /// `GET /tags?prefix`: the tags with the notes that carry them; a prefix
 /// takes its children along.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/tags",
+    operation_id = "tags",
+    summary = "The tags with the notes that carry them",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("prefix" = Option<String>, Query, description = "Only the tags under this prefix, its children included. All when absent."),
+    ),
+    responses(
+        (status = OK, description = "The tags.", body = TagsOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn tags(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -621,7 +842,7 @@ async fn tags(
 }
 
 /// The tags.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct TagsOut {
     tags: Vec<TagOut>,
 }

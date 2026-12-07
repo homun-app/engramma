@@ -406,6 +406,7 @@ The details, the limits, and the test behind each line:
 ## Documentation
 
 - [`docs/cli.md`](docs/cli.md) — the full command reference
+- [`docs/serve.md`](docs/serve.md) — the local JSON API of the app (`engramma serve`, `engramma app`)
 - [`docs/mcp.md`](docs/mcp.md) — the MCP server (stdio and HTTP)
 - [`docs/sync.md`](docs/sync.md) — end-to-end encrypted sync between devices
 - [`docs/node.md`](docs/node.md) — the Node.js binding

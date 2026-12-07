@@ -25,6 +25,15 @@
 //! The handlers live in this folder; where they sit is
 //! [`super::router`]'s — the fence, where `/api/` begins, and the
 //! registration of the fallbacks, in the order the rule needs.
+//!
+//! v0.7.1: every handler carries its `#[utoipa::path]` — the method, the
+//! path, the parameters, the body, the answers — and [`routes`] registers
+//! it where the attribute says and tells the OpenAPI document of it
+//! ([`super::openapi`]): the router and the document come from one
+//! declaration. The tag of each operation is the class of the route
+//! ([`super::openapi::Class`]); `/enter` and `/mint`, which are no API,
+//! are tagged `session`. A 200 is a value of a type ending in `Out`, so
+//! the schema of the document is the shape of the answer.
 
 mod decisions;
 mod grants;
@@ -35,26 +44,48 @@ mod system;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::Router;
 use axum::extract::{FromRequest, FromRequestParts, RawQuery, Request, State as AxumState};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
 use engramma_core::cell::VersionEntry;
 use engramma_core::cell::proposals::{DecisionRow, ProposalMode, ProposalRow};
 use engramma_core::search::{Hit, Neighbor, TagInfo};
 use engramma_core::{Cell, CellError, Note};
 use ulid::Ulid;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use crate::review::same_secret;
 
-use super::error::ApiError;
+// what every operation of the document repeats: the statuses, the cell of
+// the path, the class of the route — here for this folder and the folders
+// below it
+use super::error::{
+    A_WRITE_WITHOUT_GUARDS, ANOTHER_CELL, ApiError, ApiErrorOut, FOREIGN_HOST, INTERNAL, NO_SESSION,
+};
+use super::openapi::{self, Class, THE_CELL};
 use super::session::{self, Person};
 use super::{Serving, State, json, under_api};
 
 /// The entry: the token in the URL is used once, exchanged for the cookie,
 /// and the address is rewritten clean.
+#[utoipa::path(
+    get,
+    path = "/enter",
+    operation_id = "enter",
+    summary = "The way in: an entry token becomes the session cookie",
+    params(("token" = String, Query, description = "The way in `engramma app` printed: 64 hex characters, good once.")),
+    responses(
+        (status = SEE_OTHER, description = "The token is spent. The browser is sent on to `/` with the session cookie set: `engramma_app_<port>`, HttpOnly, SameSite=Strict.", headers(
+            ("Location" = String, description = "Where the browser goes: `/`."),
+            ("Set-Cookie" = String, description = "The session cookie, under the name of the port."),
+        )),
+        (status = UNAUTHORIZED, description = "No token, one that is not a token, or one already used: run `engramma app` again.", body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+    ),
+    tag = "session",
+)]
 pub(super) async fn enter(
     AxumState(state): AxumState<Arc<State>>,
     RawQuery(query): RawQuery,
@@ -88,31 +119,56 @@ pub(super) async fn enter(
 /// No CSRF token is asked: nothing here is a cookie. A browser attaches no
 /// bearer of its own, and a script of another origin stops at the preflight
 /// this server never answers.
-pub(super) async fn mint(AxumState(state): AxumState<Arc<State>>, headers: HeaderMap) -> Response {
+#[utoipa::path(
+    post,
+    path = "/mint",
+    operation_id = "mint",
+    summary = "A fresh entry for the app, for the bearer of serve.json",
+    params(("Authorization" = String, Header, description = "`Bearer <mint_secret>`: the `mint_secret` of `serve.json`.")),
+    responses(
+        (status = OK, description = "An entry nobody has used yet, on the address the server bound.", body = MintedOut),
+        (status = UNAUTHORIZED, description = "No bearer, or one that is not the secret of the file.", body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+    ),
+    tag = "session",
+)]
+pub(super) async fn mint(
+    AxumState(state): AxumState<Arc<State>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let shown =
         session::text(&headers, "authorization").and_then(|value| value.strip_prefix("Bearer "));
-    match shown {
-        Some(shown) if same_secret(shown, &state.mint_secret) => {
-            let fresh = Serving::new(&state.base, &state.sessions.issue_entry());
-            json(StatusCode::OK, serde_json::json!({ "url": fresh.entry }))
-        }
-        _ => ApiError::unauthorized(
+    if !shown.is_some_and(|shown| same_secret(shown, &state.mint_secret)) {
+        return Err(ApiError::unauthorized(
             "A mint takes the bearer of serve.json: the server's own mint secret",
-        )
-        .into_response(),
+        ));
     }
+    let fresh = Serving::new(&state.base, &state.sessions.issue_entry());
+    ok(&MintedOut { url: fresh.entry })
 }
 
-/// The `/api/v1` router: routes only. It sets no fallback and no
-/// `method_not_allowed_fallback` of its own — the rule is in
-/// [`super::router`], at ITS `method_not_allowed_fallback`, the last call
-/// there that touches a route.
-pub(super) fn v1() -> Router<Arc<State>> {
-    Router::new()
-        .route("/session", get(session))
-        .route("/capabilities", get(capabilities))
-        // with their full paths, merged — not nested under `/cells/{cell}`:
-        // axum 0.8 does not nest under a path that carries a parameter
+/// What `POST /mint` answers: the way in, good once.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct MintedOut {
+    /// `{base}/enter?token=<64 hex characters>`: an entry nobody has used
+    /// yet, on the address the server bound.
+    #[schema(example = "http://127.0.0.1:43110/enter?token=<64 hex characters>")]
+    url: String,
+}
+
+/// The `/api/v1` router: routes only, each where its `#[utoipa::path]`
+/// says. It sets no fallback and no `method_not_allowed_fallback` of its
+/// own — the rule is in [`super::router`], at ITS
+/// `method_not_allowed_fallback`, the last call there that touches a
+/// route.
+pub(super) fn v1() -> OpenApiRouter<Arc<State>> {
+    OpenApiRouter::new()
+        .routes(routes!(session))
+        .routes(routes!(capabilities))
+        .routes(routes!(openapi::openapi))
+        // merged under their full paths — not nested: axum 0.8 does not
+        // nest under a path that carries a parameter, and the document
+        // wants the whole path on each operation
         .merge(memory::routes())
         .merge(decisions::routes())
         // v0.7.1: the other sections of the app
@@ -121,27 +177,92 @@ pub(super) fn v1() -> Router<Arc<State>> {
 }
 
 /// What the app asks first: the CSRF token of its session, and who acts.
-async fn session(AxumState(state): AxumState<Arc<State>>, person: Person) -> Response {
-    json(
-        StatusCode::OK,
-        serde_json::json!({
-            "csrf": state.sessions.csrf(person.session()),
-            "actor": session::APP_ACTOR,
-        }),
-    )
+#[utoipa::path(
+    get,
+    path = "/api/v1/session",
+    operation_id = "session",
+    summary = "What every write of this session repeats, and who acts",
+    responses(
+        (status = OK, description = "The CSRF token of the session, and `actor`: what the person's own acts are signed with. The grants' acts are signed by the device; the bulk revert is signed `user@bulk-revert`.", body = SessionOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
+async fn session(
+    AxumState(state): AxumState<Arc<State>>,
+    person: Person,
+) -> Result<Response, ApiError> {
+    ok(&SessionOut {
+        csrf: state.sessions.csrf(person.session()),
+        actor: session::APP_ACTOR,
+    })
+}
+
+/// What `GET /session` answers.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct SessionOut {
+    /// The CSRF token of this session: 32 hex characters, what every
+    /// write of it repeats in `X-Engramma-CSRF`.
+    #[schema(example = "7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4")]
+    csrf: String,
+    /// The actor the person's own acts are signed with: the person's hand,
+    /// in the app — the decision, the restore, the single revert, the policy.
+    /// The grants' acts are signed by the device; the bulk revert is signed
+    /// `user@bulk-revert`.
+    #[schema(example = "user@app")]
+    actor: &'static str,
 }
 
 /// What this server serves: the version, the sections of the app, and the
 /// connection it came through.
-async fn capabilities(AxumState(state): AxumState<Arc<State>>, _person: Person) -> Response {
-    json(
-        StatusCode::OK,
-        serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "sections": ["memory", "grants", "devices", "updates", "settings"],
-            "connection": { "id": "local", "label": &state.label },
-        }),
-    )
+#[utoipa::path(
+    get,
+    path = "/api/v1/capabilities",
+    operation_id = "capabilities",
+    summary = "What this server serves",
+    responses(
+        (status = OK, description = "The version of the binary, the sections of the app it answers for, and the device it is called.", body = CapabilitiesOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
+async fn capabilities(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+) -> Result<Response, ApiError> {
+    ok(&CapabilitiesOut {
+        version: env!("CARGO_PKG_VERSION"),
+        sections: vec!["memory", "grants", "devices", "updates", "settings"],
+        connection: ConnectionOut {
+            id: "local",
+            label: state.label.clone(),
+        },
+    })
+}
+
+/// What `GET /capabilities` answers.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CapabilitiesOut {
+    /// The version of the binary.
+    version: &'static str,
+    /// The sections of the app this server answers for.
+    sections: Vec<&'static str>,
+    /// The connection the app came through.
+    connection: ConnectionOut,
+}
+
+/// The connection: local, always, in this phase.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct ConnectionOut {
+    /// `local`: the app talks to this computer, on the loopback.
+    id: &'static str,
+    /// What this computer is called — the name of the device in the
+    /// root's device list, else the computer's own name.
+    label: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -319,23 +440,43 @@ pub(super) fn ok(value: &impl serde::Serialize) -> Result<Response, ApiError> {
 /// (`Note::to_json`), under the same names — and each of them always
 /// there, `null` or empty where the note has nothing: the app reads one
 /// shape from every note.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct NoteOut {
+    /// The note's id: a ULID.
+    #[schema(example = "01M96HRA5HXVPK04EKHPX9ZKP4")]
     pub id: String,
+    /// `fact`, `person`, `note`…
+    #[schema(example = "fact")]
     #[serde(rename = "type")]
     pub note_type: String,
     pub title: Option<String>,
     pub body: String,
     pub tags: Vec<String>,
     pub scope: Option<String>,
+    /// The note's language, when it has one.
     pub lang: Option<String>,
+    /// Who wrote it (`user`, `cli`, `mcp:<label>`…): the note's `actor`
+    /// in the filters of the list.
     pub source: String,
+    /// `stated`, `inferred`, `external`…
     pub confidence: String,
+    /// `active`, `superseded`, `quarantined`, `deleted`.
+    #[schema(example = "active")]
     pub status: String,
+    /// From when the note holds: a day (`YYYY-MM-DD`) or an RFC 3339
+    /// datetime in UTC; `null` when always.
+    #[schema(example = "2026-09-01")]
     pub valid_from: Option<String>,
+    /// Until when it held; `null` while it does.
+    #[schema(example = json!(null))]
     pub valid_to: Option<String>,
+    /// The notes this one corrected, when it is a correction.
     pub supersedes: Vec<String>,
+    /// When the note was born: RFC 3339, in UTC.
+    #[schema(example = "2026-12-07T09:41:02Z")]
     pub created_at: String,
+    /// When it last changed: RFC 3339, in UTC.
+    #[schema(example = "2026-12-07T09:41:02Z")]
     pub updated_at: String,
     /// The `x-*` extensions, as the engine writes them: pairs, in the
     /// order of the note.
@@ -370,9 +511,11 @@ impl From<&Note> for NoteOut {
 }
 
 /// One version of a note's story.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct VersionOut {
+    /// The version: from 1, one more per change.
     pub version: i64,
+    /// The operation that wrote it: a ULID.
     pub op_id: String,
     pub note: NoteOut,
 }
@@ -388,8 +531,9 @@ impl From<&VersionEntry> for VersionOut {
 }
 
 /// A proposal of the queue, as the app reads it to decide.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct ProposalOut {
+    /// The proposal's id: a ULID — the id of its note too.
     pub id: String,
     /// `new` or `supersede`.
     pub mode: &'static str,
@@ -399,15 +543,27 @@ pub(super) struct ProposalOut {
     /// correction with. `None` for a new fact, and when the target is
     /// gone (purged).
     pub target_text: Option<String>,
+    /// Who proposed it (`mcp:<label>`).
     pub proposer: String,
+    /// The client it came through, when it said so.
     pub client: Option<String>,
+    /// Why the assistant proposed it.
     pub reason: Option<String>,
-    /// `pending`, `reverted`… as the queue says it.
+    /// `pending`, `accepted`, `rejected`, `reverted`… as the queue says it.
+    #[schema(example = "pending")]
     pub state: &'static str,
+    /// When it was proposed: RFC 3339, in UTC.
     pub proposed_at: String,
+    /// Who decided it, when it was decided: `user@app` from the app,
+    /// `user@cli` from the terminal, `reviewer:<name>` for an automatic
+    /// decision.
     pub decided_by: Option<String>,
+    /// When it was decided: RFC 3339, in UTC.
     pub decided_at: Option<String>,
+    /// The reason of the decision, when the person gave one.
     pub decision_reason: Option<String>,
+    /// The verdict of the automatic review, when one ran.
+    #[schema(value_type = Option<Object>)]
     pub review: Option<serde_json::Value>,
     /// An automatic review was tried, and failed: the proposal is the
     /// person's to decide.
@@ -456,18 +612,27 @@ impl ProposalOut {
 }
 
 /// A decision of the registry.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct DecisionOut {
+    /// The decision's operation: what a revert takes — a ULID.
     pub op_id: String,
+    /// The proposal it decided: a ULID.
     pub proposal: String,
     /// The note the decided proposal would have replaced, when it was a
     /// correction.
     pub target: Option<String>,
     /// `accept` or `reject`, as the registry says it.
+    #[schema(example = "accept")]
     pub decision: String,
+    /// Who decided: `user@app` from the app, `user@cli` from the terminal,
+    /// `reviewer:<name>` for an automatic decision.
     pub actor: String,
+    /// When: RFC 3339, in UTC.
     pub decided_at: String,
+    /// The reason of the decision, when one was given.
     pub reason: Option<String>,
+    /// What the automatic review said, when one decided.
+    #[schema(value_type = Option<Object>)]
     pub review: Option<serde_json::Value>,
     /// `active`, or `reverted` once a revert cancelled it.
     pub state: &'static str,
@@ -493,9 +658,10 @@ impl From<&DecisionRow> for DecisionOut {
 }
 
 /// A result of a search: its score and the note.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct HitOut {
     /// Normalised for display: the best hit is `1.0`.
+    #[schema(example = 1.0)]
     pub score: f64,
     pub note: NoteOut,
 }
@@ -510,7 +676,7 @@ impl From<&Hit> for HitOut {
 }
 
 /// One step of a walk in the graph: a neighbour of the entity.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct NeighborOut {
     /// 1 for the entity's own neighbours, 2 one step further.
     pub depth: u8,
@@ -539,7 +705,7 @@ impl From<&Neighbor> for NeighborOut {
 }
 
 /// A tag with the notes that carry it.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct TagOut {
     pub name: String,
     pub parent: Option<String>,
@@ -558,11 +724,12 @@ impl From<&TagInfo> for TagOut {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit::test_dir;
     use super::*;
 
     #[tokio::test]
     async fn a_panic_in_the_engine_is_a_500_and_the_cell_survives() {
-        let dir = tempfile::tempdir().unwrap(/* t */);
+        let dir = test_dir();
         let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "c", "test").unwrap(/* t */);
         // the panic stays in the thread that ran the work: the handler
         // gets the 500, in the one shape

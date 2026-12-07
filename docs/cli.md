@@ -937,6 +937,11 @@ The local JSON API for the app. It listens on the loopback only —
 serve: http://127.0.0.1:43110/enter?token=<64 hex characters>
 ```
 
+The cell is opened at the start — the one `--cell` names (`default`
+unless said): a root without it refuses to start, and nothing is bound.
+The API is described in [serve.md](serve.md) and, by the server itself,
+at `GET /api/v1/openapi.json` (OpenAPI 3.1, behind the session).
+
 That address is good **once**: opened, it becomes the cookie
 `engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent
 on to a clean address. A second time it is a 401 — `engramma app` prints

@@ -25,40 +25,48 @@
 //! name of the variable that holds a key, never the arguments of a
 //! command, never an address (the app lists the reviewers; it does not
 //! edit them).
+//!
+//! v0.7.1: every handler carries its `#[utoipa::path]` and its class as
+//! the tag of its operation — the policy is written by the person alone
+//! ([`Class::Person`]); everything else is a read.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::Router;
 use axum::extract::State as AxumState;
 use axum::response::Response;
-use axum::routing::get;
 use engramma_core::cell::policy::Policy;
 use engramma_core::format::yaml::{self, YamlValue};
 use engramma_core::review::{ReviewerKind, Reviewers};
 use engramma_sync::serve::cell_name;
 use engramma_sync::sharedcell::{SharedCell, unsent_events};
 use serde_json::{Map, Value};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use crate::update::{self, State as Update, Status, VERSION};
 use crate::{POLICY_FIELDS, device_rows, model_rows, policy_json, policy_warning, sync_cell_row};
 
 use super::session::{APP_ACTOR, Person};
-use super::{ApiError, Json, State, TheCell, blocking, engine, ok};
+use super::{
+    A_WRITE_WITHOUT_GUARDS, ANOTHER_CELL, ApiError, ApiErrorOut, Class, FOREIGN_HOST, INTERNAL,
+    Json, NO_SESSION, State, THE_CELL, TheCell, blocking, engine, ok,
+};
 
 // ---------------------------------------------------------------------------
 // the routes
 // ---------------------------------------------------------------------------
 
-/// Routes only, under their full paths: [`super::v1`] merges them.
-pub(super) fn routes() -> Router<Arc<State>> {
-    Router::new()
-        .route("/devices", get(devices))
-        .route("/assistants", get(assistants))
-        .route("/reviewers", get(reviewers))
-        .route("/models", get(models))
-        .route("/updates", get(updates))
-        .route("/cells/{cell}/policy", get(policy_show).put(policy_put))
+/// Routes only, each where its `#[utoipa::path]` says: [`super::v1`]
+/// merges them. The policy is one path with two methods.
+pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
+    OpenApiRouter::new()
+        .routes(routes!(devices))
+        .routes(routes!(assistants))
+        .routes(routes!(reviewers))
+        .routes(routes!(models))
+        .routes(routes!(updates))
+        .routes(routes!(policy_show, policy_put))
 }
 
 // ---------------------------------------------------------------------------
@@ -66,18 +74,34 @@ pub(super) fn routes() -> Router<Arc<State>> {
 // ---------------------------------------------------------------------------
 
 /// What `GET /devices` answers.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct DevicesOut {
     /// As `devices list --json` lists them.
+    #[schema(value_type = Vec<Object>)]
     devices: Vec<Value>,
     /// The row `sync status --json` gives for the cell this server
     /// serves; `None` when the cell is not shared.
+    #[schema(value_type = Option<Object>)]
     sync: Option<Value>,
 }
 
 /// `GET /devices`: the devices of the root, and how the served cell
 /// stands in the sync. Nothing is born of the read: a root without a
 /// device list has no devices and nothing shared.
+#[utoipa::path(
+    get,
+    path = "/api/v1/devices",
+    operation_id = "devices",
+    summary = "The devices of the root, and how the served cell stands in the sync",
+    description = "The devices as `devices list --json` lists them; `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.",
+    responses(
+        (status = OK, description = "The devices, and the sync.", body = DevicesOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn devices(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -135,7 +159,7 @@ fn internal(error: impl std::fmt::Display) -> ApiError {
 // ---------------------------------------------------------------------------
 
 /// What `GET /assistants` answers.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct AssistantsOut {
     /// One row per client on this computer, as `connect --status --json`
     /// writes it: who is connected, with which identity, who is found and
@@ -146,6 +170,20 @@ struct AssistantsOut {
 /// `GET /assistants`: this computer as `connect --status` reads it, for
 /// the cell this server serves. It reads: no file of a client is written,
 /// no CLI of theirs runs.
+#[utoipa::path(
+    get,
+    path = "/api/v1/assistants",
+    operation_id = "assistants",
+    summary = "The assistants on this computer, as `connect --status` reads them",
+    description = "One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. It reads: no file of a client is written, no CLI of theirs runs.",
+    responses(
+        (status = OK, description = "The clients.", body = AssistantsOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn assistants(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -165,6 +203,22 @@ async fn assistants(
 
 /// `GET /cells/{cell}/policy`: as `policy show --json` — whether a
 /// document is set, and the six fields as the engine reads them.
+#[utoipa::path(
+    get,
+    path = "/api/v1/cells/{cell}/policy",
+    operation_id = "policy_show",
+    summary = "The policy of the cell, as `policy show --json`",
+    description = "Whether a document is set, and the six fields as the engine reads them — the defaults when nothing was ever set.",
+    params(("cell" = String, Path, description = THE_CELL)),
+    responses(
+        (status = OK, description = "The policy.", body = PolicyShowOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn policy_show(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -176,17 +230,32 @@ async fn policy_show(
         Ok::<_, ApiError>((set, cell.policy_of()?))
     })
     .await?;
-    ok(&serde_json::json!({
-        "cell": cell_name,
-        "set": set,
-        "policy": policy_json(&policy),
-    }))
+    ok(&PolicyShowOut {
+        cell: cell_name,
+        set,
+        policy: policy_json(&policy),
+    })
+}
+
+/// What `GET /cells/{cell}/policy` answers.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct PolicyShowOut {
+    /// The cell this document is for: the one the server serves.
+    cell: String,
+    /// Whether a document was ever written: `false` until then, and the
+    /// fields are the defaults.
+    set: bool,
+    /// The six fields as the engine reads them: `write`, `reviewer`,
+    /// `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour`.
+    #[schema(value_type = Object)]
+    policy: Value,
 }
 
 /// What `PUT /cells/{cell}/policy` answers.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct PolicyPutOut {
     /// The document as it stands now.
+    #[schema(value_type = Object)]
     policy: Value,
     /// Empty, or the CLI's sentence on a reviewer `reviewers.yaml` has not.
     warnings: Vec<String>,
@@ -197,6 +266,27 @@ struct PolicyPutOut {
 /// set k=v` does, a field at a time). What the engine cannot read is
 /// refused, 400 with its words, and nothing moves; what it reads is
 /// written as an operation of the cell, signed `user@app`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/cells/{cell}/policy",
+    operation_id = "policy_put",
+    summary = "Change the policy of the cell",
+    description = "The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves.",
+    params(("cell" = String, Path, description = THE_CELL)),
+    request_body(
+        content = Object,
+        description = "An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400.",
+    ),
+    responses(
+        (status = OK, description = "The document as it stands now, with a warning for a reviewer `reviewers.yaml` has not.", body = PolicyPutOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A body with nothing in it; a field the policy does not have; a value the engine cannot read.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
 async fn policy_put(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -226,7 +316,7 @@ async fn policy_put(
 
 /// One reviewer, as the app lists it: a name and a kind — and nothing
 /// else of its definition.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct ReviewerOut {
     name: String,
     /// `command` or `openai`.
@@ -234,7 +324,7 @@ struct ReviewerOut {
 }
 
 /// What `GET /reviewers` answers.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct ReviewersOut {
     /// Whether `reviewers.yaml` is there.
     file: bool,
@@ -244,6 +334,21 @@ struct ReviewersOut {
 /// `GET /reviewers`: the reviewers the root configures, by name and kind.
 /// A file the engine cannot read is refused, 400 with its words (they
 /// name the file and the problem).
+#[utoipa::path(
+    get,
+    path = "/api/v1/reviewers",
+    operation_id = "reviewers",
+    summary = "The reviewers the root configures, by name and kind",
+    description = "Only the name and the kind of each reviewer (`command` or `openai`) — never the rest of the definition: no variable that holds a key, no arguments, no address.",
+    responses(
+        (status = OK, description = "The reviewers.", body = ReviewersOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A `reviewers.yaml` the engine cannot read: its words.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn reviewers(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -307,12 +412,13 @@ fn reviewers_of(root: &Path) -> Result<ReviewersOut, ApiError> {
 // ---------------------------------------------------------------------------
 
 /// What `GET /models` answers.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct ModelsOut {
     /// Where the models are kept on this computer.
     model_root: String,
     /// As `model list --json`: the models this binary knows, each with
     /// the state the served cell gives it.
+    #[schema(value_type = Vec<Object>)]
     models: Vec<Value>,
     /// A folder of the model root that cannot be read, one sentence each
     /// — the line `model list` prints on stderr (`engramma: <name>:
@@ -332,6 +438,20 @@ struct ModelsOut {
 /// transaction of its own and says it only in the report of `verify()` —
 /// a whole audit, a replay of the cell. There is no `Cell::coverage()` to
 /// ask; the day there is, it belongs here.
+#[utoipa::path(
+    get,
+    path = "/api/v1/models",
+    operation_id = "models",
+    summary = "The embedding models and the state the served cell gives each",
+    description = "As `model list --json`, with the folders of the model root that cannot be read named in `warnings` instead of printed.",
+    responses(
+        (status = OK, description = "The models.", body = ModelsOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn models(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -361,14 +481,14 @@ async fn models(
 const CHANGELOG: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../CHANGELOG.md"));
 
 /// What is installed.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct Installed {
     version: &'static str,
     changelog: &'static str,
 }
 
 /// What is out.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct Latest {
     version: String,
     /// The notes of the release, as its author wrote them.
@@ -378,7 +498,7 @@ struct Latest {
 }
 
 /// What `GET /updates` answers.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct UpdatesOut {
     installed: Installed,
     /// `None`: nothing is out — or nothing was learned, or the check is off.
@@ -402,6 +522,20 @@ struct UpdatesOut {
 /// every command learns it (`update::status`: the file of the root when a
 /// check completed within the day, asked now otherwise, never when
 /// `ENGRAMMA_NO_UPDATE_CHECK` or the root's config says off).
+#[utoipa::path(
+    get,
+    path = "/api/v1/updates",
+    operation_id = "updates",
+    summary = "What is installed, and the release that is out",
+    description = "The changelog of the version installed, and the notes of the release that is out — learned as every command learns it, so this read may ask the releases API of GitHub, at most once a day; never when the check is off. `state` says which: `outdated`, `current`, `off` or `failed`.",
+    responses(
+        (status = OK, description = "Both changelogs.", body = UpdatesOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn updates(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,

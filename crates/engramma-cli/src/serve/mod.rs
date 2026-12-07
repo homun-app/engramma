@@ -18,6 +18,12 @@
 //!   that 403 included, is closed: the CSP, `nosniff`, no referrer, JSON,
 //!   and nothing stored where a session travels;
 //! - **one shape for every error** — `error::ApiError`;
+//! - **one declaration for the router and its document** (v0.7.1) — each
+//!   handler's `#[utoipa::path]` is both where the router puts the route
+//!   and what `GET /api/v1/openapi.json` says of it; the tag of an
+//!   operation is the class of its route (`openapi::Class`), and the
+//!   table `openapi::CLASSES` is checked against the declaration when
+//!   the document is built, once per process;
 //! - **the cell in the server** — `State` holds the cell `--cell` named,
 //!   opened as `engramma review` opens it (under the judge, armed with
 //!   the device's key). The memory routes (`api::memory`,
@@ -43,16 +49,18 @@
 //! `/api/`; `session` — the gate; `error` — the one shape of every
 //! error; `discovery` — the file that says a server is there; `command` —
 //! the two subcommands, `serve` and `app`, with what they say; `device` —
-//! what this computer is called. This is the shell, then: what they share
-//! — the state and what a server hands over, the builder of JSON bodies,
+//! what this computer is called; `openapi` — the document of the API and
+//! the table of the classes. This is the shell, then: what they share —
+//! the state and what a server hands over, the builder of JSON bodies,
 //! the address a server accepts — and what holds them together, the
-//! router and the fence.
+//! one declaration, the router and the fence.
 
 mod api;
 pub(crate) mod command;
 mod device;
 pub(crate) mod discovery;
 mod error;
+mod openapi;
 mod session;
 
 #[cfg(test)]
@@ -67,9 +75,10 @@ use axum::Router;
 use axum::extract::{Request, State as AxumState};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-use api::{enter, mint, not_found, wrong_method};
+use api::{not_found, wrong_method};
 use error::ApiError;
 use session::Sessions;
 
@@ -176,27 +185,45 @@ pub(crate) fn loopback_only(listen: Option<IpAddr>) -> Result<IpAddr, String> {
 // the router
 // ---------------------------------------------------------------------------
 
-/// The API, behind the fence: `/enter`, `/mint` and `/api/v1/…`.
-pub(crate) fn router(state: Arc<State>) -> Router {
-    Router::new()
-        .route("/enter", get(enter))
+/// The API declared once — the routes AND their document, from the same
+/// attributes: `/enter`, `/mint` and `/api/v1/…` ([`api::v1`]). Each
+/// handler's `#[utoipa::path]` says where [`routes`] registers it and
+/// what the document tells of it, so the two cannot say two things
+/// ([`openapi::document`] reads this very declaration back). Routes only:
+/// no fallback and no layer here — those are [`router`]'s, and the order
+/// there is the rule.
+fn declared() -> OpenApiRouter<Arc<State>> {
+    OpenApiRouter::new()
+        .routes(routes!(api::enter))
         // `app`'s way to a fresh entry: outside the API, no `Person` —
         // the bearer is the key
-        .route("/mint", post(mint))
-        // routes only: no fallback of its own — the rule is below, at `method_not_allowed_fallback`
-        .nest("/api/v1", api::v1())
+        .routes(routes!(api::mint))
+        // merged under their full paths, as each `#[utoipa::path]` names
+        // them — never nested: the document wants the whole path on each
+        // operation, and axum 0.8 does not nest under a path that
+        // carries a parameter
+        .merge(api::v1())
+}
+
+/// The API, behind the fence: `/enter`, `/mint` and `/api/v1/…`.
+pub(crate) fn router(state: Arc<State>) -> Router {
+    // the routes as axum's router; the document is read from the same
+    // declaration by `openapi::document`
+    let (router, _) = declared().split_for_parts();
+    router
         // ONE rule for the whole `/api/` — the two below ask `Person` first
         .fallback(not_found)
-        // has to stay the LAST call that touches a route, and the nested
-        // router above has to set no `method_not_allowed_fallback` of its
-        // own: the two halves of one rule. This one covers the routes
-        // registered before it — the nested ones too, which `nest` has just
-        // put here — and, set after the nest, it replaces the fallback the
-        // nest had wrapped, so it sees the address the person asked for,
-        // `/api/v1/session` and not `/session`. Set on the nested router
-        // instead, the nest would wrap it: it would see `/session`, this
-        // call would leave it in place, and strangers would get a 405 map
-        // of the API again.
+        // has to stay the LAST call that touches a route, and nothing
+        // before it may set a `method_not_allowed_fallback` of its own:
+        // the two halves of one rule. This one covers every route
+        // registered before it, and sees the address the person asked
+        // for, `/api/v1/session` and not `/session`. (The routes were
+        // nested under `/api/v1` once: a nest wraps the fallbacks of what
+        // it nests, so they would see `/session`, this call would leave
+        // the nest's own in place, and strangers would get a 405 map of
+        // the API. They are merged under their full paths now, each where
+        // its `#[utoipa::path]` says, and the `OpenApiRouter` that
+        // declares them has no such fallback to set.)
         .method_not_allowed_fallback(wrong_method)
         .with_state(state.clone())
         // on EVERY request: the Host, and the closed headers on every answer

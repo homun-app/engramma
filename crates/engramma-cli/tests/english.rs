@@ -2852,6 +2852,14 @@ fn other_sections(
     ] {
         read(gate, what, path);
     }
+    // v0.7.1: the OpenAPI document — its description is the API's own
+    // words, read once
+    let (status, _, body) = get(agent, &format!("{access}/openapi.json"), &with_cookie);
+    assert_eq!(status, 200, "serve · the OpenAPI document: {body}");
+    let document: serde_json::Value = serde_json::from_str(&body).unwrap(/* t */);
+    let description = document["info"]["description"].as_str().unwrap_or_default();
+    assert!(!description.is_empty(), "the description of the API");
+    gate.text("serve · the OpenAPI document", description);
     // the teeth of two of them: a reviewer's key variable is nowhere in the
     // answer, and a client of the computer is in the assistants
     let (_, _, body) = get(agent, &format!("{access}/reviewers"), &with_cookie);

@@ -28,13 +28,18 @@
 //! already closed, a word that names no action — is 400; a concession or
 //! a request that is not there is 404, in the API's own words (`no such
 //! concession`, `no such request`).
+//!
+//! v0.7.1: every handler carries its `#[utoipa::path]` and its class as
+//! the tag of its operation — the four acts are [`Class::Person`], the
+//! view a read. The acts answer the CLI's own JSON (`grantscli::done`):
+//! [`ActOut`] stands for it in the document, and says so.
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::extract::State as AxumState;
 use axum::response::Response;
-use axum::routing::{get, post};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use serde_json::{Map, Value};
 
@@ -42,20 +47,24 @@ use crate::grantscli;
 use crate::output::CliError;
 
 use super::session::Person;
-use super::{ApiError, Json, Params, State, blocking, ok};
+use super::{
+    A_WRITE_WITHOUT_GUARDS, ApiError, ApiErrorOut, Class, FOREIGN_HOST, INTERNAL, Json, NO_SESSION,
+    Params, State, blocking, ok,
+};
 
 // ---------------------------------------------------------------------------
 // the routes
 // ---------------------------------------------------------------------------
 
-/// Routes only, under their full paths: [`super::v1`] merges them.
-pub(super) fn routes() -> Router<Arc<State>> {
-    Router::new()
-        .route("/grants", get(grants))
-        .route("/grants/{id}/restrict", post(restrict))
-        .route("/grants/{id}/revoke", post(revoke))
-        .route("/asks/{id}/approve", post(approve))
-        .route("/asks/{id}/deny", post(deny))
+/// Routes only, each where its `#[utoipa::path]` says: [`super::v1`]
+/// merges them.
+pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
+    OpenApiRouter::new()
+        .routes(routes!(grants))
+        .routes(routes!(restrict))
+        .routes(routes!(revoke))
+        .routes(routes!(approve))
+        .routes(routes!(deny))
 }
 
 /// `{id}` in the path: a concession's id, or a request's.
@@ -70,22 +79,27 @@ struct IdPath {
 /// one of these three is no body of this route: 400, like every body of
 /// the API — and here it would change meaning (`actons` for `actions`
 /// would read as "no actions").
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct RestrictBody {
+    /// The actions the concession keeps, in the words the CLI takes
+    /// (`read`, `propose`…). Empty: the expiry alone moves.
     #[serde(default)]
     actions: Vec<String>,
+    /// When it ends: a date, a duration (`+30d`, `+12h`) or `never`.
     #[serde(default)]
     until: Option<String>,
+    /// Why, for the audit.
     #[serde(default)]
     note: Option<String>,
 }
 
 /// `{ "note"? }`: why, for the audit. No other key is read: an unknown
 /// one is 400 ([`RestrictBody`] says why it matters).
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, Default, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct NoteBody {
+    /// Why, for the audit.
     #[serde(default)]
     note: Option<String>,
 }
@@ -135,6 +149,20 @@ fn said(error: CliError, what: &str) -> ApiError {
 /// `GET /grants`: the concessions with their expiry, the open requests
 /// and the tools — `{ preset, grants, queue, tools }`, each row as
 /// `grants list --json` and `grants tools --json` write it.
+#[utoipa::path(
+    get,
+    path = "/api/v1/grants",
+    operation_id = "grants",
+    summary = "The concessions with their expiry, the open requests and the tools linked",
+    description = "The view of `grants list` and of `grants tools`: `{ preset, grants, queue, tools }`, each row as the CLI writes it with `--json`. On a root of before the v0.7.0 the registry is born on this read.",
+    responses(
+        (status = OK, description = "The grants of the root.", body = crate::grantscli::GrantsView),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::PersonOrTool.as_str(),
+)]
 async fn grants(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -149,6 +177,24 @@ async fn grants(
 /// nothing is written; a body that names neither actions nor an expiry
 /// is refused the same way. The answer is the act's JSON,
 /// `done: "restricted"`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/grants/{id}/restrict",
+    operation_id = "restrict",
+    summary = "Narrow a concession — never wider",
+    description = "An action the concession does not hold is refused with the registry's words, and nothing is written. The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"restricted\"`.",
+    params(("id" = String, Path, description = "The concession's id.")),
+    request_body(content = RestrictBody, description = "An object, and nothing else: a sequence, a string or a number is 400."),
+    responses(
+        (status = OK, description = "The act's JSON.", body = ActOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "No such concession.", body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A body that is not of this one; a restriction that names neither actions nor an expiry; an action the concession does not hold, or a word that names none; an `until` that is not a date; a restriction that would widen.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
 async fn restrict(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -182,6 +228,24 @@ async fn restrict(
 
 /// `POST /grants/{id}/revoke`: end a concession. The answer is the act's
 /// JSON, `done: "revoked"`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/grants/{id}/revoke",
+    operation_id = "revoke",
+    summary = "End a concession",
+    description = "The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"revoked\"`.",
+    params(("id" = String, Path, description = "The concession's id.")),
+    request_body(content = NoteBody, description = "An object, and nothing else: a sequence, a string or a number is 400."),
+    responses(
+        (status = OK, description = "The act's JSON.", body = ActOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "No such concession.", body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A body that is not of this one.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
 async fn revoke(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -200,6 +264,24 @@ async fn revoke(
 /// `POST /asks/{id}/approve`: grant exactly what the request asked — its
 /// actions, its own end (no other expiry is taken). The answer is the
 /// act's JSON, `done: "granted"`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/asks/{id}/approve",
+    operation_id = "approve_ask",
+    summary = "Grant exactly what a request asked",
+    description = "Its actions and its own end — no other expiry is taken; the request closes. The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"granted\"`.",
+    params(("id" = String, Path, description = "The request's id.")),
+    request_body(content = NoteBody, description = "An object, and nothing else: a sequence, a string or a number is 400."),
+    responses(
+        (status = OK, description = "The act's JSON.", body = ActOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "No such request.", body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "The request is closed already; a body that is not of this one.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
 async fn approve(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -217,6 +299,24 @@ async fn approve(
 
 /// `POST /asks/{id}/deny`: say no to a request — the queue closes it. The
 /// answer is the act's JSON, `done: "denied"`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/asks/{id}/deny",
+    operation_id = "deny_ask",
+    summary = "Say no to a request",
+    description = "The request closes, and nothing is granted. The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"denied\"`.",
+    params(("id" = String, Path, description = "The request's id.")),
+    request_body(content = NoteBody, description = "An object, and nothing else: a sequence, a string or a number is 400."),
+    responses(
+        (status = OK, description = "The act's JSON.", body = ActOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "No such request.", body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "A body that is not of this one.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
 async fn deny(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -230,4 +330,40 @@ async fn deny(
     })
     .await?;
     ok(&value)
+}
+
+/// What the four acts answer: the JSON the CLI prints for an act with
+/// `--json`, `done` first (`grantscli::act_json`). For the document
+/// only — the answer is the CLI's own value, never one of this type: the
+/// keys are the ones every act carries, and those of its kind. The fields
+/// are read by the derive, never by code.
+#[allow(dead_code)]
+#[derive(utoipa::ToSchema)]
+struct ActOut {
+    /// What was done: `restricted`, `revoked`, `granted` or `denied`.
+    #[schema(example = "restricted")]
+    done: String,
+    /// The id of the act: a ULID.
+    #[schema(example = "01M96HRA5HXVPK04EKHPX9ZKP4")]
+    id: String,
+    /// Its kind: `restringi`, `revoca`, `concedi` or `nega`.
+    kind: String,
+    /// Who the act is about, as `grants list` names it and as `act_json`
+    /// writes it: `tool:<id>`, `host:*` or a label — or nothing, when the
+    /// act names no one. A string, never an object.
+    subject: Option<String>,
+    /// The cell it is on, when it names one.
+    cell: Option<String>,
+    /// The actions it names: empty for the kinds that name none.
+    #[schema(example = json!(["read"]))]
+    actions: Vec<String>,
+    /// When the concession ends: milliseconds of the Unix epoch. `null`
+    /// when it does not, and for the kinds that name no end.
+    #[schema(example = json!(null))]
+    until_ms: Option<u64>,
+    /// When the act was written: RFC 3339, in UTC.
+    at: String,
+    /// The device that signed it — the signing comes from the device; the
+    /// act carries no actor.
+    by: String,
 }

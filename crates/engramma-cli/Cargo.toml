@@ -72,6 +72,17 @@ webpki-roots = "1"
 # roots, as the model downloads. `semver` (in the lock) reads the tags.
 ureq.workspace = true
 semver = "1"
+# v0.7.1: the OpenAPI document of `serve` (`GET /api/v1/openapi.json`). The
+# routes are declared ONCE: `utoipa-axum` wraps axum's `Router` and takes
+# each route's documentation from the `#[utoipa::path]` its handler
+# carries, so the router and the document cannot drift apart. `macros` is
+# utoipa's one default feature (`#[utoipa::path]`, `#[derive(ToSchema)]`)
+# and the one utoipa-axum turns on itself; nothing else is asked: the ids
+# are strings and the dates RFC 3339 (no `ulid`, no `time`), and the query
+# string is read by hand (no `axum_extras`). Three crates enter the lock
+# under them — utoipa, utoipa-gen, utoipa-axum — and nothing more.
+utoipa = { version = "6.0", default-features = false, features = ["macros"] }
+utoipa-axum = "0.3"
 
 # v0.4.4 (P1) → v0.4.5 (P2): the executable chooses the allocator, per
 # platform (see the workspace entry): mimalloc on macOS only — on Linux

@@ -246,7 +246,7 @@ fn at(place: &Path, why: std::io::Error) -> std::io::Error {
 #[cfg(test)]
 mod tests {
     use super::super::testkit::{
-        Canned, FOUR, OTHER, SECRET, SIX, about, canned, http, mint_on, try_canned,
+        Canned, FOUR, OTHER, SECRET, SIX, about, canned, http, mint_on, test_dir, try_canned,
     };
     use super::*;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
@@ -254,7 +254,7 @@ mod tests {
 
     /// A fresh root.
     fn root() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap(/* t */)
+        test_dir()
     }
 
     /// The permission bits of a file.

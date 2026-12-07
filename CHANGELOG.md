@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`engramma serve` and `engramma app`: the local JSON API for the app.**
+  `serve` listens on the loopback only and opens the one cell `--cell`
+  names; `app` prints a way in and reuses the server that runs, or starts
+  one. The way in is good once and becomes an HttpOnly cookie; every write
+  wants the request's own `Origin`, a CSRF token and a JSON body. The API
+  — the memory and its decisions, the grants, the devices, the assistants,
+  the policy, the reviewers, the models, the updates — is described by an
+  OpenAPI 3.1 document at `GET /api/v1/openapi.json`. See `docs/serve.md`.
+
+### Security
+
+- `serde_json` 1.0.157 (in the lock; 1.0.154 before): deserializing a
+  `RawValue` from a map skipped JSON validation (RUSTSEC-2026-0649), and
+  parsing a `Value` from untrusted input could overflow the stack
+  (RUSTSEC-2026-0650).
+
 ## [0.7.0-beta.5] - 2026-12-06
 
 For the beta developers — **one command, and the assistants can propose**.

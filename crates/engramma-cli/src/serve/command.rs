@@ -227,7 +227,7 @@ pub(crate) fn already_serving(first: &Discovery) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::discovery::{Discovery, write};
-    use super::super::testkit::{FOUR, OTHER, SECRET, SIX, about, canned, mint_on};
+    use super::super::testkit::{FOUR, OTHER, SECRET, SIX, about, canned, mint_on, test_dir};
     use super::*;
     use std::time::Duration;
 
@@ -236,7 +236,7 @@ mod tests {
 
     /// A fresh root.
     fn root() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap(/* t */)
+        test_dir()
     }
 
     #[test]

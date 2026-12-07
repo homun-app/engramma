@@ -23,8 +23,10 @@ use crate::review::{csrf_of, random_hex, same_secret};
 use super::State;
 use super::error::ApiError;
 
-/// The actor every action taken through the API is signed with: the
-/// person's hand, in the app.
+/// The actor the person's own acts are signed with: the person's hand, in
+/// the app — the decision, the restore, the single revert, the policy. Not
+/// the four acts of the grants (the device signs them), not the bulk revert
+/// (`user@bulk-revert`).
 pub const APP_ACTOR: &str = "user@app";
 
 /// The name of the form every CSRF token of the API is made for.
@@ -229,6 +231,7 @@ impl FromRequestParts<Arc<State>> for Person {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit::test_dir;
     use super::*;
     use axum::body::to_bytes;
     use axum::http::StatusCode;
@@ -391,7 +394,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_write_trusts_no_host_the_fence_has_not_vouched_for() {
-        let dir = tempfile::tempdir().unwrap(/* t */);
+        let dir = test_dir();
         let cell = engramma_core::Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
                 .unwrap(/* t */);
         let state = Arc::new(State {

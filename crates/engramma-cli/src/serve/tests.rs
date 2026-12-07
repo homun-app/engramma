@@ -20,6 +20,7 @@ use tower::ServiceExt;
 use ulid::Ulid;
 
 use super::session::Sessions;
+use super::testkit::test_dir;
 use super::{State, loopback_only, router};
 
 /// The port the state names: nothing binds it, every header quotes it.
@@ -105,7 +106,7 @@ struct Server {
 
 impl Server {
     fn fresh() -> Self {
-        let dir = tempfile::tempdir().unwrap(/* t */);
+        let dir = test_dir();
         let cell = Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
                 .unwrap(/* t */);
         let state = Arc::new(State {

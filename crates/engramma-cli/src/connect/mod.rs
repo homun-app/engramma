@@ -672,8 +672,8 @@ fn ask(prompt: &str, default: bool) -> Result<bool, AskError> {
 
 /// v0.7.1: one client as `connect --status --json` tells of it — and as
 /// the app reads it (`GET /assistants`): the same thirteen fields, from
-/// same reading.
-#[derive(serde::Serialize)]
+/// same reading — and the schema of that answer in the OpenAPI document.
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(crate) struct StatusRow {
     /// The client's id (`cursor`).
     pub id: &'static str,

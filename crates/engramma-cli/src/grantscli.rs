@@ -792,16 +792,20 @@ fn set_of(grants: &RootGrants) -> Result<Set, CliError> {
 }
 
 /// The grants of a root as a look shows them — `grants list --json` and
-/// `GET /api/v1/grants`: the JSON of today, in one place for the two.
-#[derive(serde::Serialize)]
+/// `GET /api/v1/grants`: the JSON of today, in one place for the two —
+/// and the schema of that answer in the OpenAPI document (v0.7.1).
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub(crate) struct GrantsView {
     /// `libero` or `gestisci`: the preset the set is in.
     pub preset: &'static str,
     /// The concessions, by id.
+    #[schema(value_type = Vec<Object>)]
     pub grants: Vec<Value>,
     /// The open requests.
+    #[schema(value_type = Vec<Object>)]
     pub queue: Vec<Value>,
     /// The tools linked to the root.
+    #[schema(value_type = Vec<Object>)]
     pub tools: Vec<Value>,
 }
 

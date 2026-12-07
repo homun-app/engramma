@@ -194,10 +194,77 @@ impl IntoResponse for ApiError {
     }
 }
 
+// ---------------------------------------------------------------------------
+// v0.7.1: the shape and the statuses, as the document tells them
+// ---------------------------------------------------------------------------
+
+/// v0.7.1: the one shape as the OpenAPI document tells it — the INSIDE
+/// of the envelope: what the wire answers under `error`. An operation's
+/// answer is [`ApiErrorOut`], which holds this. For the document only:
+/// no value of this type is ever written. [`ApiError`] writes the same
+/// two keys under `error`, and `the_document_s_error_is_the_one_shape`
+/// holds the two together. The fields are read by the derive, never by
+/// code.
+#[allow(dead_code)]
+#[derive(utoipa::ToSchema)]
+pub(super) struct ErrorOut {
+    /// `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`,
+    /// `ENGINE` — and the engine's own where it has one: `NOTE_PURGED`,
+    /// `STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`.
+    #[schema(example = "NOT_FOUND")]
+    pub code: String,
+    /// For the person, in English.
+    #[schema(example = "no such route")]
+    pub message: String,
+}
+
+/// v0.7.1: the envelope of every refusal as the document tells it — the
+/// `body` of every refusal, a 4xx or a 5xx, of every operation (`/enter`'s
+/// 303 is neither: the way in, which has no body): ONE property, `error`,
+/// holding the one shape ([`ErrorOut`]). The wire answers
+/// `{"error":{"code":…,"message":…}}`, and so does the document:
+/// `every_refusal_of_the_document_is_the_shape_of_a_real_one` holds the
+/// two together. For the document only; the fields are read by the
+/// derive, never by code.
+#[allow(dead_code)]
+#[derive(utoipa::ToSchema)]
+pub(super) struct ApiErrorOut {
+    /// The one shape of every error.
+    pub error: ErrorOut,
+}
+
+// What a status means in the document, for every operation that can
+// answer it — one text each, so every operation says the same thing. The
+// operations list the statuses they can answer; these say what they are.
+
+/// 401: nobody in. Under `/api/` the session is asked first, an unknown
+/// path included.
+pub(super) const NO_SESSION: &str = "No live session: open the address `engramma app` prints.";
+
+/// 403 from the fence, on any route — a read included.
+pub(super) const FOREIGN_HOST: &str =
+    "A `Host` that is not this server's own loopback address: refused before anything runs.";
+
+/// 403 from the guards, on a write: what [`super::session::Person`] asks
+/// of it and did not find.
+pub(super) const A_WRITE_WITHOUT_GUARDS: &str = "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.";
+
+/// 404 of every route that carries `{cell}`.
+pub(super) const ANOTHER_CELL: &str = "Another cell: one server serves one cell (`no such cell`).";
+
+/// 500: the server's own fault, never dressed as a refusal.
+pub(super) const INTERNAL: &str =
+    "The server could not answer: the engine, a file, a judge. The message says what.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use engramma_core::{CellError, SearchError};
+    use serde_json::Value;
+    use utoipa::PartialSchema as _;
+    use utoipa::openapi::{RefOr, Schema};
+
+    use crate::serve::openapi::CLASSES;
 
     /// What a refusal is on the wire: its status, and its body.
     async fn wire(error: ApiError) -> (StatusCode, serde_json::Value) {
@@ -515,5 +582,163 @@ mod tests {
              (you hold `proponi` on the cell: use `propose`)",
         )
         .await;
+    }
+
+    /// v0.7.1: the `ErrorOut` of the document is the shape on the wire —
+    /// the same two keys, both there every time — so the document cannot
+    /// promise an error the API does not answer.
+    #[tokio::test]
+    async fn the_document_s_error_is_the_one_shape() {
+        let RefOr::T(Schema::Object(schema)) = ErrorOut::schema() else {
+            panic!("the error is an object, in the document");
+        };
+        let documented: Vec<String> = schema.properties.keys().cloned().collect();
+        let mut required: Vec<String> = schema.required.to_vec();
+        required.sort_unstable();
+        // the wire: a refusal of the API, read to its body
+        let (_, body) = wire(ApiError::no_such("cell")).await;
+        let serde_json::Value::Object(answer) = body else {
+            panic!("an object on the wire");
+        };
+        let serde_json::Value::Object(error) = answer["error"].clone() else {
+            panic!("the one shape: {answer:?}");
+        };
+        let mut on_the_wire: Vec<String> = error.keys().cloned().collect();
+        on_the_wire.sort();
+        assert_eq!(
+            documented, on_the_wire,
+            "the keys the document promises and the keys the API answers"
+        );
+        assert_eq!(required, on_the_wire, "both are there every time");
+        assert_eq!(error["code"], "NOT_FOUND");
+        assert_eq!(error["message"], "no such cell");
+    }
+
+    /// What a JSON value is, as a shape: an object is its keys — each with
+    /// its own shape — and the rest is `null`.
+    fn shape_of(value: &Value) -> Value {
+        match value.as_object() {
+            Some(object) => Value::Object(
+                object
+                    .iter()
+                    .map(|(key, value)| (key.clone(), shape_of(value)))
+                    .collect(),
+            ),
+            None => Value::Null,
+        }
+    }
+
+    /// Where a `$ref` of the document points, inside `components/schemas`.
+    fn referenced<'a>(schema: &'a Value, schemas: &'a Value) -> &'a Value {
+        match schema["$ref"].as_str() {
+            Some(reference) => {
+                let name = reference.rsplit('/').next().unwrap_or_default();
+                referenced(&schemas[name], schemas)
+            }
+            None => schema,
+        }
+    }
+
+    /// What a schema of the document is, as the shape [`shape_of`] writes —
+    /// its references resolved. An object with no declared properties (a
+    /// free map) is an empty object; anything that is not an object is
+    /// `null`.
+    fn shape_of_schema(schema: &Value, schemas: &Value) -> Value {
+        let schema = referenced(schema, schemas);
+        match schema["properties"].as_object() {
+            Some(properties) => Value::Object(
+                properties
+                    .iter()
+                    .map(|(key, property)| (key.clone(), shape_of_schema(property, schemas)))
+                    .collect(),
+            ),
+            None if schema["type"].as_str() == Some("object") => {
+                Value::Object(serde_json::Map::new())
+            }
+            None => Value::Null,
+        }
+    }
+
+    /// Whether every property of a schema of the document is required —
+    /// its references resolved, and its objects inside followed through
+    /// `properties` alone: not `items`, not `oneOf` / `anyOf` / `allOf`. The
+    /// refusals are a two-level object, which is all this is for.
+    fn all_required(schema: &Value, schemas: &Value) -> bool {
+        let schema = referenced(schema, schemas);
+        let Some(properties) = schema["properties"].as_object() else {
+            return true;
+        };
+        let declared: std::collections::BTreeSet<&str> =
+            properties.keys().map(String::as_str).collect();
+        let required: std::collections::BTreeSet<&str> = schema["required"]
+            .as_array()
+            .map(|required| required.iter().filter_map(|key| key.as_str()).collect())
+            .unwrap_or_default();
+        declared == required
+            && properties
+                .values()
+                .all(|property| all_required(property, schemas))
+    }
+
+    /// v0.7.1: every refusal the document promises — each answer that is a
+    /// 4xx or a 5xx, of each operation, resolved through
+    /// `#/components/schemas` — is the shape of a real refusal: ONE
+    /// property, `error`, holding `code` and `message`, and nothing beside
+    /// them at the top. The document says
+    /// what the wire answers, not the inside of its envelope.
+    #[tokio::test]
+    async fn every_refusal_of_the_document_is_the_shape_of_a_real_one() {
+        let document =
+            crate::serve::openapi::document().expect(/* t */ "the document is written");
+        let schemas = &document["components"]["schemas"];
+        // a real refusal, read off the wire
+        let (_, on_the_wire) = wire(ApiError::unauthorized("nobody in")).await;
+        let on_the_wire = shape_of(&on_the_wire);
+
+        let (mut operations, mut refusals) = (0, 0);
+        for (path, item) in document["paths"].as_object().expect("paths: an object") {
+            for (method, operation) in item.as_object().expect("a path item") {
+                let Some(responses) = operation["responses"].as_object() else {
+                    continue;
+                };
+                operations += 1;
+                let mut refused = Vec::new();
+                for (status, answered) in responses {
+                    // a success is no refusal — nor is the way in's 303
+                    if status.starts_with(['2', '3']) {
+                        continue;
+                    }
+                    refusals += 1;
+                    refused.push(status.as_str());
+                    let schema = &answered["content"]["application/json"]["schema"];
+                    assert_eq!(
+                        shape_of_schema(schema, schemas),
+                        on_the_wire,
+                        "{status} of {path}: the document's refusal against the wire's"
+                    );
+                    assert!(
+                        all_required(schema, schemas),
+                        "{status} of {path}: a refusal always carries all of its keys"
+                    );
+                }
+                // on each operation, not on the total: 131 in all could hide
+                // one that refuses never and another nine times
+                assert!(
+                    refused.contains(&"401") && refused.len() >= 2,
+                    "{method} {path}: an operation refuses at least twice, its 401 \
+                     among them: {refused:?}"
+                );
+            }
+        }
+        assert_eq!(
+            operations,
+            CLASSES.len() + 2,
+            "every operation was walked: the rows of the table, the way in and the mint"
+        );
+        assert_eq!(
+            refusals, 131,
+            "every refusal the annotations declare — to recount: the 4xx and \
+             5xx `(status = …)` of the six files of routes"
+        );
     }
 }

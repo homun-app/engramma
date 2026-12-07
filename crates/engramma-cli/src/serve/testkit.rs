@@ -27,6 +27,18 @@ pub(super) fn about(listen: IpAddr, port: u16) -> Discovery {
     Discovery::starting(listen, port, SECRET.into())
 }
 
+/// A test folder of ours — `engramma-test-*` — so the sweeper of every
+/// suite can attribute its leftovers (v0.6.13, M4; the core's
+/// `test_folder_names` walks these sources too). The suites' own
+/// `common::test_dir`, built the same way: a binary shares no code with
+/// its integration tests.
+pub(super) fn test_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("engramma-test-")
+        .tempdir()
+        .expect(/* test-only */ "a fresh folder")
+}
+
 // --- a loopback server of these tests, answering the same words every time ---
 
 /// What `mint` answers, on the address that was asked: a url with

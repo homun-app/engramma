@@ -65,11 +65,12 @@ fn hostname() -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit::test_dir;
     use super::*;
 
     /// A fresh root.
     fn root() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap(/* t */)
+        test_dir()
     }
 
     /// What a root holds, by name.

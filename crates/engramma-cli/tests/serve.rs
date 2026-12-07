@@ -20,12 +20,23 @@
 //! the assistants are read under the fake `HOME` of the `connect` suite
 //! (`common/connect_machine.rs`). No network: every request ends on this
 //! computer.
+//!
+//! v0.7.1: the OpenAPI document — every route under `/api/v1` is in it
+//! with the class it is for, each documented route is live on the router,
+//! and the document itself is behind the session like the rest.
 
 mod common;
 #[path = "common/connect_machine.rs"]
 mod machine;
 #[path = "common/update_server.rs"]
 mod update_server;
+// the table of the classes, from the file the binary compiles it from —
+// a binary exports nothing, so this reads the same file by path; it
+// depends on nothing but axum's `Method`, and it is written once
+#[path = "../src/serve/openapi/classes.rs"]
+mod classes;
+
+use classes::{CLASSES, Class};
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -124,11 +135,15 @@ impl Stage {
 /// `COPILOT_HOME` before it — so a proof that holds that nobody is
 /// connected takes those away, whoever runs the suite and whatever their
 /// shell sets. The same three the `connect` suite's `Machine::cmd` does.
+/// v0.7.1: `ENGRAMMA_MODEL_DIR` goes too — it moves the models' root,
+/// and a walk that expects no broken folder must not find the runner's
+/// (the one test that needs a folder of its own sets it back).
 fn on_an_empty_computer(command: &mut Command) {
     command
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("COPILOT_HOME")
-        .env_remove("CLAUDE_CONFIG_DIR");
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("ENGRAMMA_MODEL_DIR");
 }
 
 /// A child that dies with its guard. A plain `Child` does not kill on
@@ -2559,6 +2574,14 @@ fn restrict_never_widens() {
     assert_eq!(answer.status, 200, "{}", answer.body);
     let value = answer.json();
     assert_eq!(value["done"], "restricted", "{value}");
+    // the wire: the subject of the act is a STRING — `tool:<id>` for the
+    // tool this concession is for — as the document says of it
+    assert!(
+        value["subject"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("tool:")),
+        "{value}"
+    );
     assert_eq!(value["actions"], serde_json::json!(["read"]), "{value}");
     let listed = app.get(&format!("{ACCESS}/grants")).json();
     let mine = concession(&listed, &grant);
@@ -3596,4 +3619,297 @@ fn a_broken_model_folder_is_named_in_warnings() {
         "the CLI's own line on stderr: {}",
         said(&out)
     );
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.1: the OpenAPI document — every route under /api/v1 is in it, with
+// its class; each documented route is live; the document is behind the session
+// ---------------------------------------------------------------------------
+
+/// The nine the person alone writes: a decision, a restore, the two
+/// reverts, the four acts on the grants, the policy. Written here, once,
+/// against the table — the table is the truth the tests read, and this is
+/// what the phase promised.
+const ONLY_THE_PERSON: [(&str, &str); 9] = [
+    ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
+    ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
+    ("POST", "/api/v1/cells/{cell}/decisions/revert"),
+    ("POST", "/api/v1/cells/{cell}/decisions/{op}/revert"),
+    ("POST", "/api/v1/grants/{id}/restrict"),
+    ("POST", "/api/v1/grants/{id}/revoke"),
+    ("POST", "/api/v1/asks/{id}/approve"),
+    ("POST", "/api/v1/asks/{id}/deny"),
+    ("PUT", "/api/v1/cells/{cell}/policy"),
+];
+
+/// A template path asked for real: the cell is the one the server serves,
+/// `{id}` and `{op}` a well-formed ULID that names nothing.
+fn asked(path: &str) -> String {
+    path.replace("{cell}", "default")
+        .replace("{id}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
+        .replace("{op}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
+}
+
+/// The operations of an OpenAPI document: the method in capitals, the
+/// path, the tags of the operation.
+fn operations(document: &Value) -> Vec<(String, String, Vec<String>)> {
+    let mut listed = Vec::new();
+    for (path, item) in document["paths"].as_object().unwrap(/* t */) {
+        for method in ["get", "post", "put", "delete", "patch", "head", "options"] {
+            let Some(operation) = item.get(method) else {
+                continue;
+            };
+            let tags = operation["tags"]
+                .as_array()
+                .unwrap(/* t */)
+                .iter()
+                .map(|tag| tag.as_str().unwrap(/* t */).to_string())
+                .collect();
+            listed.push((method.to_uppercase(), path.clone(), tags));
+        }
+    }
+    listed
+}
+
+/// What the router says of a path that is not one: the one answer that
+/// means "no such route", as against a 404 of the route's own.
+fn is_no_such_route(answer: &Answer) -> bool {
+    answer.status == 404 && answer.json()["error"]["message"] == "no such route"
+}
+
+/// Whether a route is LIVE — answered by the route itself, asked with ITS
+/// method: neither the router's «no such route» nor the 405 of a path that
+/// is there without that method.
+fn is_live(answer: &Answer) -> bool {
+    !is_no_such_route(answer) && answer.status != 405
+}
+
+/// A body no route of the API takes: a key that is not one of the body's.
+/// Every write refuses it with 400 before anything is read or written —
+/// so the probe below reaches each handler and leaves nothing behind.
+const NOT_A_KEY: &str = r#"{"not_a_key": true}"#;
+
+/// A documented operation asked for real, with ITS method: the way in
+/// without a token, the mint without a bearer, a read with the session, a
+/// write with every guard and a key no body takes. `{cell}` is the cell
+/// the server serves, `{id}` and `{op}` a well-formed ULID that names
+/// nothing.
+fn probe(app: &App, base: &str, method: &str, path: &str) -> Answer {
+    let target = asked(path);
+    match (method, path) {
+        ("GET", "/enter") => get(&format!("{base}{path}")),
+        ("POST", "/mint") => post(&format!("{base}{path}"), &[]),
+        ("GET", _) => app.get(&target),
+        ("POST", _) => app.write(&target, NOT_A_KEY),
+        ("PUT", _) => app.put(&target, NOT_A_KEY),
+        (other, _) => panic!("{other} {path}: a method the probe does not speak"),
+    }
+}
+
+/// What the probe of a documented operation must be answered: alive, and
+/// by the route — the way in and the mint by their 401, a read by 200 or
+/// its own refusals, a write by the 400 that refuses the key.
+fn assert_probed(method: &str, path: &str, answer: &Answer) {
+    assert!(
+        is_live(answer),
+        "{method} {path}: the document lists a route the router does not have as documented: {} {}",
+        answer.status,
+        answer.body
+    );
+    match (method, path) {
+        // the two addresses behind no session: their key is asked for
+        ("GET", "/enter") => {
+            let message = answer.refusal(401, "UNAUTHORIZED");
+            assert!(message.starts_with("Unknown or used token"), "{message}");
+        }
+        ("POST", "/mint") => {
+            let message = answer.refusal(401, "UNAUTHORIZED");
+            assert!(message.starts_with("A mint takes the bearer"), "{message}");
+        }
+        // a read answers 200, or 400 for a parameter it cannot do
+        // without, or its own 404 (a note that is not there)
+        ("GET", _) => assert!(
+            matches!(answer.status, 200 | 400 | 404),
+            "{method} {path}: {} {}",
+            answer.status,
+            answer.body
+        ),
+        // a write refuses the key that is not its body's: 400, nothing more
+        _ => {
+            assert_eq!(answer.status, 400, "{method} {path}: {}", answer.body);
+            assert_eq!(
+                answer.json()["error"]["code"],
+                "BAD_REQUEST",
+                "{method} {path}"
+            );
+            assert!(
+                answer.json()["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("not_a_key"),
+                "{method} {path}: the route's own refusal"
+            );
+        }
+    }
+}
+
+#[test]
+fn person_routes_are_exactly_these() {
+    let mut person: Vec<(String, String)> = CLASSES
+        .iter()
+        .filter(|(_, _, class)| matches!(class, Class::Person))
+        .map(|(method, path, _)| (method.as_str().to_uppercase(), (*path).to_string()))
+        .collect();
+    person.sort();
+    let mut nine: Vec<(String, String)> = ONLY_THE_PERSON
+        .iter()
+        .map(|(method, path)| ((*method).to_string(), (*path).to_string()))
+        .collect();
+    nine.sort();
+    assert_eq!(
+        person, nine,
+        "the Person rows of the table are the nine writes"
+    );
+
+    // every one of them is a write, by its method; and nothing else is
+    // the person's alone
+    for (method, path, class) in CLASSES {
+        let write = matches!(method.as_str(), "POST" | "PUT");
+        assert_eq!(
+            matches!(class, Class::Person),
+            write,
+            "{method} {path}: a write is the person's alone, a read is not"
+        );
+        assert!(path.starts_with("/api/v1/"), "{path}: under the API");
+    }
+}
+
+#[test]
+fn openapi_lists_every_route() {
+    let stage = Stage::new();
+    // the check off: the walk below reaches `GET /updates`, and this test
+    // never finds the network
+    let mut command = stage.command(&["serve"]);
+    command.env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+
+    // the document, from the real server: JSON, and OpenAPI 3.1
+    let app = App::enter(&server);
+    let answer = app.get("/api/v1/openapi.json");
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.header("content-type"), Some("application/json"));
+    let document = answer.json();
+    let version = document["openapi"].as_str().unwrap(/* t */);
+    assert!(version.starts_with("3.1"), "{version}");
+
+    // every operation under /api/v1 is a row of the table, and every row
+    // is an operation: the same methods, the same paths
+    let listed = operations(&document);
+    let mut under_api: Vec<(String, String)> = listed
+        .iter()
+        .filter(|(_, path, _)| path.starts_with("/api/v1/"))
+        .map(|(method, path, _)| (method.clone(), path.clone()))
+        .collect();
+    under_api.sort();
+    let mut table: Vec<(String, String)> = CLASSES
+        .iter()
+        .map(|(method, path, _)| (method.as_str().to_uppercase(), (*path).to_string()))
+        .collect();
+    table.sort();
+    assert_eq!(
+        under_api, table,
+        "the document and the table say the same routes"
+    );
+
+    // and the tag of each is the class of its row
+    for (method, path, tags) in &listed {
+        let Some((_, _, class)) = CLASSES
+            .iter()
+            .find(|(m, p, _)| m.as_str().to_uppercase() == *method && *p == *path)
+        else {
+            continue;
+        };
+        assert_eq!(tags, &[class.as_str()], "{method} {path}");
+    }
+    // outside the API there is the way in and the mint, and nothing more
+    let outside: Vec<String> = listed
+        .iter()
+        .filter(|(_, path, _)| !path.starts_with("/api/v1/"))
+        .map(|(method, path, tags)| format!("{method} {path} {:?}", tags))
+        .collect();
+    assert_eq!(
+        outside,
+        ["GET /enter [\"session\"]", "POST /mint [\"session\"]"]
+    );
+
+    // …and every one is live on the router: asked for real, with ITS
+    // method — the way in without a token, the mint without a bearer, the
+    // cell the server serves, ids that name nothing — none gets the
+    // router's own «no such route», none the 405 of a path that is there
+    // without its method
+    for (method, path) in [("GET", "/enter"), ("POST", "/mint")] {
+        assert_probed(method, path, &probe(&app, &server.base, method, path));
+    }
+    for (method, path, _) in CLASSES {
+        let answer = probe(&app, &server.base, method.as_str(), path);
+        assert_probed(method.as_str(), path, &answer);
+    }
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn openapi_needs_the_session() {
+    let stage = Stage::new();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let path = format!("{}/api/v1/openapi.json", server.base);
+
+    // without a cookie, and with a forged one: the 401 of the gate, in
+    // the one shape — the document describes a private memory
+    let message = get(&path).refusal(401, "UNAUTHORIZED");
+    assert_eq!(
+        message,
+        "No session: open the address that engramma app prints"
+    );
+    let forged = format!("engramma_app_{}={}", server.port, "0".repeat(64));
+    get_with(&path, &[("Cookie", forged.as_str())]).refusal(401, "UNAUTHORIZED");
+
+    // in session: the document — JSON, and never stored
+    let app = App::enter(&server);
+    let answer = app.get("/api/v1/openapi.json");
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.header("content-type"), Some("application/json"));
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
+    let document = answer.json();
+    assert_eq!(
+        document["info"]["title"],
+        "Engramma — the local API of the app"
+    );
+    assert_eq!(document["info"]["version"], env!("CARGO_PKG_VERSION"));
+
+    // it says what the API is, and what its two classes mean
+    let description = document["info"]["description"].as_str().unwrap(/* t */);
+    for word in [
+        "loopback",
+        "HttpOnly",
+        "Origin",
+        "X-Engramma-CSRF",
+        "Content-Type: application/json",
+        "v0.7.1-b",
+        "signed by the device",
+        "`user@bulk-revert`",
+    ] {
+        assert!(description.contains(word), "{word}: {description}");
+    }
+    let tags: Vec<&str> = document["tags"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .map(|tag| tag["name"].as_str().unwrap(/* t */))
+        .collect();
+    assert_eq!(tags, ["person", "person-or-tool", "session"]);
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }
