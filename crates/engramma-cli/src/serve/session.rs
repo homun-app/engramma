@@ -391,12 +391,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_write_trusts_no_host_the_fence_has_not_vouched_for() {
+        let dir = tempfile::tempdir().unwrap(/* t */);
+        let cell = engramma_core::Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
+                .unwrap(/* t */);
         let state = Arc::new(State {
             sessions: Sessions::new(),
             port: PORT,
             label: String::new(),
             mint_secret: String::new(),
             base: String::new(),
+            cell,
+            cell_name: "default".to_string(),
         });
         let token = state.sessions.issue_entry();
         let secret = state.sessions.enter(&token).unwrap(/* t */);

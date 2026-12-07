@@ -2091,6 +2091,11 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     &first,
                 )));
             }
+            // v0.7.1: the cell the memory routes serve, opened as `review`
+            // opens it — after the refusal above: a second server says so
+            // before touching the cell
+            let cell = open_cell(cli)?;
+            let cell_name = cli.cell.clone();
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
@@ -2100,13 +2105,20 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     root: &r,
                     listen,
                     port: *port,
+                    cell,
+                    cell_name,
                 },
                 |s| println!("serve: {}", s.entry),
             ))
             .map_err(|e| CliError::internal(format!("serve: {e}")))
         }
-        Command::App { port, no_open } => serve::command::app(&root(cli), *port, *no_open)
-            .map_err(|e| CliError::internal(format!("app: {e}"))),
+        Command::App { port, no_open } => {
+            // v0.7.1: the cell BEFORE the runtime (`app` builds its own);
+            // a root without it refuses here, before any server starts
+            let cell = open_cell(cli)?;
+            serve::command::app(&root(cli), *port, *no_open, cell, cli.cell.clone())
+                .map_err(|e| CliError::internal(format!("app: {e}")))
+        }
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
         Command::Mcp {

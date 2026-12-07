@@ -2589,6 +2589,82 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     assert_eq!(status, 200, "{body}");
     gate.text("serve · the mint", &body);
 
+    // v0.7.1: the memory and its decisions — the routes under the cell
+    // this server serves, each read once and each refusal once. A fresh
+    // proposal is decided here: taken, then refused a second time.
+    let queued = propose(
+        root,
+        "Claudio skis in the Dolomites.",
+        ProposalMode::New,
+        None,
+        Some("the user asked on the phone"),
+    );
+    let memory = format!("{base}/api/v1/cells/default");
+    let read = |gate: &mut Gate, what: &str, path: &str, status: u16| {
+        let (got, _, body) = get(&agent, &format!("{memory}{path}"), &with_cookie);
+        assert_eq!(got, status, "serve · {what}: {body}");
+        gate.text(&format!("serve · {what}"), &body);
+    };
+    for (what, path, status) in [
+        ("the overview", "/overview", 200),
+        ("the islands", "/islands", 200),
+        ("the proposals", "/proposals", 200),
+        ("the notes", "/notes?limit=2", 200),
+        ("a search", "/search?q=compiler", 200),
+        ("a search the engine cannot use", "/search?q=%21%21%21", 400),
+        ("the neighbors", "/neighbors?entity=Ada&depth=2", 200),
+        (
+            "the neighbors, too deep",
+            "/neighbors?entity=Ada&depth=9",
+            400,
+        ),
+        ("the timeline", "/timeline?entity=Ada", 200),
+        ("the tags", "/tags", 200),
+        ("the decisions", "/decisions", 200),
+        (
+            "the decisions, a date that is not one",
+            "/decisions?since=soon",
+            400,
+        ),
+    ] {
+        read(gate, what, path, status);
+    }
+    let (status, _, body) = get(&agent, &format!("{memory}/notes/{queued}"), &with_cookie);
+    assert_eq!(status, 200, "serve · a note: {body}");
+    gate.text("serve · a note", &body);
+    let (status, _, body) = get(
+        &agent,
+        &format!("{base}/api/v1/cells/ricette/proposals"),
+        &with_cookie,
+    );
+    assert_eq!(status, 404, "serve · another cell: {body}");
+    gate.text("serve · another cell", &body);
+
+    // a decision: a body cut in the middle, then taken, then refused twice
+    let decide = format!("{memory}/proposals/{queued}/decision");
+    let write: [(&str, &str); 4] = [
+        ("Cookie", &cookie),
+        ("Origin", &own),
+        ("X-Engramma-CSRF", &csrf),
+        json,
+    ];
+    let (status, _, body) = post(&agent, &decide, &write, "{\"decision\": ");
+    assert_eq!(status, 400, "serve · a malformed body: {body}");
+    gate.text("serve · a malformed body", &body);
+    let (status, _, body) = post(
+        &agent,
+        &decide,
+        &write,
+        "{\"decision\":\"accept\",\"reason\":\"the person said so\"}",
+    );
+    assert_eq!(status, 200, "serve · a decision, taken: {body}");
+    gate.text("serve · a decision, taken", &body);
+    let (status, _, body) = post(&agent, &decide, &write, "{\"decision\":\"reject\"}");
+    assert_eq!(status, 409, "serve · a decision, refused twice: {body}");
+    gate.text("serve · a decision, refused twice", &body);
+    read(gate, "the decisions, after", "/decisions", 200);
+    read(gate, "the proposals, after", "/proposals", 200);
+
     // what the server itself said on stderr, read at its clean stop — a
     // clean one: the file that said it is there goes with it
     drop(agent);

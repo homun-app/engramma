@@ -758,7 +758,17 @@ struct BulkForm {
     confirm: String,
 }
 
-fn parse_day_param(s: &str, end: bool) -> Result<Option<time::OffsetDateTime>, String> {
+/// A day bound of a `since`/`until` field — `YYYY-MM-DD`, or an RFC 3339
+/// UTC datetime, whose DAY counts: from the midnight of that day, or to
+/// its last second. An empty field is no bound.
+///
+/// # Errors
+///
+/// The engine's words when the value is neither.
+///
+/// v0.7.1: free of `Review`, so the API of `serve` reads its own
+/// `since`/`until` the same way.
+pub(crate) fn parse_day_param(s: &str, end: bool) -> Result<Option<time::OffsetDateTime>, String> {
     if s.is_empty() {
         return Ok(None);
     }

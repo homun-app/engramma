@@ -18,6 +18,13 @@
 //!   that 403 included, is closed: the CSP, `nosniff`, no referrer, JSON,
 //!   and nothing stored where a session travels;
 //! - **one shape for every error** — `error::ApiError`;
+//! - **the cell in the server** — `State` holds the cell `--cell` named,
+//!   opened as `engramma review` opens it (under the judge, armed with
+//!   the device's key). The memory routes (`api::memory`,
+//!   `api::decisions`) ask it on a thread that may block, never on the
+//!   runtime, and only for THE cell this server serves: any other name in
+//!   the path is 404 (`api::TheCell`), and a stranger hears of none (the
+//!   person comes first);
 //! - **one server for a root** — `engramma serve` ([`command::run`]) says
 //!   it is there in `<root>/serve.json`, private from birth
 //!   ([`discovery`]), and a second one on the same root refuses;
@@ -94,6 +101,14 @@ pub(crate) struct State {
     /// v0.7.1-a: the address bound, `http://127.0.0.1:<port>` or
     /// `http://[::1]:<port>`: every way in handed out is written on it.
     base: String,
+    /// v0.7.1: the cell this server serves — the one `--cell` named,
+    /// opened under the judge and armed with the device's key. The
+    /// handlers never touch it from the runtime: `api::engine` clones it
+    /// onto a thread that may block.
+    cell: engramma_core::Cell,
+    /// v0.7.1: its name, as the path of a route has to spell it
+    /// (`/api/v1/cells/{cell}`): any other name is 404.
+    cell_name: String,
 }
 
 /// What a server that is up hands over: where it is, and a way in.
@@ -120,8 +135,9 @@ impl Serving {
 }
 
 /// The one builder of the API's JSON bodies, the answers and the errors
-/// both: the body, with its content type (axum's `Json` is behind the
-/// `json` feature, which the workspace leaves off).
+/// both: the body, with its content type. axum's own `Json` is used for
+/// one thing only — to READ a body, behind `api::Json`, whose rejections
+/// are turned into the one shape — never to write one.
 fn json(status: StatusCode, value: serde_json::Value) -> Response {
     (
         status,

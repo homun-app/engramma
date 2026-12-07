@@ -59,7 +59,12 @@ rmcp = { version = "3.8", features = ["server", "transport-io", "macros", "elici
 # v0.5: the local review page (`engramma review`, 127.0.0.1 only) — and,
 # later, the HTTP MCP transport and `engramma serve`, which mount on the
 # same stack (rmcp's HTTP server is a tower service).
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "form", "query"] }
+# v0.7.1: `json` — `serve` READS the bodies of the memory routes through
+# axum's `Json`, behind an extractor of its own (`api::Json`): its
+# rejections are turned into the one shape of the API's errors. A feature
+# of a dependency already in the tree (`serde_json`, `serde_path_to_error`
+# via `form`/`query`): no crate enters the lock.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "form", "query", "json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "signal"] }
 schemars = "1"
 proptest = "1"

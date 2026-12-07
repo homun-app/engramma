@@ -2,16 +2,22 @@
 
 //! v0.7.1-a: the session of the person, through the real Router in process
 //! (`tower::ServiceExt::oneshot`): nothing is bound, the `Host`, the
-//! `Origin` and the cookie carry the port the state names, and no cell is
-//! opened.
+//! `Origin` and the cookie carry the port the state names. The cell is a
+//! real one, in a folder of the test's — the tests of the memory routes
+//! fill it through the state itself, before anything is asked.
 
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use engramma_core::cell::proposals::{ProposalInput, ProposalMode, ProposeContext};
+use engramma_core::format::{At, Lang, Note, NoteType};
+use engramma_core::search::Query as SearchQuery;
+use engramma_core::{Cell, Confidence, Status};
 use serde_json::Value;
 use tower::ServiceExt;
+use ulid::Ulid;
 
 use super::session::Sessions;
 use super::{State, loopback_only, router};
@@ -35,10 +41,13 @@ const CSP: &str = concat!(
     "base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
 );
 
-/// The decision on a proposal: a write the router does not know yet — the
-/// route arrives with task 4 — so what a complete write meets today is the
-/// router's own 404.
+/// v0.7.1-a: a decision on a proposal — a complete write with every
+/// guard, on an id that is no proposal. Before the route existed what it
+/// met was the router's own 404; now the answer is the engine's.
 const DECISION: &str = "/api/v1/cells/default/proposals/01AAAAAAAAAAAAAAAAAAAAAAAA/decision";
+
+/// v0.7.1: where the routes of the memory live, on the cell the state holds.
+const API: &str = "/api/v1/cells/default";
 
 /// The shape of every error, as a value to compare with.
 fn shape(code: &str, message: &str) -> (String, String) {
@@ -83,26 +92,34 @@ impl Answer {
     }
 }
 
-/// A fresh server: nothing is bound. Its state stays at hand, to mint
-/// entry tokens as `engramma app` does.
+/// A fresh server: nothing is bound, and its cell is a real one, empty.
+/// Its state stays at hand, to mint entry tokens as `engramma app` does.
 #[derive(Clone)]
 struct Server {
     router: Router,
     state: Arc<State>,
+    /// The folder of the cell: it has to live as long as the server.
+    _dir: Arc<tempfile::TempDir>,
 }
 
 impl Server {
     fn fresh() -> Self {
+        let dir = tempfile::tempdir().unwrap(/* t */);
+        let cell = Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
+                .unwrap(/* t */);
         let state = Arc::new(State {
             sessions: Sessions::new(),
             port: PORT,
             label: LABEL.to_string(),
             mint_secret: MINT.to_string(),
             base: BASE.to_string(),
+            cell,
+            cell_name: "default".to_string(),
         });
         Self {
             router: router(state.clone()),
             state,
+            _dir: Arc::new(dir),
         }
     }
 
@@ -111,9 +128,25 @@ impl Server {
         self.state.sessions.issue_entry()
     }
 
+    /// The cell the server serves: the tests fill it from here.
+    fn cell(&self) -> &Cell {
+        &self.state.cell
+    }
+
     /// A request as the browser sends it to our own host — unless the
-    /// headers name another one.
+    /// headers name another one — with an empty body.
     fn request(&self, method: Method, target: &str, headers: &[(&str, String)]) -> Request<Body> {
+        self.request_with(method, target, headers, "")
+    }
+
+    /// The same, with a body of its own.
+    fn request_with(
+        &self,
+        method: Method,
+        target: &str,
+        headers: &[(&str, String)],
+        body: &str,
+    ) -> Request<Body> {
         let mut builder = Request::builder().method(method).uri(target);
         if !headers
             .iter()
@@ -124,7 +157,7 @@ impl Server {
         for (name, value) in headers {
             builder = builder.header(*name, value.as_str());
         }
-        builder.body(Body::empty()).unwrap(/* t */)
+        builder.body(Body::from(body.to_string())).unwrap(/* t */)
     }
 
     /// A request goes through the router.
@@ -145,6 +178,18 @@ impl Server {
     /// One request to the server, as it is given: nobody's cookie is added.
     async fn send(&self, method: Method, target: &str, headers: &[(&str, String)]) -> Answer {
         let req = self.request(method, target, headers);
+        self.call(req).await
+    }
+
+    /// The same, with a body of its own.
+    async fn send_body(
+        &self,
+        method: Method,
+        target: &str,
+        headers: &[(&str, String)],
+        body: &str,
+    ) -> Answer {
+        let req = self.request_with(method, target, headers, body);
         self.call(req).await
     }
 }
@@ -189,9 +234,20 @@ impl Client {
 
     /// A request by this person: their cookie, and what else is given.
     async fn send(&self, method: Method, target: &str, headers: &[(&str, String)]) -> Answer {
+        self.send_body(method, target, headers, "").await
+    }
+
+    /// The same, with a body of its own.
+    async fn send_body(
+        &self,
+        method: Method,
+        target: &str,
+        headers: &[(&str, String)],
+        body: &str,
+    ) -> Answer {
         let mut all = vec![("cookie", self.cookie.clone())];
         all.extend(headers.iter().cloned());
-        self.server.send(method, target, &all).await
+        self.server.send_body(method, target, &all, body).await
     }
 
     /// What a write needs besides the cookie: the request's own `Origin`,
@@ -487,15 +543,25 @@ async fn writes_need_origin_csrf_and_json() {
 }
 
 #[tokio::test]
-async fn a_complete_write_reaches_the_router() {
+async fn a_complete_write_reaches_the_engine() {
     let client = Client::enter(Server::fresh()).await;
-    // the guard steps aside, and the answer is the router's own: 404 until
-    // the route exists — never 401, never 403
-    let answer = client
-        .send(Method::POST, DECISION, &client.write_headers())
+    // the guard steps aside, and the answer is the route's own — the
+    // engine's, here: the id is no proposal. Never 401, never 403
+    let refused = client
+        .send_body(
+            Method::POST,
+            DECISION,
+            &client.write_headers(),
+            r#"{"decision":"accept"}"#,
+        )
         .await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
-    assert_eq!(answer.error(), shape("NOT_FOUND", "no such route"));
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.error().0, "CONFLICT", "{}", refused.body);
+    assert!(
+        refused.body.contains("is not a proposal"),
+        "the engine's own words: {}",
+        refused.body
+    );
 
     // every loopback name goes with its own origin
     for host in [
@@ -509,10 +575,12 @@ async fn a_complete_write_reaches_the_router() {
             ("x-engramma-csrf", client.csrf.clone()),
             ("content-type", "application/json".to_string()),
         ];
-        let answer = client.send(Method::POST, DECISION, &headers).await;
+        let answer = client
+            .send_body(Method::POST, DECISION, &headers, r#"{"decision":"accept"}"#)
+            .await;
         assert_eq!(
             answer.status,
-            StatusCode::NOT_FOUND,
+            StatusCode::CONFLICT,
             "{host}: {}",
             answer.body
         );
@@ -523,10 +591,12 @@ async fn a_complete_write_reaches_the_router() {
         let mut headers = client.write_headers();
         headers.retain(|(name, _)| *name != "content-type");
         headers.push(("content-type", content_type.to_string()));
-        let answer = client.send(Method::POST, DECISION, &headers).await;
+        let answer = client
+            .send_body(Method::POST, DECISION, &headers, r#"{"decision":"accept"}"#)
+            .await;
         assert_eq!(
             answer.status,
-            StatusCode::NOT_FOUND,
+            StatusCode::CONFLICT,
             "{content_type}: {}",
             answer.body
         );
@@ -797,4 +867,615 @@ fn the_addresses_serve_accepts_are_the_ones_the_fence_answers() {
     }
     // nothing asked: 127.0.0.1
     assert_eq!(loopback_only(None), Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.1: the memory and its decisions
+// ---------------------------------------------------------------------------
+
+/// A note of these tests: a fact, born now, written by the CLI.
+fn note(body: &str, tags: &[&str]) -> Note {
+    let now = At(time::OffsetDateTime::now_utc());
+    Note {
+        id: engramma_core::id::new_ulid().unwrap(/* t */),
+        note_type: NoteType::Fact,
+        title: None,
+        body: body.to_string(),
+        tags: tags.iter().map(|tag| tag.to_string()).collect(),
+        scope: None,
+        lang: Some(Lang::En),
+        source: "cli".into(),
+        confidence: Confidence::Stated,
+        status: Status::Active,
+        valid_from: None,
+        valid_to: None,
+        supersedes: vec![],
+        created_at: now,
+        updated_at: now,
+        extensions: vec![],
+    }
+}
+
+/// Write a note on the server's cell; back comes its id.
+fn put(server: &Server, note: &Note) -> Ulid {
+    server.cell().put_note(note, "test").unwrap(/* t */);
+    note.id
+}
+
+/// A page of the notes list, as the person reads it.
+async fn page(client: &Client, query: &str) -> Value {
+    client.read(&format!("{API}/notes{query}")).await.json()
+}
+
+/// Queue a proposal on the server's cell, as an assistant does.
+fn propose(server: &Server, body: &str) -> Ulid {
+    server
+        .cell()
+        .set_policy(serde_json::json!({ "write": "propose" }), "test")
+        .unwrap(/* t */);
+    server
+        .cell()
+        .propose(
+            &ProposalInput {
+                note: note(body, &[]),
+                mode: ProposalMode::New,
+                client: None,
+                reason: None,
+            },
+            "mcp:claude",
+            &ProposeContext::default(),
+        )
+        .unwrap(/* t */)
+        .id
+        .unwrap(/* t */)
+}
+
+/// The ids of the notes of a listing or of a timeline, in their order.
+fn ids(value: &Value) -> Vec<String> {
+    value["notes"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .map(|note| note["id"].as_str().unwrap(/* t */).to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_stranger_never_hears_of_a_cell() {
+    let server = Server::fresh();
+    propose(&server, "Claudio skis in the Dolomites.");
+    // without a session every path is the same 401 — the server's own
+    // cell and any other name alike: a stranger learns neither which
+    // cells are there nor which route exists, and `Person` runs FIRST
+    let reads = [
+        "overview",
+        "islands",
+        "proposals",
+        "notes",
+        "notes/01AAAAAAAAAAAAAAAAAAAAAAAA",
+        "search?q=x",
+        "neighbors?entity=Claudio",
+        "timeline?entity=Claudio",
+        "tags",
+        "decisions",
+    ];
+    let writes = [
+        "notes/01AAAAAAAAAAAAAAAAAAAAAAAA/restore",
+        "proposals/01AAAAAAAAAAAAAAAAAAAAAAAA/decision",
+        "decisions/01AAAAAAAAAAAAAAAAAAAAAAAA/revert",
+        "decisions/revert",
+    ];
+    for path in reads.iter().chain(writes.iter()) {
+        for cell in ["default", "ricette"] {
+            for method in [Method::GET, Method::POST] {
+                let answer = server
+                    .send(method.clone(), &format!("/api/v1/cells/{cell}/{path}"), &[])
+                    .await;
+                assert_eq!(
+                    answer.status,
+                    StatusCode::UNAUTHORIZED,
+                    "{method} {cell}/{path}: {}",
+                    answer.body
+                );
+                assert_eq!(answer.error().0, "UNAUTHORIZED", "{method} {cell}/{path}");
+            }
+        }
+    }
+
+    // in session: the server's cell answers, and another name is simply
+    // not there — on the reads…
+    let client = Client::enter(server.clone()).await;
+    let missing = reads
+        .iter()
+        .find(|path| path.starts_with("notes/"))
+        .copied()
+        .unwrap(/* t */);
+    for path in reads.iter().filter(|path| **path != missing) {
+        let answer = client.read(&format!("{API}/{path}")).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+        assert_eq!(answer.header("content-type"), Some("application/json"));
+        let other = client.read(&format!("/api/v1/cells/ricette/{path}")).await;
+        assert_eq!(
+            other.status,
+            StatusCode::NOT_FOUND,
+            "{path}: {}",
+            other.body
+        );
+        assert_eq!(other.error(), shape("NOT_FOUND", "no such cell"), "{path}");
+    }
+    // (the one path that names a note the cell has not: 404 here, "no such
+    // cell" under another name — the cell comes first)
+    let here = client.read(&format!("{API}/{missing}")).await;
+    assert_eq!(here.status, StatusCode::NOT_FOUND, "{}", here.body);
+    assert_ne!(here.error().1, "no such cell");
+    let other = client
+        .read(&format!("/api/v1/cells/ricette/{missing}"))
+        .await;
+    assert_eq!(other.error(), shape("NOT_FOUND", "no such cell"));
+    // …and on the writes: the guards of a write, then the 404
+    for path in writes {
+        let path = format!("/api/v1/cells/ricette/{path}");
+        let bare = client.send(Method::POST, &path, &[]).await;
+        assert_eq!(bare.status, StatusCode::FORBIDDEN, "{path}: {}", bare.body);
+        assert_eq!(
+            bare.error(),
+            shape("FORBIDDEN", "Missing or foreign Origin")
+        );
+        let full = client
+            .send_body(Method::POST, &path, &client.write_headers(), "{}")
+            .await;
+        assert_eq!(full.status, StatusCode::NOT_FOUND, "{path}: {}", full.body);
+        assert_eq!(full.error(), shape("NOT_FOUND", "no such cell"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_body_is_a_bad_request() {
+    let client = Client::enter(Server::fresh()).await;
+    let headers = client.write_headers();
+    let restore = format!("{API}/notes/01AAAAAAAAAAAAAAAAAAAAAAAA/restore");
+    let parsed_from = "Failed to parse the request body as JSON";
+    let read_as = "Failed to deserialize the JSON body into the target type";
+
+    // a body cut in the middle of a string
+    let answer = client
+        .send_body(Method::POST, DECISION, &headers, "{\"decision\": ")
+        .await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert_eq!(answer.header("content-type"), Some("application/json"));
+    let (code, message) = answer.error();
+    assert_eq!(code, "BAD_REQUEST");
+    // axum names the field it was reading, then the parser's own words
+    assert!(message.starts_with(parsed_from), "{message}");
+    assert!(message.contains("decision: EOF while parsing"), "{message}");
+
+    // no body at all
+    let answer = client.send(Method::POST, DECISION, &headers).await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    let message = answer.error().1;
+    assert!(message.starts_with(parsed_from), "{message}");
+
+    // a body of the wrong shape: a string where a number is wanted, a
+    // field that is not there, something that is no object
+    for (body, wanted) in [
+        (r#"{"version":"x"}"#, "version:"),
+        (r#"{}"#, "missing field `version`"),
+        ("\"hello\"", ""),
+    ] {
+        let answer = client
+            .send_body(Method::POST, &restore, &headers, body)
+            .await;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {}",
+            answer.body
+        );
+        assert_eq!(answer.header("content-type"), Some("application/json"));
+        let (code, message) = answer.error();
+        assert_eq!(code, "BAD_REQUEST", "{body}");
+        assert!(message.starts_with(read_as), "{body}: {message}");
+        assert!(message.contains(wanted), "{body}: {message}");
+    }
+
+    // a whole body goes on — to the engine, which says the note is not there
+    let answer = client
+        .send_body(Method::POST, &restore, &headers, r#"{"version":1}"#)
+        .await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.error().0, "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn a_bad_query_is_a_bad_request() {
+    let client = Client::enter(Server::fresh()).await;
+    for (path, said) in [
+        (format!("{API}/islands?limit=abc"), "limit"),
+        (format!("{API}/islands?limit=201"), "limit"),
+        (format!("{API}/notes?limit=abc"), "limit"),
+        (format!("{API}/notes?limit=0"), "limit"),
+        (format!("{API}/notes?limit=201"), "limit"),
+        (format!("{API}/notes?cursor=zzz"), "cursor"),
+        (format!("{API}/notes?since=soon"), "since"),
+        (format!("{API}/notes?until=2026-13-40"), "until"),
+        (format!("{API}/search"), "q"),
+        (format!("{API}/search?q=%20"), "q"),
+        (format!("{API}/search?q=x&limit=0"), "limit"),
+        (format!("{API}/search?q=x&limit=101"), "limit"),
+        (format!("{API}/search?q=x&at=soon"), "at"),
+        (format!("{API}/search?q=x&at=2026-01-01"), "at"),
+        (format!("{API}/neighbors"), "entity"),
+        (format!("{API}/neighbors?entity=Claudio&depth=9"), "depth"),
+        (format!("{API}/neighbors?entity=Claudio&depth=0"), "depth"),
+        (format!("{API}/timeline"), "entity"),
+        (format!("{API}/overview?since=soon"), "since"),
+        (format!("{API}/overview?since=2026-02-30"), "since"),
+        (format!("{API}/decisions?since=soon"), "since"),
+        (format!("{API}/decisions?until=soon"), "until"),
+    ] {
+        let answer = client.read(&path).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{path}: {}",
+            answer.body
+        );
+        assert_eq!(answer.header("content-type"), Some("application/json"));
+        let (code, message) = answer.error();
+        assert_eq!(code, "BAD_REQUEST", "{path}");
+        assert!(message.contains(said), "{path}: {message}");
+    }
+
+    // and the same routes, asked well, answer
+    let today = time::OffsetDateTime::now_utc().date();
+    let yesterday = today - time::Duration::days(1);
+    for path in [
+        format!("{API}/islands?limit=0"),
+        format!("{API}/notes?limit=1"),
+        format!("{API}/notes?since={today}"),
+        format!("{API}/notes?until={yesterday}"),
+        format!("{API}/search?q=x&at=2026-01-01T00:00:00Z&limit=1"),
+        format!("{API}/neighbors?entity=Claudio&depth=3"),
+        format!("{API}/overview?since={yesterday}"),
+        format!("{API}/decisions?since={yesterday}&until={today}"),
+    ] {
+        let answer = client.read(&path).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+    }
+}
+
+#[tokio::test]
+async fn a_query_the_engine_cannot_use_is_a_bad_request() {
+    let server = Server::fresh();
+    put(&server, &note("Claudio lives in Milan.", &[]));
+    let client = Client::enter(server.clone()).await;
+    // what the engine says of a text made of punctuation alone
+    let said = server
+        .cell()
+        .search(&SearchQuery::text("!!!"))
+        .expect_err(/* t */ "the engine refuses a text with no usable term")
+        .to_string();
+    assert!(!said.is_empty());
+    // the route says the same, as the client's error — not as a 500
+    let answer = client.read(&format!("{API}/search?q=%21%21%21")).await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert_eq!(answer.header("content-type"), Some("application/json"));
+    assert_eq!(answer.error(), shape("BAD_REQUEST", &said));
+    // the same text with a word in it is a search
+    let answer = client
+        .read(&format!("{API}/search?q=%21%21%21%20Milan"))
+        .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(
+        answer.json()["hits"].as_array().unwrap(/* t */).len(),
+        1,
+        "{}",
+        answer.body
+    );
+}
+
+#[tokio::test]
+async fn the_notes_list_shows_what_the_overview_counts() {
+    let server = Server::fresh();
+    let milan = put(&server, &note("Claudio lives in Milan.", &["places"]));
+    let lake = put(&server, &note("Gaia rows on the lake.", &["sport"]));
+    // a proposal waits in the queue: a note in quarantine, which the home
+    // does not count
+    let queued = propose(&server, "Claudio runs at dawn.");
+    let client = Client::enter(server.clone()).await;
+
+    // the list and the home agree: the two living notes, and no more
+    let listed = client.read(&format!("{API}/notes")).await.json();
+    assert_eq!(
+        ids(&listed),
+        [milan, lake].map(|id| id.to_string()),
+        "{listed}"
+    );
+    assert_eq!(listed["next_cursor"], Value::Null, "{listed}");
+    let overview = client.read(&format!("{API}/overview")).await.json();
+    assert_eq!(overview["notes_total"], 2, "{overview}");
+    // whatever way the list is asked
+    let all = client.read(&format!("{API}/notes?limit=200")).await.json();
+    assert_eq!(ids(&all).len(), 2, "{all}");
+    let today = time::OffsetDateTime::now_utc().date();
+    let fresh = client
+        .read(&format!("{API}/notes?since={today}"))
+        .await
+        .json();
+    assert_eq!(ids(&fresh).len(), 2, "{fresh}");
+    // the proposal is not lost: the queue lists it, and by id it reads
+    let queue = client.read(&format!("{API}/proposals")).await.json();
+    let waiting = queue["proposals"].as_array().unwrap(/* t */);
+    assert_eq!(waiting.len(), 1, "{queue}");
+    assert_eq!(waiting[0]["id"], queued.to_string(), "{queue}");
+    let own = client.read(&format!("{API}/notes/{queued}")).await.json();
+    assert_eq!(own["note"]["status"], "quarantined", "{own}");
+}
+
+#[tokio::test]
+async fn every_refusal_of_the_memory_has_one_shape() {
+    let server = Server::fresh();
+    put(&server, &note("Claudio lives in Milan.", &["places"]));
+    let queued = propose(&server, "Gaia rows on the lake.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+    let mut refused = Vec::new();
+
+    // 401: nobody in
+    refused.push(
+        client
+            .server
+            .send(Method::GET, &format!("{API}/notes"), &[])
+            .await,
+    );
+    // 403: a write without the CSRF header
+    let mut no_csrf = headers.clone();
+    no_csrf.retain(|(name, _)| *name != "x-engramma-csrf");
+    refused.push(client.send(Method::POST, DECISION, &no_csrf).await);
+    // 404: another cell; a note that is not there; a path that is not one
+    refused.push(client.read("/api/v1/cells/ricette/notes").await);
+    refused.push(
+        client
+            .read(&format!("{API}/notes/01AAAAAAAAAAAAAAAAAAAAAAAA"))
+            .await,
+    );
+    refused.push(client.read("/api/v1/no-such-route").await);
+    refused.push(client.read(&format!("{API}/notes/zz")).await);
+    // 400: a query; a body; a word that is no decision
+    refused.push(client.read(&format!("{API}/islands?limit=abc")).await);
+    refused.push(
+        client
+            .send_body(Method::POST, DECISION, &headers, "{")
+            .await,
+    );
+    refused.push(
+        client
+            .send_body(Method::POST, DECISION, &headers, r#"{"decision":"maybe"}"#)
+            .await,
+    );
+    // 405: a write on a route that takes reads
+    refused.push(
+        client
+            .send(Method::POST, &format!("{API}/notes"), &headers)
+            .await,
+    );
+
+    // every one of them: the one shape, as JSON, closed like every answer
+    for answer in &refused {
+        assert_ne!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(
+            answer.header("content-type"),
+            Some("application/json"),
+            "{}",
+            answer.body
+        );
+        let (code, _) = answer.error();
+        assert_eq!(
+            code,
+            match answer.status {
+                StatusCode::UNAUTHORIZED => "UNAUTHORIZED",
+                StatusCode::FORBIDDEN => "FORBIDDEN",
+                StatusCode::NOT_FOUND => "NOT_FOUND",
+                StatusCode::BAD_REQUEST => "BAD_REQUEST",
+                StatusCode::METHOD_NOT_ALLOWED => "NOT_FOUND",
+                other => panic!("a status nobody planned: {other}"),
+            },
+            "{}",
+            answer.body
+        );
+        for (name, value) in [
+            ("content-security-policy", CSP),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+            ("cache-control", "no-store"),
+        ] {
+            assert_eq!(
+                answer.header(name),
+                Some(value),
+                "{} {}",
+                answer.status,
+                answer.body
+            );
+        }
+    }
+    for status in [
+        StatusCode::UNAUTHORIZED,
+        StatusCode::FORBIDDEN,
+        StatusCode::NOT_FOUND,
+        StatusCode::BAD_REQUEST,
+        StatusCode::METHOD_NOT_ALLOWED,
+    ] {
+        assert!(
+            refused.iter().any(|answer| answer.status == status),
+            "no answer with {status}: a refusal was not tried"
+        );
+    }
+
+    // 409: the engine's. The first decision goes through, the second on
+    // the same proposal is refused — and the first one moved the note
+    let path = format!("{API}/proposals/{queued}/decision");
+    let first = client
+        .send_body(Method::POST, &path, &headers, r#"{"decision":"accept"}"#)
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let twice = client
+        .send_body(Method::POST, &path, &headers, r#"{"decision":"reject"}"#)
+        .await;
+    assert_eq!(twice.status, StatusCode::CONFLICT, "{}", twice.body);
+    assert_eq!(twice.error().0, "CONFLICT", "{}", twice.body);
+    assert_eq!(
+        server.cell().get(&queued).unwrap(/* t */).status,
+        Status::Active
+    );
+}
+
+#[tokio::test]
+async fn the_notes_list_walks_the_ids_and_its_cursor() {
+    let server = Server::fresh();
+    let rome = put(&server, &note("Claudio lived in Rome.", &["places"]));
+    let milan = put(
+        &server,
+        &note("[[Claudio]] lives in Milan.", &["places", "cities"]),
+    );
+    let gaia = put(&server, &note("Gaia Rows on the lake.", &["sport"]));
+    // a note born yesterday
+    let mut old = note("Claudio lived in Naples long ago.", &["places"]);
+    old.created_at = At(time::OffsetDateTime::now_utc() - time::Duration::days(1));
+    let old = put(&server, &old);
+    // a tombstone is no note of the list; nor is a proposal — it waits in
+    // quarantine, and the queue lists it
+    let gone = put(&server, &note("Gaia sailed away.", &[]));
+    server.cell().delete_note(&gone, "test").unwrap(/* t */);
+    let proposal = propose(&server, "Claudio runs at dawn.");
+    let client = Client::enter(server.clone()).await;
+
+    // pages of two, in the order of the ids: the cursor is the last id of
+    // a page, and the next page starts after it. Four notes are listed
+    // here: a page is the last one when nothing follows it
+    let first = page(&client, "?limit=2").await;
+    assert_eq!(ids(&first), [rome, milan].map(|id| id.to_string()));
+    assert_eq!(first["next_cursor"], milan.to_string(), "{first}");
+    let second = page(&client, &format!("?limit=2&cursor={milan}")).await;
+    assert_eq!(ids(&second), [gaia, old].map(|id| id.to_string()));
+    assert_eq!(second["next_cursor"], Value::Null, "{second}");
+    // a smaller last page, and a cursor past everything: no cursor either
+    let last = page(&client, &format!("?limit=2&cursor={gaia}")).await;
+    assert_eq!(ids(&last), [old.to_string()], "{last}");
+    assert_eq!(last["next_cursor"], Value::Null, "{last}");
+    let end = page(&client, &format!("?cursor={old}")).await;
+    assert_eq!(end["notes"], serde_json::json!([]));
+    assert_eq!(end["next_cursor"], Value::Null);
+    // the proposal is in none of it: it is the queue's to list, and by
+    // id it reads all the same
+    assert!(
+        !ids(&page(&client, "?limit=200").await).contains(&proposal.to_string()),
+        "the queue's, not the list's"
+    );
+    let own = client.read(&format!("{API}/notes/{proposal}")).await.json();
+    assert_eq!(own["note"]["status"], "quarantined", "{own}");
+
+    // the filters, on what the notes are
+    assert_eq!(
+        ids(&page(&client, "?tag=places").await),
+        [rome, milan, old].map(|id| id.to_string())
+    );
+    assert!(ids(&page(&client, "?type=note").await).is_empty());
+    assert_eq!(ids(&page(&client, "?type=fact&limit=200").await).len(), 4);
+    // who wrote it: the notes of the list are the person's own here, and
+    // the assistant's text waits in the queue
+    assert_eq!(ids(&page(&client, "?actor=cli").await).len(), 4);
+    assert!(ids(&page(&client, "?actor=mcp:claude").await).is_empty());
+    // a text: anywhere in the title or the body, whatever the case
+    assert!(ids(&page(&client, "?q=LAKES").await).is_empty());
+    assert_eq!(ids(&page(&client, "?q=lakE").await), [gaia.to_string()]);
+    assert!(ids(&page(&client, "?q=dawn").await).is_empty());
+    // when: the day a note was born, from its midnight to its last second
+    let today = time::OffsetDateTime::now_utc().date();
+    let yesterday = today - time::Duration::days(1);
+    assert_eq!(
+        ids(&page(&client, &format!("?since={today}")).await).len(),
+        3
+    );
+    assert_eq!(
+        ids(&page(&client, &format!("?until={yesterday}")).await),
+        [old.to_string()]
+    );
+    // a cursor that is not an id
+    let answer = client.read(&format!("{API}/notes?cursor=zzz")).await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn neighbors_are_cut_at_forty_steps_a_depth() {
+    let server = Server::fresh();
+    // a person who knows forty-five people
+    let mut body = String::from("Knows the whole team.\n\n## Relations\n");
+    for i in 0..45 {
+        body.push_str(&format!("- knows:: [[mate{i:02}]]\n"));
+    }
+    let mut claudio = note(&body, &[]);
+    claudio.note_type = NoteType::Person;
+    claudio.title = Some("Claudio".into());
+    put(&server, &claudio);
+    // and one who knows two
+    let mut gaia = note(
+        "Rows with two.\n\n## Relations\n- rows_with:: [[Turin]]\n- rows_with:: [[Rome]]",
+        &[],
+    );
+    gaia.note_type = NoteType::Person;
+    gaia.title = Some("Gaia".into());
+    put(&server, &gaia);
+    let client = Client::enter(server).await;
+
+    // forty steps a depth: what is left out is counted, by depth
+    let value = client
+        .read(&format!("{API}/neighbors?entity=Claudio"))
+        .await
+        .json();
+    assert_eq!(value["entity"], "Claudio");
+    assert_eq!(value["depth"], 1);
+    let steps = value["steps"].as_array().unwrap(/* t */);
+    assert_eq!(steps.len(), 40, "{value}");
+    assert!(steps.iter().all(|step| step["depth"] == 1));
+    assert!(
+        steps.iter().any(|step| step["entity"] == "mate00"
+            && step["rel"] == "knows"
+            && step["direction"] == "->"
+            && step["note_id"] == claudio.id.to_string()),
+        "{value}"
+    );
+    assert_eq!(
+        value["more"],
+        serde_json::json!([{ "depth": 1, "omitted": 5 }]),
+        "{value}"
+    );
+    // at two steps the cut is per depth: the first stays as it was
+    let value = client
+        .read(&format!("{API}/neighbors?entity=Claudio&depth=2"))
+        .await
+        .json();
+    assert_eq!(value["depth"], 2);
+    let steps = value["steps"].as_array().unwrap(/* t */);
+    assert_eq!(steps.iter().filter(|step| step["depth"] == 1).count(), 40);
+    assert!(steps.iter().any(|step| step["depth"] == 2), "{value}");
+    assert_eq!(
+        value["more"].as_array().unwrap(/* t */).iter().find(|more| more["depth"] == 1)
+            .unwrap(/* t */)["omitted"],
+        5,
+        "{value}"
+    );
+
+    // a graph that fits says nothing is missing
+    let value = client
+        .read(&format!("{API}/neighbors?entity=Gaia"))
+        .await
+        .json();
+    let steps = value["steps"].as_array().unwrap(/* t */);
+    assert_eq!(steps.len(), 2, "{value}");
+    assert!(
+        steps
+            .iter()
+            .all(|step| step["rel"] == "rows_with" && step["depth"] == 1)
+    );
+    assert!(value.get("more").is_none(), "{value}");
 }

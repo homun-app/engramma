@@ -26,7 +26,8 @@ use super::session::Sessions;
 // the server
 // ---------------------------------------------------------------------------
 
-/// What a server is asked to be: the root it serves, and where it listens.
+/// What a server is asked to be: the root it serves, the cell it serves,
+/// and where it listens.
 pub(crate) struct Opts<'a> {
     /// The data root: the cell lives there, and so does `serve.json`.
     pub root: &'a Path,
@@ -35,6 +36,11 @@ pub(crate) struct Opts<'a> {
     pub listen: IpAddr,
     /// The port to bind: any free one when left out.
     pub port: Option<u16>,
+    /// v0.7.1: the cell the memory routes serve — opened by the caller
+    /// as `engramma review` opens it, under the judge.
+    pub cell: engramma_core::Cell,
+    /// v0.7.1: its name: the routes answer for it alone.
+    pub cell_name: String,
 }
 
 /// Start the server of a data root, and serve until Ctrl-C or SIGTERM.
@@ -79,6 +85,8 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         label,
         mint_secret: mint_secret.clone(),
         base: serving.base.clone(),
+        cell: opts.cell,
+        cell_name: opts.cell_name,
     });
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
@@ -123,11 +131,22 @@ const APP_INTERFACE: bool = false;
 /// API is. The runtime is for a server of its own: built when there is
 /// one to start, and only then.
 ///
+/// `cell` and `cell_name` are the cell a server of its own serves (the
+/// caller opened it BEFORE building the runtime: a read that can block
+/// belongs before the start). On the reuse path the server that runs has
+/// its own: these are simply dropped.
+///
 /// # Errors
 ///
 /// Those of [`run`], when no server was there; and when the runtime of a
 /// server of its own could not be built.
-pub(crate) fn app(root: &Path, port: Option<u16>, no_open: bool) -> std::io::Result<()> {
+pub(crate) fn app(
+    root: &Path,
+    port: Option<u16>,
+    no_open: bool,
+    cell: engramma_core::Cell,
+    cell_name: String,
+) -> std::io::Result<()> {
     if let Some(serving) = discovery::reuse(root) {
         announce_app(&serving, no_open);
         return Ok(());
@@ -139,6 +158,8 @@ pub(crate) fn app(root: &Path, port: Option<u16>, no_open: bool) -> std::io::Res
         root,
         listen: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port,
+        cell,
+        cell_name,
     };
     rt.block_on(run(opts, |serving| announce_app(serving, no_open)))
 }
@@ -226,8 +247,15 @@ mod tests {
         // `app` comes back at once, and well: a server of its own would
         // keep it running for good
         let (tx, rx) = std::sync::mpsc::channel();
+        let cell = engramma_core::Cell::create_unjudged(
+            &root.path().join("cell.sqlite"),
+            "cell",
+            "test",
+        )
+        .unwrap(/* t */);
+        let root = root.path().to_path_buf();
         std::thread::spawn(move || {
-            let _ = tx.send(app(root.path(), None, true));
+            let _ = tx.send(app(&root, None, true, cell, "cell".to_string()));
         });
         let came_back = rx.recv_timeout(ASK).unwrap(/* t */);
         assert!(
