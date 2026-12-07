@@ -402,6 +402,7 @@ mod tests {
             base: String::new(),
             cell,
             cell_name: "default".to_string(),
+            root: dir.path().to_path_buf(),
         });
         let token = state.sessions.issue_entry();
         let secret = state.sessions.enter(&token).unwrap(/* t */);

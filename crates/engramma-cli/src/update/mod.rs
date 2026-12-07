@@ -11,6 +11,10 @@
 //! a client, a server never find Engramma on the network behind their
 //! back.
 //!
+//! v0.7.1: `GET /api/v1/updates` asks out loud, as `connect --status`
+//! does — when the person opens the section and the day's check is stale.
+//! The notice itself still never runs in a server.
+//!
 //! **When it runs.** At most a completed check a day ([`cache::DAY`]); the
 //! result stays in `<root>/update-check.json`, `0600`, and every command
 //! after it reads the file. `ENGRAMMA_NO_UPDATE_CHECK=1`, or
@@ -493,6 +497,7 @@ mod tests {
                 tag: "v0.7.1".into(),
                 prerelease: false,
                 sync_rules: None,
+                notes: None,
                 installer: None,
             },
             sync_rules: None,

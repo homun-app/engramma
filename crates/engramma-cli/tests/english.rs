@@ -1314,6 +1314,15 @@ fn post(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &str) ->
     reply(req.send(body.as_bytes()).unwrap(/* t */))
 }
 
+/// v0.7.1: a PUT with a body of its own — the policy is written this way.
+fn put_body(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+    let mut req = agent.put(url);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    reply(req.send(body.as_bytes()).unwrap(/* t */))
+}
+
 fn post_form(
     agent: &ureq::Agent,
     url: &str,
@@ -2351,10 +2360,12 @@ fn with_home(
 
 /// v0.7.1: `engramma serve` and `engramma app` — what the two say, and
 /// what the server answers: the way in and its refusals, the API behind
-/// it with the guards of a write, the fence, the mint. The root is the
-/// session's, read after `cli_devices`: its device list names this
-/// device, so `capabilities` says that name and not the computer's own.
-/// Every child gets the HOME of `connect`, a folder of the gate's.
+/// it with the guards of a write, the fence, the mint, the memory and
+/// its decisions — and, in `other_sections`, the rest of the app. The
+/// root is the session's, read after `cli_devices`: its device list
+/// names this device, so `capabilities` says that name and not the
+/// computer's own. Every child gets the HOME of `connect`, a folder of
+/// the gate's.
 fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     let home = dir.join("nobody").join("home");
     std::fs::create_dir_all(&home).unwrap(/* t */);
@@ -2375,11 +2386,32 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
 
     // the server: the way in on the first line of stdout, its stderr in a
     // file that the stop reads
+    // v0.7.1: the other sections of the app — grants, devices, assistants,
+    // settings, updates — are read on the same server (`other_sections`).
+    // Their fixtures: a
+    // client on the computer (an entry whose binary is gone), and a
+    // `reviewers.yaml` with both kinds of reviewer. The updates are read
+    // with the check off: this server never finds the network (never
+    // GitHub from a proof), and its answer says why there is no `latest`.
+    let cursor = Path::new(&home).join(".cursor");
+    std::fs::create_dir_all(&cursor).unwrap(/* t */);
+    std::fs::write(
+        cursor.join("mcp.json"),
+        r#"{"mcpServers":{"engramma":{"command":"/gone/place/engramma","args":["mcp","--cells","default"]}}}"#,
+    )
+    .unwrap(/* t */);
+    std::fs::write(
+        root.join("reviewers.yaml"),
+        "reviewers:\n  gate:\n    command:\n      argv: [\"/bin/true\"]\n  cloud:\n    openai:\n      \
+         base_url: http://127.0.0.1:9/v1\n      model: a-model\n      api_key_env: ENGRAMMA_GATE_KEY\n",
+    )
+    .unwrap(/* t */);
     let mut cmd = Command::new(BIN);
     cmd.arg("--root")
         .arg(root)
         .args(["serve"])
-        .env("HOME", &home);
+        .env("HOME", &home)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1");
     // v0.7.1: a decision whose content was purged — the registry forgot it
     // with the note; by its whole id the engine still answers
     let purged = propose(
@@ -2717,6 +2749,9 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     assert_eq!(status, 200, "serve · a revert of a purged decision: {body}");
     gate.text("serve · a revert of a purged decision", &body);
 
+    // v0.7.1: the other sections of the app, on this server
+    other_sections(gate, root, &home, &base, &agent, &cookie, &csrf);
+
     // what the server itself said on stderr, read at its clean stop — a
     // clean one: the file that said it is there goes with it
     drop(agent);
@@ -2749,6 +2784,160 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
             .starts_with("this build has no app interface: the API is at http://127.0.0.1:"),
         "what `app` says on stderr: {no_interface}"
     );
+}
+
+/// v0.7.1: the other sections of the app, on the server that
+/// `serve_and_app` has up — grants, devices, assistants, reviewers,
+/// models, the policy, the updates — each answer read through the gate,
+/// and the writes taken once: a request answered, then refused a second
+/// time; a concession that never existed; the policy written, and a
+/// field it does not have. `cookie` and `csrf` are the session's: what
+/// every read and every write of it repeats.
+fn other_sections(
+    gate: &mut Gate,
+    root: &Path,
+    home: &str,
+    base: &str,
+    agent: &ureq::Agent,
+    cookie: &str,
+    csrf: &str,
+) {
+    let with_cookie = [("Cookie", cookie)];
+    let json = ("Content-Type", "application/json");
+    let write: [(&str, &str); 4] = [
+        ("Cookie", cookie),
+        ("Origin", base),
+        ("X-Engramma-CSRF", csrf),
+        json,
+    ];
+
+    // through the CLI, on this root, a request of a tool — the app
+    // answers it
+    let asked = with_home(
+        gate,
+        root,
+        home,
+        "grants request (for the app to answer)",
+        &[
+            "grants",
+            "request",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "write",
+            "--json",
+        ],
+        0,
+    );
+    let ask: String = serde_json::from_slice::<serde_json::Value>(&asked.stdout)
+        .unwrap(/* t */)["id"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+    let access = format!("{base}/api/v1");
+    let read = |gate: &mut Gate, what: &str, path: &str| {
+        let (got, _, body) = get(agent, &format!("{access}{path}"), &with_cookie);
+        assert_eq!(got, 200, "serve · {what}: {body}");
+        gate.text(&format!("serve · {what}"), &body);
+    };
+    for (what, path) in [
+        ("the grants", "/grants"),
+        ("the devices", "/devices"),
+        ("the assistants", "/assistants"),
+        ("the reviewers", "/reviewers"),
+        ("the models", "/models"),
+        ("the policy", "/cells/default/policy"),
+    ] {
+        read(gate, what, path);
+    }
+    // the teeth of two of them: a reviewer's key variable is nowhere in the
+    // answer, and a client of the computer is in the assistants
+    let (_, _, body) = get(agent, &format!("{access}/reviewers"), &with_cookie);
+    assert!(
+        !body.contains("ENGRAMMA_GATE_KEY") && body.contains("\"cloud\""),
+        "{body}"
+    );
+    let (_, _, body) = get(agent, &format!("{access}/assistants"), &with_cookie);
+    assert!(
+        body.contains("\"cursor\"") && body.contains("binary_exists\":false"),
+        "{body}"
+    );
+
+    // a request answered: taken, then refused a second time
+    let approve = format!("{access}/asks/{ask}/approve");
+    let (status, _, body) = post(
+        agent,
+        &approve,
+        &write,
+        "{\"note\":\"the person said yes\"}",
+    );
+    assert_eq!(status, 200, "serve · a request, approved: {body}");
+    gate.text("serve · a request, approved", &body);
+    let (status, _, body) = post(agent, &approve, &write, "{}");
+    assert_eq!(status, 400, "serve · a request, approved twice: {body}");
+    gate.text("serve · a request, approved twice", &body);
+    // a concession that never existed
+    let never_a_concession = format!("{access}/grants/01AAAAAAAAAAAAAAAAAAAAAAAA/revoke");
+    let (status, _, body) = post(agent, &never_a_concession, &write, "{}");
+    assert_eq!(
+        status, 404,
+        "serve · a concession that never existed: {body}"
+    );
+    gate.text("serve · a concession that never existed", &body);
+
+    // the policy, written: the document, with the warning of the reviewer
+    // that `reviewers.yaml` has not
+    let (status, _, body) = put_body(
+        agent,
+        &format!("{access}/cells/default/policy"),
+        &write,
+        "{\"write\":\"auto\",\"reviewer\":\"bravo\"}",
+    );
+    assert_eq!(status, 200, "serve · the policy, written: {body}");
+    assert!(
+        body.contains("bravo") && body.contains("reviewers.yaml"),
+        "{body}"
+    );
+    gate.text("serve · the policy, written", &body);
+    // and a field the policy does not have
+    let (status, _, body) = put_body(
+        agent,
+        &format!("{access}/cells/default/policy"),
+        &write,
+        "{\"colour\":\"blue\"}",
+    );
+    assert_eq!(
+        status, 400,
+        "serve · the policy, a field it has not: {body}"
+    );
+    gate.text("serve · the policy, a field it has not", &body);
+
+    // the updates, the check off: the state, and the reason — the words
+    // the app shows for a `latest` that is not there. The changelog of
+    // the version installed is the repository's own history — its older
+    // sections are in Italian — so the gate reads the route's words
+    // without its body, and its first line, which is the route's promise
+    let (status, _, body) = get(agent, &format!("{access}/updates"), &with_cookie);
+    assert_eq!(status, 200, "serve · the updates: {body}");
+    let updates: serde_json::Value = serde_json::from_str(&body).unwrap(/* t */);
+    assert_eq!(updates["state"], "off", "{updates}");
+    assert_eq!(updates["latest"], serde_json::Value::Null, "{updates}");
+    assert_eq!(
+        updates["reason"], "ENGRAMMA_NO_UPDATE_CHECK is set",
+        "why there is no `latest`: {updates}"
+    );
+    let changelog = updates["installed"]["changelog"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        changelog.starts_with("# Changelog\n"),
+        "the changelog of the repository, whole: {changelog:?}"
+    );
+    let mut words = updates.clone();
+    words["installed"]["changelog"] = serde_json::Value::String("# Changelog".into());
+    gate.text("serve · the updates", &words.to_string());
 }
 
 #[test]

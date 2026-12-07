@@ -204,17 +204,24 @@ fn actions_of_words(words: &[String]) -> Result<Vec<Action>, CliError> {
     Ok(out)
 }
 
-/// `--until`: `YYYY-MM-DD` (the end of that day, UTC), `+30d`, `+12h`,
-/// `never`.
-fn parse_until(s: &str) -> Result<Option<u64>, CliError> {
+/// The milliseconds of now, as the registry reads a set — the one clock
+/// of this module and of the API's grants.
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// `--until`, and the `until` of a restriction over the API:
+/// `YYYY-MM-DD` (the end of that day, UTC), `+30d`, `+12h`, `never` —
+/// `None` for `never`, and for nothing.
+pub(crate) fn parse_until(s: &str) -> Result<Option<u64>, CliError> {
     let s = s.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("never") {
         return Ok(None);
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = now_ms();
     if let Some(rel) = s.strip_prefix('+') {
         let (n, unit) = rel.split_at(rel.len().saturating_sub(1));
         let n: u64 = n
@@ -401,16 +408,8 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
     let root = crate::root(cli);
     let key = DeviceKey::load_or_create(&root).map_err(|e| CliError::internal(e.to_string()))?;
     let grants = open_root_grants(&root, &key)?;
-    let set = grants
-        .registry
-        .lock()
-        .map_err(|_| CliError::internal("grants lock poisoned"))?
-        .set()
-        .map_err(CliError::from_registry)?;
-    let now: u64 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let set = set_of(&grants)?;
+    let now = now_ms();
     let json_out = cli.json;
     match action {
         A::List { on, subject } => {
@@ -421,22 +420,23 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             } else {
                 None
             };
-            let mut rows: Vec<Value> = set
+            // v0.7.1: the view is the app's too (`GET /api/v1/grants`):
+            // the filters of the CLI act on its rows
+            let view = grants_view(&root, now)?;
+            let rows: Vec<Value> = view
                 .grants
-                .iter()
-                .filter(|g| {
+                .into_iter()
+                .filter(|r| {
                     cell.as_ref()
-                        .is_none_or(|c| g.cell.as_deref().is_none_or(|gc| gc == c))
+                        .is_none_or(|c| r["cell"].as_str().is_none_or(|gc| gc == c))
                 })
-                .filter(|g| subject.as_ref().is_none_or(|s| s == &g.subject))
-                .map(|g| grant_json(g, &set, now))
+                .filter(|r| subject.as_ref().is_none_or(|s| r["subject"] == s.wire()))
                 .collect();
-            rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             if json_out {
                 crate::print_json(&json!({
-                    "preset": if set.is_libero_at(now) { "libero" } else { "gestisci" },
+                    "preset": view.preset,
                     "grants": rows,
-                    "queue": set.asks.iter().filter(|q| q.closed.is_none()).map(|q| ask_json(q, &set)).collect::<Vec<_>>(),
+                    "queue": view.queue,
                 }));
             } else {
                 println!(
@@ -481,20 +481,23 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
                         },
                     );
                 }
-                let open: Vec<_> = set.asks.iter().filter(|q| q.closed.is_none()).collect();
+                let open = &view.queue;
                 if !open.is_empty() {
                     println!("open requests:");
                     for q in open {
                         println!(
                             "  {} {} wants {} on {}",
-                            q.id,
-                            subject_json(&q.subject, &set).0,
-                            q.actions
-                                .iter()
-                                .map(|a| word_of_action(*a))
-                                .collect::<Vec<_>>()
-                                .join(","),
-                            q.cell
+                            plain(&q["id"]),
+                            plain(&q["subject"]),
+                            q["actions"]
+                                .as_array()
+                                .map(|a| a
+                                    .iter()
+                                    .filter_map(|x| x.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(","))
+                                .unwrap_or_default(),
+                            plain(&q["cell"])
                         );
                     }
                 }
@@ -502,13 +505,8 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             Ok(())
         }
         A::Tools => {
-            let tools = grants
-                .registry
-                .lock()
-                .map_err(|_| CliError::internal("grants lock poisoned"))?
-                .tools()
-                .map_err(CliError::from_registry)?;
-            let rows: Vec<Value> = tools.iter().map(|t| tool_json(t, &set)).collect();
+            // v0.7.1: the same reading the app's `GET /api/v1/grants` answers
+            let rows = grants_view(&root, now)?.tools;
             if json_out {
                 crate::print_json(&json!({ "tools": rows }));
             } else if rows.is_empty() {
@@ -575,26 +573,9 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             until,
             note,
         } => {
-            let g = find_grant(&set, grant)?;
-            let actions = if actions.is_empty() {
-                vec![]
-            } else {
-                actions_of_words(actions)?
-            };
-            let until_ms = parse_until(until.as_deref().unwrap_or("never"))?;
-            let (subject, cell) = (g.subject.wire(), g.cell.clone());
-            let act = append(
-                &grants,
-                ActBody::Restringi {
-                    subject,
-                    cell,
-                    grant: Some(g.id.clone()),
-                    actions,
-                    until_ms,
-                    note: note.clone().unwrap_or_default(),
-                },
-            )?;
-            report_act(&act, &set, json_out, "restricted")
+            // v0.7.1: the act is the app's too (`POST /grants/{id}/restrict`)
+            let value = restrict(&root, grant, actions, until.as_deref(), note.as_deref())?;
+            report(&value, json_out)
         }
         A::Revoke {
             target,
@@ -607,38 +588,30 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             let id = target.as_deref().map(str::trim).filter(|id| {
                 ulid::Ulid::from_string(id).is_ok() && set.grants.iter().any(|g| g.id == *id)
             });
-            let act = if let Some(id) = id {
-                let g = find_grant(&set, id)?;
-                append(
-                    &grants,
-                    ActBody::Revoca {
-                        subject: g.subject.wire(),
-                        cell: g.cell.clone(),
-                        grant: Some(g.id.clone()),
-                        note: note.clone().unwrap_or_default(),
-                    },
-                )?
-            } else {
-                if let Some(unknown) = target.as_deref()
-                    && ulid::Ulid::from_string(unknown.trim()).is_ok()
-                {
-                    // a well-formed id that is not in the set: not found
-                    return Err(CliError::not_found(format!(
-                        "no concession `{}` in this root (see `engramma grants list`)",
-                        unknown.trim()
-                    )));
-                }
-                let subject = subject_of(subject, &set)?;
-                append(
-                    &grants,
-                    ActBody::Revoca {
-                        subject: subject.wire(),
-                        cell,
-                        grant: None,
-                        note: note.clone().unwrap_or_default(),
-                    },
-                )?
-            };
+            // v0.7.1: by its id the act is the app's too (`POST /grants/{id}/revoke`)
+            if let Some(id) = id {
+                let value = revoke(&root, id, note.as_deref())?;
+                return report(&value, json_out);
+            }
+            if let Some(unknown) = target.as_deref()
+                && ulid::Ulid::from_string(unknown.trim()).is_ok()
+            {
+                // a well-formed id that is not in the set: not found
+                return Err(CliError::not_found(format!(
+                    "no concession `{}` in this root (see `engramma grants list`)",
+                    unknown.trim()
+                )));
+            }
+            let subject = subject_of(subject, &set)?;
+            let act = append(
+                &grants,
+                ActBody::Revoca {
+                    subject: subject.wire(),
+                    cell,
+                    grant: None,
+                    note: note.clone().unwrap_or_default(),
+                },
+            )?;
             report_act(&act, &set, json_out, "revoked")
         }
         A::Request {
@@ -702,45 +675,18 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             Ok(())
         }
         A::Deny { request, note } => {
-            let q = find_ask(&set, request)?;
-            let act = append(
-                &grants,
-                ActBody::Nega {
-                    grant: q.id.clone(),
-                    note: note.clone().unwrap_or_default(),
-                },
-            )?;
-            report_act(&act, &set, json_out, "denied")
+            // v0.7.1: the act is the app's too (`POST /asks/{id}/deny`)
+            let value = deny_ask(&root, request, note.as_deref())?;
+            report(&value, json_out)
         }
         A::Answer {
             request,
             until,
             note,
         } => {
-            let q = find_ask(&set, request)?;
-            if q.closed.is_some() {
-                return Err(CliError::usage(format!(
-                    "the request {} is already closed",
-                    q.id
-                )));
-            }
-            let until_ms = match parse_until(until.as_deref().unwrap_or("never"))? {
-                Some(u) => Some(u),
-                None => q.until_ms,
-            };
-            let act = append(
-                &grants,
-                ActBody::Concedi {
-                    subject: q.subject.wire(),
-                    cell: Some(q.cell.clone()),
-                    actions: q.actions.clone(),
-                    until_ms,
-                    seen: vec![],
-                    answers: Some(q.id.clone()),
-                    note: note.clone().unwrap_or_default(),
-                },
-            )?;
-            report_act(&act, &set, json_out, "granted")
+            // v0.7.1: the act is the app's too (`POST /asks/{id}/approve`)
+            let value = approve_ask(&root, request, until.as_deref(), note.as_deref())?;
+            report(&value, json_out)
         }
         A::Explain {
             actor,
@@ -826,6 +772,272 @@ fn append(grants: &RootGrants, body: ActBody) -> Result<Act, CliError> {
     Ok(act)
 }
 
+// ---------------------------------------------------------------------------
+// v0.7.1: what does the work, for the CLI and for the app alike
+// ---------------------------------------------------------------------------
+
+/// The registry of a root behind its lock: a lock a thread died holding
+/// is an internal error.
+fn locked(grants: &RootGrants) -> Result<std::sync::MutexGuard<'_, GrantRegistry>, CliError> {
+    grants
+        .registry
+        .lock()
+        .map_err(|_| CliError::internal("grants lock poisoned"))
+}
+
+/// The set of the registry, read under its lock and let go at once — no
+/// lock is held while an act is written.
+fn set_of(grants: &RootGrants) -> Result<Set, CliError> {
+    locked(grants)?.set().map_err(CliError::from_registry)
+}
+
+/// The grants of a root as a look shows them — `grants list --json` and
+/// `GET /api/v1/grants`: the JSON of today, in one place for the two.
+#[derive(serde::Serialize)]
+pub(crate) struct GrantsView {
+    /// `libero` or `gestisci`: the preset the set is in.
+    pub preset: &'static str,
+    /// The concessions, by id.
+    pub grants: Vec<Value>,
+    /// The open requests.
+    pub queue: Vec<Value>,
+    /// The tools linked to the root.
+    pub tools: Vec<Value>,
+}
+
+/// v0.7.1: the view of the grants of a root at `now` (ms) — the reading
+/// of `grants list`, of `grants tools` and of the app's grants page.
+///
+/// # Errors
+///
+/// As [`open_root_grants`], and when the registry cannot be read.
+pub(crate) fn grants_view(root: &Path, now: u64) -> Result<GrantsView, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let (set, tools) = {
+        let registry = locked(&grants)?;
+        (
+            registry.set().map_err(CliError::from_registry)?,
+            registry.tools().map_err(CliError::from_registry)?,
+        )
+    };
+    let preset = if set.is_libero_at(now) {
+        "libero"
+    } else {
+        "gestisci"
+    };
+    let mut rows: Vec<Value> = set
+        .grants
+        .iter()
+        .map(|g| grant_json(g, &set, now))
+        .collect();
+    rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    Ok(GrantsView {
+        preset,
+        grants: rows,
+        queue: set
+            .asks
+            .iter()
+            .filter(|q| q.closed.is_none())
+            .map(|q| ask_json(q, &set))
+            .collect(),
+        tools: tools.iter().map(|t| tool_json(t, &set)).collect(),
+    })
+}
+
+/// v0.7.1: an act as JSON — its own facts, as `--json` prints them and as
+/// the API answers them: `{ id, kind, subject, cell, actions, until_ms,
+/// at, by }`. The subject is read off `set` (the actor a tool is bound
+/// to), as the list reads it.
+pub(crate) fn act_json(act: &Act, set: &Set) -> Value {
+    let subject = act.body.subject().map(|s| {
+        subject_json(
+            &Subject::parse(s).unwrap_or(Subject::Host(s.to_string())),
+            set,
+        )
+        .0
+    });
+    json!({
+        "id": act.id,
+        "kind": act.body.kind().as_str(),
+        "subject": subject,
+        "cell": act.body.cell(),
+        "actions": match &act.body {
+            ActBody::Concedi { actions, .. } | ActBody::Restringi { actions, .. } | ActBody::Richiedi { actions, .. } => {
+                actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        },
+        "until_ms": match &act.body {
+            ActBody::Concedi { until_ms, .. } | ActBody::Restringi { until_ms, .. } | ActBody::Richiedi { until_ms, .. } => *until_ms,
+            _ => None,
+        },
+        "at": iso(act.ms()),
+        "by": act.by,
+    })
+}
+
+/// The act with the word of what was done leading — the object the CLI
+/// prints with `--json`, and the API's answer to a write.
+fn done(act: &Act, set: &Set, what: &str) -> Value {
+    let facts = act_json(act, set);
+    let Value::Object(facts) = facts else {
+        return facts;
+    };
+    let mut out = serde_json::Map::new();
+    out.insert("done".into(), json!(what));
+    out.extend(facts);
+    Value::Object(out)
+}
+
+/// What the CLI says of an act that was written: with `--json` the act
+/// whole, else one line.
+fn report(value: &Value, json_out: bool) -> Result<(), CliError> {
+    if json_out {
+        crate::print_json(value);
+    } else {
+        println!(
+            "{}: act {} ({}) at {}",
+            plain(&value["done"]),
+            plain(&value["id"]),
+            plain(&value["kind"]),
+            plain(&value["at"])
+        );
+    }
+    Ok(())
+}
+
+/// v0.7.1: narrow a concession by its id, as `grants restrict` does and as
+/// the app asks: `actions` empty moves the expiry alone; `until` is the
+/// CLI's word for it (`YYYY-MM-DD`, `+30d`, `+12h`, `never`). Never wider:
+/// what the concession does not hold is refused, before anything is
+/// written. Back comes the act as JSON, `done: "restricted"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the concession is not there (3), a word is not an action
+/// or a date (2), the registry refuses or cannot be written.
+pub(crate) fn restrict(
+    root: &Path,
+    grant: &str,
+    actions: &[String],
+    until: Option<&str>,
+    note: Option<&str>,
+) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let g = find_grant(&set, grant)?;
+    let actions = if actions.is_empty() {
+        vec![]
+    } else {
+        actions_of_words(actions)?
+    };
+    let until_ms = parse_until(until.unwrap_or("never"))?;
+    let act = append(
+        &grants,
+        ActBody::Restringi {
+            subject: g.subject.wire(),
+            cell: g.cell.clone(),
+            grant: Some(g.id.clone()),
+            actions,
+            until_ms,
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "restricted"))
+}
+
+/// v0.7.1: end a concession by its id — the by-id way of `grants revoke`,
+/// and the app's. Back comes the act as JSON, `done: "revoked"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the concession is not there (3); the registry refuses or
+/// cannot be written.
+pub(crate) fn revoke(root: &Path, grant: &str, note: Option<&str>) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let g = find_grant(&set, grant)?;
+    let act = append(
+        &grants,
+        ActBody::Revoca {
+            subject: g.subject.wire(),
+            cell: g.cell.clone(),
+            grant: Some(g.id.clone()),
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "revoked"))
+}
+
+/// v0.7.1: grant what a request asked, as `grants answer` does — the
+/// request closes. `until` left out is the request's own end: exactly
+/// what was asked. A request already closed is refused. Back comes the
+/// act as JSON, `done: "granted"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the request is not there (3) or is closed (2); a date
+/// that is not one (2); the registry refuses or cannot be written.
+pub(crate) fn approve_ask(
+    root: &Path,
+    ask: &str,
+    until: Option<&str>,
+    note: Option<&str>,
+) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let q = find_ask(&set, ask)?;
+    if q.closed.is_some() {
+        return Err(CliError::usage(format!(
+            "the request {} is already closed",
+            q.id
+        )));
+    }
+    let until_ms = match parse_until(until.unwrap_or("never"))? {
+        Some(u) => Some(u),
+        None => q.until_ms,
+    };
+    let act = append(
+        &grants,
+        ActBody::Concedi {
+            subject: q.subject.wire(),
+            cell: Some(q.cell.clone()),
+            actions: q.actions.clone(),
+            until_ms,
+            seen: vec![],
+            answers: Some(q.id.clone()),
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "granted"))
+}
+
+/// v0.7.1: say no to a request, as `grants deny` does — the queue closes
+/// it. Back comes the act as JSON, `done: "denied"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the request is not there (3); the registry refuses or
+/// cannot be written.
+pub(crate) fn deny_ask(root: &Path, ask: &str, note: Option<&str>) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let q = find_ask(&set, ask)?;
+    let act = append(
+        &grants,
+        ActBody::Nega {
+            grant: q.id.clone(),
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "denied"))
+}
+
 /// v0.7.0: a label that starts with `user:` and is not a person — the
 /// gate of the surfaces refuses it with the three forms of the human class
 /// (`user`, `<something>:user`, `user@<something>`); to the judge it is an
@@ -864,42 +1076,7 @@ fn find_ask(set: &Set, id: &str) -> Result<engramma_core::grants::Ask, CliError>
 }
 
 fn report_act(act: &Act, set: &Set, json_out: bool, what: &str) -> Result<(), CliError> {
-    let subject = act.body.subject().map(|s| {
-        subject_json(
-            &Subject::parse(s).unwrap_or(Subject::Host(s.to_string())),
-            set,
-        )
-        .0
-    });
-    if json_out {
-        crate::print_json(&json!({
-            "done": what,
-            "id": act.id,
-            "kind": act.body.kind().as_str(),
-            "subject": subject,
-            "cell": act.body.cell(),
-            "actions": match &act.body {
-                ActBody::Concedi { actions, .. } | ActBody::Restringi { actions, .. } | ActBody::Richiedi { actions, .. } => {
-                    actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>()
-                }
-                _ => Vec::new(),
-            },
-            "until_ms": match &act.body {
-                ActBody::Concedi { until_ms, .. } | ActBody::Restringi { until_ms, .. } | ActBody::Richiedi { until_ms, .. } => *until_ms,
-                _ => None,
-            },
-            "at": iso(act.ms()),
-            "by": act.by,
-        }));
-    } else {
-        println!(
-            "{what}: act {} ({}) at {}",
-            act.id,
-            act.body.kind().as_str(),
-            iso(act.ms())
-        );
-    }
-    Ok(())
+    report(&done(act, set, what), json_out)
 }
 
 /// v0.7.0 (DESIGN § 8.7): the cells the CLI opens are judged from then on.

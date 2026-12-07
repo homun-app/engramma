@@ -116,6 +116,7 @@ impl Server {
             base: BASE.to_string(),
             cell,
             cell_name: "default".to_string(),
+            root: dir.path().to_path_buf(),
         });
         Self {
             router: router(state.clone()),

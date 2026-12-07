@@ -60,6 +60,7 @@ struct ProposalPath {
 
 /// `{ "decision": "accept" | "edit" | "reject", "text"?, "reason"? }`.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DecisionBody {
     decision: String,
     #[serde(default)]
@@ -212,6 +213,7 @@ struct DecisionPath {
 
 /// `{ "reason": "…" }`: the body of one revert.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RevertBody {
     reason: String,
 }
@@ -309,6 +311,7 @@ struct RevertedOut {
 /// `{ by?, proposed_by?, since?, until?, dry_run }`: the filter of a bulk
 /// revert, and whether to run it.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BulkBody {
     #[serde(default)]
     by: Option<String>,

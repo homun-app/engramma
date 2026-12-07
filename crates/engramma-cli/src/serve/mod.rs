@@ -109,6 +109,11 @@ pub(crate) struct State {
     /// v0.7.1: its name, as the path of a route has to spell it
     /// (`/api/v1/cells/{cell}`): any other name is 404.
     cell_name: String,
+    /// v0.7.1: the data root — where the registry of the grants,
+    /// `reviewers.yaml`, the device list and the file of the update check
+    /// live. The routes of the other sections of the app read it on a
+    /// thread that may block ([`api::blocking`]), never on the runtime.
+    root: std::path::PathBuf,
 }
 
 /// What a server that is up hands over: where it is, and a way in.

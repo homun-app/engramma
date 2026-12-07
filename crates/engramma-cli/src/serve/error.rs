@@ -20,6 +20,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use engramma_core::{CellError, SearchError};
 
+use crate::output::CliError;
+
 /// An error of the API, as it answers.
 #[derive(Debug)]
 pub struct ApiError {
@@ -127,6 +129,42 @@ impl From<CellError> for ApiError {
             // an actor no surface may declare: the request is wrong
             CellError::ReservedActor(_) | CellError::NotHumanClass(_) => Self::bad_request(said),
             // the rest is the server's
+            _ => Self::engine(said),
+        }
+    }
+}
+
+/// v0.7.1: the errors of the CLI's own functions — the registry of the
+/// grants, the readings of `devices`, `sync` and `connect` — as the API
+/// says them. A usage error is the client's (400: the words say what to
+/// change; a registry's refusal is one — a restriction that would widen, a
+/// request already closed); not found is 404; the one code of its own,
+/// `NOT_GRANTED`, stays 403 under its code, without the prefix the CLI
+/// prints on a terminal; and the rest — an internal error, an incomplete
+/// forgetting, a schema too new, a root another service holds — is the
+/// server's, with the CLI's words. A message the CLI left empty (the one
+/// `CliError` built to end with a code of its own says nothing) never
+/// reaches the shape empty: it becomes a sentence of its own. The grants
+/// routes answer `no such …` themselves for an unknown id (the CLI's code
+/// 3); this table keeps the CLI's words for every other road.
+impl From<CliError> for ApiError {
+    fn from(error: CliError) -> Self {
+        let CliError { code, message } = error;
+        let said = if message.trim().is_empty() {
+            format!("the command ended with code {code} and said nothing")
+        } else {
+            message
+        };
+        match code {
+            2 => Self::bad_request(said),
+            3 => Self::not_found_with(said),
+            8 => Self::new(
+                StatusCode::FORBIDDEN,
+                "NOT_GRANTED",
+                said.strip_prefix("NOT_GRANTED: ")
+                    .unwrap_or(&said)
+                    .to_string(),
+            ),
             _ => Self::engine(said),
         }
     }
@@ -389,6 +427,92 @@ mod tests {
             StatusCode::BAD_REQUEST,
             "BAD_REQUEST",
             "invalid query: query has no usable terms",
+        )
+        .await;
+    }
+
+    // v0.7.1: the rows of `From<CliError>` — the registry's refusals, the
+    // readings of `connect`, the update check, all through the CLI's own
+    // functions, say their errors as the API does
+
+    #[tokio::test]
+    async fn the_cli_s_usage_error_is_a_bad_request() {
+        // a registry's refusal is a usage error: the words say what to
+        // change, and the request was wrong
+        row(
+            CliError::usage(
+                "restringing `mcp:x` on `default` would give `scrivi`: a restriction never widens",
+            ),
+            StatusCode::BAD_REQUEST,
+            "BAD_REQUEST",
+            "restringing `mcp:x` on `default` would give `scrivi`: a restriction never widens",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_cli_s_not_found_is_not_found() {
+        row(
+            CliError::not_found("no concession `01AAAAAAAAAAAAAAAAAAAAAAAA` in this root"),
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "no concession `01AAAAAAAAAAAAAAAAAAAAAAAA` in this root",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_cli_s_own_faults_are_internal() {
+        // internal, incomplete forgetting, schema too new, busy: none of
+        // them is the client's doing — 500, with the CLI's words
+        for error in [
+            CliError::internal("grants lock poisoned"),
+            CliError::incomplete_forgetting("bytes stay in the WAL"),
+            CliError::schema_too_new(
+                "the cell schema is newer than this binary (version 9, this binary supports up to 8)",
+            ),
+            CliError::busy("another sync service holds this root: sync.lock is someone else's"),
+        ] {
+            let said = error.message.clone();
+            row(error, StatusCode::INTERNAL_SERVER_ERROR, "ENGINE", &said).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_message_never_reaches_the_shape() {
+        // the one CliError built with nothing to say (`update::exit_code`):
+        // the shape still says something
+        row(
+            CliError {
+                code: 10,
+                message: String::new(),
+            },
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "ENGINE",
+            "the command ended with code 10 and said nothing",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn not_granted_keeps_its_code_and_loses_its_prefix() {
+        // the one error of the CLI with a code of its own keeps it; its
+        // prefix — the CLI prints it on a terminal — does not travel
+        let error = CliError::from(CellError::NotGranted {
+            actor: "mcp:x".into(),
+            cell: "default".into(),
+            action: "write".into(),
+            words: "no concession covers it".into(),
+            has_proponi: true,
+        });
+        assert_eq!(error.code, 8, "the CLI's own exit code");
+        assert!(error.message.starts_with("NOT_GRANTED: "), "{error}");
+        row(
+            error,
+            StatusCode::FORBIDDEN,
+            "NOT_GRANTED",
+            "not granted: `mcp:x` may not `write` on cell `default` — no concession covers it \
+             (you hold `proponi` on the cell: use `propose`)",
         )
         .await;
     }

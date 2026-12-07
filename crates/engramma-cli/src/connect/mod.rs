@@ -45,7 +45,9 @@ use serde_json::json;
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
 use clients::{CLIENTS, Client, Container};
-use detect::{Machine, tilde};
+// v0.7.1: the app's assistants route reads the computer through the same machine
+pub(crate) use detect::Machine;
+use detect::tilde;
 use entry::{Entry, NAME, Wanted, shell_word};
 use plan::{Action, Current, Failure, Seen};
 use report::{NotDone, Outcome, Report, Row, shadow_lines};
@@ -668,19 +670,76 @@ fn ask(prompt: &str, default: bool) -> Result<bool, AskError> {
         .map_err(ask_error)
 }
 
-/// `engramma connect --status`: what is connected, with which identity,
-/// whether the entry still points at a binary, what the tool holds.
-fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Result<(), CliError> {
-    let root = crate::root(cli);
-    let version = env!("CARGO_PKG_VERSION");
-    let mut rows = Vec::new();
-    let mut lines = Vec::new();
+/// v0.7.1: one client as `connect --status --json` tells of it — and as
+/// the app reads it (`GET /assistants`): the same thirteen fields, from
+/// same reading.
+#[derive(serde::Serialize)]
+pub(crate) struct StatusRow {
+    /// The client's id (`cursor`).
+    pub id: &'static str,
+    /// Its name (`Cursor`).
+    pub name: &'static str,
+    /// Whether an `engramma` entry is there.
+    pub connected: bool,
+    /// The identity the entry signs with (`mcp:<label>`): `None` for an
+    /// entry of before the identities, or without one.
+    pub identity: Option<String>,
+    /// An entry of before 0.7.0: it carries no `--actor`.
+    pub anonymous: bool,
+    /// Whether the binary the entry starts is there; `None` without an
+    /// entry.
+    pub binary_exists: Option<bool>,
+    /// The entry as the client holds it.
+    pub entry: Option<serde_json::Value>,
+    /// The file the entry is in.
+    pub file: Option<String>,
+    /// `cli` or `file`: how connect writes this client.
+    pub via: &'static str,
+    /// In words: where the entry is, or which CLI writes it.
+    pub how: String,
+    /// What the tool holds on each cell; `None` when there is no registry
+    /// to ask, and for an entry without an identity.
+    pub grants: Option<identity::Holds>,
+    /// Why the file cannot be read, when it cannot.
+    pub error: Option<String>,
+    /// Where else an entry of this client hides.
+    pub also_in: Vec<String>,
+}
+
+/// v0.7.1: the rows of `connect --status --json` for every client on this
+/// computer — the reading the app's assistants route answers. It reads:
+/// no CLI runs, no root is born.
+///
+/// # Errors
+///
+/// [`CliError`] when the registry of the root cannot be read.
+pub(crate) fn status_rows(
+    m: &Machine,
+    root: &Path,
+    cells: &[String],
+) -> Result<Vec<StatusRow>, CliError> {
+    let seen: Vec<Seen> = CLIENTS.iter().filter_map(|c| plan::see(c, m)).collect();
+    Ok(status_of(&seen, m, root, cells)?
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect())
+}
+
+/// v0.7.1: the status of the clients `connect` found — for each, its row
+/// and the lines the terminal says of it — from one reading.
+fn status_of(
+    seen: &[Seen],
+    m: &Machine,
+    root: &Path,
+    cells: &[String],
+) -> Result<Vec<(StatusRow, Vec<String>)>, CliError> {
+    let mut out = Vec::new();
     for s in seen {
         let entry = s.current.entry();
         let actor = entry.and_then(|e| e.actor());
         let anonymous = entry.is_some() && actor.is_none();
         let holds = match &actor {
-            Some(actor) => identity::read_holds(&root, actor, &wanted.cells)?,
+            Some(actor) => identity::read_holds(root, actor, cells)?,
             None => None,
         };
         let gone = entry
@@ -695,21 +754,21 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
         } else {
             "file"
         };
-        rows.push(json!({
-            "id": s.client.id,
-            "name": s.client.name,
-            "connected": s.current.is_there(),
-            "identity": actor,
-            "anonymous": anonymous,
-            "binary_exists": entry.map(|e| e.binary_exists()),
-            "entry": entry.map(Entry::to_json),
-            "file": s.current.at().map(|p| p.display().to_string()),
-            "via": via,
-            "how": s.how(m),
-            "grants": holds,
-            "error": error,
-            "also_in": s.shadows,
-        }));
+        let row = StatusRow {
+            id: s.client.id,
+            name: s.client.name,
+            connected: s.current.is_there(),
+            identity: actor.clone(),
+            anonymous,
+            binary_exists: entry.map(Entry::binary_exists),
+            entry: entry.map(Entry::to_json),
+            file: s.current.at().map(|p| p.display().to_string()),
+            via,
+            how: s.how(m),
+            grants: holds.clone(),
+            error: error.clone(),
+            also_in: s.shadows.clone(),
+        };
         let name = s.client.padded();
         let mark = if unreadable || gone.is_some() {
             "✗"
@@ -741,7 +800,7 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
         } else {
             words.push("not connected".to_string());
         }
-        lines.push(format!("{mark} {name}{}", words.join(" · ")));
+        let mut lines = vec![format!("{mark} {name}{}", words.join(" · "))];
         lines.extend(shadow_lines(
             s.client.name,
             &s.shadows,
@@ -750,6 +809,23 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
                 s.client.program_name().unwrap_or("claude")
             ),
         ));
+        out.push((row, lines));
+    }
+    Ok(out)
+}
+
+/// `engramma connect --status`: what is connected, with which identity,
+/// whether the entry still points at a binary, what the tool holds.
+fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Result<(), CliError> {
+    let root = crate::root(cli);
+    let version = env!("CARGO_PKG_VERSION");
+    // v0.7.1: the rows are the app's too — one reading for the two
+    let told = status_of(seen, m, &root, &wanted.cells)?;
+    let mut lines = Vec::new();
+    let mut rows = Vec::with_capacity(told.len());
+    for (row, said) in &told {
+        rows.push(serde_json::to_value(row).map_err(|e| CliError::internal(e.to_string()))?);
+        lines.extend(said.iter().cloned());
     }
     // v0.7.0.1: the version — from the file of the update check when a check
     // completed within the day, asked now otherwise (update.rs). It never

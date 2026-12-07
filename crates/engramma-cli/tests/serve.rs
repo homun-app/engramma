@@ -12,8 +12,20 @@
 //! v0.7.1: the memory and its decisions over the API — the routes under
 //! `/api/v1/cells/{cell}`, through the real server, on a cell the
 //! fixtures filled through the bare one (the review page's tests' road).
+//!
+//! v0.7.1: the other sections of the app — grants, devices, assistants,
+//! settings (the policy, the reviewers), models and updates — with the
+//! fixtures made through the CLI on the stage's root. The updates speak
+//! with the fake releases API of the loopback (`common/update_server.rs`);
+//! the assistants are read under the fake `HOME` of the `connect` suite
+//! (`common/connect_machine.rs`). No network: every request ends on this
+//! computer.
 
 mod common;
+#[path = "common/connect_machine.rs"]
+mod machine;
+#[path = "common/update_server.rs"]
+mod update_server;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -65,7 +77,7 @@ impl Stage {
         let (home, root) = (dir.path().join("home"), dir.path().join("root"));
         std::fs::create_dir_all(&home).unwrap(/* t */);
         std::fs::create_dir_all(&root).unwrap(/* t */);
-        let stage = Self { dir, home, root };
+        let stage = Self::at(dir, home, root);
         let init = stage.run(&["init"]);
         assert!(
             init.status.success(),
@@ -76,7 +88,14 @@ impl Stage {
         stage
     }
 
-    /// The binary on this root, under this `HOME`, with these arguments.
+    /// The same parts, under a `HOME` of the caller's (v0.7.1: the fake
+    /// computer of the `connect` suite) — nothing is run.
+    fn at(dir: tempfile::TempDir, home: PathBuf, root: PathBuf) -> Self {
+        Self { dir, home, root }
+    }
+
+    /// The binary on this root, under this `HOME`, with these arguments —
+    /// and no other computer beside it ([`on_an_empty_computer`]).
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_engramma"));
         command
@@ -84,6 +103,7 @@ impl Stage {
             .arg(&self.root)
             .env("HOME", &self.home)
             .args(args);
+        on_an_empty_computer(&mut command);
         command
     }
 
@@ -96,6 +116,19 @@ impl Stage {
     fn file(&self) -> PathBuf {
         self.root.join("serve.json")
     }
+}
+
+/// A command that sees no computer but the `HOME` it is given. Where a
+/// client keeps its configuration can be moved out of `HOME` by the
+/// environment — `Machine::from_env` reads `XDG_CONFIG_HOME` and
+/// `COPILOT_HOME` before it — so a proof that holds that nobody is
+/// connected takes those away, whoever runs the suite and whatever their
+/// shell sets. The same three the `connect` suite's `Machine::cmd` does.
+fn on_an_empty_computer(command: &mut Command) {
+    command
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("COPILOT_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR");
 }
 
 /// A child that dies with its guard. A plain `Child` does not kill on
@@ -231,14 +264,22 @@ impl Server {
     fn start(stage: &Stage, subcommand: &str, more: &[&str]) -> Self {
         let mut args = vec![subcommand];
         args.extend_from_slice(more);
+        let mut command = stage.command(&args);
+        Self::start_with(stage, subcommand, &mut command)
+    }
+
+    /// v0.7.1: the same, of a command of the caller's — one that carries
+    /// an environment of its own (the fake releases API, a fake `PATH`).
+    /// `subcommand` is still the name the banner begins with, and names
+    /// the file of its stderr.
+    fn start_with(stage: &Stage, subcommand: &str, command: &mut Command) -> Self {
         let nth = SERVERS.fetch_add(1, Ordering::Relaxed);
         let err = stage.dir.path().join(format!("{subcommand}-{nth}.stderr"));
         let said_to = std::fs::File::create(&err).unwrap(/* t */);
         let (tx, lines) = mpsc::channel();
-        let mut command = stage.command(&args);
         // under its guard from the first moment: a failure while the
         // banner is read must not leave the server behind
-        let mut child = Running::spawn(&mut command, Stdio::from(said_to));
+        let mut child = Running::spawn(command, Stdio::from(said_to));
         let stdout = child.stdout.take().unwrap(/* t */);
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -449,8 +490,22 @@ fn post(url: &str, headers: &[(&str, &str)]) -> Answer {
 
 /// A POST with a body of its own.
 fn send(url: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+    sent("POST", url, headers, body)
+}
+
+/// v0.7.1: a PUT with a body of its own (the policy is written with it).
+fn put(url: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+    sent("PUT", url, headers, body)
+}
+
+/// A request of the two methods that write, with a body.
+fn sent(method: &str, url: &str, headers: &[(&str, &str)], body: &str) -> Answer {
     let agent = still();
-    let mut request = agent.post(url).header("Connection", "close");
+    let mut request = match method {
+        "PUT" => agent.put(url),
+        _ => agent.post(url),
+    }
+    .header("Connection", "close");
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
@@ -1162,18 +1217,24 @@ impl App {
         )
     }
 
+    /// What every write of this person repeats.
+    fn guards(&self) -> [(&'static str, &str); 4] {
+        [
+            ("Cookie", self.cookie.as_str()),
+            ("Origin", self.base.as_str()),
+            ("X-Engramma-CSRF", self.csrf.as_str()),
+            ("Content-Type", "application/json"),
+        ]
+    }
+
     /// A write by this person, with every guard a write needs.
     fn write(&self, path: &str, body: &str) -> Answer {
-        send(
-            &format!("{}{path}", self.base),
-            &[
-                ("Cookie", self.cookie.as_str()),
-                ("Origin", self.base.as_str()),
-                ("X-Engramma-CSRF", self.csrf.as_str()),
-                ("Content-Type", "application/json"),
-            ],
-            body,
-        )
+        send(&format!("{}{path}", self.base), &self.guards(), body)
+    }
+
+    /// v0.7.1: the same, as a PUT.
+    fn put(&self, path: &str, body: &str) -> Answer {
+        put(&format!("{}{path}", self.base), &self.guards(), body)
     }
 }
 
@@ -2226,10 +2287,10 @@ fn the_memory_routes_answer() {
         r#"{"reason":"again"}"#,
     )
     .refusal(409, "CONFLICT");
-    // a well-formed id that was never a decision is not there either —
-    // the registry's listing says so, by the whole id as by the last
-    // characters; and a decision that IS there, already reverted, keeps
-    // the engine's word (the 409 above)
+    // a well-formed id that was never a decision is not there either: by
+    // its whole id the engine's own classifier says so (`revert_preview`),
+    // by the last characters the registry's listing; and a decision that
+    // IS there, already reverted, keeps the engine's word (the 409 above)
     assert_eq!(
         app.write(
             &format!("{API}/decisions/01AAAAAAAAAAAAAAAAAAAAAAAA/revert"),
@@ -2304,4 +2365,1235 @@ fn the_memory_routes_answer() {
     let cell = bare(&stage);
     assert_eq!(cell.get(&gaia.id).unwrap(/* t */).body, was);
     assert_eq!(cell.get(&book).unwrap(/* t */).status, Status::Quarantined);
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.1: grants, devices, assistants, settings, updates — the other
+// sections of the app, under /api/v1
+// ---------------------------------------------------------------------------
+
+/// Where the routes of the other sections live.
+const ACCESS: &str = "/api/v1";
+
+/// The milliseconds of now, as the engine reads a set.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// The acts of a root's registry, read bare.
+fn acts(root: &Path) -> Vec<engramma_core::grants::Act> {
+    engramma_core::GrantRegistry::open(root)
+        .unwrap(/* t */)
+        .acts()
+        .unwrap(/* t */)
+}
+
+/// A command of the CLI that must end well, its stdout read as JSON.
+fn cli_json(stage: &Stage, args: &[&str]) -> Value {
+    let out = stage.run(args);
+    assert!(out.status.success(), "`{args:?}`: {}", said(&out));
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("`{args:?}`: not JSON ({e})"))
+}
+
+/// A concession of the CLI's: the tool `claude`, linked by hand, holding
+/// `read, propose` on `default`. Back comes its id.
+fn concede_read_propose(stage: &Stage) -> String {
+    cli_json(stage, &["grants", "tool", "add", "claude", "--json"]);
+    cli_json(
+        stage,
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "read,propose",
+            "--json",
+        ],
+    )["id"]
+    .as_str()
+    .unwrap(/* t */)
+    .to_string()
+}
+
+/// A request of the tool `claude`, as its server asks: `actions` on
+/// `default`. Back comes its id.
+fn ask(stage: &Stage, actions: &str) -> String {
+    cli_json(
+        stage,
+        &[
+            "grants",
+            "request",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            actions,
+            "--json",
+        ],
+    )["id"]
+    .as_str()
+    .unwrap(/* t */)
+    .to_string()
+}
+
+/// The concession `id` of a listing of the grants, or the panic.
+fn concession<'a>(listed: &'a Value, id: &str) -> &'a Value {
+    listed["grants"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|g| g["id"] == id)
+        .unwrap_or_else(|| panic!("no concession {id}: {listed}"))
+}
+
+/// A grant act has no actor by design: the device signs it. A revocation
+/// from the app is then the very act the CLI writes — one more in the
+/// registry, a `revoca` for that concession, signed by THIS device — and
+/// no tool's key is anywhere in it.
+#[test]
+fn revoke_from_the_app_is_signed_by_a_person() {
+    let stage = Stage::new();
+    let grant = concede_read_propose(&stage);
+    let device = engramma_sync::device::DeviceKey::load_or_create(&stage.root)
+        .unwrap(/* t */)
+        .device_id();
+    let before = acts(&stage.root).len();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+
+    let revoked = app.write(
+        &format!("{ACCESS}/grants/{grant}/revoke"),
+        r#"{"note":"not any more"}"#,
+    );
+    assert_eq!(revoked.status, 200, "{}", revoked.body);
+    let value = revoked.json();
+    assert_eq!(value["done"], "revoked", "{value}");
+    assert_eq!(value["kind"], "revoca", "{value}");
+    assert_eq!(value["cell"], "default", "{value}");
+    assert_eq!(value["by"], device, "the device signs: {value}");
+    let act = Ulid::from_string(value["id"].as_str().unwrap(/* t */)).unwrap(/* t */);
+
+    // the registry, read bare: one more act — the revoca of that
+    // concession, by this device and by nobody else
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    let registry = engramma_core::GrantRegistry::open(&stage.root).unwrap(/* t */);
+    let acts = registry.acts().unwrap(/* t */);
+    assert_eq!(
+        acts.len(),
+        before + 1,
+        "the revocation, and not an act more"
+    );
+    let last = acts.last().unwrap(/* t */);
+    assert_eq!(last.id, act.to_string());
+    assert!(
+        matches!(
+            &last.body,
+            engramma_core::grants::ActBody::Revoca { grant: Some(id), .. } if id == &grant
+        ),
+        "{:?}",
+        last.body
+    );
+    assert_eq!(last.by, device);
+    assert!(
+        acts.iter().all(|act| act.by == device),
+        "no act carries a tool's key"
+    );
+    registry.verify_chain().unwrap(/* t */);
+    let set = registry.set().unwrap(/* t */);
+    assert!(
+        !set
+            .grants
+            .iter()
+            .find(|g| g.id == grant)
+            .unwrap(/* t */)
+            .is_in_force_at(now_ms(), None),
+        "the concession is no longer in force"
+    );
+}
+
+/// A restriction never widens: from the app too, an action the concession
+/// does not hold is refused before anything is written — 400, with the
+/// registry's words, and not one act more.
+#[test]
+fn restrict_never_widens() {
+    let stage = Stage::new();
+    let grant = concede_read_propose(&stage);
+    let before = acts(&stage.root).len();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let restrict = format!("{ACCESS}/grants/{grant}/restrict");
+
+    let refused = app.write(&restrict, r#"{"actions":["write"]}"#);
+    let message = refused.refusal(400, "BAD_REQUEST");
+    assert!(
+        message.contains("never widens"),
+        "the registry's words: {message}"
+    );
+    // a word that names no action, and an expiry that is not one: the
+    // CLI's words
+    for body in [
+        r#"{"actions":["fly"]}"#,
+        r#"{"until":"soon"}"#,
+        r#"{"actions":["manage"]}"#,
+    ] {
+        let message = app.write(&restrict, body).refusal(400, "BAD_REQUEST");
+        assert!(!message.is_empty(), "{body}");
+    }
+    assert_eq!(
+        acts(&stage.root).len(),
+        before,
+        "nothing was written on a refusal"
+    );
+
+    // what it holds, it keeps: the concession goes on with `read` alone
+    let answer = app.write(&restrict, r#"{"actions":["read"]}"#);
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let value = answer.json();
+    assert_eq!(value["done"], "restricted", "{value}");
+    assert_eq!(value["actions"], serde_json::json!(["read"]), "{value}");
+    let listed = app.get(&format!("{ACCESS}/grants")).json();
+    let mine = concession(&listed, &grant);
+    assert_eq!(mine["actions"], serde_json::json!(["read"]), "{mine}");
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    let acts = acts(&stage.root);
+    assert_eq!(
+        acts.len(),
+        before + 1,
+        "the one restriction that was allowed"
+    );
+    assert!(matches!(
+        acts.last().unwrap(/* t */).body,
+        engramma_core::grants::ActBody::Restringi { .. }
+    ));
+}
+
+/// The policy written from the app: each field on top of the document,
+/// signed `user@app`, with the CLI's own warning when `write: auto` names
+/// a reviewer `reviewers.yaml` has not.
+#[test]
+fn policy_from_the_app_and_the_missing_reviewer_warning() {
+    let stage = Stage::new();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let policy = format!("{API}/policy");
+
+    // a PUT is a write like the others: without its guards it is refused
+    let unguarded = put(
+        &format!("{}{policy}", server.base),
+        &[("Cookie", app.cookie.as_str())],
+        r#"{"write":"propose"}"#,
+    );
+    assert_eq!(
+        unguarded.refusal(403, "FORBIDDEN"),
+        "Missing or foreign Origin"
+    );
+
+    // before: the defaults, and no document set
+    let shown = app.get(&policy).json();
+    assert_eq!(shown["cell"], "default", "{shown}");
+    assert_eq!(shown["set"], false, "{shown}");
+    assert_eq!(shown["policy"]["write"], "off", "{shown}");
+    assert_eq!(
+        shown["policy"],
+        serde_json::json!({
+            "write": "off", "reviewer": null, "min_confidence": 0.8, "kinds": [],
+            "allow_supersede": "none", "max_auto_per_hour": 20,
+        }),
+        "{shown}"
+    );
+
+    // written: the document, and the warning of the reviewer that is not there
+    let written = app.put(&policy, r#"{"write":"auto","reviewer":"bravo"}"#);
+    assert_eq!(written.status, 200, "{}", written.body);
+    assert_eq!(
+        keys(&written.json()),
+        ["policy", "warnings"],
+        "{}",
+        written.body
+    );
+    let value = written.json();
+    assert_eq!(
+        value["policy"],
+        serde_json::json!({ "write": "auto", "reviewer": "bravo" }),
+        "{value}"
+    );
+    let warnings = value["warnings"].as_array().unwrap(/* t */);
+    assert_eq!(warnings.len(), 1, "{value}");
+    let warning = warnings[0].as_str().unwrap(/* t */);
+    assert!(
+        warning.contains("`bravo`") && warning.contains("reviewers.yaml"),
+        "the CLI's own sentence: {warning}"
+    );
+
+    // and read back: the same
+    let shown = app.get(&policy).json();
+    assert_eq!(shown["set"], true, "{shown}");
+    assert_eq!(shown["policy"]["write"], "auto", "{shown}");
+    assert_eq!(shown["policy"]["reviewer"], "bravo", "{shown}");
+
+    // each field on top of the rest: `null` takes one away
+    let value = app
+        .put(&policy, r#"{"reviewer":null,"write":"propose"}"#)
+        .json();
+    assert_eq!(
+        value["policy"],
+        serde_json::json!({ "write": "propose" }),
+        "{value}"
+    );
+    assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
+
+    // what the engine cannot read: its words, 400, and nothing moves
+    for body in [
+        r#"{"write":"maybe"}"#,
+        r#"{"min_confidence":2}"#,
+        r#"{"kinds":"fact"}"#,
+        r#"{"max_auto_per_hour":-1}"#,
+    ] {
+        let message = app.put(&policy, body).refusal(400, "BAD_REQUEST");
+        assert!(message.contains("policy"), "{body}: {message}");
+    }
+    // an unknown field, and a body with nothing in it
+    let message = app
+        .put(&policy, r#"{"min_confidnce":1}"#)
+        .refusal(400, "BAD_REQUEST");
+    assert!(
+        message.contains("min_confidnce") && message.contains("not a policy field"),
+        "{message}"
+    );
+    app.put(&policy, "{}").refusal(400, "BAD_REQUEST");
+    // `write: auto` with its reviewer taken away
+    let message = app
+        .put(&policy, r#"{"write":"auto"}"#)
+        .refusal(400, "BAD_REQUEST");
+    assert!(message.contains("reviewer"), "{message}");
+    assert_eq!(app.get(&policy).json()["policy"]["write"], "propose");
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    // the cell says who wrote: the person, in the app
+    let cell = bare(&stage);
+    let written: Vec<_> = cell
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .filter(|op| op.kind.as_str() == "set_policy")
+        .collect();
+    assert_eq!(written.len(), 2, "the two writes that went through");
+    assert!(
+        written.iter().all(|op| op.actor == "user@app"),
+        "{written:?}"
+    );
+}
+
+/// The app lists the reviewers — their names and their kind — and nothing
+/// else of the file: never the name of the variable that holds a key.
+#[test]
+fn reviewers_never_show_the_key_variable() {
+    let stage = Stage::new();
+    std::fs::write(
+        stage.root.join("reviewers.yaml"),
+        "reviewers:\n  bravo:\n    openai:\n      base_url: http://127.0.0.1:9/v1\n      model: a-model\n      api_key_env: ENGRAMMA_TEST_KEY\n  swift:\n    command:\n      argv: [\"/bin/true\"]\n      timeout_secs: 5\n",
+    )
+    .unwrap(/* t */);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+
+    let answer = app.get(&format!("{ACCESS}/reviewers"));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    // the whole answer, as text: nothing of the definitions is in it
+    for not_ours in [
+        "ENGRAMMA_TEST_KEY",
+        "a-model",
+        "127.0.0.1:9",
+        "/bin/true",
+        "api_key_env",
+        "base_url",
+        "argv",
+        "timeout_secs",
+    ] {
+        assert!(
+            !answer.body.contains(not_ours),
+            "{not_ours} is not the app's to read: {}",
+            answer.body
+        );
+    }
+    assert_eq!(
+        answer.json(),
+        serde_json::json!({
+            "file": true,
+            "reviewers": [
+                { "name": "bravo", "kind": "openai" },
+                { "name": "swift", "kind": "command" },
+            ],
+        })
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+
+    // a file the engine cannot read: its words, and the client's fault
+    std::fs::write(stage.root.join("reviewers.yaml"), "reviewers:\n  broken: 3\n").unwrap(/* t */);
+    let server = Server::start(&stage, "serve", &[]);
+    let message = App::enter(&server)
+        .get(&format!("{ACCESS}/reviewers"))
+        .refusal(400, "BAD_REQUEST");
+    assert!(
+        message.contains("reviewers.yaml") && message.contains("broken"),
+        "{message}"
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// Both changelogs travel: the one of this binary, and the notes of the
+/// release that is out — asked of the fake releases API, never of
+/// GitHub. With the check off, nothing is asked and the state says so;
+/// when nothing is learned, the state says that too — and `reason` says
+/// why there is no `latest`, as `connect --status --json` does.
+#[test]
+fn updates_carry_both_changelogs() {
+    use update_server::{Mode, Release, newer_than, tag_of};
+    let notes = "A faster search, and a shorter start.\n\nsync-rules: 999\n";
+    let newer = newer_than(env!("CARGO_PKG_VERSION"));
+    let releases = update_server::Server::start(Mode::List(vec![
+        Release::new(&tag_of(&newer)).with_notes(notes),
+    ]));
+    let api = releases.api();
+
+    // the check speaks with the fake API: a version is out, with its notes
+    let stage = Stage::new();
+    let mut command = stage.command(&["serve"]);
+    command.env("ENGRAMMA_UPDATE_API_URL", &api);
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let answer = app.get(&format!("{ACCESS}/updates"));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let value = answer.json();
+    assert_eq!(
+        keys(&value),
+        [
+            "checked_at",
+            "command",
+            "installed",
+            "latest",
+            "reason",
+            "state",
+        ],
+        "{value}"
+    );
+    assert_eq!(value["reason"], Value::Null, "a release is out: {value}");
+    assert_eq!(value["installed"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(
+        value["installed"]["changelog"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("# Changelog")),
+        "{}",
+        value["installed"]
+    );
+    assert_eq!(
+        value["latest"],
+        serde_json::json!({ "version": newer, "notes": notes, "sync_rules_changed": true }),
+        "{value}"
+    );
+    assert_eq!(value["state"], "outdated", "{value}");
+    assert!(
+        value["checked_at"]
+            .as_u64()
+            .is_some_and(|at| at > 1_700_000_000),
+        "seconds of the Unix epoch: {value}"
+    );
+    assert_eq!(value["command"], "engramma self update");
+    assert_eq!(
+        releases.api_requests().len(),
+        1,
+        "one check, on the loopback"
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+
+    // the check off: nothing is asked, and the state says so
+    let asked = releases.api_requests().len();
+    let mut command = stage.command(&["serve"]);
+    command.env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    let app = App::enter(&server);
+    let value = app.get(&format!("{ACCESS}/updates")).json();
+    assert_eq!(value["latest"], Value::Null, "{value}");
+    assert_eq!(value["state"], "off", "{value}");
+    assert_eq!(
+        value["reason"], "ENGRAMMA_NO_UPDATE_CHECK is set",
+        "why there is no `latest`: {value}"
+    );
+    assert_eq!(value["checked_at"], Value::Null, "{value}");
+    assert_eq!(value["command"], "engramma self update");
+    assert_eq!(
+        releases.api_requests().len(),
+        asked,
+        "nothing more was asked"
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+
+    // nothing learned: the API refuses, no check on record — the state
+    // says it, and the reason is the failure's own words
+    releases.set(Mode::Status(
+        403,
+        "{\"message\": \"API rate limit exceeded\"}".into(),
+    ));
+    let _ = std::fs::remove_file(stage.root.join("update-check.json"));
+    let mut command = stage.command(&["serve"]);
+    command.env("ENGRAMMA_UPDATE_API_URL", &api);
+    let server = Server::start_with(&stage, "serve", &mut command);
+    let value = App::enter(&server).get(&format!("{ACCESS}/updates")).json();
+    assert_eq!(value["state"], "failed", "{value}");
+    assert_eq!(value["reason"], "the releases API answered 403", "{value}");
+    assert_eq!(value["latest"], Value::Null, "{value}");
+    assert_eq!(value["checked_at"], Value::Null, "{value}");
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// The assistants the app lists are the ones `connect --status` lists:
+/// the same reading, under the same `HOME` and `PATH`, row for row. And
+/// no route touches a client: no file of theirs moves, no CLI of theirs
+/// runs.
+#[test]
+fn assistants_matches_connect_status() {
+    use machine::{Fake, Machine};
+    let m = Machine::new();
+    m.fake("claude", Fake::Claude);
+    m.folder(".cursor");
+    let stage = Stage::at(
+        common::test_dir(),
+        m.home.clone(),
+        m._dir.path().join("root"),
+    );
+    std::fs::create_dir_all(&stage.root).unwrap(/* t */);
+    let init = on_machine(&m, &stage, &["init"]);
+    assert!(init.status.success(), "`init`: {}", said(&init));
+    let connected = on_machine(&m, &stage, &["connect", "--yes"]);
+    assert!(
+        connected.status.success(),
+        "`connect --yes`: {}{}",
+        String::from_utf8_lossy(&connected.stdout),
+        said(&connected)
+    );
+    let files = [
+        m.home.join(".claude.json"),
+        m.home.join(".cursor").join("mcp.json"),
+    ];
+    let before: Vec<Option<Vec<u8>>> = files.iter().map(|f| std::fs::read(f).ok()).collect();
+    let calls = m.args_of("claude").len();
+
+    let mut command = stage.command(&["serve"]);
+    command
+        .env("PATH", &m.bin)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let answer = app.get(&format!("{ACCESS}/assistants"));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let clients = answer.json()["clients"].clone();
+    assert_eq!(
+        answer.json().as_object().map(|o| o.len()),
+        Some(1),
+        "the clients, and nothing else"
+    );
+    assert!(!clients.as_array().unwrap(/* t */).is_empty(), "{clients}");
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+
+    // the same computer, read by the CLI: the same rows
+    let shown = on_machine(&m, &stage, &["connect", "--status", "--json"]);
+    assert!(shown.status.success(), "{}", said(&shown));
+    let shown: Value = serde_json::from_slice(&shown.stdout).unwrap(/* t */);
+    assert_eq!(clients, shown["clients"], "the same reading, row for row");
+    // and nothing of theirs moved
+    let after: Vec<Option<Vec<u8>>> = files.iter().map(|f| std::fs::read(f).ok()).collect();
+    assert_eq!(before, after, "no client's file was written");
+    assert_eq!(m.args_of("claude").len(), calls, "no client's CLI ran");
+}
+
+/// The binary on the stage's root, on the machine of the `connect`
+/// suite: its `HOME`, its `PATH`, and the update check off — the same
+/// environment `Machine::cmd` lends a command.
+fn on_machine(m: &machine::Machine, stage: &Stage, args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_engramma"));
+    command
+        .arg("--root")
+        .arg(&stage.root)
+        .args(args)
+        .env("HOME", &m.home)
+        .env("PATH", &m.bin)
+        .env("TMPDIR", &m.tmp)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
+        .env_remove("ENGRAMMA_ROOT");
+    on_an_empty_computer(&mut command);
+    finish(command, args)
+}
+
+/// One walk through the other sections, on a root with no device list
+/// and no reviewers: each answers, and each refusal is in the one shape.
+#[test]
+fn the_access_routes_answer() {
+    let stage = Stage::new();
+    let grant = concede_read_propose(&stage);
+    let first = ask(&stage, "write");
+    // the check off: this walk never finds the network. And the computer
+    // is the stage's alone — `stage.command` takes away what would point
+    // a client's configuration out of its empty `HOME` — so nobody is
+    // connected here, whoever runs the suite
+    let mut command = stage.command(&["serve"]);
+    command.env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let read = |path: &str| -> Value { app.get(path).json() };
+
+    // the grants: the preset, the concession of the CLI and its tool, the
+    // request in the queue
+    let listed = read(&format!("{ACCESS}/grants"));
+    assert_eq!(
+        keys(&listed),
+        ["grants", "preset", "queue", "tools"],
+        "{listed}"
+    );
+    assert_eq!(listed["preset"], "libero", "{listed}");
+    let mine = concession(&listed, &grant);
+    assert_eq!(mine["cell"], "default", "{mine}");
+    assert_eq!(
+        mine["actions"],
+        serde_json::json!(["read", "propose"]),
+        "{mine}"
+    );
+    assert_eq!(mine["in_force"], true, "{mine}");
+    let tool = mine["subject"].as_str().unwrap(/* t */).to_string();
+    assert!(tool.starts_with("tool:"), "{tool}");
+    assert!(
+        listed["tools"]
+            .as_array()
+            .unwrap(/* t */)
+            .iter()
+            .any(|t| {
+                t["id"] == tool
+                    && t["label"] == "claude"
+                    && t["actor"] == "mcp:claude"
+                    && t["source"] == "manual"
+            }),
+        "{listed}"
+    );
+    let queue = listed["queue"].as_array().unwrap(/* t */);
+    assert_eq!(queue.len(), 1, "{listed}");
+    assert_eq!(queue[0]["id"], first, "{listed}");
+    assert_eq!(queue[0]["subject"], tool, "{listed}");
+    assert_eq!(
+        queue[0]["actions"],
+        serde_json::json!(["write"]),
+        "{listed}"
+    );
+    assert_eq!(queue[0]["closed"], Value::Null, "{listed}");
+
+    // approved: exactly what was asked — the actions of the request, and
+    // its own end, which is none
+    let answer = app.write(
+        &format!("{ACCESS}/asks/{first}/approve"),
+        r#"{"note":"for a week"}"#,
+    );
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let value = answer.json();
+    assert_eq!(value["done"], "granted", "{value}");
+    assert_eq!(value["kind"], "concedi", "{value}");
+    assert_eq!(value["actions"], serde_json::json!(["write"]), "{value}");
+    assert_eq!(value["until_ms"], Value::Null, "no other expiry: {value}");
+    let listed = read(&format!("{ACCESS}/grants"));
+    assert!(
+        listed["queue"].as_array().unwrap(/* t */).is_empty(),
+        "{listed}"
+    );
+    let given = listed["grants"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|g| g["answers"] == first)
+        .unwrap_or_else(|| panic!("the concession that answers the request: {listed}"));
+    assert_eq!(given["actions"], serde_json::json!(["write"]), "{given}");
+    assert_eq!(given["in_force"], true, "{given}");
+    assert_eq!(given["note"], "for a week", "{given}");
+    // a request is answered once: the CLI's refusal, with its words
+    let message = app
+        .write(&format!("{ACCESS}/asks/{first}/approve"), "{}")
+        .refusal(400, "BAD_REQUEST");
+    assert!(message.contains("already closed"), "{message}");
+
+    // a second request, denied: closed, and nothing granted
+    let second = ask(&stage, "delete");
+    assert_eq!(read(&format!("{ACCESS}/grants"))["queue"][0]["id"], second);
+    let answer = app.write(
+        &format!("{ACCESS}/asks/{second}/deny"),
+        r#"{"note":"not now"}"#,
+    );
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.json()["done"], "denied", "{}", answer.body);
+    assert_eq!(answer.json()["kind"], "nega", "{}", answer.body);
+    let listed = read(&format!("{ACCESS}/grants"));
+    assert!(
+        listed["queue"].as_array().unwrap(/* t */).is_empty(),
+        "{listed}"
+    );
+    assert!(
+        listed["grants"]
+            .as_array()
+            .unwrap(/* t */)
+            .iter()
+            .all(|g| g["answers"] != second),
+        "{listed}"
+    );
+
+    // what is not there: a request, a concession — 404, whoever asks
+    assert_eq!(
+        app.write(
+            &format!("{ACCESS}/asks/01AAAAAAAAAAAAAAAAAAAAAAAA/deny"),
+            "{}"
+        )
+        .refusal(404, "NOT_FOUND"),
+        "no such request"
+    );
+    assert_eq!(
+        app.write(
+            &format!("{ACCESS}/grants/01AAAAAAAAAAAAAAAAAAAAAAAA/revoke"),
+            "{}"
+        )
+        .refusal(404, "NOT_FOUND"),
+        "no such concession"
+    );
+    // a body that is no object: 400, in the one shape, before anything is read
+    for body in ["[]", "not json"] {
+        app.write(
+            &format!("{ACCESS}/grants/01AAAAAAAAAAAAAAAAAAAAAAAA/revoke"),
+            body,
+        )
+        .refusal(400, "BAD_REQUEST");
+    }
+
+    // the devices: no list, and none is born of the read
+    assert!(
+        !stage.root.join("devices.db").exists(),
+        "the stage has no device list"
+    );
+    let value = read(&format!("{ACCESS}/devices"));
+    assert_eq!(keys(&value), ["devices", "sync"], "{value}");
+    assert_eq!(value["devices"], serde_json::json!([]), "{value}");
+    assert_eq!(value["sync"], Value::Null, "{value}");
+    assert!(
+        !stage.root.join("devices.db").exists(),
+        "a read never creates the list"
+    );
+
+    // the reviewers: no file, nobody
+    assert_eq!(
+        read(&format!("{ACCESS}/reviewers")),
+        serde_json::json!({ "file": false, "reviewers": [] })
+    );
+
+    // the models: the ones this binary knows, none in the cell yet —
+    // and nothing wrong with a folder, so nothing to say
+    let value = read(&format!("{ACCESS}/models"));
+    assert_eq!(
+        keys(&value),
+        ["model_root", "models", "warnings"],
+        "{value}"
+    );
+    assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
+    assert!(
+        value["model_root"]
+            .as_str()
+            .is_some_and(|root| !root.is_empty()),
+        "{value}"
+    );
+    let models = value["models"].as_array().unwrap(/* t */);
+    assert!(!models.is_empty(), "{value}");
+    assert!(
+        models.iter().all(|m| m["id"].is_string()
+            && m["dim"].is_u64()
+            && m["downloaded"].is_boolean()
+            && m["state"].is_null()),
+        "{value}"
+    );
+    assert!(
+        !stage
+            .home
+            .join(".cache")
+            .join("engramma")
+            .join("models")
+            .exists(),
+        "the read creates no folder"
+    );
+
+    // the updates, with the check off
+    let value = read(&format!("{ACCESS}/updates"));
+    assert_eq!(value["state"], "off", "{value}");
+    assert_eq!(value["latest"], Value::Null, "{value}");
+    assert_eq!(value["checked_at"], Value::Null, "{value}");
+    assert_eq!(value["command"], "engramma self update");
+
+    // the assistants: this computer as `connect --status` reads it. The
+    // HOME of the stage is empty, and nothing points out of it, so nobody
+    // is connected — on any machine; a client whose CLI is in the PATH of
+    // the machine the suite runs on is found all the same, and listed —
+    // found, not connected. So the rows depend on the machine; their
+    // shape does not: the thirteen fields, each.
+    let value = read(&format!("{ACCESS}/assistants"));
+    assert_eq!(keys(&value), ["clients"], "{value}");
+    for row in value["clients"].as_array().unwrap(/* t */) {
+        assert_eq!(
+            keys(row),
+            [
+                "also_in",
+                "anonymous",
+                "binary_exists",
+                "connected",
+                "entry",
+                "error",
+                "file",
+                "grants",
+                "how",
+                "id",
+                "identity",
+                "name",
+                "via",
+            ],
+            "{row}"
+        );
+        assert_eq!(row["connected"], false, "no entry on an empty HOME: {row}");
+        assert_eq!(row["entry"], Value::Null, "{row}");
+        assert_eq!(row["file"], Value::Null, "{row}");
+    }
+
+    // the policy of another cell is not this server's to speak of
+    assert_eq!(
+        app.get("/api/v1/cells/ricette/policy")
+            .refusal(404, "NOT_FOUND"),
+        "no such cell"
+    );
+
+    // and a stranger hears of none of it
+    for path in [
+        "grants",
+        "devices",
+        "assistants",
+        "reviewers",
+        "models",
+        "updates",
+        "cells/default/policy",
+    ] {
+        get(&format!("{}/api/v1/{path}", server.base)).refusal(401, "UNAUTHORIZED");
+    }
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// A root with a device list and a shared cell: the devices as
+/// `devices list --json` lists them, and `sync` the row `sync status
+/// --json` gives for the cell this server serves.
+#[test]
+fn devices_come_from_the_list_and_the_sync_status() {
+    let stage = Stage::new();
+    for args in [&["devices", "init"][..], &["sync", "share", "default"][..]] {
+        let out = stage.run(args);
+        assert!(out.status.success(), "`{args:?}`: {}", said(&out));
+    }
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let value = app.get(&format!("{ACCESS}/devices")).json();
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+
+    let devices = value["devices"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no devices: {value}"));
+    assert_eq!(devices.len(), 1, "{value}");
+    assert_eq!(devices[0]["name"], "laptop", "{value}");
+    for short in ["device", "transport"] {
+        assert!(
+            devices[0][short].as_str().is_some_and(|s| s.len() == 8),
+            "{short}: {value}"
+        );
+    }
+    assert_eq!(
+        value["devices"],
+        cli_json(&stage, &["devices", "list", "--json"])["devices"],
+        "the same list"
+    );
+
+    let sync = value["sync"].clone();
+    assert_eq!(sync["cell"], "default", "{sync}");
+    assert_eq!(sync["epoch"], 0, "{sync}");
+    assert_eq!(sync["unsent"], 0, "{sync}");
+    assert_eq!(sync["waiting"], 0, "{sync}");
+    // what is pending is the head past the frontier — never below zero
+    let (head, frontier) = (
+        sync["head"].as_i64().unwrap(/* t */),
+        sync["frontier"].as_i64().unwrap(/* t */),
+    );
+    assert_eq!(
+        sync["pending"].as_i64(),
+        Some((head - frontier).max(0)),
+        "{sync}"
+    );
+    let status = cli_json(&stage, &["sync", "status", "--json"]);
+    assert_eq!(
+        status["cells"],
+        serde_json::json!([sync]),
+        "the same row the CLI prints"
+    );
+}
+
+/// The guards of a write hold on the grants as on the memory: a stranger's
+/// write is 401 before anything is read of it; a session without the
+/// request's own `Origin` is 403; with it but without the CSRF token, 403
+/// too. And no act is written either way.
+#[test]
+fn a_stranger_cannot_write_the_grants() {
+    let stage = Stage::new();
+    let grant = concede_read_propose(&stage);
+    let request = ask(&stage, "write");
+    let before = acts(&stage.root).len();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let writes = [
+        format!("{ACCESS}/grants/{grant}/revoke"),
+        format!("{ACCESS}/grants/{grant}/restrict"),
+        format!("{ACCESS}/asks/{request}/approve"),
+        format!("{ACCESS}/asks/{request}/deny"),
+    ];
+    for path in &writes {
+        let url = format!("{}{path}", server.base);
+        // no session at all: the 401 of the gate, whatever the path holds
+        let message = post(&url, &[]).refusal(401, "UNAUTHORIZED");
+        assert!(message.starts_with("No session"), "{path}: {message}");
+        // a session, and no guard of a write
+        send(&url, &[("Cookie", app.cookie.as_str())], "{}").refusal(403, "FORBIDDEN");
+        // …or the `Origin` without the CSRF token
+        let message = send(
+            &url,
+            &[
+                ("Cookie", app.cookie.as_str()),
+                ("Origin", app.base.as_str()),
+                ("Content-Type", "application/json"),
+            ],
+            "{}",
+        )
+        .refusal(403, "FORBIDDEN");
+        assert!(message.contains("CSRF"), "{path}: {message}");
+    }
+    assert_eq!(
+        acts(&stage.root).len(),
+        before,
+        "nothing was written on any of them"
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// The policy is the served cell's alone: a `PUT` under another cell's
+/// name is 404 — every guard of the write in place — and the policy of the
+/// cell served does not move.
+#[test]
+fn another_cells_policy_is_not_writable() {
+    let stage = Stage::new();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+
+    let answer = app.put(
+        "/api/v1/cells/ricette/policy",
+        r#"{"write":"auto","reviewer":"bravo"}"#,
+    );
+    assert_eq!(
+        answer.refusal(404, "NOT_FOUND"),
+        "no such cell",
+        "{}",
+        answer.body
+    );
+    let value = app.get(&format!("{API}/policy")).json();
+    assert_eq!(
+        value["set"], false,
+        "the served cell kept its policy: {value}"
+    );
+    assert_eq!(value["policy"]["write"], "off", "{value}");
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    assert_eq!(
+        bare(&stage).policy().unwrap(/* t */),
+        None,
+        "no document was written"
+    );
+}
+
+/// The kinds of operation a write on the cell leaves behind.
+const A_WRITE_LEAVES: [&str; 4] = ["decide", "restore", "revert_decision", "set_policy"];
+
+/// An unknown key in the body of a write is 400, in the one shape, on
+/// every route that writes — and nothing is written. A body whose fields
+/// are all optional is where a misspelt key would change meaning
+/// (`actons` for `actions`), so there the rule matters most; the policy,
+/// which takes a free object, is the control: it always refused a key
+/// the policy does not have.
+#[test]
+fn an_unknown_key_writes_nothing() {
+    let stage = prepared();
+    let cell = bare(&stage);
+    // a note with a version to restore, a proposal to decide, a
+    // concession to restrict, a request to answer
+    let rome = note("Claudio lived in Rome.", &[], "cli");
+    cell.put_note(&rome, "test").unwrap(/* t */);
+    cell.patch_note(
+        &rome.id,
+        &NotePatch {
+            body: Some("Claudio lived in Milan.".into()),
+            ..Default::default()
+        },
+        "test",
+    )
+    .unwrap(/* t */);
+    let queued = propose(
+        &cell,
+        note("Claudio skis in the Dolomites.", &[], PROPOSER),
+        ProposalMode::New,
+    );
+    let grant = concede_read_propose(&stage);
+    let request = ask(&stage, "write");
+    // what the cell and the registry hold, before: the operations of the
+    // kinds a write leaves (a decide, a restore, a revert, a policy), the
+    // acts, the policy itself
+    let written = |cell: &Cell| -> Vec<String> {
+        cell.ops()
+            .unwrap(/* t */)
+            .into_iter()
+            .map(|op| op.kind.as_str().to_string())
+            .filter(|kind| A_WRITE_LEAVES.contains(&kind.as_str()))
+            .collect()
+    };
+    let ops = written(&cell);
+    let act_count = acts(&stage.root).len();
+    let policy = cell.policy().unwrap(/* t */);
+    // the fixtures are in: the server opens the cell on its own
+    drop(cell);
+
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    // a VALID body of each write, and one key that is not its own
+    let extra = r#", "not_a_key": true"#;
+    let writes = [
+        (
+            format!("{API}/proposals/{queued}/decision"),
+            format!(r#"{{"decision": "accept"{extra}}}"#),
+        ),
+        (
+            format!("{API}/notes/{}/restore", rome.id),
+            format!(r#"{{"version": 1{extra}}}"#),
+        ),
+        (
+            format!("{API}/decisions/01AAAAAAAAAAAAAAAAAAAAAAAA/revert"),
+            format!(r#"{{"reason": "a change of mind"{extra}}}"#),
+        ),
+        (
+            format!("{API}/decisions/revert"),
+            format!(r#"{{"dry_run": true, "by": "user@app"{extra}}}"#),
+        ),
+        (
+            format!("{ACCESS}/grants/{grant}/restrict"),
+            format!(r#"{{"actions": ["read"]{extra}}}"#),
+        ),
+        (
+            format!("{ACCESS}/grants/{grant}/revoke"),
+            format!(r#"{{"note": "why"{extra}}}"#),
+        ),
+        (
+            format!("{ACCESS}/asks/{request}/approve"),
+            format!(r#"{{"note": "why"{extra}}}"#),
+        ),
+        (
+            format!("{ACCESS}/asks/{request}/deny"),
+            format!(r#"{{"note": "why"{extra}}}"#),
+        ),
+    ];
+    for (path, body) in &writes {
+        let message = app.write(path, body).refusal(400, "BAD_REQUEST");
+        assert!(
+            message.contains("unknown field") && message.contains("not_a_key"),
+            "{path}: {message}"
+        );
+    }
+    // the control: the policy takes a free object, and refuses a key it
+    // does not have — as it always did
+    let message = app
+        .put(
+            &format!("{API}/policy"),
+            r#"{"write": "propose", "not_a_key": true}"#,
+        )
+        .refusal(400, "BAD_REQUEST");
+    assert!(
+        message.contains("not_a_key") && message.contains("not a policy field"),
+        "{message}"
+    );
+
+    // nothing was written — read from the cell and the registry once the
+    // server is gone: no operation, no act, the policy as it was, and
+    // the proposal still waiting
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    let cell = bare(&stage);
+    assert_eq!(written(&cell), ops, "no operation on the cell");
+    assert_eq!(acts(&stage.root).len(), act_count, "no act in the registry");
+    assert_eq!(
+        cell.policy().unwrap(/* t */),
+        policy,
+        "the policy is as it was"
+    );
+    assert_eq!(
+        cell.get(&queued).unwrap(/* t */).status,
+        Status::Quarantined,
+        "the proposal still waits"
+    );
+}
+
+/// What is not a restriction is refused, and no act is appended. A key
+/// that is not one of the body's is unknown — never read as "no
+/// actions", a restriction the registry would take and that would change
+/// nothing; and a restriction that names neither actions nor an expiry
+/// is refused before the registry is asked. What names something is
+/// still a restriction, and a date that is not one keeps the CLI's words.
+#[test]
+fn an_empty_restriction_is_refused() {
+    let stage = Stage::new();
+    let grant = concede_read_propose(&stage);
+    let before = acts(&stage.root).len();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/grants/{grant}/restrict");
+
+    // the misspelt key: unknown, by its name
+    let message = app
+        .write(&path, r#"{"actons": ["read"]}"#)
+        .refusal(400, "BAD_REQUEST");
+    assert!(
+        message.contains("unknown field") && message.contains("actons"),
+        "{message}"
+    );
+
+    // a restriction that names neither actions nor an expiry: `never` and
+    // an empty `until`, like an absent one, name none
+    for body in [
+        "{}",
+        r#"{"note": "why"}"#,
+        r#"{"until": ""}"#,
+        r#"{"until": "never"}"#,
+    ] {
+        let message = app.write(&path, body).refusal(400, "BAD_REQUEST");
+        assert_eq!(
+            message, "a restriction names actions, an expiry, or both",
+            "{body}"
+        );
+    }
+    // a date that is not one is the CLI's own refusal
+    let message = app
+        .write(&path, r#"{"until": "soon"}"#)
+        .refusal(400, "BAD_REQUEST");
+    assert!(message.contains("is not a date"), "{message}");
+
+    // the registry holds no new act, and the concession is as it was
+    assert_eq!(acts(&stage.root).len(), before, "no act was appended");
+    let listed = app.get(&format!("{ACCESS}/grants")).json();
+    let mine = concession(&listed, &grant);
+    assert_eq!(
+        mine["actions"],
+        serde_json::json!(["read", "propose"]),
+        "{mine}"
+    );
+    assert_eq!(mine["in_force"], true, "{mine}");
+
+    // and what names something is still a restriction: the one real act
+    let answer = app.write(&path, r#"{"actions": ["read"]}"#);
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(acts(&stage.root).len(), before + 1, "the one real act");
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// A model folder the binary cannot read is said in the answer, and
+/// nowhere else: `GET /models` names it in `warnings`, it is not in the
+/// list, the rest of the answer is as it was — and the server prints
+/// nothing, a read route not being one to print. The CLI still says the
+/// same line on stderr, where it always did.
+#[test]
+fn a_broken_model_folder_is_named_in_warnings() {
+    let dir = common::test_dir();
+    let models = dir.path().join("models");
+    std::fs::create_dir_all(models.join("broken")).unwrap(/* t */);
+    std::fs::write(
+        models.join("broken").join("manifest.json"),
+        "{ not a manifest",
+    )
+    .unwrap(/* t */);
+    let stage = Stage::new();
+    let mut command = stage.command(&["serve"]);
+    command
+        .env("ENGRAMMA_MODEL_DIR", &models)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+
+    let answer = app.get(&format!("{ACCESS}/models"));
+    // the server said nothing on stderr: a read route does not print (the
+    // file is kept: the stop takes the server)
+    let err = server.err.clone();
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    let on_stderr = stderr_of(&err);
+    assert!(
+        on_stderr.is_empty(),
+        "a read route does not print: {on_stderr}"
+    );
+
+    // it is said in the answer instead
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let value = answer.json();
+    assert_eq!(
+        keys(&value),
+        ["model_root", "models", "warnings"],
+        "{value}"
+    );
+    assert_eq!(value["model_root"], models.display().to_string(), "{value}");
+    let warnings = value["warnings"].as_array().unwrap(/* t */);
+    assert_eq!(warnings.len(), 1, "{value}");
+    let warning = warnings[0].as_str().unwrap(/* t */);
+    assert!(
+        warning.starts_with("engramma: broken: ") && warning.contains("manifest"),
+        "{warning}"
+    );
+    // the builtin models are the list; the broken folder is not a model
+    let listed = value["models"].as_array().unwrap(/* t */);
+    assert!(
+        listed.iter().all(|m| m["id"] != "broken") && !listed.is_empty(),
+        "{value}"
+    );
+
+    // and the CLI says that same line on stderr, and still lists the rest
+    let mut cli = stage.command(&["model", "list"]);
+    cli.env("ENGRAMMA_MODEL_DIR", &models)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+    let out = finish(cli, &["model", "list"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        said(&out).contains(warning),
+        "the CLI's own line on stderr: {}",
+        said(&out)
+    );
 }

@@ -87,6 +87,7 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         base: serving.base.clone(),
         cell: opts.cell,
         cell_name: opts.cell_name,
+        root: opts.root.to_path_buf(),
     });
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;

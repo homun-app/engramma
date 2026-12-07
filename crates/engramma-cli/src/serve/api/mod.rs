@@ -15,13 +15,22 @@
 //! the engine's types and never through the engine's own serialization:
 //! the engine stays free to change.
 //!
+//! The other sections of the app — grants, devices, assistants, settings,
+//! updates — are two more files, [`grants`] and [`system`], merged the
+//! same way. They read the root rather than the cell (the registry of the
+//! grants, `reviewers.yaml`, this computer), through the functions the
+//! CLI shares with them, on the same thread off the runtime
+//! ([`blocking`]).
+//!
 //! The handlers live in this folder; where they sit is
 //! [`super::router`]'s — the fence, where `/api/` begins, and the
 //! registration of the fallbacks, in the order the rule needs.
 
 mod decisions;
+mod grants;
 mod memory;
 mod query;
+mod system;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -106,6 +115,9 @@ pub(super) fn v1() -> Router<Arc<State>> {
         // axum 0.8 does not nest under a path that carries a parameter
         .merge(memory::routes())
         .merge(decisions::routes())
+        // v0.7.1: the other sections of the app
+        .merge(grants::routes())
+        .merge(system::routes())
 }
 
 /// What the app asks first: the CSRF token of its session, and who acts.
@@ -259,9 +271,36 @@ where
     ApiError: From<E>,
 {
     let cell = cell.clone();
-    match tokio::task::spawn_blocking(move || work(cell)).await {
+    off_the_runtime(move || work(cell), "the engine could not answer").await
+}
+
+/// v0.7.1: work that may block and does not touch the cell — the registry
+/// of the grants, `connect`'s reading of this computer, the update check
+/// — on a thread of its own, as [`engine`] does: the runtime never waits,
+/// and a panic is 500 `ENGINE`. `work` answers with an error
+/// [`ApiError`] knows (the CLI's, the engine's).
+pub(super) async fn blocking<T, E, F>(work: F) -> Result<T, ApiError>
+where
+    F: FnOnce() -> Result<T, E> + Send + 'static,
+    T: Send + 'static,
+    E: Send + 'static,
+    ApiError: From<E>,
+{
+    off_the_runtime(work, "the server could not answer").await
+}
+
+/// The thread both roads take: a closure that may block, off the runtime;
+/// one that panics is 500 `ENGINE`, with `died` as its words.
+async fn off_the_runtime<T, E, F>(work: F, died: &'static str) -> Result<T, ApiError>
+where
+    F: FnOnce() -> Result<T, E> + Send + 'static,
+    T: Send + 'static,
+    E: Send + 'static,
+    ApiError: From<E>,
+{
+    match tokio::task::spawn_blocking(work).await {
         Ok(answer) => answer.map_err(ApiError::from),
-        Err(_) => Err(ApiError::engine("the engine could not answer")),
+        Err(_) => Err(ApiError::engine(died)),
     }
 }
 

@@ -419,6 +419,7 @@ struct NoteDetailOut {
 
 /// `{ "version": n }`: the body of a restore.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RestoreBody {
     version: i64,
 }

@@ -47,6 +47,13 @@ pub struct Release {
     /// The `sync-rules` line of the notes, when the notes carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_rules: Option<u64>,
+    /// v0.7.1: the notes of the release, as GitHub holds them (`body`) —
+    /// what the app shows of a version that is out. `None` when the
+    /// release has none; cut to 64 KiB where the API is read. A file of
+    /// the cache written before this field has no `notes`: it reads all
+    /// the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
     /// Where the shell installer of this release downloads from, when the
     /// release has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +145,7 @@ mod tests {
             tag: format!("v{version}"),
             prerelease,
             sync_rules: None,
+            notes: None,
             installer: installer.then(|| format!("https://x/{version}/installer.sh")),
         }
     }
