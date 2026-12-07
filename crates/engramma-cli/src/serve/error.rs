@@ -57,7 +57,7 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        super::api::json(
+        super::json(
             self.status,
             serde_json::json!({
                 "error": { "code": self.code, "message": self.message },

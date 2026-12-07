@@ -2,10 +2,11 @@
 
 //! v0.7.1-a: the routes of `engramma serve` — the way in (`/enter`), the
 //! mint (`/mint`), what the app asks first and what this server serves
-//! (`/api/v1`) — with the boundary of the API and the one builder of its
-//! JSON bodies. Routes only: the layout — the fence, where `/api/`
-//! begins, the two fallbacks and the rule they share — is
-//! [`super::router`].
+//! (`/api/v1`) — with the boundary of the API: the rule that under
+//! `/api/` nobody hears anything without being in, and the two fallbacks
+//! that keep it. The handlers live here; where they sit is
+//! [`super::router`]'s — the fence, where `/api/` begins, and the
+//! registration of the fallbacks, in the order the rule needs.
 
 use std::sync::Arc;
 
@@ -18,10 +19,9 @@ use axum::routing::get;
 
 use crate::review::same_secret;
 
-use super::command::Serving;
 use super::error::ApiError;
 use super::session::{self, Person};
-use super::{State, under_api};
+use super::{Serving, State, json, under_api};
 
 // ---------------------------------------------------------------------------
 // the routes
@@ -147,16 +147,4 @@ pub(super) async fn wrong_method(
 ) -> Result<ApiError, ApiError> {
     person_if_under_api(&mut parts, &state).await?;
     Ok(ApiError::wrong_method())
-}
-
-/// The one builder of the API's JSON bodies, the answers and the errors
-/// both: the body, with its content type (axum's `Json` is behind the
-/// `json` feature, which the workspace leaves off).
-pub(super) fn json(status: StatusCode, value: serde_json::Value) -> Response {
-    (
-        status,
-        [(header::CONTENT_TYPE, "application/json")],
-        value.to_string(),
-    )
-        .into_response()
 }

@@ -67,9 +67,6 @@ fn hostname() -> String {
 mod tests {
     use super::*;
 
-    use engramma_sync::device::DeviceKey;
-    use engramma_sync::registry::DeviceRegistry;
-
     /// A fresh root.
     fn root() -> tempfile::TempDir {
         tempfile::tempdir().unwrap(/* t */)

@@ -2083,7 +2083,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 .map_err(|e| CliError::internal(format!("review: {e}")))
         }
         Command::Serve { port, listen } => {
-            let listen = serve::command::loopback_only(*listen).map_err(CliError::usage)?;
+            let listen = serve::loopback_only(*listen).map_err(CliError::usage)?;
             let r = root(cli);
             // one server for a root: said before anything is bound
             if let Some(first) = serve::discovery::live(&r) {

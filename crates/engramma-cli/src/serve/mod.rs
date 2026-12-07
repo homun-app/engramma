@@ -31,31 +31,34 @@
 //! process. The requests of the tools (RFC 9421) arrive with the next
 //! tasks.
 //!
-//! The parts, each in a file of its own: `api` — the routes, the boundary
-//! of `/api/` and the one builder of JSON bodies; `session` — the gate;
-//! `error` — the one shape of every error; `discovery` — the file that
-//! says a server is there; `command` — the two subcommands, `serve` and
-//! `app`, with what they ask and what they say; `device` — what this
-//! computer is called. Here stays what holds them together: the state,
-//! the router, and the fence.
+//! The parts, each in a file of its own, each taking from here what it
+//! shares with the others: `api` — the routes, with the boundary of
+//! `/api/`; `session` — the gate; `error` — the one shape of every
+//! error; `discovery` — the file that says a server is there; `command` —
+//! the two subcommands, `serve` and `app`, with what they say; `device` —
+//! what this computer is called. This is the shell, then: what they share
+//! — the state and what a server hands over, the builder of JSON bodies,
+//! the address a server accepts — and what holds them together, the
+//! router and the fence.
 
 mod api;
 pub(crate) mod command;
 mod device;
 pub(crate) mod discovery;
-pub(crate) mod error;
-pub(crate) mod session;
+mod error;
+mod session;
 
 #[cfg(test)]
 mod testkit;
 #[cfg(test)]
 mod tests;
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Request, State as AxumState};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
@@ -70,6 +73,10 @@ const CSP: &str = concat!(
     "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; ",
     "base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
 );
+
+// ---------------------------------------------------------------------------
+// what the parts share
+// ---------------------------------------------------------------------------
 
 /// The shared state of the server.
 pub(crate) struct State {
@@ -88,6 +95,65 @@ pub(crate) struct State {
     /// `http://[::1]:<port>`: every way in handed out is written on it.
     base: String,
 }
+
+/// What a server that is up hands over: where it is, and a way in.
+pub(crate) struct Serving {
+    /// `http://127.0.0.1:<port>` or `http://[::1]:<port>`: the address
+    /// bound.
+    pub base: String,
+    /// `{base}/api/v1`: where the API is.
+    pub api: String,
+    /// `{base}/enter?token=<token>`: good once, then it is the cookie's.
+    pub entry: String,
+}
+
+impl Serving {
+    /// A server at `base` (its `http://…` address, with the port), and a
+    /// fresh entry token.
+    fn new(base: &str, token: &str) -> Self {
+        Self {
+            base: base.to_string(),
+            api: format!("{base}/api/v1"),
+            entry: format!("{base}/enter?token={token}"),
+        }
+    }
+}
+
+/// The one builder of the API's JSON bodies, the answers and the errors
+/// both: the body, with its content type (axum's `Json` is behind the
+/// `json` feature, which the workspace leaves off).
+fn json(status: StatusCode, value: serde_json::Value) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        value.to_string(),
+    )
+        .into_response()
+}
+
+/// The address to listen on: the one given, when it is `127.0.0.1` or
+/// `::1`; `127.0.0.1` when none is. Anything else is refused — no option
+/// widens this in this phase: the memory stays on this computer. The two
+/// are the ones the fence answers to ([`session::host_is_local`]): another
+/// loopback address would start a server that refuses every request.
+pub(crate) fn loopback_only(listen: Option<IpAddr>) -> Result<IpAddr, String> {
+    match listen {
+        None => Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        Some(ip)
+            if ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST) =>
+        {
+            Ok(ip)
+        }
+        Some(ip) => Err(format!(
+            "--listen {ip}: serve listens on the loopback only (127.0.0.1 or ::1) — \
+             the memory stays on this computer"
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// the router
+// ---------------------------------------------------------------------------
 
 /// The API, behind the fence: `/enter`, `/mint` and `/api/v1/…`.
 pub(crate) fn router(state: Arc<State>) -> Router {

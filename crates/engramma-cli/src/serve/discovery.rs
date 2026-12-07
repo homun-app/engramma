@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::command::{Serving, loopback_only};
+use super::{Serving, loopback_only};
 
 /// The name of the file, in the data root.
 const FILE: &str = "serve.json";
@@ -139,10 +139,10 @@ pub(crate) fn write(root: &Path, about: &Discovery) -> std::io::Result<()> {
 
 /// The server of this root, if one is there: the file parses, its
 /// `listen` is one of the two loopbacks a server binds
-/// ([`super::command::loopback_only`]), its `pid` is alive, and its port
-/// answers on that address — that one, and no other. Anything else is
-/// `None`: an address the server would refuse, a dead pid, a port nobody
-/// answers on, a file that is not one of ours.
+/// ([`super::loopback_only`]), its `pid` is alive, and its port answers
+/// on that address — that one, and no other. Anything else is `None`: an
+/// address the server would refuse, a dead pid, a port nobody answers on,
+/// a file that is not one of ours.
 pub(crate) fn live(root: &Path) -> Option<Discovery> {
     let found = read(root)?;
     // the address is read, never trusted: one the server itself would

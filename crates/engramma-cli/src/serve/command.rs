@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! v0.7.1-a: the two subcommands — `engramma serve` ([`run`]) and
-//! `engramma app` ([`app`]): what they ask before they start, the server
-//! they run, and what they say once it is up.
+//! `engramma app` ([`app`]): the server they run, and what they say once
+//! it is up. What is asked before a server starts is the shell's
+//! ([`super::loopback_only`]).
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::review::random_hex;
 
+use super::Serving;
 use super::State;
 use super::device::device_label;
 use super::discovery::{self, Discovery};
@@ -28,34 +30,11 @@ use super::session::Sessions;
 pub(crate) struct Opts<'a> {
     /// The data root: the cell lives there, and so does `serve.json`.
     pub root: &'a Path,
-    /// The loopback address to bind — checked by [`loopback_only`], or
-    /// chosen by [`app`].
+    /// The loopback address to bind — checked by [`super::loopback_only`],
+    /// or chosen by [`app`].
     pub listen: IpAddr,
     /// The port to bind: any free one when left out.
     pub port: Option<u16>,
-}
-
-/// What a server that is up hands over: where it is, and a way in.
-pub(crate) struct Serving {
-    /// `http://127.0.0.1:<port>` or `http://[::1]:<port>`: the address
-    /// bound.
-    pub base: String,
-    /// `{base}/api/v1`: where the API is.
-    pub api: String,
-    /// `{base}/enter?token=<token>`: good once, then it is the cookie's.
-    pub entry: String,
-}
-
-impl Serving {
-    /// A server at `base` (its `http://…` address, with the port), and a
-    /// fresh entry token.
-    pub(super) fn new(base: &str, token: &str) -> Self {
-        Self {
-            base: base.to_string(),
-            api: format!("{base}/api/v1"),
-            entry: format!("{base}/enter?token={token}"),
-        }
-    }
 }
 
 /// Start the server of a data root, and serve until Ctrl-C or SIGTERM.
@@ -209,29 +188,8 @@ fn open_browser(url: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// what the CLI asks before, and says
+// what the CLI says
 // ---------------------------------------------------------------------------
-
-/// The address to listen on: the one given, when it is `127.0.0.1` or
-/// `::1`; `127.0.0.1` when none is. Anything else is refused — no option
-/// widens this in this phase: the memory stays on this computer. The two
-/// are the ones the fence answers to ([`super::session::host_is_local`]):
-/// another loopback address would start a server that refuses every
-/// request.
-pub(crate) fn loopback_only(listen: Option<IpAddr>) -> Result<IpAddr, String> {
-    match listen {
-        None => Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-        Some(ip)
-            if ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST) =>
-        {
-            Ok(ip)
-        }
-        Some(ip) => Err(format!(
-            "--listen {ip}: serve listens on the loopback only (127.0.0.1 or ::1) — \
-             the memory stays on this computer"
-        )),
-    }
-}
 
 /// What a second `serve` on a root hears: the first is there, where the
 /// file says — and the pid — stop it, or let `app` in.
@@ -254,9 +212,6 @@ mod tests {
     /// How long one call of `app` has, when it is meant to come back.
     const ASK: Duration = Duration::from_secs(10);
 
-    /// The port the loopback names quote: nothing binds it.
-    const PORT: u16 = 41_723;
-
     /// A fresh root.
     fn root() -> tempfile::TempDir {
         tempfile::tempdir().unwrap(/* t */)
@@ -264,8 +219,6 @@ mod tests {
 
     #[test]
     fn app_reuses_the_server_the_file_names_and_starts_nothing() {
-        use super::app;
-
         let root = root();
         let ours = canned(SocketAddr::new(FOUR, 0), mint_on(OTHER));
         write(root.path(), &about(FOUR, ours.addr.port())).unwrap(/* t */);
@@ -306,40 +259,5 @@ mod tests {
             "already serving this root at http://[::1]:4101/ (pid 7): \
              stop it first, or reuse it with `engramma app`"
         );
-    }
-
-    /// v0.7.1-a: the addresses `serve` accepts are exactly the ones its fence
-    /// answers to — an address the fence refuses would start a server that
-    /// refuses everything.
-    #[test]
-    fn the_addresses_serve_accepts_are_the_ones_the_fence_answers() {
-        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-
-        for ip in [
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            IpAddr::V6(Ipv6Addr::LOCALHOST),
-        ] {
-            assert_eq!(loopback_only(Some(ip)), Ok(ip), "{ip}");
-            let host = SocketAddr::new(ip, PORT).to_string();
-            assert!(
-                super::super::session::host_is_local(&host, PORT),
-                "the fence answers to {host}"
-            );
-        }
-        for address in ["127.0.0.2", "::", "0.0.0.0", "192.0.2.1"] {
-            let ip: IpAddr = address.parse().unwrap(/* t */);
-            let refused = loopback_only(Some(ip)).unwrap_err();
-            assert!(
-                refused.contains("loopback") && refused.contains(address),
-                "{refused}"
-            );
-            let host = SocketAddr::new(ip, PORT).to_string();
-            assert!(
-                !super::super::session::host_is_local(&host, PORT),
-                "and the fence does not answer to {host}"
-            );
-        }
-        // nothing asked: 127.0.0.1
-        assert_eq!(loopback_only(None), Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)));
     }
 }
