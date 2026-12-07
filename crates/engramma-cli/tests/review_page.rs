@@ -55,12 +55,18 @@ impl Drop for Server {
     }
 }
 
-/// The no-redirect agent every raw assertion shares.
+/// The no-redirect agent every raw assertion shares. It goes straight to
+/// the loopback server — a proxy of the environment would otherwise be
+/// handed the token of the entry address — and waits for no answer
+/// longer than 10 s: a server that takes a request and never answers it
+/// must fail the suite, not hang it.
 fn still() -> ureq::Agent {
     ureq::Agent::config_builder()
         .max_redirects(0)
         // 4xx/5xx arrive as plain responses: every guard has its own test
         .http_status_as_error(false)
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
         .build()
         .new_agent()
 }
@@ -153,11 +159,14 @@ impl Server {
     }
 
     /// A client that already entered: the cookie travels on every request
-    /// by hand (no reliance on the client library's cookie behavior).
+    /// by hand (no reliance on the client library's cookie behavior). Its
+    /// agent is made as `still`: straight to the loopback, never for good.
     fn client(&self) -> Client {
         let agent = ureq::Agent::config_builder()
             .max_redirects(0)
             .http_status_as_error(false)
+            .proxy(None)
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
             .build()
             .new_agent();
         let r = agent

@@ -20,11 +20,17 @@ use serde_json::Value;
 // ---------------------------------------------------------------------------
 
 /// The no-redirect agent: every guard has its own test, and a redirect
-/// followed silently would hide the very thing under test.
+/// followed silently would hide the very thing under test. It goes
+/// straight to the loopback server — a proxy of the environment would
+/// otherwise be handed the bearers these tests send — and waits for no
+/// answer longer than 10 s: a server that takes a request and never
+/// answers it must fail the suite, not hang it.
 fn still() -> ureq::Agent {
     ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
         .build()
         .new_agent()
 }
