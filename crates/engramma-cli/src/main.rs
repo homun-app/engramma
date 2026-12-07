@@ -2083,18 +2083,20 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 .map_err(|e| CliError::internal(format!("review: {e}")))
         }
         Command::Serve { port, listen } => {
-            let listen = serve::loopback_only(*listen).map_err(CliError::usage)?;
+            let listen = serve::command::loopback_only(*listen).map_err(CliError::usage)?;
             let r = root(cli);
             // one server for a root: said before anything is bound
             if let Some(first) = serve::discovery::live(&r) {
-                return Err(CliError::already_serving(serve::already_serving(&first)));
+                return Err(CliError::already_serving(serve::command::already_serving(
+                    &first,
+                )));
             }
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
                 .map_err(|e| CliError::internal(format!("tokio: {e}")))?;
-            rt.block_on(serve::run(
-                serve::Opts {
+            rt.block_on(serve::command::run(
+                serve::command::Opts {
                     root: &r,
                     listen,
                     port: *port,
@@ -2103,7 +2105,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             ))
             .map_err(|e| CliError::internal(format!("serve: {e}")))
         }
-        Command::App { port, no_open } => serve::app(&root(cli), *port, *no_open)
+        Command::App { port, no_open } => serve::command::app(&root(cli), *port, *no_open)
             .map_err(|e| CliError::internal(format!("app: {e}"))),
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),

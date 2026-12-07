@@ -14,7 +14,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use super::session::Sessions;
-use super::{State, loopback_only, router};
+use super::{State, router};
 
 /// The port the state names: nothing binds it, every header quotes it.
 const PORT: u16 = 41_723;
@@ -758,43 +758,4 @@ async fn capabilities_say_what_this_server_serves() {
             "connection": { "id": "local", "label": LABEL },
         })
     );
-}
-
-// ---------------------------------------------------------------------------
-// the addresses
-// ---------------------------------------------------------------------------
-
-/// v0.7.1-a: the addresses `serve` accepts are exactly the ones its fence
-/// answers to — an address the fence refuses would start a server that
-/// refuses everything.
-#[test]
-fn the_addresses_serve_accepts_are_the_ones_the_fence_answers() {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-
-    for ip in [
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-    ] {
-        assert_eq!(loopback_only(Some(ip)), Ok(ip), "{ip}");
-        let host = SocketAddr::new(ip, PORT).to_string();
-        assert!(
-            super::session::host_is_local(&host, PORT),
-            "the fence answers to {host}"
-        );
-    }
-    for address in ["127.0.0.2", "::", "0.0.0.0", "192.0.2.1"] {
-        let ip: IpAddr = address.parse().unwrap(/* t */);
-        let refused = loopback_only(Some(ip)).unwrap_err();
-        assert!(
-            refused.contains("loopback") && refused.contains(address),
-            "{refused}"
-        );
-        let host = SocketAddr::new(ip, PORT).to_string();
-        assert!(
-            !super::session::host_is_local(&host, PORT),
-            "and the fence does not answer to {host}"
-        );
-    }
-    // nothing asked: 127.0.0.1
-    assert_eq!(loopback_only(None), Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)));
 }
