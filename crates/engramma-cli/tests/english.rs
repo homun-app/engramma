@@ -31,7 +31,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use engramma_core::cell::proposals::{ProposalInput, ProposalMode, ProposeContext};
+use engramma_core::cell::proposals::{
+    DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext,
+};
 use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::{Cell, Confidence, NotePatch, Status};
 
@@ -2378,6 +2380,31 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
         .arg(root)
         .args(["serve"])
         .env("HOME", &home);
+    // v0.7.1: a decision whose content was purged — the registry forgot it
+    // with the note; by its whole id the engine still answers
+    let purged = propose(
+        root,
+        "Alan Turing worked at Bletchley Park.",
+        ProposalMode::New,
+        None,
+        None,
+    );
+    let purged_op = {
+        let cell = open(root);
+        let op = cell
+            .decide(
+                &ulid(&purged),
+                &DecisionInput {
+                    action: DecisionAction::Accept { edited: None },
+                    reason: None,
+                    review: None,
+                },
+                "cli",
+            )
+            .unwrap(/* t */);
+        cell.purge(&ulid(&purged), "a test", "cli").unwrap(/* t */);
+        op
+    };
     let server = Server::spawn(&mut cmd, dir, "serve", false);
     let banner = server.line();
     gate.text("serve · stdout (the banner)", &banner);
@@ -2662,8 +2689,33 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     let (status, _, body) = post(&agent, &decide, &write, "{\"decision\":\"reject\"}");
     assert_eq!(status, 409, "serve · a decision, refused twice: {body}");
     gate.text("serve · a decision, refused twice", &body);
+    // a well-formed id that was never proposed: no such proposal
+    let never = format!("{memory}/proposals/01AAAAAAAAAAAAAAAAAAAAAAAA/decision");
+    let (status, _, body) = post(&agent, &never, &write, "{\"decision\":\"accept\"}");
+    assert_eq!(status, 404, "serve · a proposal that never existed: {body}");
+    gate.text("serve · a proposal that never existed", &body);
+    // …and a decision that never existed, by its whole id: no such decision
+    let never_a_decision = format!("{memory}/decisions/01AAAAAAAAAAAAAAAAAAAAAAAA/revert");
+    let (status, _, body) = post(
+        &agent,
+        &never_a_decision,
+        &write,
+        "{\"reason\":\"a change of mind\"}",
+    );
+    assert_eq!(status, 404, "serve · a decision that never existed: {body}");
+    gate.text("serve · a decision that never existed", &body);
     read(gate, "the decisions, after", "/decisions", 200);
     read(gate, "the proposals, after", "/proposals", 200);
+    // a decision whose content was purged: by its whole id the engine
+    // still answers `purged` — the registry forgot it, the engine did not
+    let (status, _, body) = post(
+        &agent,
+        &format!("{memory}/decisions/{purged_op}/revert"),
+        &write,
+        "{\"reason\":\"a change of mind\"}",
+    );
+    assert_eq!(status, 200, "serve · a revert of a purged decision: {body}");
+    gate.text("serve · a revert of a purged decision", &body);
 
     // what the server itself said on stderr, read at its clean stop — a
     // clean one: the file that said it is there goes with it

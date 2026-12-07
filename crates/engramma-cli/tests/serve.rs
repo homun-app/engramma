@@ -27,7 +27,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use engramma_core::cell::proposals::{
-    DecisionsFilter, ProposalInput, ProposalMode, ProposeContext,
+    DecisionAction, DecisionInput, DecisionsFilter, ProposalInput, ProposalMode, ProposeContext,
 };
 use engramma_core::format::{At, Lang, Note, NoteType, Validity};
 use engramma_core::{Cell, Confidence, NotePatch, Status};
@@ -1395,14 +1395,8 @@ fn deciding_twice_is_a_conflict() {
         let message = app.write(&path, body).refusal(409, "CONFLICT");
         assert!(message.contains("revert"), "{message}");
     }
-    // an id that is a ULID and no proposal: the engine's word, the same code
-    let other = format!(
-        "{API}/proposals/{}/decision",
-        Ulid::from_string("01AAAAAAAAAAAAAAAAAAAAAAAA").unwrap(/* t */)
-    );
-    app.write(&other, r#"{"decision":"accept"}"#)
-        .refusal(409, "CONFLICT");
-    // an id that is not a ULID at all: there is no such proposal
+    // an id that is a ULID and no proposal is not there — like an id that
+    // is not a ULID at all (`a_proposal_that_never_existed_is_not_there`)
     app.write(
         &format!("{API}/proposals/nope/decision"),
         r#"{"decision":"accept"}"#,
@@ -1410,6 +1404,140 @@ fn deciding_twice_is_a_conflict() {
     .refusal(404, "NOT_FOUND");
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn a_proposal_that_never_existed_is_not_there() {
+    let stage = prepared();
+    let cell = bare(&stage);
+    let never = Ulid::from_string("01AAAAAAAAAAAAAAAAAAAAAAAA").unwrap(/* t */);
+    // a proposal of the queue, to tell the two apart
+    let queued = propose(
+        &cell,
+        note("Claudio skis in the Dolomites.", &[], PROPOSER),
+        ProposalMode::New,
+    );
+    let before = cell.ops().map(|ops| ops.len()).unwrap(/* t */);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let decision = |id: &Ulid| format!("{API}/proposals/{id}/decision");
+    let not_there = serde_json::json!({
+        "error": { "code": "NOT_FOUND", "message": "no such proposal" },
+    });
+
+    // a well-formed id that was never proposed: there is no such proposal
+    // — whoever asks, however they decide
+    for body in [r#"{"decision":"accept"}"#, r#"{"decision":"reject"}"#] {
+        let answer = app.write(&decision(&never), body);
+        assert_eq!(answer.status, 404, "{}", answer.body);
+        assert_eq!(answer.header("content-type"), Some("application/json"));
+        assert_eq!(answer.json(), not_there, "{}", answer.body);
+    }
+    // the queue's own proposal is there, and waiting
+    let answer = app.get(&format!("{API}/proposals")).json();
+    assert_eq!(proposal(&answer, &queued)["state"], "pending", "{answer}");
+
+    // a proposal that IS there, no longer in the queue: the engine's word
+    // stays the engine's
+    let taken = app.write(&decision(&queued), r#"{"decision":"accept"}"#);
+    assert_eq!(taken.status, 200, "{}", taken.body);
+    app.write(&decision(&queued), r#"{"decision":"reject"}"#)
+        .refusal(409, "CONFLICT");
+
+    // and nothing was written on the id that never existed: the one
+    // decision taken, and not an operation more
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    let cell = bare(&stage);
+    assert_eq!(cell.ops().map(|ops| ops.len()).unwrap(/* t */), before + 1);
+    assert!(matches!(
+        cell.get(&never),
+        Err(engramma_core::CellError::NoteNotFound(_))
+    ));
+    let rows = cell.decisions(&DecisionsFilter::default()).unwrap(/* t */);
+    assert_eq!(rows.len(), 1, "the decision on the proposal that was there");
+    assert_eq!(rows[0].proposal, queued);
+}
+
+#[test]
+fn a_purged_decision_still_answers_purged_by_its_whole_id() {
+    let stage = prepared();
+    let cell = bare(&stage);
+    let id = propose(
+        &cell,
+        note("Claudio skis in the Dolomites.", &[], PROPOSER),
+        ProposalMode::New,
+    );
+    // accepted, then forgotten for good: the purge takes the content and
+    // the registry's row with it
+    let op = cell
+        .decide(
+            &id,
+            &DecisionInput {
+                action: DecisionAction::Accept { edited: None },
+                reason: None,
+                review: None,
+            },
+            "test",
+        )
+        .unwrap(/* t */);
+    cell.purge(&id, "a test", "test").unwrap(/* t */);
+    assert!(
+        cell.decisions(&DecisionsFilter::default())
+            .unwrap(/* t */)
+            .is_empty(),
+        "the registry forgot the decision with the note"
+    );
+
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let body = r#"{"reason":"a change of mind"}"#;
+
+    // by its whole id the engine judges it, and the engine remembers: the
+    // decision is cancelled in the registry, and nothing comes back
+    let answer = app.write(&format!("{API}/decisions/{op}/revert"), body);
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(
+        answer.json(),
+        serde_json::json!({ "outcome": "purged", "decision": op.to_string() }),
+        "{}",
+        answer.body
+    );
+    // by its last characters it cannot be found: the listing is the
+    // registry's, and the registry forgot it
+    let short = app.write(
+        &format!("{API}/decisions/{}/revert", &op.to_string()[18..]),
+        body,
+    );
+    assert_eq!(short.refusal(404, "NOT_FOUND"), "no such decision");
+
+    // the audit stands, and nothing else moved: the one revert is in the
+    // log, the note is still gone, the registry still forgot the decision
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    let cell = bare(&stage);
+    let reverts: Vec<_> = cell
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .filter(|operation| operation.kind.as_str() == "revert_decision")
+        .collect();
+    assert_eq!(reverts.len(), 1, "the one revert, by its whole id");
+    assert_eq!(reverts[0].actor, "user@app");
+    assert_eq!(
+        reverts[0].body.as_ref().unwrap(/* t */)["purged"],
+        true,
+        "an audit op: nothing came back"
+    );
+    assert!(matches!(
+        cell.get(&id),
+        Err(engramma_core::CellError::NoteNotFound(_))
+    ));
+    assert!(
+        cell.decisions(&DecisionsFilter::default())
+            .unwrap(/* t */)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -2098,13 +2226,23 @@ fn the_memory_routes_answer() {
         r#"{"reason":"again"}"#,
     )
     .refusal(409, "CONFLICT");
-    app.write(
-        &format!("{API}/decisions/01AAAAAAAAAAAAAAAAAAAAAAAA/revert"),
-        r#"{"reason":"x"}"#,
-    )
-    .refusal(409, "CONFLICT");
-    app.write(&format!("{API}/decisions/zzzz/revert"), r#"{"reason":"x"}"#)
-        .refusal(404, "NOT_FOUND");
+    // a well-formed id that was never a decision is not there either —
+    // the registry's listing says so, by the whole id as by the last
+    // characters; and a decision that IS there, already reverted, keeps
+    // the engine's word (the 409 above)
+    assert_eq!(
+        app.write(
+            &format!("{API}/decisions/01AAAAAAAAAAAAAAAAAAAAAAAA/revert"),
+            r#"{"reason":"x"}"#,
+        )
+        .refusal(404, "NOT_FOUND"),
+        "no such decision"
+    );
+    assert_eq!(
+        app.write(&format!("{API}/decisions/zzzz/revert"), r#"{"reason":"x"}"#)
+            .refusal(404, "NOT_FOUND"),
+        "no such decision"
+    );
     let value = app.get(&format!("{API}/decisions")).json();
     assert_eq!(value["decisions"][0]["state"], "reverted", "{value}");
     assert_eq!(

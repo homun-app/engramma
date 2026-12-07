@@ -11,7 +11,13 @@
 //! the engine through [`engine`], and the answers in shapes of the API's
 //! own. The engine's refusals arrive as they are: a proposal decided
 //! twice is 409 `CONFLICT`, a target a later correction closed is 409
-//! `STALE_TARGET` ([`super::error`] holds the table).
+//! `STALE_TARGET` ([`super::error`] holds the table). One thing is told
+//! apart before anything is decided or reverted, and it is one rule: an
+//! id that names nothing is 404. A well-formed ULID that was never
+//! proposed is no proposal — the queue's listing says so; one that was
+//! never the op of a decision is no decision — the engine's classifier
+//! says so. The engine's word for both (`Invalid`) is elsewhere the word
+//! for the state of a thing that IS there, and stays for that.
 
 use std::sync::Arc;
 
@@ -20,7 +26,7 @@ use axum::extract::{Query, State as AxumState};
 use axum::response::Response;
 use axum::routing::{get, post};
 use engramma_core::cell::proposals::{
-    DecisionAction, DecisionInput, DecisionsFilter, RevertFilter, RevertOutcome,
+    DecisionAction, DecisionInput, DecisionsFilter, ProposalsFilter, RevertFilter, RevertOutcome,
 };
 use engramma_core::{Cell, CellError};
 use ulid::Ulid;
@@ -91,6 +97,13 @@ impl DecisionBody {
 /// `POST /proposals/{id}/decision`: the person decides a proposal of the
 /// queue; the engine applies it in the same operation that records it,
 /// signed `user@app`.
+///
+/// An id that is no proposal at all is 404, `no such proposal`, like an
+/// id that is not a ULID: the queue's listing is asked first, and it
+/// names a proposal in any state. A proposal that IS there, but no longer
+/// in the queue, keeps the engine's word (409). The listing is the
+/// listing's own view: a pending conflict copy whose original holds a
+/// lapide is hidden from it, and that id is not there either.
 async fn decide(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
@@ -104,13 +117,21 @@ async fn decide(
     let reason = body.reason.filter(|reason| !reason.is_empty());
     let id = Ulid::from_string(&path.id).map_err(|_| ApiError::no_such("proposal"))?;
     let decided = engine(&state.cell, move |cell| {
+        // there before the engine is asked to decide: a well-formed id
+        // that is no proposal in any state is no such proposal
+        let listed = cell
+            .proposals(&ProposalsFilter::default())
+            .map_err(ApiError::from)?;
+        if !listed.iter().any(|row| row.id == id) {
+            return Err(ApiError::no_such("proposal"));
+        }
         let action = match plan {
             Plan::Accept => DecisionAction::Accept { edited: None },
             Plan::Reject => DecisionAction::Reject,
             // the person fixed the text while accepting — and the same
             // text is a plain accept, as the review page reads it
             Plan::Edit(text) => {
-                let mut note = cell.get(&id)?;
+                let mut note = cell.get(&id).map_err(ApiError::from)?;
                 if note.body == text {
                     DecisionAction::Accept { edited: None }
                 } else {
@@ -119,16 +140,18 @@ async fn decide(
                 }
             }
         };
-        let op = cell.decide(
-            &id,
-            &DecisionInput {
-                action,
-                reason,
-                review: None,
-            },
-            APP_ACTOR,
-        )?;
-        Ok::<_, CellError>(DecidedOut {
+        let op = cell
+            .decide(
+                &id,
+                &DecisionInput {
+                    action,
+                    reason,
+                    review: None,
+                },
+                APP_ACTOR,
+            )
+            .map_err(ApiError::from)?;
+        Ok::<_, ApiError>(DecidedOut {
             op: op.to_string(),
             decision: if rejected { "rejected" } else { "accepted" },
         })
@@ -193,14 +216,29 @@ struct RevertBody {
     reason: String,
 }
 
-/// A decision by the id of its operation: the whole ULID, or its unique
-/// last characters — the eight the app shows — as the CLI resolves
-/// `revert <id>`.
+/// A decision by the id of its operation — the whole ULID, or its unique
+/// last characters (the eight the app shows) — as the CLI resolves
+/// `revert <id>`. The two forms are told apart on purpose. A whole id is
+/// the engine's to judge, through its own classifier
+/// ([`Cell::revert_preview`]): it refuses with `Invalid` one id only, the
+/// id of no decision (404), while everything else — a decision already
+/// reverted, one in conflict, one whose content a purge took — is a
+/// decision to it, and the revert goes on to the engine. The last
+/// characters need something to match against: the registry's listing,
+/// which knows no purged decision (the registry forgot it with the note)
+/// — nothing found is 404, more than one is 400.
 fn decision(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
     if input.len() == 26 {
-        return Ulid::from_string(input).map_err(|_| {
+        let op = Ulid::from_string(input).map_err(|_| {
             ApiError::bad_request("the decision must be a ULID, or the last characters of one")
-        });
+        })?;
+        // read whole, the classifier refuses with `Invalid` one id only:
+        // the id of no decision
+        return match cell.revert_preview(&op) {
+            Err(CellError::Invalid(_)) => Err(ApiError::no_such("decision")),
+            Err(other) => Err(ApiError::from(other)),
+            Ok(_) => Ok(op),
+        };
     }
     let rows = cell
         .decisions(&DecisionsFilter::default())
@@ -219,7 +257,13 @@ fn decision(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
 
 /// `POST /decisions/{op}/revert`: one decision is cancelled — the
 /// proposal returns to the queue — unless the content was purged: then
-/// the registry says so, and nothing comes back.
+/// the registry says so, and nothing comes back. An id that is the op of
+/// no decision is 404, `no such decision`. The two forms of the id are
+/// told apart on purpose: a whole ULID is judged by the engine, which
+/// still knows a decision whose row a purge took from the registry (and
+/// answers `purged`), while the last characters are matched against the
+/// registry's listing, which cannot find that one. A decision that is
+/// there, already reverted, keeps the engine's word (409).
 async fn revert_one(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,

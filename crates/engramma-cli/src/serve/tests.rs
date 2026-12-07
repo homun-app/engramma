@@ -43,7 +43,8 @@ const CSP: &str = concat!(
 
 /// v0.7.1-a: a decision on a proposal — a complete write with every
 /// guard, on an id that is no proposal. Before the route existed what it
-/// met was the router's own 404; now the answer is the engine's.
+/// met was the router's own 404 ("no such route"); now it is the route's
+/// own ("no such proposal"), read off the engine's listing.
 const DECISION: &str = "/api/v1/cells/default/proposals/01AAAAAAAAAAAAAAAAAAAAAAAA/decision";
 
 /// v0.7.1: where the routes of the memory live, on the cell the state holds.
@@ -545,8 +546,9 @@ async fn writes_need_origin_csrf_and_json() {
 #[tokio::test]
 async fn a_complete_write_reaches_the_engine() {
     let client = Client::enter(Server::fresh()).await;
-    // the guard steps aside, and the answer is the route's own — the
-    // engine's, here: the id is no proposal. Never 401, never 403
+    // the guard steps aside, and the answer is the route's own — here
+    // that the id is no proposal at all, read off the engine's listing.
+    // Never 401, never 403, never the router's "no such route"
     let refused = client
         .send_body(
             Method::POST,
@@ -555,11 +557,11 @@ async fn a_complete_write_reaches_the_engine() {
             r#"{"decision":"accept"}"#,
         )
         .await;
-    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
-    assert_eq!(refused.error().0, "CONFLICT", "{}", refused.body);
-    assert!(
-        refused.body.contains("is not a proposal"),
-        "the engine's own words: {}",
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.body);
+    assert_eq!(
+        refused.error(),
+        shape("NOT_FOUND", "no such proposal"),
+        "{}",
         refused.body
     );
 
@@ -580,7 +582,7 @@ async fn a_complete_write_reaches_the_engine() {
             .await;
         assert_eq!(
             answer.status,
-            StatusCode::CONFLICT,
+            StatusCode::NOT_FOUND,
             "{host}: {}",
             answer.body
         );
@@ -596,7 +598,7 @@ async fn a_complete_write_reaches_the_engine() {
             .await;
         assert_eq!(
             answer.status,
-            StatusCode::CONFLICT,
+            StatusCode::NOT_FOUND,
             "{content_type}: {}",
             answer.body
         );
