@@ -5,8 +5,10 @@
 //! its definition of done. ONE session walks every surface that prints
 //! words: the human output of each subcommand, the errors with their exit
 //! codes, the prose of `--json`, the review page, the MCP server (stdio
-//! and HTTP), the OAuth pages. Nothing is translated here: the test is RED
-//! on `a5a61f2` by design and turns green when F2 is done.
+//! and HTTP), the OAuth pages — and, since v0.7.1, what `serve` and `app`
+//! say, with everything the server answers (`serve_and_app`). Nothing is
+//! translated here: the test is RED on `a5a61f2` by design and turns
+//! green when F2 is done.
 //!
 //! What counts as Italian is a list of markers, each a word (or a root) the
 //! English language does not have. The list is minimal, and it covers every
@@ -1284,6 +1286,19 @@ fn reply(mut r: ureq::http::Response<ureq::Body>) -> Reply {
     (r.status().as_u16(), location, body)
 }
 
+/// The way in of `serve`, once: the status, and the whole `Set-Cookie`
+/// the answer sets — a fresh secret there, never the token of the address.
+fn let_in(agent: &ureq::Agent, url: &str) -> (u16, String) {
+    let r = agent.get(url).call().unwrap(/* t */);
+    let set = r
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    (r.status().as_u16(), set)
+}
+
 fn get(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)]) -> Reply {
     let mut req = agent.get(url);
     for (name, value) in headers {
@@ -2261,6 +2276,296 @@ fn cli_update(gate: &mut Gate, root: &Path) {
     );
 }
 
+// ---------------------------------------------------------------------------
+// serve and app (v0.7.1)
+// ---------------------------------------------------------------------------
+
+/// One command of the CLI on the session's root, under a HOME of the
+/// gate's: the hand of the session, for a command at a time — so the gate
+/// itself stays free, in between, for what the server answers.
+fn with_home(
+    gate: &mut Gate,
+    root: &Path,
+    home: &str,
+    surface: &str,
+    args: &[&str],
+    code: i32,
+) -> Output {
+    let mut s = Session { root, gate };
+    s.with_env(surface, args, &[("HOME", home)], code)
+}
+
+/// v0.7.1: `engramma serve` and `engramma app` — what the two say, and
+/// what the server answers: the way in and its refusals, the API behind
+/// it with the guards of a write, the fence, the mint. The root is the
+/// session's, read after `cli_devices`: its device list names this
+/// device, so `capabilities` says that name and not the computer's own.
+/// Every child gets the HOME of `connect`, a folder of the gate's.
+fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
+    let home = dir.join("nobody").join("home");
+    std::fs::create_dir_all(&home).unwrap(/* t */);
+    let home = home.to_str().unwrap(/* t */).to_string();
+
+    // through the CLI: the loopback only — nothing is bound
+    let refused = with_home(
+        gate,
+        root,
+        &home,
+        "serve --listen 0.0.0.0",
+        &["serve", "--listen", "0.0.0.0"],
+        2,
+    );
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("loopback"), "the usage error: {said}");
+    assert!(refused.stdout.is_empty(), "nothing was bound: {said}");
+
+    // the server: the way in on the first line of stdout, its stderr in a
+    // file that the stop reads
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--root")
+        .arg(root)
+        .args(["serve"])
+        .env("HOME", &home);
+    let server = Server::spawn(&mut cmd, dir, "serve", false);
+    let banner = server.line();
+    gate.text("serve · stdout (the banner)", &banner);
+    let at = banner
+        .find("http://")
+        .expect(/* t */ "the address on the banner");
+    let address = &banner[at + "http://".len()..];
+    let (origin, rest) = address.split_once('/').unwrap_or((address, ""));
+    let token = rest.split("token=").nth(1).unwrap_or_default().to_string();
+    assert!(
+        rest.starts_with("enter?token=") && token.len() == 64,
+        "the way in: {banner}"
+    );
+    let port: u16 = origin
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_default();
+    let base = format!("http://{origin}");
+    let agent = still();
+
+    // through the CLI, the server running: one server for a root, and
+    // `app` finding it
+    let second = with_home(gate, root, &home, "serve (a second one)", &["serve"], 1);
+    let refusal = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        refusal.contains(&format!("already serving this root at {base}/")),
+        "{refusal}"
+    );
+    let app = with_home(
+        gate,
+        root,
+        &home,
+        "app --no-open (a server is running)",
+        &["app", "--no-open"],
+        0,
+    );
+    let printed = String::from_utf8_lossy(&app.stdout);
+    let no_interface = String::from_utf8_lossy(&app.stderr);
+    let entry = format!("app: {base}/enter?token=");
+    assert!(
+        printed.trim().starts_with(&entry),
+        "the way in `app` prints: {printed}"
+    );
+    assert_eq!(
+        no_interface.trim(),
+        format!("this build has no app interface: the API is at {base}/api/v1"),
+        "what `app` says on stderr"
+    );
+    // and that way in is a real one
+    let (status, set) = let_in(&agent, printed.trim().strip_prefix("app: ").unwrap(/* t */));
+    assert_eq!(status, 303, "the way in `app` prints: {set}");
+    gate.text("app · the way in it prints (Set-Cookie)", &set);
+
+    // the way in of the banner: refused without a token, and with a wrong one
+    let (status, _, body) = get(&agent, &format!("{base}/enter"), &[]);
+    assert_eq!(status, 401, "no token: {body}");
+    gate.text("serve · the entry without a token", &body);
+    let wrong = format!("{base}/enter?token={}", "0".repeat(64));
+    let (status, _, body) = get(&agent, &wrong, &[]);
+    assert_eq!(status, 401, "a wrong token: {body}");
+    gate.text("serve · the entry with a wrong token", &body);
+
+    // …and good once: the first time it becomes the cookie, a secret of its own
+    let (status, set) = let_in(&agent, &banner[at..]);
+    assert_eq!(status, 303, "the address of the banner: {set}");
+    gate.text("serve · the entry, the first time (Set-Cookie)", &set);
+    let name = format!("engramma_app_{port}=");
+    let secret = set
+        .strip_prefix(&name)
+        .and_then(|rest| rest.split(';').next())
+        .expect(/* t */ "the cookie of a session");
+    let cookie = format!("{name}{secret}");
+    // the second time it is spent
+    let (status, _, body) = get(&agent, &banner[at..], &[]);
+    assert_eq!(status, 401, "a token already used: {body}");
+    gate.text("serve · the entry, a second time", &body);
+
+    // the API: nothing without the cookie, everything with it
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/capabilities"), &[]);
+    assert_eq!(status, 401, "no cookie: {body}");
+    gate.text("serve · capabilities without the cookie", &body);
+    let with_cookie = [("Cookie", cookie.as_str())];
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/capabilities"), &with_cookie);
+    assert_eq!(status, 200, "{body}");
+    gate.text("serve · capabilities", &body);
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/session"), &with_cookie);
+    assert_eq!(status, 200, "{body}");
+    gate.text("serve · the session", &body);
+    // what every write of this session repeats
+    let csrf: String = serde_json::from_str::<serde_json::Value>(&body).unwrap(/* t */)["csrf"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+
+    // a write, four ways: each guard of the person in turn. One way it is
+    // refused: what it carries, and the guard that says no
+    struct Refused<'a> {
+        how: &'a str,
+        headers: Vec<(&'a str, &'a str)>,
+        guard: &'a str,
+    }
+    let own = format!("http://{origin}");
+    let json = ("Content-Type", "application/json");
+    let decision =
+        format!("{base}/api/v1/cells/default/proposals/01AAAAAAAAAAAAAAAAAAAAAAAA/decision");
+    let refused = [
+        Refused {
+            how: "without Origin",
+            headers: vec![("Cookie", &cookie), ("X-Engramma-CSRF", &csrf), json],
+            guard: "Missing or foreign Origin",
+        },
+        Refused {
+            how: "with a foreign Origin",
+            headers: vec![
+                ("Cookie", &cookie),
+                ("Origin", "https://evil.example"),
+                ("X-Engramma-CSRF", &csrf),
+                json,
+            ],
+            guard: "Missing or foreign Origin",
+        },
+        Refused {
+            how: "without the CSRF header",
+            headers: vec![("Cookie", &cookie), ("Origin", &own), json],
+            guard: "Invalid CSRF token",
+        },
+        Refused {
+            how: "not as JSON",
+            headers: vec![
+                ("Cookie", &cookie),
+                ("Origin", &own),
+                ("X-Engramma-CSRF", &csrf),
+                ("Content-Type", "text/plain"),
+            ],
+            guard: "A write takes a JSON body",
+        },
+    ];
+    for case in &refused {
+        let (status, _, body) = post(&agent, &decision, &case.headers, "{}");
+        assert_eq!(status, 403, "a write, {}: {body}", case.how);
+        assert!(body.contains(case.guard), "a write, {}: {body}", case.how);
+        gate.text(&format!("serve · a write, {}", case.how), &body);
+    }
+
+    // under the API: a path that is not there, and a write on a route
+    // that takes reads only
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/nope"), &with_cookie);
+    assert_eq!(status, 404, "{body}");
+    gate.text("serve · a path of the API that is not there", &body);
+    let (status, _, body) = post(
+        &agent,
+        &format!("{base}/api/v1/session"),
+        &[
+            ("Cookie", &cookie),
+            ("Origin", &own),
+            ("X-Engramma-CSRF", &csrf),
+            json,
+        ],
+        "{}",
+    );
+    assert_eq!(status, 405, "{body}");
+    gate.text("serve · a write on a route that takes reads", &body);
+
+    // the fence: a lying Host is answered before anything runs
+    let (status, body) = raw(
+        port,
+        &format!(
+            "GET /api/v1/capabilities HTTP/1.1\r\nHost: evil.example:{port}\r\n\
+             Connection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(status, 403, "{body}");
+    gate.text("serve · a lying Host", &body);
+
+    // the mint: nothing without the bearer, or with a wrong one…
+    let mint = format!("{base}/mint");
+    let (status, _, body) = post(&agent, &mint, &[], "");
+    assert_eq!(status, 401, "no bearer: {body}");
+    gate.text("serve · the mint without the bearer", &body);
+    let (status, _, body) = post(
+        &agent,
+        &mint,
+        &[("Authorization", &format!("Bearer {}", "0".repeat(64)))],
+        "",
+    );
+    assert_eq!(status, 401, "a wrong bearer: {body}");
+    gate.text("serve · the mint with a wrong bearer", &body);
+
+    // …and a fresh way in with the secret of the file
+    let file = std::fs::read(root.join("serve.json")).unwrap(/* t */);
+    let bearer: String =
+        serde_json::from_slice::<serde_json::Value>(&file).unwrap(/* t */)
+        ["mint_secret"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+    let (status, _, body) = post(
+        &agent,
+        &mint,
+        &[("Authorization", &format!("Bearer {bearer}"))],
+        "",
+    );
+    assert_eq!(status, 200, "{body}");
+    gate.text("serve · the mint", &body);
+
+    // what the server itself said on stderr, read at its clean stop — a
+    // clean one: the file that said it is there goes with it
+    drop(agent);
+    server.stop(gate, "serve · stderr");
+    assert!(
+        !root.join("serve.json").exists(),
+        "the file goes with the server on a clean stop"
+    );
+
+    // `app` with no server there: it starts one of its own — the same two
+    // lines — and ends with it
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--root")
+        .arg(root)
+        .args(["app", "--no-open"])
+        .env("HOME", &home);
+    let app = Server::spawn(&mut cmd, dir, "app", false);
+    let err = app.err.clone();
+    let printed = app.line();
+    gate.text("app · stdout (the way in)", &printed);
+    assert!(
+        printed.starts_with("app: http://127.0.0.1:"),
+        "the way in: {printed}"
+    );
+    app.stop(gate, "app · stderr");
+    let no_interface = std::fs::read_to_string(&err).unwrap_or_default();
+    assert!(
+        no_interface
+            .trim()
+            .starts_with("this build has no app interface: the API is at http://127.0.0.1:"),
+        "what `app` says on stderr: {no_interface}"
+    );
+}
+
 #[test]
 fn everything_a_user_or_a_client_reads_is_english() {
     let dir = common::test_dir();
@@ -2271,5 +2576,6 @@ fn everything_a_user_or_a_client_reads_is_english() {
     mcp_http(&mut gate, dir.path(), &root);
     cli_devices(&mut gate, &root);
     cli_update(&mut gate, &root);
+    serve_and_app(&mut gate, dir.path(), &root);
     gate.finish();
 }
