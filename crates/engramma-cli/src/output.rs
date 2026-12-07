@@ -10,11 +10,12 @@ use engramma_core::{CellError, PortError, SearchError};
 /// Everything the CLI can fail with, with distinct exit codes.
 #[derive(Debug)]
 pub struct CliError {
-    /// Exit code: 2 usage, 3 note not found, 4 internal, 5 incomplete
-    /// forgetting (a purge left bytes in the WAL), 6 the cell schema is
-    /// newer than this binary (v0.5, P0), 7 another sync service holds the
-    /// root, 8 the operation is not granted to its actor (v0.7.0:
-    /// `NOT_GRANTED`, the message says why).
+    /// Exit code: 1 another serve already holds the root (v0.7.1), 2
+    /// usage, 3 note not found, 4 internal, 5 incomplete forgetting (a
+    /// purge left bytes in the WAL), 6 the cell schema is newer than this
+    /// binary (v0.5, P0), 7 another sync service holds the root, 8 the
+    /// operation is not granted to its actor (v0.7.0: `NOT_GRANTED`, the
+    /// message says why).
     pub code: i32,
     /// Human-readable message.
     pub message: String,
@@ -29,6 +30,15 @@ impl std::fmt::Display for CliError {
 impl std::error::Error for CliError {}
 
 impl CliError {
+    /// Another `serve` already holds this root (v0.7.1): the message says
+    /// where it is. Nothing was bound.
+    pub fn already_serving(message: impl Into<String>) -> Self {
+        Self {
+            code: 1,
+            message: message.into(),
+        }
+    }
+
     /// A usage error (clap already prints these as 2).
     pub fn usage(message: impl Into<String>) -> Self {
         Self {

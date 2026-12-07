@@ -6,9 +6,10 @@
 //!
 //! **Where it runs.** Only where it could be said: on a terminal (stderr
 //! is one), in an interactive command — never `mcp`, `sync serve`,
-//! `review`, `mailbox` or `self`, never with `--json`. Where the notice
-//! could not be printed no byte is asked for: a script, a client, a
-//! server never find Engramma on the network behind their back.
+//! `review`, `serve`, `app`, `mailbox` or `self`, never with `--json`.
+//! Where the notice could not be printed no byte is asked for: a script,
+//! a client, a server never find Engramma on the network behind their
+//! back.
 //!
 //! **When it runs.** At most a completed check a day ([`cache::DAY`]); the
 //! result stays in `<root>/update-check.json`, `0600`, and every command
@@ -117,14 +118,18 @@ fn config_says_no(text: Option<&str>) -> bool {
 
 /// The commands that never carry the notice: the ones a program reads (an
 /// MCP client over stdio or HTTP, a script with `--json`), the ones that do
-/// not end (`serve`, the mailbox), the review page, the update itself — and
-/// `connect --status`, which asks about the version in its own words.
+/// not end — `serve` and `app`, since a server never starts a check behind
+/// anybody's back, then `sync serve` and the mailbox — the review page, the
+/// update itself — and `connect --status`, which asks about the version in
+/// its own words.
 fn carries(cli: &Cli) -> bool {
     !cli.json
         && !matches!(
             &cli.command,
             Command::Mcp { .. }
                 | Command::Review { .. }
+                | Command::Serve { .. }
+                | Command::App { .. }
                 | Command::Mailbox { .. }
                 | Command::Self_ { .. }
                 | Command::Sync {
@@ -450,6 +455,34 @@ mod tests {
             assert!(!env_says_no(Some(OsStr::new(value))), "{value:?}");
         }
         assert!(!env_says_no(None));
+    }
+
+    #[test]
+    fn a_server_never_carries_the_notice() {
+        // v0.7.1-a: `serve` and `app` do not end by themselves — a check
+        // never starts behind a server's back — while a command a person
+        // reads still does
+        let cli = |command| Cli {
+            root: None,
+            cell: "default".into(),
+            json: false,
+            command,
+        };
+        for command in [
+            Command::Serve {
+                port: None,
+                listen: None,
+            },
+            Command::App {
+                port: None,
+                no_open: false,
+            },
+        ] {
+            assert!(!carries(&cli(command)));
+        }
+        assert!(carries(&cli(Command::Get {
+            id: "01AAAAAAAAAAAAAAAAAAAAAAAA".into(),
+        })));
     }
 
     #[test]

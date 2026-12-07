@@ -395,6 +395,8 @@ mod tests {
             sessions: Sessions::new(),
             port: PORT,
             label: String::new(),
+            mint_secret: String::new(),
+            base: String::new(),
         });
         let token = state.sessions.issue_entry();
         let secret = state.sessions.enter(&token).unwrap(/* t */);

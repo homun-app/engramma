@@ -344,6 +344,26 @@ enum Command {
         #[arg(long)]
         open: bool,
     },
+    /// The local JSON API for the app, on the loopback only (Ctrl-C to
+    /// stop) (v0.7.1)
+    Serve {
+        /// Port (default: any free one)
+        #[arg(long)]
+        port: Option<u16>,
+        /// The loopback address to listen on (default: 127.0.0.1; only
+        /// 127.0.0.1 or ::1)
+        #[arg(long)]
+        listen: Option<std::net::IpAddr>,
+    },
+    /// The app: reuse a running serve, else start one (v0.7.1)
+    App {
+        /// Port (default: any free one)
+        #[arg(long)]
+        port: Option<u16>,
+        /// Do not open the browser at the printed address
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Restore a version
     Restore { id: String, version: i64 },
     /// Import a folder (Engramma export or `--obsidian` vault)
@@ -2062,6 +2082,29 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             rt.block_on(review::run(cell, *port, *open))
                 .map_err(|e| CliError::internal(format!("review: {e}")))
         }
+        Command::Serve { port, listen } => {
+            let listen = serve::loopback_only(*listen).map_err(CliError::usage)?;
+            let r = root(cli);
+            // one server for a root: said before anything is bound
+            if let Some(first) = serve::discovery::live(&r) {
+                return Err(CliError::already_serving(serve::already_serving(&first)));
+            }
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| CliError::internal(format!("tokio: {e}")))?;
+            rt.block_on(serve::run(
+                serve::Opts {
+                    root: &r,
+                    listen,
+                    port: *port,
+                },
+                |s| println!("serve: {}", s.entry),
+            ))
+            .map_err(|e| CliError::internal(format!("serve: {e}")))
+        }
+        Command::App { port, no_open } => serve::app(&root(cli), *port, *no_open)
+            .map_err(|e| CliError::internal(format!("app: {e}"))),
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
         Command::Mcp {
