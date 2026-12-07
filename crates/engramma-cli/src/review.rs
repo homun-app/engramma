@@ -221,7 +221,7 @@ impl Review {
             if !origin_ok {
                 return Err(Box::new(forbidden("Missing or foreign Origin")));
             }
-            if form_csrf != Some(csrf_of(&self.token, form_name).as_str()) {
+            if !form_csrf.is_some_and(|sent| same_secret(sent, &csrf_of(&self.token, form_name))) {
                 return Err(Box::new(forbidden("Invalid CSRF token")));
             }
         }

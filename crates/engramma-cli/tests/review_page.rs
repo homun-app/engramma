@@ -277,6 +277,21 @@ fn the_session_token_is_compared_in_constant_time() {
         src.matches("same_secret(").count() >= 3,
         "the constant-time helper exists and both paths use it"
     );
+    // v0.7.1-a: the token a form sent back is a presented secret too — the
+    // CSRF comparison goes through the helper as well, never through a
+    // plain equality
+    assert!(
+        !src.contains("form_csrf != Some(") && !src.contains("form_csrf == Some("),
+        "no plain equality on the CSRF token of a form"
+    );
+    assert!(
+        src.contains("same_secret(sent, &csrf_of("),
+        "the CSRF token of a form is compared through the constant-time helper"
+    );
+    assert!(
+        src.matches("same_secret(").count() >= 4,
+        "the constant-time helper exists and every path uses it, the CSRF one included"
+    );
     // and the behavior is unchanged: the wrong token still does not enter
     let s = start();
     let r = still()
