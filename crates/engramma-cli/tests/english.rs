@@ -2286,9 +2286,16 @@ fn cli_update(gate: &mut Gate, root: &Path) {
 // serve and app (v0.7.1)
 // ---------------------------------------------------------------------------
 
+/// How long a command of this walk that is meant to end has to end.
+const ENDS: Duration = Duration::from_secs(10);
+
 /// One command of the CLI on the session's root, under a HOME of the
 /// gate's: the hand of the session, for a command at a time — so the gate
-/// itself stays free, in between, for what the server answers.
+/// itself stays free, in between, for what the server answers. Unlike
+/// `cli`, it ends or it is killed: while the first server is healthy a
+/// second `serve` refuses and `app` reuses it, but if that server died or
+/// is wedged each becomes a server itself and never ends — and the gate
+/// must fail then, with what the child said, not hang on it.
 fn with_home(
     gate: &mut Gate,
     root: &Path,
@@ -2297,8 +2304,56 @@ fn with_home(
     args: &[&str],
     code: i32,
 ) -> Output {
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--root").arg(root).args(args).env("HOME", home);
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap(/* t */);
+    // both pipes are read on threads of their own: a full one must never
+    // hold the child back, and they are only joined once it is gone
+    let read = |pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut pipe = pipe;
+            let mut taken = Vec::new();
+            let _ = pipe.read_to_end(&mut taken);
+            taken
+        })
+    };
+    let out = read(Box::new(child.stdout.take().unwrap(/* t */)));
+    let err = read(Box::new(child.stderr.take().unwrap(/* t */)));
+    let until = std::time::Instant::now() + ENDS;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap(/* t */) {
+            break Some(status);
+        }
+        if std::time::Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stdout = out.join().unwrap(/* t */);
+    let stderr = err.join().unwrap(/* t */);
+    let status = status.unwrap_or_else(|| {
+        panic!(
+            "`{surface}` did not end within {ENDS:?}, and was killed: a server is healthy \
+             only while the one before it is\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr),
+        )
+    });
+    let out = Output {
+        status,
+        stdout,
+        stderr,
+    };
     let mut s = Session { root, gate };
-    s.with_env(surface, args, &[("HOME", home)], code)
+    s.read(surface, &out, code);
+    out
 }
 
 /// v0.7.1: `engramma serve` and `engramma app` — what the two say, and
@@ -2381,9 +2436,14 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
         format!("this build has no app interface: the API is at {base}/api/v1"),
         "what `app` says on stderr"
     );
-    // and that way in is a real one
+    // and that way in is a real one: the status, and the cookie under its
+    // own name — never nothing, which the gate would pass over unseen
     let (status, set) = let_in(&agent, printed.trim().strip_prefix("app: ").unwrap(/* t */));
     assert_eq!(status, 303, "the way in `app` prints: {set}");
+    assert!(
+        set.starts_with(&format!("engramma_app_{port}=")),
+        "the cookie of the way in `app` prints: {set}"
+    );
     gate.text("app · the way in it prints (Set-Cookie)", &set);
 
     // the way in of the banner: refused without a token, and with a wrong one
