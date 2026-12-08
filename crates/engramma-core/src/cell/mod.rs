@@ -4401,10 +4401,11 @@ impl Cell {
     /// read it. And the bin is never NAMED: a correction stands as a
     /// candidate only while its own row passes [`bin::not_in_bin`] — a
     /// deleted new side is not an answer (its row stays: a lapide is no
-    /// purge), and a purged one has no row left. Should more than one
-    /// correction stand on a note — the engine writes one row per
-    /// closing, so this is the defensive case — the greatest ULID is the
-    /// answer: the newest.
+    /// purge), and a purged one has no row left. More than one correction
+    /// can stand on a note: the queue refuses to accept a correction of a
+    /// target that stands superseded already ([`CellError::StaleTarget`]),
+    /// [`Cell::supersede`] has no such rule — two closings, two rows. The
+    /// greatest ULID is the answer: the newest.
     ///
     /// # Errors
     /// [`CellError::NoteNotFound`] when missing or in the bin (the copy);
@@ -4432,11 +4433,11 @@ impl Cell {
         let row: Option<(bool, Option<String>)> = read
             .query_row([&id_str], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let Some((in_bin, new_id)) = row else {
+        let Some((bin_copy, new_id)) = row else {
             return Err(CellError::NoteNotFound(id_str));
         };
         // the bin's copy answers like a missing note: the word `get` says
-        if in_bin {
+        if bin_copy {
             return Err(CellError::NoteNotFound(id_str));
         }
         match new_id {

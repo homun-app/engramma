@@ -486,8 +486,11 @@ fn the_bin_copy_appears_in_no_public_read() {
     // v0.7.1, superseded_by: the read BY ID answers of the bin's copy as
     // `get` does — NoteNotFound, the word for a note that is not there.
     // The original (a tombstone nobody corrected) and the alive note are
-    // asked, and answer that nothing corrected them — the copy is never
-    // named
+    // asked, and answer that nothing corrected them. Said as it is: here
+    // the copy is no CANDIDATE — it closes nothing — so this walk proves
+    // the asked side of the rule alone; the named side (a correction the
+    // bin holds is never the answer) is
+    // `superseded_by_never_names_a_deleted_note`'s, in the cell's tests
     walked.push("superseded_by");
     match b.superseded_by(&copy) {
         Err(engramma_core::CellError::NoteNotFound(_)) => {}
@@ -501,7 +504,7 @@ fn the_bin_copy_appears_in_no_public_read() {
     assert_eq!(
         b.superseded_by(&alive).unwrap(/* t */),
         None,
-        "the alive note was corrected by nobody — the copy is not named"
+        "the alive note was corrected by nobody"
     );
 
     // search, both views: the copy's token answers nothing
@@ -823,7 +826,7 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
     assert_eq!(
         b.superseded_by(&copy).unwrap(/* t */),
         None,
-        "the taken copy hides from superseded_by (the user's note)"
+        "superseded_by answers the taken copy: it is the user's note"
     );
     assert_eq!(b.superseded_by(&original).unwrap(/* t */), None);
     assert_eq!(b.superseded_by(&alive).unwrap(/* t */), None);
