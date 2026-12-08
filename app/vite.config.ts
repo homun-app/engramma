@@ -40,5 +40,9 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.ts'],
     setupFiles: ['src/test/setup.ts'],
+    // Vitest answers every stylesheet with an empty module — a test needs
+    // no styles. The theme is the exception, and only to be READ:
+    // `theme.test.ts` imports the file as text and computes its contrasts.
+    css: { include: [/theme\.css/] },
   },
 });

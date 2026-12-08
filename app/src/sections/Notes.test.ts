@@ -67,6 +67,8 @@ describe('the Notes', () => {
     ]);
     const type = screen.getByRole('combobox', { name: 'Type' }) as HTMLSelectElement;
     expect([...type.options].map((option) => option.value)).toEqual(['', 'fact', 'note', 'preference', 'person']);
+    // the value asked is the key as the memory spells it; the word shown is the page's
+    expect([...type.options].map((option) => option.textContent)).toEqual(['Any type', 'Fact', 'Note', 'Preference', 'Person']);
     expect(server.asked).toContain(cellPath(paths.tags));
     expect(server.asked).toContain(cellPath(paths.overview));
 

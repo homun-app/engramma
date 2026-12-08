@@ -9,6 +9,12 @@
 // depths in rings around it, and nothing piles on the edge of the box:
 // the wall answers while the layout is still being found.
 //
+// The box grows with what is drawn and the view fits it: every node with
+// its label inside the view, with a margin, in the ratio of the page. And
+// a label is outside its circle and over nothing: each node keeps a box
+// — as wide as its name, as tall as its circle and its name — and no two
+// boxes meet, on the graphs the API can answer at their largest.
+//
 // This file runs in node, not in jsdom: there `d3-timer` keeps time with
 // `setTimeout` alone, and the clock of the test sees every callback — in
 // jsdom it would hold the frame of the window from before the clock was
@@ -27,13 +33,15 @@ import {
   type Graph,
   type NodeKind,
 } from './graph';
-import { HEIGHT, layout, radius, STRETCH, WIDTH } from './layout';
+import { HEIGHT, layout, radius, RATIO, STRETCH, textWidth, WIDEST, WIDTH, type Box } from './layout';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
+/** The error of a position rounded to a decimal. */
+const EPS = 0.051;
 
-/** How far a node sits from the middle, the way a band measures it: the ellipse before it is stretched. */
-function fromTheMiddle(node: { x: number; y: number }): number {
-  return Math.hypot((node.x - WIDTH / 2) / STRETCH, node.y - HEIGHT / 2);
+/** How far a node sits from the middle of ITS box, the way a band measures it: the ellipse before it is stretched. */
+function fromTheMiddle(laid: ReturnType<typeof layout>, node: { x: number; y: number }): number {
+  return Math.hypot((node.x - laid.box.width / 2) / STRETCH, node.y - laid.box.height / 2);
 }
 
 /** A node as the map draws it: its kind, its radius, where it is. */
@@ -95,8 +103,75 @@ function largest(): [string, Graph][] {
   ];
 }
 
+/**
+ * An island opened with eight notes around it: the memory of eight notes
+ * a reviewer looked at in a browser, where the names sat on the circles.
+ */
+function eight(): Graph {
+  const notes = [...BIG.notes.notes, ...BIG.search.hits.map((hit) => hit.note), BIG.timeline.notes[1]!].map((note) => ({
+    ...note,
+    tags: ['orione'],
+  }));
+  expect(nodesOf(notes)).toBe(8);
+  return notesGraph({ kind: 'tag', key: 'orione' }, { notes, next_cursor: null }, NOW);
+}
+/** How many different notes a list holds. */
+const nodesOf = (notes: { id: string }[]): number => new Set(notes.map((note) => note.id)).size;
+
+/**
+ * A walk too big for the largest box: three depths of forty steps, every
+ * entity a name of the widest letters — what the walls cannot give room
+ * to, and the view gives up zooming out of.
+ */
+function tooBig(): Graph {
+  const steps = [];
+  for (let depth = 1; depth <= 3; depth++) {
+    for (let at = 0; at < 40; at++) {
+      steps.push({
+        depth,
+        entity: `${'mw'.repeat(10)} ${at}`,
+        from: depth === 1 ? 'Gaia' : `${'mw'.repeat(10)} 0`,
+        rel: 'knows',
+        direction: '->',
+      });
+    }
+  }
+  return neighborsGraph({ entity: 'Gaia', depth: 3, steps }, undefined, NOW);
+}
+
+/** Every graph the boxes are checked on: the three biggest, the eight-note one, and the small ones. */
+function every(): [string, Graph][] {
+  const graphs: [string, Graph][] = [
+    ['an island opened with eight notes', eight()],
+    ['an island opened', notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW)],
+    ['a focus', neighborsGraph(BIG.neighbors, undefined, NOW)],
+    ['a type island opened', notesGraph({ kind: 'type', key: 'fact' }, BIG.notes, NOW)],
+  ];
+  return [...largest(), ...graphs];
+}
+
+/** The graphs of the labels: the three biggest and the eight-note one. */
+function crowded(): [string, Graph][] {
+  const graphs: [string, Graph][] = [['an island opened with eight notes', eight()]];
+  return [...largest(), ...graphs];
+}
+
 const circles = (graph: Graph): Circle[] =>
   layout(graph).nodes.map(({ node, x, y, r }) => ({ id: node.id, kind: node.kind, x, y, r }));
+
+/** Whether two boxes meet — a shared edge is not meeting. */
+const meet = (a: Box, b: Box): boolean => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+
+/** Whether a circle meets a box. */
+const touches = (circle: { x: number; y: number; r: number }, box: Box): boolean => {
+  const near = Math.hypot(Math.max(box.x1 - circle.x, 0, circle.x - box.x2), Math.max(box.y1 - circle.y, 0, circle.y - box.y2));
+  return near < circle.r;
+};
+
+/** The margin the view leaves around what it holds: 6 % of its larger side at least, 12 units at least. */
+function margin(view: { width: number }): number {
+  return Math.max(12, 0.06 * view.width);
+}
 
 describe('the layout of the map', () => {
   afterEach(() => {
@@ -122,22 +197,19 @@ describe('the layout of the map', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('the same graph gives the same positions, and a node is never outside the box', () => {
-    const graphs: [string, Graph][] = [
-      ...largest(),
-      ['an island opened', notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW)],
-    ];
-    for (const [, graph] of graphs) {
+  it('the same graph gives the same positions, and a node is never outside its box', () => {
+    for (const [, graph] of every()) {
       const first = layout(graph);
       expect(layout(graph)).toEqual(first);
 
       expect(first.nodes).toHaveLength(graph.nodes.length);
+      const { width, height } = first.box;
       for (const { node, x, y } of first.nodes) {
         expect(Number.isFinite(x) && Number.isFinite(y), node.id).toBe(true);
         expect(x, node.id).toBeGreaterThanOrEqual(radius(node));
-        expect(x, node.id).toBeLessThanOrEqual(WIDTH - radius(node));
+        expect(x, node.id).toBeLessThanOrEqual(width - radius(node));
         expect(y, node.id).toBeGreaterThanOrEqual(radius(node));
-        expect(y, node.id).toBeLessThanOrEqual(HEIGHT - radius(node));
+        expect(y, node.id).toBeLessThanOrEqual(height - radius(node));
       }
       // every link joins two nodes that are drawn
       const ids = new Set(first.nodes.map(({ node }) => node.id));
@@ -148,30 +220,32 @@ describe('the layout of the map', () => {
   });
 
   it('a focus has its centre at the middle and each depth in a band of its own around it', () => {
-    const { nodes } = layout(neighborsGraph(BIG.neighbors, undefined, NOW));
+    const laid = layout(neighborsGraph(BIG.neighbors, undefined, NOW));
+    const { nodes } = laid;
     const centre = nodes.find(({ node }) => node.depth === 0)!;
-    expect([centre.x, centre.y]).toEqual([WIDTH / 2, HEIGHT / 2]);
+    expect([centre.x, centre.y]).toEqual([laid.box.width / 2, laid.box.height / 2]);
 
     // the first step is nearer than the second, for every node
-    const first = nodes.filter(({ node }) => node.depth === 1).map(fromTheMiddle);
-    const second = nodes.filter(({ node }) => node.depth === 2).map(fromTheMiddle);
+    const first = nodes.filter(({ node }) => node.depth === 1).map((spot) => fromTheMiddle(laid, spot));
+    const second = nodes.filter(({ node }) => node.depth === 2).map((spot) => fromTheMiddle(laid, spot));
     expect(Math.max(...first)).toBeLessThan(Math.min(...second));
     // and the «+17» floats with its own depth
     const more = nodes.find(({ node }) => node.kind === 'more')!;
-    expect(fromTheMiddle(more)).toBeGreaterThan(0);
-    expect(fromTheMiddle(more)).toBeLessThanOrEqual(Math.max(...first));
+    expect(fromTheMiddle(laid, more)).toBeGreaterThan(0);
+    expect(fromTheMiddle(laid, more)).toBeLessThanOrEqual(Math.max(...first));
   });
 
   it('the wall answers while the layout is found: nothing rests on it, on the three biggest graphs', () => {
     for (const [name, graph] of largest()) {
+      const laid = layout(graph);
       const drawn = circles(graph);
       expect(drawn.length).toBeGreaterThanOrEqual(28);
       for (const { id, x, y, r } of drawn) {
-        // the walls leave room for the name above or below: nobody reaches them
+        // the walls leave room for the name below: nobody reaches them
         expect(x, `${name}: ${id} against the left wall`).toBeGreaterThan(r + 4);
-        expect(x, `${name}: ${id} against the right wall`).toBeLessThan(WIDTH - r - 4);
+        expect(x, `${name}: ${id} against the right wall`).toBeLessThan(laid.box.width - r - 4);
         expect(y, `${name}: ${id} against the top wall`).toBeGreaterThan(r + 12);
-        expect(y, `${name}: ${id} against the bottom wall`).toBeLessThan(HEIGHT - r - 16);
+        expect(y, `${name}: ${id} against the bottom wall`).toBeLessThan(laid.box.height - r - 16);
       }
     }
   });
@@ -191,6 +265,191 @@ describe('the layout of the map', () => {
 
   it('nothing is nothing', () => {
     const empty: Graph = { nodes: [], links: [] };
-    expect(layout(empty)).toEqual({ nodes: [], links: [] });
+    expect(layout(empty)).toEqual({
+      nodes: [],
+      links: [],
+      box: { width: WIDTH, height: HEIGHT },
+      bounds: { x1: WIDTH / 2, y1: HEIGHT / 2, x2: WIDTH / 2, y2: HEIGHT / 2 },
+      view: { x: 0, y: 0, width: WIDTH, height: HEIGHT },
+    });
+  });
+});
+
+describe('the box and the view of the map', () => {
+  it('the box grows with what is drawn — never below the box of today, never above its cap — and keeps the ratio of the page', () => {
+    // a small graph keeps the box of today
+    const small = layout(notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW));
+    expect(small.box).toEqual({ width: WIDTH, height: HEIGHT });
+    expect([WIDTH, HEIGHT]).toEqual([660, 440]);
+
+    // the biggest graphs ask for more, and are capped
+    for (const [name, graph] of largest()) {
+      const { box } = layout(graph);
+      expect(box.width, name).toBeGreaterThan(WIDTH);
+      expect(box.width, name).toBeLessThanOrEqual(WIDEST);
+      expect(box.width / box.height, name).toBeCloseTo(RATIO, 9);
+    }
+    expect(layout(tooBig()).box.width).toBe(WIDEST);
+  });
+
+  it('a small graph gets a view smaller than the box, that holds every node with its label and the margin', () => {
+    const laid = layout(notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW));
+    expect(laid.view.width).toBeLessThan(laid.box.width);
+    for (const { node, box } of laid.nodes) {
+      const m = margin(laid.view);
+      expect(box.x1, node.id).toBeGreaterThanOrEqual(laid.view.x + m - EPS);
+      expect(box.x2, node.id).toBeLessThanOrEqual(laid.view.x + laid.view.width - m + EPS);
+      expect(box.y1, node.id).toBeGreaterThanOrEqual(laid.view.y + m - EPS);
+      expect(box.y2, node.id).toBeLessThanOrEqual(laid.view.y + laid.view.height - m + EPS);
+    }
+    // and it is not a wall: one node and a few around it stay a drawing — the view keeps an extent of its own
+    const alone = layout({ nodes: [{ id: 'Gaia', label: 'Gaia', kind: 'center', depth: 0 }], links: [] });
+    expect(alone.view.width).toBeGreaterThanOrEqual(480);
+    expect(alone.view.height).toBeGreaterThanOrEqual(320);
+  });
+
+  it('the view keeps the ratio of the page, stays inside the box, and holds every box with the margin — on every graph', () => {
+    const graphs: [string, Graph][] = [['a walk too big for the largest box', tooBig()]];
+    for (const [name, graph] of [...every(), ...graphs]) {
+      const laid = layout(graph);
+      const { view, box } = laid;
+      expect(view.width / view.height, name).toBeCloseTo(RATIO, 9);
+      expect(view.x, name).toBeGreaterThanOrEqual(0);
+      expect(view.y, name).toBeGreaterThanOrEqual(0);
+      expect(view.x + view.width, name).toBeLessThanOrEqual(box.width + EPS);
+      expect(view.y + view.height, name).toBeLessThanOrEqual(box.height + EPS);
+      // the view is the smallest box of that ratio around what is drawn and its margin: one unit narrower would not hold it
+      expect(view.width, name).toBeGreaterThanOrEqual(holds(laid, view.width) - EPS);
+      if (view.width < box.width - 1) expect(view.width - 1, name).toBeLessThan(holds(laid, view.width - 1));
+      const m = margin(view);
+      for (const { node, box: kept } of laid.nodes) {
+        expect(kept.x1, `${name}: ${node.id} left`).toBeGreaterThanOrEqual(view.x + m - EPS);
+        expect(kept.x2, `${name}: ${node.id} right`).toBeLessThanOrEqual(view.x + view.width - m + EPS);
+        expect(kept.y1, `${name}: ${node.id} top`).toBeGreaterThanOrEqual(view.y + m - EPS);
+        expect(kept.y2, `${name}: ${node.id} bottom`).toBeLessThanOrEqual(view.y + view.height - m + EPS);
+      }
+    }
+  });
+
+  it('the biggest graphs get the whole box: what does not fit is not zoomed out of', () => {
+    const { view, box } = layout(tooBig());
+    expect(box.width).toBe(WIDEST);
+    expect(view).toEqual({ x: 0, y: 0, width: box.width, height: box.height });
+  });
+
+  it('the radius of an island follows its count, between a least and a most: the island with more notes is never the smaller', () => {
+    const { nodes } = layout(islandsGraph(BIG.islands));
+    const islands = nodes.filter(({ node }) => node.kind === 'island');
+    expect(islands).toHaveLength(BIG.islands.by_type.length + 24);
+    // the largest is the most, the least is near the least
+    const most = islands.reduce((a, b) => ((a.node.count ?? 0) > (b.node.count ?? 0) ? a : b));
+    const least = islands.reduce((a, b) => ((a.node.count ?? 0) < (b.node.count ?? 0) ? a : b));
+    expect(most.r).toBeCloseTo(34, 6);
+    // the least of those drawn is the last of the twenty-four tags the app asks for
+    expect(least.node.count).toBe(42);
+    expect(least.r).toBeGreaterThan(13);
+    expect(least.r).toBeLessThan(14);
+    for (const a of islands) {
+      for (const b of islands) {
+        if (a === b) continue;
+        if ((a.node.count ?? 0) > (b.node.count ?? 0)) expect(a.r, `${a.node.id} / ${b.node.id}`).toBeGreaterThan(b.r);
+      }
+    }
+    // the growth follows the square root of the count's share of the largest: the share of the way from the least to the most
+    const grown = (spot: (typeof islands)[number]): number => (spot.r - 9) / (34 - 9);
+    expect(grown(most)).toBeCloseTo(1, 9);
+    for (const a of islands) {
+      for (const b of islands) {
+        expect(grown(a) / grown(b), `${a.node.id} / ${b.node.id}`).toBeCloseTo(Math.sqrt((a.node.count ?? 1) / (b.node.count ?? 1)), 9);
+      }
+    }
+    // an island alone — the default of the function — is the largest; a node that is no island keeps its size by kind and depth
+    expect(radius(most.node)).toBeCloseTo(34, 6);
+    expect(radius({ id: 'x', label: 'x', kind: 'center', depth: 0 })).toBe(22);
+    expect(radius({ id: 'x', label: 'x', kind: 'entity', depth: 2 })).toBe(8);
+  });
+});
+
+/**
+ * The least width a view of the page's ratio needs to hold what is drawn with its margin — the margin a view of `width` has: 6 % of it at least, 12 at least —, above the view's own floor.
+ */
+function holds(laid: ReturnType<typeof layout>, width: number): number {
+  const m = margin({ width });
+  return Math.max(480, laid.bounds.x2 - laid.bounds.x1 + 2 * m, (laid.bounds.y2 - laid.bounds.y1 + 2 * m) * RATIO);
+}
+
+describe('the labels of the map', () => {
+  it('no two labels meet, no label meets a circle but its own, and no box leaves the view — on the three biggest graphs and on the eight-note one', () => {
+    for (const [name, graph] of crowded()) {
+      const laid = layout(graph);
+      expect(laid.nodes.length).toBeGreaterThanOrEqual(9);
+      const { view } = laid;
+      const m = margin(view);
+      for (const [at, a] of laid.nodes.entries()) {
+        // its label is below its circle, outside it, and inside its box
+        expect(a.label.y1, `${name}: ${a.node.id} label under its circle`).toBeGreaterThanOrEqual(a.y + a.half);
+        expect(a.label.y1 - a.box.y1).toBeGreaterThanOrEqual(-1e-9);
+        expect(a.label.x1 - a.box.x1).toBeGreaterThanOrEqual(-1e-9);
+        expect(a.box.x2 - a.label.x2).toBeGreaterThanOrEqual(-1e-9);
+        expect(a.box.y2 - a.label.y2).toBeGreaterThanOrEqual(-1e-9);
+        // inside the view, with the margin
+        expect(a.box.x1).toBeGreaterThanOrEqual(view.x + m - EPS);
+        expect(a.box.x2).toBeLessThanOrEqual(view.x + view.width - m + EPS);
+        expect(a.box.y1).toBeGreaterThanOrEqual(view.y + m - EPS);
+        expect(a.box.y2).toBeLessThanOrEqual(view.y + view.height - m + EPS);
+        for (const b of laid.nodes.slice(at + 1)) {
+          expect(meet(a.label, b.label), `${name}: ${a.node.id} over ${b.node.id}`).toBe(false);
+          expect(meet(a.box, b.box), `${name}: the box of ${a.node.id} over the box of ${b.node.id}`).toBe(false);
+          expect(touches({ ...b, r: b.half }, a.label), `${name}: the circle of ${b.node.id} over the label of ${a.node.id}`).toBe(false);
+          expect(touches({ ...a, r: a.half }, b.label), `${name}: the circle of ${a.node.id} over the label of ${b.node.id}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('the width of a text is estimated, never measured: by its graphemes and their class, with a safety factor', () => {
+    // the figures are in em of the size asked: Latin letters and digits about 0.56, wide scripts 1, combining marks 0 — and 1.10 over all
+    const em = (text: string): number => textWidth(text, 12) / 12;
+    expect(em('mmmmmmmmmm')).toBeCloseTo(0.85 * 10 * 1.1, 6);
+    expect(em('aaaaaaaaaa')).toBeCloseTo(0.56 * 10 * 1.1, 6);
+    expect(em('1111111111')).toBeCloseTo(0.56 * 10 * 1.1, 6);
+    expect(em('AAAAAAAAAA')).toBeCloseTo(0.7 * 10 * 1.1, 6);
+    expect(em('iiiiiiiiii')).toBeCloseTo(0.3 * 10 * 1.1, 6);
+    expect(em('          ')).toBeCloseTo(0.28 * 10 * 1.1, 6);
+    expect(em('東京都')).toBeCloseTo(3 * 1.1, 6);
+    expect(em('…')).toBe(1.1);
+    // a combining mark adds nothing: an e with an acute accent is as wide as an e
+    expect(em('e\u0301')).toBeCloseTo(em('e'), 9);
+    // a sign and its skin tone are one grapheme, one emoji: wider than a letter
+    expect(em('👍🏽')).toBeGreaterThan(1);
+    expect(em('👍🏽👍🏽👍🏽')).toBeCloseTo(3 * em('👍🏽'), 9);
+    // an empty text is nothing, and the size scales it
+    expect(textWidth('', 12)).toBe(0);
+    expect(textWidth('Claudio', 11)).toBeCloseTo((textWidth('Claudio', 12) * 11) / 12, 9);
+    // never under the real width in the common cases: Helvetica's advances for these names (in em), each under the estimate
+    const helvetica: Record<string, number> = { Milan: 0.833 + 0.222 + 0.222 + 0.556 + 0.556, Orione: 0.778 + 0.278 + 0.222 + 0.556 + 0.556 + 0.556, 'SPRINT 12': 0.667 + 0.556 + 0.722 + 0.278 + 0.722 + 0.611 + 0.278 + 0.556 + 0.556, Claudio: 0.722 + 0.222 + 0.556 + 0.556 + 0.556 + 0.222 + 0.556, 'The Orione project starts in March': 15.116 };
+    for (const [name, real] of Object.entries(helvetica)) {
+      expect(em(name), name).toBeGreaterThanOrEqual(real);
+    }
+    // over the estimate before its factor, so a font wider than Helvetica's is met too (DejaVu Sans, the sans of many a Linux)
+    expect(em('Claudio') / 1.1).toBeGreaterThan(3.39);
+    expect(em('Claudio')).toBeGreaterThan(3.39 * 1.1);
+  });
+
+  it('a name is cut to the eye as the map always cut it, and the box is as wide as what is shown', () => {
+    const laid = layout({
+      nodes: [
+        { id: 'Gaia', label: 'x'.repeat(400), kind: 'center', depth: 0 },
+        { id: 'far', label: 'y'.repeat(400), kind: 'entity', depth: 1 },
+      ],
+      links: [],
+    });
+    const [centre, far] = laid.nodes;
+    // the centre shows 24 graphemes, an entity one step out 20: the first ones and the mark of the rest
+    expect(centre?.name).toBe(`${'x'.repeat(23)}…`);
+    expect(far?.name).toBe(`${'y'.repeat(19)}…`);
+    // and the box is bounded by that, never by the ten thousand characters
+    expect(centre!.box.x2 - centre!.box.x1).toBeLessThan(400);
+    expect(far!.box.x2 - far!.box.x1).toBeLessThan(centre!.box.x2 - centre!.box.x1);
   });
 });

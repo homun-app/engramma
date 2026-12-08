@@ -50,11 +50,50 @@ describe('the card of a note', () => {
     // the body keeps its lines and its tags and its type are shown
     expect(document.querySelector('.body')?.textContent).toBe(NOTE.body);
     expect(screen.getByText('tea')).toBeTruthy();
-    expect(screen.getByText('fact')).toBeTruthy();
+    // and its type, in the words of the page
+    expect(screen.getByText('Fact')).toBeTruthy();
     first.unmount();
 
     render(NoteCard, { note: { ...NOTE, title: null, body: 'First line\nSecond line' } });
     expect(screen.getByRole('link', { name: 'First line' }).getAttribute('href')).toBe(`/notes/${noteId(1)}`);
+  });
+
+  it('the type is said in the language of the page — «Project» in English, «Progetto» in Italian — and one the app does not know, as it came', async () => {
+    // a label of the page, capitalised, on the chip every tag and type wears: not restyled for it
+    const { container, unmount } = render(NoteCard, { note: { ...NOTE, type: 'project' } });
+    const chip = container.querySelector('.type')!;
+    expect(chip.textContent).toBe('Project');
+    expect(chip.classList.contains('chip')).toBe(true);
+    expect(chip.getAttribute('dir')).toBe('auto');
+    unmount();
+
+    const italian = render(NoteCard, { note: { ...NOTE, type: 'project' } });
+    setLang('it');
+    await tick();
+    expect(italian.container.querySelector('.type')?.textContent).toBe('Progetto');
+    // the seven, each in its language
+    setLang('en');
+    const names = (type: string): string => {
+      const shown = render(NoteCard, { note: { ...NOTE, type } });
+      const said = shown.container.querySelector('.type')?.textContent ?? '';
+      shown.unmount();
+      return said;
+    };
+    expect(['fact', 'person', 'place', 'project', 'event', 'preference', 'note'].map(names)).toEqual(
+      ['Fact', 'Person', 'Place', 'Project', 'Event', 'Preference', 'Note'],
+    );
+    setLang('it');
+    expect(['fact', 'person', 'place', 'project', 'event', 'preference', 'note'].map(names)).toEqual(
+      ['Fatto', 'Persona', 'Luogo', 'Progetto', 'Evento', 'Preferenza', 'Nota'],
+    );
+    setLang('en');
+
+    // a type the app does not know is printed as it came, as text — nothing is looked up among what an object inherits
+    expect(names('recipe')).toBe('recipe');
+    expect(names('constructor')).toBe('constructor');
+    const hostile = render(NoteCard, { note: { ...NOTE, type: HOSTILE.tag } });
+    expect(hostile.container.querySelector('.type')?.textContent).toBe(HOSTILE.tag);
+    expect(document.querySelector('img')).toBeNull();
   });
 
   it('hostile_text_is_text_in_the_card', async () => {

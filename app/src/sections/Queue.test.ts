@@ -88,7 +88,7 @@ describe('the Queue', () => {
     // the confidence is a word of the engine's: said in English, on its own side
     expect(within(first!).getByText('Confidence:')).toBeTruthy();
     expect(within(first!).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
-    expect(within(first!).getByText('fact')).toBeTruthy();
+    expect(within(first!).getByText('Fact')).toBeTruthy();
     // the name is the way to the note: the proposal's id is its note's, the server says
     expect(within(first!).getByRole('link', { name: 'Gaia prefers green tea' }).getAttribute('href')).toBe(
       `/notes/${noteId(101)}`,

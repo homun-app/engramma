@@ -37,7 +37,7 @@
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
-  import { t } from '../i18n';
+  import { t, typeName } from '../i18n';
   import { address } from '../lib/address';
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
@@ -241,8 +241,9 @@
     <label for="notes-type">{t('notes.type')}</label>
     <select id="notes-type" value={filters.type} onchange={(event) => set({ type: event.currentTarget.value })}>
       <option value="">{t('notes.type.any')}</option>
+      <!-- the value is the key as the memory spells it; the word shown is the page's -->
       {#each typeChoices as type (type)}
-        <option value={type} dir="auto">{type}</option>
+        <option value={type} dir="auto">{typeName(type)}</option>
       {/each}
     </select>
   </div>

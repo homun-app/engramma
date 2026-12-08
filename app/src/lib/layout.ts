@@ -1,38 +1,66 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Where the nodes go. `d3-force` gives the forces — the charge, the links,
-// the collision — and nothing of its own keeps time: the integrator is
-// ours, `tick()` written here and run to its end at once, d3's own result
-// to the last pixel (its nodes numbered as it numbers them). No timer is
-// started, not even one stopped in the same task; nothing is left on the
-// main thread; and the same graph gives the same positions in a test and
-// in the page (the source of chance is seeded here). The map derives the
-// positions from the graph, so they are found again when it changes.
+// the pulls to the middle — and nothing of its own keeps time: the
+// integrator is ours, `tick()` written here and run to its end at once. No
+// timer is started, not even one stopped in the same task; nothing is left
+// on the main thread; and the same graph gives the same positions in a test
+// and in the page (the source of chance is seeded here). The map derives
+// the positions from the graph, so they are found again when it changes.
+//
+// The collision is ours, in place of d3's `forceCollide`: that one knows
+// circles alone, and a node here is a circle with its NAME under it. Each
+// node keeps a BOX — as wide as the wider of the two, as tall as both —
+// and no two boxes meet: the labels never sit on a circle, never on one
+// another. A plain pass over every pair, as `forceCollide` goes: a graph
+// holds at most about a hundred and thirty nodes, so it is walked left to
+// right and stops at the first node too far to meet the one in hand. On
+// the largest walk — three depths of forty, a hundred and twenty-four
+// nodes — the pass costs 13 ms of the 55 the layout takes (Node 24, a
+// cold engine); over every pair with no early-out it would be 52.
 //
 // The DOM is Svelte's: no d3-selection, no d3-zoom — this module knows
-// numbers alone.
+// numbers alone, and no language: the words a node shows are the page's,
+// and their width is ESTIMATED here, never measured (a test has no
+// metrics, and the same graph must give the same positions everywhere).
 //
 // A graph with a centre — a walk, an island opened — is drawn in BANDS,
 // one a depth, ellipses as wide as the box. A band is as wide as what it
-// holds: its area is the count of its nodes times the room a circle
-// takes. A ring would not do — forty circles of the first depth ask for
-// some thirteen hundred pixels of it, and a ring of this box offers six
-// hundred: the surplus would be squeezed onto the next ring, that one
-// onto the last, and the last against the walls. So each band has walls
-// of its own, answering at every step, and a node two steps out is drawn
-// smaller than its neighbour of the first step: the first step is the
-// nearest, and the largest. A small walk makes thin bands: rings.
+// holds: its area is the sum of the room its nodes take, boxes and all. A
+// ring would not do — forty nodes of the first depth, names and all, ask
+// for some six thousand pixels of it, and the ring the largest box offers
+// has a thousand and six hundred: the surplus would be squeezed onto the
+// next ring, that one onto the last, and the last against the walls. So
+// each band has
+// walls of its own, answering at every step, and a node two steps out is
+// drawn smaller than its neighbour of the first step: the first step is
+// the nearest, and the largest. A small walk makes thin bands: rings.
 //
 // A graph without a centre — the islands, the hits of a question — is a
 // cluster, pulled to the middle hard enough to stay off the walls.
 //
-// The box has walls too, answering while the layout is still being found:
-// a node pushed past one is put back inside before the next step, so the
-// collision still has every step to part it from its neighbours. A clamp
-// after the run stays as the last resort alone.
+// THE BOX grows with what is drawn — the room the nodes take with their
+// names, times a factor; for a walk, the room its bands ask for —, never
+// below the box it always had (660 × 440) and never above 1590 × 1060: a
+// memory of islands and a walk of three depths fit under it. The forces
+// work in a room that fits; the view scales it to the frame.
+//
+// THE VIEW is what the page scales (`viewBox`): the smallest box of the
+// page's ratio — 3 : 2, so the page never jumps when the graph changes —
+// around everything drawn, the labels of the links included, and a
+// margin. It never grows past the box (nothing is zoomed OUT of), and
+// never shrinks below 480 × 320: a focus and three neighbours would else
+// fill the frame — a circle a hundred pixels wide, a name as large as a
+// heading.
+//
+// The walls answer while the layout is still being found — a node pushed
+// past one is put back inside before the next step, so the collision still
+// has every step to part it from its neighbours — and they answer the box
+// of a node, name and all: a label never leaves the view. When the run is
+// over the boxes are parted for good, and a clamp stays as the last
+// resort alone.
 
 import {
-  forceCollide,
   forceLink,
   forceManyBody,
   forceX,
@@ -41,30 +69,54 @@ import {
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from 'd3-force';
-import type { Graph, GraphLink, GraphNode } from './graph';
+import { graphemes, islandOf, shortName, type Graph, type GraphLink, type GraphNode, type NodeKind } from './graph';
 
-/** The box the map is drawn in — its `viewBox`: the page scales it. */
+/** The ratio of the map on the page, width over height: the box and the view keep it, so the page never jumps when the graph changes. */
+export const RATIO = 1.5;
+/** The box the layout works in, at its smallest: the box it always had. */
 export const WIDTH = 660;
 export const HEIGHT = 440;
+/** And at its largest — the 1600 of the design at the exact ratio of the page: the largest graphs the API can answer are laid out under it, and the few that would ask for more are held by its walls. */
+export const WIDEST = 1590;
+/** The view at its smallest, width and height. Why not the 300 × 200 that was enough for a circle: a name is 12 units tall in the box, and on the canvas of the Search (about 700 pixels) a view of 480 draws it at 17 — 300 would draw it at 28, and the centre of a focus a hundred pixels wide. */
+export const LEAST_VIEW = 480;
 
 /** A band is an ellipse, as wide as the box is: a depth has more room beside than above. */
 export const STRETCH = 1.35;
 /** How far from the middle the first band begins. */
 const FIRST_BAND = 80;
 
-/** The walls of the box, and the room they leave for a name: beside a node, above it, below it. */
-const SIDE = 4;
-const TOP = 12;
-const BOTTOM = 16;
+/**
+ * The margin the walls leave around what is drawn, and the view around
+ * what it holds: 6 % of the larger side at least, 12 units at least. The
+ * same share for both, so a drawing that spans the box from wall to wall
+ * gets the box whole for its view — the margin it has is the margin it
+ * asks — and one that needs less gets a view that holds it, margin and
+ * all, with never a zoom out of the box.
+ */
+const EDGE = 0.06;
+const EDGE_LEAST = 12;
 
 /**
- * How much of a band its circles may fill, and the space left between two
- * bands. With these, the largest walk the API can answer — forty steps a
- * depth, three deep — ends its last band at 187 of the 196 the box leaves
- * below the middle.
+ * How much of a band its nodes may fill, boxes and all, and the space
+ * left between two bands. At 0.6 the largest walk of the fixtures — forty
+ * steps a depth, three deep, short names — asks for a box of 1120 and is
+ * parted with room to spare; a walk of long names (every step a note of
+ * its own, titled) asks for more than the cap, and is held by the walls
+ * with its names still apart.
  */
-const PACKED = 0.75;
-const GAP = 6;
+const PACKED = 0.6;
+const GAP_BAND = 6;
+
+/**
+ * The room the box gives a cluster, over the area its nodes take with
+ * their names: four times. The largest search (forty hits, forty tags) is
+ * parted with room to spare in a box of 1300, and its drawing covers four
+ * fifths of it; at six the box would be the cap, and the drawing two
+ * thirds of it — the same nodes, further from the walls they never
+ * reach.
+ */
+const ROOM = 4;
 
 /* d3-force's own numbers, written here because its simulation is not
    used: where the layout has settled (a tenth of a percent above, the next
@@ -77,11 +129,130 @@ const VELOCITY_DECAY = 0.6;
 /** The golden angle: two bands start a turn apart, so their nodes do not line up. */
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
+/* The name of a node as the page draws it (`Map`): 12 units in the box, a
+   line of 14, its baseline 11 below the line's top; the count of an island
+   under it, 11 units, a line of 13, its baseline 10 down; and 3 between
+   the shape and the name. The numbers are the layout's own: the page draws
+   by them (`nameY`, `countY`). */
+const NAME_PX = 12;
+const NAME_LINE = 14;
+const NAME_BASE = 11;
+const COUNT_PX = 11;
+const COUNT_LINE = 13;
+const COUNT_BASE = 10;
+const LABEL_GAP = 3;
+/** The room on each side of a name, beyond the estimate of its text. */
+const LABEL_PAD = 2;
+/**
+ * The room a node keeps on every side of what it draws, over the whole
+ * run: two boxes that merely touch in the collision are this far apart on
+ * the page — twice the rounding of a position to a decimal, so no two
+ * meet once they are written, and no name sits against a circle.
+ */
+const HAIR = 0.3;
+/** The label of a link: 11 units, its baseline this much above the middle of the thread. */
+const THREAD_PX = 11;
+export const THREAD_BASE = 5;
+
+/**
+ * How many graphemes of a name the eye is given, by what the node is;
+ * two steps out and further, the first step being the nearest and the
+ * largest, twelve. The cut is `shortName`'s: by graphemes, and the mark of
+ * what is left.
+ */
+const SHOWN: Record<NodeKind, number> = { island: 32, center: 24, note: 24, entity: 20, more: 8 };
+const SHOWN_FAR = 12;
+
+/**
+ * An island's radius: 9 at the least, 34 at the most, and between the two
+ * it grows with the square root of the count — from the least by the
+ * share `sqrt(count / largest)` of the way to the most. The least is a
+ * dot the size of a letter on the Home, where the map is 560 pixels wide
+ * whatever the box: at 9 it is 4 there, and seen; the most is one and a
+ * half times the centre of a focus, so the largest island — the facts, in
+ * every memory — is the first thing the eye finds and never a wall.
+ */
+export const ISLAND_LEAST = 9;
+export const ISLAND_MOST = 34;
+/** The centre of a focus — and of an island opened, which has no island to be larger or smaller than. */
+const CENTRE = 22;
+/** Half the side of the square of the area of a circle: a rounded square and a circle of one count take the same room. */
+const SQUARE = Math.sqrt(Math.PI) / 2;
+/** The corner of that square: two fifths of its half-side. */
+export const CORNER = 0.4;
+
+/**
+ * What a grapheme takes, in em of the size it is drawn at — the average
+ * advance of the fonts the page falls back to (system-ui: SF Pro on a
+ * Mac, Segoe UI on Windows, Roboto on Android, and Helvetica or DejaVu
+ * elsewhere), read from their tables:
+ *
+ *   - a combining mark adds nothing: an accent over a letter (a grapheme
+ *     of marks alone, or a mark cut loose where there is no segmenter);
+ *   - an emoji is 1.25 (they are drawn larger than a letter, by every
+ *     fallback of the system), a grapheme of the wide scripts — Han,
+ *     kana, Hangul, the fullwidth forms — and the ellipsis 1;
+ *   - `m`, `w`, `M`, `W` are the widest letters (0.72–0.94): 0.85;
+ *   - an uppercase letter is 0.70 (0.61 on average, and 0.94 for a W);
+ *   - `i j l t f r`, `I`, the points and the brackets are 0.30 (0.22–0.33);
+ *   - a space is 0.28;
+ *   - the rest — the lowercase of Latin, the digits, the letters of the
+ *     other scripts, of which Greek and Cyrillic are the widest at 0.6 —
+ *     is 0.56 (the lowercase averages 0.53).
+ *
+ * All of it is then taken 1.10 times: Helvetica, SF, Segoe and Roboto are
+ * met before the factor, and DejaVu Sans — the sans of many a Linux, a
+ * tenth wider than the rest — by it. So the estimate is over the real
+ * width in the common cases, never under: a name may keep more room than
+ * it needs, and never less.
+ */
+const SAFETY = 1.1;
+const MARK = /^\p{M}+$/u;
+const EMOJI = /\p{Extended_Pictographic}/u;
+const WIDE = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}|[\uFF01-\uFF60\uFFE0-\uFFE6…]/u;
+const BROAD = /[mwMW]/;
+const UPPER = /\p{Uppercase}/u;
+const NARROW = /[ijltrfI!.,;:'‘’"“”\-/\\|()[\]·°]/;
+const SPACE = /\p{White_Space}/u;
+
+/** A box of the map: its corners, from the top left to the bottom right. */
+export interface Box {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** The view of the map — its `viewBox`: the page scales it to the frame. */
+export interface View {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface PlacedNode {
   node: GraphNode;
   x: number;
   y: number;
+  /** The radius of its circle — or, for an island by type, of the circle of the area of its rounded square. */
   r: number;
+  /** Half the side of what is drawn: the circle's radius, or the rounded square's half-side. */
+  half: number;
+  /** An island by type: a rounded square (`<rect rx>`). Everything else, a circle. */
+  square: boolean;
+  /** The name as the eye reads it: its first graphemes and «…» when it is long — shorter two steps out. */
+  name: string;
+  /** Where its name is written: the baseline, from the centre of the node — under the shape, never inside it. */
+  nameY: number;
+  /** The count of an island, as the page worded it; nothing for the rest. */
+  caption?: string;
+  /** Where the count is written, under the name. */
+  countY?: number;
+  /** The box it keeps: as wide as the wider of its shape and its name, as tall as both. No two meet. */
+  box: Box;
+  /** The box of its name (and of its count): under the shape, never inside it. */
+  label: Box;
 }
 
 export interface PlacedLink {
@@ -98,13 +269,41 @@ export interface PlacedLink {
 export interface Layout {
   nodes: PlacedNode[];
   links: PlacedLink[];
+  /** The box the nodes were laid out in. */
+  box: { width: number; height: number };
+  /** Everything drawn, the labels of the links included: the view is the box of the page's ratio around it. */
+  bounds: Box;
+  /** What the page scales: the smallest box of the page's ratio around `bounds` and a margin — never past `box`. */
+  view: View;
 }
 
 /** A node while the forces hold it: its place is theirs to move. */
 type Held = GraphNode & SimulationNodeDatum;
+/** Whether a node is held where it is: the centre, by `fx` and `fy`. */
+const held = (node: Held): boolean => node.fx !== undefined && node.fx !== null;
 type Thread = GraphLink & SimulationLinkDatum<Held>;
 /** Any of the forces: the link's datum is the type's second argument, unused by the force itself. */
 type AnyForce = Force<Held, SimulationLinkDatum<Held>>;
+
+/** A node measured: what it draws, and the box it KEEPS — what it draws and a hair on every side. */
+interface Measured {
+  node: Held;
+  r: number;
+  half: number;
+  square: boolean;
+  name: string;
+  caption?: string;
+  /** Half the width of its name — the wider line of the two. */
+  wide: number;
+  /** Half the width of the box it keeps. */
+  hw: number;
+  /** How far the box reaches above the node's centre, and below. */
+  up: number;
+  down: number;
+  /** The box read as a circle is: its centre below the node's, its half-height. */
+  off: number;
+  hh: number;
+}
 
 /** A band of a walk: between two rings, for the nodes of one depth. */
 interface Band {
@@ -112,18 +311,49 @@ interface Band {
   outer: number;
 }
 
+/** How the eye reads a name: its first graphemes by what the node is, shorter two steps out. */
+function shown(node: GraphNode): string {
+  const far = (node.depth ?? 0) >= 2;
+  return shortName(node.label, far ? Math.min(SHOWN[node.kind], SHOWN_FAR) : SHOWN[node.kind]);
+}
+
+/** The width a text takes, in units of the box, ESTIMATED: the numbers and their origin are at `SAFETY`. */
+export function textWidth(text: string, px: number): number {
+  let em = 0;
+  for (const grapheme of graphemes(text)) {
+    if (MARK.test(grapheme)) continue;
+    em += EMOJI.test(grapheme)
+      ? 1.25
+      : WIDE.test(grapheme)
+        ? 1
+        : BROAD.test(grapheme)
+          ? 0.85
+          : UPPER.test(grapheme)
+            ? 0.7
+            : NARROW.test(grapheme)
+              ? 0.3
+              : SPACE.test(grapheme)
+                ? 0.28
+                : 0.56;
+  }
+  return em * SAFETY * px;
+}
+
 /**
  * The radius of a node, by what it is and how far it is. An island grows
- * with the notes in it; a node two steps out or more is smaller than its
- * neighbour of the first step.
+ * with the notes in it — from `ISLAND_LEAST` to `ISLAND_MOST`, by the
+ * square root of its share of `largest`, the greatest count among the
+ * islands drawn (without it an island is the largest); a node two steps
+ * out or more is smaller than its neighbour of the first step.
  */
-export function radius(node: GraphNode): number {
+export function radius(node: GraphNode, largest = node.count ?? 0): number {
   const far = (node.depth ?? 0) >= 2;
   switch (node.kind) {
     case 'island':
-      return 14 + 12 * Math.sqrt(Math.min(node.count ?? 0, 400) / 400);
+      if (node.depth === 0) return CENTRE;
+      return ISLAND_LEAST + (ISLAND_MOST - ISLAND_LEAST) * Math.sqrt(largest > 0 ? Math.min(node.count ?? 0, largest) / largest : 0);
     case 'center':
-      return 22;
+      return CENTRE;
     case 'note':
       return node.depth === 0 ? 14 : far ? 7 : 9;
     default:
@@ -131,10 +361,31 @@ export function radius(node: GraphNode): number {
   }
 }
 
-/** The room a node keeps around its circle: for its name. */
-function padding(node: GraphNode): number {
-  if (node.kind === 'island') return 10;
-  return (node.depth ?? 0) >= 2 ? 2 : 4;
+/** A node measured: its shape, the name it shows, and the box it keeps. */
+function measure(node: Held, largest: number): Measured {
+  const r = radius(node, largest);
+  const square = node.kind === 'island' && islandOf(node.id)?.kind === 'type';
+  const half = square ? r * SQUARE : r;
+  const name = shown(node);
+  const caption = node.kind === 'island' && node.count !== undefined ? (node.caption ?? String(node.count)) : undefined;
+  const lines = NAME_LINE + (caption === undefined ? 0 : COUNT_LINE);
+  const wide = Math.max(textWidth(name, NAME_PX), caption === undefined ? 0 : textWidth(caption, COUNT_PX)) + 2 * LABEL_PAD;
+  const up = half + HAIR;
+  const down = half + LABEL_GAP + lines + HAIR;
+  return {
+    node,
+    r,
+    half,
+    square,
+    name,
+    ...(caption === undefined ? {} : { caption }),
+    wide: wide / 2,
+    hw: Math.max(half, wide / 2) + HAIR,
+    up,
+    down,
+    off: (down - up) / 2,
+    hh: (down + up) / 2,
+  };
 }
 
 /**
@@ -152,9 +403,10 @@ function chance(): () => number {
 /**
  * The integrator: what d3's `tick()` does, to the end, without d3's
  * simulation — its timer and its events. d3's own start and d3's own
- * order, so d3's own result: every node numbered (its forces keep their
- * arrays by that number), a held node where it is held; then the forces on
- * the velocities, the velocities — damped — on the positions.
+ * order, so every force sees what it would see there: every node numbered
+ * (its forces keep their arrays by that number), a held node where it is
+ * held; then the forces on the velocities, the velocities — damped — on
+ * the positions.
  */
 function settle(nodes: Held[], forces: AnyForce[], random: () => number): void {
   for (const [index, node] of nodes.entries()) {
@@ -190,29 +442,113 @@ function settle(nodes: Held[], forces: AnyForce[], random: () => number): void {
 
 /**
  * The bands of a walk, from the first outwards, each as wide as what it
- * holds: the count of the depth times the room one of its circles takes,
- * over the part of the band the circles may fill. Measured on the ellipse
- * before it is stretched — the radius a node sits at is read the same way.
+ * holds: the room its nodes take with their names — the area of a box
+ * each —, over the part of the band they may fill. Measured on the
+ * ellipse before it is stretched — the radius a node sits at is read the
+ * same way.
  */
-function bands(nodes: Held[]): Map<number, Band> {
-  const depths = new Map<number, { count: number; side: number }>();
-  for (const node of nodes) {
+function bands(nodes: Measured[]): Map<number, Band> {
+  const depths = new Map<number, number>();
+  for (const { node, hw, up, down } of nodes) {
     const depth = node.depth ?? 0;
     if (depth === 0) continue;
-    const soFar = depths.get(depth);
-    depths.set(depth, {
-      count: (soFar?.count ?? 0) + 1,
-      side: Math.max(soFar?.side ?? 0, 2 * radius(node) + 2 * padding(node)),
-    });
+    depths.set(depth, (depths.get(depth) ?? 0) + 2 * hw * (up + down));
   }
   const drawn = new Map<number, Band>();
   let inner = FIRST_BAND;
-  for (const [depth, { count, side }] of [...depths].sort(([a], [b]) => a - b)) {
-    const outer = Math.sqrt(inner ** 2 + (count * side ** 2) / (PACKED * Math.PI * STRETCH));
+  for (const [depth, room] of [...depths].sort(([a], [b]) => a - b)) {
+    const outer = Math.sqrt(inner ** 2 + room / (PACKED * Math.PI * STRETCH));
     drawn.set(depth, { inner, outer });
-    inner = outer + GAP;
+    inner = outer + GAP_BAND;
   }
   return drawn;
+}
+
+/** The margin the walls of a box leave: 6 % of its larger side at least, 12 units at least. */
+const edge = (width: number): number => Math.max(EDGE_LEAST, EDGE * width);
+
+/**
+ * The box the nodes are laid out in. A cluster asks for the room its
+ * nodes take with their names, times `ROOM`; a walk for the room of its
+ * bands — the outermost ring and the boxes that hang beyond it, the
+ * margin inside —, by its height (the ellipse is taller than the box is
+ * wide, at the page's ratio). Never below the box of today, never above
+ * the cap; always the ratio of the page.
+ */
+function theBox(nodes: Measured[], drawn: Map<number, Band> | null): { width: number; height: number } {
+  const room = nodes.reduce((sum, { hw, up, down }) => sum + 2 * hw * (up + down), 0);
+  let width = Math.max(WIDTH, Math.sqrt(room * ROOM * RATIO));
+  // a walk with a centre and nothing around it has no band to make room for
+  if (drawn !== null && drawn.size > 0) {
+    const last = Math.max(...drawn.keys());
+    const outer = drawn.get(last)!.outer;
+    const beyond = nodes.filter(({ node }) => node.depth === last);
+    const hangLow = Math.max(...beyond.map(({ up, down }) => Math.max(up, down)));
+    const hangWide = Math.max(...beyond.map(({ hw }) => hw));
+    // with the margin inside: 6 % of the width on each side is 9 % of the height
+    const byHeight = (2 * (outer + hangLow)) / (1 - 3 * EDGE);
+    const byWidth = (2 * (outer * STRETCH + hangWide)) / (1 - 2 * EDGE);
+    width = Math.max(width, byHeight * RATIO, byWidth);
+  }
+  width = Math.min(WIDEST, width);
+  return { width, height: width / RATIO };
+}
+
+/**
+ * The order the pairs are walked in: the nodes by their place on the
+ * axis, left to right — and by their number when two share it, so the
+ * same graph is walked the same way at every run. Sorted anew at each
+ * pass: the nodes move.
+ */
+function byX(at: Float64Array, order: number[]): void {
+  order.sort((p, q) => at[p]! - at[q]! || p - q);
+}
+
+/**
+ * The collision of the boxes, the way d3's `forceCollide` works: on the
+ * velocities, where each node is heading (`x + vx`), a few times a tick,
+ * every pair once — and undone on the axis where the overlap is smaller.
+ * The lighter box takes the larger share (by area, as d3 weighs a circle
+ * by its square), and a held node none. The pass is plain, over every
+ * pair — but walked left to right, so it stops at the first node too far
+ * right to meet the one in hand: a node meets its near neighbours, not
+ * the whole graph.
+ */
+function collide(nodes: Measured[], iterations: number, random: () => number): AnyForce {
+  const order = nodes.map((_, at) => at);
+  const headed = new Float64Array(nodes.length);
+  const widest = Math.max(...nodes.map(({ hw }) => hw));
+  return () => {
+    for (let pass = 0; pass < iterations; pass++) {
+      for (const { node } of nodes) headed[node.index!] = (node.x ?? 0) + (node.vx ?? 0);
+      byX(headed, order);
+      for (let at = 0; at < order.length; at++) {
+        const a = nodes[order[at]!]!;
+        const ax = headed[order[at]!]!;
+        const ay = (a.node.y ?? 0) + (a.node.vy ?? 0) + a.off;
+        for (let ahead = at + 1; ahead < order.length; ahead++) {
+          const b = nodes[order[ahead]!]!;
+          const dx = headed[order[ahead]!]! - ax;
+          if (dx >= a.hw + widest) break;
+          const overX = a.hw + b.hw - dx;
+          if (overX <= 0) continue;
+          const dy = (b.node.y ?? 0) + (b.node.vy ?? 0) + b.off - ay;
+          const overY = a.hh + b.hh - Math.abs(dy);
+          if (overY <= 0) continue;
+          const share = held(a.node) ? 0 : held(b.node) ? 1 : (b.hw * b.hh) / (a.hw * a.hh + b.hw * b.hh);
+          if (overX < overY) {
+            const way = dx < 0 ? -1 : dx > 0 ? 1 : random() < 0.5 ? -1 : 1;
+            a.node.vx = (a.node.vx ?? 0) - way * overX * share;
+            b.node.vx = (b.node.vx ?? 0) + way * overX * (1 - share);
+          } else {
+            const way = dy < 0 ? -1 : dy > 0 ? 1 : random() < 0.5 ? -1 : 1;
+            a.node.vy = (a.node.vy ?? 0) - way * overY * share;
+            b.node.vy = (b.node.vy ?? 0) + way * overY * (1 - share);
+          }
+        }
+      }
+    }
+  };
 }
 
 /**
@@ -221,13 +557,13 @@ function bands(nodes: Held[]): Map<number, Band> {
  * answer at every step: a node past one is put back inside, the speed it
  * had toward the wall turned and halved, the rest of its speed kept.
  */
-function bandForce(nodes: Held[], bands: ReadonlyMap<number, Band>): AnyForce {
+function bandForce(nodes: Held[], bands: ReadonlyMap<number, Band>, box: { width: number; height: number }): AnyForce {
   return (alpha) => {
     for (const node of nodes) {
       const band = bands.get(node.depth ?? 0);
       if (!band) continue;
-      const ux = ((node.x ?? 0) - WIDTH / 2) / STRETCH;
-      const uy = (node.y ?? 0) - HEIGHT / 2;
+      const ux = ((node.x ?? 0) - box.width / 2) / STRETCH;
+      const uy = (node.y ?? 0) - box.height / 2;
       const at = Math.hypot(ux, uy) || 1;
       const nx = ux / at;
       const ny = uy / at;
@@ -241,8 +577,8 @@ function bandForce(nodes: Held[], bands: ReadonlyMap<number, Band>): AnyForce {
         node.vy = vy + ny * pull;
         continue;
       }
-      node.x = WIDTH / 2 + nx * toward * STRETCH;
-      node.y = HEIGHT / 2 + ny * toward;
+      node.x = box.width / 2 + nx * toward * STRETCH;
+      node.y = box.height / 2 + ny * toward;
       const radial = vx * nx + vy * ny;
       const wanted = toward === band.outer ? -Math.abs(radial) / 2 : Math.abs(radial) / 2;
       node.vx = vx + (wanted - radial) * nx;
@@ -251,69 +587,201 @@ function bandForce(nodes: Held[], bands: ReadonlyMap<number, Band>): AnyForce {
   };
 }
 
+
+/** Keep a node's box inside the box of the layout, its margin included: whether it had to be moved. */
+function inside(node: Measured, box: { width: number; height: number }): boolean {
+  const { node: at } = node;
+  const x = at.x ?? 0;
+  const y = at.y ?? 0;
+  const vx = at.vx ?? 0;
+  const vy = at.vy ?? 0;
+  const room = edge(box.width);
+  let kept = false;
+  if (x - node.hw < room) {
+    at.x = room + node.hw;
+    at.vx = Math.abs(vx) / 2;
+    kept = true;
+  } else if (x + node.hw > box.width - room) {
+    at.x = box.width - room - node.hw;
+    at.vx = -(Math.abs(vx) / 2);
+    kept = true;
+  }
+  if (y - node.up < room) {
+    at.y = room + node.up;
+    at.vy = Math.abs(vy) / 2;
+    kept = true;
+  } else if (y + node.down > box.height - room) {
+    at.y = box.height - room - node.down;
+    at.vy = -(Math.abs(vy) / 2);
+    kept = true;
+  }
+  return kept;
+}
+
 /** The walls of the box, answering at every step: a node past one comes back inside, its velocity turned and halved. */
-function walls(nodes: Held[]): AnyForce {
+function walls(nodes: Measured[], box: { width: number; height: number }): AnyForce {
   return () => {
     for (const node of nodes) {
-      const r = radius(node);
-      const x = node.x ?? 0;
-      const y = node.y ?? 0;
-      const vx = node.vx ?? 0;
-      const vy = node.vy ?? 0;
-      if (x < r + SIDE) {
-        node.x = r + SIDE;
-        node.vx = Math.abs(vx) / 2;
-      } else if (x > WIDTH - r - SIDE) {
-        node.x = WIDTH - r - SIDE;
-        node.vx = -(Math.abs(vx) / 2);
-      }
-      if (y < r + TOP) {
-        node.y = r + TOP;
-        node.vy = Math.abs(vy) / 2;
-      } else if (y > HEIGHT - r - BOTTOM) {
-        node.y = HEIGHT - r - BOTTOM;
-        node.vy = -(Math.abs(vy) / 2);
-      }
+      if (!held(node.node)) inside(node, box);
     }
   };
+}
+
+/**
+ * After the run, the boxes are parted for good: on the positions, pair by
+ * pair, until no two meet — the velocities had done most of it, and what
+ * is left is undone in a few dozen passes; the pass is walked left to
+ * right, as the collision's. The boxes are a hair wider than what is
+ * drawn, so two that merely touch here are apart on the page. The centre
+ * is held; the bands are not enforced here: a node pushed a little out of
+ * its band is seen by nobody, a label on a label by everybody. A box the
+ * cap made too small for what it holds is left with what could not be
+ * parted.
+ */
+function part(nodes: Measured[], box: { width: number; height: number }, random: () => number): void {
+  const PASSES = 120;
+  const order = nodes.map((_, at) => at);
+  const placed = new Float64Array(nodes.length);
+  const widest = Math.max(...nodes.map(({ hw }) => hw));
+  /** The nodes by their place, left to right, as they are now. */
+  const lineUp = (): void => {
+    for (const { node } of nodes) placed[node.index!] = node.x ?? 0;
+    byX(placed, order);
+  };
+  /**
+   * Whether two boxes meet: the smaller of their two overlaps is above
+   * zero when they meet on both axes.
+   */
+  const meets = (a: Measured, b: Measured): boolean =>
+    Math.min(
+      a.hw + b.hw - Math.abs((b.node.x ?? 0) - (a.node.x ?? 0)),
+      a.hh + b.hh - Math.abs((b.node.y ?? 0) + b.off - (a.node.y ?? 0) - a.off),
+    ) > 0;
+  /** Whether any two meet. */
+  const crowded = (): boolean => {
+    lineUp();
+    for (let at = 0; at < order.length; at++) {
+      const a = nodes[order[at]!]!;
+      for (let ahead = at + 1; ahead < order.length; ahead++) {
+        const b = nodes[order[ahead]!]!;
+        // within a pass nothing moves; the first too far right ends the row
+        if ((b.node.x ?? 0) - (a.node.x ?? 0) >= a.hw + widest) break;
+        if (meets(a, b)) return true;
+      }
+    }
+    return false;
+  };
+  for (let pass = 0; pass < PASSES && crowded(); pass++) {
+    lineUp();
+    for (let at = 0; at < order.length; at++) {
+      const a = nodes[order[at]!]!;
+      for (let ahead = at + 1; ahead < order.length; ahead++) {
+        const b = nodes[order[ahead]!]!;
+        const dx = (b.node.x ?? 0) - (a.node.x ?? 0);
+        // within the pass a node only moves away from the ones on either side, so the first too far right ends the row
+        if (dx >= a.hw + widest) break;
+        const overX = a.hw + b.hw - Math.abs(dx);
+        if (overX <= 0) continue;
+        const dy = (b.node.y ?? 0) + b.off - (a.node.y ?? 0) - a.off;
+        const overY = a.hh + b.hh - Math.abs(dy);
+        if (overY <= 0) continue;
+        const share = held(a.node) ? 0 : held(b.node) ? 1 : 0.5;
+        if (overX < overY) {
+          const way = dx < 0 ? -1 : dx > 0 ? 1 : random() < 0.5 ? -1 : 1;
+          a.node.x = (a.node.x ?? 0) - way * overX * share;
+          b.node.x = (b.node.x ?? 0) + way * overX * (1 - share);
+        } else {
+          const way = dy < 0 ? -1 : dy > 0 ? 1 : random() < 0.5 ? -1 : 1;
+          a.node.y = (a.node.y ?? 0) - way * overY * share;
+          b.node.y = (b.node.y ?? 0) + way * overY * (1 - share);
+        }
+      }
+    }
+    // and inside the walls, where a push may have sent a node
+    for (const node of nodes) {
+      if (!held(node.node)) inside(node, box);
+    }
+  }
 }
 
 /** A position rounded to a decimal: the attribute carries no more. */
 const round = (value: number): number => Math.round(value * 10) / 10;
 
-/** The positions of a graph: where each node and each end of each link goes. */
-export function layout(graph: Graph): Layout {
-  if (graph.nodes.length === 0) return { nodes: [], links: [] };
+/** The view: the smallest box of the page's ratio around what is drawn and its margin, inside the box. */
+function theView(bounds: Box, box: { width: number; height: number }): View {
+  const width = bounds.x2 - bounds.x1;
+  const height = bounds.y2 - bounds.y1;
+  // the margin is 6 % of the view's own larger side, 12 units at least. With 12, the view
+  // holds what is drawn and 24 more; with 6 %, the view is what is drawn over (1 − 2 × 6 %)
+  // — and the height, three margins of it: the larger of the two answers is the one that holds
+  const asked = Math.max(
+    LEAST_VIEW,
+    width + 2 * EDGE_LEAST,
+    (height + 2 * EDGE_LEAST) * RATIO,
+    width / (1 - 2 * EDGE),
+    (height * RATIO) / (1 - 3 * EDGE),
+  );
+  // never past the box: what does not fit is not zoomed out of. What comes within two units of it is the box: the walls kept it there, nobody sees two units of zoom, and the page reads a whole number
+  if (asked >= box.width - 2) return { x: 0, y: 0, width: box.width, height: box.height };
+  // the height is rounded UP to a decimal, and the width follows it: the ratio is kept exactly, and nothing is cut by a rounding
+  const viewHeight = Math.ceil((asked / RATIO) * 10) / 10;
+  const viewWidth = Math.round(viewHeight * RATIO * 100) / 100;
+  const within = (at: number, size: number, whole: number): number => round(Math.max(0, Math.min(whole - size, at)));
+  return {
+    x: within((bounds.x1 + bounds.x2) / 2 - viewWidth / 2, viewWidth, box.width),
+    y: within((bounds.y1 + bounds.y2) / 2 - viewHeight / 2, viewHeight, box.height),
+    width: viewWidth,
+    height: viewHeight,
+  };
+}
 
-  const cx = WIDTH / 2;
-  const cy = HEIGHT / 2;
-  const nodes: Held[] = graph.nodes.map((node) => ({ ...node }));
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+/** The positions of a graph: where each node and each end of each link goes, in a box that fits, and the view that holds them. */
+export function layout(graph: Graph): Layout {
+  if (graph.nodes.length === 0) {
+    const nothing = { x1: WIDTH / 2, y1: HEIGHT / 2, x2: WIDTH / 2, y2: HEIGHT / 2 };
+    return {
+      nodes: [],
+      links: [],
+      box: { width: WIDTH, height: HEIGHT },
+      bounds: nothing,
+      view: { x: 0, y: 0, width: WIDTH, height: HEIGHT },
+    };
+  }
+
+  const heldNodes: Held[] = graph.nodes.map((node) => ({ ...node }));
+  // the largest island drawn — the one at the middle of an opened view is no island to measure against
+  const largest = Math.max(0, ...heldNodes.filter((node) => node.kind === 'island' && node.depth !== 0).map((node) => node.count ?? 0));
+  const nodes: Measured[] = heldNodes.map((node) => measure(node, largest));
+  const byId = new Map(nodes.map((measured) => [measured.node.id, measured]));
   // a link joins two nodes that are drawn, and never a node to itself
   const links: Thread[] = [];
   for (const { from, to, faded, label } of graph.links) {
-    const source = byId.get(from);
-    const target = byId.get(to);
+    const source = byId.get(from)?.node;
+    const target = byId.get(to)?.node;
     if (source && target && source !== target) links.push({ from, to, faded, label, source, target });
   }
-  const walk = nodes.some((node) => node.depth === 0);
+  const walk = nodes.some(({ node }) => node.depth === 0);
   const drawn = walk ? bands(nodes) : null;
+  const box = theBox(nodes, drawn);
+  const cx = box.width / 2;
+  const cy = box.height / 2;
+  const random = chance();
 
   const forces: AnyForce[] = [
     forceManyBody<Held>().strength(walk ? -200 : -420),
     forceLink<Held, Thread>(links).distance(walk ? 75 : 90).strength(walk ? 0.2 : 0.5),
-    forceCollide<Held>((node) => radius(node) + padding(node)).iterations(3),
+    collide(nodes, 3, random),
     // a cluster is pulled to the middle, hard enough to stay off the walls; a walk is held by its bands
     forceX<Held>(cx).strength(walk ? 0 : 0.4),
     forceY<Held>(cy).strength(walk ? 0 : 0.8),
   ];
   if (drawn) {
-    forces.push(bandForce(nodes, drawn));
+    forces.push(bandForce(heldNodes, drawn, box));
     // every depth starts where it will stay: on its band, its nodes a space apart
     const ofDepth = new Map<number, number>();
-    for (const node of nodes) ofDepth.set(node.depth ?? 0, (ofDepth.get(node.depth ?? 0) ?? 0) + 1);
+    for (const node of heldNodes) ofDepth.set(node.depth ?? 0, (ofDepth.get(node.depth ?? 0) ?? 0) + 1);
     const started = new Map<number, number>();
-    for (const node of nodes) {
+    for (const node of heldNodes) {
       const depth = node.depth ?? 0;
       const band = drawn.get(depth);
       if (!band) continue;
@@ -326,43 +794,70 @@ export function layout(graph: Graph): Layout {
     }
   }
   // the walls answer last, after every force has pushed
-  forces.push(walls(nodes));
+  forces.push(walls(nodes, box));
   // the centre is the middle, held there
-  for (const node of nodes) {
+  for (const { node } of nodes) {
     if (node.depth === 0) {
       node.fx = cx;
       node.fy = cy;
     }
   }
-  settle(nodes, forces, chance());
+  settle(heldNodes, forces, random);
+  part(nodes, box, random);
 
-  /** Where the forces left a node. */
-  const place = (node: Held, axis: 'x' | 'y'): number => node[axis] ?? (axis === 'x' ? cx : cy);
-  const placed = new Map(
-    nodes.map((node) => {
-      const r = radius(node);
-      return [
-        node.id,
-        {
-          node,
-          r,
-          // held inside the box, with room for the name above or below: the last resort
-          x: round(Math.max(r + SIDE, Math.min(WIDTH - r - SIDE, place(node, 'x')))),
-          y: round(Math.max(r + TOP, Math.min(HEIGHT - r - BOTTOM, place(node, 'y')))),
-        },
-      ] as const;
-    }),
-  );
+  const placed: PlacedNode[] = nodes.map((measured) => {
+    const { node, r, half, square, name, caption, wide, hw, up, down } = measured;
+    // the last resort: held inside the box, with room for the name
+    const x = round(Math.max(hw + edge(box.width), Math.min(box.width - hw - edge(box.width), node.x ?? cx)));
+    const y = round(Math.max(up + edge(box.width), Math.min(box.height - down - edge(box.width), node.y ?? cy)));
+    const lines = NAME_LINE + (caption === undefined ? 0 : COUNT_LINE);
+    return {
+      node,
+      x,
+      y,
+      r,
+      half,
+      square,
+      name,
+      nameY: half + LABEL_GAP + NAME_BASE,
+      ...(caption === undefined ? {} : { caption, countY: half + LABEL_GAP + NAME_LINE + COUNT_BASE }),
+      // what it draws: the box it keeps, less the hair
+      box: { x1: x - (hw - HAIR), y1: y - (up - HAIR), x2: x + (hw - HAIR), y2: y + (down - HAIR) },
+      label: { x1: x - wide, y1: y + half + LABEL_GAP, x2: x + wide, y2: y + half + LABEL_GAP + lines },
+    };
+  });
+  const spots = new Map(placed.map((spot) => [spot.node.id, spot]));
+  const threads = links.map(({ from, to, faded, label }) => {
+    const source = spots.get(from)!;
+    const target = spots.get(to)!;
+    return {
+      from,
+      to,
+      x1: source.x,
+      y1: source.y,
+      x2: target.x,
+      y2: target.y,
+      ...(faded === undefined ? {} : { faded }),
+      ...(label === undefined ? {} : { label }),
+    };
+  });
 
-  return {
-    nodes: [...placed.values()],
-    links: links.flatMap(({ from, to, faded, label }) => {
-      const source = placed.get(from);
-      const target = placed.get(to);
-      // both ends are drawn: a thread joins what is
-      return source && target
-        ? [{ from, to, x1: source.x, y1: source.y, x2: target.x, y2: target.y, faded, label }]
-        : [];
-    }),
+  // everything drawn: the boxes of the nodes, and the labels of the links at the middle of theirs
+  const bounds: Box = {
+    x1: Math.min(...placed.map(({ box }) => box.x1)),
+    y1: Math.min(...placed.map(({ box }) => box.y1)),
+    x2: Math.max(...placed.map(({ box }) => box.x2)),
+    y2: Math.max(...placed.map(({ box }) => box.y2)),
   };
+  for (const { label, x1, y1, x2, y2 } of threads) {
+    if (label === undefined) continue;
+    const half = textWidth(label, THREAD_PX) / 2;
+    bounds.x1 = Math.min(bounds.x1, (x1 + x2) / 2 - half);
+    bounds.x2 = Math.max(bounds.x2, (x1 + x2) / 2 + half);
+    // its baseline sits `THREAD_BASE` above the middle of the thread: the caps a little higher, the tail a little lower
+    bounds.y1 = Math.min(bounds.y1, (y1 + y2) / 2 - THREAD_BASE - 9);
+    bounds.y2 = Math.max(bounds.y2, (y1 + y2) / 2 - THREAD_BASE + 3);
+  }
+
+  return { nodes: placed, links: threads, box, bounds, view: theView(bounds, box) };
 }

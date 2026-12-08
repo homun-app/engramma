@@ -19,11 +19,10 @@
 // says which — and a day is whole: the engine holds a note to the end of
 // the last day it names.
 //
-// A limit of the API, not of the app: a step of the walk carries no
-// source. For a depth above 1 the document does not say which node the
-// step leaves, so an edge is drawn from the step's `note_id` when that
-// note is a node of the graph — and a node whose source is not drawn
-// floats in the band of its depth.
+// A walk says where each step starts (`from`) and, when a note declares
+// the edge, that note's `title`: an edge is drawn from the one to the
+// other at every depth, and a note the page knows no note of is named by
+// its title. What the walk still does not say is the type of an entity.
 //
 // A name is hostile, whatever it names: it is kept as the string it is.
 // The map shows it as text, whole to a reader, cut to its first
@@ -60,6 +59,13 @@ export interface GraphNode {
   count?: number;
   /** Of a «+N»: the neighbours a depth left out, or the tags a search did. */
   what?: 'neighbours' | 'tags';
+  /**
+   * A second line under the name, when the node has one: the count of an
+   * island in the words of the page. Nothing here writes it — the page
+   * does (`Map`), in the language in use — and the layout measures what
+   * it is given.
+   */
+  caption?: string;
 }
 
 export interface GraphLink {
@@ -93,7 +99,7 @@ export const NAME_AT_MOST = 80;
  * fall between them. The lesser evil, and asked for at each call: this
  * module is loaded by the frame, and the page must not die of a segmenter.
  */
-function graphemes(text: string): string[] {
+export function graphemes(text: string): string[] {
   if (typeof Intl.Segmenter !== 'function') return Array.from(text);
   return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].map((part) => part.segment);
 }
@@ -215,16 +221,28 @@ export function islandsGraph(islands: IslandsOut | null | undefined): Graph {
 /**
  * A walk as a graph: the entity at the centre, one node an entity however
  * many steps reach it, and a «+N» a depth that was cut — the sum of what
- * it left out. An edge of the first depth leaves the centre; above it, it
- * leaves the step's note when that note is a node, and otherwise is not
- * drawn: the node floats. A step that no longer holds at `now` fades with
- * its edge; an entity fades only when every step that reaches it does.
+ * it left out.
  *
- * A note is an entity too (`note:<id>`), and the walk gives it no name.
- * `named` are the notes the page knows — those about the entity, from its
- * timeline; a note among them is named by its note, any other by the
- * eight characters of its id: only the API could name the rest, and it
- * does not (a limit of it, for the resoconto).
+ * An edge is drawn from `step.from` to `step.entity` at EVERY depth, when
+ * both ends are nodes of the graph. The first depth is the entity's own
+ * neighbours by definition, so its steps are linked to the centre
+ * whatever `from` spells: the API echoes the address it was asked in
+ * `entity` while `from` is the display name of the graph — asked
+ * `?entity=gaia`, a step says `from: "Gaia"` — and an address typed by
+ * hand must still draw its first ring. From the second depth on, `from`
+ * is matched to a drawn node by id, the centre included (a step that
+ * comes back); a step whose `from` is no drawn node draws nothing, and
+ * the node floats in the band of its depth.
+ *
+ * A step that no longer holds at `now` fades with its edge; an entity
+ * fades only when every step that reaches it does.
+ *
+ * A note is an entity too (`note:<id>`). It is named by the step's
+ * `title` when the note that declares the edge is that very note — a
+ * conflict copy or a correction declares an edge to ANOTHER note, and its
+ * title would name that one wrong —, else by its note when the page knows
+ * it (`named`: the notes about the entity, from its timeline), else by
+ * the eight characters of its id: never nothing, for a reader.
  */
 /** `named` may be `undefined` — a page that knows no note — and `now` is always said: the builder reads no clock. */
 export function neighborsGraph(
@@ -234,15 +252,18 @@ export function neighborsGraph(
 ): Graph {
   /** The id of a node: the note's, when the entity is `note:<id>`. */
   const idOf = (entity: string): string => (entity.startsWith(NOTE) ? entity.slice(NOTE.length) : entity);
-  const nameOfNote = (id: string): string => {
+  /** The name of a note the walk reaches, by the step that reaches it. */
+  const nameOfNote = (step: Pick<Out['NeighborOut'], 'entity' | 'note_id' | 'title'>): string => {
+    const id = idOf(step.entity);
+    const title = step.title?.trim();
+    if (title && (step.note_id === undefined || step.note_id === null || step.note_id === id)) return title;
     const note = named?.get(id);
     return note ? noteName(note) : shortId(id);
   };
   const centreId = idOf(walk.entity);
-  const centre: GraphNode =
-    walk.entity.startsWith(NOTE)
-      ? { id: centreId, label: nameOfNote(centreId), kind: 'note', depth: 0 }
-      : { id: centreId, label: walk.entity, kind: 'center', depth: 0 };
+  const centre: GraphNode = walk.entity.startsWith(NOTE)
+    ? { id: centreId, label: nameOfNote({ entity: walk.entity }), kind: 'note', depth: 0 }
+    : { id: centreId, label: walk.entity, kind: 'center', depth: 0 };
 
   // one node an entity: the walk lists an entity once per relation
   const nodes = new Map<string, GraphNode>([[centre.id, centre]]);
@@ -257,7 +278,7 @@ export function neighborsGraph(
     } else {
       nodes.set(id, {
         id,
-        label: id === step.entity ? step.entity : nameOfNote(id),
+        label: id === step.entity ? step.entity : nameOfNote(step),
         kind: id === step.entity ? 'entity' : 'note',
         depth: step.depth,
         faded,
@@ -268,13 +289,11 @@ export function neighborsGraph(
   const links: GraphLink[] = [];
   for (const step of walk.steps) {
     const to = idOf(step.entity);
+    // the start of the walk is no neighbour of itself, and no node links to itself
     if (to === centre.id) continue;
     const faded = isPast(step.valid_to, now);
-    if (step.depth <= 1) {
-      links.push({ from: centre.id, to, faded });
-    } else if (step.note_id && step.note_id !== to && nodes.has(step.note_id)) {
-      links.push({ from: step.note_id, to, faded });
-    }
+    const from = step.depth <= 1 ? centre.id : idOf(step.from);
+    if (from !== to && nodes.has(from)) links.push({ from, to, faded });
   }
 
   // «+N» a depth shown: the sum of what that depth left out

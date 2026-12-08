@@ -2,8 +2,10 @@
 
 <!-- The card of a note, as text: its name — the title, else the first
       line of the body —, its body as it was written, its tags and its
-      type. The text of a note is hostile: it enters as text, never as
-      markup — no element is born from `<img src=x onerror=…>`, from
+      type — in the words of the page (`typeName`: the seven the app
+      knows are translated, a type it does not know is printed as it
+      came, as text). The text of a note is hostile: it enters as text,
+      never as markup — no element is born from `<img src=x onerror=…>`, from
       `{{x}}`, from a sentence written from right to left — and a body or a
       title of ten thousand characters is cut by a class on the page, not
       trimmed away: the whole of it is the detail page's.
@@ -20,7 +22,7 @@
       is the way to the note, through `navigate`. -->
 
 <script lang="ts">
-  import { t, dayInWords } from '../i18n';
+  import { t, dayInWords, typeName } from '../i18n';
   import type { components } from '../api/schema';
   import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName } from '../lib/graph';
@@ -60,7 +62,7 @@
       {/each}
     </ul>
   {/if}
-  <p class="type chip" dir="auto">{note.type}</p>
+  <p class="type chip" dir="auto">{typeName(note.type)}</p>
 </article>
 
 <style>
@@ -140,7 +142,7 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  /* a tag and the type are chips — the global `.chip`; the type stands alone, on its own line */
+  /* a tag and the type are chips — the global `.chip`; the type stands alone, on its own line, and says the page's word */
   .type {
     align-self: flex-start;
   }

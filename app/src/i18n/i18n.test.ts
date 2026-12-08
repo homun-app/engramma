@@ -7,17 +7,56 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from './en.json';
 import italian from './it.json';
-import { dayInWords, momentInWords, t, tCount } from './index';
+import { dayInWords, momentInWords, t, tCount, typeName } from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
 import type { Key } from './index';
 
 /** The `{name}` holes of a string, each once, as it spells them. */
 const holes = (template: string): string[] => [...new Set(template.match(/\{(\w+)\}/g) ?? [])];
 
+/** The seven types the app knows: the keys of their names, in the order of the design. */
+const TYPES = ['fact', 'person', 'place', 'project', 'event', 'preference', 'note'];
+
 describe('the strings of the app', () => {
   afterEach(() => {
     setLang('en');
     localStorage.clear();
+  });
+
+  it('the name of a type is in two languages, one the singular and one the plural, and follows the language', () => {
+    // the seven keys are there, each with its plural — and nothing else is a type
+    for (const key of TYPES) {
+      expect(Object.hasOwn(en, `type.${key}`), `en · type.${key}`).toBe(true);
+      expect(Object.hasOwn(en, `type.${key}.many`), `en · type.${key}.many`).toBe(true);
+      expect(Object.hasOwn(italian, `type.${key}`), `it · type.${key}`).toBe(true);
+      expect(Object.hasOwn(italian, `type.${key}.many`), `it · type.${key}.many`).toBe(true);
+    }
+    expect(Object.keys(en).filter((key) => key.startsWith('type.'))).toHaveLength(14);
+
+    // a label, capitalised: the word of the language — and the plural says it right (people, not persons)
+    expect(TYPES.map((key) => typeName(key))).toEqual(['Fact', 'Person', 'Place', 'Project', 'Event', 'Preference', 'Note']);
+    expect(TYPES.map((key) => typeName(key, 46))).toEqual(['Facts', 'People', 'Places', 'Projects', 'Events', 'Preferences', 'Notes']);
+    // a count of one is the singular
+    expect(typeName('project', 1)).toBe('Project');
+
+    setLang('it');
+
+    expect(TYPES.map((key) => typeName(key))).toEqual(['Fatto', 'Persona', 'Luogo', 'Progetto', 'Evento', 'Preferenza', 'Nota']);
+    expect(TYPES.map((key) => typeName(key, 46))).toEqual(['Fatti', 'Persone', 'Luoghi', 'Progetti', 'Eventi', 'Preferenze', 'Note']);
+    expect(typeName('project', 1)).toBe('Progetto');
+  });
+
+  it('a type the app does not know is given back as it came: a free string from the server, never looked up among what an object inherits', () => {
+    expect(typeName('recipe')).toBe('recipe');
+    expect(typeName('recipe', 3)).toBe('recipe');
+    expect(typeName('')).toBe('');
+    // nothing is inherited: `constructor` is a word like any other
+    expect(typeName('constructor')).toBe('constructor');
+    expect(typeName('__proto__')).toBe('__proto__');
+    expect(typeName('many')).toBe('many');
+    expect(typeName('fact.many')).toBe('fact.many');
+    // hostile text stays the string it is
+    expect(typeName('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
   });
 
   it('i18n_keys_match', () => {

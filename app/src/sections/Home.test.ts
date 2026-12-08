@@ -304,7 +304,7 @@ describe('the Home', () => {
     expect(window.location.pathname).toBe('/search');
     expect(window.location.search).toBe('?island=tag%3Aorione');
 
-    await fireEvent.click(screen.getByRole('button', { name: 'fact' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Facts' }));
     expect(window.location.search).toBe('?island=type%3Afact');
   });
 

@@ -5,11 +5,19 @@
 // are drawn; «+N» is one node, never N; a hostile name is text — no
 // element is born from it — and the whole name is never lost; and a node
 // is reached and operated by the keyboard, as by the pointer.
+// An island by TYPE is a rounded square and by TAG a circle — told apart
+// by shape, not by colour alone — and a type says its name in the
+// language in use. Every name is under its circle, never inside, and the
+// view is the one the layout answers: what is drawn, and a margin, in
+// the ratio of the page.
 
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { setLang } from '../i18n';
 import { BIG, FOCUS, HOSTILE, noteId } from '../lib/fixtures';
 import { neighborsGraph, notesGraph, searchGraph } from '../lib/graph';
+import { layout, RATIO } from '../lib/layout';
 import Map from './Map.svelte';
 
 /** The day the walk is judged at. */
@@ -25,24 +33,27 @@ function named(): (string | null)[] {
   return nodes().map((node) => node.getAttribute('aria-label'));
 }
 
+/** The islands of the fixture, drawn. */
+function drawnIslands() {
+  return render(Map, { mode: 'islands', islands: BIG.islands, onOpen: vi.fn(), onFocus: vi.fn() });
+}
+
 describe('the map', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    setLang('en');
   });
 
   it('islands_are_capped', () => {
-    const { container } = render(Map, {
-      mode: 'islands',
-      islands: BIG.islands,
-      onOpen: vi.fn(),
-      onFocus: vi.fn(),
-    });
+    const { container } = drawnIslands();
 
     // three hundred tags were given: the types and twenty-four islands are drawn
     expect(nodes()).toHaveLength(BIG.islands.by_type.length + 24);
-    for (const { key } of [...BIG.islands.by_type, ...BIG.islands.by_tag.slice(0, 24)]) {
+    for (const { key } of BIG.islands.by_tag.slice(0, 24)) {
       expect(named()).toContain(key);
     }
+    // a type says the name of its type, in the language in use
+    expect(named()).toEqual(expect.arrayContaining(['Facts', 'Notes', 'Preferences', 'People']));
     for (const { key } of BIG.islands.by_tag.slice(24)) {
       expect(named()).not.toContain(key);
     }
@@ -53,7 +64,7 @@ describe('the map', () => {
     expect(threads).toHaveLength(
       BIG.islands.bridges.filter((bridge) => drawn.has(bridge.a) && drawn.has(bridge.b)).length,
     );
-    expect([...container.querySelectorAll('text')].map((text) => text.textContent)).toEqual(
+    expect([...container.querySelectorAll('text.shared')].map((text) => text.textContent)).toEqual(
       expect.arrayContaining(['38', '21', '12', '9']),
     );
     expect(screen.getByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
@@ -182,9 +193,9 @@ describe('the map', () => {
 
     // and the group tells a reader how many nodes there are, and the keys
     // and the group tells a reader what it counts: the nodes to open, among all those drawn
-    expect(nodes()).toHaveLength(10);
-    expect(buttons()).toHaveLength(8);
-    const map = screen.getByRole('group', { name: /^Map of the memory\. 8 nodes to open of 10 drawn\./ });
+    expect(nodes()).toHaveLength(11);
+    expect(buttons()).toHaveLength(9);
+    const map = screen.getByRole('group', { name: /^Map of the memory\. 9 nodes to open of 11 drawn\./ });
     const said = map.getAttribute('aria-label') ?? '';
     for (const key of ['arrow keys', 'Home and End', 'Enter and Space']) {
       expect(said).toContain(key);
@@ -367,12 +378,173 @@ describe('the map', () => {
       onFocus: vi.fn(),
     });
 
-    expect(screen.queryByRole('button', { name: 'fact' })).toBeNull();
-    const centre = screen.getByRole('img', { name: 'fact' });
+    expect(screen.queryByRole('button', { name: 'Facts' })).toBeNull();
+    const centre = screen.getByRole('img', { name: 'Facts' });
     expect(centre.getAttribute('tabindex')).toBeNull();
     // a reader still has its name, and the one stop of the keyboard is one of the notes
-    expect(named()).toContain('fact');
+    expect(named()).toContain('Facts');
     expect(buttons()).toHaveLength(BIG.notes.notes.length);
     expect(buttons().filter((button) => button.getAttribute('tabindex') === '0')).toHaveLength(1);
+  });
+
+  it('a type island is a rounded square and a tag island a circle: told apart by shape, whatever the eye makes of the colour', () => {
+    const { container } = drawnIslands();
+
+    const typed = [...container.querySelectorAll<SVGGElement>('g.node.island[data-type]')];
+    expect(typed.map((group) => group.dataset.type)).toEqual(['fact', 'note', 'preference', 'person']);
+    for (const group of typed) {
+      const square = group.querySelector('rect');
+      expect(square, group.dataset.type).toBeTruthy();
+      // rounded: a corner is cut, and less than half of the side
+      const side = Number(square!.getAttribute('width'));
+      const corner = Number(square!.getAttribute('rx'));
+      expect(corner).toBeGreaterThan(0);
+      expect(corner).toBeLessThan(side / 2);
+      expect(group.querySelector('circle')).toBeNull();
+    }
+    // the tag islands are circles, and carry no type
+    const tags = [...container.querySelectorAll<SVGGElement>('g.node.island:not([data-type])')];
+    expect(tags).toHaveLength(24);
+    for (const group of tags) {
+      expect(group.querySelector('circle')).toBeTruthy();
+      expect(group.querySelector('rect')).toBeNull();
+    }
+  });
+
+  it('an island by type says the name of its type in the language in use, with its count under it; a tag says the tag', async () => {
+    const { container } = drawnIslands();
+    const says = (type: string): (string | null)[] =>
+      [...container.querySelectorAll(`g.node[data-type="${type}"] text`)].map((text) => text.textContent);
+    const tagged = (tag: string): (string | null)[] =>
+      [...container.querySelectorAll(`g.node[aria-label="${tag}"] text`)].map((text) => text.textContent);
+
+    // a label, in English — the plural, for what holds many
+    expect(says('fact')).toEqual(['Facts', '1,400 notes']);
+    expect(says('person')).toEqual(['People', '90 notes']);
+    expect(tagged('orione')).toEqual(['orione', '120 notes']);
+
+    // the words follow the language with no reload — and the figure is written its way
+    setLang('it');
+    await tick();
+    expect(says('fact')).toEqual(['Fatti', '1400 note']);
+    expect(says('person')).toEqual(['Persone', '90 note']);
+    expect(tagged('orione')).toEqual(['orione', '120 note']);
+  });
+
+  it('a type the app does not know keeps the name it came with, as text, on a square like the others', () => {
+    const { container } = render(Map, {
+      mode: 'islands',
+      islands: { by_type: [{ key: 'recipe', count: 3 }, { key: HOSTILE.tag, count: 1 }], by_tag: [], bridges: [] },
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+
+    expect(named()).toEqual(['recipe', HOSTILE.tag]);
+    for (const group of nodes()) {
+      expect(group.hasAttribute('data-type')).toBe(false);
+      expect(group.querySelector('rect')).toBeTruthy();
+    }
+    expect([...container.querySelectorAll('text')].map((text) => text.textContent)).toEqual(
+      expect.arrayContaining(['recipe', HOSTILE.tag, '3 notes', '1 note']),
+    );
+    // and nothing was born from it
+    expect(document.querySelector('img')).toBeNull();
+    expect(container.querySelector('foreignObject')).toBeNull();
+  });
+
+  it('the centre of an opened type island is the same rounded square, and says the name of its type — one note, the singular', async () => {
+    const view = render(Map, {
+      mode: 'focus',
+      graph: notesGraph({ kind: 'type', key: 'project' }, BIG.notes, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+    const centre = (): HTMLElement => screen.getByRole('img', { name: /^Pro/ });
+    expect(centre().classList.contains('island')).toBe(true);
+    expect(centre().querySelector('rect')).toBeTruthy();
+    expect(centre().querySelector('circle')).toBeNull();
+    expect([...centre().querySelectorAll('text')].map((text) => text.textContent)).toEqual(['Projects', '4 notes']);
+    // the tag island opened says its tag
+    view.unmount();
+    const tag = render(Map, {
+      mode: 'focus',
+      graph: notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+    expect(screen.getByRole('img', { name: 'orione' }).querySelector('circle')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'orione' }).querySelector('rect')).toBeNull();
+    tag.unmount();
+
+    // one note: the singular, in both languages
+    render(Map, {
+      mode: 'focus',
+      graph: notesGraph({ kind: 'type', key: 'project' }, { notes: [BIG.notes.notes[0]!], next_cursor: null }, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+    expect(screen.getByRole('img', { name: 'Project' }).querySelector('text')?.textContent).toBe('Project');
+    setLang('it');
+    await tick();
+    expect(screen.getByRole('img', { name: 'Progetto' }).querySelector('text')?.textContent).toBe('Progetto');
+  });
+
+  it('every name is under its shape, never inside — and the centre’s under the centre', () => {
+    render(Map, {
+      mode: 'focus',
+      graph: neighborsGraph(FOCUS, undefined, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+    expect(nodes().length).toBeGreaterThan(5);
+    for (const group of nodes()) {
+      const shape = group.querySelector('circle, rect')!;
+      const name = group.querySelector('text.name')!;
+      const bottom = shape.tagName === 'circle' ? Number(shape.getAttribute('r')) : Number(shape.getAttribute('height')) / 2;
+      // the name is written below the shape: its baseline a line's ascent under the edge
+      expect(Number(name.getAttribute('y')), group.dataset.node).toBeGreaterThan(bottom);
+      expect(Number(name.getAttribute('y')), group.dataset.node).toBeLessThan(bottom + 20);
+      // the centre carries the ink and its name too is outside
+      if (group.classList.contains('center')) expect(Number(name.getAttribute('y'))).toBeGreaterThan(22);
+    }
+    // an island: its name and its count, two lines under it
+    const opened = render(Map, {
+      mode: 'focus',
+      graph: notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+    const island = opened.container.querySelector('g.node.island');
+    const lines = [...island!.querySelectorAll('text')].map((text) => Number(text.getAttribute('y')));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!).toBeGreaterThan(lines[0]!);
+  });
+
+  it('the view is the one the layout answers: what is drawn and a margin, in the ratio of the page, never larger than the box', () => {
+    const graph = neighborsGraph(FOCUS, undefined, NOW);
+    const view = render(Map, { mode: 'focus', graph, onOpen: vi.fn(), onFocus: vi.fn() });
+    const svg = view.container.querySelector('svg.map')!;
+    const laid = layout(graph);
+    const [x, y, width, height] = (svg.getAttribute('viewBox') ?? '').split(' ').map(Number) as [number, number, number, number];
+    expect([x, y, width, height]).toEqual([laid.view.x, laid.view.y, laid.view.width, laid.view.height]);
+    expect(width / height).toBeCloseTo(RATIO, 9);
+    // a small focus gets a view smaller than the box: the drawing fills the frame
+    expect(width).toBeLessThan(laid.box.width);
+    expect(width).toBeGreaterThanOrEqual(480);
+
+    // and the islands, the biggest graph the Home draws, are in the box the layout grew for them
+    view.unmount();
+    const big = drawnIslands();
+    const [bx, by, bw, bh] = (big.container.querySelector('svg.map')!.getAttribute('viewBox') ?? '').split(' ').map(Number) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    expect(bx).toBeGreaterThanOrEqual(0);
+    expect(by).toBeGreaterThanOrEqual(0);
+    expect(bw / bh).toBeCloseTo(RATIO, 9);
+    expect(bw).toBeGreaterThan(660 * 0.8);
+    expect(bx + bw).toBeLessThanOrEqual(1600);
   });
 });

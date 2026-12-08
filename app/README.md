@@ -288,6 +288,15 @@ two files.
   `src/i18n/it.json`, under the same key: a test compares them. The language is the
   system's at the first start, then the one kept in `localStorage`. A count is
   two keys, `<key>.one` and `<key>.other`, and `tCount` picks one.
+- **The name of a type is the page's word** (`typeName`, in `src/i18n/`): the
+  seven types the app knows — `fact`, `person`, `place`, `project`, `event`,
+  `preference`, `note` (`TYPES`) — are `type.<key>` in the two languages, a
+  label, capitalised, with the plural beside it (`type.<key>.many`: «Progetti ·
+  46 note» on the map, «Progetto» on a card). A type is a free string from the
+  server: any other is given back as it came, for the page to print as text —
+  never looked up among what an object inherits (`recipe` is `recipe`).
+  Every page that prints a type goes through it: the card, the row of a queue,
+  the filter of the Notes, the page of a note, the map.
 - **The map is Svelte's SVG.** `d3-force` gives the forces and nothing else — no
   d3-selection, no d3-zoom, not its simulation — and the integrator of `tick()` is
   ours (`src/lib/layout.ts`): the layout runs to its end at once, no timer is
@@ -300,6 +309,35 @@ two files.
   name; a position is an attribute, never a style. What no longer holds is faded by
   colour, never by an opacity — a text under an opacity loses the contrast it was
   given.
+- **The map fills its frame.** The layout answers a VIEW (`viewBox`): the
+  smallest box of the page's ratio — 3 : 2, always, so the page never jumps
+  when the graph changes — around everything drawn and a margin (6 % of the
+  larger side at least, 12 units at least). It never grows past the box the
+  nodes were laid out in (nothing is zoomed out of) and never shrinks below
+  480 × 320 (a focus of three neighbours is not a wall). THE BOX grows with
+  what is drawn — the room the nodes take with their names —, never below the
+  660 × 440 it always had, never above 1590 × 1060: the forces work in a room
+  that fits, the view scales it to the frame. The radius of an island grows
+  with the square root of its count, from 9 to the 34 of the largest island
+  drawn.
+- **No name sits on a circle, or on another.** Every name is UNDER its shape
+  (an island's count on a second line; the centre's under the centre). Each
+  node keeps a BOX — as wide as the wider of its shape and its name, as tall
+  as both — and the collision is ours, in place of d3's `forceCollide`, which
+  knows circles alone: the boxes are parted on the axis where the overlap is
+  smaller, a few times a tick, and for good when the run is over; the walls
+  answer the box too, so a label never leaves the view. The width of a name is
+  ESTIMATED from its graphemes (0.56 em for a Latin letter, 1 for a wide
+  script, 0 for a combining mark, 1.10 over all), never measured: a test has
+  no metrics, and the same graph must give the same positions in a test and
+  in the page.
+- **An island by type is a rounded square, by tag a circle**: told apart by
+  shape, never by colour alone (WCAG 1.4.1). Each of the seven types has a
+  fill and a stroke in `src/theme.css` (`--type-fact`, `--type-fact-stroke`…),
+  with the figures of its stroke on the wash; the tag islands keep the neutral
+  tint of the brand (`--island`), a tag being a name the person gave. The
+  thread (`--thread`) and every stroke are 3 : 1 at least on the wash in both
+  themes (WCAG 1.4.11): `src/theme.test.ts` reads the file and computes them.
 - **A short id is the LAST eight characters** of its id (`shortId`, in
   `lib/graph.ts`): the engine's way, and what the API takes as a unique suffix.
   A ULID is ten characters of time and sixteen of chance — the first eight are
@@ -313,11 +351,19 @@ two files.
   builders of the graph and to the cards); and the card's sentence, «No longer valid
   since …», which names that instant. The builders are pure: nothing in them reads
   the clock.
-- **A limit of the API:** a step of a walk names no note. A `note:<id>` node is named
-  by its note when that note is among the notes about the entity — the timeline the
-  page already holds (`neighborsGraph(walk, named)`); two steps out and further it
-  usually is not, and the node stays the eight characters of its id. Only the API
-  could name the rest (a `title` on a step).
+- **A walk says where each step starts** (`from`) and, when a note declares the
+  edge, that note's `title` (`neighborsGraph`): a link is drawn from `from` to
+  the entity at every depth when both are nodes; a step of the first depth is
+  linked to the centre whatever `from` spells (the API echoes the address it
+  was asked in `entity`, and `from` is the display name — `?entity=gaia` is
+  answered `from: "Gaia"`); a step whose `from` is no drawn node draws nothing,
+  and the node floats. A `note:<id>` node is named by the step's `title` when
+  the note that declares the edge is that very note (a conflict copy or a
+  correction declares an edge to ANOTHER note), else by its note when that
+  note is among the notes about the entity — the timeline the page already
+  holds —, else by the eight characters of its id. What the walk still does
+  not say is what an entity IS (its type): the mockup prints «progetto» inside
+  a node, and the app cannot.
 - **No network in the tests — by construction.** Before every test `src/test/setup.ts`
   makes `fetch` a word that refuses («no network in the tests: stub the server»); a
   test that speaks to the server installs a server over it, and one that has lost
@@ -342,8 +388,8 @@ two files.
   it. Two things of the script are guarded too, so that the page lives without
   them — and each guard gives something up:
   - `Intl.Segmenter` (Firefox 125) cuts a name by graphemes. Without it a name
-    is cut by code points (`lib/graph.ts`, `Map.svelte`): a sign and its skin
-    tone are two then, and the cut may fall between them.
+    is cut by code points (`lib/graph.ts`, and the layout that measures it): a
+    sign and its skin tone are two then, and the cut may fall between them.
   - `AbortSignal.any` (Firefox 124) joins the signal of a page and the deadline
     of its request. Without it a request holds its deadline alone
     (`api/client.ts`): when the page that asked it goes, the request is not cut
@@ -372,10 +418,10 @@ two files.
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
-| `src/i18n/` | `t`, `tCount` (a count, in its plural), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
-| `src/theme.css` | the variables of the theme, `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
+| `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, in its singular and its plural — `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
+| `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; the collision of the boxes; a walk in bands, one a depth; the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
 | `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |

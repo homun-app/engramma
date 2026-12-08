@@ -1,32 +1,43 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <!-- The map of the memory: Svelte's SVG, accessible. The map is ONE stop
-      of the keyboard: the node that holds the stop is the centre (or the
-      first node), the arrow keys move it to the nearest node on that side,
-      Home and End to the first and the last, and Enter and Space open or
-      focus as a click does — the list beside the map stays the keyboard's
-      way to the notes. The group tells a reader what it counts — the
-      nodes to open, among all those drawn — and the keys.
-      A node that can be operated is a button a reader hears by its whole
-      name; the centre of a focus on an entity is no button — it would push
-      the very focus it is the centre of — and «+N» leads nowhere. The
-      visible name may be cut to its first graphemes, shorter two steps
-      out; the whole name is never lost.
-      The positions come from `layout` — the forces of `d3-force`, an
-      integrator of ours run to its end at once, nothing left running — and
-      are found again when the graph changes.
-      In the mode `islands` it draws the islands it is given, capped; in
-      the mode `focus`, the graph the page built. Colours come from the
-      theme through classes; a position is an attribute, never a style: the
-      CSP of `serve` allows none. What no longer holds is faded by colour,
-      never by light: a text under an opacity loses the contrast it was
-      given. The name of anything is hostile: it enters as text, and no
-      element is born from it. -->
+       of the keyboard: the node that holds the stop is the centre (or the
+       first node), the arrow keys move it to the nearest node on that side,
+       Home and End to the first and the last, and Enter and Space open or
+       focus as a click does — the list beside the map stays the keyboard's
+       way to the notes. The group tells a reader what it counts — the
+       nodes to open, among all those drawn — and the keys.
+       A node that can be operated is a button a reader hears by its whole
+       name; the centre of a focus on an entity is no button — it would push
+       the very focus it is the centre of — and «+N» leads nowhere. The
+       visible name may be cut to its first graphemes, shorter two steps
+       out; the whole name is never lost.
+       The positions come from `layout` — the forces of `d3-force`, an
+       integrator of ours run to its end at once, nothing left running —
+       and are found again when the graph changes, and when the language
+       does: an island by TYPE says the name of its type in the language in
+       use. The view is the layout's too: the smallest box of the page's
+       ratio around what is drawn and a margin — the drawing fills its
+       frame, whatever the graph.
+       In the mode `islands` it draws the islands it is given, capped; in
+       the mode `focus`, the graph the page built. An island by type is a
+       rounded square, by tag a circle — told apart by shape, never by
+       colour alone — and each type has its colour from the theme, by a
+       class: `data-type` carries the key of a type the app knows, and
+       nothing else.
+       Every name is UNDER its shape, never inside it: a name of thirty
+       graphemes cannot fit a circle of twenty-six units, and the layout
+       keeps the room the name takes — no name sits on a circle, or on
+       another. Colours come from the theme through classes; a position is
+       an attribute, never a style: the CSP of `serve` allows none. What no
+       longer holds is faded by colour, never by light: a text under an
+       opacity loses the contrast it was given. The name of anything is
+       hostile: it enters as text, and no element is born from it. -->
 
 <script lang="ts">
-  import { t, tCount } from '../i18n';
-  import { islandsGraph, type Graph, type GraphNode, type IslandsOut, type NodeKind } from '../lib/graph';
-  import { HEIGHT, layout, WIDTH, type PlacedNode } from '../lib/layout';
+  import { t, tCount, typeName, TYPES } from '../i18n';
+  import { islandOf, islandsGraph, type Graph, type GraphNode, type IslandsOut } from '../lib/graph';
+  import { CORNER, layout, THREAD_BASE, type PlacedNode } from '../lib/layout';
 
   interface Props {
     /** What is drawn: the islands, or the graph the page built. */
@@ -41,15 +52,26 @@
 
   let { mode, islands = null, graph = null, onOpen, onFocus }: Props = $props();
 
-  /** How many graphemes of a name the eye is given at the first step, by what the node is. */
-  const SHOWN: Record<NodeKind, number> = { island: 32, center: 24, note: 24, entity: 20, more: 8 };
-  /** Two steps out and further: the first step is the nearest, and the largest. */
-  const SHOWN_FAR = 12;
-
-  /** What is drawn: the islands as a graph, or the graph the page built. */
-  const shape = $derived(
-    mode === 'islands' ? islandsGraph(islands) : (graph ?? { nodes: [], links: [] }),
-  );
+  /**
+   * The graph as the page words it: an island by type is named by its type
+   * in the language in use — the plural, when it holds many —, and an
+   * island carries its count as the line under its name. Nothing else
+   * changes: the layout measures these very strings, so the room a name
+   * takes is the room it has.
+   */
+  const shape = $derived.by<Graph>(() => {
+    const built = mode === 'islands' ? islandsGraph(islands) : (graph ?? { nodes: [], links: [] });
+    return {
+      nodes: built.nodes.map((node) => {
+        const island = node.kind === 'island' ? islandOf(node.id) : null;
+        const count = node.count === undefined ? {} : { caption: tCount(node.count, 'map.count') };
+        return island?.kind === 'type'
+          ? { ...node, label: typeName(island.key, node.count ?? 0), ...count }
+          : { ...node, ...count };
+      }),
+      links: built.links,
+    };
+  });
   const laid = $derived(layout(shape));
   /** The nodes a reader can operate: every one but the centre of an entity, and «+N». */
   const operable = $derived(laid.nodes.filter(({ node }) => operableNode(node)));
@@ -66,45 +88,20 @@
   /** The map itself, bound once it is in the document: the keyboard asks it for a node. */
   let svg: SVGSVGElement | undefined = $state();
 
-  /**
-   * A name is cut by graphemes: one is never cut inside — where
-   * `Intl.Segmenter` is there. A browser before it (Firefox before 125)
-   * has none: the name is cut by code points there, and a grapheme may be
-   * cut inside — the lesser evil, the map must not die of a segmenter.
-   */
-  const segmenter =
-    typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-
   function operableNode(node: GraphNode): boolean {
     return node.kind !== 'more' && !(node.depth === 0 && node.kind !== 'note');
   }
 
-  /**
-   * The name as the eye reads it: its first graphemes and «…» when it is
-   * long — shorter two steps out, where the nodes crowd.
-   */
-  function shown(node: GraphNode): string {
-    const parts = segmenter
-      ? [...segmenter.segment(node.label)].map((part) => part.segment)
-      : Array.from(node.label);
-    const most = (node.depth ?? 0) >= 2 ? Math.min(SHOWN[node.kind], SHOWN_FAR) : SHOWN[node.kind];
-    return parts.length <= most ? node.label : `${parts.slice(0, most - 1).join('')}…`;
+  /** The key of a type the app knows: the one `data-type` may carry, the one the theme has a colour for. A type the app does not know is drawn as the first island, and named as it came. */
+  function typed(node: GraphNode): string | undefined {
+    const island = node.kind === 'island' ? islandOf(node.id) : null;
+    return island?.kind === 'type' && (TYPES as readonly string[]).includes(island.key) ? island.key : undefined;
   }
 
   /** The name a reader hears: the whole name — and for «+N», what it counts and how many. */
   function named(node: GraphNode): string {
     if (node.kind !== 'more') return node.label;
     return tCount(node.count ?? 0, node.what === 'tags' ? 'map.tags' : 'map.more');
-  }
-
-  /** Where the name sits: inside what is big enough to hold it — the centre of an entity, an island, «+N» —, else away from the middle. */
-  function nameY(spot: PlacedNode): number {
-    const inside =
-      spot.node.kind === 'island' ||
-      spot.node.kind === 'more' ||
-      (spot.node.depth === 0 && spot.node.kind !== 'note');
-    if (inside) return 4;
-    return spot.y >= HEIGHT / 2 ? spot.r + 13 : -(spot.r + 5);
   }
 
   /** Open a note; focus anything else. */
@@ -174,7 +171,7 @@
 <svg
   class="map"
   class:islands={mode === 'islands'}
-  viewBox="0 0 {WIDTH} {HEIGHT}"
+  viewBox="{laid.view.x} {laid.view.y} {laid.view.width} {laid.view.height}"
   role="group"
   aria-label={label}
   bind:this={svg}
@@ -193,17 +190,32 @@
       <text
         class="shared"
         x={(link.x1 + link.x2) / 2}
-        y={(link.y1 + link.y2) / 2 - 5}
+        y={(link.y1 + link.y2) / 2 - THREAD_BASE}
         aria-hidden="true">{link.label}</text
       >
     {/if}
   {/each}
   {#each laid.nodes as spot (spot.node.id)}
     {@const node = spot.node}
+    {#snippet drawn()}
+      <title>{named(node)}</title>
+      {#if spot.square}
+        <!-- an island by type: the square of the area of its circle, its corners cut -->
+        <rect x={-spot.half} y={-spot.half} width={spot.half * 2} height={spot.half * 2} rx={spot.half * CORNER} />
+      {:else}
+        <circle r={spot.r} />
+      {/if}
+      <!-- the name under the shape, never inside it; the count of an island under the name -->
+      <text class="name" y={spot.nameY}>{spot.name}</text>
+      {#if spot.caption !== undefined}
+        <text class="count" y={spot.countY}>{spot.caption}</text>
+      {/if}
+    {/snippet}
     {#if operableNode(node)}
       <g
         class="node {node.kind}"
         class:faded={node.faded}
+        data-type={typed(node)}
         role="button"
         tabindex={node.id === tabstop?.id ? 0 : -1}
         data-node={node.id}
@@ -212,22 +224,20 @@
         onclick={() => open(node)}
         onkeydown={keyed}
       >
-        <title>{node.label}</title>
-        <circle r={spot.r} />
-        <text class="name" y={nameY(spot)}>{shown(node)}</text>
-        {#if node.kind === 'island' && node.count !== undefined}
-          <text class="count" y={spot.r + 13}>{tCount(node.count, 'map.count')}</text>
-        {/if}
+        {@render drawn()}
       </g>
     {:else}
       <!-- the centre of a focus on an entity, or «+N»: named for a reader, and no button -->
-      <g class="node {node.kind}" class:faded={node.faded} role="img" aria-label={named(node)} data-node={node.id} transform="translate({spot.x} {spot.y})">
-        <title>{named(node)}</title>
-        <circle r={spot.r} />
-        <text class="name" y={nameY(spot)}>{node.kind === 'more' ? node.label : shown(node)}</text>
-        {#if node.kind === 'island' && node.count !== undefined}
-          <text class="count" y={spot.r + 13}>{tCount(node.count, 'map.count')}</text>
-        {/if}
+      <g
+        class="node {node.kind}"
+        class:faded={node.faded}
+        data-type={typed(node)}
+        role="img"
+        aria-label={named(node)}
+        data-node={node.id}
+        transform="translate({spot.x} {spot.y})"
+      >
+        {@render drawn()}
       </g>
     {/if}
   {/each}
@@ -260,7 +270,8 @@
     cursor: pointer;
     outline: none;
   }
-  .node circle {
+  .node circle,
+  .node rect {
     fill: var(--surface);
     stroke: var(--blue);
     stroke-width: 1.5;
@@ -275,22 +286,52 @@
     text-anchor: middle;
   }
 
-  /* the centre carries the ink, as the primary button does: a word on the brand's blue is not 4.5:1 in dark */
+  /* the centre carries the ink, as the primary button does: its name is under it, in the ink of the page */
   .node.center circle {
     fill: var(--ink);
     stroke: var(--ink);
   }
   .node.center .name {
-    fill: var(--bg);
     font-weight: 600;
   }
-  .node.island circle {
+  /* an island by tag: the neutral tint of the brand — a tag is a name the person gave, of no type. Its stroke is the thread's, seen on the wash */
+  .node.island circle,
+  .node.island rect {
     fill: var(--island);
     stroke: var(--thread);
     stroke-width: 2;
   }
   .node.island .name {
     font-weight: 600;
+  }
+  /* an island by type: its colour, a fill and a stroke, from the theme — told from the tags by its shape too */
+  .node.island[data-type='fact'] rect {
+    fill: var(--type-fact);
+    stroke: var(--type-fact-stroke);
+  }
+  .node.island[data-type='person'] rect {
+    fill: var(--type-person);
+    stroke: var(--type-person-stroke);
+  }
+  .node.island[data-type='place'] rect {
+    fill: var(--type-place);
+    stroke: var(--type-place-stroke);
+  }
+  .node.island[data-type='project'] rect {
+    fill: var(--type-project);
+    stroke: var(--type-project-stroke);
+  }
+  .node.island[data-type='event'] rect {
+    fill: var(--type-event);
+    stroke: var(--type-event-stroke);
+  }
+  .node.island[data-type='preference'] rect {
+    fill: var(--type-preference);
+    stroke: var(--type-preference-stroke);
+  }
+  .node.island[data-type='note'] rect {
+    fill: var(--type-note);
+    stroke: var(--type-note-stroke);
   }
   .node.note circle {
     fill: var(--island);
@@ -309,8 +350,9 @@
   }
 
   /* what no longer holds: hollow, dashed, its name in the muted ink — 4.58:1 on the wash in
-     light and 7.47:1 in dark — never under an opacity, which undoes the contrast */
-  .node.faded circle {
+      light and 7.47:1 in dark — never under an opacity, which undoes the contrast */
+  .node.faded circle,
+  .node.faded rect {
     fill: var(--wash);
     stroke-dasharray: 4 3;
   }
@@ -318,12 +360,15 @@
     fill: var(--muted);
   }
 
-  .node[role='button']:hover circle {
-    stroke: var(--blue);
+  /* under the pointer, and in the focus: the ink, that no colour of a type is — 16.2:1 on the wash in light, 13.9:1 in dark */
+  .node[role='button']:hover circle,
+  .node[role='button']:hover rect {
+    stroke: var(--ink);
     stroke-width: 2.5;
   }
-  .node:focus-visible circle {
-    stroke: var(--blue);
+  .node:focus-visible circle,
+  .node:focus-visible rect {
+    stroke: var(--ink);
     stroke-width: 3;
   }
 </style>

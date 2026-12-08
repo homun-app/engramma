@@ -460,7 +460,7 @@ describe('the page of a note', () => {
 
     /** The value the page gives to a fact of the note. */
     const fact = (name: string): string => within(article()).getByText(name, { selector: 'dt' }).nextElementSibling?.textContent ?? '';
-    expect(fact('Type')).toBe('fact');
+    expect(fact('Type')).toBe('Fact');
     expect(fact('Confidence')).toBe('stated');
     // the confidence is a word of the engine's: said in English, on its own side
     expect(within(article()).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();

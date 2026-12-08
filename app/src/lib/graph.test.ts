@@ -3,9 +3,11 @@
 // The shape of the map, built from the API's answers with no DOM: the
 // «+N» is one node a depth and sums what that depth left out; the islands
 // are capped and a bridge is drawn only between two that are drawn; a step
-// that no longer holds is faded, with its edge; and at depth two and three
-// the edge leaves the step's note when that note is a node — otherwise the
-// node floats. What is hostile stays a string.
+// that no longer holds is faded, with its edge; an edge is drawn from where
+// its step starts — the centre at the first depth, whatever `from` spells —
+// and a step that starts where no node is draws nothing: the node floats.
+// A note is named by the title of its step, by the note the page knows, by
+// the last eight characters of its id. What is hostile stays a string.
 
 import { describe, expect, it, vi } from 'vitest';
 import type { components } from '../api/schema';
@@ -215,6 +217,60 @@ describe('the graph of a focus', () => {
     expect(ended.links.find((link) => link.to === 'Roma')?.faded).toBe(true);
   });
 
+  it('a_step_is_drawn_from_where_it_starts', () => {
+    // two steps out, Torino leaves the note that declares it — a node of the graph — and not the centre
+    expect(graph.links.find((link) => link.to === 'Torino')).toEqual({
+      from: noteId(8),
+      to: 'Torino',
+      faded: false,
+    });
+    // Sprint 12 leaves Orione, the entity of the first depth that reached it: a manual edge, drawn like any other
+    expect(graph.links.find((link) => link.to === 'Sprint 12')).toEqual({ from: 'Orione', to: 'Sprint 12', faded: false });
+    // Bologna's step leaves Padova, which is no node: no edge, and it keeps its depth
+    expect(graph.links.some((link) => link.to === 'Bologna')).toBe(false);
+    expect(graph.nodes.find((node) => node.id === 'Bologna')).toMatchObject({ depth: 2 });
+    // the first depth leaves the centre
+    expect(graph.links.filter((link) => link.from === 'Gaia').map((link) => link.to)).toEqual([
+      'Orione',
+      'Claudio',
+      'Milano',
+      noteId(8),
+      'Roma',
+      'Claudio',
+    ]);
+    // nine edges: the six of the first depth, and three of the second — Bologna's is not drawn
+    expect(graph.links).toHaveLength(9);
+  });
+
+  it('a_first_step_is_linked_to_the_centre_whatever_its_from_spells', () => {
+    // asked for `gaia`, the walk echoes it while its steps say `from: "Gaia"` — the display name of the graph:
+    // the first ring is the entity's own neighbours by definition, and is drawn from the centre all the same
+    const asked = neighborsGraph(
+      {
+        entity: 'gaia',
+        depth: 2,
+        steps: [
+          { depth: 1, entity: 'Orione', from: 'Gaia', rel: 'leads', direction: '->' },
+          { depth: 1, entity: 'Milano', from: `note:${noteId(4)}`, rel: 'lives in', direction: '->' },
+          { depth: 2, entity: 'Torino', from: 'Orione', rel: 'works in', direction: '->' },
+          // a step that comes back to the start: linked to the centre
+          { depth: 2, entity: 'Roma', from: 'gaia', rel: 'lived in', direction: '->' },
+          // and one that leaves an entity the walk spells otherwise: nothing names that node, it floats
+          { depth: 2, entity: 'Padova', from: 'GAIA', rel: 'lived in', direction: '->' },
+        ],
+      },
+      undefined,
+      NOW,
+    );
+    expect(asked.nodes[0]).toEqual({ id: 'gaia', label: 'gaia', kind: 'center', depth: 0 });
+    expect(asked.links).toEqual([
+      { from: 'gaia', to: 'Orione', faded: false },
+      { from: 'gaia', to: 'Milano', faded: false },
+      { from: 'Orione', to: 'Torino', faded: false },
+      { from: 'gaia', to: 'Roma', faded: false },
+    ]);
+  });
+
   it('a note of the walk is named by its note when the page knows it: the notes about the entity', () => {
     const leads = BIG.timeline.notes[0]!;
     const named = new Map([[leads.id, leads]]);
@@ -241,18 +297,127 @@ describe('the graph of a focus', () => {
     );
   });
 
-  it("draws the edge of a depth above one from the step's note when that note is a node; else the node floats", () => {
-    // Torino leaves the note that is a node of the graph
-    expect(graph.links.find((link) => link.to === 'Torino')).toEqual({
-      from: noteId(8),
-      to: 'Torino',
+  it('a_note_two_steps_out_is_named_by_its_title', () => {
+    // the timeline of the entity does not know this note: the step does
+    expect(graph.nodes.find((node) => node.id === noteId(10))).toEqual({
+      id: noteId(10),
+      label: 'Sprint 12 closes the release',
+      kind: 'note',
+      depth: 2,
       faded: false,
     });
-    // Bologna's note is no node, and Sprint 12 has none: no edge, and they keep their depth
-    expect(graph.links.some((link) => link.to === 'Bologna' || link.to === 'Sprint 12')).toBe(false);
-    expect(graph.nodes.find((node) => node.id === 'Bologna')).toMatchObject({ depth: 2 });
-    expect(graph.nodes.find((node) => node.id === 'Sprint 12')).toMatchObject({ depth: 2 });
-    expect(graph.links).toHaveLength(7);
+    const walk = neighborsGraph(
+      {
+        entity: 'Gaia',
+        depth: 2,
+        steps: [
+          { depth: 1, entity: 'Orione', from: 'Gaia', rel: 'leads', direction: '->' },
+          {
+            depth: 2,
+            entity: `note:${noteId(77)}`,
+            from: 'Orione',
+            rel: 'declared by',
+            direction: '<-',
+            note_id: noteId(77),
+            title: 'Gaia drinks espresso after lunch',
+          },
+          // a step with no title: the eight characters of its id
+          { depth: 2, entity: `note:${noteId(78)}`, from: 'Orione', rel: 'declared by', direction: '<-' },
+        ],
+      },
+      undefined,
+      NOW,
+    );
+    expect(walk.nodes.find((node) => node.id === noteId(77))?.label).toBe('Gaia drinks espresso after lunch');
+    expect(walk.nodes.find((node) => node.id === noteId(78))?.label).toBe('HPX0004E');
+    // at the first depth too
+    const near = neighborsGraph(
+      {
+        entity: 'Orione',
+        depth: 1,
+        steps: [
+          {
+            depth: 1,
+            entity: `note:${noteId(77)}`,
+            from: 'Orione',
+            rel: 'declared by',
+            direction: '<-',
+            note_id: noteId(77),
+            title: 'Gaia drinks espresso after lunch',
+          },
+        ],
+      },
+      undefined,
+      NOW,
+    );
+    expect(near.nodes[1]?.label).toBe('Gaia drinks espresso after lunch');
+  });
+
+  it('the title names the note reached when the note that declares the edge is that note — and only then', () => {
+    // a conflict copy declares the edge that reaches the original: the title is the copy's, not the original's
+    const conflict = neighborsGraph(
+      {
+        entity: 'Orione',
+        depth: 1,
+        steps: [
+          {
+            depth: 1,
+            entity: `note:${noteId(6)}`,
+            from: 'Orione',
+            rel: 'conflitto',
+            direction: '<-',
+            note_id: noteId(5),
+            title: 'The Orione project starts in March',
+          },
+        ],
+      },
+      undefined,
+      NOW,
+    );
+    expect(conflict.nodes[1]?.label).toBe('HPX00006');
+    // the timeline's note names it when the page knows it, the title being another note's
+    const february = BIG.corrected.note;
+    const known = neighborsGraph(
+      {
+        entity: 'Orione',
+        depth: 1,
+        steps: [
+          {
+            depth: 1,
+            entity: `note:${noteId(6)}`,
+            from: 'Orione',
+            rel: 'conflitto',
+            direction: '<-',
+            note_id: noteId(5),
+            title: 'The Orione project starts in March',
+          },
+        ],
+      },
+      new Map([[february.id, february]]),
+      NOW,
+    );
+    expect(known.nodes[1]?.label).toBe('The Orione project starts in February');
+    // a blank title is no title
+    const blank = neighborsGraph(
+      {
+        entity: 'Gaia',
+        depth: 1,
+        steps: [
+          {
+            depth: 1,
+            entity: `note:${noteId(77)}`,
+            from: 'Gaia',
+            rel: 'about',
+            direction: '->',
+            note_id: noteId(77),
+            title: '  ',
+          },
+        ],
+      },
+      undefined,
+      NOW,
+    );
+    expect(blank.nodes[1]?.label).toBe('HPX0004D');
   });
 
   it('a focus that is a note is a note at the centre, and the walk never draws its own start as a neighbour', () => {

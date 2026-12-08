@@ -8,6 +8,8 @@
 
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { setLang } from '../i18n';
 import { HOSTILE, noteId } from '../lib/fixtures';
 import { DECIDE, DECIDE_AND_EDIT, type QueueItem } from '../lib/queue';
 import { router } from '../router.svelte';
@@ -63,6 +65,7 @@ const EDIT = DECIDE_AND_EDIT;
 describe('QueueList', () => {
   afterEach(() => {
     router.go('/');
+    setLang('en');
   });
 
   it('a row shows what an item says, who asks, why, how sure and what it is — and the buttons it was given', () => {
@@ -80,7 +83,8 @@ describe('QueueList', () => {
     // the confidence is a word of the engine's: said in English, on its own side
     expect(within(row!).getByText('Confidence:')).toBeTruthy();
     expect(within(row!).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
-    expect(within(row!).getByText('fact')).toBeTruthy();
+    // the type in the words of the page, on its chip — a word of the engine stays English on its own side
+    expect(within(row!).getByText('Fact').closest('.kind.chip')).toBeTruthy();
     // Accept is the primary, Reject the quiet one
     expect(within(row!).getByRole('button', { name: 'Accept' }).classList.contains('button')).toBe(true);
     expect(button(row!, 'Reject').classList.contains('button-quiet')).toBe(true);
@@ -239,6 +243,20 @@ describe('QueueList', () => {
     expect(field.value).toBe('changed');
     expect(within(second.rows()[0]!).getByRole('alert').textContent).toBe('decided already');
     expect(button(second.rows()[0]!, 'Accept with this text').disabled).toBe(false);
+  });
+
+  it('the type of a row follows the language, and one the app does not know is shown as it came', async () => {
+    const { rows, unmount } = show([TEA]);
+    expect(within(rows()[0]!).getByText('Fact')).toBeTruthy();
+    setLang('it');
+    await tick();
+    expect(within(rows()[0]!).getByText('Fatto')).toBeTruthy();
+    unmount();
+    setLang('en');
+
+    // a free string from the server: as it is, as text
+    const other = show([{ ...TEA, kind: 'recipe' }]);
+    expect(within(other.rows()[0]!).getByText('recipe')).toBeTruthy();
   });
 
   it('hostile text is text: every name from the memory is shown as it is, on its own side, and nothing is born from it', () => {

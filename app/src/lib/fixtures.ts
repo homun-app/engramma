@@ -97,7 +97,7 @@ const ISLANDS: Out['IslandsOut'] = {
   ],
 };
 
-/** A focus with its neighbours two steps out, and seventeen left out at the first step. Each step says where it starts (`from`: the centre at the first depth, an entity of the first depth at the second) and, when a note declares it, the note's `title`. */
+/** A focus with its neighbours two steps out, and seventeen left out at the first step. Each step says where it starts (`from`: the centre at the first depth; at the second an entity of the first depth, the note that declares it, or an entity the walk left out) and, when a note declares it, the note's `title` — as the server gives both together. */
 export const FOCUS: Out['NeighborsOut'] = {
   entity: 'Gaia',
   depth: 2,
@@ -145,7 +145,7 @@ export const FOCUS: Out['NeighborsOut'] = {
       note_id: noteId(22),
       title: 'Claudio works with Gaia',
     },
-    // its source is a node of the graph: the edge is drawn from it
+    // the chain goes on — centre, entity, entity: Torino leaves the note that is a node of the graph
     {
       depth: 2,
       entity: 'Torino',
@@ -154,6 +154,16 @@ export const FOCUS: Out['NeighborsOut'] = {
       direction: '->',
       note_id: noteId(8),
       title: 'Gaia leads the Orione project',
+    },
+    // a note two steps out, reached from Orione: the timeline of the entity does not know it — its title does
+    {
+      depth: 2,
+      entity: `note:${noteId(10)}`,
+      from: 'Orione',
+      rel: 'declared by',
+      direction: '<-',
+      note_id: noteId(10),
+      title: 'Sprint 12 closes the release',
     },
     // its source is none of the nodes listed — one of the seventeen the first depth left out: it floats
     {
@@ -165,7 +175,7 @@ export const FOCUS: Out['NeighborsOut'] = {
       note_id: noteId(9),
       title: 'Claudio lived in Bologna',
     },
-    // a manual edge: no note declares it, so no title names it
+    // a manual edge from Orione: no note declares it, so no title names it
     { depth: 2, entity: 'Sprint 12', from: 'Orione', rel: 'part of', direction: '<-' },
   ],
   more: [{ depth: 1, omitted: 17 }],

@@ -309,11 +309,11 @@ describe('the Search', () => {
     // Back closes it: the whole memory is back
     window.history.back();
     await waitFor(() => expect(window.location.search).toBe(''));
-    await screen.findByRole('button', { name: 'fact' });
+    await screen.findByRole('button', { name: 'Facts' });
     expect(screen.queryByRole('complementary')).toBeNull();
 
-    // and a type island by its type
-    await fireEvent.click(screen.getByRole('button', { name: 'fact' }));
+    // and a type island by its type — its name on the map is the page's word, the address keeps the key
+    await fireEvent.click(screen.getByRole('button', { name: 'Facts' }));
     await waitFor(() => expect(window.location.search).toBe('?island=type%3Afact'));
     await screen.findByRole('list', { name: 'Notes of the type fact' });
     expect(server.asked).toContain(withQuery(cellPath(paths.notes), { type: 'fact', limit: 40 }));

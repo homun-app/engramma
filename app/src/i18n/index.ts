@@ -14,6 +14,10 @@
 // The keys are literals, though, so a count finds its two strings: a
 // key that counts is written twice, `<key>.one` and `<key>.other`, and
 // `tCount` picks one — each language with its own plural.
+//
+// `typeName` is the other door in: the name of a type of note, which the
+// server spells as it likes — the seven the app knows are translated,
+// the rest is given back as it came.
 
 import en from './en.json';
 import italian from './it.json';
@@ -49,6 +53,32 @@ type CountOf<K> = K extends `${infer Prefix}.one` ? Prefix : never;
 
 /** The keys that count: a `<key>.one` stands beside a `<key>.other`. */
 type Count = CountOf<Key>;
+
+/** The seven types of note the app knows, in the order of the design: the key is the word the server spells, and `type.<key>` its name in the two languages. */
+export const TYPES = ['fact', 'person', 'place', 'project', 'event', 'preference', 'note'] as const;
+
+/** A type the app knows is one lowercase word. */
+const A_TYPE = /^[a-z]+$/;
+
+/**
+ * The name of a type of note, in the language in use: the word of the
+ * page for the seven the app knows (`type.fact`, `type.person`…), as a
+ * label — capitalised — and in its plural (`type.fact.many`) when `count`
+ * says many: an island of the map says «Progetti · 46 note». Any other
+ * type is a free string from the server — a memory can hold one the app
+ * was not built around — and is given back as it came, for the page to
+ * print as text. A type the app knows is one lowercase word: nothing else
+ * is looked up at all, and what is looked up is found among the
+ * language's own keys, never among what an object inherits.
+ */
+export function typeName(key: string, count = 1): string {
+  if (!A_TYPE.test(key)) return key;
+  const table: Record<string, string> = strings[lang.current];
+  const name = `type.${key}`;
+  if (!Object.hasOwn(table, name)) return key;
+  const many = `${name}.many`;
+  return count !== 1 && Object.hasOwn(table, many) ? table[many]! : table[name]!;
+}
 
 /**
  * The string of a count: `<key>.one` when it is exactly one, `<key>.other`
