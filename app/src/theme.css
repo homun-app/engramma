@@ -34,6 +34,8 @@
   --surface: light-dark(#ffffff, #131a19);
   --line: light-dark(#e6e2dc, #1e2826);
   --muted: light-dark(#65716e, #9fb0ab);
+  /* the paper one tone off — the mockup's `#F0ECE7`: the quiet button's fill */
+  --paper-light: light-dark(#f0ece7, #1e2826);
 
   /* the rail: dark in both themes */
   --side-bg: light-dark(#101917, #0a0f0e);
@@ -98,4 +100,41 @@ h1 {
 
 code {
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+/* the two buttons of the app, written once: a page uses `.button` or
+   `.button-quiet`, and never copies one. The CSP of `serve` allows no
+   style written from a page, and a component's style is scoped to it:
+   the global stylesheet is the one place a button can be shared from.
+   From the mockup's block C: the primary is the ink of the
+   brand (`#101917`), the quiet one the mockup's light (`#F0ECE7`).
+   The primary carries the page's colour, as the label of the rail does:
+   17.2:1 in light and 15.3:1 in dark — the brand's white on its blue is
+   4.2:1 in dark, not enough for a word. The quiet one carries the ink:
+   15.2:1 in light and 12.5:1 in dark. */
+.button,
+.button-quiet {
+  display: inline-block;
+  box-sizing: border-box;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.button {
+  background: var(--ink);
+  color: var(--bg);
+}
+.button-quiet {
+  background: var(--paper-light);
+  color: var(--ink);
+}
+.button:focus-visible,
+.button-quiet:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }

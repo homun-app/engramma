@@ -30,6 +30,12 @@ class Session {
   capabilities = $state<Capabilities | null>(null);
   /** Why the server does not answer: kept with `unreachable`, and only then. */
   error = $state<ApiError | null>(null);
+  /**
+   * The number of the last request sent before the load began. The
+   * silence of an older request speaks of a server that was — of a page
+   * the screen already replaced — and is not listened to.
+   */
+  private since = 0;
 
   /**
    * Come in and read what the server serves. A 401 ends the session —
@@ -37,6 +43,7 @@ class Session {
    * nor is the server's silence: the state says so, with the error.
    */
   async load(): Promise<void> {
+    this.since = api.requests;
     this.state = 'loading';
     this.error = null;
     try {
@@ -77,11 +84,14 @@ class Session {
 
   /**
    * The server does not answer — on any request, in session or not:
-   * nothing it read is shown any more, and the error says why. A session
-   * that ended stays ended: the server answered then, and only coming in
-   * again changes it.
+   * nothing it read is shown any more, and the error says why. `id` is
+   * the number of the request that kept the silence; one sent before the
+   * last load began is not listened to, and a silence with no number is
+   * now's. A session that ended stays ended: the server answered then,
+   * and only coming in again changes it.
    */
-  fail(error: ApiError): void {
+  fail(error: ApiError, id?: number): void {
+    if (id !== undefined && id <= this.since) return;
     if (this.ended) return;
     this.state = 'unreachable';
     this.error = error;
@@ -92,4 +102,4 @@ class Session {
 export const session = new Session();
 
 api.onUnauthorized = () => session.expire();
-api.onUnreachable = (error) => session.fail(error);
+api.onUnreachable = (error, id) => session.fail(error, id);

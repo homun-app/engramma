@@ -16,11 +16,13 @@
 // server is of two kinds — the network that fails (`NO_SERVER`) and the
 // answer that does not come in time (`TIMEOUT`) — and both call
 // `onUnreachable`, unless the call said that its silence is the page's
-// own business (`unreachable: false`). Everything else is thrown as it
-// is: the API's `code`, `message` and `status`. This module knows
-// nothing of the app: the session store is the one that tells it,
-// through those two hooks, what the end of a session is and what a
-// server that does not answer is.
+// own business (`unreachable: false`). Each request is numbered, and its
+// silence is told by that number: one that began before the last load
+// speaks of a server that was, and the store does not listen to it.
+// Everything else is thrown as it is: the API's `code`, `message` and
+// `status`. This module knows nothing of the app: the session store is
+// the one that tells it, through those two hooks, what the end of a
+// session is and what a server that does not answer is.
 //
 // A path built from the document (`paths.ts`) brings its answer with
 // it: `api.get(cellPath(paths.overview))` is `OverviewOut`. A string
@@ -84,10 +86,13 @@ export interface Api {
   onUnauthorized: (() => void) | null;
   /**
    * Called when the server does not answer — the network failed, or the
-   * request ran out of time — with the error the call throws. The
-   * session store sets it.
+   * request ran out of time — with the error the call throws and the
+   * number of its request. The session store sets it, and listens to
+   * nothing older than the load it shows.
    */
-  onUnreachable: ((error: ApiError) => void) | null;
+  onUnreachable: ((error: ApiError, id: number) => void) | null;
+  /** How many requests have begun — the number of the last one. */
+  readonly requests: number;
   /** Come in: read the csrf of the session and keep it for every write. */
   start(): Promise<void>;
   /** Read a path of the document: what it answers comes with it. */
@@ -110,6 +115,13 @@ export interface Api {
 
 /** The csrf of the session: in memory, and nowhere else. */
 let csrf: string | null = null;
+
+/**
+ * The requests, numbered as they are sent: a silence is told by the
+ * number of the request that kept it, so that the session store can
+ * tell the silence of a request the screen already replaced.
+ */
+let sent = 0;
 
 /**
  * The error of an answer that is not the API's: the server's own shape
@@ -144,13 +156,20 @@ async function request<T>(
     headers['Content-Type'] = 'application/json';
     if (csrf !== null) headers[CSRF_HEADER] = csrf;
   }
+  // the body is made a string before anything is sent: one that cannot
+  // be made (through the untyped `send`) is a mistake of the app — thrown
+  // as it is, never dressed as a server that does not answer
+  const payload = write ? JSON.stringify(body ?? {}) : undefined;
   const { unreachable = true, timeoutMs = TIMEOUT_MS, signal } = options;
   const deadline = AbortSignal.timeout(timeoutMs);
+  const id = ++sent;
 
   /**
    * The error of a request that never came back, from what ended it: the
    * caller's own signal (`ABORTED`, and the server is not blamed), the
-   * deadline (`TIMEOUT`), or the network (`NO_SERVER`).
+   * deadline (`TIMEOUT`), or the network (`NO_SERVER`). Both aborted —
+   * the caller's signal and the deadline — the deadline wins: the request
+   * ran out of time all the same, and the server's silence is said.
    */
   const notAnswered = (cause: unknown): ApiError => {
     if (signal?.aborted && !deadline.aborted) {
@@ -165,7 +184,7 @@ async function request<T>(
           { cause },
         )
       : new ApiError('NO_SERVER', 'the server did not answer', 0, { cause });
-    if (unreachable) api.onUnreachable?.(error);
+    if (unreachable) api.onUnreachable?.(error, id);
     return error;
   };
 
@@ -176,7 +195,7 @@ async function request<T>(
       method,
       headers,
       credentials: 'same-origin',
-      body: write ? JSON.stringify(body ?? {}) : undefined,
+      body: payload,
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
     // the session is over, whatever the body says: the page must not
@@ -209,6 +228,10 @@ async function request<T>(
 export const api: Api = {
   onUnauthorized: null,
   onUnreachable: null,
+
+  get requests(): number {
+    return sent;
+  },
 
   async start(): Promise<void> {
     csrf = null;

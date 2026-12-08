@@ -51,14 +51,17 @@ function headersOf(call: unknown[] | undefined): Headers {
  * A request that never comes back — and ends when its signal says so, as
  * the browser's `fetch` does.
  */
+function neverComesBack(init?: RequestInit): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
+}
+
+/** A server that answers nothing, ever. */
 function neverAnswering(): void {
   vi.stubGlobal(
     'fetch',
-    vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-      });
-    }),
+    vi.fn((_input: RequestInfo | URL, init?: RequestInit) => neverComesBack(init)),
   );
 }
 
@@ -374,6 +377,65 @@ describe('the client of the API', () => {
 
     expect(await givenUp).toMatchObject({ code: 'ABORTED', status: 0 });
     expect(session.state).toBe('ready');
+  });
+
+  it('a body that cannot be made JSON is a mistake of the app, said before anything is sent', async () => {
+    session.state = 'ready';
+    const fetch_ = network(() => answer(200, {}));
+    await api.start();
+    const circular: Record<string, unknown> = {};
+    circular.itself = circular;
+
+    const error: unknown = await api
+      .send('POST', '/api/v1/cells/x/notes', circular)
+      .catch((caught: unknown) => caught);
+
+    // not a server that does not answer: thrown as it is, and nothing was sent
+    expect(error).toBeInstanceOf(TypeError);
+    expect(fetch_).toHaveBeenCalledTimes(1);
+    expect(session.state).toBe('ready');
+    expect(session.error).toBeNull();
+  });
+
+  it('the silence of a request older than the last load does not trip the screen again', async () => {
+    session.state = 'ready';
+    timeoutOnTheFakeClock();
+    vi.useFakeTimers();
+    // the server is slow — nothing comes back — and then it is in
+    let slow = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (slow) return neverComesBack(init);
+        const path = new URL(String(input), 'http://localhost').pathname;
+        const body = path === SESSION ? { csrf: CSRF, actor: 'user@app' } : CAPABILITIES;
+        return Promise.resolve(answer(200, body));
+      }),
+    );
+
+    // a primary request is in flight when the person gives up and tries again…
+    const old = api.get('/api/v1/updates').catch((caught: unknown) => caught);
+    // …and the server is in: the load is good
+    slow = false;
+    const loading = session.load();
+    await vi.advanceTimersByTimeAsync(1);
+    await loading;
+    expect(session.state).toBe('ready');
+
+    // fifteen seconds after it began, the old request runs out of time:
+    // it speaks of a server that was, not of the one that just answered
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await old).toMatchObject({ code: 'TIMEOUT' });
+    expect(session.state).toBe('ready');
+    expect(session.error).toBeNull();
+
+    // a request begun after the load is listened to
+    slow = true;
+    const now = api.get('/api/v1/updates').catch((caught: unknown) => caught);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await now).toMatchObject({ code: 'TIMEOUT' });
+    expect(session.state).toBe('unreachable');
+    expect(session.error).toBe(await now);
   });
 
   it('a load whose server is not there ends unreachable, and does not reject', async () => {

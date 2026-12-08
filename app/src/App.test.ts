@@ -6,8 +6,8 @@
 // the place of everything — and takes the focus — and so does a server
 // that does not answer. The session is set by hand here: what it reads
 // from the server is the client's business (api/client.test.ts) — save
-// for the way out of that last screen, which is a `load()` under a
-// `fetch` of ours.
+// for the two ways to that last screen, a `load()` under a `fetch` of
+// ours: the server not there, and the server failing.
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
@@ -31,6 +31,14 @@ const CAPABILITIES: Capabilities = {
   cell: 'default',
 };
 
+/** What the server answers: JSON, as it always does. */
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 /** The server in: JSON for the session and for what is asked of it. */
 function answering(): ReturnType<typeof vi.fn> {
   return vi.fn((input: RequestInfo | URL) => {
@@ -39,18 +47,22 @@ function answering(): ReturnType<typeof vi.fn> {
       path === '/api/v1/session'
         ? { csrf: '7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4', actor: 'user@app' }
         : CAPABILITIES;
-    return Promise.resolve(
-      new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
+    return Promise.resolve(json(200, body));
   });
 }
 
 /** The server not there: the network fails. */
 function notThere(): ReturnType<typeof vi.fn> {
   return vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+}
+
+/** The server there, and failing: the engine could not open the memory. */
+function failing(): ReturnType<typeof vi.fn> {
+  return vi.fn(() =>
+    Promise.resolve(
+      json(500, { error: { code: 'ENGINE', message: 'the engine could not open the memory' } }),
+    ),
+  );
 }
 
 /** The session as `load` leaves it when the server is in. */
@@ -126,6 +138,9 @@ describe('the frame', () => {
     // and the error says why, as text
     expect(screen.getByText('the server did not answer')).toBeTruthy();
     expect(document.title).toBe('The server is not answering · engramma');
+    // the silence is the server's: the way to open it again is named
+    expect(screen.getByText('Engramma is not running, or it is taking too long.')).toBeTruthy();
+    expect(screen.getByText('engramma app')).toBeTruthy();
 
     // and its words follow the language with no reload
     setLang('it');
@@ -148,6 +163,24 @@ describe('the frame', () => {
     expect(screen.queryByText('The server is not answering')).toBeNull();
     expect(document.title).toBe('Queue · engramma');
     expect(session.error).toBeNull();
+    // the frame that is back is new: the focus went with the screen, and lands on the main
+    expect(document.activeElement).toBe(document.getElementById('main'));
+  });
+
+  it('after a good retry the focus lands on the main of the frame', async () => {
+    served(ALL);
+    render(App);
+    // the screen, then the frame back: what a good retry does
+    session.fail(new ApiError('TIMEOUT', 'the server did not answer within 15 seconds', 0));
+    await tick();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+
+    served(ALL);
+    await tick();
+
+    const main = document.getElementById('main');
+    expect(main).not.toBeNull();
+    expect(document.activeElement).toBe(main);
   });
 
   it('unreachable_screen_says_what_went_wrong', () => {
@@ -159,6 +192,27 @@ describe('the frame', () => {
     expect(document.title).toBe('The server is not answering · engramma');
     // and the way in is named, as on the page of the expired session
     expect(screen.getByText('engramma app')).toBeTruthy();
+  });
+
+  it('unreachable_screen_names_a_server_that_answered_and_failed', async () => {
+    vi.stubGlobal('fetch', failing());
+
+    await session.load();
+    render(App);
+
+    // the server is up: its own words are shown, and nobody is sent to the command
+    expect(screen.getByText('The server answered, but it could not serve the page.')).toBeTruthy();
+    expect(screen.getByText('the engine could not open the memory')).toBeTruthy();
+    expect(screen.queryByText('engramma app')).toBeNull();
+    expect(screen.queryByText('Engramma is not running, or it is taking too long.')).toBeNull();
+    // but trying again is still the way
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+
+    setLang('it');
+    flushSync();
+
+    expect(screen.getByText('Il server ha risposto, ma non è riuscito a mostrare la pagina.')).toBeTruthy();
+    expect(screen.queryByText('engramma app')).toBeNull();
   });
 
   it('menu_follows_capabilities', () => {

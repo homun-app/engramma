@@ -45,6 +45,27 @@
   /** The page of the route: in the template a capital letter is a component. */
   const Page = $derived(route?.section.component);
 
+  /** The main of the frame: bound once it is in the document. */
+  let main: HTMLElement | undefined = $state();
+
+  // whether the screen of a server that does not answer took the frame's
+  // place — no rune: nothing is drawn from it
+  let replaced = false;
+
+  /**
+   * Back from that screen, the frame is new: whatever had the focus went
+   * with it — the button the person pressed, first of all — and the main
+   * takes the focus, as it does from the way to skip the rail. The load
+   * in between shows the skeleton: the return is through `loading`.
+   */
+  $effect(() => {
+    if (session.state === 'unreachable') replaced = true;
+    if (session.state === 'ready' && replaced) {
+      replaced = false;
+      main?.focus();
+    }
+  });
+
   /** The title of the tab names the page that is shown, in the language in use. */
   $effect(() => {
     const shown =
@@ -96,7 +117,7 @@
       {/if}
     </nav>
 
-    <main class="main" id="main" tabindex="-1">
+    <main class="main" id="main" tabindex="-1" bind:this={main}>
       <header class="top">
         {#if session.capabilities}
           <span class="conn" title={t('connection.thisDevice')}>

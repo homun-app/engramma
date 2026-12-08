@@ -28,6 +28,7 @@
   "notFound.title": "There is nothing here",
   "placeholder.body": "{name} is not built in this version yet.",
   "unreachable.again": "Try again",
+  "unreachable.answered": "The server answered, but it could not serve the page.",
   "unreachable.body": "Engramma is not running, or it is taking too long.",
   "unreachable.command": "To open it again, run this command in a terminal:",
   "unreachable.title": "The server is not answering"

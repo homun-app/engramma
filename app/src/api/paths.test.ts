@@ -47,9 +47,13 @@ describe('the paths of the document, typed', () => {
       () => api.get(cellPath(paths.decision, { id: ID })),
       // @ts-expect-error the body is the document's: no `accept`, it says `decision`
       () => api.send('POST', cellPath(paths.decision, { id: ID }), { accept: true }),
+      // @ts-expect-error a decision is written with POST: `PUT` is no method of it
+      () => api.send('PUT', cellPath(paths.decision, { id: ID }), { decision: 'accept' }),
+      // @ts-expect-error a write gives the body the document asks for
+      () => api.send('POST', cellPath(paths.decision, { id: ID })),
     ];
 
-    expect(refusals).toHaveLength(8);
+    expect(refusals).toHaveLength(10);
   });
 
   it('the answer comes with the path: no type is written again', () => {
@@ -99,6 +103,8 @@ describe('the paths of the document, built', () => {
     session.capabilities = CAPABILITIES;
     const untyped = cellPath as unknown as (path: string, params: Record<string, string>) => string;
 
+    // an empty one is none: `/notes/` is no note
+    expect(() => cellPath(paths.note, { id: '' })).toThrow('no value for {id}');
     expect(() => untyped(paths.note, {})).toThrow('no value for {id}');
   });
 });

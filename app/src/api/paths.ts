@@ -14,6 +14,12 @@
 // `api.get(cellPath(paths.overview))` and has `OverviewOut`, with no
 // type written twice.
 //
+// The document types a few bodies and answers as a bare object — the
+// body of `PUT …/policy`, `DevicesOut.devices`, `Policy{Show,Put}Out.policy`
+// are `Record<string, never>` here — and the road is closed on them, on
+// purpose: they are typed on the server and the copy regenerated, in the
+// task that builds their page; never «fixed» in the app with a cast.
+//
 // This module reads the document and strings: nothing of the app.
 
 import type { paths as document } from './schema';
@@ -119,13 +125,14 @@ export const paths = {
 /**
  * `path` with each of its `{name}` replaced by `values[name]`, one
  * encoded segment: a value may not pass for the slashes of the address.
- * A name nobody gave is a mistake of the app — said here, before
- * anything is sent, not written as `undefined`.
+ * A name nobody gave — or gave empty — is a mistake of the app: said
+ * here, before anything is sent, not written as `undefined` nor left
+ * blank.
  */
 export function fill<P extends ApiPath>(path: P, values: Record<string, string>): TypedPath<P> {
   const filled = path.replace(/\{(\w+)\}/g, (_hole: string, name: string) => {
     const value = values[name];
-    if (value === undefined) throw new Error(`${path}: no value for {${name}}`);
+    if (!value) throw new Error(`${path}: no value for {${name}}`);
     return encodeURIComponent(value);
   });
   return filled as TypedPath<P>;
