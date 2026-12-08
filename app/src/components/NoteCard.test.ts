@@ -4,8 +4,8 @@
 // written, its tags, its type — and links to the note. The hostile text of
 // the review is text here: nothing executes, no element is born from it,
 // and a body of ten thousand characters is cut by a class, never trimmed
-// away. A note whose `valid_to` is past is faded and says since when it no
-// longer holds.
+// away. A note whose `valid_to` is behind the day viewed is faded, by
+// colour, and says since when it no longer holds: a day is whole.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
@@ -89,20 +89,48 @@ describe('the card of a note', () => {
     expect(window.location.pathname).toBe(`/notes/${noteId(1)}`);
   });
 
-  it("a note that no longer holds is faded and says since when — in the language's words", async () => {
-    const { container } = render(NoteCard, { note: { ...NOTE, valid_to: '2024-11-30', status: 'superseded' } });
+  it("a note that no longer holds is faded and says since when — in the language's words, a day in words too", async () => {
+    const { container } = render(NoteCard, {
+      note: { ...NOTE, valid_to: '2024-11-30', status: 'superseded' },
+      now: Date.parse('2026-11-30T12:00:00Z'),
+    });
 
     expect(container.querySelector('article')?.classList.contains('faded')).toBe(true);
-    expect(screen.getByText('No longer valid since 2024-11-30')).toBeTruthy();
+    expect(screen.getByText('No longer valid since November 30, 2024')).toBeTruthy();
 
     // the words follow the language with no reload
     setLang('it');
     await tick();
-    expect(screen.getByText('Non vale più dal 2024-11-30')).toBeTruthy();
+    expect(screen.getByText('Non vale più dal 30 novembre 2024')).toBeTruthy();
+  });
+
+  it('is judged at the day viewed, and a day is whole: alive on that day, not faded', () => {
+    const then = render(NoteCard, { note: { ...NOTE, valid_to: '2024-11-30' }, now: Date.parse('2024-11-30T23:59:59Z') });
+    expect(then.container.querySelector('article')?.classList.contains('faded')).toBe(false);
+    expect(screen.queryByText(/No longer valid/)).toBeNull();
+    then.unmount();
+
+    // from the day after, at the same address
+    const after = render(NoteCard, { note: { ...NOTE, valid_to: '2024-11-30' }, now: Date.parse('2024-12-01T00:00:00Z') });
+    expect(after.container.querySelector('article')?.classList.contains('faded')).toBe(true);
+  });
+
+  it('every name from the memory starts its punctuation on its own side, and the title is cut as the body is', () => {
+    const { container } = render(NoteCard, {
+      note: { ...NOTE, title: HOSTILE.rtl, body: HOSTILE.rtl, tags: [HOSTILE.rtl], type: HOSTILE.rtl },
+    });
+
+    // dir="auto": a right-to-left name is read from its right
+    for (const selector of ['h3 a', '.body', '.tags li', '.type']) {
+      expect(container.querySelector(selector)?.getAttribute('dir'), selector).toBe('auto');
+    }
+    // the title is cut by the same class as the body: a long one is a few lines, not a wall
+    expect(container.querySelector('h3')?.classList.contains('cut')).toBe(true);
+    expect(container.querySelector('.body')?.classList.contains('cut')).toBe(true);
   });
 
   it('a note that still holds, or that ends tomorrow, is not faded', () => {
-    const { container } = render(NoteCard, { note: { ...NOTE, valid_to: '2999-01-01' } });
+    const { container } = render(NoteCard, { note: { ...NOTE, valid_to: '2999-01-01' }, now: Date.now() });
     expect(container.querySelector('article')?.classList.contains('faded')).toBe(false);
     expect(screen.queryByText(/No longer valid/)).toBeNull();
   });

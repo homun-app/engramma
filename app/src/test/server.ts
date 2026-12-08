@@ -20,6 +20,7 @@ import { SESSION_PATH } from '../api/client';
 import { cellPath } from '../api/cell';
 import { apiPath, paths } from '../api/paths';
 import type { Memory } from '../lib/fixtures';
+import { BIG } from '../lib/fixtures';
 import { session, type Capabilities } from '../session.svelte';
 
 /** The csrf of the fake session: what every write of the tests repeats. */
@@ -147,11 +148,13 @@ export function stubServer(handlers: Handler[] = []): Server {
 }
 
 /**
- * The handlers that answer like the memory `m` on every path the pages
- * read, whatever the query — `first` comes before them, for the answers a
- * test wants exact.
+ * The handlers that answer like a memory on every path the pages read,
+ * whatever the query: the big memory of the fixtures, with what `of` says
+ * different in its place — so a fixture grows only where it differs. `first`
+ * comes before them, for the answers a test wants exact.
  */
-export function memory(m: Memory, ...first: Handler[]): Handler[] {
+export function memory(of: Partial<Memory> = {}, ...first: Handler[]): Handler[] {
+  const m: Memory = { ...BIG, ...of };
   return [
     ...first,
     [cellPath(paths.overview), m.overview],

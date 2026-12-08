@@ -12,12 +12,18 @@
       none outlives it, and a late answer never lands.
       A decision goes through one helper, `Decisions`, that the Queue will
       reuse: the keyboard and the shortcuts are the Queue's.
-      The page is handed where it is: its section names the ids of the
-      page, and nothing else of it is needed. -->
+      The page is handed where it is: its section names the id of the page's
+      search box, and nothing else of it is needed. The one thing it reads
+      back is the registry, inside a function and never while it loads: the
+      capability of a section is the registry's to say, not a string of
+      this page's.
+      Every name from the memory carries `dir="auto"`, and a long one is
+      cut by a class: a wall of text is no way to decide. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import Map from '../components/Map.svelte';
+  import SearchBox from '../components/SearchBox.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { apiPath, paths, withQuery } from '../api/paths';
@@ -28,18 +34,15 @@
   import { islandOf, noteName, TAG_ISLANDS } from '../lib/graph';
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
-  import type { Section } from '../sections';
+  import { sections, type Section } from '../sections';
   import { session } from '../session.svelte';
 
   type Out = components['schemas'];
 
   let { section }: { section: Section } = $props();
   /** The id of the page's search box, named after its section: two pages never share one. */
-  const question = $derived(`${section.id}-question`);
+  const boxId = $derived(`${section.id}-question`);
 
-  /** What the server has to serve for the two counts of a section: the registry gives these capabilities to Assistants and to Devices. */
-  const ASSISTANTS_SERVED = 'grants';
-  const DEVICES_SERVED = 'devices';
   /** How many proposals are decided from here; the others wait in the Queue. */
   const FIRST = 2;
   /** How many the Home lists at most — a long queue is the Queue's page, a step away. */
@@ -60,9 +63,6 @@
   let devices = $state<number | null>(null);
   /** Why the memory could not be read: the server's words, in English. */
   let failed = $state<string | null>(null);
-  /** What the person wrote in the big search. */
-  let text = $state('');
-
   /** A secondary call that fails says nothing: its part is taken away, never the page. */
   const quiet = (): void => undefined;
 
@@ -72,7 +72,7 @@
   function readOverview(): Promise<void> {
     const since = new Date(Date.now() - WEEK).toISOString().slice(0, 10);
     return load(
-      requests.ask('overview'),
+      requests.begin('overview'),
       (signal) => api.get(withQuery(cellPath(paths.overview), { since }), { signal }),
       (answer) => {
         overview = answer;
@@ -85,7 +85,7 @@
 
   function readIslands(): Promise<void> {
     return load(
-      requests.ask('islands'),
+      requests.begin('islands'),
       (signal) => api.get(withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), { signal }),
       (answer) => {
         islands = answer;
@@ -98,7 +98,7 @@
 
   function readProposals(): Promise<void> {
     return load(
-      requests.ask('proposals'),
+      requests.begin('proposals'),
       (signal) => api.get(cellPath(paths.proposals), { signal }),
       (answer) => {
         proposals = answer.proposals;
@@ -111,7 +111,7 @@
 
   function readUpdate(): Promise<void> {
     return load(
-      requests.ask('update'),
+      requests.begin('update'),
       (signal) => api.get(apiPath(paths.updates), { signal, unreachable: false }),
       (answer) => {
         update = answer;
@@ -120,12 +120,14 @@
     );
   }
 
-  /** The two counts behind a section: asked for only when the server serves it. */
+  /** The two counts behind a section: asked for only when the server serves it — and what it serves for a section, the registry says. */
   function readCounts(): void {
     const served = session.capabilities?.sections ?? [];
-    if (served.includes(ASSISTANTS_SERVED)) {
+    const serves = (id: 'assistants' | 'devices'): boolean =>
+      served.includes(sections.find((section) => section.id === id)?.capability ?? '');
+    if (serves('assistants')) {
       void load(
-        requests.ask('assistants'),
+        requests.begin('assistants'),
         (signal) => api.get(apiPath(paths.assistants), { signal, unreachable: false }),
         (answer) => {
           assistants = answer.clients.filter((client) => client.connected).length;
@@ -133,9 +135,9 @@
         quiet,
       );
     }
-    if (served.includes(DEVICES_SERVED)) {
+    if (serves('devices')) {
       void load(
-        requests.ask('devices'),
+        requests.begin('devices'),
         (signal) => api.get(apiPath(paths.devices), { signal, unreachable: false }),
         (answer) => {
           devices = answer.devices.length;
@@ -163,10 +165,8 @@
   const latest = $derived(update?.state === 'outdated' ? update.latest : null);
 
   /** The big search: the question goes to the Search, as a step in the history. */
-  function search(event: SubmitEvent): void {
-    event.preventDefault();
-    const asked = text.trim();
-    router.go(asked ? address('/search', { q: asked }) : '/search');
+  function search(question: string): void {
+    router.go(question ? address('/search', { q: question }) : '/search');
   }
 
   function openNote(id: string): void {
@@ -174,21 +174,16 @@
   }
 
   /**
-   * An island of the hero is a way in: a tag opens the Search focused on
-   * it — the tag is an entity the walk can start from; a type is no
-   * entity, and opens the Search, where its notes are a click away.
+   * An island of the hero is a way in: it opens in the Search — in the
+   * address, so Back comes back to the Home — and its nodes are its notes,
+   * by its tag or by its type, as the plan says.
    */
   function enter(entity: string): void {
-    const island = islandOf(entity);
-    if (island?.kind === 'tag') {
-      router.go(address('/search', { focus: island.key, depth: '1' }));
-    } else {
-      router.go('/search');
-    }
+    if (islandOf(entity)) router.go(address('/search', { island: entity }));
   }
 
   function decide(id: string, decision: Decision): void {
-    void decisions.take(id, decision, requests.ask(`decision:${id}`).signal);
+    void decisions.take(id, decision, { signal: requests.begin(`decision:${id}`).signal });
   }
 </script>
 
@@ -212,17 +207,7 @@
       <Map mode="islands" {islands} onOpen={openNote} onFocus={enter} />
     </div>
   {/if}
-  <form class="ask" role="search" onsubmit={search}>
-    <label class="sr-only" for={question}>{t('search.label')}</label>
-    <input
-      id={question}
-      type="search"
-      bind:value={text}
-      placeholder={t('search.placeholder')}
-      autocomplete="off"
-    />
-    <button type="submit" class="button">{t('search.go')}</button>
-  </form>
+  <SearchBox id={boxId} onAsk={search} />
 </section>
 
 <div class="row">
@@ -232,17 +217,18 @@
       <ul class="proposals" aria-label={t('home.proposals.label')}>
         {#each proposals.slice(0, SHOWN) as proposal, at (proposal.id)}
           <li>
-            <p class="name">{noteName(proposal.note)}</p>
+            <p class="name cut" dir="auto">{noteName(proposal.note)}</p>
             <p class="meta">
               <span class="who">{proposal.proposer}</span>
               {#if proposal.mode === 'supersede'}<span class="what">{t('home.proposal.correction')}</span>{/if}
             </p>
             {#if proposal.target_text}
-              <p class="was">{t('home.proposal.was', { text: proposal.target_text })}</p>
+              <!-- what the correction would replace: the memory's text, on its own side -->
+              <p class="was cut">{t('home.proposal.was')} <span dir="auto">{proposal.target_text}</span></p>
             {/if}
             {#if proposal.review_error}
-              <p class="review">
-                {t('home.proposal.reviewFailed')} <span lang="en">{proposal.review_error}</span>
+              <p class="review cut">
+                {t('home.proposal.reviewFailed')} <span lang="en" dir="auto">{proposal.review_error}</span>
               </p>
             {/if}
             {#if decisions.refused[proposal.id]}
@@ -349,33 +335,6 @@
     color: var(--ink);
     font-size: 14px;
   }
-  .ask {
-    display: flex;
-    gap: 8px;
-    width: 100%;
-    max-width: 560px;
-    margin: 0 auto;
-    box-sizing: border-box;
-  }
-  .ask input {
-    flex: 1;
-    min-width: 0;
-    box-sizing: border-box;
-    padding: 9px 14px;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-  }
-  .ask input::placeholder {
-    color: var(--muted);
-  }
-  .ask input:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 1px;
-  }
-
   .row {
     display: grid;
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
@@ -419,10 +378,18 @@
     padding-top: 10px;
     border-top: 1px solid var(--line);
   }
+  /* cut on the page after a few lines — the class does it, the text stays whole */
+  .cut {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .name {
     margin: 0;
     font-weight: 650;
     overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .meta,
   .was,
@@ -431,6 +398,12 @@
     color: var(--muted);
     font-size: 12.5px;
     overflow-wrap: anywhere;
+  }
+  /* the text a correction would replace is a note's body, and the engine's reason can be long: three lines */
+  .was,
+  .review {
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
   }
   .what::before {
     content: '·';

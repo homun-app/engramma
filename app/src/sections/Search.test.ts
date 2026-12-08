@@ -2,11 +2,13 @@
 
 // The Search, one page and three ways — the address decides which — as a
 // person meets it, through the one fake server: a hit that no longer holds
-// is faded, says since when and links to its note; the list beside the map
-// is always the notes the map lights; a click on a node is a new entry in
-// the history and Back returns to the focus before, the crumbs following;
-// the line of time asks the question again at that day; and a page that
-// leaves aborts what it asked, as a newer request supersedes an older one.
+// at the day viewed is faded, says since when and links to its note; the
+// list beside the map is always the notes the map lights; an island opened
+// and a question asked at a day are in the address, so Back returns from
+// both; a click on a node is a new entry in the history and Back returns to
+// the focus before, the crumbs following; an emptied box is no question;
+// the line of time keeps the view until the new answer lands; and a page
+// that leaves aborts what it asked, as a newer request supersedes an older.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -22,6 +24,9 @@ import { comeIn, memory, refused, stubServer, type Call } from '../test/server';
 import Search from './Search.svelte';
 
 type NoteOut = components['schemas']['NoteOut'];
+
+/** A day the page can be asked at: the first of June 2024, in UTC. */
+const AT = '2024-06-01T00:00:00.000Z';
 
 /** The names of the notes the map lights: a node each. */
 function lit(): (string | null)[] {
@@ -39,6 +44,18 @@ function crumbs(): (string | null)[] {
   return [...taken.querySelectorAll('a, b')].map((place) => place.textContent);
 }
 
+/** Every address asked of a path of the memory, in their order. */
+function askedOf(server: ReturnType<typeof stubServer>, path: string): string[] {
+  return server.asked.filter((asked) => asked.startsWith(path));
+}
+
+/** A request that never comes back — until its signal says so, as a browser's `fetch` does. */
+function never(call: Call): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    call.signal?.addEventListener('abort', () => reject(call.signal?.reason));
+  });
+}
+
 describe('the Search', () => {
   afterEach(() => {
     // the pages go first: a reset of the session under a mounted page would ask with no cell
@@ -52,13 +69,13 @@ describe('the Search', () => {
 
   it('search_at_marks_superseded', async () => {
     comeIn();
-    stubServer(memory(BIG));
+    stubServer(memory());
     render(Search, { query: { q: 'green tea' } });
 
     // the hit that no longer holds is faded, says since when, and links to its note
     const faded = (await screen.findByRole('link', { name: 'Gaia drank black tea' })).closest('article');
     expect(faded?.classList.contains('faded')).toBe(true);
-    expect(within(faded as HTMLElement).getByText('No longer valid since 2024-11-30')).toBeTruthy();
+    expect(within(faded as HTMLElement).getByText('No longer valid since November 30, 2024')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Gaia drank black tea' }).getAttribute('href')).toBe(
       `/notes/${noteId(3)}`,
     );
@@ -72,11 +89,33 @@ describe('the Search', () => {
     expect(screen.getByRole('button', { name: 'tea' }).classList.contains('faded')).toBe(false);
   });
 
+  it('is faded by the day viewed, not by today: alive at the day in the address, it is not faded', async () => {
+    comeIn();
+    // a fact that ended long before the day viewed, beside the one that ends in November 2024
+    const ended: NoteOut = { ...BIG.search.hits[2]!.note, id: noteId(77), title: 'Gaia drank mint tea', valid_to: '2020-01-01' };
+    const server = stubServer(memory({ search: { query: 'green tea', hits: [...BIG.search.hits, { score: 0.3, note: ended }] } }));
+    render(Search, { query: { q: 'green tea', at: AT } });
+
+    const alive = (await screen.findByRole('link', { name: 'Gaia drank black tea' })).closest('article');
+    expect(alive?.classList.contains('faded')).toBe(false);
+    expect(within(alive as HTMLElement).queryByText(/No longer valid/)).toBeNull();
+    const gone = screen.getByRole('link', { name: 'Gaia drank mint tea' }).closest('article');
+    expect(gone?.classList.contains('faded')).toBe(true);
+
+    // the map agrees with the list: it is the same day for both
+    expect(screen.getByRole('button', { name: 'Gaia drank black tea' }).classList.contains('faded')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Gaia drank mint tea' }).classList.contains('faded')).toBe(true);
+    // and the engine was asked at that day
+    expect(askedOf(server, cellPath(paths.search))).toEqual([
+      withQuery(cellPath(paths.search), { q: 'green tea', at: AT, limit: 40 }),
+    ]);
+  });
+
   it('the_list_is_always_next_to_the_map', async () => {
     comeIn();
 
     // the question: the cards are the notes the map lights, and nothing else was asked
-    let server = stubServer(memory(BIG));
+    let server = stubServer(memory());
     let view = render(Search, { query: { q: 'green tea' } });
     const answer = await screen.findByRole('list', { name: 'The answer' });
 
@@ -85,91 +124,78 @@ describe('the Search', () => {
     expect(server.asked).toEqual([withQuery(cellPath(paths.search), { q: 'green tea', limit: 40 })]);
     view.unmount();
 
-    // an island opened: the notes it holds, asked by its tag — a type island by its type
-    server = stubServer(memory(BIG));
-    view = render(Search, { query: {} });
-    await fireEvent.click(await screen.findByRole('button', { name: 'orione' }));
-
-    const opened = await screen.findByRole('list', { name: 'Notes in orione' });
+    // an island opened — it is in the address: the notes it holds, asked by its tag
+    server = stubServer(memory());
+    view = render(Search, { query: { island: 'tag:orione' } });
+    const opened = await screen.findByRole('list', { name: 'Notes with the tag orione' });
     expect(cards(opened)).toEqual(lit());
     expect([...lit()].sort()).toEqual(BIG.notes.notes.map(noteName).sort());
     expect(server.asked).toContain(withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 }));
+    view.unmount();
 
-    // back to the whole memory — in place, a word to press — and a type island asks by its type
-    await fireEvent.click(screen.getByRole('button', { name: 'The whole memory' }));
-    await screen.findByRole('button', { name: 'orione' });
-    expect(screen.queryByRole('complementary')).toBeNull();
-
-    await fireEvent.click(screen.getByRole('button', { name: 'fact' }));
-    await waitFor(() =>
-      expect(server.asked).toContain(withQuery(cellPath(paths.notes), { type: 'fact', limit: 40 })),
-    );
-    expect(screen.getByRole('list', { name: 'Notes in fact' })).toBeTruthy();
+    // a type island asks by its type
+    server = stubServer(memory());
+    view = render(Search, { query: { island: 'type:fact' } });
+    expect(await screen.findByRole('list', { name: 'Notes of the type fact' })).toBeTruthy();
+    expect(server.asked).toContain(withQuery(cellPath(paths.notes), { type: 'fact', limit: 40 }));
     view.unmount();
 
     // the focus: the walk on the map, the notes about the entity beside it
-    server = stubServer(memory(BIG));
+    stubServer(memory());
     view = render(Search, { query: { focus: 'Gaia', depth: '2' } });
 
     const story = await screen.findByRole('list', { name: 'Notes about Gaia' });
     expect(cards(story)).toEqual(BIG.timeline.notes.map(noteName));
-    expect(screen.getByRole('button', { name: 'Gaia' })).toBeTruthy();
     expect(screen.getByText('+17')).toBeTruthy();
+    // and a note of the walk that is among those notes is named by it, not by eight characters
+    expect(screen.getByRole('button', { name: 'Gaia leads the Orione project' })).toBeTruthy();
+    // the centre of a focus is no button: it would push the very focus it is the centre of
+    expect(screen.queryByRole('button', { name: 'Gaia' })).toBeNull();
+    expect(screen.getByRole('img', { name: 'Gaia' })).toBeTruthy();
     view.unmount();
 
-    // nothing answers: its state says so
-    stubServer(
-      memory({
-        ...BIG,
-        search: { query: 'the weather', hits: [] },
-        neighbors: { entity: 'Nobody', depth: 1, steps: [] },
-        timeline: { entity: 'Nobody', notes: [] },
-      }),
-    );
+    // nothing answers a question: its state says so, and no empty column stands beside the map
+    stubServer(memory({ search: { query: 'the weather', hits: [] } }));
     view = render(Search, { query: { q: 'the weather' } });
     expect(await screen.findByText('Nothing answers.')).toBeTruthy();
     expect(document.querySelector('svg g.node')).toBeNull();
+    expect(screen.queryByRole('complementary')).toBeNull();
     view.unmount();
 
+    // and nothing is around an entity: said under its map, with no empty column either
+    stubServer(memory({ neighbors: { entity: 'Nobody', depth: 1, steps: [] }, timeline: { entity: 'Nobody', notes: [] } }));
     render(Search, { query: { focus: 'Nobody', depth: '1' } });
-    await screen.findByRole('button', { name: 'Nobody' });
-    expect(screen.getByText('Nothing answers.')).toBeTruthy();
+    await screen.findByRole('img', { name: 'Nobody' });
+    expect(screen.getAllByText('Nothing answers.')).toHaveLength(1);
+    expect(screen.queryByRole('complementary')).toBeNull();
   });
 
   it('an island whose notes cannot be read fails alone: the island stays, the list says why', async () => {
     comeIn();
     stubServer([
-      [
-        withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 }),
-        refused(500, 'ENGINE', 'the notes of the tag could not be read'),
-      ],
-      ...memory(BIG),
+      [withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 }), refused(500, 'ENGINE', 'the notes of the tag could not be read')],
+      ...memory(),
     ]);
-    render(Search, { query: {} });
-    await fireEvent.click(await screen.findByRole('button', { name: 'orione' }));
+    render(Search, { query: { island: 'tag:orione' } });
 
-    const column = await screen.findByRole('complementary', { name: 'Notes in orione' });
+    const column = await screen.findByRole('complementary', { name: 'Notes with the tag orione' });
     expect(within(column).getByText('The notes could not be read.')).toBeTruthy();
     expect(within(column).getByText('the notes of the tag could not be read')).toBeTruthy();
     expect(within(column).queryByRole('list')).toBeNull();
 
-    // the page stays whole: the map with the island at its centre, the way back, and no «nothing answers»
-    expect(screen.getByRole('button', { name: 'orione' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'The whole memory' })).toBeTruthy();
+    // the page stays whole: the map with the island at its centre (no button: it is the centre), the way back, and no «nothing answers»
+    expect(screen.getByRole('img', { name: 'orione' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'The whole memory' }).getAttribute('href')).toBe('/search');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText('Nothing answers.')).toBeNull();
-
-    await fireEvent.click(screen.getByRole('button', { name: 'The whole memory' }));
-    await screen.findByRole('button', { name: 'fact' });
-    expect(screen.queryByText('the notes of the tag could not be read')).toBeNull();
   });
 
   it('search_without_a_question_is_the_islands', async () => {
     comeIn();
-    const server = stubServer(memory(BIG));
+    const server = stubServer(memory());
     render(Search, { query: {} });
 
-    expect(await screen.findByRole('group', { name: 'Map of the memory' })).toBeTruthy();
+    expect(await screen.findByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
     // the types and the twenty-four tag islands the app asked for
     expect(document.querySelectorAll('svg g.node.island')).toHaveLength(BIG.islands.by_type.length + 24);
     // no line of time, no card beside: no note is lit yet
@@ -178,9 +204,129 @@ describe('the Search', () => {
     expect(server.asked).toEqual([withQuery(cellPath(paths.islands), { limit: 24 })]);
   });
 
+  it('an_opened_island_is_in_the_address_and_back_closes_it', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go('/search');
+    render(App);
+    await screen.findByRole('button', { name: 'orione' });
+
+    // a click on a tag island is a step in the history: its nodes by its tag, as the plan says
+    await fireEvent.click(screen.getByRole('button', { name: 'orione' }));
+    expect(window.location.search).toBe('?island=tag%3Aorione');
+    await screen.findByRole('list', { name: 'Notes with the tag orione' });
+    expect(server.asked).toContain(withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 }));
+    expect(crumbs()).toEqual(['The whole memory', 'orione']);
+
+    // Back closes it: the whole memory is back
+    window.history.back();
+    await waitFor(() => expect(window.location.search).toBe(''));
+    await screen.findByRole('button', { name: 'fact' });
+    expect(screen.queryByRole('complementary')).toBeNull();
+
+    // and a type island by its type
+    await fireEvent.click(screen.getByRole('button', { name: 'fact' }));
+    await waitFor(() => expect(window.location.search).toBe('?island=type%3Afact'));
+    await screen.findByRole('list', { name: 'Notes of the type fact' });
+    expect(server.asked).toContain(withQuery(cellPath(paths.notes), { type: 'fact', limit: 40 }));
+
+    // the crumb is the way back, and it is a link
+    expect(screen.getByRole('link', { name: 'The whole memory' }).getAttribute('href')).toBe('/search');
+  });
+
+  it('the_day_is_in_the_address: asked at it, shown on the line, and written in place when it moves', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go(`/search?q=green+tea&at=${encodeURIComponent(AT)}`);
+    render(App);
+
+    // the engine is asked at that day
+    await screen.findByRole('list', { name: 'The answer' });
+    expect(askedOf(server, cellPath(paths.search))).toEqual([
+      withQuery(cellPath(paths.search), { q: 'green tea', at: AT, limit: 40 }),
+    ]);
+    // the line stands on that day, and says it
+    const range = screen.getByRole('slider', { name: 'See the memory as it was' }) as HTMLInputElement;
+    expect(range.value).not.toBe(range.getAttribute('max'));
+    expect(screen.getByText('June 1, 2024')).toBeTruthy();
+    expect(crumbs()).toEqual(['The whole memory', 'green tea']);
+    // the way back from a question is a link too
+    expect(screen.getByRole('link', { name: 'The whole memory' }).getAttribute('href')).toBe('/search');
+
+    // the line moves: the address is written in place — the history does not grow — and asked again
+    const entries = window.history.length;
+    await fireEvent.input(range, { target: { value: String(Number(range.value) + 10) } });
+    await waitFor(() => expect(askedOf(server, cellPath(paths.search))).toHaveLength(2));
+    expect(window.history.length).toBe(entries);
+    const again = new URL(askedOf(server, cellPath(paths.search))[1]!, 'http://localhost').searchParams.get('at');
+    expect(Date.parse(again!)).toBe(Date.parse(AT) + 10 * 86_400_000);
+
+    // a new question is a step, and Back returns to the day it was asked at
+    router.go('/search?q=coffee');
+    await waitFor(() => expect(window.location.search).toBe('?q=coffee'));
+    window.history.back();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('at')).toBe(again));
+    expect(screen.getByText('June 11, 2024')).toBeTruthy();
+  });
+
+  it('the line of time keeps the view until the new answer lands', async () => {
+    comeIn();
+    const server = stubServer([
+      [withQuery(cellPath(paths.search), { q: 'green tea', at: AT, limit: 40 }), never],
+      ...memory(),
+    ]);
+    router.go('/search?q=green+tea');
+    render(App);
+    const before = await screen.findByRole('list', { name: 'The answer' });
+    expect(within(before).getAllByRole('link')).toHaveLength(3);
+
+    // the line moves and the answer is slow: the notes stay, on the map and in the list, and nothing says «nothing»
+    const range = screen.getByRole('slider', { name: 'See the memory as it was' }) as HTMLInputElement;
+    const asked = server.asked.length;
+    await fireEvent.input(range, { target: { value: String(Number(range.value) - 100) } });
+    await waitFor(() => expect(server.asked.length).toBeGreaterThan(asked));
+    expect(within(screen.getByRole('list', { name: 'The answer' })).getAllByRole('link')).toHaveLength(3);
+    expect(document.querySelectorAll('svg g.node.note')).toHaveLength(3);
+    expect(screen.queryByText('Nothing answers.')).toBeNull();
+  });
+
+  it('an_emptied_box_is_no_question: nothing is ever asked with an empty text', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go('/search');
+    render(App);
+    const box = screen.getByRole('searchbox', { name: 'Search the memory' }) as HTMLInputElement;
+
+    // on the real clock: the box waits a moment after the last letter
+    await fireEvent.input(box, { target: { value: 'tea' } });
+    await waitFor(() => expect(askedOf(server, cellPath(paths.search))).toHaveLength(1));
+    expect(window.location.search).toBe('?q=tea');
+
+    // the box is emptied, then left blank: back to the whole memory, and no search is asked
+    await fireEvent.input(box, { target: { value: '' } });
+    await waitFor(() => expect(window.location.search).toBe(''));
+    await fireEvent.input(box, { target: { value: '   ' } });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(window.location.search).toBe('');
+    expect(askedOf(server, cellPath(paths.search))).toEqual([
+      withQuery(cellPath(paths.search), { q: 'tea', limit: 40 }),
+    ]);
+    expect(askedOf(server, cellPath(paths.islands))).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('an address with an empty or a blank question is no question either', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    render(Search, { query: { q: '  ', at: AT } });
+
+    await screen.findByRole('group', { name: /^Map of the memory\./ });
+    expect(askedOf(server, cellPath(paths.search))).toEqual([]);
+  });
+
   it('a_click_on_a_node_opens_a_focus_and_back_returns_to_the_one_before', async () => {
     comeIn();
-    const server = stubServer(memory(BIG));
+    const server = stubServer(memory());
     router.go('/search?focus=Gaia&depth=2');
     render(App);
 
@@ -208,44 +354,18 @@ describe('the Search', () => {
     expect(crumbs()).toEqual(['The whole memory', 'Gaia']);
   });
 
-  it('the line of time asks the question again at that day', async () => {
-    comeIn();
-    const server = stubServer(memory(BIG));
-    render(Search, { query: { q: 'green tea' } });
-    await screen.findByRole('list', { name: 'The answer' });
-
-    const range = screen.getByRole('slider', { name: 'See the memory as it was' });
-    const questions = (): string[] =>
-      server.asked.filter((asked) => asked.startsWith(withQuery(cellPath(paths.search), { q: 'green tea' })));
-
-    // the first day of the line is a year back: asked again, at that instant in UTC
-    await fireEvent.input(range, { target: { value: '0' } });
-    expect(questions()).toHaveLength(2);
-    const at = new URL(questions()[1]!, 'http://localhost').searchParams.get('at');
-    expect(Math.abs(Date.parse(at!) - Date.now())).toBeLessThan(367 * 86_400_000);
-    expect(Math.abs(Date.parse(at!) - Date.now())).toBeGreaterThan(360 * 86_400_000);
-    expect(at).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00(\.000)?Z$/);
-
-    // back to today: asked again, with no `at`
-    await fireEvent.input(range, { target: { value: range.getAttribute('max')! } });
-    expect(questions()).toHaveLength(3);
-    expect(new URL(questions()[2]!, 'http://localhost').searchParams.has('at')).toBe(false);
-  });
-
   it('a_page_aborts_its_requests_when_it_leaves', async () => {
     comeIn();
     const signals: AbortSignal[] = [];
-    /** A request that never comes back — until its signal says so, as a browser's `fetch` does. */
-    const never = (call: Call): Promise<Response> =>
-      new Promise<Response>((_resolve, reject) => {
-        call.signal?.addEventListener('abort', () => reject(call.signal?.reason));
-        if (call.signal) signals.push(call.signal);
-      });
+    const waiting = (call: Call): Promise<Response> => {
+      if (call.signal) signals.push(call.signal);
+      return never(call);
+    };
     const server = stubServer([
-      [cellPath(paths.neighbors), never],
-      [cellPath(paths.timeline), never],
-      [withQuery(cellPath(paths.search), { q: 'tea', limit: 40 }), never],
-      ...memory(BIG),
+      [cellPath(paths.neighbors), waiting],
+      [cellPath(paths.timeline), waiting],
+      [withQuery(cellPath(paths.search), { q: 'tea', limit: 40 }), waiting],
+      ...memory(),
     ]);
 
     const view = render(Search, { query: { focus: 'Gaia', depth: '1' } });
@@ -265,7 +385,7 @@ describe('the Search', () => {
 
   it('while the person types the address is written in place; Enter is a step in the history', async () => {
     comeIn();
-    stubServer(memory(BIG));
+    stubServer(memory());
     vi.useFakeTimers();
     const view = render(Search, { query: {} });
     const box = screen.getByRole('searchbox', { name: 'Search the memory' }) as HTMLInputElement;
@@ -281,7 +401,8 @@ describe('the Search', () => {
     expect(window.location.search).toBe('?q=tea');
     expect(window.history.length).toBe(entries);
 
-    // Enter pushes
+    // Enter pushes — the question trimmed
+    await fireEvent.input(box, { target: { value: '  tea ' } });
     await fireEvent.submit(box.closest('form')!);
     expect(window.location.search).toBe('?q=tea');
     expect(window.history.length).toBe(entries + 1);
@@ -290,7 +411,7 @@ describe('the Search', () => {
     view.unmount();
   });
 
-  it('a hostile focus is text in the crumbs, and its notes text in the list', async () => {
+  it('a hostile focus is text in the crumbs, and its notes text in the list — every name on its own side', async () => {
     comeIn();
     const hostile: NoteOut = {
       ...BIG.timeline.notes[0]!,
@@ -300,7 +421,6 @@ describe('the Search', () => {
     };
     stubServer(
       memory({
-        ...BIG,
         neighbors: {
           entity: HOSTILE.tag,
           depth: 1,
@@ -315,6 +435,12 @@ describe('the Search', () => {
     expect(crumbs()).toEqual(['The whole memory', HOSTILE.tag]);
     const story = await screen.findByRole('list', { name: `Notes about ${HOSTILE.tag}` });
     expect(screen.getByRole('button', { name: HOSTILE.rtl })).toBeTruthy();
+    // and written from its own side: dir="auto" on the crumb and on the name of the title
+    const reached = screen.getByRole('navigation', { name: 'The way taken' }).querySelector('b')!;
+    expect(reached.getAttribute('dir')).toBe('auto');
+    // …and on the name in the title of the list
+    const column = screen.getByRole('complementary', { name: `Notes about ${HOSTILE.tag}` });
+    expect(column.querySelector('h2 [dir="auto"]')?.textContent).toBe(HOSTILE.tag);
 
     // and the notes about it are cards: text, nothing born from it
     expect(within(story).getByRole('link', { name: HOSTILE.braces }).textContent).toBe(HOSTILE.braces);

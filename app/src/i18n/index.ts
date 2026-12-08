@@ -60,12 +60,11 @@ export function tCount(n: number, key: Count): string {
 }
 
 /**
- * A day of the server in words, in the language in use. A day
- * (`YYYY-MM-DD`) is given back as it was written — the server's own; an
- * instant, as the UTC day it names; a value that is neither, as it is.
+ * A day of the server in words, in the language in use: a day
+ * (`YYYY-MM-DD`) as that very day, an instant as the UTC day it names — one
+ * way for both. A value that is no date is given back as it is.
  */
 export function dayInWords(value: string): string {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat(lang.current, {

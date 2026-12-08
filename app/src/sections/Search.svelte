@@ -1,27 +1,39 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <!-- The Search: one page, three ways, and the address decides which.
-      `/search` alone is the islands — the memory from far, a click on an
-      island opening it in place, its notes around it and beside it.
-      `/search?q=…` is the question and the time: the hits on the map with
-      their tags, the same notes beside, and the line of time under the
-      map, which asks the question again at a day.
+      `/search` alone is the islands — the memory from far.
+      `/search?island=<tag:<key> | type:<key>>` is an island opened: the
+      island at the centre with its notes around it — asked by its tag or
+      its type — and the same notes beside. It is in the address, so Back
+      closes it, and the islands of the Home open here.
+      `/search?q=…&at=…` is the question and the time: the hits on the map
+      with the tags they share, the same notes beside, and the line of time
+      under the map. The day viewed is in the address too: the line writes
+      it in place, Back from another question returns to it, and it is the
+      day the engine is asked at and the day a note is judged faded at. An
+      empty or a blank question is no question: the box goes back to the
+      whole memory, and no empty text is ever asked.
       `/search?focus=…&depth=…` is the focus and its neighbours: the entity
-      at the centre, a ring a depth, «+N» for what a depth left out, the
+      at the centre, a band a depth, «+N» for what a depth left out, the
       notes about the entity beside; the way taken is on top, as crumbs.
       A click on a node is a new entry in the history, so Back returns to
       the focus before; the crumbs follow, cut where the address returns.
-      Beside the map there is always the list of the notes it lights: the
-      map helps to understand, the list to read.
+      Beside the map there is the list of the notes it lights, whenever it
+      lights any — never an empty column: the map helps to understand, the
+      list to read. While a new answer is on its way, the view before
+      stays: the line of time does not empty the page at every step.
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and the requests before are aborted when the address changes: a late
-      answer never lands on a view that moved. -->
+      answer never lands on a view that moved.
+      Every name from the memory carries `dir="auto"`. -->
 
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import Map from '../components/Map.svelte';
+  // the component under another name: `Map` here would shadow the map of the language, and the page builds one
+  import MemoryMap from '../components/Map.svelte';
   import NoteCard from '../components/NoteCard.svelte';
+  import SearchBox from '../components/SearchBox.svelte';
   import Timeline from '../components/Timeline.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
@@ -31,6 +43,7 @@
   import { address } from '../lib/address';
   import {
     entityName,
+    islandId,
     islandOf,
     neighborsGraph,
     notesGraph,
@@ -51,46 +64,91 @@
   const FARTHEST = 3;
   /** How long after the last letter the box moves: the history is not flooded, the list does not flicker. */
   const TYPING_MS = 250;
+  const DAY = 86_400_000;
 
   let { query }: { query: PageProps['query'] } = $props();
 
+  /** The question of the address, trimmed to decide: an empty or a blank text is no question. Given to the engine as it was written. */
+  const text = $derived(query.q !== undefined && query.q.trim() !== '' ? query.q : undefined);
   /** The focus of the address, and how many steps out: one when absent or no number, never more than three. */
   const focus = $derived(query.focus);
   const depth = $derived(Math.min(FARTHEST, Math.max(1, Math.floor(Number(query.depth)) || 1)));
-  const way = $derived(focus !== undefined ? 'focus' : query.q !== undefined ? 'question' : 'islands');
+  /** An island opened, by its id in the address: an id that names no island opens none. */
+  const opened = $derived(query.island === undefined ? null : islandOf(query.island));
+  const way = $derived(focus !== undefined ? 'focus' : text !== undefined ? 'question' : opened ? 'island' : 'islands');
+
+  /** The day viewed: the instant the address names, when it is one; `null` is the present. */
+  const at = $derived(atOf(query.at));
+  /** The day the engine is asked at, and the day a note is judged faded at: the day viewed, or today. */
+  const now = $derived(at?.getTime() ?? Date.now());
+  /** Where the line of time begins: a year back — or the day viewed, when it is further back. */
+  const from = $derived(at === null ? undefined : new Date(Math.min(Date.now() - 365 * DAY, at.getTime())));
 
   const requests = new Requests();
 
+  /** What was answered, each with what it was asked — shown while that is what the page asks: the same question at another day keeps its answer until the new one lands. */
   let islands = $state<Out['IslandsOut'] | null>(null);
-  /** What the map draws, built from the answer. */
-  let graph = $state<Graph | null>(null);
-  /** The notes beside the map: the ones it lights. */
-  let notes = $state<Out['NoteOut'][]>([]);
+  let answer = $state<{ q: string; out: Out['SearchOut'] } | null>(null);
+  let walk = $state<{ entity: string; out: Out['NeighborsOut'] } | null>(null);
+  let story = $state<{ entity: string; out: Out['TimelineOut'] } | null>(null);
+  let page = $state<{ island: string; out: Out['NotesOut'] } | null>(null);
   /** Why the map could not be drawn; why the list could not be read: the server's words, in English. */
   let failed = $state<string | null>(null);
   let unlisted = $state<string | null>(null);
-  /** An island opened in place, in the way of the islands. */
-  let opened = $state<Island | null>(null);
   /** The focuses walked, the last the one in view: the crumbs. */
   let chain = $state<string[]>([]);
-  /**
-   * Where in time a question was asked, and which question: another
-   * question starts at the present, with no state to reset.
-   */
-  let journey = $state<{ q: string; at: Date | null } | null>(null);
-  /** Where in time this question is asked: `null` is the present. */
-  const at = $derived(journey !== null && journey.q === query.q ? journey.at : null);
-  /** Whether the view was read once: until then, nothing is said to answer nothing. */
+  /** Whether the view was answered once: until then, nothing is said to answer nothing. */
   let read = $state(false);
   /** The box's timer, while the person types. */
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  /** The answers that are the page's, by what they were asked. */
+  const found = $derived(answer !== null && answer.q === text ? answer.out : null);
+  const walked = $derived(walk !== null && walk.entity === focus ? walk.out : null);
+  const told = $derived(story !== null && story.entity === focus ? story.out : null);
+  const listedNotes = $derived(
+    page !== null && opened !== null && page.island === islandId(opened.kind, opened.key) ? page.out : null,
+  );
+  /** The notes the page knows about the entity, by id: a note of the walk that is among them is named by its note. */
+  const named = $derived(new Map((told?.notes ?? []).map((note) => [note.id, note])));
+
+  /** What the map draws, built from the answers — at the day viewed. */
+  const graph = $derived.by<Graph | null>(() => {
+    if (way === 'focus' && walked) return neighborsGraph(walked, named, now);
+    if (way === 'question' && found) return searchGraph(found, now);
+    if (way === 'island' && opened && listedNotes) return notesGraph(opened, listedNotes, now);
+    return null;
+  });
+  /** The notes beside the map: the ones it lights. */
+  const notes = $derived.by<Out['NoteOut'][]>(() => {
+    if (way === 'focus') return told?.notes ?? [];
+    if (way === 'question') return found?.hits.map((hit) => hit.note) ?? [];
+    return listedNotes?.notes ?? [];
+  });
+  /** Whether the map has something to draw. */
+  const drawn = $derived(way === 'islands' ? islands !== null : (graph?.nodes.length ?? 0) > 0);
+  /** Whether the list stands beside the map: when there are notes to read, or why they could not be. Never an empty column. */
+  const listed = $derived(notes.length > 0 || unlisted !== null);
+  /** How the list is named for a reader: what it holds, and of what — said once, with a space. */
+  const title = $derived.by(() => {
+    if (way === 'island' && opened) return `${t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')} ${opened.key}`;
+    if (way === 'focus' && focus !== undefined) return `${t('search.notes')} ${entityName(focus)}`;
+    return t('search.answer');
+  });
+
+  /** The instant an address names, or null when it names none. */
+  function atOf(value: string | undefined): Date | null {
+    if (value === undefined) return null;
+    const at = new Date(value);
+    return Number.isNaN(at.getTime()) ? null : at;
+  }
+
   function seeIslands(): Promise<void> {
     return load(
-      requests.ask('islands'),
+      requests.begin('islands'),
       (signal) => api.get(withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), { signal }),
-      (answer) => {
-        islands = answer;
+      (out) => {
+        islands = out;
         read = true;
       },
       (why) => {
@@ -99,16 +157,15 @@
     );
   }
 
-  function ask(text: string, when: Date | null): Promise<void> {
+  function ask(question: string, day: Date | null): Promise<void> {
     return load(
-      requests.ask('question'),
+      requests.begin('question'),
       (signal) =>
-        api.get(withQuery(cellPath(paths.search), { q: text, at: when?.toISOString(), limit: LIMIT }), {
+        api.get(withQuery(cellPath(paths.search), { q: question, at: day?.toISOString(), limit: LIMIT }), {
           signal,
         }),
-      (answer) => {
-        graph = searchGraph(answer);
-        notes = answer.hits.map((hit) => hit.note);
+      (out) => {
+        answer = { q: question, out };
         read = true;
       },
       (why) => {
@@ -121,10 +178,10 @@
   function lookAround(entity: string, steps: number): Promise<void> {
     return Promise.all([
       load(
-        requests.ask('walk'),
+        requests.begin('walk'),
         (signal) => api.get(withQuery(cellPath(paths.neighbors), { entity, depth: steps }), { signal }),
-        (answer) => {
-          graph = neighborsGraph(answer);
+        (out) => {
+          walk = { entity, out };
           read = true;
         },
         (why) => {
@@ -132,10 +189,10 @@
         },
       ),
       load(
-        requests.ask('story'),
+        requests.begin('story'),
         (signal) => api.get(withQuery(cellPath(paths.timeline), { entity }), { signal }),
-        (answer) => {
-          notes = answer.notes;
+        (out) => {
+          story = { entity, out };
         },
         (why) => {
           unlisted = why;
@@ -146,101 +203,72 @@
 
   /** An island opened in place: its notes, by its tag or by its type. If they cannot be read, the island stays alone and the list says why. */
   function open(island: Island): Promise<void> {
-    opened = island;
-    read = false;
+    const id = islandId(island.kind, island.key);
     const by = island.kind === 'tag' ? { tag: island.key } : { type: island.key };
     return load(
-      requests.ask('island'),
+      requests.begin('island'),
       (signal) => api.get(withQuery(cellPath(paths.notes), { ...by, limit: LIMIT }), { signal }),
-      (page) => {
-        graph = notesGraph(island, page);
-        notes = page.notes;
+      (out) => {
+        page = { island: id, out };
         read = true;
       },
       (why) => {
-        graph = notesGraph(island, { notes: [], next_cursor: null });
-        notes = [];
+        page = { island: id, out: { notes: [], next_cursor: null } };
         read = true;
         unlisted = why;
       },
     );
   }
 
-  /** Back from an island to the whole memory: in place — the address never moved. The island's own request ends. */
-  function close(): void {
-    requests.abort('island');
-    opened = null;
-    graph = null;
-    notes = [];
-  }
-
-  // the address — and the day — decide what is asked; when they change, the requests before are aborted
+  // the address decides what is asked; when it changes, the requests before are aborted
   $effect(() => {
     const entity = focus;
     const steps = depth;
-    const text = query.q;
-    const when = at;
+    const question = text;
+    const day = at;
+    const island = opened;
     failed = null;
     unlisted = null;
-    notes = [];
-    graph = null;
     read = false;
     if (entity !== undefined) void lookAround(entity, steps);
-    else if (text !== undefined) void ask(text, when);
+    else if (question !== undefined) void ask(question, day);
+    else if (island) void open(island);
     else void seeIslands();
     return () => requests.abort();
-  });
-
-  // an island stays opened only while the way of the islands holds
-  $effect(() => {
-    void way;
-    void focus;
-    if (untrack(() => opened) !== null) close();
   });
 
   // the crumbs: a focus already on the way cuts it where it stands — the person went Back, or chose a crumb; a new one is appended
   $effect(() => {
     const entity = focus;
-    const walked = untrack(() => chain);
+    const walkedBefore = untrack(() => chain);
     if (entity === undefined) {
-      if (walked.length > 0) chain = [];
+      if (walkedBefore.length > 0) chain = [];
       return;
     }
-    const stood = walked.indexOf(entity);
+    const stood = walkedBefore.indexOf(entity);
     // already the last of the way: nothing to do
-    if (stood !== -1 && stood === walked.length - 1) return;
-    chain = stood === -1 ? [...walked, entity] : walked.slice(0, stood + 1);
+    if (stood !== -1 && stood === walkedBefore.length - 1) return;
+    chain = stood === -1 ? [...walkedBefore, entity] : walkedBefore.slice(0, stood + 1);
   });
-
-  /** Whether the map has something to draw. */
-  const drawn = $derived(
-    way === 'islands' && opened === null ? islands !== null : (graph?.nodes.length ?? 0) > 0,
-  );
-  /** Whether the list stands beside the map: it does in every way but the islands from far. */
-  const listed = $derived(read && (way !== 'islands' || opened !== null));
-  const title = $derived(
-    opened
-      ? t('search.inIsland', { name: opened.key })
-      : focus !== undefined
-        ? t('search.notes', { name: entityName(focus) })
-        : t('search.answer'),
-  );
 
   function openNote(id: string): void {
     router.go(`/notes/${encodeURIComponent(id)}`);
   }
 
   /**
-   * A node of the map was asked for. In the islands an island opens in
-   * place; anything else is a focus — a new entry in the history, so Back
-   * returns to the view before.
+   * A node of the map was asked for. From the islands an island opens — a
+   * step in the history, so Back closes it; a focus stays where it is (the
+   * centre of it is no button, and nothing else names it); anything else is
+   * a focus — a new entry, so Back returns to the view before. A type is no
+   * entity: nobody walks from it.
    */
   function focusOn(entity: string): void {
     const island = islandOf(entity);
     if (way === 'islands' && island) {
-      void open(island);
+      router.go(address('/search', { island: entity }));
       return;
     }
+    if (entity === focus || island?.kind === 'type') return;
     router.go(address('/search', { focus: island?.key ?? entity, depth: '1' }));
   }
 
@@ -251,25 +279,29 @@
     }
   }
 
-  /** The line of time moved: the question is asked again at that day. */
+  /** The line of time moved: the question is asked again at that day, and the address says which. */
   function travel(when: Date | null): void {
-    journey = { q: query.q ?? '', at: when };
+    if (text === undefined) return;
+    router.go(address('/search', { q: text, at: when?.toISOString() }), { replace: true });
   }
 
-  /** While the person types, the address is written in place, a moment after the last letter. */
-  function typing(event: Event & { currentTarget: HTMLInputElement }): void {
-    const text = event.currentTarget.value;
+  /** While the person types, the address is written in place, a moment after the last letter. A box left empty or blank is no question: back to the whole memory. */
+  function typing(written: string): void {
     clearTimeout(timer);
-    timer = setTimeout(() => router.go(address('/search', { q: text }), { replace: true }), TYPING_MS);
+    timer = setTimeout(
+      () =>
+        router.go(
+          written.trim() ? address('/search', { q: written, at: at?.toISOString() }) : '/search',
+          { replace: true },
+        ),
+      TYPING_MS,
+    );
   }
 
   /** Enter is a step in the history. */
-  function enter(event: SubmitEvent & { currentTarget: HTMLFormElement }): void {
-    event.preventDefault();
+  function enter(question: string): void {
     clearTimeout(timer);
-    const asked = event.currentTarget.elements.namedItem('q');
-    const text = asked instanceof HTMLInputElement ? asked.value.trim() : '';
-    router.go(text ? address('/search', { q: text }) : '/search');
+    router.go(question ? address('/search', { q: question, at: at?.toISOString() }) : '/search');
   }
 
   onDestroy(() => clearTimeout(timer));
@@ -277,19 +309,7 @@
 
 <h1>{t('search.title')}</h1>
 
-<form class="ask" role="search" onsubmit={enter}>
-  <label class="sr-only" for="search-question">{t('search.label')}</label>
-  <input
-    id="search-question"
-    name="q"
-    type="search"
-    value={query.q ?? ''}
-    placeholder={t('search.placeholder')}
-    autocomplete="off"
-    oninput={typing}
-  />
-  <button type="submit" class="button">{t('search.go')}</button>
-</form>
+<SearchBox value={query.q ?? ''} onType={typing} onAsk={enter} />
 
 <nav class="way" aria-label={t('search.crumbs.label')}>
   <ol class="crumbs">
@@ -298,18 +318,18 @@
       {#each chain as entity, stood (entity)}
         <li>
           {#if stood < chain.length - 1}
-            <a href={address('/search', { focus: entity, depth: String(depth) })} onclick={navigate}>{entityName(entity)}</a>
+            <a href={address('/search', { focus: entity, depth: String(depth) })} onclick={navigate} dir="auto">{entityName(entity)}</a>
           {:else}
-            <b aria-current="page">{entityName(entity)}</b>
+            <b aria-current="page" dir="auto">{entityName(entity)}</b>
           {/if}
         </li>
       {/each}
-    {:else if opened}
-      <!-- the way back from an island is no address — the bar already says `/search`: it is a word to press -->
-      <li>
-        <button type="button" class="button-quiet" onclick={close}>{t('search.crumbs.all')}</button>
-      </li>
-      <li><b aria-current="page">{opened.key}</b></li>
+    {:else if way === 'island'}
+      <li><a href="/search" onclick={navigate}>{t('search.crumbs.all')}</a></li>
+      <li><b aria-current="page" dir="auto">{opened?.key}</b></li>
+    {:else if way === 'question'}
+      <li><a href="/search" onclick={navigate}>{t('search.crumbs.all')}</a></li>
+      <li><b aria-current="page" dir="auto">{text}</b></li>
     {:else}
       <li><b>{t('search.crumbs.all')}</b></li>
     {/if}
@@ -335,8 +355,8 @@
   <div class="stage" class:solo={!listed}>
     <div class="canvas">
       {#if drawn}
-        <Map
-          mode={way === 'islands' && opened === null ? 'islands' : 'focus'}
+        <MemoryMap
+          mode={way === 'islands' ? 'islands' : 'focus'}
           {islands}
           {graph}
           onOpen={openNote}
@@ -345,22 +365,31 @@
       {:else if read}
         <p class="nothing">{t('search.nothing')}</p>
       {/if}
+      {#if drawn && read && way !== 'islands' && notes.length === 0 && unlisted === null}
+        <p class="nothing under">{t('search.nothing')}</p>
+      {/if}
       {#if way === 'question'}
-        <Timeline {at} onChange={travel} />
+        <Timeline {at} onChange={travel} {from} />
       {/if}
     </div>
     {#if listed}
-      <aside class="list" aria-labelledby="list-title">
-        <h2 id="list-title">{title}</h2>
+      <aside class="list" aria-label={title}>
+        <h2>
+          {#if way === 'island' && opened}
+            {t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')} <span dir="auto">{opened.key}</span>
+          {:else if way === 'focus' && focus !== undefined}
+            {t('search.notes')} <span dir="auto">{entityName(focus)}</span>
+          {:else}
+            {t('search.answer')}
+          {/if}
+        </h2>
         {#if unlisted}
           <!-- the server's words, as they are: English, whatever the language of the page -->
           <p class="unlisted">{t('search.list.failed')} <span lang="en">{unlisted}</span></p>
-        {:else if notes.length === 0}
-          {#if drawn}<p class="nothing">{t('search.nothing')}</p>{/if}
         {:else}
-          <ul aria-labelledby="list-title">
+          <ul aria-label={title}>
             {#each notes as note (note.id)}
-              <li><NoteCard {note} /></li>
+              <li><NoteCard {note} {now} /></li>
             {/each}
           </ul>
         {/if}
@@ -370,29 +399,6 @@
 {/if}
 
 <style>
-  .ask {
-    display: flex;
-    gap: 8px;
-  }
-  .ask input {
-    flex: 1;
-    min-width: 0;
-    box-sizing: border-box;
-    padding: 9px 14px;
-    border-radius: 10px;
-    border: 1px solid var(--blue);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-  }
-  .ask input::placeholder {
-    color: var(--muted);
-  }
-  .ask input:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 1px;
-  }
-
   /* the way taken: the crumbs of the focuses, and how far the walk goes */
   .way {
     display: flex;
@@ -461,7 +467,7 @@
     overflow-wrap: anywhere;
   }
 
-  /* the map, and always the list beside it */
+  /* the map, and the list beside it when there are notes to read */
   .stage {
     display: grid;
     grid-template-columns: minmax(0, 1.55fr) minmax(240px, 1fr);
@@ -483,15 +489,19 @@
     border: 1px solid var(--line);
     overflow: hidden;
   }
-  .canvas .nothing {
-    padding: 40px 16px;
-    text-align: center;
-  }
   .nothing,
   .unlisted {
     margin: 0;
     padding: 12px;
     color: var(--muted);
+  }
+  .canvas .nothing {
+    padding: 40px 16px;
+    text-align: center;
+  }
+  /* under a map that shows an entity nobody says anything about */
+  .canvas .nothing.under {
+    padding: 0 16px 16px;
   }
   .unlisted span {
     color: var(--ink);

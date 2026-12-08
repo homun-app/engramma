@@ -49,7 +49,7 @@ describe('the map', () => {
     expect([...container.querySelectorAll('text')].map((text) => text.textContent)).toEqual(
       expect.arrayContaining(['38', '21', '12', '9']),
     );
-    expect(screen.getByRole('group', { name: 'Map of the memory' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
   });
 
   it('focus_shows_plus_n', () => {
@@ -62,7 +62,7 @@ describe('the map', () => {
 
     // «+17» is drawn, as text — one node, not seventeen
     expect(screen.getByText('+17')).toBeTruthy();
-    expect(screen.getByRole('img', { name: '17 more, not drawn' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: '17 more neighbours, not drawn' })).toBeTruthy();
     expect(nodes()).toHaveLength(1 + new Set(FOCUS.steps.map((step) => step.entity)).size + 1);
   });
 
@@ -101,23 +101,36 @@ describe('the map', () => {
     expect(container.querySelector('foreignObject')).toBeNull();
   });
 
+  /** Where a node sits, read from the attribute that places it. */
+  function at(node: Element): [number, number] {
+    const place = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(node.getAttribute('transform') ?? '');
+    return [Number(place?.[1]), Number(place?.[2])];
+  }
+
+  /** The nodes a reader can operate: a button each. */
+  function buttons(): HTMLElement[] {
+    return nodes().filter((node) => node.getAttribute('role') === 'button');
+  }
+
   it('a_node_is_reachable_by_keyboard', async () => {
     const onOpen = vi.fn();
     const onFocus = vi.fn();
     render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS), onOpen, onFocus });
 
-    const centre = screen.getByRole('button', { name: 'Gaia' });
     const claudio = screen.getByRole('button', { name: 'Claudio' });
     const note = screen.getByRole('button', { name: '01M96HRA' });
 
-    // every node is a button a reader can reach, with the pointer or with the keyboard
-    for (const node of [centre, claudio, note]) {
-      expect(node.getAttribute('tabindex')).toBe('0');
+    // a node a reader can operate is a button, named by its whole name
+    for (const node of buttons()) {
       expect(node.querySelector('title')?.textContent).toBe(node.getAttribute('aria-label'));
     }
-    // the «+17» says what it is, and is no button: it leads nowhere
-    const more = screen.getByRole('img', { name: '17 more, not drawn' });
+    // the «+17» says what it is and how many, and is no button: it leads nowhere
+    const more = screen.getByRole('img', { name: '17 more neighbours, not drawn' });
     expect(more.getAttribute('tabindex')).toBeNull();
+    // the centre of a focus is no button either: it would push the very focus it is the centre of
+    const centre = screen.getByRole('img', { name: 'Gaia' });
+    expect(centre.classList.contains('center')).toBe(true);
+    expect(centre.getAttribute('tabindex')).toBeNull();
 
     claudio.focus();
     expect(document.activeElement).toBe(claudio);
@@ -136,7 +149,125 @@ describe('the map', () => {
     // a note opens by its id; an entity is focused by its name — the pointer too
     await fireEvent.keyDown(note, { key: 'Enter' });
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(noteId(8));
-    await fireEvent.click(centre);
-    expect(onFocus).toHaveBeenLastCalledWith('Gaia');
+    await fireEvent.click(claudio);
+    expect(onFocus).toHaveBeenLastCalledWith('Claudio');
+  });
+
+  it('the_map_is_one_stop_of_the_keyboard', () => {
+    render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS), onOpen: vi.fn(), onFocus: vi.fn() });
+
+    // one Tab enters the map and one leaves it: a single node holds the stop, the first — the centre is no button
+    const stops = document.querySelectorAll('svg [tabindex="0"]');
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.getAttribute('aria-label')).toBe('Orione');
+    for (const node of buttons().slice(1)) {
+      expect(node.getAttribute('tabindex')).toBe('-1');
+    }
+    for (const node of nodes()) {
+      if (node.getAttribute('role') !== 'button') expect(node.hasAttribute('tabindex')).toBe(false);
+    }
+
+    // and the group tells a reader how many nodes there are, and the keys
+    const map = screen.getByRole('group', { name: /^Map of the memory\. 8 nodes\./ });
+    const said = map.getAttribute('aria-label') ?? '';
+    for (const key of ['arrow keys', 'Home and End', 'Enter and Space']) {
+      expect(said).toContain(key);
+    }
+  });
+
+  it('the_arrows_move_to_the_nearest_node_on_that_side', async () => {
+    render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS), onOpen: vi.fn(), onFocus: vi.fn() });
+    const distance = (from: Element, to: Element): number =>
+      Math.hypot(at(to)[0] - at(from)[0], at(to)[1] - at(from)[1]);
+    const nearest = (from: Element, side: (to: [number, number]) => boolean): Element | null => {
+      const here = at(from);
+      return buttons()
+        .filter((node) => node !== from && side([at(node)[0] - here[0], at(node)[1] - here[1]]))
+        .sort((a, b) => distance(from, a) - distance(from, b))[0] ?? null;
+    };
+    /** A key pressed on the node that holds the stop: where the stop is after. */
+    const pressed = async (key: string): Promise<Element> => {
+      const from = document.querySelector<HTMLElement>('svg [tabindex="0"]')!;
+      from.focus();
+      await fireEvent.keyDown(from, { key });
+      return document.activeElement as Element;
+    };
+
+    // to the right: the nearest of the nodes on the right, and the stop moves with it
+    const from = document.querySelector<HTMLElement>('svg [tabindex="0"]')!;
+    const right = nearest(from, ([dx]) => dx > 0)!;
+    expect(right).not.toBeNull();
+    const moved = await pressed('ArrowRight');
+    expect(moved).toBe(right);
+    expect(document.activeElement).toBe(right);
+    expect(at(moved)[0]).toBeGreaterThan(at(from)[0]);
+    expect(moved.getAttribute('tabindex')).toBe('0');
+    expect(from.getAttribute('tabindex')).toBe('-1');
+
+    // above, left, below: the nearest on that side each time
+    const sides: [string, (to: [number, number]) => boolean][] = [
+      ['ArrowUp', ([, dy]) => dy < 0],
+      ['ArrowLeft', ([dx]) => dx < 0],
+      ['ArrowDown', ([, dy]) => dy > 0],
+    ];
+    for (const [key, side] of sides) {
+      const here = document.querySelector<HTMLElement>('svg [tabindex="0"]')!;
+      const wanted = nearest(here, side);
+      const there = await pressed(key);
+      // nobody on that side: the stop stays where it is
+      expect(there).toBe(wanted ?? here);
+    }
+
+    // Home and End: the first and the last a reader can operate
+    expect(await pressed('Home')).toBe(buttons()[0]);
+    expect(await pressed('End')).toBe(buttons().at(-1));
+  });
+
+  it('enter_on_a_centre_that_is_a_note_opens_it', async () => {
+    const onOpen = vi.fn();
+    render(Map, {
+      mode: 'focus',
+      graph: neighborsGraph({
+        entity: `note:${noteId(8)}`,
+        depth: 1,
+        steps: [{ depth: 1, entity: 'Orione', rel: 'about', direction: '->' }],
+      }),
+      onOpen,
+      onFocus: vi.fn(),
+    });
+
+    // a note at the centre is a button, and it is the one that holds the stop
+    const centre = screen.getByRole('button', { name: '01M96HRA' });
+    expect(centre.getAttribute('tabindex')).toBe('0');
+    await fireEvent.keyDown(centre, { key: 'Enter' });
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(noteId(8));
+  });
+
+  it('a name is cut by graphemes, never inside one — and shorter two steps out', () => {
+    // an e with a combining acute accent: two code points, one grapheme
+    const cafe = 'e\u0301';
+    render(Map, {
+      mode: 'focus',
+      graph: neighborsGraph({
+        entity: 'Centre',
+        depth: 3,
+        steps: [
+          { depth: 1, entity: cafe.repeat(25), rel: 'r', direction: '->' },
+          { depth: 1, entity: 'One step out: a name of thirty-six letters', rel: 'r', direction: '->' },
+          { depth: 2, entity: 'Two steps out: a name of thirty-six letters', rel: 'r', direction: '->' },
+          { depth: 3, entity: 'Three steps out: a name of thirty-six letters', rel: 'r', direction: '->' },
+        ],
+      }),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+    const shown = (name: string): string | null =>
+      buttons().find((button) => button.getAttribute('aria-label') === name)?.querySelector('text')?.textContent ?? null;
+
+    // the first step shows up to twenty graphemes; the second and the third twelve
+    expect(shown(cafe.repeat(25))).toBe(`${cafe.repeat(19)}…`);
+    expect(shown('One step out: a name of thirty-six letters')).toBe('One step out: a nam…');
+    expect(shown('Two steps out: a name of thirty-six letters')).toBe('Two steps o…');
+    expect(shown('Three steps out: a name of thirty-six letters')).toBe('Three steps…');
   });
 });

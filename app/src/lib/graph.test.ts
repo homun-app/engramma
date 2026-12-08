@@ -8,6 +8,7 @@
 // node floats. What is hostile stays a string.
 
 import { describe, expect, it } from 'vitest';
+import type { components } from '../api/schema';
 import { BIG, FOCUS, HOSTILE, noteId } from './fixtures';
 import {
   islandsGraph,
@@ -19,6 +20,8 @@ import {
   searchGraph,
   TAG_ISLANDS,
 } from './graph';
+
+type Out = components['schemas'];
 
 describe('the graph of the islands', () => {
   it('keeps every type and at most the tag islands the app asked for, whatever it is given', () => {
@@ -99,7 +102,9 @@ describe('the graph of a focus', () => {
 
   it('the «+N» of a depth is one node, the sum of what that depth left out', () => {
     const more = graph.nodes.filter((node) => node.kind === 'more');
-    expect(more).toEqual([{ id: 'more:1', label: '+17', kind: 'more', depth: 1, count: 17 }]);
+    expect(more).toEqual([
+      { id: 'more:1', label: '+17', kind: 'more', depth: 1, count: 17, what: 'neighbours' },
+    ]);
 
     // two entries of one depth are summed; a depth the walk does not show is not drawn
     const summed = neighborsGraph({
@@ -112,8 +117,8 @@ describe('the graph of a focus', () => {
       ],
     });
     expect(summed.nodes.filter((node) => node.kind === 'more')).toEqual([
-      { id: 'more:1', label: '+17', kind: 'more', depth: 1, count: 17 },
-      { id: 'more:2', label: '+8', kind: 'more', depth: 2, count: 8 },
+      { id: 'more:1', label: '+17', kind: 'more', depth: 1, count: 17, what: 'neighbours' },
+      { id: 'more:2', label: '+8', kind: 'more', depth: 2, count: 8, what: 'neighbours' },
     ]);
     expect(neighborsGraph({ ...FOCUS, more: [] }).nodes.some((node) => node.kind === 'more')).toBe(false);
   });
@@ -136,9 +141,51 @@ describe('the graph of a focus', () => {
     });
     expect(both.nodes.find((node) => node.id === 'Bologna')?.faded).toBe(false);
     expect(both.links.map((link) => link.faded)).toEqual([true, false]);
-    expect(isPast('not a day')).toBe(false);
-    expect(isPast(null)).toBe(false);
-    expect(isPast('2999-01-01')).toBe(false);
+  });
+
+  it("isPast is asked about a day: a day is whole — the engine holds it to its end — and an instant ends where it says", () => {
+    const evening = Date.parse('2026-12-08T23:59:59Z');
+    const midnight = Date.parse('2026-12-09T00:00:00Z');
+
+    expect(isPast('2026-12-08', evening)).toBe(false);
+    expect(isPast('2026-12-08', midnight)).toBe(true);
+    expect(isPast('2026-12-08T10:00:00Z', Date.parse('2026-12-08T10:00:00Z'))).toBe(true);
+    expect(isPast('2026-12-08T10:00:00Z', Date.parse('2026-12-08T09:59:59Z'))).toBe(false);
+    expect(isPast('2026-12-09', midnight)).toBe(false);
+    // what is no date is not past
+    expect(isPast('not a day', midnight)).toBe(false);
+    expect(isPast(null, midnight)).toBe(false);
+    expect(isPast('', midnight)).toBe(false);
+    expect(isPast('2999-01-01', midnight)).toBe(false);
+  });
+
+  it('is judged at the day viewed, not at today: alive on that day, it is not faded', () => {
+    // Roma held until the 30th of June 2023: it holds all that day, and not the one after
+    const held = neighborsGraph(FOCUS, undefined, Date.parse('2023-06-30T12:00:00Z'));
+    expect(held.nodes.find((node) => node.id === 'Roma')?.faded).toBe(false);
+    expect(held.links.find((link) => link.to === 'Roma')?.faded).toBe(false);
+    const ended = neighborsGraph(FOCUS, undefined, Date.parse('2023-07-01T00:00:00Z'));
+    expect(ended.nodes.find((node) => node.id === 'Roma')?.faded).toBe(true);
+    expect(ended.links.find((link) => link.to === 'Roma')?.faded).toBe(true);
+  });
+
+  it('a note of the walk is named by its note when the page knows it: the notes about the entity', () => {
+    const leads = BIG.timeline.notes[0]!;
+    const named = new Map([[leads.id, leads]]);
+    const graph = neighborsGraph(FOCUS, named);
+
+    expect(graph.nodes.find((node) => node.id === noteId(8))).toMatchObject({
+      kind: 'note',
+      label: 'Gaia leads the Orione project',
+    });
+    // a note nobody names stays the eight characters of its id — the API gives no more
+    const stranger = neighborsGraph(
+      { entity: 'Gaia', depth: 1, steps: [{ depth: 1, entity: `note:${noteId(77)}`, rel: 'about', direction: '->' }] },
+      named,
+    );
+    expect(stranger.nodes[1]?.label).toBe('01M96HRA');
+    // and the walk alone still builds
+    expect(neighborsGraph(FOCUS).nodes.find((node) => node.id === noteId(8))?.label).toBe('01M96HRA');
   });
 
   it("draws the edge of a depth above one from the step's note when that note is a node; else the node floats", () => {
@@ -182,33 +229,74 @@ describe('the graph of a focus', () => {
 });
 
 describe('the graph of a search', () => {
-  const graph = searchGraph(BIG.search);
+  const NOW = Date.parse('2026-11-30T12:00:00Z');
+  const graph = searchGraph(BIG.search, NOW);
 
-  it('lights the hits and their tags: a note a hit, an entity a tag, an edge each', () => {
+  it('lights the hits and the tags two of them at least share: a note a hit, an entity a tag, an edge each', () => {
     expect(graph.nodes.filter((node) => node.kind === 'note').map((node) => node.label)).toEqual([
       'Gaia prefers green tea',
       'Claudio drinks coffee, not tea',
       'Gaia drank black tea',
     ]);
+    // tea is on two hits and preferences on two: the most shared first, then by name
     expect(graph.nodes.filter((node) => node.kind === 'entity').map((node) => node.id)).toEqual([
-      'tea',
       'preferences',
-      'coffee',
+      'tea',
     ]);
-    // an edge a tag of a hit: two, two and one
-    expect(graph.links).toHaveLength(5);
-    // a tag is an entity the focus can start from: its id is the tag itself
-    expect(graph.links[0]).toEqual({ from: 'tea', to: noteId(1), faded: false });
+    expect(graph.links).toEqual([
+      { from: 'tea', to: noteId(1), faded: false },
+      { from: 'preferences', to: noteId(1), faded: false },
+      { from: 'preferences', to: noteId(2), faded: false },
+      { from: 'tea', to: noteId(3), faded: true },
+    ]);
+    expect(graph.nodes.filter((node) => node.kind === 'more')).toEqual([
+      { id: 'more:tags', label: '+1', kind: 'more', count: 1, what: 'tags' },
+    ]);
   });
 
-  it('fades the hit that no longer holds, and its edges', () => {
+  it('fades the hit that no longer holds, and its edges — judged at the day viewed', () => {
     expect(graph.nodes.find((node) => node.id === noteId(3))?.faded).toBe(true);
-    expect(graph.links.find((link) => link.to === noteId(3))).toEqual({ from: 'tea', to: noteId(3), faded: true });
     expect(graph.nodes.find((node) => node.id === noteId(1))?.faded).toBe(false);
+
+    // at a day when it still held, it does not: the 30th of November 2024, whole
+    const then = searchGraph(BIG.search, Date.parse('2024-11-30T23:00:00Z'));
+    expect(then.nodes.find((node) => node.id === noteId(3))?.faded).toBe(false);
+    expect(then.links.find((link) => link.to === noteId(3))?.faded).toBe(false);
+    // and from the day after
+    expect(searchGraph(BIG.search, Date.parse('2024-12-01T00:00:00Z')).nodes.find((node) => node.id === noteId(3))?.faded).toBe(true);
+  });
+
+  it('has a cap: forty tags at most, the most shared first; the rest is one «+N» of tags', () => {
+    const note = (at: number, tags: string[]): Out['NoteOut'] => ({ ...BIG.search.hits[0]!.note, id: noteId(300 + at), tags });
+    // forty hits, ten tags each, drawn from sixty
+    const hits = Array.from({ length: 40 }, (_, at) => ({
+      score: 1,
+      note: note(at, Array.from({ length: 10 }, (_, k) => `tag-${String((at * 7 + k * 3) % 60).padStart(2, '0')}`)),
+    }));
+    const capped = searchGraph({ query: 'x', hits }, NOW);
+
+    const tags = capped.nodes.filter((node) => node.kind === 'entity');
+    const drawn = new Set(tags.map((node) => node.id));
+    expect(capped.nodes.filter((node) => node.kind === 'note')).toHaveLength(40);
+    expect(tags).toHaveLength(40);
+    expect(capped.nodes.filter((node) => node.kind === 'more')).toEqual([
+      { id: 'more:tags', label: '+20', kind: 'more', count: 20, what: 'tags' },
+    ]);
+    // no edge leaves a tag nobody draws
+    expect(capped.links.every((link) => drawn.has(link.from))).toBe(true);
+    // the most shared first: a tag of many hits is drawn, and one of two may be the «+N»
+    const shared = new Map<string, number>();
+    for (const { note: hit } of hits) for (const tag of hit.tags) shared.set(tag, (shared.get(tag) ?? 0) + 1);
+    const counts = [...shared.values()].sort((a, b) => b - a);
+    expect(tags.map((node) => shared.get(node.id))).toEqual(counts.slice(0, 40));
+    // a tag one hit alone carries is none of the nodes, and is counted
+    const alone = searchGraph({ query: 'x', hits: [{ score: 1, note: note(1, ['alone']) }] }, NOW);
+    expect(alone.nodes.map((node) => node.kind)).toEqual(['note', 'more']);
+    expect(alone.nodes[1]).toEqual({ id: 'more:tags', label: '+1', kind: 'more', count: 1, what: 'tags' });
   });
 
   it('an answer with no hit is an empty graph', () => {
-    expect(searchGraph({ query: 'nothing', hits: [] })).toEqual({ nodes: [], links: [] });
+    expect(searchGraph({ query: 'nothing', hits: [] }, NOW)).toEqual({ nodes: [], links: [] });
   });
 });
 

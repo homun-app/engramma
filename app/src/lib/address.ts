@@ -29,8 +29,16 @@ export function queryOf(search: string): Query {
   return Object.freeze(query);
 }
 
-/** `path` with a query built from `query`, encoded as a browser's own `URLSearchParams` writes it. */
-export function address(path: string, query: Record<string, string>): string {
-  const search = new URLSearchParams(query).toString();
+/**
+ * `path` with a query built from `query`, encoded as a browser's own
+ * `URLSearchParams` writes it. A value that is not said (`undefined`,
+ * `null`) is left out — never written as the word.
+ */
+export function address(path: string, query: Record<string, string | undefined>): string {
+  const said: string[][] = [];
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null) said.push([name, value]);
+  }
+  const search = new URLSearchParams(said).toString();
   return search ? `${path}?${search}` : path;
 }

@@ -85,8 +85,12 @@ export default defineConfig(
     // An address of the API written by hand. The client (`src/api/**`) and
     // the one fake server (`src/test/server.ts`) name them — the server
     // only to answer them; everywhere else, a page and its tests included,
-    // a literal that starts with the API's root does not lint. The paths
-    // typed by hand still compile (paths.ts says why), so this is the gate.
+    // a literal that starts with the API's root does not lint. In the
+    // markup of a component an attribute's value is neither a `Literal`
+    // nor a `TemplateElement` but the parser's own `SvelteLiteral`: the
+    // three are named, so `<a href="/api/v1/…">` is caught as well. The
+    // paths typed by hand still compile (paths.ts says why), so this is
+    // the gate.
     files: ['**/*.js', '**/*.ts', '**/*.svelte'],
     ignores: ['src/api/**', 'src/test/server.ts'],
     rules: {
@@ -94,6 +98,7 @@ export default defineConfig(
         'error',
         { selector: 'Literal[value=/^\\/api\\/v1\\//]', message: PATH_BY_HAND },
         { selector: 'TemplateElement[value.raw=/^\\/api\\/v1\\//]', message: PATH_BY_HAND },
+        { selector: 'SvelteLiteral[value=/^\\/api\\/v1\\//]', message: PATH_BY_HAND },
       ],
     },
   },

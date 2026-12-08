@@ -1,21 +1,31 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-<!-- The map of the memory: Svelte's SVG, accessible. A node is a group
-      that is a button — a reader reaches it with the keyboard and hears
-      its whole name; the pointer, Enter and Space open a note or focus
-      what else was asked for. The visible name may be cut to its first
-      characters; the whole name is never lost. The positions come from
-      `layout` — `d3-force` run to its end, nothing left running — and are
-      found again when the graph changes.
+<!-- The map of the memory: Svelte's SVG, accessible. The map is ONE stop
+      of the keyboard: the node that holds the stop is the centre (or the
+      first node), the arrow keys move it to the nearest node on that side,
+      Home and End to the first and the last, and Enter and Space open or
+      focus as a click does — the list beside the map stays the keyboard's
+      way to the notes. The group tells a reader how many nodes there are
+      and the keys.
+      A node that can be operated is a button a reader hears by its whole
+      name; the centre of a focus on an entity is no button — it would push
+      the very focus it is the centre of — and «+N» leads nowhere. The
+      visible name may be cut to its first graphemes, shorter two steps
+      out; the whole name is never lost.
+      The positions come from `layout` — the forces of `d3-force`, an
+      integrator of ours run to its end at once, nothing left running — and
+      are found again when the graph changes.
       In the mode `islands` it draws the islands it is given, capped; in
       the mode `focus`, the graph the page built. Colours come from the
       theme through classes; a position is an attribute, never a style: the
-      CSP of `serve` allows none. The name of anything is hostile: it
-      enters as text, and no element is born from it. -->
+      CSP of `serve` allows none. What no longer holds is faded by colour,
+      never by light: a text under an opacity loses the contrast it was
+      given. The name of anything is hostile: it enters as text, and no
+      element is born from it. -->
 
 <script lang="ts">
   import { t, tCount } from '../i18n';
-  import { islandsGraph, type Graph, type IslandsOut, type NodeKind } from '../lib/graph';
+  import { islandsGraph, type Graph, type GraphNode, type IslandsOut, type NodeKind } from '../lib/graph';
   import { HEIGHT, layout, WIDTH, type PlacedNode } from '../lib/layout';
 
   interface Props {
@@ -31,55 +41,124 @@
 
   let { mode, islands = null, graph = null, onOpen, onFocus }: Props = $props();
 
-  /** How many characters of a name the eye is given, by what the node is. */
+  /** How many graphemes of a name the eye is given at the first step, by what the node is. */
   const SHOWN: Record<NodeKind, number> = { island: 32, center: 24, note: 24, entity: 20, more: 8 };
+  /** Two steps out and further: the first step is the nearest, and the largest. */
+  const SHOWN_FAR = 12;
 
   /** What is drawn: the islands as a graph, or the graph the page built. */
   const shape = $derived(
     mode === 'islands' ? islandsGraph(islands) : (graph ?? { nodes: [], links: [] }),
   );
   const laid = $derived(layout(shape));
-  /** A focus is drawn in rings: a name goes away from the middle, not over it. */
-  const rings = $derived(laid.nodes.some(({ node }) => node.depth === 0));
+  /** The nodes a reader can operate: every one but the centre of an entity, and «+N». */
+  const operable = $derived(laid.nodes.filter(({ node }) => operableNode(node)));
+  /** The node the arrows last moved to; the stop is its id while it is drawn. */
+  let stop = $state<string | undefined>(undefined);
+  /** The one stop of the keyboard in the map: the centre when it is a note, else the first — the last the arrows chose, while it is drawn. */
+  const tabstop = $derived(
+    (operable.find(({ node }) => node.id === stop) ?? operable.find(({ node }) => node.depth === 0) ?? operable[0])
+      ?.node,
+  );
+  const label = $derived(`${t('map.label')}. ${tCount(operable.length, 'map.hint')}`);
+
+  /** The map itself, bound once it is in the document: the keyboard asks it for a node. */
+  let svg: SVGSVGElement | undefined = $state();
+
+  /** A name is cut by graphemes: one is never cut inside. */
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+  function operableNode(node: GraphNode): boolean {
+    return node.kind !== 'more' && !(node.depth === 0 && node.kind !== 'note');
+  }
 
   /**
-   * The name as the eye reads it: its first characters and «…» when it is
-   * long — counted by characters, so one is never cut inside.
+   * The name as the eye reads it: its first graphemes and «…» when it is
+   * long — shorter two steps out, where the nodes crowd.
    */
-  function shown(node: PlacedNode['node']): string {
-    const letters = Array.from(node.label);
-    const most = SHOWN[node.kind];
-    return letters.length <= most ? node.label : `${letters.slice(0, most - 1).join('')}…`;
+  function shown(node: GraphNode): string {
+    const parts = [...segmenter.segment(node.label)].map((part) => part.segment);
+    const most = (node.depth ?? 0) >= 2 ? Math.min(SHOWN[node.kind], SHOWN_FAR) : SHOWN[node.kind];
+    return parts.length <= most ? node.label : `${parts.slice(0, most - 1).join('')}…`;
   }
 
-  /** The name a reader hears: the whole name — and for «+N», what it says. */
-  function named(node: PlacedNode['node']): string {
-    return node.kind === 'more' ? t('map.more', { n: node.count ?? 0 }) : node.label;
+  /** The name a reader hears: the whole name — and for «+N», what it counts and how many. */
+  function named(node: GraphNode): string {
+    if (node.kind !== 'more') return node.label;
+    return tCount(node.count ?? 0, node.what === 'tags' ? 'map.tags' : 'map.more');
   }
 
-  /** Where the name sits: inside what is big enough to hold it, else away from the middle. */
+  /** Where the name sits: inside what is big enough to hold it — the centre of an entity, an island, «+N» —, else away from the middle. */
   function nameY(spot: PlacedNode): number {
-    switch (spot.node.kind) {
-      case 'island':
-      case 'center':
-      case 'more':
-        return 4;
-      default:
-        return !rings || spot.y >= HEIGHT / 2 ? spot.r + 13 : -(spot.r + 5);
-    }
+    const inside =
+      spot.node.kind === 'island' ||
+      spot.node.kind === 'more' ||
+      (spot.node.depth === 0 && spot.node.kind !== 'note');
+    if (inside) return 4;
+    return spot.y >= HEIGHT / 2 ? spot.r + 13 : -(spot.r + 5);
   }
 
   /** Open a note; focus anything else. */
-  function open(node: PlacedNode['node']): void {
+  function open(node: GraphNode): void {
     if (node.kind === 'note') onOpen(node.id);
     else onFocus(node.id);
   }
 
-  /** Enter and Space are the pointer, to the keyboard. */
-  function press(event: KeyboardEvent, node: PlacedNode['node']): void {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    open(node);
+  /** The group of a node in the document, found by what it is — its name may be anything. */
+  function groupOf(id: string): SVGGElement | null {
+    return [...(svg?.querySelectorAll<SVGGElement>('g.node') ?? [])].find((group) => group.dataset.node === id) ?? null;
+  }
+
+  /** Move the stop to a node, and the focus with it. */
+  function moveTo(node: GraphNode | undefined): void {
+    if (!node) return;
+    stop = node.id;
+    groupOf(node.id)?.focus();
+  }
+
+  /** The nearest node to operate in a direction: the smallest distance among the ones on that side. */
+  function towards(from: PlacedNode, dx: -1 | 0 | 1, dy: -1 | 0 | 1): GraphNode | undefined {
+    let best: PlacedNode | undefined;
+    let nearest = Infinity;
+    for (const other of operable) {
+      if (other === from) continue;
+      const ox = other.x - from.x;
+      const oy = other.y - from.y;
+      const onThatSide = (dx === 0 || Math.sign(ox) === dx) && (dy === 0 || Math.sign(oy) === dy);
+      if (!onThatSide) continue;
+      const distance = Math.hypot(ox, oy);
+      if (distance < nearest) {
+        nearest = distance;
+        best = other;
+      }
+    }
+    return best?.node;
+  }
+
+  const ARROWS: Record<string, [-1 | 0 | 1, -1 | 0 | 1]> = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  };
+
+  /** The keyboard on the map: the arrows, Home and End, Enter and Space. */
+  function keyed(event: KeyboardEvent): void {
+    // the key was pressed on a node: it is the target, and it carries its own id
+    const pressed = event.target instanceof SVGElement ? event.target.dataset.node : undefined;
+    const here = laid.nodes.find(({ node }) => node.id === pressed);
+    if (!here) return;
+    const arrow = ARROWS[event.key];
+    if (arrow) {
+      event.preventDefault();
+      moveTo(towards(here, ...arrow));
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      moveTo(operable[event.key === 'Home' ? 0 : operable.length - 1]?.node);
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      open(here.node);
+    }
   }
 </script>
 
@@ -88,7 +167,8 @@
   class:islands={mode === 'islands'}
   viewBox="0 0 {WIDTH} {HEIGHT}"
   role="group"
-  aria-label={t('map.label')}
+  aria-label={label}
+  bind:this={svg}
 >
   {#each laid.links as link, at (`${link.from}|${link.to}|${at}`)}
     <line
@@ -111,27 +191,31 @@
   {/each}
   {#each laid.nodes as spot (spot.node.id)}
     {@const node = spot.node}
-    {#if node.kind === 'more'}
-      <!-- «+N» says what it is and leads nowhere: no button -->
-      <g class="node more" role="img" aria-label={named(node)} transform="translate({spot.x} {spot.y})">
-        <title>{named(node)}</title>
-        <circle r={spot.r} />
-        <text class="name" y={nameY(spot)}>{node.label}</text>
-      </g>
-    {:else}
+    {#if operableNode(node)}
       <g
         class="node {node.kind}"
         class:faded={node.faded}
         role="button"
-        tabindex="0"
+        tabindex={node.id === tabstop?.id ? 0 : -1}
+        data-node={node.id}
         aria-label={named(node)}
         transform="translate({spot.x} {spot.y})"
         onclick={() => open(node)}
-        onkeydown={(event) => press(event, node)}
+        onkeydown={keyed}
       >
         <title>{node.label}</title>
         <circle r={spot.r} />
         <text class="name" y={nameY(spot)}>{shown(node)}</text>
+        {#if node.kind === 'island' && node.count !== undefined}
+          <text class="count" y={spot.r + 13}>{tCount(node.count, 'map.count')}</text>
+        {/if}
+      </g>
+    {:else}
+      <!-- the centre of a focus on an entity, or «+N»: named for a reader, and no button -->
+      <g class="node {node.kind}" class:faded={node.faded} role="img" aria-label={named(node)} data-node={node.id} transform="translate({spot.x} {spot.y})">
+        <title>{named(node)}</title>
+        <circle r={spot.r} />
+        <text class="name" y={nameY(spot)}>{node.kind === 'more' ? node.label : shown(node)}</text>
         {#if node.kind === 'island' && node.count !== undefined}
           <text class="count" y={spot.r + 13}>{tCount(node.count, 'map.count')}</text>
         {/if}
@@ -203,7 +287,7 @@
     fill: var(--island);
     stroke: var(--link);
   }
-  .node.more {
+  .node[role='img'] {
     cursor: default;
   }
   .node.more circle {
@@ -215,12 +299,17 @@
     fill: var(--muted);
   }
 
-  /* what no longer holds: there to be seen, and read in the list beside */
-  .node.faded {
-    opacity: 0.5;
+  /* what no longer holds: hollow, dashed, its name in the muted ink — 4.58:1 on the wash in
+     light and 7.47:1 in dark — never under an opacity, which undoes the contrast */
+  .node.faded circle {
+    fill: var(--wash);
+    stroke-dasharray: 4 3;
+  }
+  .node.faded .name {
+    fill: var(--muted);
   }
 
-  .node:hover circle {
+  .node[role='button']:hover circle {
     stroke: var(--blue);
     stroke-width: 2.5;
   }

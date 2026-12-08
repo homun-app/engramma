@@ -4,10 +4,17 @@
       line of the body —, its body as it was written, its tags and its
       type. The text of a note is hostile: it enters as text, never as
       markup — no element is born from `<img src=x onerror=…>`, from
-      `{{x}}`, from a sentence written from right to left — and a body of
-      ten thousand characters is cut by a class on the page, not trimmed
-      away: the whole of it is the detail page's. A note whose `valid_to`
-      is past is faded, and says since when it no longer holds. The name
+      `{{x}}`, from a sentence written from right to left — and a body or a
+      title of ten thousand characters is cut by a class on the page, not
+      trimmed away: the whole of it is the detail page's.
+      A note whose `valid_to` is behind the day viewed is faded — by
+      colour, never by light: a text under an opacity loses the contrast
+      it was given — and says since when it no longer holds. A day is
+      whole: the engine holds a note to the end of the last day it names,
+      so `2026-12-08` still holds on the 8th of December. `now` is the day
+      viewed: today, unless the page looks at another.
+      Every name from the memory carries `dir="auto"`: a name written from
+      right to left starts its own punctuation on its own side. The name
       is the way to the note, through `navigate`. -->
 
 <script lang="ts">
@@ -18,19 +25,25 @@
 
   type NoteOut = components['schemas']['NoteOut'];
 
-  let { note }: { note: NoteOut } = $props();
+  interface Props {
+    note: NoteOut;
+    /** The day viewed, in milliseconds: today unless the page looks at another. */
+    now?: number;
+  }
+
+  let { note, now = Date.now() }: Props = $props();
 
   const name = $derived(noteName(note));
-  /** Until when it held, when that is past; else null. */
-  const until = $derived(isPast(note.valid_to) ? (note.valid_to ?? null) : null);
+  /** Until when it held, when that is behind the day viewed; else null. */
+  const until = $derived(isPast(note.valid_to, now) ? (note.valid_to ?? null) : null);
 </script>
 
 <article class="card" class:faded={until !== null}>
-  <h3>
-    <a href={`/notes/${encodeURIComponent(note.id)}`} onclick={navigate}>{name}</a>
+  <h3 class="cut">
+    <a href={`/notes/${encodeURIComponent(note.id)}`} dir="auto" onclick={navigate}>{name}</a>
   </h3>
   {#if note.body}
-    <p class="body cut">{note.body}</p>
+    <p class="body cut" dir="auto">{note.body}</p>
   {/if}
   {#if until !== null}
     <p class="ended">{t('note.noLongerValid', { date: dayInWords(until) })}</p>
@@ -38,11 +51,11 @@
   {#if note.tags.length > 0}
     <ul class="tags">
       {#each note.tags as tag, at (at)}
-        <li>{tag}</li>
+        <li dir="auto">{tag}</li>
       {/each}
     </ul>
   {/if}
-  <p class="type">{note.type}</p>
+  <p class="type" dir="auto">{note.type}</p>
 </article>
 
 <style>
@@ -56,9 +69,15 @@
     background: var(--surface);
     border: 1px solid var(--line);
   }
-  /* what no longer holds: there to be seen — and read, at a lower light */
+  /* what no longer holds: faded by colour, not by light — a text under an
+     opacity loses the contrast it was given. The title stays a link, the
+     chips their ink: `--muted` does not pass on `--paper-light`. The body
+     is 5.07:1 in light and 7.80:1 in dark, the title 5.71:1 and 7.19:1 */
   .card.faded {
-    opacity: 0.62;
+    border: 1px dashed var(--line);
+  }
+  .card.faded .body {
+    color: var(--muted);
   }
 
   h3 {
@@ -95,6 +114,11 @@
     -webkit-line-clamp: 5;
     line-clamp: 5;
     overflow: hidden;
+  }
+  /* a title is a line or two: the same class, fewer lines */
+  h3.cut {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .ended {

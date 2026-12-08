@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The requests of a page. Every call a page makes carries a signal from
-// here: asked again, a request supersedes the one before it of the same
+// here: begun again, a request supersedes the one before it of the same
 // name — the older is aborted, and its answer never lands; `abort()` ends
 // them all, or the one that is named, and the page ends them when it
 // unmounts. A request the page no longer waits for ends `ABORTED`, and
 // nothing is said of the server.
 //
-// `load` is the one shape of a read: the answer lands, or the server's
-// words do — and neither when the request no longer counts, because the
-// page moved or because it went.
+// `load` is the one shape of a read: `send` sends it with the request's
+// signal, `land` receives the answer and `fail` the server's words — and
+// neither is called when the request no longer counts, because the page
+// moved or because it went.
 
 import { ApiError } from '../api/client';
 
 export class Requests {
   #live = new Map<string, AbortController>();
 
-  /** A new request called `name`: the one before it of that name is aborted. */
-  ask(name: string): AbortController {
+  /**
+   * Begin a request called `name`: its controller carries the signal every
+   * call of the page takes, and the one before it of that name is aborted.
+   */
+  begin(name: string): AbortController {
     this.#live.get(name)?.abort();
     const controller = new AbortController();
     this.#live.set(name, controller);
@@ -52,18 +56,18 @@ export function failure(signal: AbortSignal, error: unknown): string | null {
 }
 
 /**
- * A read of the page, start to end: `ask` sends it with the request's
+ * A read of the page, start to end: `send` sends it with the request's
  * signal, `land` receives the answer and `fail` the server's words — and
  * neither is called when the request no longer counts.
  */
 export async function load<T>(
   request: AbortController,
-  ask: (signal: AbortSignal) => Promise<T>,
+  send: (signal: AbortSignal) => Promise<T>,
   land: (answer: T) => void,
   fail: (message: string) => void,
 ): Promise<void> {
   try {
-    const answer = await ask(request.signal);
+    const answer = await send(request.signal);
     if (!request.signal.aborted) land(answer);
   } catch (error) {
     const why = failure(request.signal, error);

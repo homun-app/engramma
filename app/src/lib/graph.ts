@@ -10,8 +10,14 @@
 //
 // The graph is never the whole memory. The API already cuts what it
 // answers — forty steps a depth, the tags of a `limit` — and what the cut
-// left out is ONE node, «+N», never the N nodes. The map caps the islands
-// all the same, whatever it is given: the limit asked is the limit drawn.
+// left out is ONE node, «+N», never the N nodes. A search caps itself: the
+// tags two hits at least share, forty at most, and one «+N» for the rest.
+// The map caps the islands all the same, whatever it is given: the limit
+// asked is the limit drawn.
+//
+// What no longer holds is judged at the day viewed — `now`, and the page
+// says which — and a day is whole: the engine holds a note to the end of
+// the last day it names.
 //
 // A limit of the API, not of the app: a step of the walk carries no
 // source. For a depth above 1 the document does not say which node the
@@ -40,7 +46,7 @@ export interface GraphNode {
   /**
    * What tells it from every other node, and what the page is handed
    * when it is clicked: a note's id, an entity's name, `tag:<key>` or
-   * `type:<key>` for an island, `more:<depth>` for «+N».
+   * `type:<key>` for an island, `more:<depth>` or `more:tags` for «+N».
    */
   id: string;
   /** Its whole name: shown as text — cut to the eye by the map, never here. */
@@ -48,10 +54,12 @@ export interface GraphNode {
   kind: NodeKind;
   /** How many steps from the centre — 0 is the centre; absent where there is none. */
   depth?: number;
-  /** What no longer holds: `valid_to` is in the past. */
+  /** What no longer holds at the day viewed: `valid_to` is behind it. */
   faded?: boolean;
-  /** The notes of an island; what a depth left out. */
+  /** The notes of an island; what a «+N» left out. */
   count?: number;
+  /** Of a «+N»: the neighbours a depth left out, or the tags a search did. */
+  what?: 'neighbours' | 'tags';
 }
 
 export interface GraphLink {
@@ -69,14 +77,20 @@ export interface Graph {
 
 /** How many tag islands the map draws, whatever it was given: the `limit` the app asks of the islands. */
 export const TAG_ISLANDS = 24;
+/** How many tags the map of a search draws: those the most hits share. */
+export const TAGS_DRAWN = 40;
 
 /** The eight characters of an id the app shows. */
 const SHORT_ID = 8;
+
+/** A day, in milliseconds: the engine holds a note to the end of the last day it names. */
+const DAY = 86_400_000;
 
 const TAG = 'tag:';
 const TYPE = 'type:';
 const NOTE = 'note:';
 const MORE = 'more:';
+const TAGS = 'more:tags';
 
 /** The id of an island: its kind and its key, so a tag and a type never share one. */
 export function islandId(kind: 'tag' | 'type', key: string): string {
@@ -90,11 +104,22 @@ export function islandOf(id: string): { kind: 'tag' | 'type'; key: string } | nu
   return null;
 }
 
-/** Whether a day or an instant is in the past. A value that is no date is not. */
-export function isPast(value: string | null | undefined): boolean {
+/**
+ * Whether a day or an instant is behind `now` — the day viewed, not
+ * today: the caller says. A day is whole, as the engine holds it:
+ * `2026-12-08` is past from `2026-12-09T00:00Z` on. A value that is no
+ * date is not.
+ */
+export function isPast(value: string | null | undefined, now: number): boolean {
   if (!value) return false;
-  const at = Date.parse(value);
-  return Number.isFinite(at) && at < Date.now();
+  const end = Date.parse(value);
+  if (!Number.isFinite(end)) return false;
+  return now >= end + (isDay(value) ? DAY : 0);
+}
+
+/** Whether the server wrote a day (`YYYY-MM-DD`) and not an instant. */
+function isDay(value: string): boolean {
+  return value.length === 10 && value[4] === '-' && value[7] === '-';
 }
 
 /** The first line of a text, as it was written: the rest is the detail page's. */
@@ -144,16 +169,30 @@ export function islandsGraph(islands: IslandsOut | null | undefined): Graph {
  * many steps reach it, and a «+N» a depth that was cut — the sum of what
  * it left out. An edge of the first depth leaves the centre; above it, it
  * leaves the step's note when that note is a node, and otherwise is not
- * drawn: the node floats. A step that no longer holds fades with its
- * edge; an entity fades only when every step that reaches it does.
+ * drawn: the node floats. A step that no longer holds at `now` fades with
+ * its edge; an entity fades only when every step that reaches it does.
+ *
+ * A note is an entity too (`note:<id>`), and the walk gives it no name.
+ * `named` are the notes the page knows — those about the entity, from its
+ * timeline; a note among them is named by its note, any other by the
+ * eight characters of its id: only the API could name the rest, and it
+ * does not (a limit of it, for the resoconto).
  */
-export function neighborsGraph(walk: NeighborsOut): Graph {
+export function neighborsGraph(
+  walk: NeighborsOut,
+  named?: ReadonlyMap<string, NoteOut>,
+  now = Date.now(),
+): Graph {
   /** The id of a node: the note's, when the entity is `note:<id>`. */
   const idOf = (entity: string): string => (entity.startsWith(NOTE) ? entity.slice(NOTE.length) : entity);
+  const nameOfNote = (id: string): string => {
+    const note = named?.get(id);
+    return note ? noteName(note) : id.slice(0, SHORT_ID);
+  };
   const centreId = idOf(walk.entity);
   const centre: GraphNode =
     walk.entity.startsWith(NOTE)
-      ? { id: centreId, label: entityName(walk.entity), kind: 'note', depth: 0 }
+      ? { id: centreId, label: nameOfNote(centreId), kind: 'note', depth: 0 }
       : { id: centreId, label: walk.entity, kind: 'center', depth: 0 };
 
   // one node an entity: the walk lists an entity once per relation
@@ -162,14 +201,14 @@ export function neighborsGraph(walk: NeighborsOut): Graph {
     const id = idOf(step.entity);
     // the start of the walk is no neighbour of itself
     if (id === centre.id) continue;
-    const faded = isPast(step.valid_to);
+    const faded = isPast(step.valid_to, now);
     const node = nodes.get(id);
     if (node) {
       node.faded = node.faded && faded;
     } else {
       nodes.set(id, {
         id,
-        label: entityName(step.entity),
+        label: id === step.entity ? step.entity : nameOfNote(id),
         kind: id === step.entity ? 'entity' : 'note',
         depth: step.depth,
         faded,
@@ -181,7 +220,7 @@ export function neighborsGraph(walk: NeighborsOut): Graph {
   for (const step of walk.steps) {
     const to = idOf(step.entity);
     if (to === centre.id) continue;
-    const faded = isPast(step.valid_to);
+    const faded = isPast(step.valid_to, now);
     if (step.depth <= 1) {
       links.push({ from: centre.id, to, faded });
     } else if (step.note_id && step.note_id !== to && nodes.has(step.note_id)) {
@@ -196,43 +235,66 @@ export function neighborsGraph(walk: NeighborsOut): Graph {
   }
   for (const [depth, count] of omitted) {
     if (count > 0) {
-      nodes.set(`${MORE}${depth}`, { id: `${MORE}${depth}`, label: `+${count}`, kind: 'more', depth, count });
+      const id = `${MORE}${depth}`;
+      nodes.set(id, { id, label: `+${count}`, kind: 'more', depth, count, what: 'neighbours' });
     }
   }
   return { nodes: [...nodes.values()], links };
 }
 
 /**
- * A search as a graph: a note a hit, an entity a tag of the hits — a tag
- * is a name the focus can start from — and a link for each. A hit that no
- * longer holds fades with its links.
+ * A search as a graph: a note a hit, an entity a tag the hits share — a
+ * tag is a name the focus can start from — and a link for each. The tags
+ * drawn are those two hits at least share, the most shared first and
+ * `TAGS_DRAWN` at most: forty hits of ten tags would be three hundred
+ * nodes, on the main thread at every pause of the box. Every other tag —
+ * one hit alone carrying it, or beyond the cap — is counted in one «+N»
+ * node. A hit that no longer holds at `now` fades with its links.
  */
-export function searchGraph(answer: SearchOut): Graph {
+export function searchGraph(answer: SearchOut, now = Date.now()): Graph {
+  const shared = new Map<string, number>();
+  for (const { note } of answer.hits) {
+    for (const tag of new Set(note.tags)) shared.set(tag, (shared.get(tag) ?? 0) + 1);
+  }
+  const together = [...shared].filter(([, hits]) => hits >= 2).sort(byShares);
+  const drawn = new Set(together.slice(0, TAGS_DRAWN).map(([tag]) => tag));
+
   const nodes = new Map<string, GraphNode>();
   const links = new Map<string, GraphLink>();
+  for (const [tag] of together.slice(0, TAGS_DRAWN)) {
+    nodes.set(tag, { id: tag, label: tag, kind: 'entity' });
+  }
   for (const { note } of answer.hits) {
     if (nodes.has(note.id)) continue;
-    const faded = isPast(note.valid_to);
+    const faded = isPast(note.valid_to, now);
     nodes.set(note.id, { id: note.id, label: noteName(note), kind: 'note', faded });
     for (const tag of note.tags) {
-      if (!nodes.has(tag)) nodes.set(tag, { id: tag, label: tag, kind: 'entity' });
+      if (!drawn.has(tag)) continue;
       links.set(`${tag}\n${note.id}`, { from: tag, to: note.id, faded });
     }
   }
+  const left = shared.size - drawn.size;
+  if (left > 0) nodes.set(TAGS, { id: TAGS, label: `+${left}`, kind: 'more', count: left, what: 'tags' });
   return { nodes: [...nodes.values()], links: [...links.values()] };
+}
+
+/** The most shared first, then by name: the order is the same at every run. */
+function byShares([a, x]: [string, number], [b, y]: [string, number]): number {
+  return y - x || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 /**
  * An island opened as a graph: the island at the centre, a note a node
- * around it — the notes the server lists for its tag or its type.
+ * around it — the notes the server lists for its tag or its type. A note
+ * that no longer holds at `now` fades.
  */
-export function notesGraph(island: { kind: 'tag' | 'type'; key: string }, page: NotesOut): Graph {
+export function notesGraph(island: { kind: 'tag' | 'type'; key: string }, page: NotesOut, now = Date.now()): Graph {
   const centre = islandId(island.kind, island.key);
   const nodes: GraphNode[] = [{ id: centre, label: island.key, kind: 'island', depth: 0, count: page.notes.length }];
   const links: GraphLink[] = [];
   for (const note of page.notes) {
     if (nodes.some((node) => node.id === note.id)) continue;
-    const faded = isPast(note.valid_to);
+    const faded = isPast(note.valid_to, now);
     nodes.push({ id: note.id, label: noteName(note), kind: 'note', depth: 1, faded });
     links.push({ from: centre, to: note.id, faded });
   }

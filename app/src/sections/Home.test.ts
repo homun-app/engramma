@@ -13,7 +13,7 @@ import { api } from '../api/client';
 import { cellPath } from '../api/cell';
 import { apiPath, paths } from '../api/paths';
 import type { components } from '../api/schema';
-import { BIG, EMPTY, FAILED, noteId, OFF, UPDATE } from '../lib/fixtures';
+import { BIG, EMPTY, FAILED, HOSTILE, noteId, OFF, UPDATE } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { sections } from '../sections';
 import { session } from '../session.svelte';
@@ -54,7 +54,7 @@ describe('the Home', () => {
 
     expect(await screen.findByText('The memory is empty')).toBeTruthy();
     // no map — there is nothing to draw — and the way to start is named
-    expect(screen.queryByRole('group', { name: 'Map of the memory' })).toBeNull();
+    expect(screen.queryByRole('group', { name: /^Map of the memory\./ })).toBeNull();
     expect(document.querySelector('svg')).toBeNull();
     expect(screen.getByText('engramma connect')).toBeTruthy();
     expect(screen.getByText('0 notes')).toBeTruthy();
@@ -80,9 +80,9 @@ describe('the Home', () => {
     // who proposed, what a correction replaces, and why a review did not decide
     expect(within(waiting()[0]!).getByText('mcp:claude-code')).toBeTruthy();
     expect(within(waiting()[1]!).getByText('correction')).toBeTruthy();
-    expect(
-      within(waiting()[1]!).getByText('Before: The Orione project starts in February'),
-    ).toBeTruthy();
+    // the words of the page, and the memory's text on its own side
+    expect(within(waiting()[1]!).getByText('Before:')).toBeTruthy();
+    expect(within(waiting()[1]!).getByText('The Orione project starts in February')).toBeTruthy();
     expect(
       within(waiting()[2]!).getByText('the reviewer did not answer within 30 seconds'),
     ).toBeTruthy();
@@ -90,7 +90,7 @@ describe('the Home', () => {
     expect(screen.getByRole('link', { name: 'All of them' }).getAttribute('href')).toBe('/queue');
 
     // the hero holds the map of the islands, and the brief counts what the server said
-    expect(screen.getByRole('group', { name: 'Map of the memory' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
     expect(screen.getByText('2,000 notes')).toBeTruthy();
     expect(screen.getByText('12 notes this week')).toBeTruthy();
     expect(screen.getByText('2 assistants connected')).toBeTruthy();
@@ -110,7 +110,7 @@ describe('the Home', () => {
 
     // and there is none — current, off, failed: no card
     for (const updates of [BIG.updates, OFF, FAILED] as UpdatesOut[]) {
-      stubServer(memory({ ...BIG, updates }));
+      stubServer(memory({ updates }));
       const view = show();
       await screen.findByText('2,000 notes');
       expect(screen.queryByText(/is available/)).toBeNull();
@@ -206,7 +206,7 @@ describe('the Home', () => {
     stubServer([
       [apiPath(paths.updates), refused(500, 'ENGINE', 'the update check failed')],
       [apiPath(paths.devices), () => new Response('<html>502</html>', { status: 502 })],
-      ...memory({ ...BIG, updates: UPDATE }),
+      ...memory({ updates: UPDATE }),
     ]);
     show();
     await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' });
@@ -219,9 +219,9 @@ describe('the Home', () => {
     expect(session.state).toBe('ready');
   });
 
-  it('the big search goes to the Search with the question, and an island of the hero opens its tag', async () => {
+  it('the big search goes to the Search with the question, and an island of the hero opens there — in the address', async () => {
     comeIn();
-    stubServer(memory(BIG));
+    stubServer(memory());
     const first = show();
 
     const box = screen.getByRole('searchbox', { name: 'Search the memory' });
@@ -231,10 +231,86 @@ describe('the Home', () => {
     expect(window.location.search).toBe('?q=where+does+Claudio+work%3F');
     first.unmount();
 
+    // a tag island: its nodes by its tag; a type island: by its type — not the focus way
     router.go('/');
     show();
     await fireEvent.click(await screen.findByRole('button', { name: 'orione' }));
     expect(window.location.pathname).toBe('/search');
-    expect(window.location.search).toBe('?focus=orione&depth=1');
+    expect(window.location.search).toBe('?island=tag%3Aorione');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'fact' }));
+    expect(window.location.search).toBe('?island=type%3Afact');
+  });
+
+  it('a_page_that_unmounts_with_a_decision_in_flight_reads_nothing_again', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = stubServer([
+      [
+        cellPath(paths.decision, { id: noteId(101) }),
+        async () => {
+          await inFlight;
+          return { decision: 'accept', op: noteId(201) };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+
+    const view = show();
+    await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' });
+    const reads = (): number =>
+      server.fetch.mock.calls.filter(([asked]) => asked === cellPath(paths.proposals)).length;
+    expect(reads()).toBe(1);
+
+    // the decision is in flight, and the page goes
+    await fireEvent.click(button(waiting()[0]!, 'Accept'));
+    expect(server.fetch.mock.calls.some(([asked]) => asked === cellPath(paths.decision, { id: noteId(101) }))).toBe(true);
+    view.unmount();
+
+    // the answer comes all the same, to a page that is gone: nobody asks for the list again
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reads()).toBe(1);
+  });
+
+  it('a hostile proposer and a failed review are text on the Home, and a long name is cut', async () => {
+    comeIn();
+    stubServer(
+      memory({
+        proposals: {
+          proposals: [
+            {
+              ...BIG.proposals.proposals[0]!,
+              proposer: HOSTILE.tag,
+              note: { ...BIG.proposals.proposals[0]!.note, title: HOSTILE.long },
+            },
+            {
+              ...BIG.proposals.proposals[2]!,
+              review_error: `${HOSTILE.braces} ${HOSTILE.tag}`,
+              target_text: undefined,
+            },
+          ],
+        },
+      }),
+    );
+    const { container } = show();
+
+    expect(await screen.findByRole('heading', { level: 2, name: '2 proposals wait for you' })).toBeTruthy();
+    expect(within(waiting()[0]!).getByText(HOSTILE.tag)).toBeTruthy();
+    expect(within(waiting()[1]!).getByText(`${HOSTILE.braces} ${HOSTILE.tag}`)).toBeTruthy();
+    // and nothing was born from any of it: the only addresses are the app's own
+    expect(document.querySelector('img')).toBeNull();
+    expect(container.querySelector('[onerror], [src]')).toBeNull();
+    for (const link of container.querySelectorAll('[href]')) {
+      expect(link.getAttribute('href')?.startsWith('/')).toBe(true);
+    }
+    // the name of ten thousand characters is cut by the class, kept whole
+    const name = within(waiting()[0]!).getByText(HOSTILE.long);
+    expect(name.classList.contains('cut')).toBe(true);
+    expect(name.textContent).toBe(HOSTILE.long);
   });
 });
