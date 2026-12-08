@@ -5,8 +5,8 @@
       first node), the arrow keys move it to the nearest node on that side,
       Home and End to the first and the last, and Enter and Space open or
       focus as a click does — the list beside the map stays the keyboard's
-      way to the notes. The group tells a reader how many nodes there are
-      and the keys.
+      way to the notes. The group tells a reader what it counts — the
+      nodes to open, among all those drawn — and the keys.
       A node that can be operated is a button a reader hears by its whole
       name; the centre of a focus on an entity is no button — it would push
       the very focus it is the centre of — and «+N» leads nowhere. The
@@ -60,7 +60,8 @@
     (operable.find(({ node }) => node.id === stop) ?? operable.find(({ node }) => node.depth === 0) ?? operable[0])
       ?.node,
   );
-  const label = $derived(`${t('map.label')}. ${tCount(operable.length, 'map.hint')}`);
+  /** What the group tells a reader: the nodes to open, among all those drawn — the centre of an entity and «+N» are drawn and lead nowhere. */
+  const label = $derived(`${t('map.label')}. ${tCount(operable.length, 'map.hint', { total: laid.nodes.length })}`);
 
   /** The map itself, bound once it is in the document: the keyboard asks it for a node. */
   let svg: SVGSVGElement | undefined = $state();
@@ -143,9 +144,9 @@
   };
 
   /** The keyboard on the map: the arrows, Home and End, Enter and Space. */
-  function keyed(event: KeyboardEvent): void {
-    // the key was pressed on a node: it is the target, and it carries its own id
-    const pressed = event.target instanceof SVGElement ? event.target.dataset.node : undefined;
+  function keyed(event: KeyboardEvent & { currentTarget: SVGGElement }): void {
+    // the handler is on the group: the group is where the key was pressed, whoever the target
+    const pressed = event.currentTarget.dataset.node;
     const here = laid.nodes.find(({ node }) => node.id === pressed);
     if (!here) return;
     const arrow = ARROWS[event.key];

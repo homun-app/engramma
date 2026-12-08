@@ -23,7 +23,7 @@
 // source. For a depth above 1 the document does not say which node the
 // step leaves, so an edge is drawn from the step's `note_id` when that
 // note is a node of the graph — and a node whose source is not drawn
-// floats in the ring of its depth.
+// floats in the band of its depth.
 //
 // A name is hostile, whatever it names: it is kept as the string it is.
 // The map shows it as text, whole to a reader, cut to its first
@@ -105,16 +105,27 @@ export function islandOf(id: string): { kind: 'tag' | 'type'; key: string } | nu
 }
 
 /**
+ * The instant from which a note no longer holds — the one calendar rule,
+ * for the fade and for the sentence alike. A day is whole, as the engine
+ * holds it: `2026-12-08` holds to the end of that day, and the note stops
+ * holding from `2026-12-09T00:00Z`. A datetime says the instant itself.
+ * Nothing, or a value that is no date: null — it never stops.
+ */
+export function noLongerHoldsFrom(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const at = Date.parse(value);
+  if (!Number.isFinite(at)) return null;
+  return at + (isDay(value) ? DAY : 0);
+}
+
+/**
  * Whether a day or an instant is behind `now` — the day viewed, not
- * today: the caller says. A day is whole, as the engine holds it:
- * `2026-12-08` is past from `2026-12-09T00:00Z` on. A value that is no
- * date is not.
+ * today: the caller says. Asked against `noLongerHoldsFrom` alone, so the
+ * sentence that says since when can never drift from the fade.
  */
 export function isPast(value: string | null | undefined, now: number): boolean {
-  if (!value) return false;
-  const end = Date.parse(value);
-  if (!Number.isFinite(end)) return false;
-  return now >= end + (isDay(value) ? DAY : 0);
+  const from = noLongerHoldsFrom(value);
+  return from !== null && now >= from;
 }
 
 /** Whether the server wrote a day (`YYYY-MM-DD`) and not an instant. */

@@ -89,19 +89,29 @@ describe('the card of a note', () => {
     expect(window.location.pathname).toBe(`/notes/${noteId(1)}`);
   });
 
-  it("a note that no longer holds is faded and says since when — in the language's words, a day in words too", async () => {
+  it("a note that no longer holds is faded and says since when — the day AFTER the last one it held, in the language's words", async () => {
     const { container } = render(NoteCard, {
       note: { ...NOTE, valid_to: '2024-11-30', status: 'superseded' },
       now: Date.parse('2026-11-30T12:00:00Z'),
     });
 
     expect(container.querySelector('article')?.classList.contains('faded')).toBe(true);
-    expect(screen.getByText('No longer valid since November 30, 2024')).toBeTruthy();
+    // the words are the realignment's; the date is the one from which it no longer holds
+    expect(screen.getByText('No longer valid since December 1, 2024')).toBeTruthy();
 
     // the words follow the language with no reload
     setLang('it');
     await tick();
-    expect(screen.getByText('Non vale più dal 30 novembre 2024')).toBeTruthy();
+    expect(screen.getByText('Non vale più dal 1 dicembre 2024')).toBeTruthy();
+  });
+
+  it('for a datetime, it no longer holds from the instant itself: the sentence names that day', () => {
+    render(NoteCard, {
+      note: { ...NOTE, valid_to: '2024-11-30T10:30:00Z' },
+      now: Date.parse('2024-11-30T10:30:00Z'),
+    });
+
+    expect(screen.getByText('No longer valid since November 30, 2024')).toBeTruthy();
   });
 
   it('is judged at the day viewed, and a day is whole: alive on that day, not faded', () => {

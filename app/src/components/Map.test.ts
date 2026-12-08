@@ -9,7 +9,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { BIG, FOCUS, HOSTILE, noteId } from '../lib/fixtures';
-import { neighborsGraph } from '../lib/graph';
+import { neighborsGraph, searchGraph } from '../lib/graph';
 import Map from './Map.svelte';
 
 /** The day the walk is judged at. */
@@ -176,11 +176,34 @@ describe('the map', () => {
     }
 
     // and the group tells a reader how many nodes there are, and the keys
-    const map = screen.getByRole('group', { name: /^Map of the memory\. 8 nodes\./ });
+    // and the group tells a reader what it counts: the nodes to open, among all those drawn
+    expect(nodes()).toHaveLength(10);
+    expect(buttons()).toHaveLength(8);
+    const map = screen.getByRole('group', { name: /^Map of the memory\. 8 nodes to open of 10 drawn\./ });
     const said = map.getAttribute('aria-label') ?? '';
     for (const key of ['arrow keys', 'Home and End', 'Enter and Space']) {
       expect(said).toContain(key);
     }
+  });
+
+  it('the count of the group is of the nodes to open, among those drawn — in its plural', () => {
+    // one note to open, and the «+1» of the tag nobody shares drawn beside it
+    const view = render(Map, {
+      mode: 'focus',
+      graph: searchGraph({ query: 'x', hits: [{ score: 1, note: BIG.search.hits[1]!.note }] }, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+    expect(nodes()).toHaveLength(2);
+    expect(buttons()).toHaveLength(1);
+    expect(screen.getByRole('group', { name: /^Map of the memory\. 1 node to open of 2 drawn\./ })).toBeTruthy();
+    view.unmount();
+
+    // and every island is one to open
+    render(Map, { mode: 'islands', islands: BIG.islands, onOpen: vi.fn(), onFocus: vi.fn() });
+    const every = BIG.islands.by_type.length + 24;
+    const said = new RegExp(`^Map of the memory\\. ${every} nodes to open of ${every} drawn\\.`);
+    expect(screen.getByRole('group', { name: said })).toBeTruthy();
   });
 
   it('the_arrows_move_to_the_nearest_node_on_that_side', async () => {

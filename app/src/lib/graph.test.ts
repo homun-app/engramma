@@ -15,6 +15,7 @@ import {
   islandOf,
   isPast,
   neighborsGraph,
+  noLongerHoldsFrom,
   noteName,
   notesGraph,
   searchGraph,
@@ -162,6 +163,26 @@ describe('the graph of a focus', () => {
     expect(isPast(null, midnight)).toBe(false);
     expect(isPast('', midnight)).toBe(false);
     expect(isPast('2999-01-01', midnight)).toBe(false);
+  });
+
+  it('noLongerHoldsFrom is the instant a note stops holding — the day after a day, the instant itself for a datetime — and isPast asks now against nothing else', () => {
+    // a day is whole: it holds to the end of the 30th, and not from the 1st
+    expect(noLongerHoldsFrom('2024-11-30')).toBe(Date.parse('2024-12-01T00:00:00Z'));
+    // a datetime says the instant
+    expect(noLongerHoldsFrom('2024-11-30T10:30:00Z')).toBe(Date.parse('2024-11-30T10:30:00Z'));
+    // nothing, or no date
+    for (const none of [null, undefined, '', 'not a day']) {
+      expect(noLongerHoldsFrom(none), String(none)).toBeNull();
+    }
+
+    // so the fade is this instant and nothing else: the sentence and it can never drift apart
+    const days = [0, Date.parse('2024-11-30T23:59:59Z'), Date.parse('2024-11-30T10:29:59Z'), Date.parse('2024-11-30T10:30:00Z'), Date.parse('2024-12-01T00:00:00Z'), Date.now()];
+    for (const value of ['2024-11-30', '2024-11-30T10:30:00Z', '2999-01-01', 'not a day', null]) {
+      for (const now of days) {
+        const from = noLongerHoldsFrom(value);
+        expect(isPast(value, now), `${value} at ${now}`).toBe(from !== null && now >= from);
+      }
+    }
   });
 
   it('is judged at the day viewed, not at today: alive on that day, it is not faded', () => {

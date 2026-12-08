@@ -75,7 +75,7 @@ describe('the Search', () => {
     // the hit that no longer holds is faded, says since when, and links to its note
     const faded = (await screen.findByRole('link', { name: 'Gaia drank black tea' })).closest('article');
     expect(faded?.classList.contains('faded')).toBe(true);
-    expect(within(faded as HTMLElement).getByText('No longer valid since November 30, 2024')).toBeTruthy();
+    expect(within(faded as HTMLElement).getByText('No longer valid since December 1, 2024')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Gaia drank black tea' }).getAttribute('href')).toBe(
       `/notes/${noteId(3)}`,
     );
@@ -322,6 +322,32 @@ describe('the Search', () => {
 
     await screen.findByRole('group', { name: /^Map of the memory\./ });
     expect(askedOf(server, cellPath(paths.search))).toEqual([]);
+  });
+
+  it('a new question typed or entered keeps the day viewed; «Back to today» clears it', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go(`/search?q=green+tea&at=${encodeURIComponent(AT)}`);
+    render(App);
+    const box = (await screen.findByRole('searchbox', { name: 'Search the memory' })) as HTMLInputElement;
+    await screen.findByRole('list', { name: 'The answer' });
+    const day = encodeURIComponent(AT);
+
+    // typed: a pause after the last letter, and the new question keeps the day
+    await fireEvent.input(box, { target: { value: 'coffee' } });
+    await waitFor(() => expect(window.location.search).toBe(`?q=coffee&at=${day}`));
+    expect(crumbs()).toEqual(['The whole memory', 'coffee']);
+    expect(screen.getByText('June 1, 2024')).toBeTruthy();
+
+    // entered: Enter is a step in the history, with the day
+    await fireEvent.input(box, { target: { value: 'mint tea' } });
+    await fireEvent.submit(box.closest('form')!);
+    expect(window.location.search).toBe(`?q=mint+tea&at=${day}`);
+
+    // and the way back to the present clears it
+    await fireEvent.click(screen.getByRole('button', { name: 'Back to today' }));
+    await waitFor(() => expect(window.location.search).toBe('?q=mint+tea'));
+    expect(screen.getByText('Today')).toBeTruthy();
   });
 
   it('a_click_on_a_node_opens_a_focus_and_back_returns_to_the_one_before', async () => {

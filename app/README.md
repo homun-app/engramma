@@ -66,7 +66,9 @@ Everything goes one way; nothing comes back.
   judged faded at that day, not at today. `/search?focus=…&depth=…` is a focus and
   its neighbours, one to three steps out; a click on a node pushes the next focus,
   so Back returns to the one before. An empty or a blank question is no question:
-  the box goes back to the islands, and no empty text is ever asked.
+  the box goes back to the islands, and no empty text is ever asked. A new
+  question — typed or entered — **keeps the day viewed**: the line under the map
+  says which day, and «Back to today» clears it.
 - **A page** is handed where it is: the frame renders
   `<Page section={route.section} params={route.params} query={route.query} />`.
   A page takes what it needs of `PageProps` and imports neither the router nor
@@ -184,17 +186,23 @@ two files.
   colour, never by an opacity — a text under an opacity loses the contrast it was
   given.
 - **A day is whole.** The engine holds a note to the end of the last day it names:
-  `2026-12-08` is past from `2026-12-09T00:00Z` on. And what no longer holds is
-  judged at the day viewed, never at today by itself: `isPast(value, now)` takes the
-  day, and the page hands it — that of the address, or now — to the builders of the
-  graph (`lib/graph.ts`) and to the cards. The builders are pure: nothing in them
-  reads the clock.
+  `2026-12-08` holds on the 8th of December, and stops holding from
+  `2024-12-09T00:00Z`. One function holds that calendar, `noLongerHoldsFrom(value)` in
+  `lib/graph.ts` — the day after a day, the instant itself for a datetime — and two
+  things ask it, so they can never drift apart: `isPast(value, now)`, the fade, judged
+  at the day viewed (the page hands `now` — that of the address, or today — to the
+  builders of the graph and to the cards); and the card's sentence, «No longer valid
+  since …», which names that instant. The builders are pure: nothing in them reads
+  the clock.
 - **A limit of the API:** a step of a walk names no note. A `note:<id>` node is named
   by its note when that note is among the notes about the entity — the timeline the
   page already holds (`neighborsGraph(walk, named)`); two steps out and further it
   usually is not, and the node stays the eight characters of its id. Only the API
   could name the rest (a `title` on a step).
-- **No network in the tests.** The client is tested under a `fetch` of ours; the
+- **No network in the tests — by construction.** Before every test `src/test/setup.ts`
+  makes `fetch` a word that refuses («no network in the tests: stub the server»); a
+  test that speaks to the server installs a server over it, and one that has lost
+  its server fails on the spot. The client is tested under a `fetch` of ours; the
   pages under the one fake server, `src/test/server.ts` (`stubServer`), which
   answers by path and by query and is named by the constants as the app is. A
   literal address of the API is a lint error everywhere outside `src/api/` and
@@ -237,5 +245,5 @@ two files.
 | `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `fixtures.ts` (the fake answers of the tests) |
 | `src/test/server.ts` | the one fake server of the tests |
 | `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard` |
-| `src/test/setup.ts` | what every test file gets: the unmount after each test, no fake left |
+| `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

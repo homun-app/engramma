@@ -221,7 +221,7 @@ function bands(nodes: Held[]): Map<number, Band> {
  * answer at every step: a node past one is put back inside, the speed it
  * had toward the wall turned and halved, the rest of its speed kept.
  */
-function rings(nodes: Held[], bands: ReadonlyMap<number, Band>): AnyForce {
+function bandForce(nodes: Held[], bands: ReadonlyMap<number, Band>): AnyForce {
   return (alpha) => {
     for (const node of nodes) {
       const band = bands.get(node.depth ?? 0);
@@ -308,7 +308,7 @@ export function layout(graph: Graph): Layout {
     forceY<Held>(cy).strength(walk ? 0 : 0.8),
   ];
   if (drawn) {
-    forces.push(rings(nodes, drawn));
+    forces.push(bandForce(nodes, drawn));
     // every depth starts where it will stay: on its band, its nodes a space apart
     const ofDepth = new Map<number, number>();
     for (const node of nodes) ofDepth.set(node.depth ?? 0, (ofDepth.get(node.depth ?? 0) ?? 0) + 1);

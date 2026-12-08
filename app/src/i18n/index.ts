@@ -53,10 +53,16 @@ type Count = CountOf<Key>;
 /**
  * The string of a count: `<key>.one` when it is exactly one, `<key>.other`
  * for every other number, and `{n}` filled with the count in the figures
- * of the language in use.
+ * of the language in use. `params` are the other holes of the string; a
+ * number among them is a count too — «8 nodes to open of 10 drawn» — and
+ * is written in the same figures, never bare as `t` would write it.
  */
-export function tCount(n: number, key: Count): string {
-  return t(n === 1 ? `${key}.one` : `${key}.other`, { n: n.toLocaleString(lang.current) });
+export function tCount(n: number, key: Count, params: Record<string, string | number> = {}): string {
+  const inFigures = (value: string | number): string =>
+    typeof value === 'number' ? value.toLocaleString(lang.current) : value;
+  const holes: Record<string, string> = { n: inFigures(n) };
+  for (const [name, value] of Object.entries(params)) holes[name] = inFigures(value);
+  return t(n === 1 ? `${key}.one` : `${key}.other`, holes);
 }
 
 /**

@@ -58,7 +58,15 @@ describe('the strings of the app', () => {
     expect(tCount(1, 'home.brief.notes')).toBe('1 nota');
     expect(tCount(2000, 'home.brief.notes')).toBe('2000 note');
     expect(tCount(12000, 'home.brief.notes')).toBe('12.000 note');
-    expect(tCount(3, 'home.proposals')).toBe('3 proposte aspettano te');
+    expect(tCount(1, 'home.proposals')).toBe('1 proposta ti aspetta');
+    expect(tCount(3, 'home.proposals')).toBe('3 proposte ti aspettano');
+
+    // and a count may carry another: `{total}` is filled as `{n}` is, in the figures of the language
+    setLang('en');
+    expect(tCount(1, 'map.hint', { total: 2 })).toBe(
+      '1 node to open of 2 drawn. Move with the arrow keys; Home and End go to the first and the last; Enter and Space open.',
+    );
+    expect(tCount(12000, 'map.hint', { total: 12000 })).toMatch(/^12,000 nodes to open of 12,000 drawn\./);
 
     // a key that counts is written twice, in both languages: `.one` beside `.other`
     for (const key of Object.keys(en)) {
