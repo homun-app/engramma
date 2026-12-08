@@ -12,7 +12,9 @@
       it in place, Back from another question returns to it, and it is the
       day the engine is asked at and the day a note is judged faded at. An
       empty or a blank question is no question: the box goes back to the
-      whole memory, and no empty text is ever asked.
+      whole memory, and no empty text is ever asked. The box has the pause
+      of every text filter (`Typing`): a letter typed replaces the address
+      in place, Enter pushes a step.
       `/search?focus=…&depth=…` is the focus and its neighbours: the entity
       at the centre, a band a depth, «+N» for what a depth left out, the
       notes about the entity beside; the way taken is on top, as crumbs.
@@ -24,6 +26,10 @@
       stays: the line of time does not empty the page at every step, and
       in the focus way «Nothing answers.» waits for the walk AND the notes
       about the entity — it is not said between the two.
+      A read the server fails says so with its words, and offers to try
+      again (`Failed`) — the map's alone, or the list's alone under a map
+      that was drawn. Every read follows a change of the address: what was
+      shown before answered another address, and is dropped.
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and the requests before are aborted when the address changes: a late
@@ -37,6 +43,7 @@
   import NoteCard from '../components/NoteCard.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import Timeline from '../components/Timeline.svelte';
+  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
@@ -54,6 +61,7 @@
     type Graph,
   } from '../lib/graph';
   import { Requests, load } from '../lib/requests';
+  import { Typing } from '../lib/typing';
   import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
 
@@ -64,8 +72,6 @@
   const LIMIT = 40;
   /** How far a walk goes at most: the server's cap. */
   const FARTHEST = 3;
-  /** How long after the last letter the box moves: the history is not flooded, the list does not flicker. */
-  const TYPING_MS = 250;
   const DAY = 86_400_000;
 
   let { query }: { query: PageProps['query'] } = $props();
@@ -101,8 +107,17 @@
   let chain = $state<string[]>([]);
   /** Whether the view was answered once: until then, nothing is said to answer nothing. */
   let read = $state(false);
-  /** The box's timer, while the person types. */
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The title of the page: it takes the focus when an alert of a failed read goes while it held it. (The list has a `title` of its own.) */
+  let heading = $state<HTMLHeadingElement>();
+  /** The box's pause: while the person types, the address is written in place a moment after the last letter — a box left empty or blank is no question, back to the whole memory. Enter is a step in the history. */
+  const typing = new Typing(
+    (written) =>
+      router.go(
+        written.trim() ? address('/search', { q: written, at: at?.toISOString() }) : '/search',
+        { replace: true },
+      ),
+    (question) => router.go(question ? address('/search', { q: question, at: at?.toISOString() }) : '/search'),
+  );
 
   /** The answers that are the page's, by what they were asked. */
   const found = $derived(answer !== null && answer.q === text ? answer.out : null);
@@ -152,6 +167,11 @@
     return Number.isNaN(at.getTime()) ? null : at;
   }
 
+  /** An answer landed and the alert that failed went with it: the title of the page takes the focus it held — on «Try again» —, before it falls to the body. */
+  function landed(): void {
+    if (holdsTheFocus()) heading?.focus();
+  }
+
   function seeIslands(): Promise<void> {
     return load(
       requests.begin('islands'),
@@ -159,6 +179,8 @@
       (out) => {
         islands = out;
         read = true;
+        failed = null;
+        landed();
       },
       (why) => {
         failed = why;
@@ -176,6 +198,8 @@
       (out) => {
         answer = { q: question, out };
         read = true;
+        failed = null;
+        landed();
       },
       (why) => {
         failed = why;
@@ -192,6 +216,8 @@
         (out) => {
           walk = { entity, out };
           read = true;
+          failed = null;
+          landed();
         },
         (why) => {
           failed = why;
@@ -202,6 +228,9 @@
         (signal) => api.get(withQuery(cellPath(paths.timeline), { entity }), { signal }),
         (out) => {
           story = { entity, out };
+          unlisted = null;
+          // the list's alert is the one shown when the map's is gone: only then does it go with this answer
+          if (failed === null) landed();
         },
         (why) => {
           unlisted = why;
@@ -213,13 +242,22 @@
   /** An island opened in place: its notes, by its tag or by its type. If they cannot be read, the island stays alone and the list says why. */
   function open(island: Island): Promise<void> {
     const id = islandId(island.kind, island.key);
-    const by = island.kind === 'tag' ? { tag: island.key } : { type: island.key };
     return load(
       requests.begin('island'),
-      (signal) => api.get(withQuery(cellPath(paths.notes), { ...by, limit: LIMIT }), { signal }),
+      (signal) =>
+        api.get(
+          withQuery(cellPath(paths.notes), {
+            tag: island.kind === 'tag' ? island.key : undefined,
+            type: island.kind === 'type' ? island.key : undefined,
+            limit: LIMIT,
+          }),
+          { signal },
+        ),
       (out) => {
         page = { island: id, out };
         read = true;
+        unlisted = null;
+        landed();
       },
       (why) => {
         page = { island: id, out: { notes: [], next_cursor: null } };
@@ -229,22 +267,35 @@
     );
   }
 
-  // the address decides what is asked; when it changes, the requests before are aborted
-  $effect(() => {
+  /**
+   * Read what the address asks: the same reads, at the same addresses,
+   * that «Try again» asks again.
+   */
+  function readAddress(): Promise<void> {
     const entity = focus;
     const steps = depth;
     const question = text;
     const day = at;
     const island = opened;
+    if (entity !== undefined) return lookAround(entity, steps);
+    if (question !== undefined) return ask(question, day);
+    if (island) return open(island);
+    return seeIslands();
+  }
+
+  // the address decides what is asked; when it changes, the requests before are aborted
+  $effect(() => {
     failed = null;
     unlisted = null;
     read = false;
-    if (entity !== undefined) void lookAround(entity, steps);
-    else if (question !== undefined) void ask(question, day);
-    else if (island) void open(island);
-    else void seeIslands();
+    void readAddress();
     return () => requests.abort();
   });
+
+  /** «Try again»: the address is read again. An alert goes when the read that failed lands, and the focus it held goes to the title of the page. */
+  function again(): void {
+    void readAddress();
+  }
 
   // the crumbs: a focus already on the way cuts it where it stands — the person went Back, or chose a crumb; a new one is appended
   $effect(() => {
@@ -294,31 +345,12 @@
     router.go(address('/search', { q: text, at: when?.toISOString() }), { replace: true });
   }
 
-  /** While the person types, the address is written in place, a moment after the last letter. A box left empty or blank is no question: back to the whole memory. */
-  function typing(written: string): void {
-    clearTimeout(timer);
-    timer = setTimeout(
-      () =>
-        router.go(
-          written.trim() ? address('/search', { q: written, at: at?.toISOString() }) : '/search',
-          { replace: true },
-        ),
-      TYPING_MS,
-    );
-  }
-
-  /** Enter is a step in the history. */
-  function enter(question: string): void {
-    clearTimeout(timer);
-    router.go(question ? address('/search', { q: question, at: at?.toISOString() }) : '/search');
-  }
-
-  onDestroy(() => clearTimeout(timer));
+  onDestroy(() => typing.stop());
 </script>
 
-<h1>{t('search.title')}</h1>
+<h1 tabindex="-1" bind:this={heading}>{t('search.title')}</h1>
 
-<SearchBox value={query.q ?? ''} onType={typing} onAsk={enter} />
+<SearchBox value={query.q ?? ''} onType={(text) => typing.type(text)} onAsk={(question) => typing.enter(question)} />
 
 <nav class="way" aria-label={t('search.crumbs.label')}>
   <ol class="crumbs">
@@ -359,7 +391,7 @@
 </nav>
 
 {#if failed}
-  <p class="failed" role="alert">{t('search.failed.title')} <span lang="en">{failed}</span></p>
+  <Failed title={t('search.failed.title')} message={failed} {again} />
 {:else}
   <div class="stage" class:solo={!listed}>
     <div class="canvas">
@@ -393,8 +425,7 @@
           {/if}
         </h2>
         {#if unlisted}
-          <!-- the server's words, as they are: English, whatever the language of the page -->
-          <p class="unlisted">{t('search.list.failed')} <span lang="en">{unlisted}</span></p>
+          <Failed title={t('search.list.failed')} message={unlisted} {again} />
         {:else}
           <ul aria-label={title}>
             {#each notes as note (note.id)}
@@ -463,19 +494,6 @@
     font-size: 12.5px;
   }
 
-  .failed {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .failed span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-
   /* the map, and the list beside it when there are notes to read */
   .stage {
     display: grid;
@@ -498,8 +516,7 @@
     border: 1px solid var(--line);
     overflow: hidden;
   }
-  .nothing,
-  .unlisted {
+  .nothing {
     margin: 0;
     padding: 12px;
     color: var(--muted);
@@ -511,10 +528,6 @@
   /* under a map that shows an entity nobody says anything about */
   .canvas .nothing.under {
     padding: 0 16px 16px;
-  }
-  .unlisted span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
   }
   .list {
     min-width: 0;

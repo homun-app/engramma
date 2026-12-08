@@ -5,19 +5,23 @@
 // wait are counted and the first two can be decided — through the one
 // helper, with the server's message beside a refusal and the list read
 // again; the card of an update is there only when there is one; and the
-// calls that are secondary fail alone.
+// calls that are secondary fail alone. A read that fails offers «Try
+// again»: the three primary reads at the same addresses, and the focus
+// goes to the title of the page. After a decision a status says what was
+// done and how many wait, and the focus goes to the heading of the panel.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { api } from '../api/client';
 import { cellPath } from '../api/cell';
-import { apiPath, paths } from '../api/paths';
+import { apiPath, paths, withQuery } from '../api/paths';
 import type { components } from '../api/schema';
 import { BIG, EMPTY, FAILED, HOSTILE, noteId, OFF, UPDATE } from '../lib/fixtures';
+import { TAG_ISLANDS } from '../lib/graph';
 import { router } from '../router.svelte';
 import { sections } from '../sections';
 import { session } from '../session.svelte';
-import { CAPABILITIES, comeIn, CSRF, memory, refused, stubServer } from '../test/server';
+import { CAPABILITIES, comeIn, CSRF, memory, REFUSALS, refused, refusal, stubServer } from '../test/server';
 import { waiting as waitingStore } from '../waiting.svelte';
 import Home from './Home.svelte';
 
@@ -374,5 +378,214 @@ describe('the Home', () => {
     const name = within(waiting()[0]!).getByText(HOSTILE.long);
     expect(name.classList.contains('cut')).toBe(true);
     expect(name.textContent).toBe(HOSTILE.long);
+  });
+
+  it('a_failed_read_offers_try_again', async () => {
+    comeIn();
+    stubServer([
+      [withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), () => refused(500, 'ENGINE', 'the islands could not be read')],
+      ...memory(BIG),
+    ]);
+    show();
+
+    // one alert for the three primary reads — the first that failed is the one said —: the page's words, the server's in English, and the way out in it
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The memory could not be read.');
+    expect(within(said).getByText('the islands could not be read').closest('[lang="en"]')).toBeTruthy();
+    const again = within(said).getByRole('button', { name: 'Try again' });
+    expect(again.getAttribute('type')).toBe('button');
+    expect(screen.getAllByRole('alert')).toEqual([said]);
+    // the page stays whole under it — nothing is replaced —: the rest was read, and the map has no island to draw, so no way into one
+    expect(await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' })).toBeTruthy();
+    expect(screen.getByText('2,000 notes')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'orione' })).toBeNull();
+  });
+
+  it('try_again_asks_the_same_addresses_and_the_focus_goes_to_the_heading', async () => {
+    comeIn();
+    let islands = 0;
+    const server = stubServer([
+      // fails once, then answers
+      [withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), () => (++islands === 1 ? refused(500, 'ENGINE', 'the islands could not be read') : BIG.islands)],
+      ...memory(BIG),
+    ]);
+    show();
+    const said = await screen.findByRole('alert');
+    expect(await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' })).toBeTruthy();
+    // the page asked its three primary reads first — the overview, the islands, the proposals —, then its secondary ones
+    const primary = server.asked.slice(0, 3);
+    expect(primary[0]).toContain(cellPath(paths.overview));
+    expect(primary.slice(1)).toEqual([withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), cellPath(paths.proposals)]);
+    const before = server.asked.length;
+
+    // the focus reaches the way out, and presses it
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the islands were read again — the map has its islands —; the alert goes when the answers land
+    expect(await screen.findByRole('button', { name: 'orione' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // the three primary reads — the overview, the islands, the proposals —, each once more at the same address, and nothing else: the secondary calls are not the alert's
+    expect(server.asked.slice(before)).toEqual(primary);
+    // and the focus went to the title of the page
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('the alert of a read that failed stays while another read lands: each clears its own', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stubServer([
+      [cellPath(paths.overview), async () => {
+        await inFlight;
+        return BIG.overview;
+      }],
+      [withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), () => refused(500, 'ENGINE', 'the islands could not be read')],
+      ...memory(BIG),
+    ]);
+    show();
+    const said = await screen.findByRole('alert');
+
+    // the overview lands after the islands failed: the alert is the same element, and it stays
+    release();
+    expect(await screen.findByText('2,000 notes')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBe(said);
+    expect(said.textContent).toContain('the islands could not be read');
+  });
+
+  it('a_failed_re_read_after_a_write_keeps_the_rows_and_the_place', async () => {
+    comeIn();
+    let readings = 0;
+    stubServer([
+      [cellPath(paths.decision, { id: noteId(101) }), { decision: 'accept', op: noteId(201) }],
+      [cellPath(paths.proposals), () => (++readings === 1 ? BIG.proposals : refused(500, 'ENGINE', 'the proposals could not be read'))],
+      ...memory(BIG),
+    ]);
+    await api.start();
+    show();
+    await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' });
+    const status = screen.getByRole('status');
+
+    // the first row holds the focus on its way
+    const accept = button(waiting()[0]!, 'Accept');
+    accept.focus();
+    expect(document.activeElement).toBe(accept);
+    await fireEvent.click(accept);
+
+    // the decision is written; the reading that follows fails: said by the alert — over the rows, which stay, the one decided too —, and the focus stays on the button that was pressed
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The memory could not be read.');
+    expect(within(said).getByText('the proposals could not be read').closest('[lang="en"]')).toBeTruthy();
+    expect(within(said).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(waiting()).toHaveLength(3);
+    expect(document.activeElement).toBe(accept);
+    // what was done is said — the write happened —, without a count: the one the page holds is the count of before, and is not said as the server's
+    await waitFor(() => expect(status.textContent).toBe('Accepted.'));
+    expect(screen.getByRole('status')).toBe(status);
+  });
+
+  it('after a decision a status that was in the page before says what was done and how many wait, and the focus goes to the heading of the panel', async () => {
+    comeIn();
+    let proposals = BIG.proposals.proposals;
+    stubServer([
+      [cellPath(paths.decision, { id: noteId(101) }), { decision: 'accept', op: noteId(201) }],
+      [cellPath(paths.decision, { id: noteId(102) }), { decision: 'rejected', op: noteId(202) }],
+      [cellPath(paths.proposals), () => ({ proposals })],
+      ...memory(BIG),
+    ]);
+    await api.start();
+    show();
+    // the status is in the page before it has anything to say: a reader hears its text change, never its arrival. The heading of the panel can take the focus
+    const heading = await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' });
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('');
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+
+    // the first row holds the focus, and is accepted; the server answers without it: the row that held the focus leaves
+    const accept = button(waiting()[0]!, 'Accept');
+    accept.focus();
+    proposals = proposals.slice(1);
+    await fireEvent.click(accept);
+    await waitFor(() => expect(waiting()).toHaveLength(2));
+    await waitFor(() => expect(status.textContent).toBe('Accepted. 2 proposals wait for you.'));
+    // it is the same element whose text changed
+    expect(screen.getByRole('status')).toBe(status);
+    expect(screen.queryByRole('alert')).toBeNull();
+    // and the focus went to the heading of the panel: the same element, under another count
+    expect(screen.getByRole('heading', { level: 2, name: '2 proposals wait for you' })).toBe(heading);
+    expect(document.activeElement).toBe(heading);
+
+    // a rejection is said the same, in its own word
+    const reject = button(waiting()[0]!, 'Reject');
+    reject.focus();
+    proposals = proposals.slice(1);
+    await fireEvent.click(reject);
+    await waitFor(() => expect(status.textContent).toBe('Rejected. 1 proposal waits for you.'));
+    expect(screen.getByRole('status')).toBe(status);
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByRole('heading', { level: 2, name: '1 proposal waits for you' })).toBe(heading);
+  });
+
+  it('a refused decision says nothing in the status: the alert beside the row does', async () => {
+    comeIn();
+    const server = stubServer([
+      [cellPath(paths.decision, { id: noteId(101) }), () => refusal('decided')],
+      ...memory(BIG),
+    ]);
+    await api.start();
+    show();
+    await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' });
+    const status = screen.getByRole('status');
+    const reads = (): number =>
+      server.fetch.mock.calls.filter(([asked]) => asked === cellPath(paths.proposals)).length;
+
+    await fireEvent.click(button(waiting()[0]!, 'Accept'));
+    expect(await within(waiting()[0]!).findByText(REFUSALS.decided.message)).toBeTruthy();
+    expect(within(waiting()[1]!).queryByRole('alert')).toBeNull();
+    // the list is read again all the same — and nothing is said of the decision
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(status.textContent).toBe('');
+    expect(waiting()).toHaveLength(3);
+  });
+
+  it('the status speaks once the re-read has ended: never over the rows before, with the count of before', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let readings = 0;
+    stubServer([
+      [cellPath(paths.decision, { id: noteId(101) }), { decision: 'accept', op: noteId(201) }],
+      [
+        cellPath(paths.proposals),
+        async () => {
+          readings += 1;
+          if (readings === 1) return BIG.proposals;
+          await inFlight;
+          return { proposals: BIG.proposals.proposals.slice(1) };
+        },
+      ],
+      ...memory(BIG),
+    ]);
+    await api.start();
+    show();
+    await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' });
+    const status = screen.getByRole('status');
+    const reads = (): number => readings;
+
+    // the decision is written; the reading it asked for is on its way: nothing is said yet
+    await fireEvent.click(button(waiting()[0]!, 'Accept'));
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(status.textContent).toBe('');
+
+    // it lands, and the status speaks — with the count the server gave
+    release();
+    await waitFor(() => expect(status.textContent).toBe('Accepted. 2 proposals wait for you.'));
   });
 });

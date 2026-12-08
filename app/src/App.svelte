@@ -5,7 +5,10 @@
      entry per section the server serves, in its group, the orange dot
      where something waits — and the page under a bar that names the
      connection. An entry carries its name to the pointer (a label that
-     shows on hover and on focus) and to a reader (its accessible name).
+     shows on hover and on focus) and to a reader (its accessible name)
+     — and the label closes at the click: the entry survives the
+     navigation, and a label that stayed would cover the text of the page
+     that came.
      An entry is in view — `aria-current="page"`, and the blue of the
      brand — when the page shown is its own, or a page within its
      section: a note is of Notes. The orange dot sits on the entry of the
@@ -17,7 +20,8 @@
      While the session loads only the skeleton is drawn; when it has
      expired the way in takes the place of everything; when the server
      does not answer, that page does; an address that is
-     no page says so, with the way back.
+     no page says so, with the way back — the shared block `.empty` of
+     `theme.css`, flush with the page under its own title.
      The page is handed where it is — its section, the parameters of its
      route, the query of its address — and every link is `navigate`'s,
      from the router: a step in the history, never a reload. The first
@@ -79,6 +83,12 @@
   /** The main of the frame: bound once it is in the document. */
   let main: HTMLElement | undefined = $state();
 
+  /**
+   * The entry whose label a click dismissed: it stays off until the
+   * pointer comes back or the focus leaves it.
+   */
+  let quiet = $state<string | null>(null);
+
   // whether the screen of a server that does not answer took the frame's
   // place — no rune: nothing is drawn from it
   let replaced = false;
@@ -132,11 +142,17 @@
                 <a
                   class="ico"
                   class:on={inView(route?.section ?? null, section)}
+                  class:quiet={quiet === section.id}
                   href={section.route}
                   data-name={t(`nav.${section.id}`)}
                   aria-label={called(section)}
                   aria-current={inView(route?.section ?? null, section) ? 'page' : undefined}
-                  onclick={navigate}
+                  onclick={(event) => {
+                    quiet = section.id;
+                    navigate(event);
+                  }}
+                  onpointerleave={() => (quiet = null)}
+                  onblur={() => (quiet = null)}
                 >
                   <Icon name={section.icon} />
                   {#if section.id === 'queue' && queueWaits !== null}
@@ -169,7 +185,7 @@
       {:else if route}
         <Page section={route.section} params={route.params} query={route.query} />
       {:else}
-        <section class="missing">
+        <section class="empty flush">
           <h1>{t('notFound.title')}</h1>
           <p>{t('notFound.body', { path: router.path })}</p>
           <a href="/" onclick={navigate}>{t('notFound.home')}</a>
@@ -284,11 +300,20 @@
     visibility: hidden;
     opacity: 0;
     transition: opacity 0.12s;
+    /* the label is no target: the hover ends as soon as the pointer
+       leaves the icon — never when it reaches the label */
+    pointer-events: none;
   }
   .ico:hover::after,
   .ico:focus-visible::after {
     visibility: visible;
     opacity: 1;
+  }
+  /* a click closed it: it stays closed until the pointer comes back or
+     the focus leaves the entry */
+  .ico.quiet::after {
+    visibility: hidden;
+    opacity: 0;
   }
 
   /* the page, under the bar of the connection */
@@ -351,21 +376,5 @@
     border-radius: 14px;
     background: var(--surface);
     border: 1px solid var(--line);
-  }
-
-  /* an address that is no page */
-  .missing {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .missing p {
-    margin: 0;
-    color: var(--muted);
-  }
-  /* a link in text is `--link`: the blue of the brand is a fill */
-  .missing a {
-    color: var(--link);
   }
 </style>

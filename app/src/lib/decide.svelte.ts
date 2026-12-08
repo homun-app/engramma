@@ -13,11 +13,12 @@
 // and reads nothing again, whatever came back.
 //
 // The decision signs `user@app` — the person's hand, from the app — and
-// the client puts the csrf of the session on the write.
+// the client puts the csrf of the session on the write. The write itself
+// is the one shape every write has (`lib/write.ts`).
 
-import { ApiError, api } from '../api/client';
 import { cellPath } from '../api/cell';
 import { paths, type Body } from '../api/paths';
+import { write } from './write';
 
 /** What a person decides: the three decisions of the document. */
 export type Decision = 'accept' | 'reject' | 'edit';
@@ -66,21 +67,24 @@ export class Decisions {
     this.busy = [...this.busy, id];
     const body: Written = { decision, text, reason };
     try {
-      await api.send('POST', cellPath(paths.decision, { id }), body, { signal });
-    } catch (error) {
-      // the page went, or a newer decision superseded this one: nothing is shown, nothing is read again
-      if (signal?.aborted) return;
-      // what the client throws is always its one shape; anything else is a mistake of the app
-      if (!(error instanceof ApiError)) throw error;
-      this.refused = { ...this.refused, [id]: error.message };
+      const written = await write(
+        signal === undefined ? UNSIGNALED : { signal },
+        'POST',
+        cellPath(paths.decision, { id }),
+        body,
+      );
+      // null: the page went, or a newer decision superseded this one — nothing is shown, nothing is read again
+      if (written === null) return;
+      if (!written.ok) this.refused = { ...this.refused, [id]: written.message };
     } finally {
       this.busy = this.busy.filter((waiting) => waiting !== id);
     }
-    // the answer came to a page that went: nobody's now — a dead page sends no request
-    if (signal?.aborted) return;
     this.#again();
   }
 }
+
+/** A signal nobody aborts: the write of a call that gave none (`take(id, 'accept')` with no page behind). */
+const UNSIGNALED = new AbortController();
 
 /** The refusals without the one of a proposal. */
 function without(refused: Readonly<Record<string, string>>, id: string): Readonly<Record<string, string>> {

@@ -9,6 +9,7 @@
 // for the two ways to that last screen, a `load()` under the one fake
 // server: the server not there, and the server failing. The page the
 // frame holds at `/` is the Home, which asks: the fake server answers it.
+// The label of an entry of the rail closes at the click.
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
@@ -25,6 +26,14 @@ import App from './App.svelte';
 
 /** The five sections the server of v0.7.1 says it serves. */
 const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
+
+/** The source of the frame, as Vite hands a test a file: read as text. */
+const FRAME: Record<string, string> = import.meta.glob('./App.svelte', {
+  eager: true,
+  query: '?raw',
+  import: 'default',
+});
+const stylesheet = FRAME['./App.svelte'] ?? '';
 
 /** The capabilities as the server gives them. */
 const CAPABILITIES: Capabilities = {
@@ -268,6 +277,45 @@ describe('the frame', () => {
     flushSync();
     expect(screen.queryByRole('link', { name: 'Queue' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Coda' }).getAttribute('data-name')).toBe('Coda');
+  });
+
+  it('the label of an entry closes at the click, and comes back when the pointer leaves or the focus does', async () => {
+    served(ALL);
+    render(App);
+    const queue = screen.getByRole('link', { name: 'Queue' });
+    expect(queue.classList.contains('quiet')).toBe(false);
+
+    // the click moves the page — and closes the label: the entry is still there, under the pointer, and its label would stay over the page that came
+    await fireEvent.click(queue);
+    expect(window.location.pathname).toBe('/queue');
+    expect(queue.classList.contains('quiet')).toBe(true);
+
+    // the pointer leaves the icon: the label can show again when it comes back
+    await fireEvent.pointerLeave(queue);
+    expect(queue.classList.contains('quiet')).toBe(false);
+
+    // a click of the keyboard — Enter on the link, the same event — closes it until the focus leaves the entry
+    queue.focus();
+    await fireEvent.click(queue);
+    expect(queue.classList.contains('quiet')).toBe(true);
+    await fireEvent.blur(queue);
+    expect(queue.classList.contains('quiet')).toBe(false);
+
+    // and no other entry is touched
+    for (const entry of within(rail()).getAllByRole('link')) {
+      expect(entry.classList.contains('quiet'), entry.getAttribute('href') ?? '').toBe(false);
+    }
+  });
+
+  it('the label takes no pointer: the hover ends at the icon, never on the label', () => {
+    // read from the stylesheet of the frame, as the build writes it
+    const label = stylesheet.slice(stylesheet.indexOf('.ico::after {'));
+    const rule = label.slice(0, label.indexOf('}'));
+    expect(rule).toMatch(/pointer-events:\s*none/);
+    // the label still shows on hover and on focus…
+    expect(stylesheet).toMatch(/\.ico:hover::after,\s*\.ico:focus-visible::after\s*\{/);
+    // …and a click dismisses it: the rule that closes it comes after the ones that show it, so it wins
+    expect(stylesheet.indexOf('.ico.quiet::after')).toBeGreaterThan(stylesheet.indexOf('.ico:focus-visible::after'));
   });
 
   it('an entry moves the page, and the one in view is said', async () => {

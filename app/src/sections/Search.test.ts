@@ -9,6 +9,8 @@
 // the focus before, the crumbs following; an emptied box is no question;
 // the line of time keeps the view until the new answer lands; and a page
 // that leaves aborts what it asked, as a newer request supersedes an older.
+// A read that fails offers «Try again»: the same reads at the same
+// addresses, and the focus goes to the title of the page.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -186,8 +188,94 @@ describe('the Search', () => {
     // the page stays whole: the map with the island at its centre (no button: it is the centre), the way back, and no «nothing answers»
     expect(screen.getByRole('img', { name: 'orione' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'The whole memory' }).getAttribute('href')).toBe('/search');
-    expect(screen.queryByRole('alert')).toBeNull();
+    // the one alert is the list's own, inside its column — an alert is heard as it arrives —, and it carries the way to read again: none outside it
+    expect(screen.getAllByRole('alert')).toEqual([within(column).getByRole('alert')]);
+    expect(within(column).getByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(screen.queryByText('Nothing answers.')).toBeNull();
+  });
+
+  it('a_failed_read_offers_try_again', async () => {
+    comeIn();
+    // the islands cannot be read: the alert says why — the page's words, and the server's in English —, with the way to read again; the stage is not drawn
+    stubServer([
+      [withQuery(cellPath(paths.islands), { limit: 24 }), () => refused(500, 'ENGINE', 'the islands could not be read')],
+      ...memory(),
+    ]);
+    const view = render(Search, { query: {} });
+
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The memory could not be read.');
+    expect(within(said).getByText('the islands could not be read').closest('[lang="en"]')).toBeTruthy();
+    expect(within(said).getByRole('button', { name: 'Try again' }).getAttribute('type')).toBe('button');
+    expect(document.querySelector('svg')).toBeNull();
+    view.unmount();
+
+    // the notes about the entity cannot be read, under a walk that was: said in the list's column, the way beside the words
+    stubServer([
+      [withQuery(cellPath(paths.timeline), { entity: 'Gaia' }), () => refused(500, 'ENGINE', 'the notes about Gaia could not be read')],
+      ...memory(),
+    ]);
+    render(Search, { query: { focus: 'Gaia' } });
+
+    const column = await screen.findByRole('complementary', { name: 'Notes about Gaia' });
+    const own = await within(column).findByRole('alert');
+    expect(own.textContent).toContain('The notes could not be read.');
+    expect(within(own).getByText('the notes about Gaia could not be read').closest('[lang="en"]')).toBeTruthy();
+    expect(within(own).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(within(column).queryByRole('list')).toBeNull();
+    expect(screen.getAllByRole('alert')).toEqual([own]);
+  });
+
+  it('try_again_asks_the_same_addresses_and_the_focus_goes_to_the_heading', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      [
+        withQuery(cellPath(paths.search), { q: 'green tea', limit: 40 }),
+        // fails once, then answers
+        () => (++readings === 1 ? refused(500, 'ENGINE', 'the engine could not search') : BIG.search),
+      ],
+      ...memory(),
+    ]);
+    render(Search, { query: { q: 'green tea' } });
+    const asked = withQuery(cellPath(paths.search), { q: 'green tea', limit: 40 });
+    const said = await screen.findByRole('alert');
+    expect(server.asked).toEqual([asked]);
+
+    // the focus reaches the way out, and presses it
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the same read, at the same address — once more, and nothing else; the answer lands: the alert goes, the list is there
+    expect(await screen.findByRole('list', { name: 'The answer' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(askedOf(server, cellPath(paths.search))).toEqual([asked, asked]);
+    expect(server.asked).toHaveLength(2);
+    // and the focus went to the title of the page: the alert that held it is gone
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('the focus that went elsewhere is left there: the title takes it only from the alert that goes', async () => {
+    comeIn();
+    let readings = 0;
+    stubServer([
+      [withQuery(cellPath(paths.islands), { limit: 24 }), () => (++readings === 1 ? refused(500, 'ENGINE', 'the islands could not be read') : BIG.islands)],
+      ...memory(),
+    ]);
+    render(Search, { query: {} });
+    const said = await screen.findByRole('alert');
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    // pressed, and the focus moves on — to the box —, before the answer lands
+    await fireEvent.click(again);
+    const box = screen.getByRole('searchbox', { name: 'Search the memory' });
+    box.focus();
+
+    expect(await screen.findByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(box);
   });
 
   it('search_without_a_question_is_the_islands', async () => {

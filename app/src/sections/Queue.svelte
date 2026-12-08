@@ -23,11 +23,14 @@
       decision gives it, once the queue is read again, to the row that took
       its place — else to the last of them —, and to the heading of the
       list when no row is left.
-      A read the server fails says so with its words; an empty queue says
-      so, and names no key: there is nothing to act on. -->
+      A read the server fails says so with its words, and offers to try
+      again (`Failed`): a first one shows the alert alone; the one that
+      follows a decision leaves the rows under it, and the place. An empty
+      queue says so, and names no key: there is nothing to act on. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
   import QueueList from '../components/QueueList.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
@@ -53,8 +56,10 @@
   let proposals = $state<Out['ProposalOut'][]>([]);
   /** Why the queue could not be read: the server's words, in English. */
   let failed = $state<string | null>(null);
-  /** Whether the server answered once: until then, nothing is said to be empty. */
+  /** Whether the server answered once — well: until then, nothing is said to be empty, and a read that fails shows the alert alone. After an answer, the rows stay under the alert of a read that fails. */
   let read = $state(false);
+  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it, and no row is waited for. */
+  let title = $state<HTMLHeadingElement>();
   /** Where the shortcuts are: the item they act on. The first, until the person moves. */
   let current = $state(0);
   /** The list the page names: its rows are the component's. */
@@ -76,17 +81,33 @@
       requests.begin('proposals'),
       (signal) => api.get(cellPath(paths.proposals), { signal }),
       (answer) => {
+        // the alert goes with this answer: a focus it holds would fall to the body with it
+        const again = holdsTheFocus();
+        const waited = held;
         proposals = answer.proposals;
         read = true;
+        failed = null;
         readings += 1;
         // and the rail's dot knows how many wait
         waiting.queue = answer.proposals.length;
+        if (!again) return;
+        if (waited === null) {
+          // nothing is waited for: the title of the page takes the focus
+          title?.focus();
+        } else if (items.some((item) => item.id === waited.item)) {
+          // the row that held it did not leave — its decision was refused: the focus goes back to it. (Had it left, the effect below would carry it to the row that took its place.)
+          (list?.children[waited.at] as HTMLElement | undefined)?.focus();
+        }
       },
       (why) => {
         failed = why;
-        read = true;
       },
     );
+  }
+
+  /** «Try again»: the queue is read again — the same address. The alert goes when the answer lands, and the focus it held goes on: to the row that keeps the place, else to the title of the page. */
+  function again(): void {
+    void readProposals();
   }
 
   onMount(() => void readProposals());
@@ -179,11 +200,12 @@
   }
 </script>
 
-<h1>{t(`nav.${section.id}`)}</h1>
+<h1 tabindex="-1" bind:this={title}>{t(`nav.${section.id}`)}</h1>
 
 {#if failed}
-  <p class="failed" role="alert">{t('queue.failed.title')} <span lang="en">{failed}</span></p>
-{:else if read}
+  <Failed title={t('queue.failed.title')} message={failed} {again} />
+{/if}
+{#if read}
   <div class="said">
     <!-- the heading of the list: how many wait — or that nothing does. It takes the focus when a decision leaves no row to take it -->
     <h2 class="count" tabindex="-1" bind:this={heading}>
@@ -208,19 +230,6 @@
 <svelte:window onkeydown={keys} />
 
 <style>
-  .failed {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .failed span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-
   /* how many wait, and the keys that act on them */
   .said {
     margin: 0;
@@ -248,17 +257,5 @@
     list-style: none;
     margin: 0;
     padding: 2px 6px;
-  }
-
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 28px 12px;
-  }
-  .empty p {
-    margin: 0;
-    color: var(--muted);
   }
 </style>

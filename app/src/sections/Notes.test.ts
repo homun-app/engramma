@@ -7,7 +7,9 @@
 // never asked; «Load more» asks the page after from the last id of the page
 // before, with the same filters; an empty memory and an empty answer each
 // say so; the hostile text of the review is text in the list; a read that
-// fails says why, and a next page that fails says it beside its way.
+// fails says why, and a next page that fails says it beside its way. A
+// failed read offers «Try again»: the same address, and the focus goes to
+// the title of the page.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -330,5 +332,81 @@ describe('the Notes', () => {
     // the filters stay, with nothing to choose among
     expect(screen.getByRole('combobox', { name: 'Tag' })).toBeTruthy();
     expect((screen.getByRole('combobox', { name: 'Tag' }) as HTMLSelectElement).options).toHaveLength(1);
+  });
+
+  it('a_failed_read_offers_try_again', async () => {
+    comeIn();
+    stubServer([[NOTES(), () => refused(500, 'ENGINE', 'the notes could not be read')], ...memory()]);
+    router.go('/notes');
+    render(App);
+
+    // the alert alone: the page's words, the server's in English —, and the way out in it. The list and the empty state give way to it; the filters stay
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The notes could not be read.');
+    expect(within(said).getByText('the notes could not be read').closest('[lang="en"]')).toBeTruthy();
+    const again = within(said).getByRole('button', { name: 'Try again' });
+    expect(again.getAttribute('type')).toBe('button');
+    expect(screen.getAllByRole('alert')).toEqual([said]);
+    expect(screen.queryByRole('list', { name: 'The notes' })).toBeNull();
+    expect(screen.queryByText('There is no note in the memory yet')).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Tag' })).toBeTruthy();
+  });
+
+  it('try_again_asks_the_same_addresses_and_the_focus_goes_to_the_heading', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      // fails once, then answers
+      [NOTES(), () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes could not be read') : BIG.notes)],
+      ...memory(),
+    ]);
+    router.go('/notes');
+    render(App);
+    const said = await screen.findByRole('alert');
+    expect(screen.queryByRole('list', { name: 'The notes' })).toBeNull();
+
+    // the focus reaches the way out, and presses it
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the same address, once more, and nothing else; the answer lands: the alert goes, the notes are listed
+    expect(await screen.findByRole('list', { name: 'The notes' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(asked(server)).toEqual([NOTES(), NOTES()]);
+    // and the focus went to the title of the page
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('a_failed_read_after_a_change_of_address_shows_the_alert_alone', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      [withQuery(NOTES(), { actor: 'Gaia' }), () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes could not be read') : { notes: [], next_cursor: null })],
+      ...memory(),
+    ]);
+    router.go('/notes');
+    render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+    expect(listed()).toHaveLength(4);
+
+    // the filter changes: the read that follows answers another address — when it fails, the notes before are dropped, and the alert stands alone
+    const actor = screen.getByRole('searchbox', { name: 'Assistant' });
+    await fireEvent.input(actor, { target: { value: 'Gaia' } });
+    await fireEvent.submit(actor.closest('form')!);
+    expect(window.location.search).toBe('?actor=Gaia');
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The notes could not be read.');
+    expect(screen.queryByRole('list', { name: 'The notes' })).toBeNull();
+    expect(screen.queryByText('There is no note in the memory yet')).toBeNull();
+    expect(screen.queryByText('No note answers these filters')).toBeNull();
+
+    // the way to read again asks the address the page is at now — and the empty answer is shown
+    await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No note answers these filters')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'Gaia' }), withQuery(NOTES(), { actor: 'Gaia' })]);
   });
 });

@@ -8,7 +8,9 @@
 // list read again. The shortcuts act on the current item, are named on the
 // page, and are silent in a field and under a modifier. The hostile text
 // of the review is text. An empty queue says so, and the page feeds the
-// orange dot of the rail.
+// orange dot of the rail. A read that fails offers «Try again»: the same
+// address, and the place is kept — the row at the same place, else the
+// title of the page.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -510,5 +512,129 @@ describe('the Queue', () => {
     expect(within(said).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
     expect(screen.queryByRole('list')).toBeNull();
     expect(waiting.queue).toBeNull();
+  });
+
+  it('a_failed_read_offers_try_again', async () => {
+    comeIn();
+    stubServer([[QUEUE(), () => refused(500, 'ENGINE', 'the engine could not read the queue')]]);
+    show();
+
+    // the alert alone: the page's words, the server's in English —, and the way out in it. Nothing else is said
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The queue could not be read.');
+    expect(within(said).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
+    const again = within(said).getByRole('button', { name: 'Try again' });
+    expect(again.getAttribute('type')).toBe('button');
+    expect(screen.getAllByRole('alert')).toEqual([said]);
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByText('Nothing waits for a decision')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('try_again_asks_the_same_addresses_and_the_focus_goes_to_the_heading', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      // fails once, then answers
+      [QUEUE(), () => (++readings === 1 ? refused(500, 'ENGINE', 'the engine could not read the queue') : BIG.proposals)],
+    ]);
+    show();
+    const said = await screen.findByRole('alert');
+
+    // the focus reaches the way out, and presses it
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the same address, once more, and nothing else; the answer lands: the alert goes, the rows are there
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(server.asked).toEqual([QUEUE(), QUEUE()]);
+    // and the focus went to the title of the page — no row is waited for —; the dot follows
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+    expect(waiting.queue).toBe(3);
+  });
+
+  it('a_failed_re_read_after_a_write_keeps_the_rows_and_the_place', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      [decision(101), { decision: 'accepted', op: noteId(201) }],
+      [
+        QUEUE(),
+        () => {
+          readings += 1;
+          if (readings === 2) return refused(500, 'ENGINE', 'the engine could not read the queue');
+          return readings === 1 ? BIG.proposals : { proposals: BIG.proposals.proposals.slice(1) };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/queue');
+    show();
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+    const said = (): string => screen.getByRole('status').textContent ?? '';
+
+    // the first row holds the focus on its way
+    const accept = button(rows()[0]!, 'Accept');
+    accept.focus();
+    expect(document.activeElement).toBe(accept);
+    await fireEvent.click(accept);
+
+    // the decision is written; the reading that follows fails: said by the alert — over the rows, which stay —, and the focus stays where it was
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The queue could not be read.');
+    expect(within(alert).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(rows()).toHaveLength(3);
+    expect(document.activeElement).toBe(accept);
+    expect(times(server, QUEUE())).toBe(2);
+    expect(waiting.queue).toBe(3);
+
+    // «Try again»: the reading lands, the row that left gives its place to the one that took it — as after a good re-read
+    await fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(times(server, QUEUE())).toBe(3);
+    expect(within(rows()[0]!).getByText('correction')).toBeTruthy();
+    expect(said()).toBe('Item 1 of 2');
+    expect(document.activeElement).toBe(rows()[0]);
+    expect(rows()[0]!.getAttribute('aria-current')).toBe('true');
+  });
+
+  it('«Try again» after a refused decision whose reading failed gives the focus back to the row that held it', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      [decision(101), () => refusal('decided')],
+      [QUEUE(), () => (++readings === 2 ? refused(500, 'ENGINE', 'the engine could not read the queue') : BIG.proposals)],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/queue');
+    show();
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+    const accept = button(rows()[0]!, 'Accept');
+    accept.focus();
+    await fireEvent.click(accept);
+
+    // refused, and the reading that follows fails: two alerts — the server's beside the row, the page's over the list —; the rows stay, and the focus on the button
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    const alert = again.closest('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).toContain('The queue could not be read.');
+    expect(within(rows()[0]!).getByRole('alert').textContent).toBe(REFUSALS.decided.message);
+    expect(rows()).toHaveLength(3);
+    expect(document.activeElement).toBe(accept);
+
+    // the focus goes to «Try again», and presses it: the reading lands, the row is still there — and the focus goes back to it, not to the title
+    again.focus();
+    await fireEvent.click(again);
+    await waitFor(() => expect(times(server, QUEUE())).toBe(3));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+    expect(rows()).toHaveLength(3);
+    expect(document.activeElement).toBe(rows()[0]);
   });
 });

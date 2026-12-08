@@ -5,7 +5,8 @@
       address (`/decisions?actor=…&since=…&until=…`), written in place as
       the Notes' are, and read by the page as the address says them. The
       ids in a row are the notes': links to them, named by the last eight
-      characters — told apart even born together.
+      characters — told apart even born together. A decision that was
+      cancelled says which operation cancelled it.
       One cancellation: «Cancel this decision» asks its reason first — the
       server takes the reason as a key of its body and asks nothing of
       what it says, so the page asks: a blank one is none —, then sends
@@ -19,6 +20,11 @@
       stays, cancelled — takes the focus. While one cancellation is written
       its own way waits; the ways of the other decisions stay open, and the
       end of the first closes no question but its own.
+      A read the server fails says so with its words, and offers to try
+      again (`Failed`): the registry of the address before is dropped — it
+      answered another question —, while the one the page holds stays
+      under the alert after a cancellation.
+      Every write goes through the one shape of a write (`lib/write.ts`).
       The bulk cancellation is a part of its own (`decisions/Bulk.svelte`,
       where its file says how): a form, and a preview first — the confirm
       is not in the page before the preview answered —; when a run for real
@@ -29,7 +35,8 @@
 
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
-  import { ApiError, api } from '../api/client';
+  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
+  import { api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
@@ -37,14 +44,14 @@
   import { address, noteAddress } from '../lib/address';
   import { shortId } from '../lib/graph';
   import { Requests, load } from '../lib/requests';
+  import { Typing } from '../lib/typing';
+  import { write } from '../lib/write';
   import { navigate, router } from '../router.svelte';
   import Bulk from './decisions/Bulk.svelte';
   import type { PageProps } from '../sections';
 
   type Out = components['schemas'];
 
-  /** How long after the last letter the actor filter moves: the history is not flooded, the list does not flicker. */
-  const TYPING_MS = 250;
   /** What the registry says of a decision, in the page's words; one it does not say is shown as the registry spells it. */
   const DECISION: Record<string, Key> = { accept: 'decisions.accepted', reject: 'decisions.rejected' };
 
@@ -67,14 +74,22 @@
   let decisions = $state<Out['DecisionOut'][]>([]);
   /** Why the registry could not be read: the server's words, in English. */
   let failed = $state<string | null>(null);
-  /** Whether the server answered once: until then, nothing is said to be empty. */
+  /** Whether the server answered this address once — well: until then, nothing is said to be empty, and a read that fails shows the alert alone. After an answer, the rows stay under the alert of a read that fails. */
   let read = $state(false);
-  /** The actor filter's timer, while the person types. */
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the registry is drawn — its rows, or that it is empty: an address that changes drops what answered the one before, even under an alert. */
+  const shown = $derived(read || failed === null);
+  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  let title = $state<HTMLHeadingElement>();
+  /** The pause of the actor filter: the address is written in place a moment after the last letter. */
+  const typing = new Typing((written) => set({ actor: written }));
 
   /** The registry the page asks for, with the filters of the address. */
   function asked() {
-    return withQuery(cellPath(paths.decisions), askedFor);
+    return withQuery(cellPath(paths.decisions), {
+      actor: askedFor.actor,
+      since: askedFor.since,
+      until: askedFor.until,
+    });
   }
 
   function readRegistry(): Promise<void> {
@@ -84,12 +99,19 @@
       (answer) => {
         decisions = answer.decisions;
         read = true;
+        failed = null;
+        // the alert goes with this answer: the title of the page takes the focus it held
+        if (holdsTheFocus()) title?.focus();
       },
       (why) => {
         failed = why;
-        read = true;
       },
     );
+  }
+
+  /** «Try again»: the registry is read again — the same address. The alert goes when the answer lands. */
+  function again(): void {
+    void readRegistry();
   }
 
   /** Write the filters in the address, in place: the page then reads them. */
@@ -106,23 +128,11 @@
     );
   }
 
-  /** While the person types the actor, the address is written in place, a moment after the last letter. */
-  function typing(written: string): void {
-    clearTimeout(timer);
-    timer = setTimeout(() => set({ actor: written }), TYPING_MS);
-  }
-
-  /** Left, or entered: asked at once. */
-  function written(value: string): void {
-    clearTimeout(timer);
-    set({ actor: value });
-  }
-
   /** Enter in the filters: the actor as it stands, now. */
   function enter(event: SubmitEvent & { currentTarget: HTMLFormElement }): void {
     event.preventDefault();
     const field = event.currentTarget.elements.namedItem('actor');
-    if (field instanceof HTMLInputElement) written(field.value);
+    if (field instanceof HTMLInputElement) typing.enter(field.value);
   }
 
   // the address decides what is asked: the filters are read in `asked()`, inside this effect, and are what it tracks.
@@ -189,22 +199,19 @@
     refused = null;
     let outcome: Out['RevertedOut'] | null = null;
     try {
-      outcome = await api.send('POST', cellPath(paths.revertOne, { op }), { reason: reason.trim() }, {
-        signal: request.signal,
-      });
+      const written = await write(request, 'POST', cellPath(paths.revertOne, { op }), { reason: reason.trim() });
+      // null: the page went, or this question is nobody's now — nothing is shown, nothing is read again
+      if (written === null) return;
+      if (written.ok) outcome = written.answer;
+      else refused = { op, message: written.message };
     } catch (error) {
-      if (request.signal.aborted) return;
       // what the client throws that is not its one shape is a mistake of the app: thrown back, and the way comes back
-      if (!(error instanceof ApiError)) {
-        if (cancelling === op) cancelling = null;
-        throw error;
-      }
-      refused = { op, message: error.message };
+      if (cancelling === op) cancelling = null;
+      throw error;
     } finally {
       // the page went: its question is nobody's now
       if (request.signal.aborted && cancelling === op) cancelling = null;
     }
-    if (request.signal.aborted) return;
     await readRegistry();
     if (cancelling === op) cancelling = null;
     if (outcome === null) return;
@@ -223,12 +230,12 @@
   }
 
   onDestroy(() => {
-    clearTimeout(timer);
+    typing.stop();
     requests.abort();
   });
 </script>
 
-<h1>{t('nav.decisions')}</h1>
+<h1 tabindex="-1" bind:this={title}>{t('nav.decisions')}</h1>
 
 <form class="filters" aria-label={t('decisions.filters')} onsubmit={enter}>
   <div class="field">
@@ -240,8 +247,8 @@
       value={filters.actor}
       placeholder={t('decisions.actor.placeholder')}
       autocomplete="off"
-      oninput={(event) => typing(event.currentTarget.value)}
-      onchange={(event) => written(event.currentTarget.value)}
+      oninput={(event) => typing.type(event.currentTarget.value)}
+      onchange={(event) => typing.enter(event.currentTarget.value)}
     />
   </div>
   <div class="field">
@@ -272,168 +279,121 @@
 </p>
 
 {#if failed}
-  <p class="failed" role="alert">{t('decisions.failed.title')} <span lang="en">{failed}</span></p>
-{:else if decisions.length > 0}
-  <!-- the rows before stay while a new answer is on its way: the list says it is busy, and is no list at all until something is in it -->
-  <ul class="decisions" aria-label={t('decisions.list')} aria-busy={!read}>
-    {#each decisions as decision (decision.op_id)}
-      {@const word = wordOf(decision.decision)}
-      <li
-        class="decision"
-        class:cancelled={decision.state === 'reverted'}
-        tabindex="-1"
-        bind:this={rows[decision.op_id]}
-      >
-        <p class="what">
-          <b>
-            {#if word}{t(word)}
-            {:else}<span lang="en" dir="auto">{decision.decision}</span>{/if}
-          </b>
-          <span class="label">{t('decisions.proposal')}</span>
-          <a href={noteAddress(decision.proposal)} onclick={navigate}>{shortId(decision.proposal)}</a>
-          {#if decision.target}
-            <span class="label">{t('decisions.target')}</span>
-            <a href={noteAddress(decision.target)} onclick={navigate}>{shortId(decision.target)}</a>
-          {/if}
-        </p>
-        <dl class="facts">
-          <div>
-            <dt>{t('decisions.actor')}</dt>
-            <dd class="actor" dir="auto">{decision.actor}</dd>
-          </div>
-          <div>
-            <dt>{t('decisions.when')}</dt>
-            <dd><time datetime={decision.decided_at}>{momentInWords(decision.decided_at)}</time></dd>
-          </div>
-          {#if decision.reason}
+  <Failed title={t('decisions.failed.title')} message={failed} {again} />
+{/if}
+{#if shown}
+  {#if decisions.length > 0}
+    <!-- the rows before stay while a new answer is on its way: the list says it is busy, and is no list at all until
+         something is in it — and under the alert of a reading that fails, once one landed -->
+    <ul class="decisions" aria-label={t('decisions.list')} aria-busy={!read}>
+      {#each decisions as decision (decision.op_id)}
+        {@const word = wordOf(decision.decision)}
+        <li
+          class="decision"
+          class:cancelled={decision.state === 'reverted'}
+          tabindex="-1"
+          bind:this={rows[decision.op_id]}
+        >
+          <p class="what">
+            <b>
+              {#if word}{t(word)}
+              {:else}<span lang="en" dir="auto">{decision.decision}</span>{/if}
+            </b>
+            <span class="label">{t('decisions.proposal')}</span>
+            <a href={noteAddress(decision.proposal)} onclick={navigate}>{shortId(decision.proposal)}</a>
+            {#if decision.target}
+              <span class="label">{t('decisions.target')}</span>
+              <a href={noteAddress(decision.target)} onclick={navigate}>{shortId(decision.target)}</a>
+            {/if}
+          </p>
+          <dl class="facts">
             <div>
-              <dt>{t('why')}</dt>
-              <dd class="reason" dir="auto">{decision.reason}</dd>
+              <dt>{t('decisions.actor')}</dt>
+              <dd class="actor" dir="auto">{decision.actor}</dd>
             </div>
+            <div>
+              <dt>{t('decisions.when')}</dt>
+              <dd><time datetime={decision.decided_at}>{momentInWords(decision.decided_at)}</time></dd>
+            </div>
+            {#if decision.reason}
+              <div>
+                <dt>{t('why')}</dt>
+                <dd class="reason" dir="auto">{decision.reason}</dd>
+              </div>
+            {/if}
+          </dl>
+          {#if decision.state === 'reverted'}
+            <p class="state">{t('decisions.cancelled')}</p>
+            {#if decision.reverted_by}
+              <!-- which operation cancelled it: the LAST eight characters of its id, as the engine names one — the server's, in English -->
+              <p class="state">{t('decisions.cancelledBy')} <span lang="en">{shortId(decision.reverted_by)}</span></p>
+            {/if}
+          {:else if asking === decision.op_id}
+            <form class="ask" aria-labelledby="decision-ask" onsubmit={(event) => cancelIt(event, decision.op_id)}>
+              <p class="asking" id="decision-ask">{t('decisions.cancel.asking')}</p>
+              <label class="sr-only" for="decision-reason">{t('decisions.cancel.reason')}</label>
+              <input
+                id="decision-reason"
+                bind:this={field}
+                bind:value={reason}
+                type="text"
+                autocomplete="off"
+                onkeydown={(event) => {
+                  if (event.key === 'Escape' && !event.isComposing) {
+                    event.preventDefault();
+                    void keep(decision.op_id);
+                  }
+                }}
+              />
+              <div class="acts">
+                <button
+                  type="submit"
+                  class="button"
+                  disabled={!reason.trim() || cancelling === decision.op_id}
+                  aria-busy={cancelling === decision.op_id}>{t('decisions.cancel.ok')}</button
+                >
+                <button
+                  type="button"
+                  class="button-quiet"
+                  disabled={cancelling === decision.op_id}
+                  onclick={() => void keep(decision.op_id)}
+                >
+                  {t('decisions.cancel.keep')}
+                </button>
+              </div>
+            </form>
+          {:else}
+            <button
+              type="button"
+              class="button-quiet"
+              bind:this={ways[decision.op_id]}
+              onclick={() => void ask(decision.op_id)}>{t('decisions.cancel')}</button
+            >
           {/if}
-        </dl>
-        {#if decision.state === 'reverted'}
-          <p class="state">{t('decisions.cancelled')}</p>
-        {:else if asking === decision.op_id}
-          <form class="ask" aria-labelledby="decision-ask" onsubmit={(event) => cancelIt(event, decision.op_id)}>
-            <p class="asking" id="decision-ask">{t('decisions.cancel.asking')}</p>
-            <label class="sr-only" for="decision-reason">{t('decisions.cancel.reason')}</label>
-            <input
-              id="decision-reason"
-              bind:this={field}
-              bind:value={reason}
-              type="text"
-              autocomplete="off"
-              onkeydown={(event) => {
-                if (event.key === 'Escape' && !event.isComposing) {
-                  event.preventDefault();
-                  void keep(decision.op_id);
-                }
-              }}
-            />
-            <div class="acts">
-              <button
-                type="submit"
-                class="button"
-                disabled={!reason.trim() || cancelling === decision.op_id}
-                aria-busy={cancelling === decision.op_id}>{t('decisions.cancel.ok')}</button
-              >
-              <button
-                type="button"
-                class="button-quiet"
-                disabled={cancelling === decision.op_id}
-                onclick={() => void keep(decision.op_id)}
-              >
-                {t('decisions.cancel.keep')}
-              </button>
-            </div>
-          </form>
-        {:else}
-          <button
-            type="button"
-            class="button-quiet"
-            bind:this={ways[decision.op_id]}
-            onclick={() => void ask(decision.op_id)}>{t('decisions.cancel')}</button
-          >
-        {/if}
-        {#if refused !== null && refused.op === decision.op_id}
-          <!-- the server's words, as they are: English, whatever the language of the page -->
-          <p class="refused" role="alert" lang="en">{refused.message}</p>
-        {/if}
-      </li>
-    {/each}
-  </ul>
-{:else if read}
-  <div class="empty">
-    {#if filtered}
-      <h2>{t('decisions.nothing.title')}</h2>
-      <p><a href="/decisions" onclick={navigate}>{t('filter.clear')}</a></p>
-    {:else}
-      <h2>{t('decisions.empty.title')}</h2>
-      <p>{t('decisions.empty.body')}</p>
-    {/if}
-  </div>
+          {#if refused !== null && refused.op === decision.op_id}
+            <!-- the server's words, as they are: English, whatever the language of the page -->
+            <p class="refused" role="alert" lang="en">{refused.message}</p>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {:else if read}
+    <div class="empty">
+      {#if filtered}
+        <h2>{t('decisions.nothing.title')}</h2>
+        <p><a href="/decisions" onclick={navigate}>{t('filter.clear')}</a></p>
+      {:else}
+        <h2>{t('decisions.empty.title')}</h2>
+        <p>{t('decisions.empty.body')}</p>
+      {/if}
+    </div>
+  {/if}
 {/if}
 
 <!-- the bulk cancellation: a part of this page, in its own file -->
 <Bulk onDone={() => void readRegistry()} />
 
 <style>
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 10px 14px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .field label {
-    color: var(--muted);
-    font-size: 12px;
-  }
-  .field input {
-    box-sizing: border-box;
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-size: 13px;
-  }
-  .field input[type='search'] {
-    width: 220px;
-  }
-  .field input::placeholder {
-    color: var(--muted);
-  }
-  .field input:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 1px;
-  }
-
-  .failed {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .failed span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-
   /* the registry: a decision a row */
   .decisions {
     list-style: none;
@@ -536,30 +496,5 @@
     border-left: 3px solid var(--waiting);
     font-size: 12.5px;
     overflow-wrap: anywhere;
-  }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 20px 12px;
-  }
-  .empty h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-  .empty p {
-    margin: 0;
-    color: var(--muted);
-  }
-  /* a link in text is `--link`: the blue of the brand is a fill */
-  .empty a {
-    color: var(--link);
   }
 </style>

@@ -12,7 +12,10 @@
 // its key in its type, for the client to read the document through it:
 // what the path answers, and what a write to it takes. So a page writes
 // `api.get(cellPath(paths.overview))` and has `OverviewOut`, with no
-// type written twice.
+// type written twice. The query is the document's too (`QueryOf`): the
+// keys of the path's operation(s), typed as the server reads them — a
+// key the operation does not have does not compile, and one it requires
+// cannot be forgotten.
 //
 // What is free by nature is any JSON in the document — the `entry` of an
 // assistant (whatever the client's file holds), the `review` of a
@@ -161,16 +164,41 @@ export function apiPath<P extends ApiPath>(
 export type QueryValue = string | number | boolean | null | undefined;
 
 /**
+ * The query an operation takes, as the document types it — `undefined`
+ * when it takes none (the document writes `query?: never` there). The
+ * key is optional in the operation when no key is required, and required
+ * when one is: matched as it may be.
+ */
+type AskedOf<O> = O extends { parameters: { query?: infer Q } } ? Q : undefined;
+
+/** The queries of several operations as one: a key of either, typed as both read it. */
+type Together<U> = (U extends unknown ? (query: U) => void : never) extends (query: infer Q) => void ? Q : never;
+
+/** What the operations of a path take in the query: `never` for a path whose operations take none. */
+type Asked<P extends ApiPath> = Exclude<{ [V in Verb]: AskedOf<Operation<V, P>> }[Verb], undefined>;
+
+/** The keys of a query, each value also allowed `null` or `undefined` — left out, as `withQuery` does; an optional key stays optional, a required one required. */
+type Loosened<Q> = { [K in keyof Q]: Q[K] | null | undefined };
+
+/**
+ * The query of a path, as the document types it: the keys of its
+ * operation(s), each typed as the server reads it — and also `null` or
+ * `undefined`, which `withQuery` leaves out. A key the server requires
+ * stays required: the call cannot forget it. A path that takes no query
+ * takes none: no key compiles.
+ */
+export type QueryOf<P extends ApiPath> = [Asked<P>] extends [never] ? Record<string, never> : Loosened<Together<Asked<P>>>;
+
+/**
  * `path` with a query string appended. A key whose value is `undefined`
  * or `null` is left out — not asked for; the rest is encoded, as a
- * browser's own `URLSearchParams` does it. The path keeps its type.
+ * browser's own `URLSearchParams` does it. The path keeps its type, and
+ * the query is the path's (`QueryOf`): no key the document does not have.
  */
-export function withQuery<P extends ApiPath>(
-  path: TypedPath<P>,
-  query: Record<string, QueryValue>,
-): TypedPath<P> {
+export function withQuery<P extends ApiPath>(path: TypedPath<P>, query: QueryOf<P>): TypedPath<P> {
   const search = new URLSearchParams();
-  for (const [name, value] of Object.entries(query)) {
+  for (const [name, given] of Object.entries(query)) {
+    const value: QueryValue = given;
     if (value !== undefined && value !== null) search.set(name, String(value));
   }
   const text = search.toString();

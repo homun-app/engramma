@@ -42,7 +42,7 @@
   {#if session.error}
     <p class="why" lang="en">{session.error.message}</p>
   {/if}
-  <button type="button" class="button" onclick={() => session.load()}>{t('unreachable.again')}</button>
+  <button type="button" class="button" onclick={() => session.load()}>{t('again')}</button>
   {#if !failed}
     <p class="way">{t('unreachable.command')}</p>
     <p><code>engramma app</code></p>

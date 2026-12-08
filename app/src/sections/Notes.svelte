@@ -9,8 +9,8 @@
       the Notes, it does not walk through every filter —, and the page
       reads what the address says: an address that says it all shows its
       filters and asks its notes. A filter left empty is never asked. The
-      assistant is asked a moment after the last letter, as the Search's
-      box is; Enter asks at once.
+      assistant is asked a moment after the last letter (`Typing`), as
+      the Search's box is; Enter asks at once.
       The notes come a page at a time: «Load more» asks the page after from
       the cursor the server gave — the last id of the page before — with
       the same filters, and the notes before stay. A note the page after
@@ -21,15 +21,17 @@
       at every filter.
       The tags and the types are secondary calls: when they fail, the
       filters stay, with nothing to choose among. A read that fails says so
-      with the server's words, as a next page that fails says it beside its
-      way; an empty memory and an empty answer each say so. A row is the
-      way to its note.
+      with the server's words, and offers to try again (`Failed`): the
+      notes of the address before are dropped — they answered another
+      question. A next page that fails says it beside its way; an empty
+      memory and an empty answer each say so. A row is the way to its note.
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and a newer one supersedes the older. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
   import NoteCard from '../components/NoteCard.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
@@ -40,11 +42,9 @@
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
+  import { Typing } from '../lib/typing';
 
   type Out = components['schemas'];
-
-  /** How long after the last letter the assistant filter moves: the history is not flooded, the list does not flicker. */
-  const TYPING_MS = 250;
 
   let { query }: { query: PageProps['query'] } = $props();
 
@@ -88,8 +88,10 @@
   /** The tags to choose among, and the types the memory holds: secondary calls, that fail alone. */
   let tags = $state<string[]>([]);
   let types = $state<string[]>([]);
-  /** The assistant filter's timer, while the person types. */
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  let title = $state<HTMLHeadingElement>();
+  /** The pause of the assistant filter: the address is written in place a moment after the last letter. */
+  const typing = new Typing((written) => set({ actor: written }));
 
   /** The day viewed: today — this page looks at no other. */
   const now = Date.now();
@@ -102,7 +104,14 @@
 
   /** The notes the page asks for: the filters, and the page after `cursor` when there is one. */
   function asked(cursor?: string) {
-    return withQuery(cellPath(paths.notes), { ...askedFor, cursor });
+    return withQuery(cellPath(paths.notes), {
+      tag: askedFor.tag,
+      type: askedFor.type,
+      actor: askedFor.actor,
+      since: askedFor.since,
+      until: askedFor.until,
+      cursor,
+    });
   }
 
   /** The first page: it takes the place of whatever was shown. */
@@ -114,12 +123,19 @@
         notes = answer.notes;
         next = answer.next_cursor ?? null;
         read = true;
+        failed = null;
+        // the alert goes with this answer: the title of the page takes the focus it held
+        if (holdsTheFocus()) title?.focus();
       },
       (why) => {
         failed = why;
-        read = true;
       },
     );
+  }
+
+  /** «Try again»: the first page is read again — the same address. The alert goes when the answer lands. */
+  function again(): void {
+    void readPage();
   }
 
   /** The page after, asked from the cursor: its notes follow the ones shown — but a note already shown is left out, listed once. A failure is said beside the way, which comes back. */
@@ -163,23 +179,11 @@
     );
   }
 
-  /** While the person types the assistant, the address is written in place, a moment after the last letter. */
-  function typing(written: string): void {
-    clearTimeout(timer);
-    timer = setTimeout(() => set({ actor: written }), TYPING_MS);
-  }
-
-  /** Left, or entered: asked at once. */
-  function written(value: string): void {
-    clearTimeout(timer);
-    set({ actor: value });
-  }
-
   /** Enter in the filters: the assistant as it stands, now. */
   function enter(event: SubmitEvent & { currentTarget: HTMLFormElement }): void {
     event.preventDefault();
     const field = event.currentTarget.elements.namedItem('actor');
-    if (field instanceof HTMLInputElement) written(field.value);
+    if (field instanceof HTMLInputElement) typing.enter(field.value);
   }
 
   // the address decides what is asked: the filters are read in `asked()`, inside this effect, and are what it tracks.
@@ -216,12 +220,12 @@
   });
 
   onDestroy(() => {
-    clearTimeout(timer);
+    typing.stop();
     requests.abort();
   });
 </script>
 
-<h1>{t('nav.notes')}</h1>
+<h1 tabindex="-1" bind:this={title}>{t('nav.notes')}</h1>
 
 <form class="filters" aria-label={t('notes.filters')} onsubmit={enter}>
   <div class="field">
@@ -251,8 +255,8 @@
       value={filters.actor}
       placeholder={t('notes.actor.placeholder')}
       autocomplete="off"
-      oninput={(event) => typing(event.currentTarget.value)}
-      onchange={(event) => written(event.currentTarget.value)}
+      oninput={(event) => typing.type(event.currentTarget.value)}
+      onchange={(event) => typing.enter(event.currentTarget.value)}
     />
   </div>
   <div class="field">
@@ -278,7 +282,7 @@
 </form>
 
 {#if failed}
-  <p class="failed" role="alert">{t('notes.failed.title')} <span lang="en">{failed}</span></p>
+  <Failed title={t('notes.failed.title')} message={failed} {again} />
 {:else if notes.length > 0}
   <!-- the notes before stay while a new answer is on its way: the list says it is busy, and is no list at all until something is in it -->
   <ul class="notes" aria-label={t('notes.list')} aria-busy={!read}>
@@ -311,62 +315,6 @@
 {/if}
 
 <style>
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 10px 14px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .field label {
-    color: var(--muted);
-    font-size: 12px;
-  }
-  .field select,
-  .field input {
-    box-sizing: border-box;
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-size: 13px;
-  }
-  .field select {
-    max-width: 220px;
-  }
-  .field input[type='search'] {
-    width: 220px;
-  }
-  .field input::placeholder {
-    color: var(--muted);
-  }
-  .field select:focus-visible,
-  .field input:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 1px;
-  }
-
-  .failed {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .failed span,
   .unlisted span {
     color: var(--ink);
     overflow-wrap: anywhere;
@@ -392,25 +340,5 @@
     border-left: 3px solid var(--waiting);
     color: var(--muted);
     font-size: 12.5px;
-  }
-
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 28px 12px;
-  }
-  .empty h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-  .empty p {
-    margin: 0;
-    color: var(--muted);
-  }
-  /* a link in text is `--link`: the blue of the brand is a fill */
-  .empty a {
-    color: var(--link);
   }
 </style>

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// The alert of a failed read (`Failed`): heard as it arrives, with the
+// words of the page and the server's — in English, whatever the language
+// —, and «Try again», which calls the page and nothing else. It knows
+// whether it holds the focus, for a page to move it before the alert goes.
+
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setLang } from '../i18n';
+import Failed, { holdsTheFocus } from './Failed.svelte';
+
+describe('the alert of a failed read', () => {
+  afterEach(() => {
+    setLang('en');
+  });
+
+  it('says what could not be read and why — the server’s words in English —, and offers to try again', async () => {
+    const again = vi.fn();
+    const { container } = render(Failed, {
+      title: 'The queue could not be read.',
+      message: 'the engine could not read the queue',
+      again,
+    });
+
+    // the alert is the whole of it, and it is heard as it arrives
+    const alert = screen.getByRole('alert');
+    expect(container.firstElementChild).toBe(alert);
+    expect(alert.classList.contains('failed')).toBe(true);
+    expect(within(alert).getByText('The queue could not be read.')).toBeTruthy();
+    expect(within(alert).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
+
+    // one way out, under the words: it calls the page, and nothing else
+    const button = within(alert).getByRole('button', { name: 'Try again' });
+    expect(button.getAttribute('type')).toBe('button');
+    expect(within(alert).getAllByRole('button')).toHaveLength(1);
+    expect(again).not.toHaveBeenCalled();
+    await fireEvent.click(button);
+    expect(again).toHaveBeenCalledTimes(1);
+
+    // the words are handed on as they are — the page's in its own language, the server's in English —; the button's are the app's: in Italian, with no reload, the same element
+    setLang('it');
+    flushSync();
+    expect(within(alert).getByText('The queue could not be read.')).toBeTruthy();
+    expect(within(alert).getByRole('button', { name: 'Riprova' })).toBe(button);
+    expect(within(alert).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
+  });
+
+  it('knows whether it holds the focus: on its way out, and only there', () => {
+    render(Failed, {
+      title: 'The queue could not be read.',
+      message: 'the engine could not read the queue',
+      again: () => undefined,
+    });
+    const button = within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' });
+
+    // nothing has the focus: not held
+    expect(holdsTheFocus()).toBe(false);
+    button.focus();
+    expect(holdsTheFocus()).toBe(true);
+    // the focus that went elsewhere — to a field of the page — is not the alert's
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    expect(holdsTheFocus()).toBe(false);
+    field.remove();
+    expect(holdsTheFocus()).toBe(false);
+  });
+});

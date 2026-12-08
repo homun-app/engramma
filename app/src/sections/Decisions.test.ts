@@ -9,7 +9,10 @@
 // even in the page before the preview answered, and a form that changed
 // takes it away — then the second click runs it, signed
 // `user@bulk-revert`, and the report and the list follow; an empty
-// registry says so; the hostile text of the review is text.
+// registry says so; the hostile text of the review is text. A cancelled
+// decision says which operation cancelled it. A read that fails offers
+// «Try again»: the same address, the focus to the title of the page — and
+// after a cancellation the rows stay under the alert.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,7 +23,7 @@ import { paths, withQuery, type TypedPath } from '../api/paths';
 import { DECISIONS, HOSTILE, noteId } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { session } from '../session.svelte';
-import { comeIn, memory, REFUSALS, refusal, stubServer } from '../test/server';
+import { comeIn, memory, refused, REFUSALS, refusal, stubServer } from '../test/server';
 
 /** The registry, one cancellation and the bulk one: addresses of the memory, built as the app builds them — once the session is in. */
 const REGISTRY = (): TypedPath<typeof paths.decisions> => cellPath(paths.decisions);
@@ -608,5 +611,139 @@ describe('Decisions', () => {
     expect(container.querySelector('[onerror], [src]')).toBeNull();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decisions');
     alert.mockRestore();
+  });
+
+  it('a decision that was cancelled says which operation cancelled it: the last eight characters, in English', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/decisions');
+    render(App);
+
+    await screen.findByRole('list', { name: 'The decisions' });
+    const [standing, cancelled] = rows();
+    // the registry says who cancelled it: the id as the app shows it short — the LAST eight characters —, on its own side in English
+    const by = within(cancelled!).getByText(short(401));
+    expect(within(cancelled!).getByText(/^Cancelled by the operation/)).toBeTruthy();
+    expect(by.closest('[lang="en"]')).toBeTruthy();
+    expect(by.textContent).toBe(noteId(401).slice(-8));
+    // a decision that stands is cancelled by nothing
+    expect(within(standing!).queryByText(/^Cancelled by the operation/)).toBeNull();
+  });
+
+  it('a_failed_read_offers_try_again', async () => {
+    comeIn();
+    stubServer([[REGISTRY(), () => refused(500, 'ENGINE', 'the registry could not be read')], ...memory()]);
+    router.go('/decisions');
+    render(App);
+
+    // the alert alone: the page's words, the server's in English —, and the way out in it. The registry and its empty state give way to it; the bulk, outside the list, stays
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The decisions could not be read.');
+    expect(within(said).getByText('the registry could not be read').closest('[lang="en"]')).toBeTruthy();
+    expect(within(said).getByRole('button', { name: 'Try again' }).getAttribute('type')).toBe('button');
+    expect(screen.getAllByRole('alert')).toEqual([said]);
+    expect(screen.queryByRole('list', { name: 'The decisions' })).toBeNull();
+    expect(screen.queryByText('No decision yet')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Cancel many decisions' })).toBeTruthy();
+  });
+
+  it('try_again_asks_the_same_addresses_and_the_focus_goes_to_the_heading', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      // fails once, then answers
+      [REGISTRY(), () => (++readings === 1 ? refused(500, 'ENGINE', 'the registry could not be read') : DECISIONS)],
+      ...memory(),
+    ]);
+    router.go('/decisions');
+    render(App);
+    const said = await screen.findByRole('alert');
+    expect(screen.queryByRole('list', { name: 'The decisions' })).toBeNull();
+
+    // the focus reaches the way out, and presses it
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the same address, once more, and nothing else; the answer lands: the alert goes, the registry is there
+    expect(await screen.findByRole('list', { name: 'The decisions' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(server.asked).toEqual([REGISTRY(), REGISTRY()]);
+    // and the focus went to the title of the page
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('a_failed_re_read_after_a_write_keeps_the_rows_and_the_place', async () => {
+    comeIn();
+    let registry = DECISIONS.decisions;
+    let readings = 0;
+    const server = stubServer([
+      [ONE(), { decision: noteId(301), outcome: 'reverted', proposal: noteId(104) }],
+      [
+        REGISTRY(),
+        () => {
+          readings += 1;
+          // the reading that follows the cancellation fails; the one «Try again» asks answers
+          if (readings === 2) return refused(500, 'ENGINE', 'the registry could not be read');
+          return { decisions: registry };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+    const status = told();
+    const row = rows()[0]!;
+
+    // the cancellation is written, and the reading that follows fails: said by the alert — over the rows, which stay —
+    await fireEvent.click(within(row).getByRole('button', { name: 'Cancel this decision' }));
+    await fireEvent.input(within(row).getByRole('textbox', { name: 'The reason' }), { target: { value: 'a change of mind' } });
+    await fireEvent.click(within(row).getByRole('button', { name: 'Cancel it' }));
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The decisions could not be read.');
+    expect(within(said).getByText('the registry could not be read').closest('[lang="en"]')).toBeTruthy();
+    expect(within(said).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(rows()).toHaveLength(3);
+    expect(times(server, REGISTRY())).toBe(2);
+    // …and the cancellation is said all the same: the question closes, and its row — which stays — takes the focus, as on success
+    await waitFor(() => expect(within(row).queryByRole('textbox')).toBeNull());
+    expect(status.textContent).toBe('The decision is cancelled: its proposal is back in the Queue.');
+    await waitFor(() => expect(document.activeElement).toBe(row));
+
+    // «Try again»: the registry lands as the server has it now — cancelled, and by which operation —; the alert goes
+    registry = registry.map((decision) =>
+      decision.op_id === noteId(301) ? { ...decision, state: 'reverted', reverted_by: noteId(402) } : decision,
+    );
+    await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(times(server, REGISTRY())).toBe(3);
+    expect(within(row).getByText('Cancelled')).toBeTruthy();
+    expect(within(row).getByText(short(402)).closest('[lang="en"]')).toBeTruthy();
+  });
+
+  it('a_failed_read_after_a_change_of_address_shows_the_alert_alone', async () => {
+    comeIn();
+    const server = stubServer([
+      [withQuery(REGISTRY(), { since: '2026-12-04' }), () => refused(500, 'ENGINE', 'the registry could not be read')],
+      ...memory(),
+    ]);
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+    expect(rows()).toHaveLength(3);
+
+    // the filter changes: the read that follows answers another address — when it fails, the rows before are dropped, and the alert stands alone
+    await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-04' } });
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The decisions could not be read.');
+    expect(screen.queryByRole('list', { name: 'The decisions' })).toBeNull();
+    expect(screen.queryByText('No decision yet')).toBeNull();
+    expect(screen.queryByText('No decision answers these filters')).toBeNull();
+    // and nothing else was asked of the registry since the filter changed
+    expect(server.asked).toEqual([REGISTRY(), withQuery(REGISTRY(), { since: '2026-12-04' })]);
   });
 });

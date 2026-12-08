@@ -23,9 +23,14 @@
       a status that was in the page before it had anything to say — a
       reader hears its text change, never its arrival —, and the focus on
       the story's heading, which the loading kept. A refusal is the
-      server's message beside the version, and the way comes back.
+      server's message beside the version, and the way comes back. The
+      write is the one shape every write has (`lib/write.ts`).
       A note that is not there — purged, or never there — is a state, not
       an empty page: the server's words, and the way to the notes.
+      A read the server fails says so with its words, and offers to try
+      again (`Failed`): a first read shows the alert alone; the reading
+      that follows a restore leaves the article under it — the write
+      happened, and its status is said all the same.
       Another note at the same page is read again: the id decides. The
       name of the note is told to the frame (`opened`): the title of the
       tab carries it.
@@ -43,9 +48,11 @@
   import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName, shortId } from '../lib/graph';
   import { Requests } from '../lib/requests';
+  import { write } from '../lib/write';
   import { navigate } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { opened } from '../opened.svelte';
+  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
 
   type Out = components['schemas'];
 
@@ -67,6 +74,12 @@
   /** Why the note could not be read: the server's words, in English — and, when it is not there (404), apart. */
   let failed = $state<string | null>(null);
   let missing = $state<string | null>(null);
+  /** Whether the page holds the server's answer to THIS note: a reading that fails after it — after a restore — leaves the article under the alert. Another note at the same page drops it. */
+  let answered = $state(false);
+  /** Whether the article is drawn: the alert alone before any answer, and under it after one. */
+  const shown = $derived(failed === null || answered);
+  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  let title = $state<HTMLHeadingElement>();
   /** The version whose restore is asked about, if any. */
   let asking = $state<number | null>(null);
   /** Whether a restore is being written. */
@@ -99,24 +112,42 @@
     note !== null && note.status !== 'active' && Object.hasOwn(STATUS, note.status) ? STATUS[note.status]! : null,
   );
 
-  /** Read the note: its story, and the note that corrected it. A 404 is a state of its own — there is no such note —; anything else is a read that failed. */
+  /**
+   * Read the note: its story, and the note that corrected it. A 404 is a
+   * state of its own — there is no such note —; anything else is a read
+   * that failed. What was said of a reading of THIS note that failed
+   * stays until this answer lands: so «Try again» keeps its button in the
+   * page while the answer is on its way. (Another note at the same page
+   * clears it before, below.)
+   */
   async function read(): Promise<void> {
     const request = requests.begin('note');
-    failed = null;
-    missing = null;
     try {
       const answer = await api.get(cellPath(paths.note, { id }), { signal: request.signal });
       if (!request.signal.aborted) {
+        // the alert goes with this answer: the title of the page takes the focus it held
+        const again = holdsTheFocus();
         detail = answer;
+        failed = null;
+        missing = null;
+        answered = true;
         // and the tab carries the note's name
         opened.name = noteName(answer.note);
+        if (again) title?.focus();
       }
     } catch (error) {
       if (request.signal.aborted) return;
       if (!(error instanceof ApiError)) throw error;
-      if (error.status === 404) missing = error.message;
-      else failed = error.message;
+      if (error.status === 404) {
+        missing = error.message;
+        failed = null;
+      } else failed = error.message;
     }
+  }
+
+  /** «Try again»: the note is read again — the same address. The alert goes when the answer lands. */
+  function again(): void {
+    void read();
   }
 
   /** Ask whether to bring a version back: the focus goes to the way out first. */
@@ -146,19 +177,17 @@
     restoring = true;
     refused = null;
     try {
-      await api.send('POST', cellPath(paths.restore, { id }), { version }, { signal: request.signal });
-    } catch (error) {
-      if (request.signal.aborted) return;
-      if (!(error instanceof ApiError)) throw error;
-      refused = { version, message: error.message };
+      const written = await write(request, 'POST', cellPath(paths.restore, { id }), { version });
+      // null: the page went, or another note took its place — nothing is shown, and the page is not read again
+      if (written === null) return;
+      if (!written.ok) refused = { version, message: written.message };
     } finally {
       if (!request.signal.aborted) restoring = false;
     }
-    if (request.signal.aborted) return;
     await keep(version);
     if (refused !== null) return;
     await read();
-    // said once the page has landed: over the story before it would speak of a version the page does not show yet
+    // said once the reading has ended — over the story before it would speak of a version the page does not show yet. When that reading fails the article stays, and the words stand: the write happened
     restored = version;
     // the place is kept: the question and its ways went with the answer; the story's heading stayed, and takes the focus
     await tick();
@@ -173,6 +202,10 @@
     refused = null;
     restored = null;
     opened.name = null;
+    // what was said of the note before — a failure, or that it is not there — is not said of this one, nor is its answer held under an alert
+    failed = null;
+    missing = null;
+    answered = false;
     void read();
     return () => requests.abort();
   });
@@ -183,152 +216,155 @@
   });
 </script>
 
-<h1>{t('nav.note')}</h1>
+<h1 tabindex="-1" bind:this={title}>{t('nav.note')}</h1>
 
 {#if missing}
-  <section class="missing">
+  <section class="empty">
     <h2>{t('note.missing.title')}</h2>
     <p>{t('note.missing.body')} <span lang="en">{missing}</span></p>
     <a href="/notes" onclick={navigate}>{t('note.all')}</a>
   </section>
-{:else if failed}
-  <p class="failed" role="alert">{t('note.failed.title')} <span lang="en">{failed}</span></p>
-{:else if note && detail}
-  <article class="note" class:faded={ended !== null}>
-    <h2 class="name" dir="auto">{noteName(note)}</h2>
-    <p class="text" dir="auto">{note.body}</p>
-    {#if status}
-      <p class="status">{t(status)}</p>
-    {:else if note.status !== 'active'}
-      <!-- a status this page does not know: the engine's word, as it is -->
-      <p class="status" lang="en" dir="auto">{note.status}</p>
-    {/if}
-    {#if ended !== null}
-      <p class="ended">{t('note.noLongerValid', { date: dayInWords(new Date(ended).toISOString()) })}</p>
-    {/if}
-
-    <dl class="facts">
-      <div>
-        <dt>{t('note.type')}</dt>
-        <dd class="type" dir="auto">{note.type}</dd>
-      </div>
-      <div>
-        <dt>{t('note.confidence')}</dt>
-        <dd class="confidence" lang="en" dir="auto">{note.confidence}</dd>
-      </div>
-      <div>
-        <dt>{t('note.source')}</dt>
-        <dd class="source" dir="auto">{note.source}</dd>
-      </div>
-      {#if note.valid_from}
-        <div>
-          <dt>{t('note.validFrom')}</dt>
-          <dd>{momentInWords(note.valid_from)}</dd>
-        </div>
+{:else}
+  {#if failed}
+    <Failed title={t('note.failed.title')} message={failed} {again} />
+  {/if}
+  {#if note && detail && shown}
+    <article class="note" class:faded={ended !== null}>
+      <h2 class="name" dir="auto">{noteName(note)}</h2>
+      <p class="text" dir="auto">{note.body}</p>
+      {#if status}
+        <p class="status">{t(status)}</p>
+      {:else if note.status !== 'active'}
+        <!-- a status this page does not know: the engine's word, as it is -->
+        <p class="status" lang="en" dir="auto">{note.status}</p>
       {/if}
-      {#if note.valid_to}
-        <div>
-          <dt>{t('note.validUntil')}</dt>
-          <dd>{momentInWords(note.valid_to)}</dd>
-        </div>
+      {#if ended !== null}
+        <p class="ended">{t('note.noLongerValid', { date: dayInWords(new Date(ended).toISOString()) })}</p>
       {/if}
-      <div>
-        <dt>{t('note.born')}</dt>
-        <dd><time datetime={note.created_at}>{momentInWords(note.created_at)}</time></dd>
-      </div>
-      <div>
-        <dt>{t('note.changed')}</dt>
-        <dd><time datetime={note.updated_at}>{momentInWords(note.updated_at)}</time></dd>
-      </div>
-    </dl>
 
-    {#if note.tags.length > 0}
-      <ul class="tags">
-        {#each note.tags as tag, at (at)}
-          <li dir="auto">{tag}</li>
-        {/each}
-      </ul>
-    {/if}
+      <dl class="facts">
+        <div>
+          <dt>{t('note.type')}</dt>
+          <dd class="type" dir="auto">{note.type}</dd>
+        </div>
+        <div>
+          <dt>{t('note.confidence')}</dt>
+          <dd class="confidence" lang="en" dir="auto">{note.confidence}</dd>
+        </div>
+        <div>
+          <dt>{t('note.source')}</dt>
+          <dd class="source" dir="auto">{note.source}</dd>
+        </div>
+        {#if note.valid_from}
+          <div>
+            <dt>{t('note.validFrom')}</dt>
+            <dd>{momentInWords(note.valid_from)}</dd>
+          </div>
+        {/if}
+        {#if note.valid_to}
+          <div>
+            <dt>{t('note.validUntil')}</dt>
+            <dd>{momentInWords(note.valid_to)}</dd>
+          </div>
+        {/if}
+        <div>
+          <dt>{t('note.born')}</dt>
+          <dd><time datetime={note.created_at}>{momentInWords(note.created_at)}</time></dd>
+        </div>
+        <div>
+          <dt>{t('note.changed')}</dt>
+          <dd><time datetime={note.updated_at}>{momentInWords(note.updated_at)}</time></dd>
+        </div>
+      </dl>
 
-    {#if detail.superseded_by}
-      <p class="links">
-        {t('note.supersededBy')}
-        <a href={noteAddress(detail.superseded_by)} onclick={navigate}>{shortId(detail.superseded_by)}</a>
-      </p>
-    {/if}
-    {#if note.supersedes.length > 0}
-      <p class="links">
-        {t('note.supersedes')}
-        {#each note.supersedes as corrected, at (at)}
-          {#if at > 0}<span class="sep">, </span>{/if}
-          <a href={noteAddress(corrected)} onclick={navigate}>{shortId(corrected)}</a>
-        {/each}
-      </p>
-    {/if}
-
-    {#if detail.history.length > 0}
-      <section class="story" aria-labelledby="note-story">
-        <!-- the heading takes the focus after a restore: it stays through the loading that follows one -->
-        <h2 id="note-story" tabindex="-1" bind:this={story}>{t('note.story')}</h2>
-        <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
-        <p class="restored" role="status">{restored !== null ? t('note.restore.done', { n: restored }) : ''}</p>
-        <ol class="versions">
-          {#each detail.history as version (version.version)}
-            <li class="version">
-              <h3>{t('note.version', { n: version.version })}</h3>
-              {#if version.note.title}
-                <p class="title cut" dir="auto">{version.note.title}</p>
-              {/if}
-              <p class="text cut" dir="auto">{version.note.body}</p>
-              {#if asking === version.version}
-                <!-- Escape, on either way, leaves the version as it is -->
-                <div
-                  class="ask"
-                  role="group"
-                  aria-labelledby="note-ask-{version.version}"
-                  aria-describedby="note-ask-about-{version.version}"
-                >
-                  <p class="asking" id="note-ask-{version.version}">{t('note.restore.asking', { n: version.version })}</p>
-                  <p class="about" id="note-ask-about-{version.version}">{t('note.restore.body')}</p>
-                  <div class="acts">
-                    <button
-                      type="button"
-                      class="button"
-                      disabled={restoring}
-                      aria-busy={restoring}
-                      onkeydown={(event) => escape(version.version, event)}
-                      onclick={() => void restore(version.version)}>{t('note.restore.ok')}</button
-                    >
-                    <button
-                      type="button"
-                      class="button-quiet"
-                      bind:this={wayOut}
-                      onkeydown={(event) => escape(version.version, event)}
-                      onclick={() => void keep(version.version)}
-                    >
-                      {t('action.cancel')}
-                    </button>
-                  </div>
-                </div>
-              {:else}
-                <button
-                  type="button"
-                  class="button-quiet"
-                  bind:this={ways[version.version]}
-                  disabled={restoring}
-                  onclick={() => void ask(version.version)}>{t('note.restore.ask')}</button
-                >
-              {/if}
-              {#if refused !== null && refused.version === version.version}
-                <!-- the server's words, as they are: English, whatever the language of the page -->
-                <p class="refused" role="alert" lang="en">{refused.message}</p>
-              {/if}
-            </li>
+      {#if note.tags.length > 0}
+        <ul class="tags">
+          {#each note.tags as tag, at (at)}
+            <li class="chip" dir="auto">{tag}</li>
           {/each}
-        </ol>
-      </section>
-    {/if}
-  </article>
+        </ul>
+      {/if}
+
+      {#if detail.superseded_by}
+        <p class="links">
+          {t('note.supersededBy')}
+          <a href={noteAddress(detail.superseded_by)} onclick={navigate}>{shortId(detail.superseded_by)}</a>
+        </p>
+      {/if}
+      {#if note.supersedes.length > 0}
+        <p class="links">
+          {t('note.supersedes')}
+          {#each note.supersedes as corrected, at (at)}
+            {#if at > 0}<span class="sep">, </span>{/if}
+            <a href={noteAddress(corrected)} onclick={navigate}>{shortId(corrected)}</a>
+          {/each}
+        </p>
+      {/if}
+
+      {#if detail.history.length > 0}
+        <section class="story" aria-labelledby="note-story">
+          <!-- the heading takes the focus after a restore: it stays through the loading that follows one -->
+          <h2 id="note-story" tabindex="-1" bind:this={story}>{t('note.story')}</h2>
+          <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
+          <p class="restored" role="status">{restored !== null ? t('note.restore.done', { n: restored }) : ''}</p>
+          <ol class="versions">
+            {#each detail.history as version (version.version)}
+              <li class="version">
+                <h3>{t('note.version', { n: version.version })}</h3>
+                {#if version.note.title}
+                  <p class="title cut" dir="auto">{version.note.title}</p>
+                {/if}
+                <p class="text cut" dir="auto">{version.note.body}</p>
+                {#if asking === version.version}
+                  <!-- Escape, on either way, leaves the version as it is -->
+                  <div
+                    class="ask"
+                    role="group"
+                    aria-labelledby="note-ask-{version.version}"
+                    aria-describedby="note-ask-about-{version.version}"
+                  >
+                    <p class="asking" id="note-ask-{version.version}">{t('note.restore.asking', { n: version.version })}</p>
+                    <p class="about" id="note-ask-about-{version.version}">{t('note.restore.body')}</p>
+                    <div class="acts">
+                      <button
+                        type="button"
+                        class="button"
+                        disabled={restoring}
+                        aria-busy={restoring}
+                        onkeydown={(event) => escape(version.version, event)}
+                        onclick={() => void restore(version.version)}>{t('note.restore.ok')}</button
+                      >
+                      <button
+                        type="button"
+                        class="button-quiet"
+                        bind:this={wayOut}
+                        onkeydown={(event) => escape(version.version, event)}
+                        onclick={() => void keep(version.version)}
+                      >
+                        {t('action.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                {:else}
+                  <button
+                    type="button"
+                    class="button-quiet"
+                    bind:this={ways[version.version]}
+                    disabled={restoring}
+                    onclick={() => void ask(version.version)}>{t('note.restore.ask')}</button
+                  >
+                {/if}
+                {#if refused !== null && refused.version === version.version}
+                  <!-- the server's words, as they are: English, whatever the language of the page -->
+                  <p class="refused" role="alert" lang="en">{refused.message}</p>
+                {/if}
+              </li>
+            {/each}
+          </ol>
+        </section>
+      {/if}
+    </article>
+  {/if}
 {/if}
 
 <style>
@@ -417,17 +453,6 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .tags li {
-    margin: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-    padding: 2px 9px;
-    border-radius: 12px;
-    background: var(--paper-light);
-    color: var(--ink);
-    font-size: 11.5px;
-    overflow-wrap: anywhere;
-  }
 
   /* a link in text is `--link`: the blue of the brand is a fill */
   .links,
@@ -507,10 +532,8 @@
   .ask .about {
     color: var(--muted);
   }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+  /* the ways — the one block a question holds — stand a little lower than its words */
+  .ask > div {
     margin-top: 2px;
   }
   .refused {
@@ -519,43 +542,5 @@
     border-left: 3px solid var(--waiting);
     font-size: 12.5px;
     overflow-wrap: anywhere;
-  }
-
-  .failed {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .failed span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-
-  /* a note that is not there: a state, with the way back */
-  .missing {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 28px 12px;
-  }
-  .missing h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-  .missing p {
-    margin: 0;
-    max-width: 64ch;
-    color: var(--muted);
-  }
-  .missing span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-  .missing a {
-    color: var(--link);
   }
 </style>

@@ -24,16 +24,19 @@
       the server would say so; when it refuses all the same, its words are
       shown.
       A part of the page of Decisions, which grew past one file: the
-      registry and one cancellation stayed in `Decisions.svelte`. -->
+      registry and one cancellation stayed in `Decisions.svelte`. Both
+      write through the one shape of a write (`lib/write.ts`); what a
+      refusal of the bulk looks like stayed here — words alone in the
+      alert, for the form stays and its way is pressed again. -->
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { ApiError, api } from '../../api/client';
   import { cellPath } from '../../api/cell';
   import { paths } from '../../api/paths';
   import type { components } from '../../api/schema';
   import { t, tCount } from '../../i18n';
   import { Requests } from '../../lib/requests';
+  import { write } from '../../lib/write';
 
   type Out = components['schemas'];
 
@@ -92,31 +95,24 @@
     writing = dryRun ? 'preview' : 'run';
     failedMany = null;
     try {
-      const answer = await api.send(
-        'POST',
-        cellPath(paths.revertMany),
-        { ...bulk, dry_run: dryRun },
-        { signal: request.signal },
-      );
-      if (request.signal.aborted) return;
-      // the confirm comes only from an answer that says itself a preview: the server's own word that nothing moved
-      if (dryRun && answer.dry_run) {
-        preview = answer;
+      const written = await write(request, 'POST', cellPath(paths.revertMany), { ...bulk, dry_run: dryRun });
+      // null: the page went, or a newer write superseded this one — nothing is shown, nothing is read again
+      if (written === null) return;
+      if (!written.ok) {
+        failedMany = written.message;
+      } else if (dryRun && written.answer.dry_run) {
+        // the confirm comes only from an answer that says itself a preview: the server's own word that nothing moved
+        preview = written.answer;
         report = null;
-        told = { would: true, count: answer.reverted };
+        told = { would: true, count: written.answer.reverted };
       } else if (!dryRun) {
-        report = answer;
+        report = written.answer;
         preview = null;
-        told = { would: false, count: answer.reverted };
+        told = { would: false, count: written.answer.reverted };
       }
-    } catch (error) {
-      if (request.signal.aborted) return;
-      if (!(error instanceof ApiError)) throw error;
-      failedMany = error.message;
     } finally {
       if (!request.signal.aborted) writing = null;
     }
-    if (request.signal.aborted) return;
     if (report === null) return;
     // a run for real ended well: the page reads the registry again
     onDone();
@@ -217,51 +213,6 @@
 </section>
 
 <style>
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .field label {
-    color: var(--muted);
-    font-size: 12px;
-  }
-  .field input {
-    box-sizing: border-box;
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-size: 13px;
-  }
-  .field input[type='text'] {
-    width: 220px;
-  }
-  .field input::placeholder {
-    color: var(--muted);
-  }
-  .field input:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 1px;
-  }
-
-  .failed {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .failed span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-
   /* many at once */
   .bulk {
     display: flex;

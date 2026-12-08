@@ -6,8 +6,10 @@
       and why, how sure it is, what it is, the text it would replace when it
       corrects a thing, and the words of an automatic review that did not
       decide — the confidence in the engine's own word, said in English on
-      its own side, as the error of a review is. Nothing in it says
-      «proposal»: a row is what the page built.
+      its own side, as the error of a review is (that line is `undecided`:
+      `.failed` is the alert of a read that failed, every page's in
+      `theme.css`, and no row wears it). Nothing in it says «proposal»: a
+      row is what the page built.
       The list around the rows is the page's too — it wraps these `<li>` in
       the `<ul>` it names, and it is the page that marks the row a reader
       should look at (`aria-current`: the shortcuts are the page's); the row
@@ -159,7 +161,7 @@
     <p class="meta">
       <span class="who" dir="auto">{item.who}</span>
       {#if item.correction}<span class="what">{t('queue.correction')}</span>{/if}
-      {#if item.kind}<span class="kind" dir="auto">{item.kind}</span>{/if}
+      {#if item.kind}<span class="kind chip" dir="auto">{item.kind}</span>{/if}
     </p>
     {#if item.why}
       <p class="why"><span class="label">{t('why.inline')}</span> <span class="reason" dir="auto">{item.why}</span></p>
@@ -176,7 +178,7 @@
     {/if}
     {#if item.reviewError}
       <!-- the engine's words, as they are: English, whatever the language of the page -->
-      <p class="failed">
+      <p class="undecided">
         <span class="label">{t('queue.reviewFailed')}</span>
         <span class="review cut" lang="en" dir="auto">{item.reviewError}</span>
       </p>
@@ -299,7 +301,7 @@
   .why,
   .confidence,
   .was,
-  .failed,
+  .undecided,
   .refused {
     margin: 0;
     color: var(--muted);
@@ -316,18 +318,9 @@
     content: '·';
     margin-right: 6px;
   }
-  .kind {
-    max-width: 100%;
-    box-sizing: border-box;
-    padding: 1px 9px;
-    border-radius: 12px;
-    background: var(--paper-light);
-    color: var(--ink);
-    font-size: 11.5px;
-  }
-  /* the memory's text on its own side, under the label that says what it is */
+  /* the memory's text on its own side, under the label that says what it is — and the words of a review that did not decide */
   .was,
-  .failed {
+  .undecided {
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -342,17 +335,15 @@
     color: var(--muted);
     font-size: 12px;
   }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+  /* the ways of a row stand lower — and so does the text opened, that holds its ways: said by what contains them, the row and the text. (The row of ways itself is the global `.acts`.) */
+  .row > div,
+  .edit > div {
     margin-top: 4px;
   }
   .edit {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin-top: 4px;
   }
   .edit textarea {
     box-sizing: border-box;

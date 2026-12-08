@@ -7,7 +7,8 @@
 // to bring it back, which asks first and sends the version; a refusal is
 // the server's message beside the version, and the way comes back; a note
 // that is not there is a state, not an empty page; the hostile text of the
-// review is text.
+// review is text. A read that fails offers «Try again»: the same address,
+// and the focus goes to the title of the page.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import App from '../App.svelte';
@@ -347,6 +348,108 @@ describe('the page of a note', () => {
     expect(said.textContent).toContain('The note could not be read.');
     expect(within(said).getByText('the engine could not read the note').closest('[lang="en"]')).toBeTruthy();
     expect(document.querySelector('article.note')).toBeNull();
+  });
+
+  it('a_failed_read_offers_try_again', async () => {
+    comeIn();
+    stubServer([[at(MARCH.id), () => refused(500, 'ENGINE', 'the engine could not read the note')], ...memory()]);
+    show(MARCH.id);
+
+    // the alert alone: the page's words, the server's in English —, and the way out in it
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The note could not be read.');
+    expect(within(said).getByText('the engine could not read the note').closest('[lang="en"]')).toBeTruthy();
+    expect(within(said).getByRole('button', { name: 'Try again' }).getAttribute('type')).toBe('button');
+    expect(screen.getAllByRole('alert')).toEqual([said]);
+    expect(document.querySelector('article.note')).toBeNull();
+    // a note that is not there is a state, not a failure: its way is the one to the notes
+    expect(screen.queryByText('There is no note here')).toBeNull();
+  });
+
+  it('try_again_asks_the_same_addresses_and_the_focus_goes_to_the_heading', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      // fails once, then answers
+      [at(MARCH.id), () => (++readings === 1 ? refused(500, 'ENGINE', 'the engine could not read the note') : STORY)],
+      ...memory(),
+    ]);
+    show(MARCH.id);
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The note could not be read.');
+
+    // the focus reaches the way out, and presses it
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the same address, once more, and nothing else; the answer lands: the alert goes, the note is there
+    expect(await screen.findByRole('heading', { level: 2, name: 'The versions before' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(server.asked).toEqual([at(MARCH.id), at(MARCH.id)]);
+    // and the focus went to the title of the page
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('a_failed_re_read_after_a_write_keeps_the_rows_and_the_place', async () => {
+    comeIn();
+    let reads = 0;
+    const server = stubServer([
+      [restore(FEBRUARY.id), { ok: FEBRUARY.id }],
+      // the first read answers; the one after the restore fails
+      [
+        at(FEBRUARY.id),
+        () => {
+          reads += 1;
+          return reads === 1 ? CORRECTED : refused(500, 'ENGINE', 'the engine could not read the note');
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    show(FEBRUARY.id);
+    const way = await screen.findByRole('button', { name: 'Restore this version' });
+    // the status is in the page before it has anything to say; the article and the story's heading are there to stay
+    const status = screen.getByRole('status');
+    const story = screen.getByRole('heading', { level: 2, name: 'The versions before' });
+    const note = article();
+    expect(status.textContent).toBe('');
+
+    await fireEvent.click(way);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+
+    // the restore is written, and the reading that follows fails: said by the alert — over the article, which stays —
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The note could not be read.');
+    expect(within(said).getByText('the engine could not read the note').closest('[lang="en"]')).toBeTruthy();
+    expect(within(said).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(article()).toBe(note);
+    expect(times(server, restore(FEBRUARY.id))).toBe(1);
+    expect(times(server, at(FEBRUARY.id))).toBe(2);
+    // …and the status still says what came back — the write happened —, and the focus went to the story's heading, as on success
+    await waitFor(() => expect(status.textContent).toBe('Version 1 is back.'));
+    expect(screen.getByRole('status')).toBe(status);
+    expect(screen.getByRole('heading', { level: 2, name: 'The versions before' })).toBe(story);
+    await waitFor(() => expect(document.activeElement).toBe(story));
+  });
+
+  it('a failed read that follows another note shows the alert alone: the note before answered another address', async () => {
+    comeIn();
+    stubServer([[at(MARCH.id), () => refused(500, 'ENGINE', 'the engine could not read the note')], ...memory()]);
+    router.go(`/notes/${FEBRUARY.id}`);
+    render(App);
+    await screen.findByText('Corrected by');
+
+    // the way to the note that corrected it is a step inside the same page: that note cannot be read
+    await fireEvent.click(screen.getByRole('link', { name: SHORT }));
+    expect(window.location.pathname).toBe(`/notes/${MARCH.id}`);
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toContain('The note could not be read.');
+    // the note before is not held under the alert: it was another note's page
+    expect(document.querySelector('article.note')).toBeNull();
+    expect(screen.queryByText('Corrected by')).toBeNull();
   });
 
   it('the note says what it is: its text as it was written, its type, how sure, who wrote it, when it holds, and its tags', async () => {

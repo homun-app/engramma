@@ -55,6 +55,8 @@ Everything goes one way; nothing comes back.
   and owns the navigation: `router.go(url)` and `navigate(event)`, the handler of
   every link of the app. The query of the address lives here too (`router.query`),
   and is handed to the page with the path: a page never reads `window.location`.
+  No page reads `router.query` by key today — each takes `query` as it is handed
+  it —; it stays for the pages to come.
   `go(url, { replace: true })` writes the entry in place, for a box a person types
   in and for a line that moves; every link and every Enter push.
 - **The Search** (`src/sections/Search.svelte`) is one page, and its address says
@@ -104,6 +106,12 @@ Everything goes one way; nothing comes back.
 - **The rail knows where the person is**: an entry is in view
   (`aria-current="page"`) when the page shown is its own or a page within
   its section — `within` in the registry: a note is of Notes.
+- **The label of an entry closes at the click**: the entry survives the
+  navigation, and a label that stayed would cover the text of the page that
+  came. The label takes no pointer (`pointer-events: none`: the hover ends at
+  the icon, never on the label), and a click — the mouse's, or Enter on the
+  link — marks the entry `quiet` until the pointer comes back or the focus
+  leaves it.
 - **A page** is handed where it is: the frame renders
   `<Page section={route.section} params={route.params} query={route.query} />`.
   A page takes what it needs of `PageProps` and imports neither the router nor
@@ -120,7 +128,11 @@ Everything goes one way; nothing comes back.
   (`cellPath(paths.note, { id })`: a missing `id` does not compile), and the path
   built carries its answer: `api.get(cellPath(paths.overview))` is `OverviewOut`,
   and `api.send` takes the body the document says. `withQuery(path, { limit: 24 })`
-  appends the query, and leaves out a value that is `undefined` or `null`. A path
+  appends the query, and leaves out a value that is `undefined` or `null`. The
+  query is the path's too (`QueryOf`): its keys are the ones the document gives
+  the path's operation, typed as the server reads them — a key the document
+  does not have does not compile, and one the server requires cannot be
+  forgotten (`withQuery(cellPath(paths.search), { limit: 24 })` is red). A path
   of the document typed by hand (`api.get('/api/v1/capabilities')`) still
   compiles — as an untyped address, answering `unknown` — so this is a rule of
   the review, not of the compiler: never in a page, only the constants.
@@ -229,11 +241,49 @@ two files.
   any modifier, and when a key is held down; Enter on a button, a link or a
   field is the browser's own. The current item is marked (`aria-current`),
   said by a status, and brought into view.
+- **A read that fails says so, and offers «Try again»**
+  (`src/components/Failed.svelte`): one alert — `role="alert"`, the page's words,
+  the server's in English — with the way out in it. Every read a page can fail
+  offers it: the primary reads of the Home, the Search, the Queue, the Notes, the
+  page of a note and the Decisions, and the list of the Search when it fails
+  alone under a map that was drawn. What the page holds stays under the alert,
+  by three cases:
+  - a **first** read that fails shows the alert alone — there is nothing to hold;
+  - the **re-read after a write** that fails (a decision, a restore, a
+    cancellation) keeps the last good answer under the alert — the rows, the
+    article — and the focus where it was: in the Queue the row keeps its place
+    as after a good re-read; after a restore the status still says what came
+    back, for the write happened;
+  - a read that **follows a change of the address** drops what was held — it
+    answered another address — and shows the alert alone.
+  «Try again» asks the same reads at the same addresses; when the answer lands
+  the alert goes, and the focus it held goes to the page's heading
+  (`<h1 tabindex="-1">`) — in the Queue, to the row that keeps the place. A 404
+  of a note is a state, not a failure; the refusal of a write stays beside its
+  form, whose way is pressed again.
 - **A button is `.button`, or `.button-quiet`**, written once in `src/theme.css`
   — the primary is the ink of the brand and carries the page's colour, the quiet
   one carries the ink on the mockup's light; both with the focus ring. A page
   uses them, never copies a button: the CSP forbids sharing a component's style,
   so the global stylesheet is the one place a button can be shared from.
+- **The blocks every page shares are written once too, in `src/theme.css`**, and
+  a page uses the class: `.failed` (the alert of a read that failed; `.again` is
+  the one with the way out, a column), `.empty` (nothing to show; `.center` is
+  the Home's, `.flush` the frame's own 404), `.field` (a field of a filter),
+  `.filters` (their form), `.acts` (the row of the ways), `.chip` (a tag, a
+  type). A component's `<style>` names none of them — a test reads every one
+  under `src` (`src/source.test.ts`). What varies by design stays each page's.
+- **A text filter has the pause** (`src/lib/typing.ts`): a letter typed moves
+  the page `TYPING_MS` after the last one, Enter moves it at once and forgets
+  the pause, and a page that goes ends it (`stop()`). What a move means is the
+  page's: the Notes and the Decisions replace the address, the Search's box
+  replaces it on a pause and pushes a step on Enter.
+- **A write has one shape** (`src/lib/write.ts`): `write(request, method, path,
+  body)` answers the document's answer, the server's refusal in its words, or
+  `null` when the request no longer counts — aborted before or after the call:
+  nothing is shown, nothing is read again. What the client throws that is not
+  its one shape is thrown back. The busy state is the page's — a set of ids, a
+  boolean, an operation, a preview or a run, by design — and the page clears it.
 - **Every visible string is in two places**, `src/i18n/en.json` and
   `src/i18n/it.json`, under the same key: a test compares them. The language is the
   system's at the first start, then the one kept in `localStorage`. A count is
@@ -286,7 +336,8 @@ two files.
   `"dark"` on `<html>`. `light-dark()` is baseline since 2024 (Chrome 123, Safari
   17.5, Firefox 120), which is why the source is written this way; the build
   downgrades it for older browsers (Lightning CSS, on Vite's default CSS target),
-  so a browser of any age gets the page with its colours.
+  so a browser older than that gets the page with its colours all the same. Of
+  the script it says nothing: its floor is Vite's own target, as right below.
 - **The floor of the browsers.** `light-dark()` sets none: the build downgrades
   it. Two things of the script are guarded too, so that the page lives without
   them — and each guard gives something up:
@@ -317,17 +368,17 @@ two files.
 | `src/router.svelte.ts` | the router and the navigation, on the History API |
 | `src/session.svelte.ts` | the session: `loading`, `ready`, `expired`, `unreachable` |
 | `src/api/client.ts` | the one client of the API, `ApiError`, the deadline of a request |
-| `src/api/paths.ts` | `paths`: the paths of the document, named — and `apiPath`, `withQuery` |
+| `src/api/paths.ts` | `paths`: the paths of the document, named — and `apiPath`, `withQuery` (its keys typed from the document: `QueryOf`) |
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
 | `src/i18n/` | `t`, `tCount` (a count, in its plural), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
-| `src/theme.css` | the variables of the theme, `.sr-only`, and the two buttons |
+| `src/theme.css` | the variables of the theme, `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `fixtures.ts` (the fake answers of the tests) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
 | `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed), `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
 | `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

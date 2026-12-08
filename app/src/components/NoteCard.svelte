@@ -56,11 +56,11 @@
   {#if note.tags.length > 0}
     <ul class="tags">
       {#each note.tags as tag, at (at)}
-        <li dir="auto">{tag}</li>
+        <li class="chip" dir="auto">{tag}</li>
       {/each}
     </ul>
   {/if}
-  <p class="type" dir="auto">{note.type}</p>
+  <p class="type chip" dir="auto">{note.type}</p>
 </article>
 
 <style>
@@ -140,18 +140,7 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .tags li,
-  .type {
-    margin: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-    padding: 2px 9px;
-    border-radius: 12px;
-    background: var(--paper-light);
-    color: var(--ink);
-    font-size: 11.5px;
-    overflow-wrap: anywhere;
-  }
+  /* a tag and the type are chips — the global `.chip`; the type stands alone, on its own line */
   .type {
     align-self: flex-start;
   }

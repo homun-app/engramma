@@ -15,7 +15,14 @@
       of two senses, which knows nothing of a proposal: the page builds
       them from the answer, names the list around them, and hands the page's
       own helper to their buttons. How many wait is told to the rail
-      (`waiting`): its orange dot reads it.
+      (`waiting`): its orange dot reads it. After a decision the page says
+      what was done, and how many wait — by a status that is in the page
+      before it has anything to say, once the list is read again —, and
+      the focus goes to the heading of the panel when the row that held
+      it left.
+      A read the server fails says so with its words, and offers to try
+      again (`Failed`): the three primary reads share one alert, and what
+      the page holds stays under it.
       The page is handed where it is: its section names the id of the page's
       search box, and nothing else of it is needed. The one thing it reads
       back is the registry, inside a function and never while it loads: the
@@ -23,9 +30,10 @@
       this page's. -->
 
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   // the component under another name: `Map` here would shadow the map of the language, and the page builds one
   import MemoryMap from '../components/Map.svelte';
+  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
   import QueueList from '../components/QueueList.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import { api } from '../api/client';
@@ -44,6 +52,8 @@
   import { waiting } from '../waiting.svelte';
 
   type Out = components['schemas'];
+  /** The three primary reads of the page: each fails alone, and one alert says the first of them. */
+  type Read = 'overview' | 'islands' | 'proposals';
 
   let { section }: { section: Section } = $props();
   /** The id of the page's search box, named after its section: two pages never share one. */
@@ -67,13 +77,26 @@
   let assistants = $state<number | null>(null);
   /** How many devices the memory reaches; null until the server said. */
   let devices = $state<number | null>(null);
-  /** Why the memory could not be read: the server's words, in English. */
-  let failed = $state<string | null>(null);
+  /** Why the memory could not be read, by read: the server's words, in English. A read clears its own when it lands; what the others said stays. */
+  const failedBy = $state<Record<Read, string | null>>({ overview: null, islands: null, proposals: null });
+  /** The first of those: one alert says it. */
+  const failed = $derived(failedBy.overview ?? failedBy.islands ?? failedBy.proposals);
+  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  let title = $state<HTMLHeadingElement>();
   /** A secondary call that fails says nothing: its part is taken away, never the page. */
   const quiet = (): void => undefined;
 
-  /** The decisions of the page: after each — taken, or refused — the proposals are read again. */
-  const decisions = new Decisions(() => void readProposals());
+  /** The decisions of the page: after each — taken, or refused — the proposals are read again. The page keeps that reading, to wait for it before it speaks. */
+  let reread: Promise<void> = Promise.resolve();
+  const decisions = new Decisions(() => {
+    reread = readProposals();
+  });
+
+  /** A primary read landed: what it said of a failure is no more — and if that was the alert, the title of the page takes the focus it held. */
+  function landed(read: Read): void {
+    failedBy[read] = null;
+    if (failed === null && holdsTheFocus()) title?.focus();
+  }
 
   function readOverview(): Promise<void> {
     const since = new Date(Date.now() - WEEK).toISOString().slice(0, 10);
@@ -82,9 +105,10 @@
       (signal) => api.get(withQuery(cellPath(paths.overview), { since }), { signal }),
       (answer) => {
         overview = answer;
+        landed('overview');
       },
       (why) => {
-        failed = why;
+        failedBy.overview = why;
       },
     );
   }
@@ -95,9 +119,10 @@
       (signal) => api.get(withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), { signal }),
       (answer) => {
         islands = answer;
+        landed('islands');
       },
       (why) => {
-        failed = why;
+        failedBy.islands = why;
       },
     );
   }
@@ -108,13 +133,21 @@
       (signal) => api.get(cellPath(paths.proposals), { signal }),
       (answer) => {
         proposals = answer.proposals;
+        landed('proposals');
         // and the rail's dot knows how many wait
         waiting.queue = answer.proposals.length;
       },
       (why) => {
-        failed = why;
+        failedBy.proposals = why;
       },
     );
+  }
+
+  /** «Try again»: the three primary reads are asked again — the same addresses. An alert goes when its read lands, and the focus it held goes to the title of the page; a read that fails again keeps it there. */
+  function again(): void {
+    void readOverview();
+    void readIslands();
+    void readProposals();
   }
 
   function readUpdate(): Promise<void> {
@@ -198,25 +231,67 @@
   /** The helper's state, in the component's terms. */
   const busy = $derived(new Set(decisions.busy));
   const errors = $derived(new Map(Object.entries(decisions.refused)));
+  /** The list of what waits, and the heading of its panel: the heading takes the focus when the row that held it leaves with its decision. */
+  let list = $state<HTMLUListElement>();
+  let waitingTitle = $state<HTMLHeadingElement>();
+  /** What the server did of the last decision, once the reading that followed has ended: said by a status that is in the page before it has anything to say. `counted`: whether the server said how many wait — a reading that failed leaves the count of before, which is not said. */
+  let done = $state<{ decision: Decision; counted: boolean } | null>(null);
+  /** What the status says: what was done, and how many wait when the server said it. */
+  const told = $derived.by(() => {
+    if (done === null) return '';
+    const what = t(done.decision === 'accept' ? 'home.decision.accepted' : 'home.decision.rejected');
+    return done.counted ? t('home.decision.counted', { what, count: waitingSaid }) : what;
+  });
 
-  /** A button of a row: the page's own helper takes the decision, with the page's signal. A row whose write is in flight is left alone — to begin its request again is to abort the write on the road. */
+  /** The focus fell with an element that left: nothing holds it now. */
+  function fallen(): boolean {
+    const focus = document.activeElement;
+    return focus === null || focus === document.body || !focus.isConnected;
+  }
+
+  /**
+   * A button of a row: the page's own helper takes the decision, with the
+   * page's signal. A row whose write is in flight is left alone — to
+   * begin its request again is to abort the write on the road. The page
+   * waits for the reading that follows the decision, then says what was
+   * done (`said`).
+   */
   function act(item: QueueItem, decision: Decision, payload?: QueuePayload): void {
     if (decisions.isBusy(item.id)) return;
-    void decisions.take(item.id, decision, { ...payload, signal: requests.begin(`decision:${item.id}`).signal });
+    const signal = requests.begin(`decision:${item.id}`).signal;
+    // what holds the focus inside the list, if anything: when its row leaves with its decision, the heading of the panel takes the focus
+    const pressed = list?.contains(document.activeElement) ? document.activeElement : null;
+    void decisions
+      .take(item.id, decision, { ...payload, signal })
+      // the helper has begun the reading that follows: it is waited for, so what is said is never the count of before
+      .then(() => reread)
+      .then(() => tick())
+      .then(() => said(item, decision, signal, pressed));
+  }
+
+  /**
+   * The reading that followed a decision has ended: what the server did
+   * is said by the status — and how many wait, when the server said it —,
+   * and the focus goes to the heading of the panel when the row that held
+   * it left. A refusal says nothing here: the alert beside the row does.
+   * Nor does a page that stopped waiting.
+   */
+  function said(item: QueueItem, decision: Decision, signal: AbortSignal, pressed: Element | null): void {
+    if (signal.aborted || Object.hasOwn(decisions.refused, item.id)) return;
+    done = { decision, counted: failedBy.proposals === null };
+    if (pressed !== null && !pressed.isConnected && fallen()) waitingTitle?.focus();
   }
 </script>
 
-<h1>{t('home.title')}</h1>
+<h1 tabindex="-1" bind:this={title}>{t('home.title')}</h1>
 
 {#if failed}
-  <p class="failed" role="alert">
-    {t('home.failed.title')} <span lang="en">{failed}</span>
-  </p>
+  <Failed title={t('home.failed.title')} message={failed} {again} />
 {/if}
 
 <section class="hero">
   {#if empty}
-    <div class="empty">
+    <div class="empty center">
       <h2>{t('home.empty.title')}</h2>
       <p>{t('home.empty.body')}</p>
       <p><code>engramma connect</code></p>
@@ -231,10 +306,13 @@
 
 <div class="row">
   <section class="panel" aria-labelledby="waiting-title">
-    <h2 id="waiting-title">{waitingSaid}</h2>
+    <!-- it takes the focus when a decision takes away the row that held it -->
+    <h2 id="waiting-title" tabindex="-1" bind:this={waitingTitle}>{waitingSaid}</h2>
+    <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
+    <p class="sr-only" role="status">{told}</p>
     {#if proposals.length > 0}
       <!-- the list is the page's, and its name; the rows are the component's: the first two can be decided from here -->
-      <ul class="proposals" aria-label={t('queue.list')}>
+      <ul class="proposals" aria-label={t('queue.list')} bind:this={list}>
         <QueueList items={items.slice(0, FIRST)} actions={DECIDE} {busy} {errors} onAction={act} />
         <QueueList items={items.slice(FIRST, SHOWN)} actions={[]} {busy} {errors} onAction={act} />
       </ul>
@@ -262,19 +340,6 @@
 </div>
 
 <style>
-  .failed {
-    margin: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--muted);
-  }
-  .failed span {
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-
   /* the hero: the map over the wash of the brand, the big search under it */
   .hero {
     display: flex;
@@ -289,31 +354,6 @@
     width: 100%;
     max-width: 560px;
     margin: 0 auto;
-  }
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 28px 12px;
-    text-align: center;
-  }
-  .empty h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-  .empty p {
-    margin: 0;
-    max-width: 48ch;
-    color: var(--muted);
-  }
-  .empty code {
-    padding: 7px 14px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    color: var(--ink);
-    font-size: 14px;
   }
   .row {
     display: grid;
