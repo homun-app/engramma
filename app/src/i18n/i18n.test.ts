@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The strings of the app: the two languages hold the same keys, `t`
-// interpolates, and the language follows the system at the first start
-// and the person's choice from then on.
+// The strings of the app: the two languages hold the same keys and the
+// same `{name}` holes, `t` interpolates, and the language follows the
+// system at the first start and the person's choice from then on.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from './en.json';
 import italian from './it.json';
 import { t } from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
+import type { Key } from './index';
+
+/** The `{name}` holes of a string, each once, as it spells them. */
+const holes = (template: string): string[] => [...new Set(template.match(/\{(\w+)\}/g) ?? [])];
 
 describe('the strings of the app', () => {
   afterEach(() => {
@@ -20,6 +24,11 @@ describe('the strings of the app', () => {
     expect(Object.keys(italian).sort()).toEqual(Object.keys(en).sort());
     for (const [key, value] of Object.entries(en)) {
       expect(value.trim(), `en · ${key}`).not.toBe('');
+      // and the holes, key by key: `t` is untyped there, so a string that
+      // loses its `{name}` in a language — or gains one — is red here
+      expect(holes(italian[key as Key]), `it · ${key}: the {name} holes`).toEqual(
+        holes(value),
+      );
     }
     for (const [key, value] of Object.entries(italian)) {
       expect(value.trim(), `it · ${key}`).not.toBe('');
@@ -52,6 +61,11 @@ describe('the strings of the app', () => {
   });
 
   it('a hole without its parameter is left as it is', () => {
+    // and said on the console while the app runs in development — under
+    // vitest it does: spied here, so the log stays clean and the words
+    // are read once
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
     expect(t('placeholder.body')).toBe('{name} is not built in this version yet.');
     expect(t('notFound.body', { name: 'a hole of another string' })).toBe(
       'No page of the app lives at {path}.',
@@ -60,6 +74,14 @@ describe('the strings of the app', () => {
     expect(t('placeholder.body', Object.create({ name: 'inherited' }))).toBe(
       '{name} is not built in this version yet.',
     );
+    // a filled hole says nothing: the three above, each once, in their order
+    expect(warn.mock.calls.map(([said]) => said)).toEqual([
+      't(placeholder.body): no parameter for {name} — the string keeps it',
+      't(notFound.body): no parameter for {path} — the string keeps it',
+      't(placeholder.body): no parameter for {name} — the string keeps it',
+    ]);
+
+    warn.mockRestore();
   });
 
   it('a kept value that is no language is no choice: the system decides', async () => {

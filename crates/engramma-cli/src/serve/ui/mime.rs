@@ -15,7 +15,10 @@
 
 /// The MIME types, by extension: the only kinds of file the interface
 /// may carry. Text is declared in UTF-8 — the build writes UTF-8, and a
-/// browser told so never guesses.
+/// browser told so never guesses. `woff2` is typed here, and no font can
+/// load all the same: the server's CSP has no `font-src`, so a font falls
+/// to `default-src 'none'` — a web font and the directive are one
+/// decision, one commit.
 const TABLE: &[(&str, &str)] = &[
     ("html", "text/html; charset=utf-8"),
     ("js", "text/javascript; charset=utf-8"),

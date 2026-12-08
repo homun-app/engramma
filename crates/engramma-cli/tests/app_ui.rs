@@ -123,6 +123,21 @@ fn attributes<'a>(html: &'a str, attr: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// The first `needle` of `text` with a little of what surrounds it — for
+/// a red to quote a place in a bundle, not the bundle.
+fn around<'a>(text: &'a str, needle: &str) -> &'a str {
+    let at = text.find(needle).unwrap_or(0);
+    let mut from = at.saturating_sub(40);
+    let mut to = (at + needle.len() + 40).min(text.len());
+    while !text.is_char_boundary(from) {
+        from -= 1;
+    }
+    while !text.is_char_boundary(to) {
+        to += 1;
+    }
+    &text[from..to]
+}
+
 /// Whether an address of the page is of this origin, as a BROWSER reads
 /// it. The browser drops tab, CR and LF from an address before it reads
 /// it, and over `http` it reads `\` as `/`: `/\evil.example/x.js` is
@@ -244,7 +259,7 @@ fn index_is_served_with_the_closed_csp() {
     assert_eq!(
         answer.header("content-security-policy"),
         Some(CSP),
-        "the CSP of the Constraints: the server's own, not one directive wider"
+        "the server's own CSP, not one directive wider"
     );
     assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
     assert_eq!(answer.header("referrer-policy"), Some("no-referrer"));
@@ -492,6 +507,34 @@ fn no_inline_script_or_style() {
         assert!(
             same_origin(value),
             "the page loads from here and from nowhere else: {value}"
+        );
+    }
+
+    // and the script the page loads — the other half of «no <style> injected
+    // at runtime», which nobody read after a build until now: no `eval`, no
+    // function built from a string, no style element created. The CSP stays
+    // the enforcement (`script-src 'self'` has no `unsafe-eval`, and
+    // `style-src 'self'` refuses an injected element): this is here to ring
+    // before the browser refuses — and a false red is the safe direction.
+    // The third spelling of the same string is the one this bundle's
+    // minifier writes: it turns string literals into template literals
+    let script = asset_of(&index.body, "<script", "src=\"");
+    let bundle = get_with(
+        &format!("{}{script}", server.base),
+        &[("Cookie", cookie.as_str())],
+    );
+    assert_eq!(bundle.status, 200, "{}", bundle.body);
+    for needle in [
+        "eval(",
+        "new Function(",
+        "createElement(\"style\")",
+        "createElement('style')",
+        "createElement(`style`)",
+    ] {
+        assert!(
+            !bundle.body.contains(needle),
+            "the script the page loads holds {needle:?}: …{}…",
+            around(&bundle.body, needle)
         );
     }
 

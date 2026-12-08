@@ -15,10 +15,12 @@
 # v0.7.1: the interface of the app (`app/`) is built by the `app` job ALONE —
 # it is baked into the binary by build.rs, from app/dist/. Everywhere else
 # the binary carries none, and the tests of `app_ui` that need it skip WITH
-# a line in the log (`ENGRAMMA_APP_UI=0`, baked by build.rs); the suites
-# that branch on it — `serve`, `english` — take their other branch there.
-# In the `app` job that skip is a RED instead (`ENGRAMMA_REQUIRE_APP_UI`):
-# a job that exists to test the interface is green only if it did.
+# a line in the log (`ENGRAMMA_APP_UI=0`, baked by build.rs; the line shows
+# with `-- --nocapture` — the harness captures the stderr of a pass); the
+# suites that branch on it — `serve`, `english` — take their other branch
+# there. In the `app` job that skip is a RED instead
+# (`ENGRAMMA_REQUIRE_APP_UI`): a job that exists to test the interface is
+# green only if it did.
 #
 # Every property runs, INCLUDING the ones with a declared open defect
 # (crates/engramma-core/tests/open-defects.txt): PROPTEST_RNG_SEED is fixed,
@@ -296,8 +298,10 @@ jobs:
       # and asserted again by the tests: a test that would skip — because
       # the binary carries no interface — FAILS instead (runtime
       # ENGRAMMA_REQUIRE_APP_UI in tests/app_ui.rs). Never a green job
-      # that tested the wrong binary
-      - run: cargo test -p engramma-cli --test app_ui --test serve --test english --locked
+      # that tested the wrong binary. The bin and every suite of the
+      # crate: the in-process suite runs WITH the interface here, and in
+      # no other job
+      - run: cargo test -p engramma-cli --bin engramma --test app_ui --test serve --test english --locked
         env:
           ENGRAMMA_REQUIRE_APP_UI: "1"
 
