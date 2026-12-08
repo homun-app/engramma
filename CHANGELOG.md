@@ -39,11 +39,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the note that declares the edge. `GET …/decisions` carries
   `reverted_by`: the operation that cancelled a decision, `null` while it
   stands. The devices, the sync of the served cell, the policy (read and
-  written) and the models are typed in the OpenAPI document, with the
-  structs the CLI prints its own JSON through: `devices list --json`,
-  `sync status --json`, `policy show --json` and `model list --json` print
-  the same bytes as before; `policy set --json` prints its fields in the
-  order of `policy show`. `GET /api/v1/assistants` says with `root` which
+  written), the models and the view of the grants — the concessions with
+  their tracts, the open requests, the tools — are typed in the OpenAPI
+  document, with the structs the CLI prints its own JSON through:
+  `devices list --json`, `sync status --json`, `policy show --json`,
+  `model list --json`, `grants list --json`, `grants queue --json` and
+  `grants tools --json` print the same bytes as before; `policy set
+  --json` prints its fields in the order of `policy show`. `GET
+  /api/v1/assistants` says with `root` which
   entries point at the root served, and the Home counts as connected only
   those: the entries of a computer can all point at another memory.
 

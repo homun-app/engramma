@@ -2659,6 +2659,65 @@
           }
         }
       },
+      "AskOut": {
+        "type": "object",
+        "description": "v0.7.1: one request as `grants queue --json` prints it, and as the app\nreads it.",
+        "required": [
+          "id",
+          "subject",
+          "cell",
+          "actions",
+          "note",
+          "at"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it asks, as the CLI names the actions."
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was asked: RFC 3339, at the millisecond."
+          },
+          "cell": {
+            "type": "string",
+            "description": "The cell it is on."
+          },
+          "closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClosedOut",
+                "description": "How it was closed; `null` while it waits."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The request's id: a ULID."
+          },
+          "note": {
+            "type": "string",
+            "description": "Why."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Who asks, as the registry writes a subject."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when it asks it; `null` for ever."
+          }
+        }
+      },
       "AssistantsOut": {
         "type": "object",
         "description": "What `GET /assistants` answers.",
@@ -2781,6 +2840,14 @@
             "description": "The version of the binary."
           }
         }
+      },
+      "ClosedOut": {
+        "type": "string",
+        "description": "v0.7.1: how a request was closed — `granted`, by a concession that\nanswers it; `denied`, by a refusal. Nothing while it waits.",
+        "enum": [
+          "granted",
+          "denied"
+        ]
       },
       "ConnectionOut": {
         "type": "object",
@@ -3028,9 +3095,74 @@
           }
         }
       },
+      "GrantOut": {
+        "type": "object",
+        "description": "v0.7.1: one concession as `grants list --json` prints it, and as the\napp reads it (`GET /api/v1/grants`).",
+        "required": [
+          "id",
+          "subject",
+          "actions",
+          "in_force",
+          "tracts",
+          "note"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The actions in force now, as the CLI names them (`read`, `propose`,\n`write`, `delete`); empty when none is."
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The actor the tool signs with (`mcp:<label>`), for a tool's\nconcession whose tool is bound; `null` otherwise."
+          },
+          "answers": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The request it answers, when it does."
+          },
+          "cell": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cell it is on; `null` for every cell."
+          },
+          "id": {
+            "type": "string",
+            "description": "The concession's id: a ULID."
+          },
+          "in_force": {
+            "type": "boolean",
+            "description": "Whether a tract is in force now."
+          },
+          "note": {
+            "type": "string",
+            "description": "The note of its `concedi`."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Who holds it, as the registry writes a subject: `tool:<id>`,\n`host:*`, or the label of a host actor."
+          },
+          "tracts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TractOut"
+            },
+            "description": "The tracts the restrictions cut it into, from the first: none when\nthe concession was ended before it began."
+          }
+        }
+      },
       "GrantsView": {
         "type": "object",
-        "description": "The grants of a root as a look shows them — `grants list --json` and\n`GET /api/v1/grants`: the JSON of today, in one place for the two —\nand the schema of that answer in the OpenAPI document (v0.7.1).",
+        "description": "The grants of a root as a look shows them — `grants list --json` and\n`GET /api/v1/grants`: the typed rows of today, in one place for the\ntwo — and the schema of that answer in the OpenAPI document (v0.7.1).",
         "required": [
           "preset",
           "grants",
@@ -3041,9 +3173,9 @@
           "grants": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/GrantOut"
             },
-            "description": "The concessions, by id."
+            "description": "The concessions, by id — each as `grants list --json` writes it."
           },
           "preset": {
             "type": "string",
@@ -3052,16 +3184,16 @@
           "queue": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/AskOut"
             },
-            "description": "The open requests."
+            "description": "The open requests, each as `grants queue --json` writes it."
           },
           "tools": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/ToolOut"
             },
-            "description": "The tools linked to the root."
+            "description": "The tools linked to the root, each as `grants tools --json` writes it."
           }
         }
       },
@@ -4317,6 +4449,113 @@
             "items": {
               "$ref": "#/components/schemas/NoteOut"
             }
+          }
+        }
+      },
+      "ToolOut": {
+        "type": "object",
+        "description": "v0.7.1: one tool linked to the root as `grants tools --json` prints it,\nand as the app reads it.",
+        "required": [
+          "id",
+          "label",
+          "source"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The actor it signs with (`mcp:<label>`), when it is bound;\n`null` otherwise."
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OAuth client it was approved for, when it was."
+          },
+          "id": {
+            "type": "string",
+            "description": "The tool's id: `tool:<hex>`."
+          },
+          "label": {
+            "type": "string",
+            "description": "The label it was linked under."
+          },
+          "oauth_grant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OAuth grant it came from, when it did."
+          },
+          "source": {
+            "type": "string",
+            "description": "How it was linked: `manual`, `oauth`, `stdio`."
+          }
+        }
+      },
+      "TractCells": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "Every cell.",
+            "example": "*"
+          },
+          {
+            "type": "string",
+            "description": "One cell: its name."
+          },
+          {
+            "type": "object",
+            "description": "Every cell but these.",
+            "required": [
+              "except"
+            ],
+            "properties": {
+              "except": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The cells it does not cover."
+              }
+            }
+          }
+        ],
+        "description": "The cells a tract covers: `*` for every cell, a cell's name for one,\nor every cell but these (`{ \"except\": [...] }`)."
+      },
+      "TractOut": {
+        "type": "object",
+        "description": "v0.7.1: one tract of a concession — in force from `from` until\n`until`, with its actions, on its cells.",
+        "required": [
+          "from",
+          "actions",
+          "cells"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The actions of the tract, as the CLI names them."
+          },
+          "cells": {
+            "$ref": "#/components/schemas/TractCells",
+            "description": "The cells it covers."
+          },
+          "from": {
+            "type": "string",
+            "description": "From when: RFC 3339, at the millisecond."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when; `null` for ever."
           }
         }
       },

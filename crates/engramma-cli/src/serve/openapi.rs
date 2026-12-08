@@ -570,21 +570,10 @@ mod tests {
     fn what_is_an_object_says_so_and_what_is_any_json_does_not() {
         let document = written();
         let schemas = &document["components"]["schemas"];
-        // rows and a verdict: objects — the document says so. (v0.7.1: the
-        // devices and the models are typed rows now, says the test after
-        // this one.)
-        for (schema, field) in [
-            ("GrantsView", "grants"),
-            ("GrantsView", "queue"),
-            ("GrantsView", "tools"),
-        ] {
-            assert_eq!(
-                schemas[schema]["properties"][field]["items"]["type"], "object",
-                "{schema}.{field}: rows"
-            );
-        }
         // the verdict of a review: an object or nothing — free by nature,
-        // whatever the reviewer wrote
+        // whatever the reviewer wrote. (The rows that were objects too —
+        // the devices, the models, the grants — are typed now, says the
+        // test after this one.)
         for (schema, field) in [("ProposalOut", "review"), ("DecisionOut", "review")] {
             assert_eq!(
                 schemas[schema]["properties"][field]["type"],
@@ -615,9 +604,10 @@ mod tests {
     }
 
     /// v0.7.1: what the document typed as a bare object is a row now —
-    /// the devices, the sync of the served cell, the models, the policy —
-    /// and the body of the policy's PUT is a document of its own. The app
-    /// reads them without a cast, from the structs the CLI prints.
+    /// the devices, the sync of the served cell, the models, the policy,
+    /// the grants — and the body of the policy's PUT is a document of its
+    /// own. The app reads them without a cast, from the structs the CLI
+    /// prints.
     #[test]
     fn what_was_a_bare_object_is_typed_now() {
         let document = written();
@@ -719,6 +709,153 @@ mod tests {
             Value::Bool(false),
             "the policy's body refuses a key that is not one of the six"
         );
+
+        // the grants: a concession with its tracts, a request that waits,
+        // a tool
+        for (field, row) in [
+            ("grants", "GrantOut"),
+            ("queue", "AskOut"),
+            ("tools", "ToolOut"),
+        ] {
+            let listed = property("GrantsView", field);
+            assert_eq!(listed["type"], "array", "GrantsView.{field}: {listed}");
+            assert!(cites(&listed, row), "GrantsView.{field}: {listed}");
+        }
+        assert_eq!(
+            properties(schemas, "GrantOut"),
+            [
+                "actions", "actor", "answers", "cell", "id", "in_force", "note", "subject",
+                "tracts"
+            ]
+        );
+        assert_eq!(
+            properties(schemas, "AskOut"),
+            [
+                "actions", "at", "cell", "closed", "id", "note", "subject", "until"
+            ]
+        );
+        assert_eq!(
+            properties(schemas, "ToolOut"),
+            ["actor", "client", "id", "label", "oauth_grant", "source"]
+        );
+        // a tract of a concession: from when, until when, with what, on
+        // which cells — `*`, one cell's name, or every cell but these
+        assert!(cites(
+            schema_value(schemas, "GrantOut", "tracts"),
+            "TractOut"
+        ));
+        assert_eq!(
+            properties(schemas, "TractOut"),
+            ["actions", "cells", "from", "until"]
+        );
+        assert!(cites(
+            schema_value(schemas, "TractOut", "cells"),
+            "TractCells"
+        ));
+        let cells = schemas["TractCells"]["oneOf"]
+            .as_array()
+            .unwrap_or_else(|| {
+                panic!(
+                    "TractCells: a string or an object: {}",
+                    schemas["TractCells"]
+                )
+            });
+        assert!(
+            cells.iter().any(|it| it["type"] == "string"),
+            "a string, `*` or a cell's name: {cells:?}"
+        );
+        assert!(
+            cells
+                .iter()
+                .any(|it| it["properties"]["except"]["type"] == "array"),
+            "or an object with `except`: {cells:?}"
+        );
+        // and nothing else: no shape that prints nothing is in the list
+        assert!(
+            cells
+                .iter()
+                .all(|it| it["type"] == "string" || it["properties"]["except"]["type"] == "array"),
+            "a string or an object with `except`, and only those: {cells:?}"
+        );
+        // the subject and the actions are the registry's own words: strings
+        for (schema, field) in [
+            ("GrantOut", "subject"),
+            ("AskOut", "subject"),
+            ("AskOut", "cell"),
+            ("AskOut", "at"),
+            ("GrantOut", "note"),
+            ("AskOut", "note"),
+            ("ToolOut", "source"),
+            ("ToolOut", "label"),
+        ] {
+            assert_eq!(
+                schema_value(schemas, schema, field)["type"],
+                "string",
+                "{schema}.{field}"
+            );
+        }
+        for (schema, field) in [
+            ("GrantOut", "actor"),
+            ("GrantOut", "cell"),
+            ("GrantOut", "answers"),
+            ("TractOut", "until"),
+            ("AskOut", "until"),
+            ("ToolOut", "actor"),
+            ("ToolOut", "client"),
+            ("ToolOut", "oauth_grant"),
+        ] {
+            assert_eq!(
+                schema_value(schemas, schema, field)["type"],
+                serde_json::json!(["string", "null"]),
+                "{schema}.{field}: a string, or nothing"
+            );
+        }
+        for (schema, field) in [
+            ("GrantOut", "actions"),
+            ("AskOut", "actions"),
+            ("TractOut", "actions"),
+        ] {
+            let actions = schema_value(schemas, schema, field);
+            assert_eq!(
+                (actions["type"].clone(), actions["items"]["type"].clone()),
+                (serde_json::json!("array"), serde_json::json!("string")),
+                "{schema}.{field}"
+            );
+        }
+        assert_eq!(
+            schema_value(schemas, "GrantOut", "in_force")["type"],
+            "boolean"
+        );
+        // a request is closed with a word, or not closed: nothing, while it waits
+        assert!(cites(
+            schema_value(schemas, "AskOut", "closed"),
+            "ClosedOut"
+        ));
+        assert_eq!(
+            schemas["ClosedOut"]["enum"],
+            serde_json::json!(["granted", "denied"])
+        );
+        // nothing that may be absent is required
+        for (schema, field) in [
+            ("GrantOut", "actor"),
+            ("GrantOut", "cell"),
+            ("GrantOut", "answers"),
+            ("TractOut", "until"),
+            ("AskOut", "until"),
+            ("AskOut", "closed"),
+            ("ToolOut", "actor"),
+            ("ToolOut", "client"),
+            ("ToolOut", "oauth_grant"),
+        ] {
+            let required = schemas[schema]["required"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            assert!(
+                !required.contains(&Value::String(field.to_string())),
+                "{schema}.{field} may be nothing: it cannot be required"
+            );
+        }
     }
 
     /// v0.7.1: the policy has six fields, and the document says exactly

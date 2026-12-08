@@ -277,6 +277,17 @@ now, the same struct the CLI prints its JSON through:
   the CLI's own words.
 - `GET /api/v1/models`: `models` is a list of `{ id, model_id, dim,
   max_tokens, bytes, downloaded, state }`, as `model list --json`.
+- `GET /api/v1/grants`: `grants` is the concessions by id — `{ id,
+  subject, actor, cell, actions, in_force, tracts, answers, note }`, each
+  tract `{ from, until, actions, cells }`, where `cells` is `*` for every
+  cell, a cell's name for one, or `{ "except": [...] }` for every cell
+  but these; `queue` is the open requests — `{ id, subject, cell,
+  actions, until, note, at, closed }`, `closed` being `null` while one
+  waits; `tools` is the tools linked — `{ id, label, actor, source,
+  client, oauth_grant }`. As `grants list --json`, `grants queue --json`
+  and `grants tools --json` print them. A subject and an action are the
+  registry's own words, strings: `tool:<id>`, `host:*` or a label;
+  `read`, `propose`, `write`, `delete`.
 
 What stays any JSON, because it is free by nature: the `entry` of an
 assistant (whatever the client's file holds), and the `review` of a

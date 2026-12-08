@@ -673,6 +673,27 @@ export interface components {
             /** @description The one shape of every error. */
             error: components["schemas"]["ErrorOut"];
         };
+        /**
+         * @description v0.7.1: one request as `grants queue --json` prints it, and as the app
+         *     reads it.
+         */
+        AskOut: {
+            /** @description What it asks, as the CLI names the actions. */
+            actions: string[];
+            /** @description When it was asked: RFC 3339, at the millisecond. */
+            at: string;
+            /** @description The cell it is on. */
+            cell: string;
+            closed?: components["schemas"]["ClosedOut"] | null;
+            /** @description The request's id: a ULID. */
+            id: string;
+            /** @description Why. */
+            note: string;
+            /** @description Who asks, as the registry writes a subject. */
+            subject: string;
+            /** @description Until when it asks it; `null` for ever. */
+            until?: string | null;
+        };
         /** @description What `GET /assistants` answers. */
         AssistantsOut: {
             /**
@@ -732,6 +753,12 @@ export interface components {
             /** @description The version of the binary. */
             version: string;
         };
+        /**
+         * @description v0.7.1: how a request was closed — `granted`, by a concession that
+         *     answers it; `denied`, by a refusal. Nothing while it waits.
+         * @enum {string}
+         */
+        ClosedOut: "granted" | "denied";
         /** @description The connection: local, always, in this phase. */
         ConnectionOut: {
             /** @description `local`: the app talks to this computer, on the loopback. */
@@ -870,19 +897,55 @@ export interface components {
             message: string;
         };
         /**
+         * @description v0.7.1: one concession as `grants list --json` prints it, and as the
+         *     app reads it (`GET /api/v1/grants`).
+         */
+        GrantOut: {
+            /**
+             * @description The actions in force now, as the CLI names them (`read`, `propose`,
+             *     `write`, `delete`); empty when none is.
+             */
+            actions: string[];
+            /**
+             * @description The actor the tool signs with (`mcp:<label>`), for a tool's
+             *     concession whose tool is bound; `null` otherwise.
+             */
+            actor?: string | null;
+            /** @description The request it answers, when it does. */
+            answers?: string | null;
+            /** @description The cell it is on; `null` for every cell. */
+            cell?: string | null;
+            /** @description The concession's id: a ULID. */
+            id: string;
+            /** @description Whether a tract is in force now. */
+            in_force: boolean;
+            /** @description The note of its `concedi`. */
+            note: string;
+            /**
+             * @description Who holds it, as the registry writes a subject: `tool:<id>`,
+             *     `host:*`, or the label of a host actor.
+             */
+            subject: string;
+            /**
+             * @description The tracts the restrictions cut it into, from the first: none when
+             *     the concession was ended before it began.
+             */
+            tracts: components["schemas"]["TractOut"][];
+        };
+        /**
          * @description The grants of a root as a look shows them — `grants list --json` and
-         *     `GET /api/v1/grants`: the JSON of today, in one place for the two —
-         *     and the schema of that answer in the OpenAPI document (v0.7.1).
+         *     `GET /api/v1/grants`: the typed rows of today, in one place for the
+         *     two — and the schema of that answer in the OpenAPI document (v0.7.1).
          */
         GrantsView: {
-            /** @description The concessions, by id. */
-            grants: Record<string, never>[];
+            /** @description The concessions, by id — each as `grants list --json` writes it. */
+            grants: components["schemas"]["GrantOut"][];
             /** @description `libero` or `gestisci`: the preset the set is in. */
             preset: string;
-            /** @description The open requests. */
-            queue: Record<string, never>[];
-            /** @description The tools linked to the root. */
-            tools: Record<string, never>[];
+            /** @description The open requests, each as `grants queue --json` writes it. */
+            queue: components["schemas"]["AskOut"][];
+            /** @description The tools linked to the root, each as `grants tools --json` writes it. */
+            tools: components["schemas"]["ToolOut"][];
         };
         /** @description One island — a type or a tag — and the living notes sitting in it. */
         GroupOut: {
@@ -1473,6 +1536,49 @@ export interface components {
         TimelineOut: {
             entity: string;
             notes: components["schemas"]["NoteOut"][];
+        };
+        /**
+         * @description v0.7.1: one tool linked to the root as `grants tools --json` prints it,
+         *     and as the app reads it.
+         */
+        ToolOut: {
+            /**
+             * @description The actor it signs with (`mcp:<label>`), when it is bound;
+             *     `null` otherwise.
+             */
+            actor?: string | null;
+            /** @description The OAuth client it was approved for, when it was. */
+            client?: string | null;
+            /** @description The tool's id: `tool:<hex>`. */
+            id: string;
+            /** @description The label it was linked under. */
+            label: string;
+            /** @description The OAuth grant it came from, when it did. */
+            oauth_grant?: string | null;
+            /** @description How it was linked: `manual`, `oauth`, `stdio`. */
+            source: string;
+        };
+        /**
+         * @description The cells a tract covers: `*` for every cell, a cell's name for one,
+         *     or every cell but these (`{ "except": [...] }`).
+         */
+        TractCells: string | {
+            /** @description The cells it does not cover. */
+            except: string[];
+        };
+        /**
+         * @description v0.7.1: one tract of a concession — in force from `from` until
+         *     `until`, with its actions, on its cells.
+         */
+        TractOut: {
+            /** @description The actions of the tract, as the CLI names them. */
+            actions: string[];
+            /** @description The cells it covers. */
+            cells: components["schemas"]["TractCells"];
+            /** @description From when: RFC 3339, at the millisecond. */
+            from: string;
+            /** @description Until when; `null` for ever. */
+            until?: string | null;
         };
         /** @description What `GET /updates` answers. */
         UpdatesOut: {

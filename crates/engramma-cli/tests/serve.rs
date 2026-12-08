@@ -579,6 +579,17 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
+/// v0.7.1: the keys of a JSON object, in the order they are written — the
+/// order a typed row keeps, and a hand-written `json!` could lose.
+fn keys_in_order(value: &Value) -> Vec<&str> {
+    value
+        .as_object()
+        .unwrap_or_else(|| panic!("an object: {value}"))
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
 /// The file says all it has to say, and nothing more: the address, the
 /// port, the process, when — and the secret.
 const KEYS: [&str; 5] = ["listen", "mint_secret", "pid", "port", "started_at"];
@@ -3863,6 +3874,437 @@ fn a_stranger_cannot_write_the_grants() {
         "nothing was written on any of them"
     );
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// The grants of a stage as a person makes them from the CLI: a tool
+/// linked by hand, a concession of two actions on a cell for a month,
+/// another on every cell, and a request that waits. With the era's own
+/// concession the root then holds three concessions, one open request and
+/// one tool.
+fn grants_of_the_stage(stage: &Stage) {
+    for args in [
+        &["grants", "tool", "add", "claude"][..],
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "read,write",
+            "--until",
+            "+30d",
+            "--note",
+            "for the weekly import",
+        ][..],
+        &["grants", "concede", "--tool", "claude", "--actions", "read"][..],
+        &[
+            "grants",
+            "request",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "delete",
+            "--until",
+            "+10d",
+            "--note",
+            "the spring cleaning",
+        ][..],
+    ] {
+        let out = stage.run(args);
+        assert!(out.status.success(), "`{args:?}`: {}", said(&out));
+    }
+}
+
+/// Whether a value is a string, or `null`.
+fn text_or_nothing(value: &Value) -> bool {
+    value.is_string() || value.is_null()
+}
+
+/// Whether a value is a list of strings.
+fn words(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|list| list.iter().all(|word| word.is_string()))
+}
+
+/// v0.7.1: `GET /grants` answers the view of `grants list --json` and of
+/// `grants tools --json` — one reading, through the typed rows — and each
+/// row says exactly what it always said: its keys, in their order, each
+/// of its kind.
+#[test]
+fn the_grants_view_is_the_cli_s_row_for_row() {
+    let stage = Stage::new();
+    grants_of_the_stage(&stage);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let answer = App::enter(&server).get(&format!("{ACCESS}/grants"));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    let view = answer.json();
+
+    // the view is what the CLI lists — `grants list --json` writes three
+    // of its keys — and its tools are what the CLI lists apart
+    let listed = cli_json(&stage, &["grants", "list", "--json"]);
+    let three = {
+        let mut three = view.clone();
+        let tools = three.as_object_mut().unwrap(/* t */).remove("tools");
+        assert!(
+            tools.is_some(),
+            "the view says `tools`, the list does not: {view}"
+        );
+        three
+    };
+    assert_eq!(three, listed, "the same reading, key for key: {three}");
+    assert_eq!(
+        view["queue"],
+        cli_json(&stage, &["grants", "queue", "--json"])["queue"],
+        "{view}"
+    );
+    assert_eq!(
+        view["tools"],
+        cli_json(&stage, &["grants", "tools", "--json"])["tools"],
+        "{view}"
+    );
+    // and with its filters the CLI answers fewer rows of the same reading:
+    // on a cell, the concessions of every cell hold there too
+    let on = cli_json(&stage, &["grants", "list", "--json", "--on", "default"]);
+    assert_eq!(on["grants"].as_array().unwrap(/* t */).len(), 3, "{on}");
+    assert_eq!(on["queue"], view["queue"], "{on}");
+    let elsewhere = cli_json(&stage, &["grants", "list", "--json", "--on", "ricette"]);
+    assert_eq!(
+        elsewhere["grants"].as_array().unwrap(/* t */).len(),
+        2,
+        "{elsewhere}"
+    );
+    let of = cli_json(&stage, &["grants", "list", "--json", "--tool", "claude"]);
+    assert_eq!(of["grants"].as_array().unwrap(/* t */).len(), 2, "{of}");
+    assert_eq!(of["preset"], view["preset"], "{of}");
+    let one = cli_json(
+        &stage,
+        &[
+            "grants", "list", "--json", "--tool", "claude", "--on", "ricette",
+        ],
+    );
+    assert_eq!(one["grants"][0]["id"], view["grants"][2]["id"], "{one}");
+
+    // the view: four keys; the concessions sorted by id, by id again
+    assert_eq!(
+        keys_in_order(&view),
+        ["preset", "grants", "queue", "tools"],
+        "{view}"
+    );
+    assert_eq!(view["preset"], "libero", "{view}");
+    let grants = view["grants"].as_array().unwrap(/* t */);
+    assert_eq!(grants.len(), 3, "{view}");
+    let mut ids: Vec<&str> = grants
+        .iter()
+        .map(|g| g["id"].as_str().unwrap(/* t */))
+        .collect();
+    let sorted = ids.clone();
+    ids.sort_unstable();
+    assert_eq!(ids, sorted, "by id: {view}");
+    for grant in grants {
+        assert_eq!(
+            keys_in_order(grant),
+            [
+                "id", "subject", "actor", "cell", "actions", "in_force", "tracts", "answers",
+                "note",
+            ],
+            "{grant}"
+        );
+        assert!(
+            grant["id"].is_string()
+                && grant["subject"].is_string()
+                && text_or_nothing(&grant["actor"])
+                && text_or_nothing(&grant["cell"])
+                && words(&grant["actions"])
+                && grant["in_force"].is_boolean()
+                && text_or_nothing(&grant["answers"])
+                && grant["note"].is_string(),
+            "the kinds of a concession: {grant}"
+        );
+        for tract in grant["tracts"].as_array().unwrap(/* t */) {
+            assert_eq!(
+                keys_in_order(tract),
+                ["from", "until", "actions", "cells"],
+                "{tract}"
+            );
+            assert!(
+                tract["from"].is_string()
+                    && text_or_nothing(&tract["until"])
+                    && words(&tract["actions"])
+                    && (tract["cells"].is_string()
+                        || (tract["cells"]["except"].is_array()
+                            && words(&tract["cells"]["except"]))),
+                "the kinds of a tract: {tract}"
+            );
+        }
+    }
+    // the era's concession: every host actor, on every cell
+    let era = &grants[0];
+    assert_eq!(
+        (
+            era["subject"].as_str(),
+            era["actor"].as_str(),
+            era["cell"].as_str()
+        ),
+        (Some("host:*"), None, None),
+        "{era}"
+    );
+    assert_eq!(era["tracts"][0]["cells"], "*", "{era}");
+    // the tool's, on the cell: two actions, until a day, its tract on that cell alone
+    let on_cell = &grants[1];
+    assert_eq!(
+        (on_cell["cell"].as_str(), on_cell["actor"].as_str()),
+        (Some("default"), Some("mcp:claude")),
+        "{on_cell}"
+    );
+    assert_eq!(
+        (
+            on_cell["actions"].clone(),
+            on_cell["in_force"].clone(),
+            on_cell["note"].as_str()
+        ),
+        (
+            serde_json::json!(["read", "write"]),
+            serde_json::json!(true),
+            Some("for the weekly import")
+        ),
+        "{on_cell}"
+    );
+    assert_eq!(on_cell["tracts"][0]["cells"], "default", "{on_cell}");
+    assert!(on_cell["tracts"][0]["until"].is_string(), "{on_cell}");
+    // the tool's, on every cell: no note, no end, its tract on `*`
+    let everywhere = &grants[2];
+    assert_eq!(
+        (
+            everywhere["cell"].as_str(),
+            everywhere["note"].as_str(),
+            everywhere["tracts"][0]["cells"].as_str(),
+            everywhere["tracts"][0]["until"].as_str()
+        ),
+        (None, Some(""), Some("*"), None),
+        "{everywhere}"
+    );
+    assert_eq!(
+        everywhere["actions"],
+        serde_json::json!(["read"]),
+        "{everywhere}"
+    );
+
+    // the request that waits: eight keys, never a closing word while it waits
+    let queue = view["queue"].as_array().unwrap(/* t */);
+    assert_eq!(queue.len(), 1, "{view}");
+    let request = &queue[0];
+    assert_eq!(
+        keys_in_order(request),
+        [
+            "id", "subject", "cell", "actions", "until", "note", "at", "closed"
+        ],
+        "{request}"
+    );
+    assert!(
+        request["id"].is_string()
+            && request["subject"].is_string()
+            && request["cell"].is_string()
+            && words(&request["actions"])
+            && text_or_nothing(&request["until"])
+            && request["note"].is_string()
+            && request["at"].is_string(),
+        "{request}"
+    );
+    assert_eq!(
+        (
+            request["cell"].as_str(),
+            request["actions"].clone(),
+            request["note"].as_str(),
+            request["closed"].as_str()
+        ),
+        (
+            Some("default"),
+            serde_json::json!(["delete"]),
+            Some("the spring cleaning"),
+            None
+        ),
+        "{request}"
+    );
+    assert!(request["until"].is_string(), "{request}");
+
+    // the tool: six keys
+    let tools = view["tools"].as_array().unwrap(/* t */);
+    assert_eq!(tools.len(), 1, "{view}");
+    let tool = &tools[0];
+    assert_eq!(
+        keys_in_order(tool),
+        ["id", "label", "actor", "source", "client", "oauth_grant"],
+        "{tool}"
+    );
+    assert!(
+        tool["id"].is_string()
+            && tool["label"].is_string()
+            && text_or_nothing(&tool["actor"])
+            && tool["source"].is_string()
+            && text_or_nothing(&tool["client"])
+            && text_or_nothing(&tool["oauth_grant"]),
+        "{tool}"
+    );
+    assert_eq!(
+        (
+            tool["label"].as_str(),
+            tool["actor"].as_str(),
+            tool["source"].as_str(),
+            tool["client"].as_str(),
+            tool["oauth_grant"].as_str()
+        ),
+        (
+            Some("claude"),
+            Some("mcp:claude"),
+            Some("manual"),
+            None,
+            None
+        ),
+        "{tool}"
+    );
+    assert!(
+        tool["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("tool:") && id.len() == "tool:".len() + 64),
+        "{tool}"
+    );
+}
+
+/// v0.7.1: the rows of the grants are typed now, and the three commands
+/// that print them say exactly what they said when their JSON was written
+/// by hand — `grants tools --json` byte for byte (a tool has no instant
+/// in it), and the three human forms line for line, rebuilt from the
+/// rows the JSON gives.
+#[test]
+fn the_grants_commands_say_what_they_always_did() {
+    let stage = Stage::new();
+    let linked = cli_json(&stage, &["grants", "tool", "add", "claude", "--json"]);
+    for args in [
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "read,write",
+            "--until",
+            "+30d",
+        ][..],
+        &["grants", "concede", "--tool", "claude", "--actions", "read"][..],
+        &[
+            "grants",
+            "request",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "delete",
+            "--until",
+            "+10d",
+            "--note",
+            "the spring cleaning",
+        ][..],
+    ] {
+        let out = stage.run(args);
+        assert!(out.status.success(), "`{args:?}`: {}", said(&out));
+    }
+    let stdout_of = |args: &[&str]| -> String {
+        let out = stage.run(args);
+        assert!(out.status.success(), "`{args:?}`: {}", said(&out));
+        String::from_utf8(out.stdout).unwrap(/* t */)
+    };
+
+    // `grants tools --json`: the whole of it, as it was written
+    let id = linked["id"].as_str().unwrap(/* t */);
+    assert_eq!(
+        stdout_of(&["grants", "tools", "--json"]),
+        format!(
+            "{{\n  \"tools\": [\n    {{\n      \"id\": \"{id}\",\n      \"label\": \"claude\",\n      \
+             \"actor\": \"mcp:claude\",\n      \"source\": \"manual\",\n      \"client\": null,\n      \
+             \"oauth_grant\": null\n    }}\n  ]\n}}\n"
+        ),
+        "the layout of `grants tools --json`"
+    );
+
+    // the human forms, from the rows the JSON gives
+    let view = cli_json(&stage, &["grants", "list", "--json"]);
+    let word = |value: &Value| value.as_str().unwrap(/* t */).to_string();
+    let joined = |value: &Value| -> String {
+        value
+            .as_array()
+            .unwrap(/* t */)
+            .iter()
+            .map(word)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut list = String::from("preset: libero (host actors hold the basic concession)\n");
+    for grant in view["grants"].as_array().unwrap(/* t */) {
+        let in_force = grant["in_force"].as_bool().unwrap(/* t */);
+        list.push_str(&format!(
+            "{} {} {} on {} [{}]{}\n",
+            if in_force { "*" } else { "-" },
+            word(&grant["id"]),
+            word(&grant["subject"]),
+            grant["cell"].as_str().unwrap_or("*"),
+            joined(&grant["actions"]),
+            if in_force { "" } else { " (not in force)" },
+        ));
+    }
+    let queue = view["queue"].as_array().unwrap(/* t */);
+    if !queue.is_empty() {
+        list.push_str("open requests:\n");
+        for request in queue {
+            list.push_str(&format!(
+                "  {} {} wants {} on {}\n",
+                word(&request["id"]),
+                word(&request["subject"]),
+                joined(&request["actions"]),
+                word(&request["cell"])
+            ));
+        }
+    }
+    assert_eq!(stdout_of(&["grants", "list"]), list, "`grants list`");
+    let mut waiting = String::new();
+    for request in queue {
+        let note = request["note"].as_str().unwrap_or_default();
+        waiting.push_str(&format!(
+            "{} {} wants {} on {}{}\n",
+            word(&request["id"]),
+            word(&request["subject"]),
+            joined(&request["actions"]),
+            word(&request["cell"]),
+            // the note, when the request gave one
+            if note.is_empty() {
+                String::new()
+            } else {
+                format!(": {note}")
+            }
+        ));
+    }
+    assert_eq!(stdout_of(&["grants", "queue"]), waiting, "`grants queue`");
+    let tools = cli_json(&stage, &["grants", "tools", "--json"]);
+    let mut listed = String::new();
+    for tool in tools["tools"].as_array().unwrap(/* t */) {
+        listed.push_str(&format!(
+            "{} {} {} ({})\n",
+            word(&tool["id"]),
+            word(&tool["label"]),
+            tool["actor"].as_str().unwrap_or("-"),
+            word(&tool["source"])
+        ));
+    }
+    assert_eq!(stdout_of(&["grants", "tools"]), listed, "`grants tools`");
 }
 
 /// The policy is the served cell's alone: a `PUT` under another cell's
