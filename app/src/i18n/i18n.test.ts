@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from './en.json';
 import italian from './it.json';
-import { t } from './index';
+import { t, tCount } from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
 import type { Key } from './index';
 
@@ -43,6 +43,31 @@ describe('the strings of the app', () => {
     expect(t('notFound.body', { path: '/nowhere' })).toBe(
       'No page of the app lives at /nowhere.',
     );
+  });
+
+  it('tCount gives a count its own words in each language, and the figures of that language', () => {
+    expect(tCount(0, 'home.brief.notes')).toBe('0 notes');
+    expect(tCount(1, 'home.brief.notes')).toBe('1 note');
+    expect(tCount(2000, 'home.brief.notes')).toBe('2,000 notes');
+    expect(tCount(3, 'home.proposals')).toBe('3 proposals wait for you');
+
+    // the same count, in Italian: its plural is its own, and its figures
+    // are too — the thousands are parted by a point, from five digits on
+    setLang('it');
+
+    expect(tCount(1, 'home.brief.notes')).toBe('1 nota');
+    expect(tCount(2000, 'home.brief.notes')).toBe('2000 note');
+    expect(tCount(12000, 'home.brief.notes')).toBe('12.000 note');
+    expect(tCount(3, 'home.proposals')).toBe('3 proposte aspettano te');
+
+    // a key that counts is written twice, in both languages: `.one` beside `.other`
+    for (const key of Object.keys(en)) {
+      if (!key.endsWith('.one')) continue;
+      const other = `${key.slice(0, -'.one'.length)}.other`;
+      expect(Object.hasOwn(en, other), `en · ${other}`).toBe(true);
+      expect(Object.hasOwn(italian, key), `it · ${key}`).toBe(true);
+      expect(Object.hasOwn(italian, other), `it · ${other}`).toBe(true);
+    }
   });
 
   it('setLang changes every string at once, keeps the choice and tells the page', () => {

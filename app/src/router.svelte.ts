@@ -8,6 +8,16 @@
 // followed. No library: the app has a handful of addresses and one
 // parameter.
 //
+// The query of the address lives here too, beside the path: `router.query`
+// for whoever asks by key, and `query` handed to the page with its
+// section and its parameters. A page never reads `window.location` — a
+// page that did would not follow Back, nor a step written elsewhere. The
+// query is read-only, each key once with its first value.
+//
+// `go` pushes, as every link and every Enter do; `go(url, { replace:
+// true })` writes the entry in place, for a box a person types in: the
+// history is not flooded with every letter.
+//
 // The modules look one way: the router reads the registry, the registry
 // imports its pages, and a page is handed where it is — nothing comes
 // back. `current` is derived from `path` and lazy all the same: it is
@@ -16,6 +26,7 @@
 // router → registry — the router still touches the registry only inside
 // a function, never while it loads.
 
+import { queryOf } from './lib/address';
 import { sections, takesParameters, type PageProps, type Section } from './sections';
 
 /** Where the person is: what the page of the route is handed. */
@@ -41,10 +52,15 @@ function match(pattern: string[], address: string[]): Record<string, string> | n
 }
 
 /**
- * The route of `path`: the first of `routes` that matches — the registry
- * unless said otherwise — or null when no page lives there.
+ * The route of `path` — with `search`, the query of the same address —
+ * the first of `routes` that matches, the registry unless said otherwise,
+ * or null when no page lives there.
  */
-export function resolve(path: string, routes: readonly Section[] = sections): Route | null {
+export function resolve(
+  path: string,
+  routes: readonly Section[] = sections,
+  search = '',
+): Route | null {
   let address: string[];
   try {
     address = pieces(path).map(decodeURIComponent);
@@ -58,36 +74,40 @@ export function resolve(path: string, routes: readonly Section[] = sections): Ro
     for (const section of routes) {
       if (withParameter !== takesParameters(section.route)) continue;
       const params = match(pieces(section.route), address);
-      if (params) return { section, params };
+      if (params) return { section, params, query: queryOf(search) };
     }
   }
   return null;
 }
 
 class Router {
-  /**
-   * The path in the bar: the pathname alone. A query or a hash stays in
-   * the address — the history keeps it — and is not read here: whether a
-   * page may follow `?q=` through the router is for Search to decide
-   * (Compito 3).
-   */
+  /** The path in the bar: the pathname alone. */
   path = $state(window.location.pathname);
+  /** The query in the bar: the `?…` alone. The hash stays the history's. */
+  search = $state(window.location.search);
+  /** The query of the address, for whatever asks for a key. */
+  query = $derived(queryOf(this.search));
   /** The page it is: null when the address is no page. */
-  current = $derived(resolve(this.path));
+  current = $derived(resolve(this.path, sections, this.search));
 
   constructor() {
     window.addEventListener('popstate', () => this.follow());
   }
 
-  /** Move inside the app — `url` may carry a query, a hash: a step in the history, and the page. */
-  go(url: string): void {
-    window.history.pushState(null, '', url);
+  /**
+   * Move inside the app — `url` may carry a query, a hash. A step in the
+   * history, and the page; with `replace`, the entry in place: the step
+   * before and the step after still lead where they led.
+   */
+  go(url: string, { replace = false }: { replace?: boolean } = {}): void {
+    window.history[replace ? 'replaceState' : 'pushState'](null, '', url);
     this.follow();
   }
 
   /** Read the bar: the step we wrote and the step the person goes back to write the same thing. */
   private follow(): void {
     this.path = window.location.pathname;
+    this.search = window.location.search;
   }
 }
 

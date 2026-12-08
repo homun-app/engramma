@@ -10,16 +10,22 @@
 //
 // The modules look at each other one way: the registry imports its
 // pages, the router imports the registry, and a page is handed where it
-// is (`PageProps`) — it imports neither of the two to know that.
+// is (`PageProps`) — it imports neither of the two to know that. A page
+// takes of `PageProps` what it needs: the Home its section, to name its
+// ids; the Search the query of its address; a note its `id`.
 //
-// In this version every page is the same placeholder: the sections
-// arrive one line at a time, each with its component. Documents, Sharing,
-// Organization and Cluster have no entry: they are not of this version.
+// Two pages are built, Home and Search; the other nine are the same
+// placeholder: the sections arrive one line at a time, each with its
+// component. Documents, Sharing, Organization and Cluster have no entry:
+// they are not of this version.
 
 import type { Component } from 'svelte';
 import Placeholder from './components/Placeholder.svelte';
+import type { Query } from './lib/address';
 import type { Key } from './i18n';
 import type { IconName } from './icons';
+import Home from './sections/Home.svelte';
+import Search from './sections/Search.svelte';
 
 export type SectionId =
   | 'home'
@@ -36,10 +42,12 @@ export type SectionId =
 
 export type Group = 'memory' | 'access' | 'devices' | 'system';
 
-/** What the frame hands a page: where it is — its section, and the parameters of its route. */
+/** What the frame hands a page: where it is — its section, the parameters of its route, the query of its address. */
 export interface PageProps {
   section: Section;
   params: Record<string, string>;
+  /** The `?…` of the address, each key once: written by the router alone, read by the page. */
+  query: Query;
 }
 
 export interface Section {
@@ -56,8 +64,8 @@ export interface Section {
 }
 
 export const sections: Section[] = [
-  { id: 'home', capability: 'memory', group: 'memory', icon: 'home', route: '/', component: Placeholder },
-  { id: 'search', capability: 'memory', group: 'memory', icon: 'search', route: '/search', component: Placeholder },
+  { id: 'home', capability: 'memory', group: 'memory', icon: 'home', route: '/', component: Home },
+  { id: 'search', capability: 'memory', group: 'memory', icon: 'search', route: '/search', component: Search },
   { id: 'queue', capability: 'memory', group: 'memory', icon: 'queue', route: '/queue', component: Placeholder },
   { id: 'notes', capability: 'memory', group: 'memory', icon: 'notes', route: '/notes', component: Placeholder },
   { id: 'note', capability: 'memory', group: 'memory', icon: 'note', route: '/notes/:id', component: Placeholder },

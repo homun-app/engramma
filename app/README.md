@@ -8,7 +8,8 @@ bakes `app/dist/` in when the folder is there at build time, and `engramma serve
 nothing that leaves the computer. A binary built without them says it has no interface.
 
 In this version the project holds the **frame** — the rail of sections, the
-connection, the session — and one placeholder page per section: the sections arrive
+connection, the session — and its first two pages, the Home and the Search
+with its map; the other sections are a placeholder page each: they arrive
 with the next tasks.
 
 ## What it needs
@@ -52,10 +53,14 @@ Everything goes one way; nothing comes back.
   It imports the pages.
 - **The router** (`src/router.svelte.ts`) reads the registry to match an address,
   and owns the navigation: `router.go(url)` and `navigate(event)`, the handler of
-  every link of the app.
+  every link of the app. The query of the address lives here too (`router.query`),
+  and is handed to the page with the path: a page never reads `window.location`.
+  `go(url, { replace: true })` writes the entry in place, for a box a person types
+  in; every link and every Enter push.
 - **A page** is handed where it is: the frame renders
-  `<Page section={route.section} params={route.params} />`. A page takes what it
-  needs of `PageProps` and imports neither the router nor the registry to know that.
+  `<Page section={route.section} params={route.params} query={route.query} />`.
+  A page takes what it needs of `PageProps` and imports neither the router nor
+  the registry to know that.
 - **The client** (`src/api/client.ts`) knows nothing of the app. The session store
   (`src/session.svelte.ts`) is the one module that knows both: it loads the session
   through the client, and tells it — `api.onUnauthorized`, `api.onUnreachable` —
@@ -85,8 +90,8 @@ Everything goes one way; nothing comes back.
    index — see the rules below.
 2. Its name, `nav.<id>`, in `src/i18n/en.json` **and** `src/i18n/it.json` — a
    section without a name does not compile.
-3. Its component: a `.svelte` that takes `{ section, params }: PageProps` (or a
-   part of them) in place of the `Placeholder` the registry points to now. A link
+3. Its component: a `.svelte` that takes `{ section, params, query }: PageProps` (or
+   a part of them) in place of the `Placeholder` the registry points to now. A link
    inside the page imports `navigate` from the router: the one exception to
    «nothing comes back» above, and a harmless one — the router touches the
    registry only inside a function, never while it loads.
@@ -153,8 +158,20 @@ two files.
   so the global stylesheet is the one place a button can be shared from.
 - **Every visible string is in two places**, `src/i18n/en.json` and
   `src/i18n/it.json`, under the same key: a test compares them. The language is the
-  system's at the first start, then the one kept in `localStorage`.
-- **No network in the tests.** The client is tested under a `fetch` of ours.
+  system's at the first start, then the one kept in `localStorage`. A count is
+  two keys, `<key>.one` and `<key>.other`, and `tCount` picks one.
+- **The map is Svelte's SVG.** `d3-force` gives the positions and nothing else —
+  no d3-selection, no d3-zoom — run to its end at once (`src/lib/layout.ts`): no
+  timer is left on the main thread, and the same graph gives the same positions.
+  A node is a button a reader reaches, named by its whole name; a position is an
+  attribute, never a style.
+- **No network in the tests.** The client is tested under a `fetch` of ours; the
+  pages under the one fake server, `src/test/server.ts` (`stubServer`), which
+  answers by path and by query and is named by the constants as the app is. A
+  literal address of the API is a lint error everywhere outside `src/api/` and
+  that file.
+- **A page aborts its own requests** (`src/lib/requests.ts`): each carries the
+  signal of the page, a newer request supersedes the older, and none outlives it.
 - **The theme is `light-dark()`**: each colour is written once in `src/theme.css`
   (`--blue: light-dark(#3a5bd9, #5574e8)`) and the browser picks by the
   `color-scheme` in force. On `:root` it is `light dark` — the system's preference
@@ -186,6 +203,9 @@ two files.
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
 | `src/i18n/` | `t`, `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme, `.sr-only`, and the two buttons |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder` |
+| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, three ways — the address decides) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws), `layout.ts` (`d3-force`, run to its end at once), `address.ts` (the query of an address, read and written), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision), `fixtures.ts` (the fake answers of the tests) |
+| `src/test/server.ts` | the one fake server of the tests |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `Timeline`, `NoteCard` |
 | `src/test/setup.ts` | what every test file gets: the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

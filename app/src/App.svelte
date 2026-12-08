@@ -11,9 +11,10 @@
      does not answer, that page does; an address that is
      no page says so, with the way back.
      The page is handed where it is — its section, the parameters of its
-     route — and every link is `navigate`'s, from the router: a step in
-     the history, never a reload. The first thing of the page is the way
-     to skip the rail, and the title of the tab names the page.
+     route, the query of its address — and every link is `navigate`'s,
+     from the router: a step in the history, never a reload. The first
+     thing of the page is the way to skip the rail, and the title of the
+     tab names the page.
      No style is written from here: the CSP of `serve` allows none — a
      class, or a variable of the theme. -->
 
@@ -134,7 +135,7 @@
           <div class="ghost sheet"></div>
         </div>
       {:else if route}
-        <Page section={route.section} params={route.params} />
+        <Page section={route.section} params={route.params} query={route.query} />
       {:else}
         <section class="missing">
           <h1>{t('notFound.title')}</h1>

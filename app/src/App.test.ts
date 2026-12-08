@@ -6,18 +6,20 @@
 // the place of everything — and takes the focus — and so does a server
 // that does not answer. The session is set by hand here: what it reads
 // from the server is the client's business (api/client.test.ts) — save
-// for the two ways to that last screen, a `load()` under a `fetch` of
-// ours: the server not there, and the server failing.
+// for the two ways to that last screen, a `load()` under the one fake
+// server: the server not there, and the server failing. The page the
+// frame holds at `/` is the Home, which asks: the fake server answers it.
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api/client';
 import { setLang } from './i18n';
 import { router } from './router.svelte';
 import { sections } from './sections';
 import type { Capabilities } from './session.svelte';
 import { session } from './session.svelte';
+import { stubServer } from './test/server';
 import App from './App.svelte';
 
 /** The five sections the server of v0.7.1 says it serves. */
@@ -36,18 +38,6 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
-  });
-}
-
-/** The server in: JSON for the session and for what is asked of it. */
-function answering(): ReturnType<typeof vi.fn> {
-  return vi.fn((input: RequestInfo | URL) => {
-    const path = new URL(String(input), 'http://localhost').pathname;
-    const body =
-      path === '/api/v1/session'
-        ? { csrf: '7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4', actor: 'user@app' }
-        : CAPABILITIES;
-    return Promise.resolve(json(200, body));
   });
 }
 
@@ -81,6 +71,11 @@ function rail(): HTMLElement {
 }
 
 describe('the frame', () => {
+  // the fake server, in for every test: the page at `/` asks, and nothing may reach a network
+  beforeEach(() => {
+    stubServer([]);
+  });
+
   afterEach(() => {
     session.state = 'loading';
     session.capabilities = null;
@@ -150,7 +145,7 @@ describe('the frame', () => {
     expect(screen.getByRole('button', { name: 'Riprova' })).toBeTruthy();
 
     // the server is back, and the person tries again…
-    vi.stubGlobal('fetch', answering());
+    stubServer([]);
     setLang('en');
     flushSync();
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -368,6 +363,21 @@ describe('the frame', () => {
     flushSync();
 
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Note');
+  });
+
+  it('the page is handed the query of its address: it never reads the bar', async () => {
+    served(ALL);
+    render(App);
+
+    router.go('/search?q=tea');
+    await tick();
+
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Search');
+    expect((screen.getByRole('searchbox', { name: 'Search the memory' }) as HTMLInputElement).value).toBe('tea');
+
+    router.go('/notes/01M96HRA5HXVPK04EKHPX9ZKP4');
+    await tick();
+    expect(window.location.search).toBe('');
   });
 
   it('an address that is no page says so, with the way back', () => {
