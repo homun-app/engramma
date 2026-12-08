@@ -12,6 +12,9 @@ import { BIG, FOCUS, HOSTILE, noteId } from '../lib/fixtures';
 import { neighborsGraph } from '../lib/graph';
 import Map from './Map.svelte';
 
+/** The day the walk is judged at. */
+const NOW = Date.parse('2026-11-30T12:00:00Z');
+
 /** The nodes of the map, in the order they are drawn. */
 function nodes(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>('g.node')];
@@ -55,7 +58,7 @@ describe('the map', () => {
   it('focus_shows_plus_n', () => {
     render(Map, {
       mode: 'focus',
-      graph: neighborsGraph(FOCUS),
+      graph: neighborsGraph(FOCUS, undefined, NOW),
       onOpen: vi.fn(),
       onFocus: vi.fn(),
     });
@@ -115,7 +118,7 @@ describe('the map', () => {
   it('a_node_is_reachable_by_keyboard', async () => {
     const onOpen = vi.fn();
     const onFocus = vi.fn();
-    render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS), onOpen, onFocus });
+    render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS, undefined, NOW), onOpen, onFocus });
 
     const claudio = screen.getByRole('button', { name: 'Claudio' });
     const note = screen.getByRole('button', { name: '01M96HRA' });
@@ -154,7 +157,12 @@ describe('the map', () => {
   });
 
   it('the_map_is_one_stop_of_the_keyboard', () => {
-    render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS), onOpen: vi.fn(), onFocus: vi.fn() });
+    render(Map, {
+      mode: 'focus',
+      graph: neighborsGraph(FOCUS, undefined, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
 
     // one Tab enters the map and one leaves it: a single node holds the stop, the first — the centre is no button
     const stops = document.querySelectorAll('svg [tabindex="0"]');
@@ -176,7 +184,12 @@ describe('the map', () => {
   });
 
   it('the_arrows_move_to_the_nearest_node_on_that_side', async () => {
-    render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS), onOpen: vi.fn(), onFocus: vi.fn() });
+    render(Map, {
+      mode: 'focus',
+      graph: neighborsGraph(FOCUS, undefined, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
     const distance = (from: Element, to: Element): number =>
       Math.hypot(at(to)[0] - at(from)[0], at(to)[1] - at(from)[1]);
     const nearest = (from: Element, side: (to: [number, number]) => boolean): Element | null => {
@@ -231,7 +244,7 @@ describe('the map', () => {
         entity: `note:${noteId(8)}`,
         depth: 1,
         steps: [{ depth: 1, entity: 'Orione', rel: 'about', direction: '->' }],
-      }),
+      }, undefined, NOW),
       onOpen,
       onFocus: vi.fn(),
     });
@@ -257,7 +270,7 @@ describe('the map', () => {
           { depth: 2, entity: 'Two steps out: a name of thirty-six letters', rel: 'r', direction: '->' },
           { depth: 3, entity: 'Three steps out: a name of thirty-six letters', rel: 'r', direction: '->' },
         ],
-      }),
+      }, undefined, NOW),
       onOpen: vi.fn(),
       onFocus: vi.fn(),
     });

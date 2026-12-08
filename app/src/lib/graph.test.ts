@@ -23,6 +23,9 @@ import {
 
 type Out = components['schemas'];
 
+/** The day every builder is asked at: nothing in them reads the clock. */
+const NOW = Date.parse('2026-11-30T12:00:00Z');
+
 describe('the graph of the islands', () => {
   it('keeps every type and at most the tag islands the app asked for, whatever it is given', () => {
     expect(BIG.islands.by_tag).toHaveLength(300);
@@ -74,7 +77,7 @@ describe('the graph of the islands', () => {
 });
 
 describe('the graph of a focus', () => {
-  const graph = neighborsGraph(FOCUS);
+  const graph = neighborsGraph(FOCUS, undefined, NOW);
 
   it('has the centre, one node an entity though the walk lists it twice, and the depth of each', () => {
     expect(graph.nodes[0]).toEqual({ id: 'Gaia', label: 'Gaia', kind: 'center', depth: 0 });
@@ -115,12 +118,14 @@ describe('the graph of a focus', () => {
         { depth: 2, omitted: 3 },
         { depth: 3, omitted: 9 },
       ],
-    });
+    }, undefined, NOW);
     expect(summed.nodes.filter((node) => node.kind === 'more')).toEqual([
       { id: 'more:1', label: '+17', kind: 'more', depth: 1, count: 17, what: 'neighbours' },
       { id: 'more:2', label: '+8', kind: 'more', depth: 2, count: 8, what: 'neighbours' },
     ]);
-    expect(neighborsGraph({ ...FOCUS, more: [] }).nodes.some((node) => node.kind === 'more')).toBe(false);
+    expect(
+      neighborsGraph({ ...FOCUS, more: [] }, undefined, NOW).nodes.some((node) => node.kind === 'more'),
+    ).toBe(false);
   });
 
   it('fades a step whose valid_to is past, and its edge — not one that still holds', () => {
@@ -138,7 +143,7 @@ describe('the graph of a focus', () => {
         { depth: 1, entity: 'Bologna', rel: 'lives in', direction: '->', note_id: noteId(1), valid_to: '2020-01-01' },
         { depth: 1, entity: 'Bologna', rel: 'born in', direction: '->', note_id: noteId(2) },
       ],
-    });
+    }, undefined, NOW);
     expect(both.nodes.find((node) => node.id === 'Bologna')?.faded).toBe(false);
     expect(both.links.map((link) => link.faded)).toEqual([true, false]);
   });
@@ -172,7 +177,7 @@ describe('the graph of a focus', () => {
   it('a note of the walk is named by its note when the page knows it: the notes about the entity', () => {
     const leads = BIG.timeline.notes[0]!;
     const named = new Map([[leads.id, leads]]);
-    const graph = neighborsGraph(FOCUS, named);
+    const graph = neighborsGraph(FOCUS, named, NOW);
 
     expect(graph.nodes.find((node) => node.id === noteId(8))).toMatchObject({
       kind: 'note',
@@ -180,12 +185,19 @@ describe('the graph of a focus', () => {
     });
     // a note nobody names stays the eight characters of its id — the API gives no more
     const stranger = neighborsGraph(
-      { entity: 'Gaia', depth: 1, steps: [{ depth: 1, entity: `note:${noteId(77)}`, rel: 'about', direction: '->' }] },
+      {
+        entity: 'Gaia',
+        depth: 1,
+        steps: [{ depth: 1, entity: `note:${noteId(77)}`, rel: 'about', direction: '->' }],
+      },
       named,
+      NOW,
     );
     expect(stranger.nodes[1]?.label).toBe('01M96HRA');
     // and the walk alone still builds
-    expect(neighborsGraph(FOCUS).nodes.find((node) => node.id === noteId(8))?.label).toBe('01M96HRA');
+    expect(neighborsGraph(FOCUS, undefined, NOW).nodes.find((node) => node.id === noteId(8))?.label).toBe(
+      '01M96HRA',
+    );
   });
 
   it("draws the edge of a depth above one from the step's note when that note is a node; else the node floats", () => {
@@ -210,7 +222,7 @@ describe('the graph of a focus', () => {
         { depth: 1, entity: `note:${noteId(8)}`, rel: 'itself', direction: '->' },
         { depth: 1, entity: 'Orione', rel: 'about', direction: '->', note_id: noteId(8) },
       ],
-    });
+    }, undefined, NOW);
     expect(onNote.nodes).toEqual([
       { id: noteId(8), label: '01M96HRA', kind: 'note', depth: 0 },
       { id: 'Orione', label: 'Orione', kind: 'entity', depth: 1, faded: false },
@@ -223,13 +235,12 @@ describe('the graph of a focus', () => {
       entity: HOSTILE.tag,
       depth: 1,
       steps: [{ depth: 1, entity: HOSTILE.long, rel: HOSTILE.braces, direction: '->' }],
-    });
+    }, undefined, NOW);
     expect(hostile.nodes.map((node) => node.label)).toEqual([HOSTILE.tag, HOSTILE.long]);
   });
 });
 
 describe('the graph of a search', () => {
-  const NOW = Date.parse('2026-11-30T12:00:00Z');
   const graph = searchGraph(BIG.search, NOW);
 
   it('lights the hits and the tags two of them at least share: a note a hit, an entity a tag, an edge each', () => {
@@ -263,7 +274,9 @@ describe('the graph of a search', () => {
     expect(then.nodes.find((node) => node.id === noteId(3))?.faded).toBe(false);
     expect(then.links.find((link) => link.to === noteId(3))?.faded).toBe(false);
     // and from the day after
-    expect(searchGraph(BIG.search, Date.parse('2024-12-01T00:00:00Z')).nodes.find((node) => node.id === noteId(3))?.faded).toBe(true);
+    expect(
+      searchGraph(BIG.search, Date.parse('2024-12-01T00:00:00Z')).nodes.find((node) => node.id === noteId(3))?.faded,
+    ).toBe(true);
   });
 
   it('has a cap: forty tags at most, the most shared first; the rest is one «+N» of tags', () => {
@@ -302,7 +315,7 @@ describe('the graph of a search', () => {
 
 describe('the graph of an island opened', () => {
   it('is the island at the centre and a note a node around it', () => {
-    const graph = notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes);
+    const graph = notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW);
     expect(graph.nodes[0]).toEqual({ id: 'tag:orione', label: 'orione', kind: 'island', depth: 0, count: 4 });
     expect(graph.nodes.slice(1).map((node) => [node.kind, node.depth])).toEqual([
       ['note', 1],
@@ -316,7 +329,7 @@ describe('the graph of an island opened', () => {
       { from: 'tag:orione', to: noteId(9), faded: true },
       { from: 'tag:orione', to: noteId(10), faded: false },
     ]);
-    expect(notesGraph({ kind: 'type', key: 'fact' }, { notes: [], next_cursor: null }).nodes).toHaveLength(1);
+    expect(notesGraph({ kind: 'type', key: 'fact' }, { notes: [], next_cursor: null }, NOW).nodes).toHaveLength(1);
   });
 });
 

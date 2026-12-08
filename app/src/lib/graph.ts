@@ -178,10 +178,11 @@ export function islandsGraph(islands: IslandsOut | null | undefined): Graph {
  * eight characters of its id: only the API could name the rest, and it
  * does not (a limit of it, for the resoconto).
  */
+/** `named` may be `undefined` — a page that knows no note — and `now` is always said: the builder reads no clock. */
 export function neighborsGraph(
   walk: NeighborsOut,
-  named?: ReadonlyMap<string, NoteOut>,
-  now = Date.now(),
+  named: ReadonlyMap<string, NoteOut> | undefined,
+  now: number,
 ): Graph {
   /** The id of a node: the note's, when the entity is `note:<id>`. */
   const idOf = (entity: string): string => (entity.startsWith(NOTE) ? entity.slice(NOTE.length) : entity);
@@ -251,7 +252,7 @@ export function neighborsGraph(
  * one hit alone carrying it, or beyond the cap — is counted in one «+N»
  * node. A hit that no longer holds at `now` fades with its links.
  */
-export function searchGraph(answer: SearchOut, now = Date.now()): Graph {
+export function searchGraph(answer: SearchOut, now: number): Graph {
   const shared = new Map<string, number>();
   for (const { note } of answer.hits) {
     for (const tag of new Set(note.tags)) shared.set(tag, (shared.get(tag) ?? 0) + 1);
@@ -288,7 +289,7 @@ function byShares([a, x]: [string, number], [b, y]: [string, number]): number {
  * around it — the notes the server lists for its tag or its type. A note
  * that no longer holds at `now` fades.
  */
-export function notesGraph(island: { kind: 'tag' | 'type'; key: string }, page: NotesOut, now = Date.now()): Graph {
+export function notesGraph(island: { kind: 'tag' | 'type'; key: string }, page: NotesOut, now: number): Graph {
   const centre = islandId(island.kind, island.key);
   const nodes: GraphNode[] = [{ id: centre, label: island.key, kind: 'island', depth: 0, count: page.notes.length }];
   const links: GraphLink[] = [];
