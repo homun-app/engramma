@@ -26,11 +26,18 @@
 # the two commands enter `app/` themselves. When the template is fixed,
 # `cd app && ` can go back to `working-directory: app` — and nothing else
 # changes.
+#
+# The last step is the premise of a release that carries the interface:
+# the folder is there with its index, or the build stops — as the `app`
+# job of ci.yml checks it before it tests.
 
 - name: Set up Node (the version of app/.nvmrc)
   uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
   with:
     node-version-file: app/.nvmrc
+    # the npm cache, keyed on the lock: a full install per target otherwise
+    cache: npm
+    cache-dependency-path: app/package-lock.json
 
 - name: Install the dependencies of the app (app/package-lock.json)
   run: cd app && npm ci
@@ -38,3 +45,6 @@
 # BEFORE the cargo build of dist: build.rs bakes app/dist/ into the binary
 - name: Build the interface of the app (app/dist/)
   run: cd app && npm run build
+
+- name: The interface is there (app/dist/index.html)
+  run: test -f app/dist/index.html

@@ -168,8 +168,9 @@ jobs:
         run: >-
           echo "::notice::the interface of the app is built by the app job
           alone: here the binary carries none, and the tests of app_ui that
-          need it skip with a line in the log (ENGRAMMA_APP_UI=0); the rest
-          runs, and serve and english take their other branch"
+          need it skip (ENGRAMMA_APP_UI=0) — their line shows with
+          `-- --nocapture`; the rest runs, and serve and english take their
+          other branch"
       - run: cargo fetch --locked
       # every property runs, seed fixed (env above): a red is a regression
       - run: cargo test --workspace --locked
@@ -198,8 +199,9 @@ jobs:
         run: >-
           echo "::notice::the interface of the app is built by the app job
           alone: here the binary carries none, and the tests of app_ui that
-          need it skip with a line in the log (ENGRAMMA_APP_UI=0); the rest
-          runs, and serve and english take their other branch"
+          need it skip (ENGRAMMA_APP_UI=0) — their line shows with
+          `-- --nocapture`; the rest runs, and serve and english take their
+          other branch"
       - run: cargo fetch --locked
       # every property runs, seed fixed (env above): a red is a regression
       - run: cargo test --workspace --locked
@@ -283,8 +285,19 @@ jobs:
       - name: Build the interface (app/dist/, for build.rs to bake)
         run: npm run build
         working-directory: app
+      # the premise of this job is that the interface WAS built: said by
+      # the build's own output, before anything is compiled — or the job
+      # stops here, whatever the tests would then say
+      - name: The interface is there (app/dist/index.html)
+        run: test -f app/dist/index.html
       - run: cargo fetch --locked
+      # and asserted again by the tests: a test that would skip — because
+      # the binary carries no interface — FAILS instead (runtime
+      # ENGRAMMA_REQUIRE_APP_UI in tests/app_ui.rs). Never a green job
+      # that tested the wrong binary
       - run: cargo test -p engramma-cli --test app_ui --test serve --test english --locked
+        env:
+          ENGRAMMA_REQUIRE_APP_UI: "1"
 
   deny:
     name: cargo deny (licenses, bans)

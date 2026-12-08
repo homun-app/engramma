@@ -3,8 +3,8 @@
 //! v0.7.1: the interface of the app, INSIDE the binary. `build.rs` walks
 //! `app/dist/` — what `npm run build` writes in `app/` — and bakes every
 //! file into the table `ASSETS`: its path, its bytes and its MIME type,
-//! the mime decided THERE, at build time, from the extension
-//! ([`mime`]). Nothing is read from disk at runtime: the binary needs no
+//! the mime decided THERE, at build time, from the extension (`mime`,
+//! a file of this folder). Nothing is read from disk at runtime: the binary needs no
 //! file beside it. A binary built without `app/dist/` carries an empty
 //! table — no interface: the server answers as it always did, and `app`
 //! says so ([`available`]).
@@ -33,7 +33,7 @@ use super::error::ApiError;
 
 /// A row of the table: the path of a file under the root of the interface
 /// (`assets/index-<hash>.js`), its bytes, its MIME type — always one of
-/// the table of [`mime`], so it lives as long as the binary.
+/// the table of `mime`, so it lives as long as the binary.
 type Asset<'a> = (&'a str, &'a [u8], &'static str);
 
 /// How a hashed file of the interface is kept: a year, without asking

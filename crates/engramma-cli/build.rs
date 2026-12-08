@@ -100,7 +100,9 @@ fn the_interface() {
             )
         })
         .join("app/dist");
-    println!("cargo:rerun-if-changed=../../app/dist");
+    // watched by the path that is walked — cargo takes an absolute one —
+    // so the watch and the walk cannot spell the folder two ways
+    println!("cargo:rerun-if-changed={}", dist.display());
     let mut files = Vec::new();
     if dist.is_dir() {
         walk(&dist, "", &mut files);
@@ -108,6 +110,17 @@ fn the_interface() {
     // by path: the same folder bakes the same binary, whoever walks it
     files.sort_unstable();
     let carried = files.iter().any(|(path, ..)| path == "index.html");
+    if dist.is_dir() && !carried {
+        // said, not failed: an empty leftover folder must not block a
+        // build — but the folder is the intent to carry the interface,
+        // and a binary that carries none should never come as a surprise
+        println!(
+            "cargo:warning=app/dist is there and holds no index.html: this binary will carry \
+             no app interface, and `engramma app` will say so. The folder is what an \
+             interrupted `npm run build` leaves, or one made by hand: `npm run build` in \
+             app/ writes the interface again, and the next build carries it"
+        );
+    }
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR: cargo sets it"));
     write_table(&out_dir.join("ui_assets.rs"), &files);
     // what the suites read to know which binary they are testing
