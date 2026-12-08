@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import en from './i18n/en.json';
 import italian from './i18n/it.json';
-import { groupsOf, inTheMenu, sections, visibleSections } from './sections';
+import { groupsOf, inTheMenu, sections, takesParameters, visibleSections } from './sections';
 
 const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
 
@@ -64,6 +64,8 @@ describe('the registry of the sections', () => {
   });
 
   it('the rail lists the destinations: a route with a parameter is reached from a section', () => {
+    expect(takesParameters('/notes')).toBe(false);
+    expect(takesParameters('/notes/:id')).toBe(true);
     const destinations = sections.filter(inTheMenu).map((section) => section.id);
     expect(destinations).toEqual([
       'home',

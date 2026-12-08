@@ -8,7 +8,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Capabilities } from '../session.svelte';
 import { session } from '../session.svelte';
-import { ApiError, api, cellPath } from './client';
+import { cellPath } from './cell';
+import { ApiError, api } from './client';
 
 const SESSION = '/api/v1/session';
 const CSRF = '7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4';
@@ -98,6 +99,20 @@ describe('the client of the API', () => {
       status: 401,
     });
     expect(session.state).toBe('expired');
+  });
+
+  it('the token of a session that ended is not sent again', async () => {
+    let over = false;
+    const fetch_ = network(() =>
+      over ? answer(401, { error: { code: 'UNAUTHORIZED', message: 'no session' } }) : answer(200, {}),
+    );
+    await api.start();
+
+    over = true;
+    await api.get('/api/v1/capabilities').catch(() => undefined);
+    await api.send('POST', '/api/v1/cells/x/proposals/1/decision', {}).catch(() => undefined);
+
+    expect(headersOf(fetch_.mock.calls[2]).get('X-Engramma-CSRF')).toBeNull();
   });
 
   it('a load without a live session ends expired, and quietly', async () => {

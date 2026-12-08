@@ -1,41 +1,142 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The router is ours, a few lines on the History API: an address becomes
-// the section whose route it matches and its parameters, and going back
-// is followed.
+// The router is ours, a few lines on the History API: what it matches
+// and what it refuses, the step it writes being the one it reads, and
+// the navigation — a link of this page is a step in the history, a link
+// that is not is the browser's own.
 
-import { describe, expect, it, vi } from 'vitest';
-import { resolve, router } from './router.svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { navigate, resolve, router } from './router.svelte';
+import { sections, type Section } from './sections';
 
-describe('the router', () => {
+const NOTE = sections.find((section) => section.id === 'note')!;
+/** `/notes/new`: a fixed route the registry does not have, for the order of the matching. */
+const FRESH: Section = { ...NOTE, route: '/notes/new' };
+
+describe('resolve', () => {
   it('resolves an address to its section and its parameters', () => {
     expect(resolve('/')).toMatchObject({ section: { id: 'home' }, params: {} });
     expect(resolve('/notes/01M96HRA5HXVPK04EKHPX9ZKP4')).toMatchObject({
       section: { id: 'note' },
       params: { id: '01M96HRA5HXVPK04EKHPX9ZKP4' },
     });
-    // an address no route matches is no page
-    expect(resolve('/nowhere')).toBeNull();
-    expect(resolve('/notes/01M96HRA5HXVPK04EKHPX9ZKP4/elsewhere')).toBeNull();
     // a slash too many is no other page
     expect(resolve('/notes/')).toMatchObject({ section: { id: 'notes' }, params: {} });
   });
 
-  it('go writes the history, and going back is followed', async () => {
-    expect(router.current?.section.id).toBe('home');
+  it('decodes an escaped id, and refuses what is not an address', () => {
+    expect(resolve('/notes/01ABC%2Fdef%20x')?.params).toEqual({ id: '01ABC/def x' });
+    // the half of an escaped character
+    expect(resolve('/notes/%E0%A4%A')).toBeNull();
+  });
 
-    router.go('/queue');
-    expect(window.location.pathname).toBe('/queue');
+  it('matches whole segments: /notesXYZ is no Notes', () => {
+    expect(resolve('/notesXYZ')).toBeNull();
+    expect(resolve('/notes/01ABC/elsewhere')).toBeNull();
+    expect(resolve('/nowhere')).toBeNull();
+  });
+
+  it('tries the fixed routes before the ones with a parameter, whatever their order', () => {
+    // the route with the parameter comes first in the list: the fixed one wins all the same
+    expect(resolve('/notes/new', [NOTE, FRESH])?.section).toBe(FRESH);
+    expect(resolve('/notes/01ABC', [NOTE, FRESH])?.section).toBe(NOTE);
+  });
+
+  it('hands out a map without a prototype', () => {
+    const proto: Section = { ...NOTE, route: '/notes/:__proto__' };
+    const params = resolve('/notes/anything', [proto])?.params;
+
+    expect(params && Object.getPrototypeOf(params)).toBeNull();
+    expect(params && Object.hasOwn(params, '__proto__')).toBe(true);
+    expect(params?.['__proto__']).toBe('anything');
+    expect(Object.getPrototypeOf(router.current?.params)).toBeNull();
+  });
+});
+
+describe('the history', () => {
+  afterEach(() => {
+    router.go('/');
+  });
+
+  it('go keeps the path whole: a query and a hash stay in the address, the page is the path', () => {
+    router.go('/notes?x=1');
+
+    expect(window.location.pathname).toBe('/notes');
+    expect(window.location.search).toBe('?x=1');
+    expect(router.path).toBe('/notes');
+    expect(router.current?.section.id).toBe('notes');
+
+    router.go('/queue#top');
+
+    expect(router.path).toBe('/queue');
+    expect(window.location.hash).toBe('#top');
     expect(router.current?.section.id).toBe('queue');
-    expect(window.history.length).toBe(2);
+  });
 
-    router.go('/notes/01M96HRA5HXVPK04EKHPX9ZKP4');
-    expect(router.current?.params).toEqual({ id: '01M96HRA5HXVPK04EKHPX9ZKP4' });
+  it('going back is followed: the address as the history kept it', async () => {
+    router.go('/notes?x=1');
+    router.go('/queue');
 
     window.history.back();
     await vi.waitFor(() => {
-      expect(router.current?.section.id).toBe('queue');
-      expect(window.location.pathname).toBe('/queue');
+      expect(router.current?.section.id).toBe('notes');
+      expect(window.location.search).toBe('?x=1');
     });
+  });
+});
+
+describe('navigate', () => {
+  afterEach(() => {
+    router.go('/');
+  });
+
+  /**
+   * A link in the page, clicked: whether the router left it to the
+   * browser. jsdom cannot follow a link: when it is left, the default
+   * action is taken here in its place, so nothing is printed.
+   */
+  function press(href: string, options: { target?: string } & MouseEventInit = {}): boolean {
+    const { target = '', ...click } = options;
+    const link = document.createElement('a');
+    link.href = href;
+    link.target = target;
+    link.textContent = 'a link';
+    document.body.append(link);
+    let left = false;
+    link.addEventListener('click', navigate);
+    link.addEventListener('click', (event) => {
+      left = !event.defaultPrevented;
+      event.preventDefault();
+    });
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...click }));
+    link.remove();
+    return left;
+  }
+
+  it('a left click on a link of this page is a step in the history', () => {
+    expect(press('/queue')).toBe(false);
+
+    expect(window.location.pathname).toBe('/queue');
+    expect(router.current?.section.id).toBe('queue');
+
+    // `_self` is this page, said in other words
+    expect(press('/', { target: '_self' })).toBe(false);
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('a pointer that asks for a tab of its own is obeyed', () => {
+    const others = [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }];
+
+    for (const other of others) {
+      expect(press('/queue', other), JSON.stringify(other)).toBe(true);
+    }
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it("a link that is not of this page is the browser's", () => {
+    expect(press('/queue', { target: '_blank' })).toBe(true);
+    expect(press('https://example.invalid/')).toBe(true);
+    expect(press('mailto:someone@example.invalid')).toBe(true);
+    expect(window.location.pathname).toBe('/');
   });
 });

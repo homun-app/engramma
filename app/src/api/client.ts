@@ -4,15 +4,14 @@
 // server. Every call carries the session's cookie (`same-origin`); the
 // csrf of `GET /session` — kept here, in memory, never in `localStorage`
 // — goes on every write in `X-Engramma-CSRF`; and every answer that is
-// not a 2xx becomes an `ApiError`, in the one shape of the API. A 401
-// ends the session before the error is thrown: the page shows the way in
-// again instead of everything.
+// not a 2xx becomes an `ApiError`, in the one shape of the API.
 //
-// The client and the session store name each other — the client ends the
-// session, the store loads it through the client — and neither touches
-// the other while the modules load: only inside their functions.
+// A 401 ends the session before anything else happens: the token dies
+// with it, and `onUnauthorized` is called — before the body is read,
+// whatever the body says. This module knows nothing of the app: the
+// session store is the one that tells it, through that hook, what the
+// end of a session is.
 
-import { session } from '../session.svelte';
 import type { components } from './schema';
 
 type SessionOut = components['schemas']['SessionOut'];
@@ -35,6 +34,16 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+/** What the app has to say to the client: the one thing it cannot know alone. */
+export interface Api {
+  /** Called when the server answers 401: the session is over. The session store sets it. */
+  onUnauthorized: (() => void) | null;
+  /** Come in: read the csrf of the session and keep it for every write. */
+  start(): Promise<void>;
+  get<T>(path: string): Promise<T>;
+  send<T>(method: Method, path: string, body?: unknown): Promise<T>;
 }
 
 /** The csrf of the session: in memory, and nowhere else. */
@@ -81,8 +90,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError('NO_SERVER', 'the server did not answer', 0);
   }
   // the session is over, whatever the body says: the page must not
-  // wait for it to know
-  if (answer.status === 401) session.expire();
+  // wait for it to know — and the token of that session is worth nothing now
+  if (answer.status === 401) {
+    csrf = null;
+    api.onUnauthorized?.();
+  }
 
   let value: unknown;
   try {
@@ -100,27 +112,19 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return value as T;
 }
 
-export const api = {
-  /** Come in: read the csrf of the session and keep it for every write. */
+export const api: Api = {
+  onUnauthorized: null,
+
   async start(): Promise<void> {
     csrf = null;
     csrf = (await request<SessionOut>('GET', SESSION_PATH)).csrf;
   },
+
   get<T>(path: string): Promise<T> {
     return request<T>('GET', path);
   },
+
   send<T>(method: Method, path: string, body?: unknown): Promise<T> {
     return request<T>(method, path, body);
   },
 };
-
-/**
- * The path of something in the memory: under THE cell, the one the
- * capabilities name — read there every time, never written by hand.
- * Each part is one segment of the address.
- */
-export function cellPath(...parts: string[]): string {
-  const cell = session.capabilities?.cell;
-  if (!cell) throw new Error('the cell is not known: the capabilities were not read yet');
-  return `/${['api', 'v1', 'cells', cell, ...parts].map(encodeURIComponent).join('/')}`;
-}

@@ -8,6 +8,10 @@
 // (`/notes/:id`) is a page reached from a section, not a destination: the
 // rail has no entry for it.
 //
+// The modules look at each other one way: the registry imports its
+// pages, the router imports the registry, and a page is handed where it
+// is (`PageProps`) — it imports neither of the two to know that.
+//
 // In this version every page is the same placeholder: the sections
 // arrive one line at a time, each with its component. Documents, Sharing,
 // Organization and Cluster have no entry: they are not of this version.
@@ -32,6 +36,12 @@ export type SectionId =
 
 export type Group = 'memory' | 'access' | 'devices' | 'system';
 
+/** What the frame hands a page: where it is — its section, and the parameters of its route. */
+export interface PageProps {
+  section: Section;
+  params: Record<string, string>;
+}
+
 export interface Section {
   id: SectionId;
   /** What the server has to serve (`capabilities.sections`) for the section to be shown. */
@@ -39,7 +49,8 @@ export interface Section {
   group: Group;
   icon: IconName;
   route: string;
-  component: Component;
+  /** The page the frame draws for the route. It takes `PageProps`; it may use a part of them. */
+  component: Component<PageProps>;
   /** The key of the name a reader hears on the orange dot, when something waits here. */
   badge?: Key;
 }
@@ -69,8 +80,11 @@ export function groupsOf(list: Section[]): Group[] {
   return [...new Set(list.map((section) => section.group))];
 }
 
-/** Whether a route takes a parameter: a segment that starts with `:`. */
-function takesParameters(route: string): boolean {
+/**
+ * Whether a route takes a parameter: a segment that starts with `:`.
+ * The router reads it to match, the rail to know what is a destination.
+ */
+export function takesParameters(route: string): boolean {
   return route.split('/').some((segment) => segment.startsWith(':'));
 }
 

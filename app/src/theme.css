@@ -1,35 +1,36 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* The two themes, from the same names. Light is on :root; dark is the
-   same names under the system's preference, and again under the
-   person's choice (`data-theme="dark"` on <html>, what Impostazioni
-   will set). A light chosen (`data-theme="light"`) beats the system's
-   preference by specificity: it shares the rule of :root. The dark
-   palette is written twice — a media query cannot share its rule with a
-   plain one.
+/* The two themes, from the same names, each colour written once:
+   `light-dark(light, dark)` picks by the `color-scheme` in force. On
+   :root that is `light dark` — the system's preference decides, as the
+   plan asks (`prefers-color-scheme`); the choice of Impostazioni is the
+   attribute `data-theme` on <html>, which sets `color-scheme` and
+   nothing else. `light-dark()` is baseline: Chrome 123, Safari 17.5,
+   Firefox 120.
 
    The brand: the blue (its dark twin), the paper, the ink. The neutrals
-   are the ones the mockup uses. The orange is the dot of what waits.
-   Fonts are the system's: nothing is loaded. */
+   are the ones the mockup uses — `--muted` a grey darker than the
+   mockup's, because text has to pass 4.5:1 on `--bg` and on `--surface`.
+   The orange is the dot of what waits. Fonts are the system's: nothing
+   is loaded. */
 
-:root,
-:root[data-theme='light'] {
-  color-scheme: light;
+:root {
+  color-scheme: light dark;
 
   /* the brand */
-  --blue: #3a5bd9;
-  --paper: #f4f1ee;
-  --ink: #101917;
+  --blue: light-dark(#3a5bd9, #5574e8);
+  --paper: light-dark(#f4f1ee, #141c1b);
+  --ink: light-dark(#101917, #e6eae8);
   --waiting: #e8743b;
 
   /* the page */
-  --bg: #fbfaf8;
-  --surface: #ffffff;
-  --line: #e6e2dc;
-  --muted: #8e9a97;
+  --bg: light-dark(#fbfaf8, #0e1413);
+  --surface: light-dark(#ffffff, #131a19);
+  --line: light-dark(#e6e2dc, #1e2826);
+  --muted: light-dark(#65716e, #9fb0ab);
 
   /* the rail: dark in both themes */
-  --side-bg: #101917;
+  --side-bg: light-dark(#101917, #0a0f0e);
   --side-fg: #8e9a97;
   --side-hover: rgba(244, 241, 238, 0.08);
   --side-line: #1e2826;
@@ -37,36 +38,13 @@
   --on-blue: #ffffff;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-
-    --blue: #5574e8;
-    --paper: #141c1b;
-    --ink: #e6eae8;
-
-    --bg: #0e1413;
-    --surface: #131a19;
-    --line: #1e2826;
-    --muted: #9fb0ab;
-
-    --side-bg: #0a0f0e;
-  }
+/* the choice of Impostazioni: the system's preference, or one of the two */
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-
-  --blue: #5574e8;
-  --paper: #141c1b;
-  --ink: #e6eae8;
-
-  --bg: #0e1413;
-  --surface: #131a19;
-  --line: #1e2826;
-  --muted: #9fb0ab;
-
-  --side-bg: #0a0f0e;
 }
 
 html,

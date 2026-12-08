@@ -6,6 +6,10 @@
 // ends the session (`expire`); `load` starts it. Anything else that goes
 // wrong on the way in is not the session's end: the store stays
 // `loading`, nothing is pretended, and the error goes back to the caller.
+//
+// The client knows nothing of the app. This is the one module that knows
+// both: it loads the session through the client, and it is the one that
+// tells the client what the end of a session is.
 
 import { ApiError, api } from './api/client';
 import type { components } from './api/schema';
@@ -55,3 +59,5 @@ class Session {
 }
 
 export const session = new Session();
+
+api.onUnauthorized = () => session.expire();

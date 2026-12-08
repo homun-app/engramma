@@ -8,9 +8,11 @@
      shows on hover and on focus) and to a reader (its accessible name).
      While the session loads only the skeleton is drawn; when it has
      expired the way in takes the place of everything; an address that is
-     no page says so, with the way back. No style is written from here:
-     the CSP of `serve` allows none — a class, or a variable of the
-     theme. -->
+     no page says so, with the way back.
+     The page is handed where it is — its section, the parameters of its
+     route — and every link is `navigate`'s, from the router: a step in
+     the history, never a reload. No style is written from here: the CSP
+     of `serve` allows none — a class, or a variable of the theme. -->
 
 <script lang="ts">
   import Badge from './components/Badge.svelte';
@@ -18,7 +20,7 @@
   import Icon from './components/Icon.svelte';
   import Mark from './components/Mark.svelte';
   import { t } from './i18n';
-  import { router } from './router.svelte';
+  import { navigate, router } from './router.svelte';
   import { groupsOf, inTheMenu, visibleSections } from './sections';
   import { session } from './session.svelte';
 
@@ -38,19 +40,6 @@
 
   /** The page of the route: in the template a capital letter is a component. */
   const Page = $derived(route?.section.component);
-
-  /**
-   * A link inside the app is a step in the history, no reload — unless
-   * the pointer asks for a tab of its own.
-   */
-  function follow(event: MouseEvent): void {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    const link = event.currentTarget;
-    if (link instanceof HTMLAnchorElement) router.go(link.getAttribute('href') ?? '/');
-  }
 </script>
 
 {#if session.state === 'expired'}
@@ -75,7 +64,7 @@
                   data-name={t(`nav.${section.id}`)}
                   aria-label={t(`nav.${section.id}`)}
                   aria-current={route?.section === section ? 'page' : undefined}
-                  onclick={follow}
+                  onclick={navigate}
                 >
                   <Icon name={section.icon} />
                   {#if section.badge}<Badge label={t(section.badge)} />{/if}
@@ -103,13 +92,13 @@
           <div class="ghost line"></div>
           <div class="ghost sheet"></div>
         </div>
-      {:else if Page}
-        <Page />
+      {:else if route}
+        <Page section={route.section} params={route.params} />
       {:else}
         <section class="missing">
           <h1>{t('notFound.title')}</h1>
           <p>{t('notFound.body', { path: router.path })}</p>
-          <a href="/" onclick={follow}>{t('notFound.home')}</a>
+          <a href="/" onclick={navigate}>{t('notFound.home')}</a>
         </section>
       {/if}
     </main>
