@@ -21,17 +21,19 @@
       at every filter.
       The tags and the types are secondary calls: when they fail, the
       filters stay, with nothing to choose among. A read that fails says so
-      with the server's words, and offers to try again (`Failed`): the
-      notes of the address before are dropped — they answered another
-      question. A next page that fails says it beside its way; an empty
-      memory and an empty answer each say so. A row is the way to its note.
+      with the server's words, and offers to try again (`Read`,
+      `Failed`): the notes of the address before are dropped — they
+      answered another question —, and when the alert goes with the focus
+      it held, the title of the page takes it. A next page that fails says
+      it beside its way; an empty memory and an empty answer each say so.
+      A row is the way to its note.
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and a newer one supersedes the older. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
+  import Failed from '../components/Failed.svelte';
   import NoteCard from '../components/NoteCard.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
@@ -39,6 +41,7 @@
   import type { components } from '../api/schema';
   import { t, typeName } from '../i18n';
   import { address } from '../lib/address';
+  import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
@@ -74,15 +77,14 @@
   );
 
   const requests = new Requests();
+  /** The read of the address: whether it failed and why, whether an answer is held, and the way out (`lib/read.svelte.ts`). */
+  const read = new Read(() => void readPage());
 
   let notes = $state<Out['NoteOut'][]>([]);
   /** The cursor of the page after: the last id of the page before; `null` on the last page. */
   let next = $state<string | null>(null);
-  /** Why the notes could not be read; why the page after could not: the server's words, in English. */
-  let failed = $state<string | null>(null);
+  /** Why the page after could not be read: the server's words, in English — said beside its own way, which is pressed again. */
   let unlisted = $state<string | null>(null);
-  /** Whether the server answered once: until then, nothing is said to be empty. */
-  let read = $state(false);
   /** Whether the page after is on its way. */
   let loading = $state(false);
   /** The tags to choose among, and the types the memory holds: secondary calls, that fail alone. */
@@ -122,20 +124,10 @@
       (answer) => {
         notes = answer.notes;
         next = answer.next_cursor ?? null;
-        read = true;
-        failed = null;
-        // the alert goes with this answer: the title of the page takes the focus it held
-        if (holdsTheFocus()) title?.focus();
+        read.land();
       },
-      (why) => {
-        failed = why;
-      },
+      read.fail,
     );
-  }
-
-  /** «Try again»: the first page is read again — the same address. The alert goes when the answer lands. */
-  function again(): void {
-    void readPage();
   }
 
   /** The page after, asked from the cursor: its notes follow the ones shown — but a note already shown is left out, listed once. A failure is said beside the way, which comes back. */
@@ -187,13 +179,13 @@
   }
 
   // the address decides what is asked: the filters are read in `asked()`, inside this effect, and are what it tracks.
-  // When they change, the list starts again and a page after on its way is aborted
+  // When they change, the list starts again and a page after on its way is aborted; the notes before answered
+  // another address — the read begins again, and they are dropped, under an alert too
   $effect(() => {
     requests.abort('more');
     loading = false;
-    failed = null;
     unlisted = null;
-    read = false;
+    read.begin();
     void readPage();
   });
 
@@ -282,16 +274,16 @@
   </div>
 </form>
 
-{#if failed}
-  <Failed title={t('notes.failed.title')} message={failed} {again} />
+{#if read.failed}
+  <Failed title={t('notes.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
 {:else if notes.length > 0}
   <!-- the notes before stay while a new answer is on its way: the list says it is busy, and is no list at all until something is in it -->
-  <ul class="notes" aria-label={t('notes.list')} aria-busy={!read}>
+  <ul class="notes" aria-label={t('notes.list')} aria-busy={!read.answered}>
     {#each notes as note (note.id)}
       <li><NoteCard {note} {now} /></li>
     {/each}
   </ul>
-  {#if next !== null && read}
+  {#if next !== null && read.answered}
     <div class="more">
       <button type="button" class="button-quiet" disabled={loading} aria-busy={loading} onclick={() => void readMore()}>
         {t('notes.more')}
@@ -302,7 +294,7 @@
       {/if}
     </div>
   {/if}
-{:else if read}
+{:else if read.answered}
   <!-- until the first answer, nothing is said to be empty -->
   <div class="empty">
     {#if filtered}

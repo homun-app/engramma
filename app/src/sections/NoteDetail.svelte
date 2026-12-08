@@ -30,9 +30,10 @@
       A note that is not there — purged, or never there — is a state, not
       an empty page: the server's words, and the way to the notes.
       A read the server fails says so with its words, and offers to try
-      again (`Failed`): a first read shows the alert alone; the reading
-      that follows a restore leaves the article under it — the write
-      happened, and its status is said all the same.
+      again (`Read`, `Failed`): a first read shows the alert alone; the
+      reading that follows a restore leaves the article under it — the
+      write happened, and its status is said all the same. When the alert
+      goes with the focus it held, the title of the page takes it.
       Another note at the same page is read again: the id decides. The
       name of the note is told to the frame (`opened`): the title of the
       tab carries it.
@@ -50,11 +51,12 @@
   import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName, shortId } from '../lib/graph';
   import { Requests } from '../lib/requests';
+  import { Read } from '../lib/read.svelte';
   import { write } from '../lib/write';
   import { navigate } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { opened } from '../opened.svelte';
-  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
+  import Failed from '../components/Failed.svelte';
 
   type Out = components['schemas'];
 
@@ -71,15 +73,12 @@
   const id = $derived(params.id ?? '');
 
   const requests = new Requests();
+  /** The read of the note: whether it failed and why, whether its answer is held, and the way out (`lib/read.svelte.ts`). */
+  const read = new Read(() => void readNote());
 
   let detail = $state<Out['NoteDetailOut'] | null>(null);
-  /** Why the note could not be read: the server's words, in English — and, when it is not there (404), apart. */
-  let failed = $state<string | null>(null);
+  /** Why the note is not there (404): the server's words, in English — a state, not a failure. */
   let missing = $state<string | null>(null);
-  /** Whether the page holds the server's answer to THIS note: a reading that fails after it — after a restore — leaves the article under the alert. Another note at the same page drops it. */
-  let answered = $state(false);
-  /** Whether the article is drawn: the alert alone before any answer, and under it after one. */
-  const shown = $derived(failed === null || answered);
   /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
   let title = $state<HTMLHeadingElement>();
   /** The version whose restore is asked about, if any. */
@@ -116,40 +115,31 @@
 
   /**
    * Read the note: its story, and the note that corrected it. A 404 is a
-   * state of its own — there is no such note —; anything else is a read
-   * that failed. What was said of a reading of THIS note that failed
-   * stays until this answer lands: so «Try again» keeps its button in the
-   * page while the answer is on its way. (Another note at the same page
-   * clears it before, below.)
+   * state of its own — there is no such note, and the read is answered
+   * all the same —; anything else is a read that failed. What was said of
+   * a reading of THIS note that failed stays until this answer lands: so
+   * «Try again» keeps its button in the page while the answer is on its
+   * way. (Another note at the same page begins again, below.)
    */
-  async function read(): Promise<void> {
+  async function readNote(): Promise<void> {
     const request = requests.begin('note');
     try {
       const answer = await api.get(cellPath(paths.note, { id }), { signal: request.signal });
       if (!request.signal.aborted) {
-        // the alert goes with this answer: the title of the page takes the focus it held
-        const again = holdsTheFocus();
         detail = answer;
-        failed = null;
+        read.land();
         missing = null;
-        answered = true;
         // and the tab carries the note's name
         opened.name = noteName(answer.note);
-        if (again) title?.focus();
       }
     } catch (error) {
       if (request.signal.aborted) return;
       if (!(error instanceof ApiError)) throw error;
       if (error.status === 404) {
         missing = error.message;
-        failed = null;
-      } else failed = error.message;
+        read.land();
+      } else read.fail(error.message);
     }
-  }
-
-  /** «Try again»: the note is read again — the same address. The alert goes when the answer lands. */
-  function again(): void {
-    void read();
   }
 
   /** Ask whether to bring a version back: the focus goes to the way out first. */
@@ -188,7 +178,7 @@
     }
     await keep(version);
     if (refused !== null) return;
-    await read();
+    await readNote();
     // said once the reading has ended — over the story before it would speak of a version the page does not show yet. When that reading fails the article stays, and the words stand: the write happened
     restored = version;
     // the place is kept: the question and its ways went with the answer; the story's heading stayed, and takes the focus
@@ -204,11 +194,11 @@
     refused = null;
     restored = null;
     opened.name = null;
-    // what was said of the note before — a failure, or that it is not there — is not said of this one, nor is its answer held under an alert
-    failed = null;
+    // what was said of the note before — that it is not there, or that its reading failed — is not said of this one,
+    // nor is its answer held under an alert: the read begins again
+    read.begin();
     missing = null;
-    answered = false;
-    void read();
+    void readNote();
     return () => requests.abort();
   });
 
@@ -227,10 +217,10 @@
     <a href="/notes" onclick={navigate}>{t('note.all')}</a>
   </section>
 {:else}
-  {#if failed}
-    <Failed title={t('note.failed.title')} message={failed} {again} />
+  {#if read.failed}
+    <Failed title={t('note.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
   {/if}
-  {#if note && detail && shown}
+  {#if note && detail && read.shown}
     <article class="note" class:faded={ended !== null}>
       <h2 class="name" dir="auto">{noteName(note)}</h2>
       <p class="text" dir="auto">{note.body}</p>

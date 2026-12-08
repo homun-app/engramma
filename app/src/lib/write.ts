@@ -13,7 +13,8 @@
 // The busy state stays the page's — its shape differs by design: the ids
 // in flight, a boolean, an operation, a preview or a run — and the page
 // clears it as it always did. `request` is whatever carries the signal: an
-// `AbortController`, or the signal alone a page hands on.
+// `AbortController`, or a `{ signal }` a page hands on — a bare
+// `AbortSignal` is neither.
 
 import { ApiError, api, type Method } from '../api/client';
 import type { Answer, Answering, Body, TypedPath } from '../api/paths';
@@ -38,8 +39,10 @@ export async function write<M extends Method, P extends Answering<Lowercase<M>>>
     // …or while the answer was on its way: it is nobody's now
     return request.signal.aborted ? null : { ok: true, answer };
   } catch (error) {
-    if (request.signal.aborted) return null;
+    // what the client throws that is not its one shape is a mistake of the app: thrown back — whatever became of the page meanwhile, it is never swallowed
     if (!(error instanceof ApiError)) throw error;
+    // …or the refusal was on its way when the page stopped waiting: it is nobody's now
+    if (request.signal.aborted) return null;
     return { ok: false, message: error.message };
   }
 }

@@ -22,6 +22,7 @@ describe('the alert of a failed read', () => {
       title: 'The queue could not be read.',
       message: 'the engine could not read the queue',
       again,
+      onGone: () => undefined,
     });
 
     // the alert is the whole of it, and it is heard as it arrives
@@ -52,6 +53,7 @@ describe('the alert of a failed read', () => {
       title: 'The queue could not be read.',
       message: 'the engine could not read the queue',
       again: () => undefined,
+      onGone: () => undefined,
     });
     const button = within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' });
 
@@ -66,5 +68,32 @@ describe('the alert of a failed read', () => {
     expect(holdsTheFocus()).toBe(false);
     field.remove();
     expect(holdsTheFocus()).toBe(false);
+  });
+
+  it('says the page when it goes with the focus it held — and says nothing when the focus is elsewhere', () => {
+    const onGone = vi.fn();
+    const words = { title: 'The queue could not be read.', message: 'the engine could not read the queue' };
+    const show = (): ReturnType<typeof render> => render(Failed, { ...words, again: () => undefined, onGone });
+
+    // nothing has the focus when it goes: nothing is said
+    show().unmount();
+    expect(onGone).not.toHaveBeenCalled();
+
+    // the focus is on «Try again» when it goes: the page is told — once —, though the alert is gone by then
+    const held = show();
+    within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' }).focus();
+    held.unmount();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(onGone).toHaveBeenCalledTimes(1);
+
+    // the focus came to «Try again», and went elsewhere before the alert did: its going says nothing more
+    const left = show();
+    within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' }).focus();
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    left.unmount();
+    expect(onGone).toHaveBeenCalledTimes(1);
+    field.remove();
   });
 });

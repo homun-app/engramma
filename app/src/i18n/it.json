@@ -64,6 +64,7 @@
   "home.brief.week.other": "{n} note questa settimana",
   "home.decision.accepted": "Accettata.",
   "home.decision.counted": "{what} {count}.",
+  "home.decision.edited": "Modificata e accettata.",
   "home.decision.rejected": "Rifiutata.",
   "home.empty.body": "Per cominciare collega un assistente: le note le proporrà lui, e su ciascuna decidi tu, qui.",
   "home.empty.title": "La memoria è vuota",

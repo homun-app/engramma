@@ -279,6 +279,31 @@ describe('the Search', () => {
     expect(document.activeElement).toBe(box);
   });
 
+  it('the alert of the list says too: «Try again» with the focus on it lands it on the title', async () => {
+    comeIn();
+    let readings = 0;
+    const ofTheTag = withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 });
+    const server = stubServer([
+      [ofTheTag, () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes of the tag could not be read') : BIG.notes)],
+      ...memory(),
+    ]);
+    render(Search, { query: { island: 'tag:orione' } });
+    const column = await screen.findByRole('complementary', { name: 'Notes with the tag orione' });
+
+    // the focus reaches the way out of the list's alert, and presses it
+    const again = within(column).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the same address, once more, and nothing else; the alert goes, the notes are listed — and the focus went to the title of the page
+    expect(await within(column).findByRole('list', { name: 'Notes with the tag orione' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(askedOf(server, cellPath(paths.notes))).toEqual([ofTheTag, ofTheTag]);
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+  });
+
   it('search_without_a_question_is_the_islands', async () => {
     comeIn();
     const server = stubServer(memory());

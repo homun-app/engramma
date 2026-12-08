@@ -27,9 +27,10 @@
       in the focus way «Nothing answers.» waits for the walk AND the notes
       about the entity — it is not said between the two.
       A read the server fails says so with its words, and offers to try
-      again (`Failed`) — the map's alone, or the list's alone under a map
-      that was drawn. Every read follows a change of the address: what was
-      shown before answered another address, and is dropped.
+      again (`Read`, `Failed`) — the map's alone, or the list's alone under
+      a map that was drawn. Every read follows a change of the address:
+      what was shown before answered another address, and is dropped. When
+      an alert goes with the focus it held, the title of the page takes it.
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and the requests before are aborted when the address changes: a late
@@ -43,7 +44,7 @@
   import NoteCard from '../components/NoteCard.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import Timeline from '../components/Timeline.svelte';
-  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
+  import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
@@ -60,6 +61,7 @@
     TAG_ISLANDS,
     type Graph,
   } from '../lib/graph';
+  import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { Typing } from '../lib/typing';
   import { navigate, router } from '../router.svelte';
@@ -100,15 +102,21 @@
   let walk = $state<{ entity: string; out: Out['NeighborsOut'] } | null>(null);
   let story = $state<{ entity: string; out: Out['TimelineOut'] } | null>(null);
   let page = $state<{ island: string; out: Out['NotesOut'] } | null>(null);
-  /** Why the map could not be drawn; why the list could not be read: the server's words, in English. */
-  let failed = $state<string | null>(null);
-  let unlisted = $state<string | null>(null);
+  /**
+   * The read of the map — its alert takes the place of the stage — and
+   * the read of the list beside it, which fails alone under a map that was
+   * drawn: two alerts, each failing alone, and «Try again» reads the
+   * address again for either (`lib/read.svelte.ts`). The map is the view:
+   * its `answered` says the view was answered once, well or ill — until
+   * then nothing is said to answer nothing —, and the notes of an island
+   * answer it too, since they are what its map draws.
+   */
+  const map = new Read(() => void readAddress());
+  const list = new Read(() => void readAddress());
   /** The focuses walked, the last the one in view: the crumbs. */
   let chain = $state<string[]>([]);
-  /** Whether the view was answered once: until then, nothing is said to answer nothing. */
-  let read = $state(false);
-  /** The title of the page: it takes the focus when an alert of a failed read goes while it held it. (The list has a `title` of its own.) */
-  let heading = $state<HTMLHeadingElement>();
+  /** The title of the page: it takes the focus when an alert of a failed read goes while it held it. */
+  let title = $state<HTMLHeadingElement>();
   /** The box's pause: while the person types, the address is written in place a moment after the last letter — a box left empty or blank is no question, back to the whole memory. Enter is a step in the history. */
   const typing = new Typing(
     (written) =>
@@ -150,9 +158,9 @@
    * about the entity were answered too, well or ill. Between the walk's
    * answer and theirs the list is only not there yet.
    */
-  const settled = $derived(way !== 'focus' || told !== null || unlisted !== null);
+  const settled = $derived(way !== 'focus' || told !== null || list.failed !== null);
   /** Whether the list stands beside the map: when there are notes to read, or why they could not be. Never an empty column. */
-  const listed = $derived(notes.length > 0 || unlisted !== null);
+  const listed = $derived(notes.length > 0 || list.failed !== null);
   /**
    * The name of the island opened, as the page says it: a tag as the
    * person wrote it; a type in the words of the page — the plural, as the
@@ -163,7 +171,7 @@
     opened === null ? '' : opened.kind === 'tag' ? opened.key : typeName(opened.key, listedNotes?.notes.length ?? 2),
   );
   /** How the list is named for a reader: what it holds, and of what — said once, with a space. */
-  const title = $derived.by(() => {
+  const listName = $derived.by(() => {
     if (way === 'island' && opened) return `${t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')} ${opened.kind === 'tag' ? opened.key : typeName(opened.key)}`;
     if (way === 'focus' && focus !== undefined) return `${t('search.notes')} ${entityName(focus)}`;
     return t('search.answer');
@@ -176,24 +184,16 @@
     return Number.isNaN(at.getTime()) ? null : at;
   }
 
-  /** An answer landed and the alert that failed went with it: the title of the page takes the focus it held — on «Try again» —, before it falls to the body. */
-  function landed(): void {
-    if (holdsTheFocus()) heading?.focus();
-  }
-
+  /** The islands of the memory, from far. */
   function seeIslands(): Promise<void> {
     return load(
       requests.begin('islands'),
       (signal) => api.get(withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), { signal }),
       (out) => {
         islands = out;
-        read = true;
-        failed = null;
-        landed();
+        map.land();
       },
-      (why) => {
-        failed = why;
-      },
+      map.fail,
     );
   }
 
@@ -206,13 +206,9 @@
         }),
       (out) => {
         answer = { q: question, out };
-        read = true;
-        failed = null;
-        landed();
+        map.land();
       },
-      (why) => {
-        failed = why;
-      },
+      map.fail,
     );
   }
 
@@ -224,31 +220,27 @@
         (signal) => api.get(withQuery(cellPath(paths.neighbors), { entity, depth: steps }), { signal }),
         (out) => {
           walk = { entity, out };
-          read = true;
-          failed = null;
-          landed();
+          map.land();
         },
-        (why) => {
-          failed = why;
-        },
+        map.fail,
       ),
       load(
         requests.begin('story'),
         (signal) => api.get(withQuery(cellPath(paths.timeline), { entity }), { signal }),
         (out) => {
           story = { entity, out };
-          unlisted = null;
-          // the list's alert is the one shown when the map's is gone: only then does it go with this answer
-          if (failed === null) landed();
+          list.land();
         },
-        (why) => {
-          unlisted = why;
-        },
+        list.fail,
       ),
     ]).then(() => undefined);
   }
 
-  /** An island opened in place: its notes, by its tag or by its type. If they cannot be read, the island stays alone and the list says why. */
+  /**
+   * An island opened in place: its notes, by its tag or by its type. If
+   * they cannot be read, the island stays alone and the list says why —
+   * the view is answered all the same: its map is drawn.
+   */
   function open(island: Island): Promise<void> {
     const id = islandId(island.kind, island.key);
     return load(
@@ -264,14 +256,13 @@
         ),
       (out) => {
         page = { island: id, out };
-        read = true;
-        unlisted = null;
-        landed();
+        list.land();
+        map.land();
       },
       (why) => {
         page = { island: id, out: { notes: [], next_cursor: null } };
-        read = true;
-        unlisted = why;
+        list.fail(why);
+        map.answered = true;
       },
     );
   }
@@ -292,19 +283,14 @@
     return seeIslands();
   }
 
-  // the address decides what is asked; when it changes, the requests before are aborted
+  // the address decides what is asked; when it changes, the requests before are aborted, and what was shown before —
+  // it answered another address — is dropped, with what was said of a failure
   $effect(() => {
-    failed = null;
-    unlisted = null;
-    read = false;
+    map.begin();
+    list.begin();
     void readAddress();
     return () => requests.abort();
   });
-
-  /** «Try again»: the address is read again. An alert goes when the read that failed lands, and the focus it held goes to the title of the page. */
-  function again(): void {
-    void readAddress();
-  }
 
   // the crumbs: a focus already on the way cuts it where it stands — the person went Back, or chose a crumb; a new one is appended
   $effect(() => {
@@ -357,7 +343,7 @@
   onDestroy(() => typing.stop());
 </script>
 
-<h1 tabindex="-1" bind:this={heading}>{t('search.title')}</h1>
+<h1 tabindex="-1" bind:this={title}>{t('search.title')}</h1>
 
 <SearchBox value={query.q ?? ''} onType={(text) => typing.type(text)} onAsk={(question) => typing.enter(question)} />
 
@@ -399,8 +385,8 @@
   {/if}
 </nav>
 
-{#if failed}
-  <Failed title={t('search.failed.title')} message={failed} {again} />
+{#if map.failed}
+  <Failed title={t('search.failed.title')} message={map.failed} again={map.again} onGone={() => title?.focus()} />
 {:else}
   <div class="stage" class:solo={!listed}>
     <div class="canvas">
@@ -412,10 +398,10 @@
           onOpen={openNote}
           onFocus={focusOn}
         />
-      {:else if read}
+      {:else if map.answered}
         <p class="nothing">{t('search.nothing')}</p>
       {/if}
-      {#if drawn && read && way !== 'islands' && notes.length === 0 && unlisted === null && settled}
+      {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && list.failed === null && settled}
         <p class="nothing under">{t('search.nothing')}</p>
       {/if}
       {#if way === 'question'}
@@ -423,7 +409,7 @@
       {/if}
     </div>
     {#if listed}
-      <aside class="list" aria-label={title}>
+      <aside class="list" aria-label={listName}>
         <h2>
           {#if way === 'island' && opened}
             {t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')}
@@ -434,10 +420,10 @@
             {t('search.answer')}
           {/if}
         </h2>
-        {#if unlisted}
-          <Failed title={t('search.list.failed')} message={unlisted} {again} />
+        {#if list.failed}
+          <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
         {:else}
-          <ul aria-label={title}>
+          <ul aria-label={listName}>
             {#each notes as note (note.id)}
               <li><NoteCard {note} {now} /></li>
             {/each}

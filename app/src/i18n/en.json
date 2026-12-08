@@ -64,6 +64,7 @@
   "home.brief.week.other": "{n} notes this week",
   "home.decision.accepted": "Accepted.",
   "home.decision.counted": "{what} {count}.",
+  "home.decision.edited": "Edited and accepted.",
   "home.decision.rejected": "Rejected.",
   "home.empty.body": "To start, connect an assistant: it will propose the notes, and you decide on them here.",
   "home.empty.title": "The memory is empty",

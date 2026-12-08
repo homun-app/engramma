@@ -23,8 +23,8 @@ import { write } from './write';
 /** What a person decides: the three decisions of the document. */
 export type Decision = 'accept' | 'reject' | 'edit';
 
-/** The body of a decision, as the document types it. */
-type Written = Body<'post', typeof paths.decision>;
+/** The body of a decision, as the document types it. (`Written` is what a write leaves — `lib/write.ts`.) */
+type DecisionBody = Body<'post', typeof paths.decision>;
 
 /**
  * What a call may carry, in any number and order: `text` with an edit —
@@ -65,7 +65,7 @@ export class Decisions {
     if (this.busy.includes(id)) return;
     this.refused = without(this.refused, id);
     this.busy = [...this.busy, id];
-    const body: Written = { decision, text, reason };
+    const body: DecisionBody = { decision, text, reason };
     try {
       const written = await write(
         signal === undefined ? UNSIGNALED : { signal },

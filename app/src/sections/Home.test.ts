@@ -18,12 +18,14 @@ import { apiPath, paths, withQuery } from '../api/paths';
 import type { components } from '../api/schema';
 import { BIG, EMPTY, FAILED, HOSTILE, noteId, OFF, UPDATE } from '../lib/fixtures';
 import { TAG_ISLANDS } from '../lib/graph';
+import { setLang, t } from '../i18n';
 import { router } from '../router.svelte';
 import { sections } from '../sections';
 import { session } from '../session.svelte';
 import { CAPABILITIES, comeIn, CSRF, memory, REFUSALS, refused, refusal, stubServer } from '../test/server';
 import { waiting as waitingStore } from '../waiting.svelte';
 import Home from './Home.svelte';
+import { DONE } from './Home.svelte';
 
 type UpdatesOut = components['schemas']['UpdatesOut'];
 
@@ -587,5 +589,44 @@ describe('the Home', () => {
     // it lands, and the status speaks — with the count the server gave
     release();
     await waitFor(() => expect(status.textContent).toBe('Accepted. 2 proposals wait for you.'));
+  });
+
+  it('a decision is said by its own word — the three of them: an edit is «Edited and accepted.», never «Rejected.»', () => {
+    setLang('en');
+    // every decision of the document has its word: the day the Home can edit, its status is ready
+    expect(Object.keys(DONE).sort()).toEqual(['accept', 'edit', 'reject']);
+    expect((['accept', 'reject', 'edit'] as const).map((decision) => t(DONE[decision]))).toEqual([
+      'Accepted.',
+      'Rejected.',
+      'Edited and accepted.',
+    ]);
+    // and in Italian, in the voice of its own button («Modifica e accetta»)
+    setLang('it');
+    expect(t(DONE.edit)).toBe('Modificata e accettata.');
+    setLang('en');
+  });
+
+  it('«Try again» pressed with the focus elsewhere leaves it there: the alert says nothing to the page', async () => {
+    comeIn();
+    let islands = 0;
+    stubServer([
+      [
+        withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }),
+        () => (++islands === 1 ? refused(500, 'ENGINE', 'the islands could not be read') : BIG.islands),
+      ],
+      ...memory(BIG),
+    ]);
+    show();
+    const said = await screen.findByRole('alert');
+
+    // the focus is on the box of the search when the way out is pressed
+    const box = screen.getByRole('searchbox', { name: 'Search the memory' });
+    box.focus();
+    await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
+
+    // the answers land and the alert goes — and the focus stays on the box: the title does not take it
+    expect(await screen.findByRole('button', { name: 'orione' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(document.activeElement).toBe(box);
   });
 });

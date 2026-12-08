@@ -21,19 +21,38 @@
       the focus goes to the heading of the panel when the row that held
       it left.
       A read the server fails says so with its words, and offers to try
-      again (`Failed`): the three primary reads share one alert, and what
-      the page holds stays under it.
+      again (`Read`, `Failed`): the three primary reads share one alert —
+      each fails alone, and the first of them is said —, and what the page
+      holds stays under it. When the alert goes with the focus it held,
+      the title of the page takes it.
       The page is handed where it is: its section names the id of the page's
       search box, and nothing else of it is needed. The one thing it reads
       back is the registry, inside a function and never while it loads: the
       capability of a section is the registry's to say, not a string of
       this page's. -->
 
+<script lang="ts" module>
+  import type { Decision } from '../lib/decide.svelte';
+  import type { Key } from '../i18n';
+
+  /**
+   * What the status says of a decision once the server took it — the
+   * three, each in its own word: an edit is never announced «Rejected.».
+   * A table over every decision, so that the day the Home can edit, a word
+   * missing is a compile error.
+   */
+  export const DONE: Record<Decision, Key> = {
+    accept: 'home.decision.accepted',
+    reject: 'home.decision.rejected',
+    edit: 'home.decision.edited',
+  };
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   // the component under another name: `Map` here would shadow the map of the language, and the page builds one
   import MemoryMap from '../components/Map.svelte';
-  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
+  import Failed from '../components/Failed.svelte';
   import QueueList from '../components/QueueList.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import { api } from '../api/client';
@@ -42,9 +61,10 @@
   import type { components } from '../api/schema';
   import { t, tCount } from '../i18n';
   import { address, noteAddress } from '../lib/address';
-  import { Decisions, type Decision } from '../lib/decide.svelte';
+  import { Decisions } from '../lib/decide.svelte';
   import { islandOf, TAG_ISLANDS } from '../lib/graph';
   import { DECIDE, queueItems, type QueueItem, type QueuePayload } from '../lib/queue';
+  import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
   import { sections, type Section } from '../sections';
@@ -52,8 +72,6 @@
   import { waiting } from '../waiting.svelte';
 
   type Out = components['schemas'];
-  /** The three primary reads of the page: each fails alone, and one alert says the first of them. */
-  type Read = 'overview' | 'islands' | 'proposals';
 
   let { section }: { section: Section } = $props();
   /** The id of the page's search box, named after its section: two pages never share one. */
@@ -77,10 +95,14 @@
   let assistants = $state<number | null>(null);
   /** How many devices the memory reaches; null until the server said. */
   let devices = $state<number | null>(null);
-  /** Why the memory could not be read, by read: the server's words, in English. A read clears its own when it lands; what the others said stays. */
-  const failedBy = $state<Record<Read, string | null>>({ overview: null, islands: null, proposals: null });
-  /** The first of those: one alert says it. */
-  const failed = $derived(failedBy.overview ?? failedBy.islands ?? failedBy.proposals);
+  /** The three primary reads: each fails alone, and one alert says the first of them — in the order of the page. «Try again» asks each of them again (`lib/read.svelte.ts`). */
+  const reads = {
+    overview: new Read(() => void readOverview()),
+    islands: new Read(() => void readIslands()),
+    proposals: new Read(() => void readProposals()),
+  };
+  /** What the one alert says: the words of the first read that failed, or nothing. */
+  const failed = $derived(reads.overview.failed ?? reads.islands.failed ?? reads.proposals.failed);
   /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
   let title = $state<HTMLHeadingElement>();
   /** A secondary call that fails says nothing: its part is taken away, never the page. */
@@ -92,12 +114,6 @@
     reread = readProposals();
   });
 
-  /** A primary read landed: what it said of a failure is no more — and if that was the alert, the title of the page takes the focus it held. */
-  function landed(read: Read): void {
-    failedBy[read] = null;
-    if (failed === null && holdsTheFocus()) title?.focus();
-  }
-
   function readOverview(): Promise<void> {
     const since = new Date(Date.now() - WEEK).toISOString().slice(0, 10);
     return load(
@@ -105,11 +121,9 @@
       (signal) => api.get(withQuery(cellPath(paths.overview), { since }), { signal }),
       (answer) => {
         overview = answer;
-        landed('overview');
+        reads.overview.land();
       },
-      (why) => {
-        failedBy.overview = why;
-      },
+      reads.overview.fail,
     );
   }
 
@@ -119,11 +133,9 @@
       (signal) => api.get(withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), { signal }),
       (answer) => {
         islands = answer;
-        landed('islands');
+        reads.islands.land();
       },
-      (why) => {
-        failedBy.islands = why;
-      },
+      reads.islands.fail,
     );
   }
 
@@ -133,21 +145,17 @@
       (signal) => api.get(cellPath(paths.proposals), { signal }),
       (answer) => {
         proposals = answer.proposals;
-        landed('proposals');
+        reads.proposals.land();
         // and the rail's dot knows how many wait
         waiting.queue = answer.proposals.length;
       },
-      (why) => {
-        failedBy.proposals = why;
-      },
+      reads.proposals.fail,
     );
   }
 
   /** «Try again»: the three primary reads are asked again — the same addresses. An alert goes when its read lands, and the focus it held goes to the title of the page; a read that fails again keeps it there. */
   function again(): void {
-    void readOverview();
-    void readIslands();
-    void readProposals();
+    for (const read of Object.values(reads)) read.again();
   }
 
   function readUpdate(): Promise<void> {
@@ -239,7 +247,7 @@
   /** What the status says: what was done, and how many wait when the server said it. */
   const told = $derived.by(() => {
     if (done === null) return '';
-    const what = t(done.decision === 'accept' ? 'home.decision.accepted' : 'home.decision.rejected');
+    const what = t(DONE[done.decision]);
     return done.counted ? t('home.decision.counted', { what, count: waitingSaid }) : what;
   });
 
@@ -278,7 +286,7 @@
    */
   function said(item: QueueItem, decision: Decision, signal: AbortSignal, pressed: Element | null): void {
     if (signal.aborted || Object.hasOwn(decisions.refused, item.id)) return;
-    done = { decision, counted: failedBy.proposals === null };
+    done = { decision, counted: reads.proposals.failed === null };
     if (pressed !== null && !pressed.isConnected && fallen()) waitingTitle?.focus();
   }
 </script>
@@ -286,7 +294,7 @@
 <h1 tabindex="-1" bind:this={title}>{t('home.title')}</h1>
 
 {#if failed}
-  <Failed title={t('home.failed.title')} message={failed} {again} />
+  <Failed title={t('home.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
 {/if}
 
 <section class="hero">

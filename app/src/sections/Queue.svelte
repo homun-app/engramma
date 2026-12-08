@@ -24,13 +24,16 @@
       its place — else to the last of them —, and to the heading of the
       list when no row is left.
       A read the server fails says so with its words, and offers to try
-      again (`Failed`): a first one shows the alert alone; the one that
-      follows a decision leaves the rows under it, and the place. An empty
-      queue says so, and names no key: there is nothing to act on. -->
+      again (`Read`, `Failed`): a first one shows the alert alone; the one
+      that follows a decision leaves the rows under it, and the place. The
+      alert says when it goes with the focus it held, and the place is
+      kept then too: the row that keeps it, else the title of the page.
+      An empty queue says so, and names no key: there is nothing to act
+      on. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
+  import Failed from '../components/Failed.svelte';
   import QueueList from '../components/QueueList.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
@@ -40,6 +43,7 @@
   import { noteAddress } from '../lib/address';
   import { Decisions, type Decision } from '../lib/decide.svelte';
   import { DECIDE_AND_EDIT, queueItems, type QueueItem, type QueuePayload } from '../lib/queue';
+  import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { router } from '../router.svelte';
   import type { PageProps } from '../sections';
@@ -54,10 +58,8 @@
   onDestroy(() => requests.abort());
 
   let proposals = $state<Out['ProposalOut'][]>([]);
-  /** Why the queue could not be read: the server's words, in English. */
-  let failed = $state<string | null>(null);
-  /** Whether the server answered once — well: until then, nothing is said to be empty, and a read that fails shows the alert alone. After an answer, the rows stay under the alert of a read that fails. */
-  let read = $state(false);
+  /** The read of the queue: whether it failed and why, whether an answer is held, and the way out (`lib/read.svelte.ts`). */
+  const read = new Read(() => void readProposals());
   /** The title of the page: it takes the focus when the alert of a failed read goes while it held it, and no row is waited for. */
   let title = $state<HTMLHeadingElement>();
   /** Where the shortcuts are: the item they act on. The first, until the person moves. */
@@ -81,33 +83,14 @@
       requests.begin('proposals'),
       (signal) => api.get(cellPath(paths.proposals), { signal }),
       (answer) => {
-        // the alert goes with this answer: a focus it holds would fall to the body with it
-        const again = holdsTheFocus();
-        const waited = held;
         proposals = answer.proposals;
-        read = true;
-        failed = null;
+        read.land();
         readings += 1;
         // and the rail's dot knows how many wait
         waiting.queue = answer.proposals.length;
-        if (!again) return;
-        if (waited === null) {
-          // nothing is waited for: the title of the page takes the focus
-          title?.focus();
-        } else if (items.some((item) => item.id === waited.item)) {
-          // the row that held it did not leave — its decision was refused: the focus goes back to it. (Had it left, the effect below would carry it to the row that took its place.)
-          (list?.children[waited.at] as HTMLElement | undefined)?.focus();
-        }
       },
-      (why) => {
-        failed = why;
-      },
+      read.fail,
     );
-  }
-
-  /** «Try again»: the queue is read again — the same address. The alert goes when the answer lands, and the focus it held goes on: to the row that keeps the place, else to the title of the page. */
-  function again(): void {
-    void readProposals();
   }
 
   onMount(() => void readProposals());
@@ -120,6 +103,11 @@
   const at = $derived(Math.max(0, Math.min(current, items.length - 1)));
   /** Where the shortcuts are, said: «Item 2 of 3». */
   const position = $derived(items.length > 0 ? tCount(at + 1, 'queue.position', { total: items.length }) : '');
+
+  /** The rows as what can take the focus: the children of the list, one per item. */
+  function focusable(): HTMLCollectionOf<HTMLElement> | undefined {
+    return list?.children as HTMLCollectionOf<HTMLElement> | undefined;
+  }
 
   // the current item is marked where a reader looks for it — on its row —, and brought into view. The rows are the
   // component's: the page's word is that one attribute, which the component's style tells apart
@@ -153,14 +141,30 @@
     void decisions.take(item.id, decision, { ...payload, signal: requests.begin(`decision:${item.id}`).signal });
   }
 
+  /**
+   * The alert of a failed read held the focus — on «Try again» — and is
+   * going: the place is kept, as after a good re-read. Nothing is waited
+   * for: the title of the page takes the focus. The row that held it when
+   * its decision was taken is still there — its decision was refused —:
+   * the focus goes back to it. It left: the effect below carries the
+   * focus to the row that took its place.
+   */
+  function keepThePlace(): void {
+    const waited = held;
+    if (waited === null) {
+      title?.focus();
+    } else if (items.some((item) => item.id === waited.item)) {
+      focusable()?.[waited.at]?.focus();
+    }
+  }
+
   // a row that held the focus and left with its decision: the focus stays in the list — on the row that took its place, else on the last of them, else on the heading
   $effect(() => {
     if (held === null || readings <= held.after) return;
     const left = held;
     held = null;
     if (items.some((item) => item.id === left.item)) return;
-    // the rows are the children of the list, and each can take the focus
-    const shown = list?.children as HTMLCollectionOf<HTMLElement> | undefined;
+    const shown = focusable();
     (shown?.[left.at] ?? shown?.[shown.length - 1] ?? heading)?.focus();
   });
 
@@ -202,10 +206,10 @@
 
 <h1 tabindex="-1" bind:this={title}>{t(`nav.${section.id}`)}</h1>
 
-{#if failed}
-  <Failed title={t('queue.failed.title')} message={failed} {again} />
+{#if read.failed}
+  <Failed title={t('queue.failed.title')} message={read.failed} again={read.again} onGone={keepThePlace} />
 {/if}
-{#if read}
+{#if read.answered}
   <div class="said">
     <!-- the heading of the list: how many wait — or that nothing does. It takes the focus when a decision leaves no row to take it -->
     <h2 class="count" tabindex="-1" bind:this={heading}>

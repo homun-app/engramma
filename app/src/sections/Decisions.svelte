@@ -21,9 +21,10 @@
       its own way waits; the ways of the other decisions stay open, and the
       end of the first closes no question but its own.
       A read the server fails says so with its words, and offers to try
-      again (`Failed`): the registry of the address before is dropped — it
-      answered another question —, while the one the page holds stays
-      under the alert after a cancellation.
+      again (`Read`, `Failed`): the registry of the address before is
+      dropped — it answered another question —, and when the alert goes
+      with the focus it held, the title of the page takes it; the one the
+      page holds stays under the alert after a cancellation.
       Every write goes through the one shape of a write (`lib/write.ts`).
       The bulk cancellation is a part of its own (`decisions/Bulk.svelte`,
       where its file says how): a form, and a preview first — the confirm
@@ -35,7 +36,7 @@
 
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
-  import Failed, { holdsTheFocus } from '../components/Failed.svelte';
+  import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
@@ -43,6 +44,7 @@
   import { momentInWords, t, type Key } from '../i18n';
   import { address, noteAddress } from '../lib/address';
   import { shortId } from '../lib/graph';
+  import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { Typing } from '../lib/typing';
   import { write } from '../lib/write';
@@ -70,14 +72,10 @@
   const filtered = $derived(askedFor.actor !== undefined || askedFor.since !== undefined || askedFor.until !== undefined);
 
   const requests = new Requests();
+  /** The read of the registry: whether it failed and why, whether an answer is held, and the way out (`lib/read.svelte.ts`). */
+  const read = new Read(() => void readRegistry());
 
   let decisions = $state<Out['DecisionOut'][]>([]);
-  /** Why the registry could not be read: the server's words, in English. */
-  let failed = $state<string | null>(null);
-  /** Whether the server answered this address once — well: until then, nothing is said to be empty, and a read that fails shows the alert alone. After an answer, the rows stay under the alert of a read that fails. */
-  let read = $state(false);
-  /** Whether the registry is drawn — its rows, or that it is empty: an address that changes drops what answered the one before, even under an alert. */
-  const shown = $derived(read || failed === null);
   /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
   let title = $state<HTMLHeadingElement>();
   /** The pause of the actor filter: the address is written in place a moment after the last letter. */
@@ -98,20 +96,10 @@
       (signal) => api.get(asked(), { signal }),
       (answer) => {
         decisions = answer.decisions;
-        read = true;
-        failed = null;
-        // the alert goes with this answer: the title of the page takes the focus it held
-        if (holdsTheFocus()) title?.focus();
+        read.land();
       },
-      (why) => {
-        failed = why;
-      },
+      read.fail,
     );
-  }
-
-  /** «Try again»: the registry is read again — the same address. The alert goes when the answer lands. */
-  function again(): void {
-    void readRegistry();
   }
 
   /** Write the filters in the address, in place: the page then reads them. */
@@ -136,10 +124,10 @@
   }
 
   // the address decides what is asked: the filters are read in `asked()`, inside this effect, and are what it tracks.
-  // What was said of a cancellation before is not said over another registry
+  // What was said of a cancellation before is not said over another registry; nor is the one before held under an
+  // alert — it answered another address
   $effect(() => {
-    failed = null;
-    read = false;
+    read.begin();
     done = null;
     void readRegistry();
   });
@@ -278,14 +266,14 @@
   {done === null ? '' : t(done.outcome === 'purged' ? 'decisions.cancel.done.purged' : 'decisions.cancel.done.reverted')}
 </p>
 
-{#if failed}
-  <Failed title={t('decisions.failed.title')} message={failed} {again} />
+{#if read.failed}
+  <Failed title={t('decisions.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
 {/if}
-{#if shown}
+{#if read.shown}
   {#if decisions.length > 0}
     <!-- the rows before stay while a new answer is on its way: the list says it is busy, and is no list at all until
          something is in it — and under the alert of a reading that fails, once one landed -->
-    <ul class="decisions" aria-label={t('decisions.list')} aria-busy={!read}>
+    <ul class="decisions" aria-label={t('decisions.list')} aria-busy={!read.answered}>
       {#each decisions as decision (decision.op_id)}
         {@const word = wordOf(decision.decision)}
         <li
@@ -377,7 +365,7 @@
         </li>
       {/each}
     </ul>
-  {:else if read}
+  {:else if read.answered}
     <div class="empty">
       {#if filtered}
         <h2>{t('decisions.nothing.title')}</h2>

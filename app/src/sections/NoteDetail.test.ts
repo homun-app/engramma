@@ -452,6 +452,38 @@ describe('the page of a note', () => {
     expect(screen.queryByText('Corrected by')).toBeNull();
   });
 
+  it('«Try again» pressed with the focus elsewhere leaves it there: the alert says nothing to the page', async () => {
+    comeIn();
+    let reads = 0;
+    const server = stubServer([
+      [restore(FEBRUARY.id), { ok: FEBRUARY.id }],
+      // the first read answers; the one after the restore fails; the one «Try again» asks answers
+      [
+        at(FEBRUARY.id),
+        () => {
+          reads += 1;
+          return reads === 2 ? refused(500, 'ENGINE', 'the engine could not read the note') : CORRECTED;
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    show(FEBRUARY.id);
+    const story = await screen.findByRole('heading', { level: 2, name: 'The versions before' });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Restore this version' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    const said = await screen.findByRole('alert');
+    // the reading that follows the restore fails — and the story's heading took the focus, as on success
+    await waitFor(() => expect(document.activeElement).toBe(story));
+
+    // «Try again» is pressed without the focus coming to it: the reading lands, the alert goes — and the focus stays on the story
+    await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(times(server, at(FEBRUARY.id))).toBe(3);
+    expect(document.activeElement).toBe(story);
+  });
+
   it('the note says what it is: its text as it was written, its type, how sure, who wrote it, when it holds, and its tags', async () => {
     comeIn();
     stubServer(memory());

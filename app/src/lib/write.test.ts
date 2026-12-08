@@ -124,4 +124,16 @@ describe('the one shape of a write', () => {
 
     await expect(taking(new AbortController())).rejects.toThrow('a write before the session was read');
   });
+
+  it('what the client throws that is not its one shape is thrown back on a page that went meanwhile: a mistake of the app is never swallowed', async () => {
+    comeIn();
+    stubServer([[SESSION_PATH, refused(500, 'ENGINE', 'the session could not be read')]]);
+    await expect(api.start()).rejects.toThrow('the session could not be read');
+
+    // the page stops waiting while the mistake is on its way: thrown all the same — not dressed as nobody’s answer
+    const page = new AbortController();
+    const writing = taking(page);
+    page.abort();
+    await expect(writing).rejects.toThrow('a write before the session was read');
+  });
 });

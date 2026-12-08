@@ -411,4 +411,29 @@ describe('the Notes', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'Gaia' }), withQuery(NOTES(), { actor: 'Gaia' })]);
   });
+
+  it('an alert that goes for a change of the address gives the focus it held to the title: every departure is told', async () => {
+    comeIn();
+    let readings = 0;
+    const server = stubServer([
+      // fails once, then answers
+      [NOTES(), () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes could not be read') : BIG.notes)],
+      ...memory(),
+    ]);
+    router.go('/notes');
+    render(App);
+    const said = await screen.findByRole('alert');
+
+    // the focus is on the way out — as it stays after Back — when a filter changes the address
+    within(said).getByRole('button', { name: 'Try again' }).focus();
+    const actor = screen.getByRole('searchbox', { name: 'Assistant' });
+    await fireEvent.input(actor, { target: { value: 'Gaia' } });
+    await fireEvent.submit(actor.closest('form')!);
+
+    // the new address is asked and answered: the alert is gone, and the focus the one before held went to the title, not to the body
+    expect(await screen.findByRole('list', { name: 'The notes' })).toBeTruthy();
+    expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'Gaia' })]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  });
 });

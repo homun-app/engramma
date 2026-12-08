@@ -637,4 +637,26 @@ describe('the Queue', () => {
     expect(rows()).toHaveLength(3);
     expect(document.activeElement).toBe(rows()[0]);
   });
+
+  it('«Try again» pressed with the focus elsewhere leaves it there: the alert says nothing to the page', async () => {
+    comeIn();
+    let readings = 0;
+    stubServer([
+      [QUEUE(), () => (++readings === 1 ? refused(500, 'ENGINE', 'the engine could not read the queue') : BIG.proposals)],
+    ]);
+    show();
+    const said = await screen.findByRole('alert');
+
+    // the focus is elsewhere — on a field that is not the alert's — when the way out is pressed
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
+
+    // the answer lands, the alert goes — and the focus stays on the field: the title does not take it
+    expect(await screen.findByRole('list', { name: 'The proposals waiting' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
 });

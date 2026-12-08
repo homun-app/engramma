@@ -243,11 +243,12 @@ two files.
   said by a status, and brought into view.
 - **A read that fails says so, and offers «Try again»**
   (`src/components/Failed.svelte`): one alert — `role="alert"`, the page's words,
-  the server's in English — with the way out in it. Every read a page can fail
-  offers it: the primary reads of the Home, the Search, the Queue, the Notes, the
-  page of a note and the Decisions, and the list of the Search when it fails
-  alone under a map that was drawn. What the page holds stays under the alert,
-  by three cases:
+  the server's in English — with the way out in it. Every read a page is built
+  on offers it: the primary reads of the Home, the Search, the Queue, the Notes,
+  the page of a note and the Decisions, and the list of the Search when it fails
+  alone under a map that was drawn. A read with a way of its own says why beside
+  that way, which is pressed again: the next page of the Notes («Load more»).
+  What the page holds stays under the alert, by three cases:
   - a **first** read that fails shows the alert alone — there is nothing to hold;
   - the **re-read after a write** that fails (a decision, a restore, a
     cancellation) keeps the last good answer under the alert — the rows, the
@@ -256,11 +257,28 @@ two files.
     back, for the write happened;
   - a read that **follows a change of the address** drops what was held — it
     answered another address — and shows the alert alone.
-  «Try again» asks the same reads at the same addresses; when the answer lands
-  the alert goes, and the focus it held goes to the page's heading
-  (`<h1 tabindex="-1">`) — in the Queue, to the row that keeps the place. A 404
-  of a note is a state, not a failure; the refusal of a write stays beside its
-  form, whose way is pressed again.
+  «Try again» asks the same reads at the same addresses. The alert says the
+  page when it goes with the focus it held — `onGone`, a required prop, so a
+  page cannot forget it —, when the answer lands and when the address changes
+  alike, and the page moves that focus to its heading (`<h1 tabindex="-1">`);
+  in the Queue, to the row that keeps the place. The alert does not ask the
+  document at that moment: it remembers the focus coming and going, for by the
+  time Svelte runs its teardown its nodes have left the document, and the
+  focus that was on them is nobody's. A 404 of a note is a state, not a
+  failure; the refusal of a write stays beside its form, whose way is pressed
+  again.
+- **The lifecycle of a read is said once** (`src/lib/read.svelte.ts`): a `Read`
+  holds what six pages spelled each its own way — `failed` (the server's words,
+  or nothing), `answered` (whether a good answer is held), `shown` (whether
+  the content is drawn: the three cases above) —, and its four moments:
+  `begin` (the address changed: what was held is dropped), `land`, `fail` and
+  `again`. A page keeps its reads, its requests and its content, and stops
+  spelling the bookkeeping of a failure and its way out: it calls
+  `read.begin()` when the address changes and `read.land()` where its answer
+  lands, and hands `read.fail` to `load` and `read.again` to the alert. A page
+  with several alerts has several reads (the Search: the map's and the
+  list's); several reads can share one alert (the Home: the first of their
+  failures is the one said, and «Try again» asks each again).
 - **A button is `.button`, or `.button-quiet`**, written once in `src/theme.css`
   — the primary is the ink of the brand and carries the page's colour, the quiet
   one carries the ink on the mockup's light; both with the focus ring. A page
@@ -271,7 +289,7 @@ two files.
   the one with the way out, a column), `.empty` (nothing to show; `.center` is
   the Home's, `.flush` the frame's own 404), `.field` (a field of a filter),
   `.filters` (their form), `.acts` (the row of the ways), `.chip` (a tag, a
-  type). A component's `<style>` names none of them — a test reads every one
+  type, the kind of a row). A component's `<style>` names none of them — a test reads every one
   under `src` (`src/source.test.ts`). What varies by design stays each page's.
 - **A text filter has the pause** (`src/lib/typing.ts`): a letter typed moves
   the page `TYPING_MS` after the last one, Enter moves it at once and forgets
@@ -437,10 +455,10 @@ two files.
 | `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, in its singular and its plural — `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; the collision of the boxes; a walk in bands, one a depth; the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; the collision of the boxes; a walk in bands, one a depth; the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
 | `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed), `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed; it says the page when it goes with the focus it held), `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
 | `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

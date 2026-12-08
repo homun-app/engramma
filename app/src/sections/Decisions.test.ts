@@ -746,4 +746,65 @@ describe('Decisions', () => {
     // and nothing else was asked of the registry since the filter changed
     expect(server.asked).toEqual([REGISTRY(), withQuery(REGISTRY(), { since: '2026-12-04' })]);
   });
+
+  it('an alert that goes for a change of the address gives the focus it held to the title: every departure is told', async () => {
+    comeIn();
+    const server = stubServer([
+      [REGISTRY(), () => refused(500, 'ENGINE', 'the registry could not be read')],
+      ...memory(),
+    ]);
+    router.go('/decisions');
+    render(App);
+    const said = await screen.findByRole('alert');
+
+    // the focus is on the way out — as it stays after Back, or a filter — when the address changes
+    within(said).getByRole('button', { name: 'Try again' }).focus();
+    await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-04' } });
+    await waitFor(() => expect(server.asked).toContain(withQuery(REGISTRY(), { since: '2026-12-04' })));
+
+    // the new address fails too — a new alert is heard —, and the focus the one before held went to the title, not to the body
+    expect(await screen.findByRole('alert')).not.toBe(said);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  });
+
+  it('«Try again» pressed with the focus elsewhere leaves it there: the alert says nothing to the page', async () => {
+    comeIn();
+    let registry = DECISIONS.decisions;
+    let readings = 0;
+    const server = stubServer([
+      [ONE(), { decision: noteId(301), outcome: 'reverted', proposal: noteId(104) }],
+      [
+        REGISTRY(),
+        () => {
+          readings += 1;
+          // the reading that follows the cancellation fails
+          if (readings === 2) return refused(500, 'ENGINE', 'the registry could not be read');
+          return { decisions: registry };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+    const row = rows()[0]!;
+    registry = registry.map((decision) =>
+      decision.op_id === noteId(301) ? { ...decision, state: 'reverted', reverted_by: noteId(402) } : decision,
+    );
+
+    await fireEvent.click(within(row).getByRole('button', { name: 'Cancel this decision' }));
+    await fireEvent.input(within(row).getByRole('textbox', { name: 'The reason' }), { target: { value: 'a change of mind' } });
+    await fireEvent.click(within(row).getByRole('button', { name: 'Cancel it' }));
+    const said = await screen.findByRole('alert');
+    // the cancellation is said all the same, and its row — which stays — takes the focus, as on success
+    await waitFor(() => expect(document.activeElement).toBe(row));
+
+    // «Try again» is pressed without the focus coming to it: the reading lands, the alert goes — and the focus stays on the row
+    await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(times(server, REGISTRY())).toBe(3);
+    expect(document.activeElement).toBe(row);
+  });
 });
