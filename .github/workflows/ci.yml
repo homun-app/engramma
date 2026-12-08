@@ -227,9 +227,8 @@ jobs:
         if: inputs.cold != true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # the same Node wherever the app's dependencies are installed:
-          # read from the file, as the `app` job and the release do — one
-          # fact, written once, never typed again
+          # one Node for every JavaScript of the project, the one the app
+          # pins: read from the file, as the `app` job and the release do
           node-version-file: app/.nvmrc
       - run: cargo fetch --locked
       # the contract compiles ONCE, with every core: the CLI first, then the

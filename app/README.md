@@ -68,7 +68,10 @@ Everything goes one way; nothing comes back.
   (`cellPath(paths.note, { id })`: a missing `id` does not compile), and the path
   built carries its answer: `api.get(cellPath(paths.overview))` is `OverviewOut`,
   and `api.send` takes the body the document says. `withQuery(path, { limit: 24 })`
-  appends the query, and leaves out a value that is `undefined` or `null`.
+  appends the query, and leaves out a value that is `undefined` or `null`. A path
+  of the document typed by hand (`api.get('/api/v1/capabilities')`) still
+  compiles — as an untyped address, answering `unknown` — so this is a rule of
+  the review, not of the compiler: never in a page, only the constants.
 - **The cell** (`src/api/cell.ts`): `cellPath(paths.notes)` builds a path of the
   memory under THE cell, the one the server names in `capabilities.cell`. The app
   never writes a cell's name by hand; a test reads every file under `src` to check.
@@ -94,11 +97,20 @@ Four states. `loading` (the skeleton: the client is coming in and reading the
 capabilities), `ready`, `expired` — the server answered 401, and the frame shows
 the way in again (`engramma app`) instead of everything — and `unreachable`: the
 server does not answer, because the network fails or because fifteen seconds
-passed and nothing came (every request carries that deadline). The frame shows
-a page in its place — what went wrong, and «Try again», which loads the session
-again and brings the person back on the route they were. A load the server fails
-(500 on the way in) is `unreachable` too, with the server's message. A page's
-secondary call says `{ unreachable: false }`: its silence is the page's business.
+passed and nothing came (every request carries that deadline; a call may wait
+less with `{ timeoutMs }`). The frame shows a page in its place — what went
+wrong, and «Try again», which loads the session again and brings the person
+back on the route they were, the focus on the main. A load the server fails
+(500 on the way in) is `unreachable` too, with the server's message — and other
+words: that server is up, nobody is sent to restart it. A page's secondary call
+says `{ unreachable: false }`: its silence is the page's business.
+
+A call may carry a `{ signal }`: when it aborts, the call ends `ABORTED`, and
+nothing is said of the server. **A page aborts its own requests when it
+unmounts** — the page that owns them unmounts with the screen. A request left
+alone runs out of time later: the store does not listen to a request older than
+its last load, so the screen is not tripped twice, but the promise the page
+held rejects all the same.
 
 ## `openapi.json` and the types
 
@@ -134,6 +146,11 @@ two files.
 - **The text of a note is hostile.** It enters the page as text, never as markup:
   no `{@html}`, no `innerHTML`, no `outerHTML`, no `insertAdjacentHTML` — ESLint
   makes each of them an error.
+- **A button is `.button`, or `.button-quiet`**, written once in `src/theme.css`
+  — the primary is the ink of the brand and carries the page's colour, the quiet
+  one carries the ink on the mockup's light; both with the focus ring. A page
+  uses them, never copies a button: the CSP forbids sharing a component's style,
+  so the global stylesheet is the one place a button can be shared from.
 - **Every visible string is in two places**, `src/i18n/en.json` and
   `src/i18n/it.json`, under the same key: a test compares them. The language is the
   system's at the first start, then the one kept in `localStorage`.
@@ -168,7 +185,7 @@ two files.
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
 | `src/i18n/` | `t`, `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
-| `src/theme.css` | the variables of the theme, and `.sr-only` |
+| `src/theme.css` | the variables of the theme, `.sr-only`, and the two buttons |
 | `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder` |
 | `src/test/setup.ts` | what every test file gets: the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |
