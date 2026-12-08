@@ -3,6 +3,133 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## v0.7.1-a — `engramma serve` su loopback: la persona, l'API dell'app e la regola della politica
+
+2026-12-08. Base `main` @ `5283cfa` (la `0.7.0-beta.5`); la fase esce come **`0.7.1-beta.1`** insieme al piano
+dell'app, che viene dopo (nei manifest la versione è ancora quella della base). Fase di superficie: schema,
+formato delle operazioni, ALPN `sync/13`, contratti MCP e JS **non cambiano**; sync e MCP non sono toccati; il
+motore riceve solo le due letture del Compito 3 (`e414c90`: `Cell::overview` e `Cell::islands`, col loro test), e
+nessuna scrittura. Il design approvato è `design-app-engramma.md`, la spec il suo piano; tre tappe, quattordici
+commit prima di questa pagina, l'ultimo `b120abc`, sul ramo `feat/v0.7.1-a-serve`: nessun push, nessun tag, nessuna
+release.
+
+**Che cosa c'è.** `engramma serve` ascolta solo su loopback (`127.0.0.1`, o `::1` con `--listen ::1`), su una porta
+libera o su quella che `--port` dice, e apre la cella che `--cell` nomina (`default`); qualunque altro indirizzo è
+un errore d'uso (uscita `2`) e non lega niente. Stampa una riga, la via d'ingresso; `engramma app` la stampa anche
+lui — riusa il server che gira o ne sveglia uno — e apre il browser. In `crates/engramma-cli/src/serve/`: la shell
+(`mod.rs`: lo stato, la dichiarazione unica di router e documento, il recinto) e sette moduli. `session.rs` è il
+cancello: il token d'ingresso vale una volta e diventa il cookie `engramma_app_<porta>` (HttpOnly, SameSite=Strict);
+l'estrattore `Person` sta su ogni rotta, e una scrittura senza l'`Origin` della richiesta, il token CSRF della
+sessione e un corpo JSON è 403. Poi `discovery.rs` (`serve.json`), `error.rs` (`ApiError`), `command.rs` (i due
+comandi), `device.rs` (il nome del computer), `api/` (il confine di `/api/` — chi non è entrato non sente niente,
+nemmeno che una rotta non c'è — e le rotte per sezione: `memory`, `decisions`, `grants`, `system`), `openapi.rs`
+(il documento e la tabella delle classi). Le rotte che leggono il motore gli chiedono su un filo che può bloccare,
+mai sul filo di tokio, e solo per la cella del server. Fuori da `serve/`: le funzioni che fanno l'atto escono da
+quelle che stampano (`grantscli.rs`, `connect`); `update/` conserva le note della release (`GET /updates`); in
+`review.rs` il token CSRF di un modulo si confronta a tempo costante (`a460909`).
+
+**Le scelte del revisore.** *1, il token d'ingresso è monouso* — tenuta: un secondo uso è 401, e il messaggio dice
+di rilanciare `engramma app`. *2, il CSRF di un'API JSON* — l'intestazione `X-Engramma-CSRF` e il corpo JSON,
+tenute; **cambiato l'`Origin`**: non una lista (`127.0.0.1`, `localhost`) ma `http://` più l'`Host` della richiesta
+stessa — una regola sola, che vale per `::1` e per `localhost` senza nomarli e non resta indietro di un indirizzo
+che il server accetta. *3, `serve.json`* — tenuta, **con cinque chiavi** invece di quattro:
+`{ listen, port, pid, started_at, mint_secret }`. Il `listen` dice su quale dei due loopback risponde, ed è l'unico
+indirizzo a cui `app` chiede il mint — dritto, perché nessun proxy dell'ambiente veda il bearer. *4, le rotte sotto
+`/api/v1/`, descritte da utoipa* — tenuta; **cambiato il modo** (sotto). *5, il menu nasce dall'API* — tenuta.
+*6, gli errori hanno una forma sola* — tenuta: i sei codici del piano più quattro del motore che restano con il
+loro nome (`STALE_TARGET`, `NOTE_PURGED`, `PROPOSAL_REJECTED` a 409, `NOT_GRANTED` a 403); il 405 porta
+`NOT_FOUND`, così la lista resta chiusa. *7, una sola cella* — tenuta: le rotte hanno già
+`/api/v1/cells/{cell}/…`, un'altra cella è 404 `no such cell`. *8, `serve` sta in primo piano* — tenuta: si ferma
+anche con `SIGTERM`, e un secondo segnale durante l'attesa di una richiesta chiude lì (uscita `130` o `143`).
+
+**Il documento.** Router e documento nascono dalla stessa dichiarazione: ogni handler porta `#[utoipa::path]`, e
+`utoipa-axum` lo legge due volte — per mettere la rotta nel router e per parlarne al documento. Ogni percorso è
+scritto una volta sola, per intero (`routes!` prende i percorsi nudi: niente `nest`). La classe di una rotta è il
+`tag` della sua operazione (`Class::as_str()`), e `openapi::CLASSES` è la tabella — una copia sola: la suite legge
+lo stesso file con `#[path]`, perché la CLI è una crate solo-binario. Se tabella e dichiarazione non si dicono la
+stessa cosa il documento non esce: 500 `ENGINE`, mai un documento che mente. È costruito **una volta per processo**
+(dentro non c'è niente dello stato). Le dipendenze nuove: `utoipa` 6.0.0, `utoipa-gen` 6.0.1, `utoipa-axum` 0.3.0,
+con la sola feature `macros`; `tower` con `util` (dev) e la feature `json` di axum erano già nell'albero. `deny`
+resta verde senza eccezioni nuove, `openssl-sys` non è nell'albero.
+
+**Le rotte e la loro classe.** `person` è la persona da sola: le nove scritture. Quattro portano la firma
+`user@app`; gli atti delle concessioni li firma il dispositivo e l'annullamento in blocco è `user@bulk-revert`
+(*Trovato facendo*). `person-or-tool` è la lettura: oggi risponde solo alla persona — ogni richiesta senza la sua
+sessione è 401 — e la v0.7.1-b vi aggiunge l'estrattore degli strumenti senza toccare le rotte.
+
+```
+person (9)           POST cells/{cell}/proposals/{id}/decision · POST cells/{cell}/notes/{id}/restore
+                     POST cells/{cell}/decisions/{op}/revert · POST cells/{cell}/decisions/revert
+                     POST grants/{id}/{restrict,revoke} · POST asks/{id}/{approve,deny} · PUT cells/{cell}/policy
+person-or-tool (20)  GET session · capabilities · openapi.json · grants · devices · assistants · reviewers ·
+                     models · updates · cells/{cell}/{overview,islands,proposals,notes,notes/{id},search,
+                     neighbors,timeline,tags,decisions,policy}
+fuori dall'API        GET /enter?token=… (303, il cookie) · POST /mint (al portatore di serve.json)
+```
+
+Le prime due righe stanno sotto `/api/v1/`; parametri e corpi sono nel documento, e `docs/serve.md` li racconta.
+**La regola della politica** (DESIGN § 8.5): «La politica si cambia solo da una superficie umana locale (CLI, app);
+mai da MCP, mai da uno strumento, mai da una pagina remota.» `PUT …/policy` è l'unica via dall'app: un campo per
+volta, come `policy set`, e un'operazione sul registro firmata `user@app`.
+
+**Trovato facendo.** (1) **Gli atti delle concessioni non portano un attore.** Una concessione, una restrizione,
+una revoca, un diniego sono firmati dalla chiave del **dispositivo** (`by`): così è la v0.7.0 — l'atto lo firma il
+computer su cui la persona agisce. La scelta del piano («l'API firma `user@app`») non poteva valere senza cambiare
+il formato degli atti, e le funzioni estratte non prendono `actor`. Tenuto com'è: *nella fase dei permessi per
+attore l'atto canonico firmato registrerà anche chi agisce — `actor` dentro i byte firmati*; fino ad allora il
+registro dice da quale computer, non da quale superficie. Il documento e `docs/serve.md` dicono chi firma che
+cosa. (2) **La ricerca del presente non elenca i fatti sbiaditi.** La verità corrente (senza `at`) scarta ogni nota
+non-Evento il cui `valid_to` non copre più adesso, qualunque cosa dica `include_superseded`: un fatto superato non
+è mai fra i risultati di `search`, si legge per id o si ritrova con `at`. *Il presente non elenca i fatti sbiaditi;
+serve `Cell::superseded_by(id)` per il collegamento vecchio→nuovo nella vista della nota (piano dell'app).*
+E serve una decisione: se la ricerca del presente debba elencarli. (3) **L'annullamento in blocco è firmato
+`user@bulk-revert`** — lo fissa il motore — e quello singolo `user@app`: accettato, una riga in `docs/serve.md`.
+(4) **Un id ben formato che non è una proposta né una decisione** rispondeva 409 `CONFLICT` (al motore basta
+`Invalid`); dal `45eda5a` è 404 `NOT_FOUND`, senza toccare il motore.
+(5) Il cancello intero, alla prima corsa, **ha trovato un rosso** nei Compiti 1–5: il meta-test sui nomi delle
+cartelle di test, per sei `tempfile::tempdir()` nudi nei test unitari di `serve/`. Corretto con un aiutante in
+`serve/testkit.rs` (prefisso `engramma-test-`), solo codice di test, dentro il commit del Compito 6. (6) **Due
+avvisi nuovi su `serde_json` 1.0.154** (RUSTSEC-2026-0649, -0650) hanno reso rosso `deny` a metà Compito 6 — la
+versione era nel lock da prima della fase. Nel lock 1.0.157, con la sua riga nel CHANGELOG: l'unica riga oltre ai
+tre pacchetti di utoipa.
+
+**Le prove.** **69 prove in processo** con il `Router` (nel binario, 114 con le altre) e **42 col binario
+vero** su loopback sotto una HOME finta `engramma-test-…`: la via d'ingresso usata due volte, un `Host` estraneo,
+una pagina di un altro sito che scrive, due `serve` sulla stessa radice, `app` che riusa o che sveglia, il mint e il
+suo segreto, un proxy dell'ambiente che non vede il bearer, `::1`, un `--listen` fuori dal loopback, il testo
+ostile che resta una stringa JSON, il Ctrl-C doppio, la tabella delle classi e il documento provato vivo rotta per
+rotta. Il cancello inglese percorre `serve` e `app` (251 superfici). La suite intera del workspace sul commit
+finale `b120abc` (25 minuti): **1127 prove in 108 bersagli, nessuna rossa**, 15 ignorate.
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` e `cargo deny check` sono
+puliti. Nessuna misura: la fase non tocca un percorso caldo (`docs/fasi.md`, regola 3).
+
+**I limiti dichiarati** (sono anche in `docs/serve.md`): una cella per server; nessuna firma degli strumenti prima
+della v0.7.1-b; nessun servizio sempre acceso; gli atti delle concessioni senza attore; la ricerca del presente
+senza i fatti sbiaditi; `GET …/notes` legge le note una a una — lineare nelle note della cella quando poche passano
+i filtri (per una memoria personale basta; serve una lettura in blocco nel motore il giorno che non basta). E
+ancora: due `serve` partiti nello stesso istante partono entrambi (nessun `flock`); un pid riusato da un altro
+processo sulla stessa porta fa rifiutare `serve` (uscita `1`) e lascia `app` al sicuro, perché chiede il mint;
+`open_browser` e il fallback *this device* non sono coperti da test; nel documento il 405 non è elencato per
+operazione e il 403 del recinto vale su tutte.
+
+**Le domande aperte.** (1) **La copia di conflitto in coda sotto lapide** (la regola della v0.6.7) non si è
+riuscita a esercitare: la derivazione toglie le righe della copia per intero, su tutte le strade provate. O è una
+regola morta oggi, o c'è una strada non trovata — è di chi possiede la derivazione. (2) **`Cell::superseded_by(id)`**
+è una terza lettura del motore, e il piano dell'app ne ha bisogno. (3) **Chi agisce negli atti delle concessioni**:
+la fase dei permessi per attore viene prima dell'app o dopo? (4) Il 404 di un id che non c'è si appoggia a un
+controllo sull'elenco (le proposte) e a `revert_preview` (le decisioni); una lettura `Cell::has(id)` lo direbbe
+meglio. (5) `GET /models` mette un percorso assoluto nei suoi `warnings` (parole del motore).
+
+**Fine fase.** Nessun push, nessun tag: il revisore legge, poi parte il piano dell'app. Il disco: a `b120abc`
+verificato, `df -h /` dava 24 GB e `target` 26 GB (cinque corse intere del workspace e le build temporanee di
+`relay_cli`); con la pulizia del punto 7 (`cargo sweep --maxsize 15GB`, cartella esplicita) 29 GB e `target` 13 GB.
+Le due cartelle di `relay_cli` restano come gusci vuoti: la shell non lascia cancellarle. Nella tappa 2 il disco era
+sceso sotto i 15 GB per consumi fuori da Engramma (da 44 a 13 GB in un giorno): pulito con
+`cargo clean -p engramma-cli --profile dev` e `cargo sweep`, mai `cargo clean` nudo.
+
+**Fuori da questa fase:** le firme degli strumenti (v0.7.1-b: RFC 9421, il collegamento via HTTP, il server di
+Totum), il servizio sempre acceso, più celle in un processo (v0.8), l'app stessa.
+
 ## v0.7.0.1 — collegare e aggiornare (tappa 1: `engramma connect`)
 
 2026-12-05. Base `main` @ `5c80335`; esce come `0.7.0-beta.3` a fine fase. Fase di prodotto, senza
