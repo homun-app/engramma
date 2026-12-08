@@ -130,11 +130,16 @@ check is one request a day to GitHub, and it can be turned off — see
 
 ### Build from source
 
-Requires Rust 1.95 (edition 2024):
+Requires Rust 1.95 (edition 2024). The app's interface is TypeScript and
+it goes inside the binary: Node 24 builds it, and `cargo build` bakes it
+in — that is the npm line below, to run before the build. Without it the
+binary builds all the same and the API is whole; `engramma app` says
+`this build has no app interface` instead of opening it:
 
 ```sh
 git clone https://github.com/homun-app/engramma.git
 cd engramma
+(cd app && npm ci && npm run build)   # the interface, for the binary to carry
 cargo build --release --locked -p engramma-cli
 # binary: target/release/engramma
 ```

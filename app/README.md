@@ -128,6 +128,11 @@ two files.
   17.5, Firefox 120), which is why the source is written this way; the build
   downgrades it for older browsers (Lightning CSS, on Vite's default CSS target),
   so a browser of any age gets the page with its colours.
+- **A file under `assets/` is served immutable for a year** — so only Vite's
+  hashed files go there, nothing of `public/assets/`.
+- **The server answers the index only where the last stretch of the path has
+  no dot** — a route of the app never ends in a dotted segment (`/notes/01ABC`,
+  never `/e/<name>`).
 
 ## Where things are
 
