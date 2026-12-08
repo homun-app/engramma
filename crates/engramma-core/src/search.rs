@@ -1294,7 +1294,9 @@ impl Cell {
     /// restricted to some relations, over the in-memory graph index (v0.3:
     /// no SQL per level). Edges declared by quarantined or deleted notes are
     /// excluded unless `include_quarantined`; manual edges (no declaring
-    /// note) always stay. Returns nearest first.
+    /// note) always stay. Returns nearest first. Each step says where it
+    /// starts ([`Neighbor::from`]): the entity it leaves, named as the one
+    /// it reaches is.
     ///
     /// # Errors
     /// [`SearchError`] on SQL failures (building the index).
@@ -1336,6 +1338,9 @@ impl Cell {
                     let hop = Neighbor {
                         depth: d,
                         entity: gi.display_of(step.node).to_string(),
+                        // where the step starts: the entity walked now — at
+                        // the first depth, the one the walk started from
+                        from: gi.display_of(node).to_string(),
                         rel: step.rel.to_string(),
                         direction: if step.forward { "->" } else { "<-" }.into(),
                         note_id: step
@@ -2870,13 +2875,18 @@ fn semantic_pipeline(
     Ok((hits, pushed_edges))
 }
 
-/// A neighbour in the graph.
+/// A neighbour in the graph: one step of a walk.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Neighbor {
     /// BFS depth.
     pub depth: u8,
     /// The other endpoint.
     pub entity: String,
+    /// The entity the step starts from, in the namespace of `entity`: the
+    /// display name of the graph (a note's is `note:<id>`). At the first
+    /// depth it is the entity the walk starts from; at the next ones, an
+    /// entity the depth before reached.
+    pub from: String,
     /// Relation name.
     pub rel: String,
     /// `->` or `<-` from the perspective of the walk.
@@ -3801,6 +3811,83 @@ mod tests {
                 .map(|n| (n.entity.as_str(), n.direction.as_str()))
                 .collect::<Vec<_>>(),
             vec![("Giulia", "<-")]
+        );
+    }
+
+    /// v0.7.1: a step says where it starts. A graph of our own — Claudio
+    /// knows Gaia; Gaia works on Orione, and knows Claudio back — read two
+    /// steps out of Claudio.
+    #[test]
+    fn a_step_says_where_it_starts() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&dir.path().join("t.sqlite"), "t", "tester")
+            .unwrap(/* test-only */);
+        let claudio = note(
+            30,
+            "Claudio",
+            "## Relations\n- knows:: [[Gaia]]\n",
+            NoteType::Person,
+        );
+        let gaia = note(
+            31,
+            "Gaia",
+            "## Relations\n- works_on:: [[Orione]]\n- knows:: [[Claudio]]\n",
+            NoteType::Person,
+        );
+        for person in [&claudio, &gaia] {
+            cell.put_note(person, "t").unwrap(/* test-only */);
+        }
+        let ns = cell
+            .neighbors("Claudio", 2, &[], false)
+            .unwrap(/* test-only */);
+
+        // the first depth: every step starts from the entity the walk
+        // starts from, named as the graph names it
+        let first: Vec<&Neighbor> = ns.iter().filter(|n| n.depth == 1).collect();
+        assert!(!first.is_empty(), "{ns:?}");
+        assert!(
+            first.iter().all(|n| n.from == "Claudio"),
+            "the first depth starts from Claudio: {ns:?}"
+        );
+        let reached: Vec<&str> = first.iter().map(|n| n.entity.as_str()).collect();
+        assert!(reached.contains(&"Gaia"), "{ns:?}");
+
+        // the second depth: every step starts from an entity the first
+        // depth reached — Orione is reached from Gaia
+        let second: Vec<&Neighbor> = ns.iter().filter(|n| n.depth == 2).collect();
+        assert!(!second.is_empty(), "{ns:?}");
+        assert!(
+            second.iter().all(|n| reached.contains(&n.from.as_str())),
+            "the second depth starts from the first: {ns:?}"
+        );
+        let orione = second
+            .iter()
+            .find(|n| n.entity == "Orione")
+            .unwrap_or_else(|| panic!("Orione is two steps out: {ns:?}"));
+        assert_eq!(orione.from, "Gaia");
+
+        // a step that comes back to the start reaches Claudio again, and
+        // names where it starts: Gaia, the entity between
+        let back = second
+            .iter()
+            .find(|n| n.entity == "Claudio")
+            .unwrap_or_else(|| panic!("Gaia knows Claudio back: the walk returns: {ns:?}"));
+        assert_eq!(back.from, "Gaia");
+        assert_ne!(back.from, back.entity);
+
+        // and the walk of a note starts from the note, in the namespace
+        // of the graph: `note:<id>`
+        let from_note = cell
+            .neighbors(&format!("note:{}", claudio.id), 1, &[], false)
+            .unwrap(/* test-only */);
+        assert!(
+            from_note
+                .iter()
+                .all(|n| n.from == format!("note:{}", claudio.id)),
+            "{from_note:?}"
         );
     }
 

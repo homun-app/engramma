@@ -200,7 +200,7 @@
           "person-or-tool"
         ],
         "summary": "The assistants on this computer, as `connect --status` reads them",
-        "description": "One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. It reads: no file of a client is written, no CLI of theirs runs.",
+        "description": "One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. A client that holds an entry carries `root` too: `served` when the entry points at the root this server serves, `another` when it points elsewhere — an entry points at the root its `--root` names, else at the default one. It reads: no file of a client is written, no CLI of theirs runs.",
         "operationId": "assistants",
         "responses": {
           "200": {
@@ -303,7 +303,7 @@
           "person-or-tool"
         ],
         "summary": "The decisions of the registry",
-        "description": "The oldest first: who decided what, and whether the decision still stands.",
+        "description": "The oldest first: who decided what, and whether the decision still stands. `state` says whether it does, and a cancelled one names in `reverted_by` the operation that cancelled it.",
         "operationId": "decisions",
         "parameters": [
           {
@@ -713,7 +713,7 @@
           "person-or-tool"
         ],
         "summary": "The neighbours of an entity",
-        "description": "One to three steps out, nearest first. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
+        "description": "One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
         "operationId": "neighbors",
         "parameters": [
           {
@@ -749,7 +749,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The walk around the entity.",
+            "description": "The walk around the entity: each step from the entity it leaves to the one it reaches.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1332,7 +1332,7 @@
           "person"
         ],
         "summary": "Change the policy of the cell",
-        "description": "The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves.",
+        "description": "The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves. The answer is the document as it stands now: the fields it holds, and only those.",
         "operationId": "policy_put",
         "parameters": [
           {
@@ -1346,11 +1346,11 @@
           }
         ],
         "requestBody": {
-          "description": "An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400.",
+          "description": "An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400, with the CLI's own words.",
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "$ref": "#/components/schemas/PolicyPutBody"
               }
             }
           },
@@ -1897,7 +1897,7 @@
           "person-or-tool"
         ],
         "summary": "The devices of the root, and how the served cell stands in the sync",
-        "description": "The devices as `devices list --json` lists them; `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.",
+        "description": "The devices as `devices list --json` lists them: each with its `name`, the short id of the `device` and of its `transport`. `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.",
         "operationId": "devices",
         "responses": {
           "200": {
@@ -2637,6 +2637,15 @@
           }
         }
       },
+      "AllowSupersedeOut": {
+        "type": "string",
+        "description": "Which notes an automatic supersede may close: `none`, the person\ndecides every correction; `inferred`, only the notes that are not\n`stated` by a person; `any`.",
+        "enum": [
+          "none",
+          "inferred",
+          "any"
+        ]
+      },
       "ApiErrorOut": {
         "type": "object",
         "description": "v0.7.1: the envelope of every refusal as the document tells it — the\n`body` of every refusal, a 4xx or a 5xx, of every operation (`/enter`'s\n303 is neither: the way in, which has no body): ONE property, `error`,\nholding the one shape ([`ErrorOut`]). The wire answers\n`{\"error\":{\"code\":…,\"message\":…}}`, and so does the document:\n`every_refusal_of_the_document_is_the_shape_of_a_real_one` holds the\ntwo together. For the document only; the fields are read by the\nderive, never by code.",
@@ -2662,7 +2671,7 @@
             "items": {
               "$ref": "#/components/schemas/StatusRow"
             },
-            "description": "One row per client on this computer, as `connect --status --json`\nwrites it: who is connected, with which identity, who is found and\nnot connected, and the command to copy."
+            "description": "One row per client on this computer, as `connect --status --json`\nwrites it: who is connected, with which identity, who is found and\nnot connected, and the command to copy — and `root`, which this\nroute alone adds: whether the entry points at the root this server\nserves."
           }
         }
       },
@@ -2899,6 +2908,13 @@
             ],
             "description": "The reason of the decision, when one was given."
           },
+          "reverted_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "v0.7.1: the operation that cancelled the decision, when one did —\na ULID, as the registry keeps it; `null` while the decision stands.\nA cancelled row names the operation that cancelled it."
+          },
           "review": {
             "type": [
               "object",
@@ -2934,6 +2950,29 @@
           }
         }
       },
+      "DeviceOut": {
+        "type": "object",
+        "description": "v0.7.1: one device of the root's list, as `devices list --json` prints\nit — the name, the short id of the device, the short id of its\ntransport. The API's devices route answers the same rows.",
+        "required": [
+          "name",
+          "device",
+          "transport"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "The first eight characters of the device's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name its owner chose."
+          },
+          "transport": {
+            "type": "string",
+            "description": "The first eight characters of the id of its transport."
+          }
+        }
+      },
       "DevicesOut": {
         "type": "object",
         "description": "What `GET /devices` answers.",
@@ -2944,18 +2983,30 @@
           "devices": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/DeviceOut"
             },
-            "description": "As `devices list --json` lists them."
+            "description": "As `devices list --json` lists them: the name, the device, its\ntransport."
           },
           "sync": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "The row `sync status --json` gives for the cell this server\nserves; `None` when the cell is not shared."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyncOut",
+                "description": "The row `sync status --json` gives for the cell this server\nserves; `None` when the cell is not shared."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
+      },
+      "EntryRoot": {
+        "type": "string",
+        "description": "v0.7.1: whether the root an entry points at is the one `serve` serves.\nIt is how the app tells the assistants of THIS memory from those of\nanother root on the same computer.",
+        "enum": [
+          "served",
+          "another"
+        ]
       },
       "ErrorOut": {
         "type": "object",
@@ -3134,6 +3185,55 @@
           }
         }
       },
+      "ModelOut": {
+        "type": "object",
+        "description": "v0.7.1: one embedding model as `model list --json` prints it. The\nAPI's models route answers the same rows.",
+        "required": [
+          "id",
+          "model_id",
+          "dim",
+          "max_tokens",
+          "bytes",
+          "downloaded"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The size of its files, in bytes.",
+            "minimum": 0
+          },
+          "dim": {
+            "type": "integer",
+            "description": "The dimension of its vectors.",
+            "minimum": 0
+          },
+          "downloaded": {
+            "type": "boolean",
+            "description": "Whether every file is on this computer."
+          },
+          "id": {
+            "type": "string",
+            "description": "The short name of the model."
+          },
+          "max_tokens": {
+            "type": "integer",
+            "description": "The longest text it reads, in tokens.",
+            "minimum": 0
+          },
+          "model_id": {
+            "type": "string",
+            "description": "The full identifier every vector is stamped with: `<id>@<revision>`."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The state the cell gives the model, as `model list` spells it;\n`null` when the cell knows nothing of it."
+          }
+        }
+      },
       "ModelsOut": {
         "type": "object",
         "description": "What `GET /models` answers.",
@@ -3150,16 +3250,16 @@
           "models": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/ModelOut"
             },
-            "description": "As `model list --json`: the models this binary knows, each with\nthe state the served cell gives it."
+            "description": "As `model list --json`: the models this binary knows, each with\nthe state the served cell gives it — `null` when the cell knows\nnothing of the model."
           },
           "warnings": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "A folder of the model root that cannot be read, one sentence each\n— the line `model list` prints on stderr (`engramma: <name>:\n<why>`). Empty when all is well. A read says its problems; it\ndoes not print."
+            "description": "A folder of the model root that cannot be read, one sentence each:\nthe line `model list` prints on stderr (`engramma: <name>: <why>`).\nEmpty when all is well. A read says its problems; it does not print."
           }
         }
       },
@@ -3169,6 +3269,7 @@
         "required": [
           "depth",
           "entity",
+          "from",
           "rel",
           "direction"
         ],
@@ -3186,6 +3287,10 @@
           "entity": {
             "type": "string"
           },
+          "from": {
+            "type": "string",
+            "description": "v0.7.1: the entity the step starts from, in the namespace of\n`entity` (a note's is `note:<id>`): the entity asked for at the\nfirst depth, an entity the depth before reached at the next ones."
+          },
           "note_id": {
             "type": [
               "string",
@@ -3195,6 +3300,13 @@
           },
           "rel": {
             "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "v0.7.1: the title of the note that declares the edge. `null` when\nthe step has no `note_id`, when the note has no title, or when the\nnote is gone."
           },
           "valid_from": {
             "type": [
@@ -3278,7 +3390,7 @@
               "string",
               "null"
             ],
-            "description": "The id of the note that corrected this one: a ULID. `null` when\nnobody did, and when the note that did is no longer a living one\n— quarantined or deleted."
+            "description": "The id of the note that corrected this one: a ULID. `null` when\nnobody did, and when the note that did is no longer a living one,\nquarantined or deleted."
           }
         }
       },
@@ -3502,6 +3614,131 @@
           }
         }
       },
+      "PolicyDoc": {
+        "type": "object",
+        "description": "The policy document: its six fields, each optional and nullable as the\ndocument holds it. The engine's reading holds all six, and `reviewer`\nis `null` when there is none; a document written a field at a time\nholds only the fields it was given.",
+        "properties": {
+          "allow_supersede": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AllowSupersedeOut",
+                "description": "Which notes an automatic supersede may close."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kinds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The note kinds the automatic path may accept; every kind when the\nlist is empty."
+          },
+          "max_auto_per_hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "THE BREAKER: past this many automatic decisions in an hour, every\nproposal goes to the person.",
+            "minimum": 0
+          },
+          "min_confidence": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The reviewer's declared confidence under which a proposal goes to\nthe person."
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the reviewer `write: auto` decides through; `null`\nwhen there is none."
+          },
+          "write": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WriteOut",
+                "description": "Who may propose, and how far the machine may go on its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PolicyPutBody": {
+        "type": "object",
+        "description": "The body of `PUT /cells/{cell}/policy`: the six fields of the policy.\nEach is optional, and each may be `null`: `null` takes the field away.",
+        "properties": {
+          "allow_supersede": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AllowSupersedeOut",
+                "description": "Which notes an automatic supersede may close."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kinds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The note kinds the automatic path may accept; every kind when the\nlist is empty."
+          },
+          "max_auto_per_hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "THE BREAKER: past this many automatic decisions in an hour, every\nproposal goes to the person.",
+            "minimum": 0
+          },
+          "min_confidence": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The reviewer's declared confidence under which a proposal goes to\nthe person."
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the reviewer `write: auto` decides through."
+          },
+          "write": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WriteOut",
+                "description": "Who may propose, and how far the machine may go on its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PolicyPutOut": {
         "type": "object",
         "description": "What `PUT /cells/{cell}/policy` answers.",
@@ -3511,8 +3748,8 @@
         ],
         "properties": {
           "policy": {
-            "type": "object",
-            "description": "The document as it stands now."
+            "$ref": "#/components/schemas/PolicyDoc",
+            "description": "The document as it stands now: the fields it holds, and only\nthose — `policy set --json` prints the same."
           },
           "warnings": {
             "type": "array",
@@ -3537,8 +3774,8 @@
             "description": "The cell this document is for: the one the server serves."
           },
           "policy": {
-            "type": "object",
-            "description": "The six fields as the engine reads them: `write`, `reviewer`,\n`min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour`."
+            "$ref": "#/components/schemas/PolicyDoc",
+            "description": "The six fields as the engine reads them: `write`, `reviewer`,\n`min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour`.\nAll of them are there, and `reviewer` is `null` when there is none."
           },
           "set": {
             "type": "boolean",
@@ -3879,7 +4116,7 @@
       },
       "StatusRow": {
         "type": "object",
-        "description": "v0.7.1: one client as `connect --status --json` tells of it — and as\nthe app reads it (`GET /assistants`): the same thirteen fields, from\nsame reading — and the schema of that answer in the OpenAPI document.",
+        "description": "v0.7.1: one client as `connect --status --json` tells of it — and as\nthe app reads it (`GET /assistants`): the same thirteen fields, from\nthe same reading, and from the app's route alone a fourteenth, `root`.\nThe schema of that answer is in the OpenAPI document.",
         "required": [
           "id",
           "name",
@@ -3959,9 +4196,70 @@
             "type": "string",
             "description": "Its name (`Cursor`)."
           },
+          "root": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntryRoot",
+                "description": "v0.7.1: whether the root the entry points at is the one the server\nasked serves — `served` — or another one, `another`. The app's\nroute alone fills it, and only for a client that holds an entry:\n`connect --status --json` never carries it (the terminal knows its\nown root), nor does a row without an entry."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "via": {
             "type": "string",
             "description": "`cli` or `file`: how connect writes this client."
+          }
+        }
+      },
+      "SyncOut": {
+        "type": "object",
+        "description": "v0.7.1: one shared cell as `sync status --json` prints it — the head,\nthe stable frontier, what is pending, the epoch, and what still holds\n(the events that cannot leave, the objects that wait). The API's\ndevices route answers the same row for the cell it serves.",
+        "required": [
+          "cell",
+          "head",
+          "frontier",
+          "pending",
+          "epoch",
+          "unsent",
+          "waiting"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string",
+            "description": "The cell's name."
+          },
+          "epoch": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest key this device holds for the cell.",
+            "minimum": 0
+          },
+          "frontier": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The deepest operation every live device has confirmed holding."
+          },
+          "head": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last operation the cell holds: its sequence number."
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The operations past the frontier, still to reach every device;\nnever below zero."
+          },
+          "unsent": {
+            "type": "integer",
+            "description": "The events of this cell the root still holds, until a pass sends them.",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "description": "The objects of this cell waiting for an operation not arrived yet.",
+            "minimum": 0
           }
         }
       },
@@ -4093,6 +4391,16 @@
             "description": "The version: from 1, one more per change."
           }
         }
+      },
+      "WriteOut": {
+        "type": "string",
+        "description": "Who may propose: `off`, no proposal enters; `propose`, every proposal\nlands in the queue; `confirm`, the client is asked when it can be, and\nelse the queue; `auto`, the configured reviewer decides, inside the\nlimits of the policy.",
+        "enum": [
+          "off",
+          "propose",
+          "confirm",
+          "auto"
+        ]
       }
     }
   },

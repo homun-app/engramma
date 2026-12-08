@@ -144,8 +144,25 @@ describe('the graph of a focus', () => {
       entity: 'Claudio',
       depth: 1,
       steps: [
-        { depth: 1, entity: 'Bologna', rel: 'lives in', direction: '->', note_id: noteId(1), valid_to: '2020-01-01' },
-        { depth: 1, entity: 'Bologna', rel: 'born in', direction: '->', note_id: noteId(2) },
+        {
+          depth: 1,
+          entity: 'Bologna',
+          from: 'Claudio',
+          rel: 'lives in',
+          direction: '->',
+          note_id: noteId(1),
+          title: 'Gaia prefers green tea',
+          valid_to: '2020-01-01',
+        },
+        {
+          depth: 1,
+          entity: 'Bologna',
+          from: 'Claudio',
+          rel: 'born in',
+          direction: '->',
+          note_id: noteId(2),
+          title: 'Claudio drinks coffee, not tea',
+        },
       ],
     }, undefined, NOW);
     expect(both.nodes.find((node) => node.id === 'Bologna')?.faded).toBe(false);
@@ -212,7 +229,7 @@ describe('the graph of a focus', () => {
       {
         entity: 'Gaia',
         depth: 1,
-        steps: [{ depth: 1, entity: `note:${noteId(77)}`, rel: 'about', direction: '->' }],
+        steps: [{ depth: 1, entity: `note:${noteId(77)}`, from: 'Gaia', rel: 'about', direction: '->' }],
       },
       named,
       NOW,
@@ -243,8 +260,16 @@ describe('the graph of a focus', () => {
       entity: `note:${noteId(8)}`,
       depth: 1,
       steps: [
-        { depth: 1, entity: `note:${noteId(8)}`, rel: 'itself', direction: '->' },
-        { depth: 1, entity: 'Orione', rel: 'about', direction: '->', note_id: noteId(8) },
+        { depth: 1, entity: `note:${noteId(8)}`, from: `note:${noteId(8)}`, rel: 'itself', direction: '->' },
+        {
+          depth: 1,
+          entity: 'Orione',
+          from: `note:${noteId(8)}`,
+          rel: 'about',
+          direction: '->',
+          note_id: noteId(8),
+          title: 'Gaia leads the Orione project',
+        },
       ],
     }, undefined, NOW);
     expect(onNote.nodes).toEqual([
@@ -258,7 +283,7 @@ describe('the graph of a focus', () => {
     const hostile = neighborsGraph({
       entity: HOSTILE.tag,
       depth: 1,
-      steps: [{ depth: 1, entity: HOSTILE.long, rel: HOSTILE.braces, direction: '->' }],
+      steps: [{ depth: 1, entity: HOSTILE.long, from: HOSTILE.tag, rel: HOSTILE.braces, direction: '->' }],
     }, undefined, NOW);
     expect(hostile.nodes.map((node) => node.label)).toEqual([HOSTILE.tag, HOSTILE.long]);
   });

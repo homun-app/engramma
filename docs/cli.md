@@ -134,8 +134,9 @@ notes appear only for `--as_of` questions they answer.
 ### `neighbors ENTITY [--depth N] [--rel R ...] [--include-quarantined]`
 Edges declared by quarantined or deleted notes are excluded (manual `link`
 edges always stay); `--include-quarantined` brings the quarantined ones back.
-JSON: `{entity, neighbors: [{depth, entity, rel, direction, note_id,
-valid_from, valid_to}]}`.
+JSON: `{entity, neighbors: [{depth, entity, from, rel, direction, note_id,
+valid_from, valid_to}]}` — `from` is the entity the step starts from (the one
+asked for at depth 1).
 
 ### `path A B [--include-quarantined]`
 Shortest graph path (≤ 4 steps), same edge visibility rules as `neighbors`.

@@ -535,8 +535,8 @@ struct NoteDetailOut {
     note: NoteOut,
     history: Vec<VersionOut>,
     /// The id of the note that corrected this one: a ULID. `null` when
-    /// nobody did, and when the note that did is no longer a living one
-    /// — quarantined or deleted.
+    /// nobody did, and when the note that did is no longer a living one,
+    /// quarantined or deleted.
     superseded_by: Option<String>,
 }
 
@@ -681,19 +681,23 @@ const STEPS_A_DEPTH: usize = 40;
 /// `GET /neighbors?entity&depth`: the neighbours of an entity, one to
 /// three steps out. A depth that lists more than [`STEPS_A_DEPTH`] is cut
 /// there, and `more` says how many were left out.
+///
+/// v0.7.1: each step says where it starts (`from`) and names the note
+/// that declares it (`title`) — what the map needs to draw an edge from
+/// its source at any depth, and to name a node the page knows no note of.
 #[utoipa::path(
     get,
     path = "/api/v1/cells/{cell}/neighbors",
     operation_id = "neighbors",
     summary = "The neighbours of an entity",
-    description = "One to three steps out, nearest first. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
+    description = "One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
     params(
         ("cell" = String, Path, description = THE_CELL),
         ("entity" = String, Query, description = "The entity the walk starts from."),
         ("depth" = Option<u32>, Query, description = "How many steps out. 1 when absent, 3 at most.", minimum = 1, maximum = 3),
     ),
     responses(
-        (status = OK, description = "The walk around the entity.", body = NeighborsOut),
+        (status = OK, description = "The walk around the entity: each step from the entity it leaves to the one it reaches.", body = NeighborsOut),
         (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
         (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
         (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
@@ -713,7 +717,12 @@ async fn neighbors(
     let depth = u8::try_from(query::count(&query, "depth", 1, 1, 3)?).unwrap_or(u8::MAX);
     let walked = entity.clone();
     let (steps, more) = engine(&state.cell, move |cell| {
-        cell.neighbors(&walked, depth, &[], false).map(cut)
+        let walked = cell
+            .neighbors(&walked, depth, &[], false)
+            .map_err(ApiError::from)?;
+        let (mut steps, more) = cut(walked);
+        titled(&cell, &mut steps).map_err(ApiError::from)?;
+        Ok::<_, ApiError>((steps, more))
     })
     .await?;
     ok(&NeighborsOut {
@@ -749,6 +758,35 @@ fn cut(neighbors: Vec<engramma_core::search::Neighbor>) -> (Vec<NeighborOut>, Ve
         more.push(OmittedOut { depth, omitted });
     }
     (steps, more)
+}
+
+/// v0.7.1: the titles of the notes that declare the steps that stayed —
+/// read AFTER the cut, so a depth of thousands costs no more than
+/// [`STEPS_A_DEPTH`] reads, and only for the steps that have a note.
+fn titled(cell: &Cell, steps: &mut [NeighborOut]) -> Result<(), CellError> {
+    for step in steps {
+        if let Some(id) = step.note_id.as_deref() {
+            step.title = title_of(cell, id)?;
+        }
+    }
+    Ok(())
+}
+
+/// The title of the note that declares a step: `None` when the note has
+/// none, when it is gone, and when the id is not one (it always is: the
+/// engine writes it). `Cell::get` is the engine's cheapest read of one
+/// note — one statement, cached — and no accessor reads several titles
+/// at once.
+fn title_of(cell: &Cell, id: &str) -> Result<Option<String>, CellError> {
+    match Ulid::from_string(id).ok() {
+        Some(id) => match cell.get(&id) {
+            Ok(note) => Ok(note.title),
+            // a note another process purged between the walk and this read
+            Err(CellError::NoteNotFound(_)) => Ok(None),
+            Err(other) => Err(other),
+        },
+        None => Ok(None),
+    }
 }
 
 /// The walk around an entity.
@@ -852,4 +890,67 @@ async fn tags(
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct TagsOut {
     tags: Vec<TagOut>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::serve::testkit::test_dir;
+    use engramma_core::Confidence;
+    use engramma_core::format::{At, Lang, Note, NoteType};
+    use time::OffsetDateTime;
+
+    /// A fact of these tests, born now, said by the CLI — titled, or not.
+    fn fact(title: Option<&str>) -> Note {
+        let now = At(OffsetDateTime::now_utc());
+        Note {
+            id: engramma_core::id::new_ulid().unwrap(/* t */),
+            note_type: NoteType::Fact,
+            title: title.map(str::to_string),
+            body: "Gaia lives in Milan.".to_string(),
+            tags: vec![],
+            scope: None,
+            lang: Some(Lang::En),
+            source: "cli".to_string(),
+            confidence: Confidence::Stated,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now,
+            updated_at: now,
+            extensions: vec![],
+        }
+    }
+
+    /// v0.7.1: the note that declares a step is named by its title —
+    /// `None` when it has none, when it is gone, and when the id is not
+    /// one.
+    #[test]
+    fn a_declaring_note_is_named_by_its_title_or_not_at_all() {
+        let dir = test_dir();
+        let cell = Cell::create_unjudged(&dir.path().join("c.sqlite"), "c", "test")
+            .unwrap(/* t */);
+        let titled = fact(Some("Gaia lives in Milan"));
+        let untitled = fact(None);
+        for note in [&titled, &untitled] {
+            cell.put_note(note, "test").unwrap(/* t */);
+        }
+        assert_eq!(
+            title_of(&cell, &titled.id.to_string()).unwrap(/* t */),
+            Some("Gaia lives in Milan".to_string())
+        );
+        assert_eq!(
+            title_of(&cell, &untitled.id.to_string()).unwrap(/* t */),
+            None,
+            "a note with no title names nothing"
+        );
+        // gone: a well-formed id that names nothing
+        assert_eq!(
+            title_of(&cell, "01AAAAAAAAAAAAAAAAAAAAAAAA").unwrap(/* t */),
+            None
+        );
+        // and what is not an id at all
+        assert_eq!(title_of(&cell, "zz").unwrap(/* t */), None);
+    }
 }

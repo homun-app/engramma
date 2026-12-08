@@ -207,11 +207,11 @@ operation in the document:
 | GET | `/api/v1/cells/{cell}/notes/{id}` | person-or-tool | a note by its id, with the versions before, and the note that corrected it (`superseded_by`) |
 | POST | `/api/v1/cells/{cell}/notes/{id}/restore` | **person** | a previous version becomes the note again (`{version}`) |
 | GET | `/api/v1/cells/{cell}/search?q&at&limit` | person-or-tool | the notes that answer a text — as the memory stood `at`, when given |
-| GET | `/api/v1/cells/{cell}/neighbors?entity&depth` | person-or-tool | the walk around an entity, one to three steps out |
+| GET | `/api/v1/cells/{cell}/neighbors?entity&depth` | person-or-tool | the walk around an entity, one to three steps out — each step says where it starts and which note declares it |
 | GET | `/api/v1/cells/{cell}/timeline?entity` | person-or-tool | the notes about an entity, in the order of their validity |
 | GET | `/api/v1/cells/{cell}/tags?prefix` | person-or-tool | the tags with the notes that carry them |
 | POST | `/api/v1/cells/{cell}/proposals/{id}/decision` | **person** | decide a proposal: `accept`, `edit` (with a `text`) or `reject` |
-| GET | `/api/v1/cells/{cell}/decisions?since&until&actor` | person-or-tool | the registry of the decisions |
+| GET | `/api/v1/cells/{cell}/decisions?since&until&actor` | person-or-tool | the registry of the decisions — each says whether it still stands, and which operation cancelled it |
 | POST | `/api/v1/cells/{cell}/decisions/revert` | **person** | many decisions at once, or the preview (`dry_run`) |
 | POST | `/api/v1/cells/{cell}/decisions/{op}/revert` | **person** | one decision cancelled — the proposal returns to the queue |
 | GET | `/api/v1/grants` | person-or-tool | the concessions with their expiry, the open requests, the tools |
@@ -220,15 +220,76 @@ operation in the document:
 | POST | `/api/v1/asks/{id}/approve` | **person** | grant exactly what a request asked |
 | POST | `/api/v1/asks/{id}/deny` | **person** | say no to a request |
 | GET | `/api/v1/devices` | person-or-tool | the devices of the root, and how the served cell stands in the sync |
-| GET | `/api/v1/assistants` | person-or-tool | the assistants on this computer, as `connect --status` reads them |
+| GET | `/api/v1/assistants` | person-or-tool | the assistants on this computer, as `connect --status` reads them — and which of their entries point at the root served |
 | GET | `/api/v1/cells/{cell}/policy` | person-or-tool | the policy of the cell, as `policy show --json` |
 | PUT | `/api/v1/cells/{cell}/policy` | **person** | change the policy of the cell, a field at a time |
 | GET | `/api/v1/reviewers` | person-or-tool | the reviewers by name and kind — nothing else of them |
-| GET | `/api/v1/models` | person-or-tool | the embedding models and the state the cell gives each |
+| GET | `/api/v1/models` | person-or-tool | the embedding models and the state the cell gives each, as `model list --json` |
 | GET | `/api/v1/updates` | person-or-tool | what is installed, and the release that is out |
 
 The nine **person** routes are exactly the writes. Every path parameter
 `{cell}` is the cell this server serves.
+
+## What some answers hold
+
+The document types every answer; this says, in words, what a few of them
+hold that a table cannot.
+
+**`GET /api/v1/cells/{cell}/neighbors`** — `steps`, one step of the walk
+each:
+
+| Field | What |
+|---|---|
+| `depth` | `1` for the entity's own neighbours, `2` one step further, `3` the last |
+| `entity` | the entity the step reaches |
+| `from` | the entity the step starts from, in the namespace of `entity` (a note's is `note:<id>`): the entity asked for at the first depth, an entity the depth before reached at the next ones |
+| `rel`, `direction` | the relation, and `->` or `<-` from the walk's point of view |
+| `note_id` | the note that declares the edge; `null` for a manual edge |
+| `title` | the title of that note; `null` when there is no note, when it has no title, or when it is gone |
+| `valid_from`, `valid_to` | the validity of the edge |
+
+An edge is drawn from `from` to `entity` at any depth, and a node the
+page knows no note of is named by `title`.
+
+**`GET /api/v1/cells/{cell}/decisions`** — each decision holds `op_id`,
+`proposal`, `target`, `decision`, `actor`, `decided_at`, `reason`,
+`review` and `state`, and `reverted_by`: the operation that cancelled it,
+`null` while it stands.
+
+**The typed shapes.** What the document typed as a bare object is a row
+now, the same struct the CLI prints its JSON through:
+
+- `GET /api/v1/devices`: `devices` is a list of `{ name, device,
+  transport }`, as `devices list --json`; `sync` is `{ cell, head,
+  frontier, pending, epoch, unsent, waiting }` — the row `sync status
+  --json` gives for the cell served — or `null` when the cell is not
+  shared.
+- `GET /api/v1/cells/{cell}/policy` and `PUT
+  /api/v1/cells/{cell}/policy`: `policy` is the six fields of the policy
+  — `write` (`off`, `propose`, `confirm` or `auto`), `reviewer`,
+  `min_confidence`, `kinds`, `allow_supersede` (`none`, `inferred` or
+  `any`), `max_auto_per_hour` — each optional and nullable. The GET
+  answers the engine's reading: all six are there, and `reviewer` is
+  `null` when there is none. The PUT takes the same six in its body, each
+  optional, and `null` takes the field away; it answers the document as
+  it stands — the fields it holds, and only those, as `policy set --json`
+  prints them. An unknown field and an empty body are still `400`, with
+  the CLI's own words.
+- `GET /api/v1/models`: `models` is a list of `{ id, model_id, dim,
+  max_tokens, bytes, downloaded, state }`, as `model list --json`.
+
+What stays any JSON, because it is free by nature: the `entry` of an
+assistant (whatever the client's file holds), and the `review` of a
+proposal and of a decision.
+
+**`GET /api/v1/assistants`** says which entries point at the root served.
+A client that holds an entry carries `root`: `served` when the entry
+points at the root this server serves, `another` when it points
+elsewhere. An entry points at the root its `--root` names, else at the
+default one — so, on a computer whose entries all name another memory,
+the app counts none of them as connected to this one.
+`connect --status --json` never carries `root`: the terminal knows its
+own root.
 
 ## The policy changes from a human surface only
 

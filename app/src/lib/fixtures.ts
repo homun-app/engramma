@@ -97,34 +97,76 @@ const ISLANDS: Out['IslandsOut'] = {
   ],
 };
 
-/** A focus with its neighbours two steps out, and seventeen left out at the first step. */
+/** A focus with its neighbours two steps out, and seventeen left out at the first step. Each step says where it starts (`from`: the centre at the first depth, an entity of the first depth at the second) and, when a note declares it, the note's `title`. */
 export const FOCUS: Out['NeighborsOut'] = {
   entity: 'Gaia',
   depth: 2,
   steps: [
-    { depth: 1, entity: 'Orione', rel: 'leads', direction: '->', note_id: noteId(8) },
-    { depth: 1, entity: 'Claudio', rel: 'knows', direction: '->', note_id: noteId(20) },
-    { depth: 1, entity: 'Milano', rel: 'lives in', direction: '->', note_id: noteId(4) },
+    {
+      depth: 1,
+      entity: 'Orione',
+      from: 'Gaia',
+      rel: 'leads',
+      direction: '->',
+      note_id: noteId(8),
+      title: 'Gaia leads the Orione project',
+    },
+    { depth: 1, entity: 'Claudio', from: 'Gaia', rel: 'knows', direction: '->', note_id: noteId(20), title: 'Gaia knows Claudio' },
+    {
+      depth: 1,
+      entity: 'Milano',
+      from: 'Gaia',
+      rel: 'lives in',
+      direction: '->',
+      note_id: noteId(4),
+      title: 'Gaia lives in Milan',
+    },
     // a note is an entity too: `note:<id>`
-    { depth: 1, entity: `note:${noteId(8)}`, rel: 'declared by', direction: '<-' },
+    { depth: 1, entity: `note:${noteId(8)}`, from: 'Gaia', rel: 'declared by', direction: '<-' },
     // a fact that no longer holds
     {
       depth: 1,
       entity: 'Roma',
+      from: 'Gaia',
       rel: 'lived in',
       direction: '->',
       note_id: noteId(21),
+      title: 'Gaia lived in Roma',
       valid_from: '2018-01-01',
       valid_to: '2023-06-30',
     },
     // the same entity, another relation: one node, two edges
-    { depth: 1, entity: 'Claudio', rel: 'works with', direction: '<-', note_id: noteId(22) },
+    {
+      depth: 1,
+      entity: 'Claudio',
+      from: 'Gaia',
+      rel: 'works with',
+      direction: '<-',
+      note_id: noteId(22),
+      title: 'Claudio works with Gaia',
+    },
     // its source is a node of the graph: the edge is drawn from it
-    { depth: 2, entity: 'Torino', rel: 'works in', direction: '->', note_id: noteId(8) },
-    // its source is no node of the graph: it floats
-    { depth: 2, entity: 'Bologna', rel: 'lived in', direction: '->', note_id: noteId(9) },
-    // a manual edge: no note declares it
-    { depth: 2, entity: 'Sprint 12', rel: 'part of', direction: '<-' },
+    {
+      depth: 2,
+      entity: 'Torino',
+      from: `note:${noteId(8)}`,
+      rel: 'works in',
+      direction: '->',
+      note_id: noteId(8),
+      title: 'Gaia leads the Orione project',
+    },
+    // its source is none of the nodes listed — one of the seventeen the first depth left out: it floats
+    {
+      depth: 2,
+      entity: 'Bologna',
+      from: 'Padova',
+      rel: 'lived in',
+      direction: '->',
+      note_id: noteId(9),
+      title: 'Claudio lived in Bologna',
+    },
+    // a manual edge: no note declares it, so no title names it
+    { depth: 2, entity: 'Sprint 12', from: 'Orione', rel: 'part of', direction: '<-' },
   ],
   more: [{ depth: 1, omitted: 17 }],
 };
@@ -184,7 +226,7 @@ export const CORRECTED: Out['NoteDetailOut'] = {
   superseded_by: MARCH.id,
 };
 
-/** The registry: who decided what, and whether it still stands. The instants are at midday, so the day is the same on every clock. */
+/** The registry: who decided what, whether it still stands, and which operation cancelled the ones that do not. The instants are at midday, so the day is the same on every clock. */
 export const DECISIONS: Out['DecisionsOut'] = {
   decisions: [
     {
@@ -197,6 +239,7 @@ export const DECISIONS: Out['DecisionsOut'] = {
       reason: 'Gaia said so',
       review: null,
       state: 'active',
+      reverted_by: null,
     },
     {
       op_id: noteId(302),
@@ -208,6 +251,8 @@ export const DECISIONS: Out['DecisionsOut'] = {
       reason: null,
       review: null,
       state: 'reverted',
+      // the cancellation of that evening, by the person from the app
+      reverted_by: noteId(401),
     },
     {
       op_id: noteId(303),
@@ -219,6 +264,7 @@ export const DECISIONS: Out['DecisionsOut'] = {
       reason: null,
       review: null,
       state: 'active',
+      reverted_by: null,
     },
   ],
 };
@@ -429,6 +475,8 @@ export const BIG: Memory = {
     command: 'engramma self update',
     checked_at: 1765027200,
   },
+  // two assistants whose entry points at the root this server serves, and
+  // one that is found with no entry (`root` is the route's alone)
   assistants: {
     clients: [
       {
@@ -441,6 +489,7 @@ export const BIG: Memory = {
         also_in: [],
         identity: 'mcp:cursor',
         binary_exists: true,
+        root: 'served',
       },
       {
         id: 'claude-code',
@@ -452,6 +501,7 @@ export const BIG: Memory = {
         also_in: [],
         identity: 'mcp:claude-code',
         binary_exists: true,
+        root: 'served',
       },
       {
         id: 'codex',
@@ -467,8 +517,15 @@ export const BIG: Memory = {
       },
     ],
   },
-  // the document types a device as a bare object: the app counts them
-  devices: { devices: [{}, {}, {}], sync: null },
+  // three devices, as `devices list --json` lists them; the memory is not shared
+  devices: {
+    devices: [
+      { name: 'laptop', device: '0d0158be', transport: '936aa2f2' },
+      { name: 'studio', device: 'a3f0c1d2', transport: '7b8e9f01' },
+      { name: 'phone', device: 'c4d5e6f7', transport: '1234abcd' },
+    ],
+    sync: null,
+  },
 };
 
 /** A memory just after `init`: nothing in it, and nothing to update. */

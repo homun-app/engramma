@@ -477,7 +477,7 @@ describe('the Search', () => {
         neighbors: {
           entity: HOSTILE.tag,
           depth: 1,
-          steps: [{ depth: 1, entity: HOSTILE.rtl, rel: HOSTILE.braces, direction: '->' }],
+          steps: [{ depth: 1, entity: HOSTILE.rtl, from: HOSTILE.tag, rel: HOSTILE.braces, direction: '->' }],
         },
         timeline: { entity: HOSTILE.tag, notes: [hostile] },
       }),

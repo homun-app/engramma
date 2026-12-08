@@ -1519,3 +1519,362 @@ async fn neighbors_are_cut_at_forty_steps_a_depth() {
     );
     assert!(value.get("more").is_none(), "{value}");
 }
+
+// ---------------------------------------------------------------------------
+// v0.7.1: what a step says, and what a decision says
+// ---------------------------------------------------------------------------
+
+/// v0.7.1: a step of the walk says where it starts (`from`) and names the
+/// note that declares it (`title`) — what the map needs to draw an edge
+/// from its source, and to name a node two steps out. The walk here:
+/// Claudio knows Gaia; Gaia lives in Milan; a manual edge from Gaia cites
+/// a fact with a title of its own; a fact with no title mentions Gaia;
+/// another manual edge is declared by no note.
+#[tokio::test]
+async fn neighbors_say_where_a_step_starts_and_what_declares_it() {
+    use engramma_core::cell::EdgeInput;
+    let server = Server::fresh();
+    let mut claudio = note(
+        "Skis in the Dolomites.\n\n## Relations\n- knows:: [[Gaia]]",
+        &[],
+    );
+    claudio.note_type = NoteType::Person;
+    claudio.title = Some("Claudio".into());
+    let claudio = put(&server, &claudio);
+    let mut gaia = note(
+        "Rows on the lake.\n\n## Relations\n- lives_in:: [[Milan]]",
+        &[],
+    );
+    gaia.note_type = NoteType::Person;
+    gaia.title = Some("Gaia".into());
+    let gaia = put(&server, &gaia);
+    let mut fact = note("The move.", &[]);
+    fact.title = Some("Gaia moved to the Orione project".into());
+    let fact = put(&server, &fact);
+    let untitled = put(&server, &note("[[Gaia]] rows every day.", &[]));
+    let manual = |rel: &str, dst: &str, note_id: Option<Ulid>| {
+        server
+            .cell()
+            .link(
+                &EdgeInput {
+                    src: "Gaia".into(),
+                    rel: rel.into(),
+                    dst: dst.into(),
+                    note_id,
+                    valid_from: None,
+                    valid_to: None,
+                    confidence: Confidence::Stated,
+                },
+                "test",
+            )
+            .unwrap(/* t */);
+    };
+    manual("moved_on", "Orione", Some(fact));
+    manual("part_of", "Team", None);
+    let client = Client::enter(server).await;
+
+    let value = client
+        .read(&format!("{API}/neighbors?entity=Claudio&depth=2"))
+        .await
+        .json();
+    let steps = value["steps"].as_array().unwrap(/* t */).clone();
+    let step = |depth: u8, entity: &str, rel: &str| {
+        steps
+            .iter()
+            .find(|step| step["depth"] == depth && step["entity"] == entity && step["rel"] == rel)
+            .unwrap_or_else(|| panic!("no step to {entity} by {rel} at {depth}: {value}"))
+            .clone()
+    };
+
+    // the first depth starts from the entity asked for; the note that
+    // declares the step is named by its title
+    let knows = step(1, "Gaia", "knows");
+    assert_eq!(
+        (knows["from"].clone(), knows["direction"].clone()),
+        (serde_json::json!("Claudio"), serde_json::json!("->")),
+        "{knows}"
+    );
+    assert_eq!(knows["note_id"], claudio.to_string(), "{knows}");
+    assert_eq!(knows["title"], "Claudio", "{knows}");
+
+    // the second depth starts from an entity the first depth reached
+    let reached: Vec<String> = steps
+        .iter()
+        .filter(|step| step["depth"] == 1)
+        .map(|step| step["entity"].as_str().unwrap(/* t */).to_string())
+        .collect();
+    for step in steps.iter().filter(|step| step["depth"] == 2) {
+        assert!(
+            reached.contains(&step["from"].as_str().unwrap(/* t */).to_string()),
+            "a step of the second depth starts from the first: {step} among {reached:?}"
+        );
+    }
+    let milan = step(2, "Milan", "lives_in");
+    assert_eq!(
+        (
+            milan["from"].clone(),
+            milan["note_id"].clone(),
+            milan["title"].clone()
+        ),
+        (
+            serde_json::json!("Gaia"),
+            serde_json::json!(gaia.to_string()),
+            serde_json::json!("Gaia")
+        ),
+        "{milan}"
+    );
+    // a person's name is its title; a cited fact, by the title it carries
+    let orione = step(2, "Orione", "moved_on");
+    assert_eq!(
+        (orione["from"].clone(), orione["title"].clone()),
+        (
+            serde_json::json!("Gaia"),
+            serde_json::json!("Gaia moved to the Orione project")
+        ),
+        "{orione}"
+    );
+    assert_eq!(orione["note_id"], fact.to_string(), "{orione}");
+    // and a step that comes back to the start names where it starts
+    let back = step(2, "Claudio", "knows");
+    assert_eq!(
+        (back["from"].clone(), back["title"].clone()),
+        (serde_json::json!("Gaia"), serde_json::json!("Claudio")),
+        "{back}"
+    );
+
+    // a note with no title: the step is there, and says no title
+    let mentioned = steps
+        .iter()
+        .find(|step| step["note_id"] == untitled.to_string())
+        .unwrap_or_else(|| panic!("the note that mentions Gaia declares a step: {value}"));
+    assert_eq!(mentioned["title"], Value::Null, "{mentioned}");
+    // and a manual edge is declared by no note: no note, no title
+    let manual = step(2, "Team", "part_of");
+    assert_eq!(
+        (manual["note_id"].clone(), manual["title"].clone()),
+        (Value::Null, Value::Null),
+        "{manual}"
+    );
+
+    // every step carries both, and nothing more than the walk says
+    for step in &steps {
+        assert!(
+            step["from"].is_string() && step.get("title").is_some(),
+            "{step}"
+        );
+    }
+    assert_eq!(
+        keys_of(&steps[0]),
+        [
+            "depth",
+            "entity",
+            "from",
+            "rel",
+            "direction",
+            "note_id",
+            "title",
+            "valid_from",
+            "valid_to"
+        ],
+        "{}",
+        steps[0]
+    );
+}
+
+/// The keys of an object, in the order they are written.
+fn keys_of(value: &Value) -> Vec<&str> {
+    value
+        .as_object()
+        .expect(/* t */ "an object")
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// v0.7.1: a decision of the registry says which operation reverted it —
+/// `null` while it stands, the op of the revert once it was cancelled:
+/// the registry's own `reverted_by`, as the engine keeps it.
+#[tokio::test]
+async fn a_decision_says_which_operation_reverted_it() {
+    let server = Server::fresh();
+    let queued = propose(&server, "Claudio runs at dawn.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+    let registry = || format!("{API}/decisions");
+    let row = |answer: &Answer| -> Value {
+        let rows = answer.json()["decisions"].as_array().unwrap(/* t */).clone();
+        assert_eq!(rows.len(), 1, "one decision: {rows:?}");
+        rows[0].clone()
+    };
+
+    // an active decision: nobody reverted it
+    let decided = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{queued}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(decided.status, StatusCode::OK, "{}", decided.body);
+    let op = decided.json()["op"].as_str().unwrap(/* t */).to_string();
+    let active = row(&client.read(&registry()).await);
+    assert_eq!(active["op_id"], op, "{active}");
+    assert_eq!(active["state"], "active", "{active}");
+    assert_eq!(active["reverted_by"], Value::Null, "{active}");
+
+    // reverted: by the operation that reverted it
+    let reverted = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/decisions/{op}/revert"),
+            &headers,
+            r#"{"reason":"a change of mind"}"#,
+        )
+        .await;
+    assert_eq!(reverted.status, StatusCode::OK, "{}", reverted.body);
+    let cancelled = row(&client.read(&registry()).await);
+    assert_eq!(cancelled["state"], "reverted", "{cancelled}");
+    let by = cancelled["reverted_by"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{cancelled}"));
+    assert_ne!(by, op, "the revert is an operation of its own: {cancelled}");
+    assert!(Ulid::from_string(by).is_ok(), "a ULID, whole: {by}");
+    // the registry's own word: the engine keeps the op of the revert
+    let kept = server
+        .cell()
+        .decisions(&engramma_core::cell::proposals::DecisionsFilter::default())
+        .unwrap(/* t */)
+        .into_iter()
+        .next()
+        .expect(/* t */ "the one decision");
+    assert_eq!(
+        kept.reverted_by.map(|id| id.to_string()).as_deref(),
+        Some(by)
+    );
+    // and it is the revert's operation, the only one on the cell
+    let reverts: Vec<String> = server
+        .cell()
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .filter(|op| op.kind.as_str() == "revert_decision")
+        .map(|op| op.op_id.to_string())
+        .collect();
+    assert_eq!(reverts, [by.to_string()], "{reverts:?}");
+    assert_eq!(
+        keys_of(&cancelled),
+        [
+            "op_id",
+            "proposal",
+            "target",
+            "decision",
+            "actor",
+            "decided_at",
+            "reason",
+            "review",
+            "state",
+            "reverted_by",
+        ],
+        "{cancelled}"
+    );
+}
+
+/// v0.7.1: the devices, the policy and the models answer what the typed
+/// structs write — the structs the CLI prints its own JSON through. The
+/// answer of each route is the serialization of `device_rows`,
+/// `policy_json`, of the stored document read as `PolicyDoc` (what
+/// `policy set --json` prints), and of `model_rows`, on the same root and
+/// the same cell: no key is lost between the struct and the wire, and
+/// none is added.
+#[tokio::test]
+async fn the_typed_routes_answer_what_the_typed_structs_write() {
+    use engramma_core::cell::policy::Policy;
+    let server = Server::fresh();
+    let root = server.state.root.clone();
+    // a device list, as `devices init` makes one
+    {
+        use engramma_sync::device::DeviceKey;
+        use engramma_sync::registry::DeviceRegistry;
+        let key = DeviceKey::load_or_create(&root).unwrap(/* t */);
+        DeviceRegistry::open(&root)
+            .unwrap(/* t */)
+            .create_first(&key, "laptop")
+            .unwrap(/* t */);
+    }
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    // the devices: the rows of the list, and no sync — the cell is not shared
+    let devices = client.read("/api/v1/devices").await.json();
+    assert_eq!(
+        devices,
+        serde_json::json!({
+            "devices": crate::device_rows(&root).unwrap(/* t */),
+            "sync": serde_json::Value::Null,
+        }),
+        "{devices}"
+    );
+
+    // the policy as the engine reads it, typed
+    let shown = client.read(&format!("{API}/policy")).await.json();
+    assert_eq!(
+        shown,
+        serde_json::json!({
+            "cell": "default",
+            "set": false,
+            "policy": crate::policy_json(&server.cell().policy_of().unwrap(/* t */)),
+        }),
+        "{shown}"
+    );
+    // the policy as it stands after a write: the stored document, typed —
+    // only the fields it holds
+    let written = client
+        .send_body(
+            Method::PUT,
+            &format!("{API}/policy"),
+            &headers,
+            r#"{"max_auto_per_hour":5,"reviewer":"bravo","write":"auto"}"#,
+        )
+        .await;
+    assert_eq!(written.status, StatusCode::OK, "{}", written.body);
+    let stored = server.cell().policy().unwrap(/* t */).expect(/* t */ "set");
+    let parsed = Policy::parse(&stored).unwrap(/* t */);
+    assert_eq!(
+        written.json(),
+        serde_json::json!({
+            "policy": crate::policy_doc(&stored).unwrap(/* t */),
+            "warnings": crate::policy_warning(&root, &parsed).into_iter().collect::<Vec<_>>(),
+        }),
+        "{}",
+        written.body
+    );
+    let answered = written.json();
+    let held: Vec<&str> = answered["policy"]
+        .as_object()
+        .unwrap(/* t */)
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        held,
+        ["write", "reviewer", "max_auto_per_hour"],
+        "the three fields the body gave, and only those, in the order of the fields"
+    );
+
+    // the models: the rows of the model root of this computer, with the
+    // state the cell gives each
+    let models = client.read("/api/v1/models").await.json();
+    let model_root = engramma_embed::spec::model_root();
+    let states = server.cell().models().unwrap(/* t */);
+    let (rows, warnings) = crate::model_rows(&model_root, &states);
+    assert_eq!(
+        models,
+        serde_json::json!({
+            "model_root": model_root.display().to_string(),
+            "models": rows,
+            "warnings": warnings,
+        }),
+        "{models}"
+    );
+}

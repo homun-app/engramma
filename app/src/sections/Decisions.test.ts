@@ -246,7 +246,7 @@ describe('Decisions', () => {
     expect(status.textContent).toBe('');
     const row = rows()[0]!;
     registry = registry.map((decision) =>
-      decision.op_id === noteId(301) ? { ...decision, state: 'reverted' } : decision,
+      decision.op_id === noteId(301) ? { ...decision, state: 'reverted', reverted_by: noteId(402) } : decision,
     );
 
     await fireEvent.click(within(row).getByRole('button', { name: 'Cancel this decision' }));
@@ -341,7 +341,11 @@ describe('Decisions', () => {
           reads += 1;
           if (reads === 1) return DECISIONS;
           await inFlight;
-          return { decisions: DECISIONS.decisions.map((it) => (it.op_id === noteId(301) ? { ...it, state: 'reverted' } : it)) };
+          return {
+            decisions: DECISIONS.decisions.map((it) =>
+              it.op_id === noteId(301) ? { ...it, state: 'reverted', reverted_by: noteId(402) } : it,
+            ),
+          };
         },
       ],
       ...memory(),

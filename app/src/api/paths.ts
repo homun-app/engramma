@@ -14,11 +14,13 @@
 // `api.get(cellPath(paths.overview))` and has `OverviewOut`, with no
 // type written twice.
 //
-// The document types a few bodies and answers as a bare object — the
-// body of `PUT …/policy`, `DevicesOut.devices`, `Policy{Show,Put}Out.policy`
-// are `Record<string, never>` here — and the road is closed on them, on
-// purpose: they are typed on the server and the copy regenerated, in the
-// task that builds their page; never «fixed» in the app with a cast.
+// What is free by nature is any JSON in the document — the `entry` of an
+// assistant (whatever the client's file holds), the `review` of a
+// proposal and of a decision — and `Record<string, never>` here: it is
+// read as the `unknown` it is, and never a cast is written around it.
+// Everything else is typed on the server, and the copy is regenerated:
+// what a page needs that the document types as nothing is a change of
+// the server's, never a cast in the app.
 //
 // This module reads the document and strings: nothing of the app.
 

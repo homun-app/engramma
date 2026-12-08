@@ -31,6 +31,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `immutable`, a file that is not there is a `404`. `engramma app` opens
   the browser at the way in unless `--no-open`; a binary built without
   the interface says so, as before.
+- **A step of the graph says where it starts, and the document types what
+  was a bare object.** `engramma neighbors --json`, `memory_neighbors`
+  and the Node binding carry `from` on every step — the entity the step
+  leaves, the one asked for at the first depth — and `GET
+  /api/v1/cells/{cell}/neighbors` carries `from` and `title`, the title of
+  the note that declares the edge. `GET …/decisions` carries
+  `reverted_by`: the operation that cancelled a decision, `null` while it
+  stands. The devices, the sync of the served cell, the policy (read and
+  written) and the models are typed in the OpenAPI document, with the
+  structs the CLI prints its own JSON through: `devices list --json`,
+  `sync status --json`, `policy show --json` and `model list --json` print
+  the same bytes as before; `policy set --json` prints its fields in the
+  order of `policy show`. `GET /api/v1/assistants` says with `root` which
+  entries point at the root served, and the Home counts as connected only
+  those: the entries of a computer can all point at another memory.
 
 ### Security
 

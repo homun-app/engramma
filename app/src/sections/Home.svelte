@@ -63,7 +63,7 @@
   let islands = $state<Out['IslandsOut'] | null>(null);
   let proposals = $state<Out['ProposalOut'][]>([]);
   let update = $state<Out['UpdatesOut'] | null>(null);
-  /** How many assistants are connected; null until the server said. */
+  /** How many assistants are connected to this memory; null until the server said. */
   let assistants = $state<number | null>(null);
   /** How many devices the memory reaches; null until the server said. */
   let devices = $state<number | null>(null);
@@ -138,7 +138,10 @@
         requests.begin('assistants'),
         (signal) => api.get(apiPath(paths.assistants), { signal, unreachable: false }),
         (answer) => {
-          assistants = answer.clients.filter((client) => client.connected).length;
+          // connected to THIS memory: an entry is of it when the root it
+          // points at is the one the server serves — the entries of a
+          // computer can all point at another root
+          assistants = answer.clients.filter((client) => client.connected && client.root === 'served').length;
         },
         quiet,
       );

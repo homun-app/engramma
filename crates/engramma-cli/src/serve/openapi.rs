@@ -524,14 +524,56 @@ mod tests {
         assert!(std::ptr::eq(first, again), "one document per process");
     }
 
+    /// Whether a schema cites the component `name`, wherever it holds
+    /// it: a reference of its own, or one under a `oneOf`.
+    fn cites(schema: &Value, name: &str) -> bool {
+        let wanted = format!("#/components/schemas/{name}");
+        match schema {
+            Value::Object(fields) => {
+                fields.get("$ref").is_some_and(|found| found == &wanted)
+                    || fields.values().any(|value| cites(value, name))
+            }
+            Value::Array(items) => items.iter().any(|value| cites(value, name)),
+            _ => false,
+        }
+    }
+
+    /// Whether a schema takes `null` — a type that lists it, or a
+    /// `oneOf` that holds it.
+    fn nullable(schema: &Value) -> bool {
+        schema["type"]
+            .as_array()
+            .is_some_and(|types| types.contains(&Value::String("null".into())))
+            || schema["oneOf"]
+                .as_array()
+                .is_some_and(|one| one.iter().any(|it| it["type"] == "null"))
+    }
+
+    /// The properties of a schema, by name, sorted.
+    fn properties(schemas: &Value, schema: &str) -> Vec<String> {
+        let mut names: Vec<String> = schemas[schema]["properties"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{schema}: no properties: {}", schemas[schema]))
+            .keys()
+            .cloned()
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// One property of a schema.
+    fn schema_value<'a>(schemas: &'a Value, schema: &str, field: &str) -> &'a Value {
+        &schemas[schema]["properties"][field]
+    }
+
     #[test]
     fn what_is_an_object_says_so_and_what_is_any_json_does_not() {
         let document = written();
         let schemas = &document["components"]["schemas"];
-        // rows, a verdict, a document: objects — the document says so
+        // rows and a verdict: objects — the document says so. (v0.7.1: the
+        // devices and the models are typed rows now, says the test after
+        // this one.)
         for (schema, field) in [
-            ("DevicesOut", "devices"),
-            ("ModelsOut", "models"),
             ("GrantsView", "grants"),
             ("GrantsView", "queue"),
             ("GrantsView", "tools"),
@@ -541,11 +583,9 @@ mod tests {
                 "{schema}.{field}: rows"
             );
         }
-        for (schema, field) in [
-            ("DevicesOut", "sync"),
-            ("ProposalOut", "review"),
-            ("DecisionOut", "review"),
-        ] {
+        // the verdict of a review: an object or nothing — free by nature,
+        // whatever the reviewer wrote
+        for (schema, field) in [("ProposalOut", "review"), ("DecisionOut", "review")] {
             assert_eq!(
                 schemas[schema]["properties"][field]["type"],
                 serde_json::json!(["object", "null"]),
@@ -560,19 +600,7 @@ mod tests {
             serde_json::json!(["string", "null"]),
             "ActOut.subject: as `act_json` writes it"
         );
-        for (schema, field) in [("PolicyShowOut", "policy"), ("PolicyPutOut", "policy")] {
-            assert_eq!(
-                schemas[schema]["properties"][field]["type"], "object",
-                "{schema}.{field}: the document"
-            );
-        }
         let schema_of = |method: &str, path: &str| document["paths"][path][method].clone();
-        assert_eq!(
-            schema_of("put", "/api/v1/cells/{cell}/policy")["requestBody"]["content"]["application/json"]
-                ["schema"]["type"],
-            "object",
-            "the policy's body: an object, its fields the route judges"
-        );
         assert_eq!(
             schema_of("get", "/api/v1/openapi.json")["responses"]["200"]["content"]["application/json"]
                 ["schema"]["type"],
@@ -583,6 +611,188 @@ mod tests {
         assert_eq!(
             schemas["NoteOut"]["properties"]["x"]["items"]["prefixItems"][1],
             serde_json::json!({})
+        );
+    }
+
+    /// v0.7.1: what the document typed as a bare object is a row now —
+    /// the devices, the sync of the served cell, the models, the policy —
+    /// and the body of the policy's PUT is a document of its own. The app
+    /// reads them without a cast, from the structs the CLI prints.
+    #[test]
+    fn what_was_a_bare_object_is_typed_now() {
+        let document = written();
+        let schemas = &document["components"]["schemas"];
+        let property = |schema: &str, field: &str| schemas[schema]["properties"][field].clone();
+
+        // the devices: rows of three strings, and the row of the sync —
+        // or nothing, when the cell is not shared
+        let devices = property("DevicesOut", "devices");
+        assert_eq!(devices["type"], "array", "{devices}");
+        assert!(cites(&devices, "DeviceOut"), "{devices}");
+        assert_eq!(
+            properties(schemas, "DeviceOut"),
+            ["device", "name", "transport"]
+        );
+        for field in ["name", "device", "transport"] {
+            assert_eq!(
+                schema_value(schemas, "DeviceOut", field)["type"],
+                "string",
+                "DeviceOut.{field}"
+            );
+        }
+        let sync = property("DevicesOut", "sync");
+        assert!(cites(&sync, "SyncOut") && nullable(&sync), "{sync}");
+        assert_eq!(
+            properties(schemas, "SyncOut"),
+            [
+                "cell", "epoch", "frontier", "head", "pending", "unsent", "waiting"
+            ]
+        );
+        assert_eq!(schema_value(schemas, "SyncOut", "cell")["type"], "string");
+        for integer in ["head", "frontier", "pending", "epoch", "unsent", "waiting"] {
+            assert_eq!(
+                schema_value(schemas, "SyncOut", integer)["type"],
+                "integer",
+                "SyncOut.{integer}"
+            );
+        }
+
+        // the models: two strings, three integers, whether it is
+        // downloaded, and the state the cell gives it — or nothing
+        let models = property("ModelsOut", "models");
+        assert_eq!(models["type"], "array", "{models}");
+        assert!(cites(&models, "ModelOut"), "{models}");
+        assert_eq!(
+            properties(schemas, "ModelOut"),
+            [
+                "bytes",
+                "dim",
+                "downloaded",
+                "id",
+                "max_tokens",
+                "model_id",
+                "state"
+            ]
+        );
+        for text in ["id", "model_id"] {
+            assert_eq!(
+                schema_value(schemas, "ModelOut", text)["type"],
+                "string",
+                "ModelOut.{text}"
+            );
+        }
+        for integer in ["dim", "max_tokens", "bytes"] {
+            assert_eq!(
+                schema_value(schemas, "ModelOut", integer)["type"],
+                "integer",
+                "ModelOut.{integer}"
+            );
+        }
+        assert_eq!(
+            schema_value(schemas, "ModelOut", "downloaded")["type"],
+            "boolean"
+        );
+        let state = schema_value(schemas, "ModelOut", "state");
+        assert!(
+            state["type"]
+                .as_array()
+                .is_some_and(|t| t.contains(&Value::String("string".into())))
+                && nullable(state),
+            "{state}"
+        );
+
+        // the policy: the same document from the GET and from the PUT
+        for schema in ["PolicyShowOut", "PolicyPutOut"] {
+            assert_eq!(
+                property(schema, "policy")["$ref"],
+                "#/components/schemas/PolicyDoc",
+                "{schema}.policy: the document, typed"
+            );
+        }
+        // and the body of the PUT is a document of its own, which says it
+        // refuses a key that is not one of its own — as the route does, by hand
+        let body = &document["paths"]["/api/v1/cells/{cell}/policy"]["put"]["requestBody"]["content"]
+            ["application/json"]["schema"];
+        assert_eq!(body["$ref"], "#/components/schemas/PolicyPutBody", "{body}");
+        assert_eq!(
+            schemas["PolicyPutBody"]["additionalProperties"],
+            Value::Bool(false),
+            "the policy's body refuses a key that is not one of the six"
+        );
+    }
+
+    /// v0.7.1: the policy has six fields, and the document says exactly
+    /// those — in the body of the PUT and in the document it answers — the
+    /// list `policy set` takes and `merged` refuses by ([`crate::POLICY_FIELDS`]).
+    /// Each is optional and nullable; the two words the engine spells are
+    /// enums.
+    #[test]
+    fn the_policy_body_and_document_name_exactly_the_policy_fields() {
+        let document = written();
+        let schemas = &document["components"]["schemas"];
+        let mut policy_fields: Vec<String> = crate::POLICY_FIELDS
+            .iter()
+            .map(|field| field.to_string())
+            .collect();
+        policy_fields.sort();
+        for schema in ["PolicyPutBody", "PolicyDoc"] {
+            assert_eq!(
+                properties(schemas, schema),
+                policy_fields,
+                "{schema}: the six fields, and only those"
+            );
+            assert!(
+                schemas[schema]
+                    .get("required")
+                    .is_none_or(|required| required.as_array().is_some_and(|r| r.is_empty())),
+                "{schema}: no field is required, {}",
+                schemas[schema]["required"]
+            );
+            for field in &policy_fields {
+                assert!(
+                    nullable(&schemas[schema]["properties"][field]),
+                    "{schema}.{field}: null takes the field away"
+                );
+            }
+        }
+        let doc = |field: &str| schemas["PolicyDoc"]["properties"][field].clone();
+        assert!(cites(&doc("write"), "WriteOut"), "{}", doc("write"));
+        assert!(
+            cites(&doc("allow_supersede"), "AllowSupersedeOut"),
+            "{}",
+            doc("allow_supersede")
+        );
+        assert_eq!(
+            schemas["WriteOut"]["enum"],
+            serde_json::json!(["off", "propose", "confirm", "auto"])
+        );
+        assert_eq!(
+            schemas["AllowSupersedeOut"]["enum"],
+            serde_json::json!(["none", "inferred", "any"])
+        );
+        assert_eq!(
+            doc("reviewer")["type"],
+            serde_json::json!(["string", "null"]),
+            "{}",
+            doc("reviewer")
+        );
+        assert_eq!(
+            doc("min_confidence")["type"],
+            serde_json::json!(["number", "null"]),
+            "{}",
+            doc("min_confidence")
+        );
+        assert_eq!(
+            doc("max_auto_per_hour")["type"],
+            serde_json::json!(["integer", "null"]),
+            "{}",
+            doc("max_auto_per_hour")
+        );
+        assert_eq!(
+            doc("kinds")["type"],
+            serde_json::json!(["array", "null"]),
+            "{}",
+            doc("kinds")
         );
     }
 }

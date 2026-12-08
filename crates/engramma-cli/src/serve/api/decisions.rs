@@ -217,7 +217,7 @@ struct DecidedOut {
     path = "/api/v1/cells/{cell}/decisions",
     operation_id = "decisions",
     summary = "The decisions of the registry",
-    description = "The oldest first: who decided what, and whether the decision still stands.",
+    description = "The oldest first: who decided what, and whether the decision still stands. `state` says whether it does, and a cancelled one names in `reverted_by` the operation that cancelled it.",
     params(
         ("cell" = String, Path, description = THE_CELL),
         ("since" = Option<String>, Query, description = "Decided from that day on: `YYYY-MM-DD`."),

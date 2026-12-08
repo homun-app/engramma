@@ -20,6 +20,14 @@
 //! CLI's own warning when `write: auto` names a reviewer `reviewers.yaml`
 //! has not.
 //!
+//! v0.7.1: what was a bare object in the document is typed, with the
+//! structs the CLI prints its own JSON through ([`crate::DeviceOut`],
+//! [`crate::SyncOut`], [`crate::PolicyDoc`], [`crate::ModelOut`]): the app
+//! and the terminal read the same shapes, and cannot drift. The one place
+//! the document is typed and the route is not is the body of the policy:
+//! [`PolicyPutBody`] says what the body holds, and the route keeps
+//! reading it by hand (`merged`), so that its refusals stay the CLI's.
+//!
 //! What is deliberately not shown: `GET /reviewers` lists the name and
 //! the kind of each reviewer and nothing else of the file — never the
 //! name of the variable that holds a key, never the arguments of a
@@ -45,7 +53,10 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::update::{self, State as Update, Status, VERSION};
-use crate::{POLICY_FIELDS, device_rows, model_rows, policy_json, policy_warning, sync_cell_row};
+use crate::{
+    AllowSupersedeOut, DeviceOut, ModelOut, POLICY_FIELDS, PolicyDoc, SyncOut, WriteOut,
+    device_rows, held, model_rows, policy_doc, policy_json, policy_warning, sync_cell_row,
+};
 
 use super::session::{APP_ACTOR, Person};
 use super::{
@@ -76,13 +87,12 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
 /// What `GET /devices` answers.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct DevicesOut {
-    /// As `devices list --json` lists them.
-    #[schema(value_type = Vec<Object>)]
-    devices: Vec<Value>,
+    /// As `devices list --json` lists them: the name, the device, its
+    /// transport.
+    devices: Vec<DeviceOut>,
     /// The row `sync status --json` gives for the cell this server
     /// serves; `None` when the cell is not shared.
-    #[schema(value_type = Option<Object>)]
-    sync: Option<Value>,
+    sync: Option<SyncOut>,
 }
 
 /// `GET /devices`: the devices of the root, and how the served cell
@@ -93,7 +103,7 @@ struct DevicesOut {
     path = "/api/v1/devices",
     operation_id = "devices",
     summary = "The devices of the root, and how the served cell stands in the sync",
-    description = "The devices as `devices list --json` lists them; `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.",
+    description = "The devices as `devices list --json` lists them: each with its `name`, the short id of the `device` and of its `transport`. `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.",
     responses(
         (status = OK, description = "The devices, and the sync.", body = DevicesOut),
         (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
@@ -163,19 +173,25 @@ fn internal(error: impl std::fmt::Display) -> ApiError {
 struct AssistantsOut {
     /// One row per client on this computer, as `connect --status --json`
     /// writes it: who is connected, with which identity, who is found and
-    /// not connected, and the command to copy.
+    /// not connected, and the command to copy — and `root`, which this
+    /// route alone adds: whether the entry points at the root this server
+    /// serves.
     clients: Vec<crate::connect::StatusRow>,
 }
 
 /// `GET /assistants`: this computer as `connect --status` reads it, for
 /// the cell this server serves. It reads: no file of a client is written,
-/// no CLI of theirs runs.
+/// no CLI of theirs runs. v0.7.1: a row that holds an entry says whether
+/// that entry points at the root this server serves — `root` is `served`
+/// or `another` — for every entry of a computer can point at another
+/// memory: the app counts, as connected to THIS memory, the clients whose
+/// `root` is `served`.
 #[utoipa::path(
     get,
     path = "/api/v1/assistants",
     operation_id = "assistants",
     summary = "The assistants on this computer, as `connect --status` reads them",
-    description = "One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. It reads: no file of a client is written, no CLI of theirs runs.",
+    description = "One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. A client that holds an entry carries `root` too: `served` when the entry points at the root this server serves, `another` when it points elsewhere — an entry points at the root its `--root` names, else at the default one. It reads: no file of a client is written, no CLI of theirs runs.",
     responses(
         (status = OK, description = "The clients.", body = AssistantsOut),
         (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
@@ -247,18 +263,56 @@ struct PolicyShowOut {
     set: bool,
     /// The six fields as the engine reads them: `write`, `reviewer`,
     /// `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour`.
-    #[schema(value_type = Object)]
-    policy: Value,
+    /// All of them are there, and `reviewer` is `null` when there is none.
+    policy: PolicyDoc,
 }
 
 /// What `PUT /cells/{cell}/policy` answers.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct PolicyPutOut {
-    /// The document as it stands now.
-    #[schema(value_type = Object)]
-    policy: Value,
+    /// The document as it stands now: the fields it holds, and only
+    /// those — `policy set --json` prints the same.
+    policy: PolicyDoc,
     /// Empty, or the CLI's sentence on a reviewer `reviewers.yaml` has not.
     warnings: Vec<String>,
+}
+
+// The document's type, and not the handler's: the route reads the body by
+// hand (`merged`), so that an unknown field and an empty body are refused
+// with the CLI's own words — never with the rejection a typed extractor
+// answers. The tests of `openapi` tie the fields here to `POLICY_FIELDS`,
+// the list `merged` refuses by. So nothing reads these fields at run time:
+// the type is read by the tests, and written by the document.
+
+/// The body of `PUT /cells/{cell}/policy`: the six fields of the policy.
+/// Each is optional, and each may be `null`: `null` takes the field away.
+#[allow(dead_code)]
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct PolicyPutBody {
+    /// Who may propose, and how far the machine may go on its own.
+    #[serde(default, deserialize_with = "held")]
+    #[schema(value_type = Option<WriteOut>)]
+    write: Option<Option<WriteOut>>,
+    /// The name of the reviewer `write: auto` decides through.
+    #[serde(default, deserialize_with = "held")]
+    reviewer: Option<Option<String>>,
+    /// The reviewer's declared confidence under which a proposal goes to
+    /// the person.
+    #[serde(default, deserialize_with = "held")]
+    min_confidence: Option<Option<f64>>,
+    /// The note kinds the automatic path may accept; every kind when the
+    /// list is empty.
+    #[serde(default, deserialize_with = "held")]
+    kinds: Option<Option<Vec<String>>>,
+    /// Which notes an automatic supersede may close.
+    #[serde(default, deserialize_with = "held")]
+    #[schema(value_type = Option<AllowSupersedeOut>)]
+    allow_supersede: Option<Option<AllowSupersedeOut>>,
+    /// THE BREAKER: past this many automatic decisions in an hour, every
+    /// proposal goes to the person.
+    #[serde(default, deserialize_with = "held")]
+    max_auto_per_hour: Option<Option<u32>>,
 }
 
 /// `PUT /cells/{cell}/policy`: the body is an object of policy fields;
@@ -271,11 +325,11 @@ struct PolicyPutOut {
     path = "/api/v1/cells/{cell}/policy",
     operation_id = "policy_put",
     summary = "Change the policy of the cell",
-    description = "The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves.",
+    description = "The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves. The answer is the document as it stands now: the fields it holds, and only those.",
     params(("cell" = String, Path, description = THE_CELL)),
     request_body(
-        content = Object,
-        description = "An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400.",
+        content = PolicyPutBody,
+        description = "An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400, with the CLI's own words.",
     ),
     responses(
         (status = OK, description = "The document as it stands now, with a warning for a reviewer `reviewers.yaml` has not.", body = PolicyPutOut),
@@ -299,10 +353,13 @@ async fn policy_put(
         let doc = merged(current, &body)?;
         // not stored unless the engine can read it back
         let parsed = Policy::parse(&doc).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        // the answer is the document typed — the one `policy set --json`
+        // prints. The engine read it: this cannot fail on it
+        let typed = policy_doc(&doc).map_err(ApiError::from)?;
         let warnings: Vec<String> = policy_warning(&root, &parsed).into_iter().collect();
         cell.set_policy(doc.clone(), APP_ACTOR)?;
         Ok::<_, ApiError>(PolicyPutOut {
-            policy: doc,
+            policy: typed,
             warnings,
         })
     })
@@ -417,13 +474,12 @@ struct ModelsOut {
     /// Where the models are kept on this computer.
     model_root: String,
     /// As `model list --json`: the models this binary knows, each with
-    /// the state the served cell gives it.
-    #[schema(value_type = Vec<Object>)]
-    models: Vec<Value>,
-    /// A folder of the model root that cannot be read, one sentence each
-    /// — the line `model list` prints on stderr (`engramma: <name>:
-    /// <why>`). Empty when all is well. A read says its problems; it
-    /// does not print.
+    /// the state the served cell gives it — `null` when the cell knows
+    /// nothing of the model.
+    models: Vec<ModelOut>,
+    /// A folder of the model root that cannot be read, one sentence each:
+    /// the line `model list` prints on stderr (`engramma: <name>: <why>`).
+    /// Empty when all is well. A read says its problems; it does not print.
     warnings: Vec<String>,
 }
 
@@ -668,6 +724,29 @@ mod tests {
             refused(Some(serde_json::json!({"write":"propose"})), &body("{}")),
             "the policy takes at least one field (write, reviewer, min_confidence, kinds, \
              allow_supersede, max_auto_per_hour)"
+        );
+    }
+
+    /// v0.7.1: the body the document types reads as the document says —
+    /// a field absent, a field `null` (which takes it away), a field with
+    /// a value — and a key that is not one of the six does not read. The
+    /// route never asks it to (`policy_put_refuses_as_before`, on the real
+    /// server): the type and the route refuse the same keys.
+    #[test]
+    fn the_typed_body_reads_what_the_document_says_of_it() {
+        let body: PolicyPutBody = serde_json::from_value(serde_json::json!({
+            "write": "propose", "reviewer": null, "kinds": ["fact"],
+        }))
+        .unwrap(/* t */);
+        assert_eq!(body.write, Some(Some(WriteOut::Propose)));
+        assert_eq!(body.reviewer, Some(None));
+        assert_eq!(body.kinds, Some(Some(vec!["fact".to_string()])));
+        assert_eq!(body.min_confidence, None, "absent is absent");
+        assert_eq!(body.allow_supersede, None);
+        assert_eq!(body.max_auto_per_hour, None);
+        assert!(
+            serde_json::from_value::<PolicyPutBody>(serde_json::json!({ "nope": 1 })).is_err(),
+            "a key the policy does not have"
         );
     }
 

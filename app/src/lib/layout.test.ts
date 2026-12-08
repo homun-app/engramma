@@ -56,9 +56,12 @@ function largest(): [string, Graph][] {
       steps.push({
         depth,
         entity: `E${depth}-${at}`,
+        // each depth leaves the one before: the centre, then its first ring
+        from: depth === 1 ? 'Centre' : `E${depth - 1}-0`,
         rel: 'r',
         direction: '->',
         note_id: at % 3 === 0 ? noteId(8) : undefined,
+        title: at % 3 === 0 ? 'Gaia leads the Orione project' : undefined,
       });
     }
   }

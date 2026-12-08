@@ -668,6 +668,10 @@ pub(super) struct DecisionOut {
     pub review: Option<serde_json::Value>,
     /// `active`, or `reverted` once a revert cancelled it.
     pub state: &'static str,
+    /// v0.7.1: the operation that cancelled the decision, when one did —
+    /// a ULID, as the registry keeps it; `null` while the decision stands.
+    /// A cancelled row names the operation that cancelled it.
+    pub reverted_by: Option<String>,
 }
 
 impl From<&DecisionRow> for DecisionOut {
@@ -685,6 +689,7 @@ impl From<&DecisionRow> for DecisionOut {
                 engramma_core::cell::proposals::DecisionState::Active => "active",
                 engramma_core::cell::proposals::DecisionState::Reverted => "reverted",
             },
+            reverted_by: row.reverted_by.map(|op| op.to_string()),
         }
     }
 }
@@ -713,11 +718,20 @@ pub(super) struct NeighborOut {
     /// 1 for the entity's own neighbours, 2 one step further.
     pub depth: u8,
     pub entity: String,
+    /// v0.7.1: the entity the step starts from, in the namespace of
+    /// `entity` (a note's is `note:<id>`): the entity asked for at the
+    /// first depth, an entity the depth before reached at the next ones.
+    pub from: String,
     pub rel: String,
     /// `->` or `<-`, from the walk's point of view.
     pub direction: String,
     /// The note that declares the edge, when one does.
     pub note_id: Option<String>,
+    /// v0.7.1: the title of the note that declares the edge. `null` when
+    /// the step has no `note_id`, when the note has no title, or when the
+    /// note is gone.
+    // read by the handler, after the cut (`memory::titled`)
+    pub title: Option<String>,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
 }
@@ -727,9 +741,11 @@ impl From<&Neighbor> for NeighborOut {
         Self {
             depth: neighbor.depth,
             entity: neighbor.entity.clone(),
+            from: neighbor.from.clone(),
             rel: neighbor.rel.clone(),
             direction: neighbor.direction.clone(),
             note_id: neighbor.note_id.clone(),
+            title: None,
             valid_from: neighbor.valid_from.clone(),
             valid_to: neighbor.valid_to.clone(),
         }

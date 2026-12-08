@@ -220,6 +220,49 @@ describe('the Home', () => {
     expect(await screen.findByText('2 assistants connected')).toBeTruthy();
   });
 
+  it('home_counts_only_the_assistants_of_this_memory', async () => {
+    comeIn();
+    const [cursor, claudeCode, codex] = BIG.assistants.clients;
+    // another client of the computer, with an entry of its own
+    const desktop = { ...cursor!, id: 'claude-desktop', name: 'Claude Desktop' };
+
+    // two entries point at the root this server serves, one at another
+    // root, and one client has no entry: two assistants are connected
+    stubServer(
+      memory({
+        assistants: {
+          clients: [
+            { ...cursor!, root: 'served' },
+            { ...claudeCode!, root: 'served' },
+            { ...desktop, root: 'another' },
+            codex!,
+          ],
+        },
+      }),
+    );
+    const first = show();
+    expect(await screen.findByText('2 assistants connected')).toBeTruthy();
+    expect(screen.queryByText('3 assistants connected')).toBeNull();
+    first.unmount();
+
+    // the figure follows the root served, not the entries: one of the two
+    // points elsewhere now
+    stubServer(
+      memory({
+        assistants: {
+          clients: [
+            { ...cursor!, root: 'served' },
+            { ...claudeCode!, root: 'another' },
+            { ...desktop, root: 'another' },
+            codex!,
+          ],
+        },
+      }),
+    );
+    show();
+    expect(await screen.findByText('1 assistant connected')).toBeTruthy();
+  });
+
   it('a secondary call that fails takes its part away, never the page', async () => {
     comeIn();
     stubServer([

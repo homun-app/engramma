@@ -2861,6 +2861,56 @@ fn policy_from_the_app_and_the_missing_reviewer_warning() {
     );
 }
 
+/// v0.7.1: the body of `PUT …/policy` is typed in the document, and the
+/// route still reads it by hand — so an unknown field and an empty body
+/// are 400, with the CLI's own words (a typed extractor would answer
+/// axum's), and nothing moves.
+#[test]
+fn policy_put_refuses_as_before() {
+    let stage = Stage::new();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let policy = format!("{API}/policy");
+    let unknown = "`min_confidnce` is not a policy field (write, reviewer, min_confidence, kinds, \
+                   allow_supersede, max_auto_per_hour)";
+    let nothing = "the policy takes at least one field (write, reviewer, min_confidence, kinds, \
+                  allow_supersede, max_auto_per_hour)";
+
+    // an unknown field — and an unknown field to take away
+    for (body, field) in [
+        (r#"{"min_confidnce":1}"#, "min_confidnce"),
+        (r#"{"nope":null}"#, "nope"),
+    ] {
+        assert_eq!(
+            app.put(&policy, body).refusal(400, "BAD_REQUEST"),
+            format!(
+                "`{field}` is not a policy field (write, reviewer, min_confidence, kinds, \
+                     allow_supersede, max_auto_per_hour)"
+            ),
+            "{body}"
+        );
+    }
+    // an empty body
+    assert_eq!(app.put(&policy, "{}").refusal(400, "BAD_REQUEST"), nothing);
+    // nothing moved: no document was ever written
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    assert!(bare(&stage).policy().unwrap(/* t */).is_none());
+
+    // and the CLI says the same words of the same mistake
+    let out = stage.run(&["policy", "set", "min_confidnce=1"]);
+    assert!(
+        !out.status.success(),
+        "the CLI refuses it too: {}",
+        said(&out)
+    );
+    assert!(
+        said(&out).contains(unknown),
+        "the CLI's own words: {}",
+        said(&out)
+    );
+}
+
 /// The app lists the reviewers — their names and their kind — and nothing
 /// else of the file: never the name of the variable that holds a key.
 #[test]
@@ -3075,11 +3125,25 @@ fn assistants_matches_connect_status() {
     assert!(!clients.as_array().unwrap(/* t */).is_empty(), "{clients}");
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 
-    // the same computer, read by the CLI: the same rows
+    // the same computer, read by the CLI: the same rows — field for field,
+    // except `root`, which the route alone fills
     let shown = on_machine(&m, &stage, &["connect", "--status", "--json"]);
     assert!(shown.status.success(), "{}", said(&shown));
     let shown: Value = serde_json::from_slice(&shown.stdout).unwrap(/* t */);
-    assert_eq!(clients, shown["clients"], "the same reading, row for row");
+    let terminal = shown["clients"].as_array().unwrap(/* t */);
+    let ours = clients.as_array().unwrap(/* t */);
+    assert_eq!(ours.len(), terminal.len(), "row for row: {clients}");
+    for (mine, its) in ours.iter().zip(terminal) {
+        let mut mine = mine.clone();
+        let root = mine.as_object_mut().unwrap(/* t */).remove("root");
+        assert_eq!(mine, *its, "the same reading, field for field");
+        assert!(
+            its.get("root").is_none(),
+            "the terminal never carries `root`: {its}"
+        );
+        // the entry connect wrote names the root this server serves
+        assert_eq!(root, Some(serde_json::json!("served")), "{its}");
+    }
     // and nothing of theirs moved
     let after: Vec<Option<Vec<u8>>> = files.iter().map(|f| std::fs::read(f).ok()).collect();
     assert_eq!(before, after, "no client's file was written");
@@ -3102,6 +3166,171 @@ fn on_machine(m: &machine::Machine, stage: &Stage, args: &[&str]) -> Output {
         .env_remove("ENGRAMMA_ROOT");
     on_an_empty_computer(&mut command);
     finish(command, args)
+}
+
+/// The entry a client holds, written by hand as connect writes it: the
+/// binary, `mcp`, a `--root` when one is named, the cell, the identity.
+fn entry_of(id: &str, root: Option<&Path>) -> String {
+    let mut args = vec!["mcp".to_string()];
+    if let Some(root) = root {
+        args.extend(["--root".to_string(), root.display().to_string()]);
+    }
+    args.extend([
+        "--cells".to_string(),
+        "default".to_string(),
+        "--actor".to_string(),
+        id.to_string(),
+    ]);
+    serde_json::json!({
+        "mcpServers": { "engramma": { "command": machine::binary(), "args": args } }
+    })
+    .to_string()
+}
+
+/// v0.7.1: `GET /assistants` says which entries point at the root served.
+/// An entry points at a root — the one its `--root` names, else the
+/// default one — and `root` tells whether that is the root `serve`
+/// serves: `served` or `another`. The terminal's `connect --status
+/// --json` never carries `root`: it knows its own root. Under a fake
+/// `HOME`, three clients found by their folders hold entries written by
+/// hand: Cursor names the root served, Claude Desktop another root, Gemini
+/// names none — so it points at the default one.
+#[test]
+fn assistants_say_whose_entry_points_at_the_root_served() {
+    use machine::Machine;
+    let m = Machine::new();
+    let files = [
+        (".cursor", "mcp.json"),
+        (
+            "Library/Application Support/Claude",
+            "claude_desktop_config.json",
+        ),
+        (".gemini", "settings.json"),
+    ];
+    for (folder, _) in &files {
+        m.folder(folder);
+    }
+    let stage = Stage::at(
+        common::test_dir(),
+        m.home.clone(),
+        m._dir.path().join("root"),
+    );
+    std::fs::create_dir_all(&stage.root).unwrap(/* t */);
+    let init = on_machine(&m, &stage, &["init"]);
+    assert!(init.status.success(), "`init`: {}", said(&init));
+    let other = m._dir.path().join("another-root");
+    std::fs::create_dir_all(&other).unwrap(/* t */);
+    let entries = [
+        (0, entry_of("cursor", Some(&stage.root))),
+        (1, entry_of("claude-desktop", Some(&other))),
+        (2, entry_of("gemini", None)),
+    ];
+    for (at, text) in entries {
+        let (folder, file) = &files[at];
+        std::fs::write(m.home.join(folder).join(file), text).unwrap(/* t */);
+    }
+    let mut command = stage.command(&["serve"]);
+    command
+        .env("PATH", &m.bin)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
+        .env_remove("ENGRAMMA_ROOT");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let answer = app.get(&format!("{ACCESS}/assistants"));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let clients = answer.json()["clients"].as_array().unwrap(/* t */).clone();
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    assert_eq!(
+        clients.len(),
+        3,
+        "three clients on this computer: {clients:?}"
+    );
+
+    // the entry that names the root served; the one that names another;
+    // the one that names none, which points at the default root — and the
+    // root served is not the default one here
+    let row = |id: &str| {
+        clients
+            .iter()
+            .find(|client| client["id"] == id)
+            .unwrap_or_else(|| panic!("no {id}: {clients:?}"))
+    };
+    for client in &clients {
+        assert_eq!(client["connected"], true, "{client}");
+    }
+    assert_eq!(row("cursor")["root"], "served", "{}", row("cursor"));
+    assert_eq!(
+        row("claude-desktop")["root"],
+        "another",
+        "{}",
+        row("claude-desktop")
+    );
+    assert_eq!(row("gemini")["root"], "another", "{}", row("gemini"));
+
+    // the same computer, read by the CLI: the same rows, and no `root` in
+    // any of them
+    let shown = on_machine(&m, &stage, &["connect", "--status", "--json"]);
+    assert!(shown.status.success(), "{}", said(&shown));
+    let shown: Value = serde_json::from_slice(&shown.stdout).unwrap(/* t */);
+    let terminal = shown["clients"].as_array().unwrap(/* t */);
+    assert_eq!(terminal.len(), clients.len());
+    for (mine, its) in clients.iter().zip(terminal) {
+        assert!(
+            its.get("root").is_none(),
+            "the terminal never carries `root`: {its}"
+        );
+        let mut mine = mine.clone();
+        mine.as_object_mut().unwrap(/* t */).remove("root");
+        assert_eq!(mine, *its, "the same reading, field for field");
+    }
+
+    // a server on the DEFAULT root — nothing names a root on its command
+    // line: the entry that names none points at it now, and the other two
+    // point elsewhere
+    let mut init = Command::new(env!("CARGO_BIN_EXE_engramma"));
+    init.args(["init"])
+        .env("HOME", &m.home)
+        .env("PATH", &m.bin)
+        .env("TMPDIR", &m.tmp)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
+        .env_remove("ENGRAMMA_ROOT");
+    on_an_empty_computer(&mut init);
+    let init = finish(init, &["init"]);
+    assert!(
+        init.status.success(),
+        "`init` on the default root: {}",
+        said(&init)
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_engramma"));
+    command
+        .args(["serve"])
+        .env("HOME", &m.home)
+        .env("PATH", &m.bin)
+        .env("TMPDIR", &m.tmp)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
+        .env_remove("ENGRAMMA_ROOT");
+    on_an_empty_computer(&mut command);
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let answer = App::enter(&server).get(&format!("{ACCESS}/assistants"));
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let clients = answer.json()["clients"].as_array().unwrap(/* t */).clone();
+    let row = |id: &str| {
+        clients
+            .iter()
+            .find(|client| client["id"] == id)
+            .unwrap_or_else(|| panic!("no {id}: {clients:?}"))
+    };
+    assert_eq!(row("cursor")["root"], "another", "{}", row("cursor"));
+    assert_eq!(
+        row("claude-desktop")["root"],
+        "another",
+        "{}",
+        row("claude-desktop")
+    );
+    assert_eq!(row("gemini")["root"], "served", "{}", row("gemini"));
 }
 
 /// One walk through the other sections, on a root with no device list
@@ -3417,6 +3646,175 @@ fn devices_come_from_the_list_and_the_sync_status() {
         status["cells"],
         serde_json::json!([sync]),
         "the same row the CLI prints"
+    );
+}
+
+/// An object as `--json` prints it: each field on its own line, at that
+/// depth — the layout the typed rows have to keep.
+fn printed(indent: usize, fields: &[(&str, String)]) -> String {
+    let pad = " ".repeat(indent);
+    let inner = fields
+        .iter()
+        .map(|(key, value)| format!("{pad}  \"{key}\": {value}"))
+        .collect::<Vec<_>>()
+        .join(",\n");
+    format!("{{\n{inner}\n{pad}}}")
+}
+
+/// v0.7.1: the rows of `devices list`, `sync status`, `policy show` and
+/// `model list` are typed now — the API answers the same structs — and
+/// the four commands print exactly what they printed when their JSON was
+/// written by hand: the same keys, in the same order, byte for byte. What
+/// is born of the run (the ids of a device, the head of a cell, where the
+/// models are kept) is read back from the answer; the layout, the order
+/// and the types are the test's.
+#[test]
+fn the_four_commands_print_the_json_they_always_did() {
+    let stage = Stage::new();
+    for args in [&["devices", "init"][..], &["sync", "share", "default"][..]] {
+        let out = stage.run(args);
+        assert!(out.status.success(), "`{args:?}`: {}", said(&out));
+    }
+    let said_json = |args: &[&str]| -> String {
+        let out = stage.run(args);
+        assert!(out.status.success(), "`{args:?}`: {}", said(&out));
+        String::from_utf8(out.stdout).unwrap(/* t */)
+    };
+
+    // `devices list --json`: the name, the short id of the device, the
+    // short id of its transport — three strings, nothing more
+    let printed_out = said_json(&["devices", "list", "--json"]);
+    let listed: Value = serde_json::from_str(&printed_out).unwrap(/* t */);
+    assert_eq!(keys(&listed), ["devices"], "{listed}");
+    let devices = listed["devices"].as_array().unwrap(/* t */);
+    assert_eq!(devices.len(), 1, "{listed}");
+    let device = &devices[0];
+    assert!(
+        device["name"].is_string()
+            && device["device"].is_string()
+            && device["transport"].is_string(),
+        "{device}"
+    );
+    assert_eq!(
+        printed_out,
+        format!(
+            "{{\n  \"devices\": [\n    {}\n  ]\n}}\n",
+            printed(
+                4,
+                &[
+                    ("name", device["name"].to_string()),
+                    ("device", device["device"].to_string()),
+                    ("transport", device["transport"].to_string()),
+                ]
+            )
+        ),
+        "the layout of `devices list --json`"
+    );
+
+    // `sync status --json`: how many devices, and the row of each shared
+    // cell — its name and six integers
+    let printed_out = said_json(&["sync", "status", "--json"]);
+    let status: Value = serde_json::from_str(&printed_out).unwrap(/* t */);
+    assert_eq!(keys(&status), ["cells", "devices"], "{status}");
+    assert!(status["devices"].is_u64(), "{status}");
+    let cells = status["cells"].as_array().unwrap(/* t */);
+    assert_eq!(cells.len(), 1, "{status}");
+    let cell = &cells[0];
+    assert_eq!(
+        keys(cell),
+        [
+            "cell", "epoch", "frontier", "head", "pending", "unsent", "waiting"
+        ],
+        "{cell}"
+    );
+    assert!(cell["cell"].is_string(), "{cell}");
+    for integer in ["head", "frontier", "pending", "epoch", "unsent", "waiting"] {
+        assert!(cell[integer].is_u64(), "{integer}: {cell}");
+    }
+    let row = printed(
+        4,
+        &[
+            "cell", "head", "frontier", "pending", "epoch", "unsent", "waiting",
+        ]
+        .map(|field| (field, cell[field].to_string())),
+    );
+    assert_eq!(
+        printed_out,
+        format!(
+            "{{\n  \"devices\": {},\n  \"cells\": [\n    {}\n  ]\n}}\n",
+            status["devices"], row
+        ),
+        "the layout of `sync status --json`"
+    );
+
+    // `policy show --json`: the cell, whether a document was set, and the
+    // six fields as the engine reads them — the defaults here, the
+    // reviewer `null`, the confidence a decimal
+    assert_eq!(
+        said_json(&["policy", "show", "--json"]),
+        "{\n  \"cell\": \"default\",\n  \"set\": false,\n  \"policy\": {\n    \"write\": \"off\",\n    \
+         \"reviewer\": null,\n    \"min_confidence\": 0.8,\n    \"kinds\": [],\n    \
+         \"allow_supersede\": \"none\",\n    \"max_auto_per_hour\": 20\n  }\n}\n",
+        "the layout of `policy show --json`"
+    );
+
+    // `model list --json`: where the models are kept, and each model — two
+    // strings, three integers, whether it is downloaded, and its state
+    // (`null`: the cell knows no model yet)
+    let printed_out = said_json(&["model", "list", "--json"]);
+    let models: Value = serde_json::from_str(&printed_out).unwrap(/* t */);
+    assert_eq!(keys(&models), ["model_root", "models"], "{models}");
+    assert!(models["model_root"].is_string(), "{models}");
+    let rows = models["models"].as_array().unwrap(/* t */);
+    assert!(rows.len() >= 2, "the builtin models: {models}");
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|model| {
+            assert_eq!(
+                keys(model),
+                [
+                    "bytes",
+                    "dim",
+                    "downloaded",
+                    "id",
+                    "max_tokens",
+                    "model_id",
+                    "state"
+                ],
+                "{model}"
+            );
+            assert!(
+                model["id"].is_string()
+                    && model["model_id"].is_string()
+                    && model["dim"].is_u64()
+                    && model["max_tokens"].is_u64()
+                    && model["bytes"].is_u64()
+                    && model["downloaded"].is_boolean()
+                    && model["state"].is_null(),
+                "{model}"
+            );
+            printed(
+                4,
+                &[
+                    ("id", model["id"].to_string()),
+                    ("model_id", model["model_id"].to_string()),
+                    ("dim", model["dim"].to_string()),
+                    ("max_tokens", model["max_tokens"].to_string()),
+                    ("bytes", model["bytes"].to_string()),
+                    ("downloaded", model["downloaded"].to_string()),
+                    ("state", "null".to_string()),
+                ],
+            )
+        })
+        .collect();
+    assert_eq!(
+        printed_out,
+        format!(
+            "{{\n  \"model_root\": {},\n  \"models\": [\n    {}\n  ]\n}}\n",
+            models["model_root"],
+            rows.join(",\n    ")
+        ),
+        "the layout of `model list --json`"
     );
 }
 

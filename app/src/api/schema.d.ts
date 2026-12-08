@@ -53,7 +53,7 @@ export interface paths {
         };
         /**
          * The assistants on this computer, as `connect --status` reads them
-         * @description One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. It reads: no file of a client is written, no CLI of theirs runs.
+         * @description One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. A client that holds an entry carries `root` too: `served` when the entry points at the root this server serves, `another` when it points elsewhere — an entry points at the root its `--root` names, else at the default one. It reads: no file of a client is written, no CLI of theirs runs.
          */
         get: operations["assistants"];
         put?: never;
@@ -90,7 +90,7 @@ export interface paths {
         };
         /**
          * The decisions of the registry
-         * @description The oldest first: who decided what, and whether the decision still stands.
+         * @description The oldest first: who decided what, and whether the decision still stands. `state` says whether it does, and a cancelled one names in `reverted_by` the operation that cancelled it.
          */
         get: operations["decisions"];
         put?: never;
@@ -170,7 +170,7 @@ export interface paths {
         };
         /**
          * The neighbours of an entity
-         * @description One to three steps out, nearest first. A depth that lists more than forty steps is cut there, and `more` says how many were left out.
+         * @description One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.
          */
         get: operations["neighbors"];
         put?: never;
@@ -275,7 +275,7 @@ export interface paths {
         get: operations["policy_show"];
         /**
          * Change the policy of the cell
-         * @description The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves.
+         * @description The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves. The answer is the document as it stands now: the fields it holds, and only those.
          */
         put: operations["policy_put"];
         post?: never;
@@ -391,7 +391,7 @@ export interface paths {
         };
         /**
          * The devices of the root, and how the served cell stands in the sync
-         * @description The devices as `devices list --json` lists them; `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.
+         * @description The devices as `devices list --json` lists them: each with its `name`, the short id of the `device` and of its `transport`. `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.
          */
         get: operations["devices"];
         put?: never;
@@ -653,6 +653,13 @@ export interface components {
             until_ms?: number | null;
         };
         /**
+         * @description Which notes an automatic supersede may close: `none`, the person
+         *     decides every correction; `inferred`, only the notes that are not
+         *     `stated` by a person; `any`.
+         * @enum {string}
+         */
+        AllowSupersedeOut: "none" | "inferred" | "any";
+        /**
          * @description v0.7.1: the envelope of every refusal as the document tells it — the
          *     `body` of every refusal, a 4xx or a 5xx, of every operation (`/enter`'s
          *     303 is neither: the way in, which has no body): ONE property, `error`,
@@ -671,7 +678,9 @@ export interface components {
             /**
              * @description One row per client on this computer, as `connect --status --json`
              *     writes it: who is connected, with which identity, who is found and
-             *     not connected, and the command to copy.
+             *     not connected, and the command to copy — and `root`, which this
+             *     route alone adds: whether the entry points at the root this server
+             *     serves.
              */
             clients: components["schemas"]["StatusRow"][];
         };
@@ -788,6 +797,12 @@ export interface components {
             proposal: string;
             /** @description The reason of the decision, when one was given. */
             reason?: string | null;
+            /**
+             * @description v0.7.1: the operation that cancelled the decision, when one did —
+             *     a ULID, as the registry keeps it; `null` while the decision stands.
+             *     A cancelled row names the operation that cancelled it.
+             */
+            reverted_by?: string | null;
             /** @description What the automatic review said, when one decided. */
             review?: Record<string, never> | null;
             /** @description `active`, or `reverted` once a revert cancelled it. */
@@ -802,16 +817,35 @@ export interface components {
         DecisionsOut: {
             decisions: components["schemas"]["DecisionOut"][];
         };
+        /**
+         * @description v0.7.1: one device of the root's list, as `devices list --json` prints
+         *     it — the name, the short id of the device, the short id of its
+         *     transport. The API's devices route answers the same rows.
+         */
+        DeviceOut: {
+            /** @description The first eight characters of the device's id. */
+            device: string;
+            /** @description The name its owner chose. */
+            name: string;
+            /** @description The first eight characters of the id of its transport. */
+            transport: string;
+        };
         /** @description What `GET /devices` answers. */
         DevicesOut: {
-            /** @description As `devices list --json` lists them. */
-            devices: Record<string, never>[];
             /**
-             * @description The row `sync status --json` gives for the cell this server
-             *     serves; `None` when the cell is not shared.
+             * @description As `devices list --json` lists them: the name, the device, its
+             *     transport.
              */
-            sync?: Record<string, never> | null;
+            devices: components["schemas"]["DeviceOut"][];
+            sync?: components["schemas"]["SyncOut"] | null;
         };
+        /**
+         * @description v0.7.1: whether the root an entry points at is the one `serve` serves.
+         *     It is how the app tells the assistants of THIS memory from those of
+         *     another root on the same computer.
+         * @enum {string}
+         */
+        EntryRoot: "served" | "another";
         /**
          * @description v0.7.1: the one shape as the OpenAPI document tells it — the INSIDE
          *     of the envelope: what the wire answers under `error`. An operation's
@@ -894,20 +928,46 @@ export interface components {
              */
             url: string;
         };
+        /**
+         * @description v0.7.1: one embedding model as `model list --json` prints it. The
+         *     API's models route answers the same rows.
+         */
+        ModelOut: {
+            /**
+             * Format: int64
+             * @description The size of its files, in bytes.
+             */
+            bytes: number;
+            /** @description The dimension of its vectors. */
+            dim: number;
+            /** @description Whether every file is on this computer. */
+            downloaded: boolean;
+            /** @description The short name of the model. */
+            id: string;
+            /** @description The longest text it reads, in tokens. */
+            max_tokens: number;
+            /** @description The full identifier every vector is stamped with: `<id>@<revision>`. */
+            model_id: string;
+            /**
+             * @description The state the cell gives the model, as `model list` spells it;
+             *     `null` when the cell knows nothing of it.
+             */
+            state?: string | null;
+        };
         /** @description What `GET /models` answers. */
         ModelsOut: {
             /** @description Where the models are kept on this computer. */
             model_root: string;
             /**
              * @description As `model list --json`: the models this binary knows, each with
-             *     the state the served cell gives it.
+             *     the state the served cell gives it — `null` when the cell knows
+             *     nothing of the model.
              */
-            models: Record<string, never>[];
+            models: components["schemas"]["ModelOut"][];
             /**
-             * @description A folder of the model root that cannot be read, one sentence each
-             *     — the line `model list` prints on stderr (`engramma: <name>:
-             *     <why>`). Empty when all is well. A read says its problems; it
-             *     does not print.
+             * @description A folder of the model root that cannot be read, one sentence each:
+             *     the line `model list` prints on stderr (`engramma: <name>: <why>`).
+             *     Empty when all is well. A read says its problems; it does not print.
              */
             warnings: string[];
         };
@@ -921,9 +981,21 @@ export interface components {
             /** @description `->` or `<-`, from the walk's point of view. */
             direction: string;
             entity: string;
+            /**
+             * @description v0.7.1: the entity the step starts from, in the namespace of
+             *     `entity` (a note's is `note:<id>`): the entity asked for at the
+             *     first depth, an entity the depth before reached at the next ones.
+             */
+            from: string;
             /** @description The note that declares the edge, when one does. */
             note_id?: string | null;
             rel: string;
+            /**
+             * @description v0.7.1: the title of the note that declares the edge. `null` when
+             *     the step has no `note_id`, when the note has no title, or when the
+             *     note is gone.
+             */
+            title?: string | null;
             valid_from?: string | null;
             valid_to?: string | null;
         };
@@ -954,8 +1026,8 @@ export interface components {
             note: components["schemas"]["NoteOut"];
             /**
              * @description The id of the note that corrected this one: a ULID. `null` when
-             *     nobody did, and when the note that did is no longer a living one
-             *     — quarantined or deleted.
+             *     nobody did, and when the note that did is no longer a living one,
+             *     quarantined or deleted.
              */
             superseded_by?: string | null;
         };
@@ -1065,10 +1137,72 @@ export interface components {
             /** @description One element per day from `since` to today, UTC days, ascending. */
             proposals_per_day: components["schemas"]["DayOut"][];
         };
+        /**
+         * @description The policy document: its six fields, each optional and nullable as the
+         *     document holds it. The engine's reading holds all six, and `reviewer`
+         *     is `null` when there is none; a document written a field at a time
+         *     holds only the fields it was given.
+         */
+        PolicyDoc: {
+            allow_supersede?: components["schemas"]["AllowSupersedeOut"] | null;
+            /**
+             * @description The note kinds the automatic path may accept; every kind when the
+             *     list is empty.
+             */
+            kinds?: string[] | null;
+            /**
+             * Format: int32
+             * @description THE BREAKER: past this many automatic decisions in an hour, every
+             *     proposal goes to the person.
+             */
+            max_auto_per_hour?: number | null;
+            /**
+             * Format: double
+             * @description The reviewer's declared confidence under which a proposal goes to
+             *     the person.
+             */
+            min_confidence?: number | null;
+            /**
+             * @description The name of the reviewer `write: auto` decides through; `null`
+             *     when there is none.
+             */
+            reviewer?: string | null;
+            write?: components["schemas"]["WriteOut"] | null;
+        };
+        /**
+         * @description The body of `PUT /cells/{cell}/policy`: the six fields of the policy.
+         *     Each is optional, and each may be `null`: `null` takes the field away.
+         */
+        PolicyPutBody: {
+            allow_supersede?: components["schemas"]["AllowSupersedeOut"] | null;
+            /**
+             * @description The note kinds the automatic path may accept; every kind when the
+             *     list is empty.
+             */
+            kinds?: string[] | null;
+            /**
+             * Format: int32
+             * @description THE BREAKER: past this many automatic decisions in an hour, every
+             *     proposal goes to the person.
+             */
+            max_auto_per_hour?: number | null;
+            /**
+             * Format: double
+             * @description The reviewer's declared confidence under which a proposal goes to
+             *     the person.
+             */
+            min_confidence?: number | null;
+            /** @description The name of the reviewer `write: auto` decides through. */
+            reviewer?: string | null;
+            write?: components["schemas"]["WriteOut"] | null;
+        };
         /** @description What `PUT /cells/{cell}/policy` answers. */
         PolicyPutOut: {
-            /** @description The document as it stands now. */
-            policy: Record<string, never>;
+            /**
+             * @description The document as it stands now: the fields it holds, and only
+             *     those — `policy set --json` prints the same.
+             */
+            policy: components["schemas"]["PolicyDoc"];
             /** @description Empty, or the CLI's sentence on a reviewer `reviewers.yaml` has not. */
             warnings: string[];
         };
@@ -1079,8 +1213,9 @@ export interface components {
             /**
              * @description The six fields as the engine reads them: `write`, `reviewer`,
              *     `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour`.
+             *     All of them are there, and `reviewer` is `null` when there is none.
              */
-            policy: Record<string, never>;
+            policy: components["schemas"]["PolicyDoc"];
             /**
              * @description Whether a document was ever written: `false` until then, and the
              *     fields are the defaults.
@@ -1251,7 +1386,8 @@ export interface components {
         /**
          * @description v0.7.1: one client as `connect --status --json` tells of it — and as
          *     the app reads it (`GET /assistants`): the same thirteen fields, from
-         *     same reading — and the schema of that answer in the OpenAPI document.
+         *     the same reading, and from the app's route alone a fourteenth, `root`.
+         *     The schema of that answer is in the OpenAPI document.
          */
         StatusRow: {
             /** @description Where else an entry of this client hides. */
@@ -1283,8 +1419,44 @@ export interface components {
             identity?: string | null;
             /** @description Its name (`Cursor`). */
             name: string;
+            root?: components["schemas"]["EntryRoot"] | null;
             /** @description `cli` or `file`: how connect writes this client. */
             via: string;
+        };
+        /**
+         * @description v0.7.1: one shared cell as `sync status --json` prints it — the head,
+         *     the stable frontier, what is pending, the epoch, and what still holds
+         *     (the events that cannot leave, the objects that wait). The API's
+         *     devices route answers the same row for the cell it serves.
+         */
+        SyncOut: {
+            /** @description The cell's name. */
+            cell: string;
+            /**
+             * Format: int64
+             * @description The newest key this device holds for the cell.
+             */
+            epoch: number;
+            /**
+             * Format: int64
+             * @description The deepest operation every live device has confirmed holding.
+             */
+            frontier: number;
+            /**
+             * Format: int64
+             * @description The last operation the cell holds: its sequence number.
+             */
+            head: number;
+            /**
+             * Format: int64
+             * @description The operations past the frontier, still to reach every device;
+             *     never below zero.
+             */
+            pending: number;
+            /** @description The events of this cell the root still holds, until a pass sends them. */
+            unsent: number;
+            /** @description The objects of this cell waiting for an operation not arrived yet. */
+            waiting: number;
         };
         /** @description A tag with the notes that carry it. */
         TagOut: {
@@ -1337,6 +1509,14 @@ export interface components {
              */
             version: number;
         };
+        /**
+         * @description Who may propose: `off`, no proposal enters; `propose`, every proposal
+         *     lands in the queue; `confirm`, the client is asked when it can be, and
+         *     else the queue; `auto`, the configured reviewer decides, inside the
+         *     limits of the policy.
+         * @enum {string}
+         */
+        WriteOut: "off" | "propose" | "confirm" | "auto";
     };
     responses: never;
     parameters: never;
@@ -1904,7 +2084,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The walk around the entity. */
+            /** @description The walk around the entity: each step from the entity it leaves to the one it reaches. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2329,10 +2509,10 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400. */
+        /** @description An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400, with the CLI's own words. */
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": components["schemas"]["PolicyPutBody"];
             };
         };
         responses: {

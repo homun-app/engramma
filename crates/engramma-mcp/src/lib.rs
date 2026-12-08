@@ -950,8 +950,9 @@ impl MemoryServer {
     #[tool(name = "memory_neighbors", annotations(read_only_hint = true))]
     /// Graph neighbours of an entity (a person, a place, a project): what it
     /// is connected to and through which relation (`partner_of`, `works_at`,
-    /// `lives_in`, …), with the validity of each edge. Useful for "who/what
-    /// is related to X" questions that search text cannot answer.
+    /// `lives_in`, …), with the validity of each edge and the entity each
+    /// step starts from (`from`). Useful for "who/what is related to X"
+    /// questions that search text cannot answer.
     async fn memory_neighbors(
         &self,
         params: Parameters<NeighborsParams>,
@@ -965,8 +966,8 @@ impl MemoryServer {
             .iter()
             .map(|n| {
                 serde_json::json!({
-                    "depth": n.depth, "entity": n.entity, "rel": n.rel,
-                    "note_id": n.note_id,
+                    "depth": n.depth, "entity": n.entity, "from": n.from,
+                    "rel": n.rel, "note_id": n.note_id,
                     "valid_from": n.valid_from, "valid_to": n.valid_to,
                 })
             })
