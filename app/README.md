@@ -123,8 +123,9 @@ two files.
   `color-scheme` in force. On `:root` it is `light dark` — the system's preference
   decides; the choice of Impostazioni will be the attribute `data-theme="light"` or
   `"dark"` on `<html>`. `light-dark()` is baseline since 2024 (Chrome 123, Safari
-  17.5, Firefox 120): the CSS is built for those (`build.cssTarget` in
-  `vite.config.ts`), and an older browser shows the page without its colours.
+  17.5, Firefox 120), which is why the source is written this way; the build
+  downgrades it for older browsers (Lightning CSS, on Vite's default CSS target),
+  so a browser of any age gets the page with its colours.
 
 ## Where things are
 
