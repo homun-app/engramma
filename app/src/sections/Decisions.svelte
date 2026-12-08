@@ -12,8 +12,9 @@
       `POST …/decisions/{op}/revert { reason }`, the person's act. A
       refusal is the server's message beside the decision: the question
       stays, with the reason typed — as a text stays in the Queue —, and
-      its way comes back. After either the registry is read again; after a
-      cancellation the place is kept: a status that was in the page before
+      its way comes back. After either the registry is read again — and
+      the way waits until that reading has landed: between the two, a click
+      would send a second revert; after a cancellation the place is kept: a status that was in the page before
       it had anything to say tells what the server did, and the row — it
       stays, cancelled — takes the focus. While one cancellation is written
       its own way waits; the ways of the other decisions stay open, and the
@@ -124,10 +125,12 @@
     if (field instanceof HTMLInputElement) written(field.value);
   }
 
-  // the address decides what is asked: the filters are read in `asked()`, inside this effect, and are what it tracks
+  // the address decides what is asked: the filters are read in `asked()`, inside this effect, and are what it tracks.
+  // What was said of a cancellation before is not said over another registry
   $effect(() => {
     failed = null;
     read = false;
+    done = null;
     void readRegistry();
   });
 
@@ -175,9 +178,12 @@
    * success is told by the status, and the place is kept: the question of
    * this decision closes — another's stays —, and its row, which the
    * re-read keeps, takes the focus. After either the registry is read
-   * again: a refusal says it moved under the page.
+   * again: a refusal says it moved under the page. The way waits until
+   * that reading has landed — between the two, the question is still open,
+   * and a click on its way would send a second revert.
    */
   async function cancel(op: string): Promise<void> {
+    if (cancelling === op) return;
     const request = requests.begin(`revert:${op}`);
     cancelling = op;
     refused = null;
@@ -188,13 +194,19 @@
       });
     } catch (error) {
       if (request.signal.aborted) return;
-      if (!(error instanceof ApiError)) throw error;
+      // what the client throws that is not its one shape is a mistake of the app: thrown back, and the way comes back
+      if (!(error instanceof ApiError)) {
+        if (cancelling === op) cancelling = null;
+        throw error;
+      }
       refused = { op, message: error.message };
     } finally {
-      if (!request.signal.aborted && cancelling === op) cancelling = null;
+      // the page went: its question is nobody's now
+      if (request.signal.aborted && cancelling === op) cancelling = null;
     }
     if (request.signal.aborted) return;
     await readRegistry();
+    if (cancelling === op) cancelling = null;
     if (outcome === null) return;
     done = outcome;
     if (asking === op) {
@@ -204,10 +216,10 @@
     }
   }
 
-  /** Enter in the question, or its way: the cancellation, with the reason as it stands — if it is one. */
+  /** Enter in the question, or its way: the cancellation, with the reason as it stands — if it is one, and none is in flight. */
   function cancelIt(event: SubmitEvent, op: string): void {
     event.preventDefault();
-    if (reason.trim()) void cancel(op);
+    if (reason.trim() && cancelling !== op) void cancel(op);
   }
 
   onDestroy(() => {

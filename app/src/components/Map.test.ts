@@ -7,9 +7,9 @@
 // is reached and operated by the keyboard, as by the pointer.
 
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BIG, FOCUS, HOSTILE, noteId } from '../lib/fixtures';
-import { neighborsGraph, searchGraph } from '../lib/graph';
+import { neighborsGraph, notesGraph, searchGraph } from '../lib/graph';
 import Map from './Map.svelte';
 
 /** The day the walk is judged at. */
@@ -26,6 +26,10 @@ function named(): (string | null)[] {
 }
 
 describe('the map', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('islands_are_capped', () => {
     const { container } = render(Map, {
       mode: 'islands',
@@ -306,5 +310,51 @@ describe('the map', () => {
     expect(shown('One step out: a name of thirty-six letters')).toBe('One step out: a nam…');
     expect(shown('Two steps out: a name of thirty-six letters')).toBe('Two steps o…');
     expect(shown('Three steps out: a name of thirty-six letters')).toBe('Three steps…');
+  });
+
+  it('a browser without Intl.Segmenter still has the map: the nodes are drawn and named whole, and a long name is cut by code points', () => {
+    // only the segmenter is missing, as before Firefox 125
+    vi.stubGlobal('Intl', Object.assign(Object.create(Intl), { Segmenter: undefined }));
+    // an e with a combining acute accent: two code points, one grapheme
+    const cafe = 'e\u0301';
+    render(Map, {
+      mode: 'focus',
+      graph: neighborsGraph(
+        {
+          entity: 'Centre',
+          depth: 1,
+          steps: [{ depth: 1, entity: cafe.repeat(25), rel: 'r', direction: '->' }],
+        },
+        undefined,
+        NOW,
+      ),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+
+    // the node is there, and a reader has its whole name
+    expect(named()).toContain(cafe.repeat(25));
+    expect(buttons()).toHaveLength(1);
+    // the eye has the first nineteen code points — the cut may fall inside a grapheme, and that is the lesser evil
+    const shown = buttons()[0]?.querySelector('text')?.textContent;
+    expect(shown).toBe(`${cafe.repeat(9)}e…`);
+  });
+
+  it('the centre of an opened type island is no button that does nothing: an image, and no stop of the keyboard', () => {
+    // a type is no entity: nobody walks from it, so nothing could come of operating its centre
+    render(Map, {
+      mode: 'focus',
+      graph: notesGraph({ kind: 'type', key: 'fact' }, BIG.notes, NOW),
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+    });
+
+    expect(screen.queryByRole('button', { name: 'fact' })).toBeNull();
+    const centre = screen.getByRole('img', { name: 'fact' });
+    expect(centre.getAttribute('tabindex')).toBeNull();
+    // a reader still has its name, and the one stop of the keyboard is one of the notes
+    expect(named()).toContain('fact');
+    expect(buttons()).toHaveLength(BIG.notes.notes.length);
+    expect(buttons().filter((button) => button.getAttribute('tabindex') === '0')).toHaveLength(1);
   });
 });

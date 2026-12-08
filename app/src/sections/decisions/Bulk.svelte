@@ -14,8 +14,12 @@
       something else. The second click runs it for real: the cancellations
       are signed `user@bulk-revert`, as the page says, and the report
       follows — and the page above reads the registry again (`onDone`).
-      The count is the status a reader hears, and it is a line alone: the
-      ways are outside it, so their waiting re-announces nothing.
+      The count is the status a reader hears: ONE line, always under the
+      form, empty until the preview or the report gives it its text — a
+      reader hears a status change, never its arrival —, and a line alone:
+      the ways are outside it, so their waiting re-announces nothing. After
+      a run for real the confirm that held the focus goes with the preview:
+      the heading of the bulk stays, and takes the focus.
       With no filter the way is closed: every decision is no selection, and
       the server would say so; when it refuses all the same, its words are
       shown.
@@ -66,12 +70,20 @@
   let writing = $state<'preview' | 'run' | null>(null);
   /** Why the bulk could not run: the server's words, in English. */
   let failedMany = $state<string | null>(null);
+  /** What the status says: how many the preview WOULD cancel, or the run did — nothing before, and nothing once the form changed. */
+  let told = $state<{ would: boolean; count: number } | null>(null);
+  const said = $derived(
+    told === null ? '' : tCount(told.count, told.would ? 'decisions.bulk.would' : 'decisions.bulk.done'),
+  );
+  /** The heading of the bulk: it stays through everything here, and takes the focus after a run. */
+  let heading = $state<HTMLHeadingElement>();
 
   /** The form changed: what was previewed was of something else, and what it said is no longer true. */
   function changed(): void {
     preview = null;
     report = null;
     failedMany = null;
+    told = null;
   }
 
   /** Write the bulk — `POST …/decisions/revert`, with `dry_run`: the preview moves nothing. */
@@ -91,9 +103,11 @@
       if (dryRun && answer.dry_run) {
         preview = answer;
         report = null;
+        told = { would: true, count: answer.reverted };
       } else if (!dryRun) {
         report = answer;
         preview = null;
+        told = { would: false, count: answer.reverted };
       }
     } catch (error) {
       if (request.signal.aborted) return;
@@ -103,8 +117,11 @@
       if (!request.signal.aborted) writing = null;
     }
     if (request.signal.aborted) return;
+    if (report === null) return;
     // a run for real ended well: the page reads the registry again
-    if (report !== null) onDone();
+    onDone();
+    // and the place is kept: the confirm that was pressed went with the preview — the heading stayed
+    heading?.focus();
   }
 
   /** The first click: the preview — when the form says a selection. */
@@ -117,7 +134,7 @@
 </script>
 
 <section class="bulk" aria-labelledby="decisions-bulk">
-  <h2 id="decisions-bulk">{t('decisions.bulk.title')}</h2>
+  <h2 id="decisions-bulk" tabindex="-1" bind:this={heading}>{t('decisions.bulk.title')}</h2>
   <form aria-labelledby="decisions-bulk" onsubmit={seeMany}>
     <div class="field">
       <label for="decisions-by">{t('decisions.bulk.by')}</label>
@@ -147,14 +164,15 @@
     </button>
   </form>
 
+  <!-- in the page before it has anything to say: a reader hears its text change, never its arrival. A line alone: the ways are outside it, so their waiting re-announces nothing -->
+  <p class="count" role="status">{said}</p>
+
   {#if failedMany}
     <p class="failed" role="alert">{t('decisions.bulk.failed')} <span lang="en">{failedMany}</span></p>
   {/if}
 
   {#if preview}
     <div class="report">
-      <!-- the status is the count alone: the ways are outside it, and their waiting re-announces nothing -->
-      <p class="count" role="status">{tCount(preview.reverted, 'decisions.bulk.would')}</p>
       {#if preview.conflicts.length > 0}
         <p>{tCount(preview.conflicts.length, 'decisions.bulk.conflicts')}</p>
         <ul class="conflicts" lang="en">
@@ -182,7 +200,6 @@
 
   {#if report}
     <div class="report">
-      <p class="count" role="status">{tCount(report.reverted, 'decisions.bulk.done')}</p>
       {#if report.purged > 0}
         <p>{tCount(report.purged, 'decisions.bulk.purged')}</p>
       {/if}
@@ -275,12 +292,15 @@
     border-radius: 10px;
     background: var(--paper-light);
   }
+  /* what the status says — nothing, before: an empty line takes no room */
+  .count {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+  }
   .report p {
     margin: 0;
     font-size: 13px;
-  }
-  .report .count {
-    font-weight: 650;
   }
   /* the conflicts, each named by the server: which decision stays, and why */
   .conflicts {

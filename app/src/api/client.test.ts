@@ -258,6 +258,32 @@ describe('the client of the API', () => {
     expect(session.error).toBe(error);
   });
 
+  it('without AbortSignal.any the request still goes, on the deadline alone: a caller cannot cut it short any more', async () => {
+    // a browser before the method, as Firefox before 124: the rest of AbortSignal is there — it stands in,
+    // with everything the real one has but `any`
+    const WithoutAny: typeof AbortSignal = Object.create(AbortSignal, { any: { value: undefined } });
+    vi.stubGlobal('AbortSignal', WithoutAny);
+    let respond!: (response: Response) => void;
+    let sent: AbortSignal | null | undefined;
+    const fetch_ = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      sent = init?.signal;
+      return new Promise<Response>((resolve) => {
+        respond = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetch_);
+    session.state = 'ready';
+
+    const page = new AbortController();
+    const asking = api.get('/api/v1/capabilities', { signal: page.signal }).catch((error: unknown) => error);
+
+    // the caller gives up: the request does not end with it — it holds the deadline's signal, and no other
+    page.abort();
+    expect(sent?.aborted).toBe(false);
+    respond(answer(200, { notes_total: 2000 }));
+    expect(await asking).toEqual({ notes_total: 2000 });
+  });
+
   it('client_times_out_after_fifteen_seconds', async () => {
     session.state = 'ready';
     timeoutOnTheFakeClock();

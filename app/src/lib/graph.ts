@@ -86,8 +86,17 @@ const SHORT_ID = 8;
 /** How many characters a name is given where a reader meets it short: the name of a link in a queue, the title of the tab. */
 export const NAME_AT_MOST = 80;
 
-/** A name is cut by graphemes: one is never cut inside. */
-const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+/**
+ * A text in graphemes — one is never cut inside —, or, where
+ * `Intl.Segmenter` is not there, in code points: a browser before it
+ * (Firefox before 125) gets a sign and its skin tone as two, and a cut may
+ * fall between them. The lesser evil, and asked for at each call: this
+ * module is loaded by the frame, and the page must not die of a segmenter.
+ */
+function graphemes(text: string): string[] {
+  if (typeof Intl.Segmenter !== 'function') return Array.from(text);
+  return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].map((part) => part.segment);
+}
 
 /** A day, in milliseconds: the engine holds a note to the end of the last day it names. */
 const DAY = 86_400_000;
@@ -128,7 +137,7 @@ export function shortId(id: string): string {
  * ten thousand characters are no name to hear.
  */
 export function shortName(name: string, atMost = NAME_AT_MOST): string {
-  const parts = [...segmenter.segment(name)].map((part) => part.segment);
+  const parts = graphemes(name);
   return parts.length <= atMost ? name : `${parts.slice(0, atMost - 1).join('')}…`;
 }
 

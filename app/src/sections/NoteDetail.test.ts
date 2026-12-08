@@ -17,7 +17,7 @@ import { cellPath } from '../api/cell';
 import { paths } from '../api/paths';
 import type { components } from '../api/schema';
 import { setLang } from '../i18n';
-import { FEBRUARY, HOSTILE, MARCH, noteId, STORY } from '../lib/fixtures';
+import { CORRECTED, FEBRUARY, HOSTILE, MARCH, noteId, STORY } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { session } from '../session.svelte';
 import { comeIn, memory, refused, REFUSALS, refusal, stubServer } from '../test/server';
@@ -115,6 +115,52 @@ describe('the page of a note', () => {
     await waitFor(() => expect(times(server, at(FEBRUARY.id))).toBe(2));
     expect(screen.getByRole('heading', { level: 2, name: 'The versions before' })).toBe(story);
     await waitFor(() => expect(document.activeElement).toBe(story));
+  });
+
+  it('the status of a restore speaks once the page is read again — never over the story before, whatever the re-read does', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const after: NoteDetailOut = {
+      ...CORRECTED,
+      // the text the note had before becomes a version of its story
+      history: [...CORRECTED.history, { version: 2, op_id: noteId(54), note: { ...FEBRUARY, status: 'active', valid_to: null } }],
+    };
+    const server = stubServer([
+      [restore(FEBRUARY.id), { ok: FEBRUARY.id }],
+      [
+        at(FEBRUARY.id),
+        async () => {
+          reads += 1;
+          if (reads === 1) return CORRECTED;
+          await inFlight;
+          return after;
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    show(FEBRUARY.id);
+    const way = await screen.findByRole('button', { name: 'Restore this version' });
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('');
+
+    await fireEvent.click(way);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+
+    // the restore is answered; the page is being read again — and the story before is still the one shown: nothing is said yet
+    await waitFor(() => expect(times(server, at(FEBRUARY.id))).toBe(2));
+    expect(status.textContent).toBe('');
+    expect(within(document.querySelector('article.note') as HTMLElement).getAllByText(/^Version \d+$/)).toHaveLength(1);
+
+    // the page has landed, with the new version: said now
+    release();
+    await waitFor(() => expect(status.textContent).toBe('Version 1 is back.'));
+    expect(within(document.querySelector('article.note') as HTMLElement).getAllByText(/^Version \d+$/)).toHaveLength(2);
+    expect(screen.getByRole('status')).toBe(status);
   });
 
   it('the story is told oldest first, and the note links to those it corrected', async () => {

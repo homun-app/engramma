@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-<!-- The Search: one page, three ways, and the address decides which.
+<!-- The Search: one page, four ways, and the address decides which.
       `/search` alone is the islands — the memory from far.
       `/search?island=<tag:<key> | type:<key>>` is an island opened: the
       island at the centre with its notes around it — asked by its tag or
@@ -21,7 +21,9 @@
       Beside the map there is the list of the notes it lights, whenever it
       lights any — never an empty column: the map helps to understand, the
       list to read. While a new answer is on its way, the view before
-      stays: the line of time does not empty the page at every step.
+      stays: the line of time does not empty the page at every step, and
+      in the focus way «Nothing answers.» waits for the walk AND the notes
+      about the entity — it is not said between the two.
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and the requests before are aborted when the address changes: a late
@@ -127,6 +129,13 @@
   });
   /** Whether the map has something to draw. */
   const drawn = $derived(way === 'islands' ? islands !== null : (graph?.nodes.length ?? 0) > 0);
+  /**
+   * Whether nothing is said to answer nothing under a map that is drawn:
+   * once the view was answered — and, in the focus way, once the notes
+   * about the entity were answered too, well or ill. Between the walk's
+   * answer and theirs the list is only not there yet.
+   */
+  const settled = $derived(way !== 'focus' || told !== null || unlisted !== null);
   /** Whether the list stands beside the map: when there are notes to read, or why they could not be. Never an empty column. */
   const listed = $derived(notes.length > 0 || unlisted !== null);
   /** How the list is named for a reader: what it holds, and of what — said once, with a space. */
@@ -365,7 +374,7 @@
       {:else if read}
         <p class="nothing">{t('search.nothing')}</p>
       {/if}
-      {#if drawn && read && way !== 'islands' && notes.length === 0 && unlisted === null}
+      {#if drawn && read && way !== 'islands' && notes.length === 0 && unlisted === null && settled}
         <p class="nothing under">{t('search.nothing')}</p>
       {/if}
       {#if way === 'question'}

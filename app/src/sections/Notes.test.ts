@@ -185,6 +185,31 @@ describe('the Notes', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
+  it('a note that comes on two pages is listed once: the notes a page already shows are left out of the next', async () => {
+    comeIn();
+    const [first, , third] = BIG.notes.notes;
+    const again = { ...first!, id: noteId(77), title: 'Gaia takes the train on Fridays', body: 'Gaia takes the train on Fridays' };
+    const server = stubServer([
+      // the page after repeats two of the notes shown, and brings one new
+      [withQuery(NOTES(), { cursor: BIG.notes.next_cursor }), { notes: [first!, third!, again], next_cursor: null }],
+      ...memory(),
+    ]);
+    router.go('/notes');
+    render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+    expect(listed()).toHaveLength(4);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(listed()).toHaveLength(5));
+    // once each: the way to a note is not drawn twice
+    const ways = within(screen.getByRole('list', { name: 'The notes' }))
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+    expect(new Set(ways).size).toBe(5);
+    expect(ways).toContain(`/notes/${noteId(77)}`);
+    expect(server.asked).toContain(withQuery(NOTES(), { cursor: BIG.notes.next_cursor }));
+  });
+
   it('while the next page is on its way the way to load it waits; one that fails says so beside it, and the way comes back', async () => {
     comeIn();
     let release!: () => void;

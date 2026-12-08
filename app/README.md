@@ -214,7 +214,9 @@ two files.
   changes what is shown the place is kept: a status that is in the page BEFORE
   it has anything to say tells what the server did (a reader hears its text
   change, never its arrival), and the focus goes to what stays — the story's
-  heading after a restore, the row after a cancellation. A restore, one cancellation and
+  heading after a restore, the row after a cancellation, the heading of the
+  bulk after a run; in the Queue the focus stays in the list: the row that
+  took the place of the one that left, else the heading of the list. A restore, one cancellation and
   the bulk one are written by their page, on a path of the document, with the
   page's signal: the first two ask in the page — a restore says the current
   text becomes a version, a cancellation asks its reason —; the bulk
@@ -254,7 +256,7 @@ two files.
   the same for every id born in one 256 ms, a burst of proposals or an import.
 - **A day is whole.** The engine holds a note to the end of the last day it names:
   `2026-12-08` holds on the 8th of December, and stops holding from
-  `2024-12-09T00:00Z`. One function holds that calendar, `noLongerHoldsFrom(value)` in
+  `2026-12-09T00:00Z`. One function holds that calendar, `noLongerHoldsFrom(value)` in
   `lib/graph.ts` — the day after a day, the instant itself for a datetime — and two
   things ask it, so they can never drift apart: `isPast(value, now)`, the fade, judged
   at the day viewed (the page hands `now` — that of the address, or today — to the
@@ -285,6 +287,19 @@ two files.
   17.5, Firefox 120), which is why the source is written this way; the build
   downgrades it for older browsers (Lightning CSS, on Vite's default CSS target),
   so a browser of any age gets the page with its colours.
+- **The floor of the browsers.** `light-dark()` sets none: the build downgrades
+  it. Two things of the script are guarded too, so that the page lives without
+  them — and each guard gives something up:
+  - `Intl.Segmenter` (Firefox 125) cuts a name by graphemes. Without it a name
+    is cut by code points (`lib/graph.ts`, `Map.svelte`): a sign and its skin
+    tone are two then, and the cut may fall between them.
+  - `AbortSignal.any` (Firefox 124) joins the signal of a page and the deadline
+    of its request. Without it a request holds its deadline alone
+    (`api/client.ts`): when the page that asked it goes, the request is not cut
+    short on the road — it runs to its answer or to its deadline, fifteen
+    seconds —, and the page, which checks its own signal, still shows nothing of
+    an answer that comes after it stopped waiting.
+  Nothing else is guarded: the rest of the script is Vite's own target.
 - **A file under `assets/` is served immutable for a year** — so only Vite's
   hashed files go there, nothing of `public/assets/`.
 - **The server answers the index only where the last stretch of the path has
@@ -308,7 +323,7 @@ two files.
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
 | `src/i18n/` | `t`, `tCount` (a count, in its plural), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme, `.sr-only`, and the two buttons |
-| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, three ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
+| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
 | `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `fixtures.ts` (the fake answers of the tests) |
 | `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |

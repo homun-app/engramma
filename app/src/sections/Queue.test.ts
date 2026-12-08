@@ -434,6 +434,59 @@ describe('the Queue', () => {
     expect(written(server, decision(101))?.body).toBe(JSON.stringify({ decision: 'edit', text: 'Gaia prefers black tea' }));
   });
 
+  it('a decision that removes the row that held the focus keeps the focus in the list, and «Item n of m» follows', async () => {
+    comeIn();
+    let proposals = BIG.proposals.proposals;
+    const server = stubServer([
+      [decision(101), { decision: 'accepted', op: noteId(201) }],
+      [decision(102), { decision: 'accepted', op: noteId(202) }],
+      [decision(103), { decision: 'accepted', op: noteId(203) }],
+      [QUEUE(), () => ({ proposals })],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/queue');
+    show();
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+    const said = (): string => screen.getByRole('status').textContent ?? '';
+
+    // the second row is the current one, and holds the focus on its way
+    await press('j');
+    expect(said()).toBe('Item 2 of 3');
+    const accept = button(rows()[1]!, 'Accept');
+    accept.focus();
+    expect(document.activeElement).toBe(accept);
+
+    // it is decided and it leaves: the row that took its place has the focus, and the place is said again
+    proposals = proposals.filter((proposal) => proposal.id !== noteId(102));
+    await fireEvent.click(accept);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(said()).toBe('Item 2 of 2');
+    await waitFor(() => expect(document.activeElement).toBe(rows()[1]));
+    expect(rows()[1]!.getAttribute('aria-current')).toBe('true');
+
+    // the last of them leaves: the one before it takes the focus
+    proposals = [proposals[0]!];
+    const last = rows()[1]!;
+    button(last, 'Accept').focus();
+    await fireEvent.click(button(last, 'Accept'));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(said()).toBe('Item 1 of 1');
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+
+    // and the last row: the heading of the list takes the focus — the rows are gone, the page is not
+    proposals = [];
+    const only = rows()[0]!;
+    button(only, 'Accept').focus();
+    await fireEvent.click(button(only, 'Accept'));
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Nothing waits for a decision' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(times(server, decision(101))).toBe(1);
+    expect(times(server, decision(102))).toBe(1);
+    expect(times(server, decision(103))).toBe(1);
+  });
+
   it('an_empty_queue_says_so', async () => {
     comeIn();
     stubServer(memory(EMPTY));

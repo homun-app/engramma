@@ -135,6 +135,19 @@ function notTheApi(status: number): ApiError {
   );
 }
 
+/**
+ * The signal a request waits on, when the caller may give up on it: the
+ * caller's and the deadline's together — or, where `AbortSignal.any` is not
+ * there (a browser before it: Firefox before 124), the deadline's alone.
+ * What that gives up: the caller's giving up no longer ends the request on
+ * the road, which runs to its answer or to its deadline; the page, which
+ * checks its own signal, still shows nothing of an answer that comes after
+ * it stopped waiting.
+ */
+function untilTheDeadline(caller: AbortSignal, deadline: AbortSignal): AbortSignal {
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([caller, deadline]) : deadline;
+}
+
 /** The `{ code, message }` of an error answer, when the value is one. */
 function refusal(value: unknown): { code: string; message: string } | null {
   if (typeof value !== 'object' || value === null || !('error' in value)) return null;
@@ -196,7 +209,7 @@ async function request<T>(
       headers,
       credentials: 'same-origin',
       body: payload,
-      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      signal: signal ? untilTheDeadline(signal, deadline) : deadline,
     });
     // the session is over, whatever the body says: the page must not
     // wait for it to know — and the token of that session is worth nothing now

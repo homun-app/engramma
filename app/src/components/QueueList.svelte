@@ -22,6 +22,8 @@
       `accept` on an open text: beside the text, the page's key that
       accepts with it is named. A name too long to hear is cut for a
       reader — the link's name —, and kept whole for the eye.
+      A row can take the focus (`tabindex="-1"`: never a stop of the
+      keyboard) — a page keeps it there when a decision takes a row away.
       The elements the focus goes to are held in records that are state:
       a `bind:this` into a plain object is tracked by nothing, and Svelte
       says so on every render.
@@ -147,7 +149,7 @@
 {#each items as item (item.id)}
   {@const held = busy.has(item.id)}
   {@const refused = errors.get(item.id)}
-  <li class="row">
+  <li class="row" tabindex="-1">
     <p class="name">
       <a class="cut" href={noteAddress(item.id)} dir="auto" aria-label={heard(item)} onclick={navigate}>
         {queueName(item)}

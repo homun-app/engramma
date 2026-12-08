@@ -46,6 +46,19 @@ function sent(server: ReturnType<typeof stubServer>, address: string): unknown {
 /** The last eight characters of an id the app shows: the engine's way — the first are the same for every id born together. */
 const short = (n: number): string => `HPX${n.toString(16).toUpperCase().padStart(5, '0')}`;
 
+/**
+ * The status of the registry's page — the one that tells what a
+ * cancellation did —, told apart from the bulk's: the one outside the
+ * bulk's region. (Two statuses live on this page: a cancellation's and the
+ * bulk's, each in its part.)
+ */
+function told(): HTMLElement {
+  const bulk = screen.getByRole('region', { name: 'Cancel many decisions' });
+  const outside = screen.getAllByRole('status').filter((it) => !bulk.contains(it));
+  expect(outside).toHaveLength(1);
+  return outside[0] as HTMLElement;
+}
+
 /** The conflicts the page names, in the bulk's region: the strings the server sent. */
 function named(): (string | null)[] {
   const bulk = screen.getByRole('region', { name: 'Cancel many decisions' });
@@ -204,11 +217,12 @@ describe('Decisions', () => {
     // the question stays, with the reason typed — as the Queue keeps a text — and its way is back
     expect(within(rows()[0]!).getByRole('textbox', { name: 'The reason' })).toBe(reason);
     expect(reason.value).toBe('again');
+    // its way comes back — once the registry has been read again: until then it waits
     const again = within(rows()[0]!).getByRole('button', { name: 'Cancel it' }) as HTMLButtonElement;
-    expect(again.disabled).toBe(false);
+    await waitFor(() => expect(again.disabled).toBe(false));
     expect(again.getAttribute('aria-busy')).toBe('false');
     // nothing was cancelled: nothing is said
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(told().textContent).toBe('');
     // and the registry is read again all the same: a refusal says it moved under the page
     await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
   });
@@ -228,7 +242,7 @@ describe('Decisions', () => {
     await screen.findByRole('list', { name: 'The decisions' });
 
     // the status is in the page before it has anything to say
-    const status = screen.getByRole('status');
+    const status = told();
     expect(status.textContent).toBe('');
     const row = rows()[0]!;
     registry = registry.map((decision) =>
@@ -241,8 +255,7 @@ describe('Decisions', () => {
 
     // what the server did is said: the same element whose text changed
     await waitFor(() => expect(status.textContent).toBe('The decision is cancelled: its proposal is back in the Queue.'));
-    expect(screen.getByRole('status')).toBe(status);
-    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(told()).toBe(status);
     // the row stays — cancelled now — and takes the focus: the way that had it is gone with the question
     await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
     expect(await within(row).findByText('Cancelled')).toBeTruthy();
@@ -292,6 +305,109 @@ describe('Decisions', () => {
     expect(second.value).toBe('second');
     expect(document.activeElement).toBe(second);
     expect(within(rows()[0]!).queryByRole('textbox')).toBeNull();
+  });
+
+  it('the status of a cancellation is cleared when the registry is asked again', async () => {
+    comeIn();
+    const server = stubServer([[ONE(), { decision: noteId(301), outcome: 'reverted', proposal: noteId(104) }], ...memory()]);
+    await api.start();
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+
+    await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel this decision' }));
+    await fireEvent.input(within(rows()[0]!).getByRole('textbox', { name: 'The reason' }), { target: { value: 'a change of mind' } });
+    await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel it' }));
+    await waitFor(() => expect(told().textContent).toBe('The decision is cancelled: its proposal is back in the Queue.'));
+
+    // the filters change: the registry is asked again — with the filter in its address —, and what was said of the cancellation before goes
+    await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-04' } });
+    await waitFor(() => expect(server.asked.at(-1)).toBe(withQuery(REGISTRY(), { since: '2026-12-04' })));
+    expect(told().textContent).toBe('');
+  });
+
+  it('between a cancellation and the re-read of the registry no second revert goes: the way waits for the list', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const server = stubServer([
+      [ONE(), { decision: noteId(301), outcome: 'reverted', proposal: noteId(104) }],
+      [
+        REGISTRY(),
+        async () => {
+          reads += 1;
+          if (reads === 1) return DECISIONS;
+          await inFlight;
+          return { decisions: DECISIONS.decisions.map((it) => (it.op_id === noteId(301) ? { ...it, state: 'reverted' } : it)) };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+
+    await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel this decision' }));
+    const reason = within(rows()[0]!).getByRole('textbox', { name: 'The reason' }) as HTMLInputElement;
+    await fireEvent.input(reason, { target: { value: 'a change of mind' } });
+    await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel it' }));
+
+    // the revert is answered; the registry is being read again — and meanwhile the way waits: a click, or Enter, sends nothing
+    await waitFor(() => expect(times(server, ONE())).toBe(1));
+    await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
+    const way = within(rows()[0]!).getByRole('button', { name: 'Cancel it' }) as HTMLButtonElement;
+    expect(way.disabled).toBe(true);
+    expect(way.getAttribute('aria-busy')).toBe('true');
+    await fireEvent.click(way);
+    await fireEvent.submit(reason.closest('form')!);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(times(server, ONE())).toBe(1);
+
+    // the list has landed: the question closes, and the row is the one the server says it is now
+    release();
+    await waitFor(() => expect(within(rows()[0]!).queryByRole('textbox')).toBeNull());
+    expect(within(rows()[0]!).getByText('Cancelled')).toBeTruthy();
+    expect(times(server, ONE())).toBe(1);
+  });
+
+  it('the bulk keeps the place: a status that was there before speaks, and after a run the focus lands on its heading', async () => {
+    comeIn();
+    const server = stubServer([
+      [MANY(), (call) => ((call.body as { dry_run: boolean }).dry_run ? report(true, 1) : report(false, 1))],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+
+    // the status is under the form before it has anything to say; the heading of the bulk can take the focus
+    const region = screen.getByRole('region', { name: 'Cancel many decisions' });
+    const status = within(region).getByRole('status');
+    expect(status.textContent).toBe('');
+    const heading = within(region).getByRole('heading', { level: 2, name: 'Cancel many decisions' });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+
+    await fireEvent.input(within(region).getByRole('textbox', { name: 'Who decided' }), { target: { value: 'user@app' } });
+    await fireEvent.click(within(region).getByRole('button', { name: 'See what it would cancel' }));
+    await waitFor(() => expect(status.textContent).toBe('This would cancel 1 decision.'));
+    // the same element whose text changed
+    expect(within(region).getByRole('status')).toBe(status);
+    expect(within(status).queryByRole('button')).toBeNull();
+
+    // the run for real: the confirm that held the focus goes with the preview — the heading stays, and takes the focus
+    const confirm = screen.getByRole('button', { name: 'Cancel them' });
+    confirm.focus();
+    await fireEvent.click(confirm);
+    await waitFor(() => expect(status.textContent).toBe('1 decision cancelled.'));
+    expect(within(region).getByRole('status')).toBe(status);
+    expect(screen.queryByRole('button', { name: 'Cancel them' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(times(server, MANY())).toBe(2);
   });
 
   it('bulk_revert_previews_first', async () => {

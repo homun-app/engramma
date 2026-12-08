@@ -18,7 +18,11 @@
       a button, a link, a field: there it is the browser's own. The current
       item is marked on its row (`aria-current`), said by a status, and
       brought into view as it moves; it is always inside the list, and when
-      a decided row leaves, the one that took its place is current.
+      a decided row leaves, the one that took its place is current. And
+      the focus stays in the list: a row that held it and left with its
+      decision gives it, once the queue is read again, to the row that took
+      its place — else to the last of them —, and to the heading of the
+      list when no row is left.
       A read the server fails says so with its words; an empty queue says
       so, and names no key: there is nothing to act on. -->
 
@@ -55,6 +59,12 @@
   let current = $state(0);
   /** The list the page names: its rows are the component's. */
   let list = $state<HTMLUListElement>();
+  /** The heading of the list — how many wait, or that nothing does —: it takes the focus when a decision leaves no row to take it. */
+  let heading = $state<HTMLHeadingElement>();
+  /** How many times the queue was read: a row that left is looked for only after the reading that follows its decision. */
+  let readings = $state(0);
+  /** The row that held the focus when its decision was taken, if it did — and after which reading to look for it. */
+  let held = $state<{ item: string; at: number; after: number } | null>(null);
   /** The component's ways, for the shortcuts: what its buttons do. */
   let rows = $state<ReturnType<typeof QueueList>>();
 
@@ -68,6 +78,7 @@
       (answer) => {
         proposals = answer.proposals;
         read = true;
+        readings += 1;
         // and the rail's dot knows how many wait
         waiting.queue = answer.proposals.length;
       },
@@ -114,8 +125,23 @@
    */
   function act(item: QueueItem, decision: Decision, payload?: QueuePayload): void {
     if (decisions.isBusy(item.id)) return;
+    // a row that holds the focus gives it back when its decision takes it away — once the queue has been read again
+    held = list?.contains(document.activeElement)
+      ? { item: item.id, at: items.indexOf(item), after: readings }
+      : null;
     void decisions.take(item.id, decision, { ...payload, signal: requests.begin(`decision:${item.id}`).signal });
   }
+
+  // a row that held the focus and left with its decision: the focus stays in the list — on the row that took its place, else on the last of them, else on the heading
+  $effect(() => {
+    if (held === null || readings <= held.after) return;
+    const left = held;
+    held = null;
+    if (items.some((item) => item.id === left.item)) return;
+    // the rows are the children of the list, and each can take the focus
+    const shown = list?.children as HTMLCollectionOf<HTMLElement> | undefined;
+    (shown?.[left.at] ?? shown?.[shown.length - 1] ?? heading)?.focus();
+  });
 
   /** What has the focus makes the shortcuts silent: a field takes its letters. */
   const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
@@ -157,22 +183,26 @@
 
 {#if failed}
   <p class="failed" role="alert">{t('queue.failed.title')} <span lang="en">{failed}</span></p>
-{:else if items.length > 0}
-  <p class="said">
-    <span class="count">{tCount(items.length, 'queue.count')}</span>
-    <span class="keys">{t('queue.keys')}</span>
-  </p>
-  <div class="sheet">
-    <ul class="rows" aria-label={t('queue.list')} bind:this={list}>
-      <QueueList bind:this={rows} {items} actions={DECIDE_AND_EDIT} {busy} {errors} onAction={act} />
-    </ul>
-  </div>
-  <p class="sr-only" role="status" aria-atomic="true">{position}</p>
 {:else if read}
-  <div class="empty">
-    <h2>{t('queue.empty.title')}</h2>
-    <p>{t('queue.empty.body')}</p>
+  <div class="said">
+    <!-- the heading of the list: how many wait — or that nothing does. It takes the focus when a decision leaves no row to take it -->
+    <h2 class="count" tabindex="-1" bind:this={heading}>
+      {items.length > 0 ? tCount(items.length, 'queue.count') : t('queue.empty.title')}
+    </h2>
+    {#if items.length > 0}<span class="keys">{t('queue.keys')}</span>{/if}
   </div>
+  {#if items.length > 0}
+    <div class="sheet">
+      <ul class="rows" aria-label={t('queue.list')} bind:this={list}>
+        <QueueList bind:this={rows} {items} actions={DECIDE_AND_EDIT} {busy} {errors} onAction={act} />
+      </ul>
+    </div>
+    <p class="sr-only" role="status" aria-atomic="true">{position}</p>
+  {:else}
+    <div class="empty">
+      <p>{t('queue.empty.body')}</p>
+    </div>
+  {/if}
 {/if}
 
 <svelte:window onkeydown={keys} />
@@ -200,6 +230,8 @@
     gap: 4px 14px;
   }
   .count {
+    margin: 0;
+    font-size: 14px;
     font-weight: 650;
   }
   .keys {
@@ -224,10 +256,6 @@
     align-items: flex-start;
     gap: 4px;
     padding: 28px 12px;
-  }
-  .empty h2 {
-    margin: 0;
-    font-size: 16px;
   }
   .empty p {
     margin: 0;

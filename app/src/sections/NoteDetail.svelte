@@ -18,7 +18,8 @@
       text the note has now becomes a version of the story —, and the way
       out is the focus's; the confirmation sends
       `POST …/notes/{id}/restore { version }`, the person's act, and then
-      the page is loaded again, says what came back and keeps the place:
+      the page is loaded again — and once it has landed, says what came
+      back and keeps the place:
       a status that was in the page before it had anything to say — a
       reader hears its text change, never its arrival —, and the focus on
       the story's heading, which the loading kept. A refusal is the
@@ -156,8 +157,9 @@
     if (request.signal.aborted) return;
     await keep(version);
     if (refused !== null) return;
-    restored = version;
     await read();
+    // said once the page has landed: over the story before it would speak of a version the page does not show yet
+    restored = version;
     // the place is kept: the question and its ways went with the answer; the story's heading stayed, and takes the focus
     await tick();
     story?.focus();

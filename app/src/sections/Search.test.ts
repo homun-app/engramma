@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The Search, one page and three ways — the address decides which — as a
+// The Search, one page and four ways — the address decides which — as a
 // person meets it, through the one fake server: a hit that no longer holds
 // at the day viewed is faded, says since when and links to its note; the
 // list beside the map is always the notes the map lights; an island opened
@@ -288,6 +288,33 @@ describe('the Search', () => {
     expect(within(screen.getByRole('list', { name: 'The answer' })).getAllByRole('link')).toHaveLength(3);
     expect(document.querySelectorAll('svg g.node.note')).toHaveLength(3);
     expect(screen.queryByText('Nothing answers.')).toBeNull();
+  });
+
+  it('in the focus way «Nothing answers.» waits for both answers: it is not said between the walk and the notes', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stubServer([
+      [
+        withQuery(cellPath(paths.timeline), { entity: 'Gaia' }),
+        async () => {
+          await inFlight;
+          return { entity: 'Gaia', notes: [] };
+        },
+      ],
+      ...memory(),
+    ]);
+    render(Search, { query: { focus: 'Gaia' } });
+
+    // the walk has landed — the map is drawn —, and the notes about the entity have not: nothing is said to answer nothing
+    await waitFor(() => expect(document.querySelector('svg g.node')).not.toBeNull());
+    expect(screen.queryByText('Nothing answers.')).toBeNull();
+
+    // they land, and they are none: said then, under the map
+    release();
+    expect(await screen.findByText('Nothing answers.')).toBeTruthy();
   });
 
   it('an_emptied_box_is_no_question: nothing is ever asked with an empty text', async () => {

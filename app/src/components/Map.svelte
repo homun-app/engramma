@@ -66,8 +66,14 @@
   /** The map itself, bound once it is in the document: the keyboard asks it for a node. */
   let svg: SVGSVGElement | undefined = $state();
 
-  /** A name is cut by graphemes: one is never cut inside. */
-  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  /**
+   * A name is cut by graphemes: one is never cut inside — where
+   * `Intl.Segmenter` is there. A browser before it (Firefox before 125)
+   * has none: the name is cut by code points there, and a grapheme may be
+   * cut inside — the lesser evil, the map must not die of a segmenter.
+   */
+  const segmenter =
+    typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 
   function operableNode(node: GraphNode): boolean {
     return node.kind !== 'more' && !(node.depth === 0 && node.kind !== 'note');
@@ -78,7 +84,9 @@
    * long — shorter two steps out, where the nodes crowd.
    */
   function shown(node: GraphNode): string {
-    const parts = [...segmenter.segment(node.label)].map((part) => part.segment);
+    const parts = segmenter
+      ? [...segmenter.segment(node.label)].map((part) => part.segment)
+      : Array.from(node.label);
     const most = (node.depth ?? 0) >= 2 ? Math.min(SHOWN[node.kind], SHOWN_FAR) : SHOWN[node.kind];
     return parts.length <= most ? node.label : `${parts.slice(0, most - 1).join('')}…`;
   }

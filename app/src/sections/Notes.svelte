@@ -13,9 +13,12 @@
       box is; Enter asks at once.
       The notes come a page at a time: «Load more» asks the page after from
       the cursor the server gave — the last id of the page before — with
-      the same filters, and the notes before stay. Another address starts
-      the list again; while its answer is on its way, the list before
-      stays: the page does not empty at every filter.
+      the same filters, and the notes before stay. A note the page after
+      brings back — one the memory moved past the cursor between two
+      pages — is left out: a note is listed once, and the page keys its
+      rows by the id. Another address starts the list again; while its
+      answer is on its way, the list before stays: the page does not empty
+      at every filter.
       The tags and the types are secondary calls: when they fail, the
       filters stay, with nothing to choose among. A read that fails says so
       with the server's words, as a next page that fails says it beside its
@@ -119,7 +122,7 @@
     );
   }
 
-  /** The page after, asked from the cursor: its notes follow the ones shown. A failure is said beside the way, which comes back. */
+  /** The page after, asked from the cursor: its notes follow the ones shown — but a note already shown is left out, listed once. A failure is said beside the way, which comes back. */
   function readMore(): Promise<void> {
     if (next === null || loading) return Promise.resolve();
     const cursor = next;
@@ -130,7 +133,8 @@
       request,
       (signal) => api.get(asked(cursor), { signal }),
       (answer) => {
-        notes = [...notes, ...answer.notes];
+        // the server's cursor is the id: a note it brings back is one the memory moved — it is not listed twice
+        notes = [...notes, ...answer.notes.filter((note) => !notes.some((shown) => shown.id === note.id))];
         next = answer.next_cursor ?? null;
       },
       (why) => {

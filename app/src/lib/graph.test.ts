@@ -7,7 +7,7 @@
 // the edge leaves the step's note when that note is a node — otherwise the
 // node floats. What is hostile stays a string.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { components } from '../api/schema';
 import { BIG, FOCUS, HOSTILE, noteId } from './fixtures';
 import {
@@ -389,5 +389,17 @@ describe('a short id, and a name cut', () => {
     expect(shortName('abc', 3)).toBe('abc');
     // a sign and its skin tone are one grapheme: not cut inside
     expect(shortName('👍🏽'.repeat(100))).toBe(`${'👍🏽'.repeat(79)}…`);
+  });
+});
+
+describe('a browser without Intl.Segmenter', () => {
+  it('still has the page: a name is cut by code points then — one may be cut inside, the lesser evil', () => {
+    // the rest of Intl stays: only the segmenter is missing, as before Firefox 125
+    vi.stubGlobal('Intl', Object.assign(Object.create(Intl), { Segmenter: undefined }));
+
+    expect(shortName('Gaia prefers green tea')).toBe('Gaia prefers green tea');
+    expect(shortName('x'.repeat(100))).toBe(`${'x'.repeat(79)}…`);
+    // a sign and its skin tone are two code points: the cut may fall between them
+    expect(shortName('👍🏽'.repeat(100))).toBe(`${'👍🏽'.repeat(39)}👍…`);
   });
 });
