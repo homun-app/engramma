@@ -4408,8 +4408,12 @@ impl Cell {
     /// correction can stand on a note: the queue refuses to accept a
     /// correction of a target that stands superseded already
     /// ([`CellError::StaleTarget`]), [`Cell::supersede`] has no such rule
-    /// — two closings, two rows. Of the living ones, the greatest ULID is
-    /// the answer: the newest.
+    /// — two closings, two rows. Of the living ones the greatest ULID is
+    /// the answer, the newest: so when the newest of two is in quarantine,
+    /// the older is named. That is a CHOICE of this read, different on
+    /// purpose from the walker of the queue (`proposals::current_head_of`:
+    /// whatever the members' states, it would name the quarantined newest)
+    /// — this link is the app's, and it ends on a living note or on nobody.
     ///
     /// # Errors
     /// [`CellError::NoteNotFound`] when missing or in the bin (the copy);
@@ -6292,6 +6296,11 @@ mod tests {
 
         cell.set_status(&new.id, Status::Quarantined, "tester")
             .unwrap(/* test-only */);
+        // the premise, before the link: the note IS in quarantine
+        assert_eq!(
+            cell.get(&new.id).unwrap(/* test-only */).status,
+            Status::Quarantined
+        );
         assert_eq!(cell.superseded_by(&old.id).unwrap(/* test-only */), None);
 
         cell.confirm(&new.id, "tester").unwrap(/* test-only */);
@@ -6322,6 +6331,40 @@ mod tests {
         assert_eq!(
             cell.superseded_by(&old.id).unwrap(/* test-only */),
             Some(second.id)
+        );
+    }
+
+    /// v0.7.1: should the newest of two standing corrections leave the
+    /// living notes, the answer is the newest of the LIVING ones — the
+    /// older correction, not `None`, and not the quarantined newest the
+    /// chain walker of the queue would name (`current_head_of`). A choice
+    /// of this read: the link is the app's, and opens on a living note.
+    #[test]
+    fn superseded_by_names_the_newest_of_the_living_corrections() {
+        let (_d, cell) = test_cell();
+        let old = note(1, "Claudio abita a Roma");
+        let first = note(2, "Claudio abita a Milano");
+        let second = note(3, "Claudio abita a Torino");
+        cell.put_note(&old, "tester").unwrap(/* test-only */);
+        cell.supersede(&old.id, &first, None, "tester")
+            .unwrap(/* test-only */);
+        cell.supersede(&old.id, &second, None, "tester")
+            .unwrap(/* test-only */);
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(second.id)
+        );
+
+        cell.set_status(&second.id, Status::Quarantined, "tester")
+            .unwrap(/* test-only */);
+        // the premise, before the link: the newest left the living notes
+        assert_eq!(
+            cell.get(&second.id).unwrap(/* test-only */).status,
+            Status::Quarantined
+        );
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(first.id)
         );
     }
 

@@ -10,7 +10,8 @@
 //! follows a lapide is nobody's note here. The queue is `Cell::proposals`':
 //! pending or reverted, and none of the bin. The two SQL texts live in
 //! this module, so the other read of the home, [`Cell::islands`], counts
-//! the same notes.
+//! the same notes — and [`Cell::superseded_by`], no read of the home,
+//! names a correction through the first of them.
 
 use std::collections::BTreeMap;
 
@@ -55,7 +56,8 @@ pub struct Overview {
 /// not a note here either. A superseded note stays: a faded fact is still
 /// a note of the memory. The two reads of the app's home —
 /// [`Cell::overview`] and [`Cell::islands`] — speak this one text, so
-/// their counts are the same counts.
+/// their counts are the same counts; and so does [`Cell::superseded_by`],
+/// which names a correction only through it.
 pub(crate) fn living_notes(n: &str) -> String {
     format!(
         "{n}.status NOT IN ('quarantined', 'deleted') AND {}",

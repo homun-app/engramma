@@ -1835,24 +1835,32 @@ fn a_note_detail_names_nobody_while_the_replacement_is_in_quarantine() {
     server.printed("serve", "127.0.0.1");
     let app = App::enter(&server);
 
+    // the premise first, on the server's own read: the correction IS in
+    // quarantine — among the notes the app lists are not — and still
+    // declares the closing
+    let held = app.get(&format!("{API}/notes/{}", new.id));
+    assert_eq!(held.status, 200, "{}", held.body);
+    let held = held.json();
+    assert_eq!(held["note"]["status"], "quarantined", "{held}");
+    assert_eq!(
+        held["note"]["supersedes"],
+        serde_json::json!([old.id.to_string()]),
+        "{held}"
+    );
+
     // the closing stands — the old note is read by id, superseded, its
-    // validity closed — and the correction, read in its turn, still
-    // declares it. But a correction is named only while it is a living
-    // note: the key is THERE, `null`, as when nobody corrected the note
-    let faded = app.get(&format!("{API}/notes/{}", old.id)).json();
+    // validity closed. And a correction is named only while it is a
+    // living note: the key is THERE, `null`, as when nobody corrected
+    // the note
+    let faded = app.get(&format!("{API}/notes/{}", old.id));
+    assert_eq!(faded.status, 200, "{}", faded.body);
+    let faded = faded.json();
     assert_eq!(faded["note"]["status"], "superseded", "{faded}");
     assert_eq!(faded["note"]["valid_to"], "2026-06-01", "{faded}");
     assert_eq!(
         faded.get("superseded_by"),
         Some(&Value::Null),
         "a correction in quarantine is not named ({faded})"
-    );
-    let held = app.get(&format!("{API}/notes/{}", new.id)).json();
-    assert_eq!(held["note"]["status"], "quarantined", "{held}");
-    assert_eq!(
-        held["note"]["supersedes"],
-        serde_json::json!([old.id.to_string()]),
-        "{held}"
     );
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));

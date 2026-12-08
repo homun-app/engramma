@@ -488,11 +488,11 @@ fn the_bin_copy_appears_in_no_public_read() {
     // The original (a tombstone nobody corrected) and the alive note are
     // asked, and answer that nothing corrected them. Said as it is: here
     // the copy is no CANDIDATE — it closes nothing — so this walk proves
-    // the asked side of the rule alone; the named side (a correction that
-    // is not a living note — in quarantine, deleted, or the bin's — is
-    // never the answer) is `superseded_by_never_names_a_deleted_note`'s
-    // and `superseded_by_never_names_a_quarantined_note`'s, in the cell's
-    // tests
+    // the asked side of the rule alone; the named side (a correction in
+    // quarantine or deleted is never the answer) is
+    // `superseded_by_never_names_a_deleted_note`'s and
+    // `superseded_by_never_names_a_quarantined_note`'s, in the cell's
+    // tests; the bin's copy speaks the same text, never exercised
     walked.push("superseded_by");
     match b.superseded_by(&copy) {
         Err(engramma_core::CellError::NoteNotFound(_)) => {}
