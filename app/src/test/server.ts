@@ -20,7 +20,7 @@ import { SESSION_PATH } from '../api/client';
 import { cellPath } from '../api/cell';
 import { apiPath, paths } from '../api/paths';
 import type { Memory } from '../lib/fixtures';
-import { BIG } from '../lib/fixtures';
+import { BIG, noteId } from '../lib/fixtures';
 import { session, type Capabilities } from '../session.svelte';
 
 /** The csrf of the fake session: what every write of the tests repeats. */
@@ -48,6 +48,66 @@ export function json(status: number, body: unknown): Response {
 /** A refusal, in the one shape of the API. */
 export function refused(status: number, code: string, message: string): Response {
   return json(status, { error: { code, message } });
+}
+
+/**
+ * The refusals the writes of the queue, of a restore and of the reverts
+ * meet, each with its code — in the engine's own words, as `CellError`
+ * writes them: what the page shows beside the thing it acted on.
+ */
+export const REFUSALS = {
+  /** A proposal decided already — by someone else, or a moment before. */
+  decided: {
+    status: 409,
+    code: 'CONFLICT',
+    message: 'invalid operation: the proposal is `accepted`; revert its decision before deciding again',
+  },
+  /** A correction whose target a later one closed. */
+  stale: {
+    status: 409,
+    code: 'STALE_TARGET',
+    message: `the target ${noteId(6)} is no longer active: closed by ${noteId(8)} — reject this proposal or propose again against ${noteId(8)}`,
+  },
+  /** The note a restore would bring back was purged. */
+  purged: {
+    status: 409,
+    code: 'NOTE_PURGED',
+    message: `note ${noteId(5)} is purged: that id never comes back — write a new note`,
+  },
+  /** A proposal that was refused: a write does not bring it back. */
+  refused: {
+    status: 409,
+    code: 'PROPOSAL_REJECTED',
+    message: `the proposal ${noteId(103)} was refused: a write does not bring it back — the decision stands, and reverting it returns the proposal to the queue`,
+  },
+  /** A decision cancelled already. */
+  reverted: {
+    status: 409,
+    code: 'CONFLICT',
+    message: `invalid operation: decision ${noteId(301)} was already reverted`,
+  },
+  /** A note that is not there — purged, or never there. */
+  noNote: { status: 404, code: 'NOT_FOUND', message: `note ${noteId(99)} not found` },
+  /** A version the story does not hold. */
+  noVersion: { status: 404, code: 'NOT_FOUND', message: `version 99 of note ${noteId(5)} not found` },
+  /** A bulk cancellation with no filter: every decision is no selection. */
+  noFilter: {
+    status: 400,
+    code: 'BAD_REQUEST',
+    message: 'a bulk revert takes a filter: by, proposed_by, since or until',
+  },
+  /** `by` names an assistant: it proposes, and never decides. */
+  anAssistant: {
+    status: 400,
+    code: 'BAD_REQUEST',
+    message: 'decisions are signed by who decides; to undo what `mcp:grok` proposed use proposed_by',
+  },
+} as const;
+
+/** One of the refusals, as a `Response`. */
+export function refusal(name: keyof typeof REFUSALS): Response {
+  const { status, code, message } = REFUSALS[name];
+  return refused(status, code, message);
 }
 
 /** One request as it reaches the server. */
@@ -151,10 +211,14 @@ export function stubServer(handlers: Handler[] = []): Server {
  * The handlers that answer like a memory on every path the pages read,
  * whatever the query: the big memory of the fixtures, with what `of` says
  * different in its place — so a fixture grows only where it differs. `first`
- * comes before them, for the answers a test wants exact.
+ * comes before them, for the answers a test wants exact. A note is answered
+ * by its whole id, the two the fixtures hold; any other id is what the
+ * server says of a note that is not there — a test says its words itself.
  */
 export function memory(of: Partial<Memory> = {}, ...first: Handler[]): Handler[] {
   const m: Memory = { ...BIG, ...of };
+  /** A note with its story, answered at its whole id. */
+  const detail = (answer: Memory['story']): Handler => [cellPath(paths.note, { id: answer.note.id }), answer];
   return [
     ...first,
     [cellPath(paths.overview), m.overview],
@@ -164,6 +228,11 @@ export function memory(of: Partial<Memory> = {}, ...first: Handler[]): Handler[]
     [cellPath(paths.neighbors), m.neighbors],
     [cellPath(paths.timeline), m.timeline],
     [cellPath(paths.notes), m.notes],
+    [cellPath(paths.tags), m.tags],
+    [cellPath(paths.decisions), m.decisions],
+    // the first handler wins: in an empty memory both are the same note
+    detail(m.story),
+    detail(m.corrected),
     [apiPath(paths.updates), m.updates],
     [apiPath(paths.assistants), m.assistants],
     [apiPath(paths.devices), m.devices],

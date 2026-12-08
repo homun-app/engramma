@@ -8,9 +8,9 @@ bakes `app/dist/` in when the folder is there at build time, and `engramma serve
 nothing that leaves the computer. A binary built without them says it has no interface.
 
 In this version the project holds the **frame** — the rail of sections, the
-connection, the session — and its first two pages, the Home and the Search
-with its map; the other sections are a placeholder page each: they arrive
-with the next tasks.
+connection, the session — and six pages: the Home, the Search with its map,
+the Queue, the Notes, the page of a note and the Decisions. The other
+sections are a placeholder page each: they arrive with the next tasks.
 
 ## What it needs
 
@@ -69,6 +69,35 @@ Everything goes one way; nothing comes back.
   the box goes back to the islands, and no empty text is ever asked. A new
   question — typed or entered — **keeps the day viewed**: the line under the map
   says which day, and «Back to today» clears it.
+- **The rows of a queue** (`src/components/QueueList.svelte`) are one
+  component for two senses, and know neither: a page hands it `items`,
+  `actions`, `busy` and `errors`, and it shows what an item carries — its
+  name (the way to its note), its text, who asks and why, how sure, what it
+  corrects and the text before, the words of a review that did not decide —
+  with the buttons it was given and the server's message beside a refusal.
+  Nothing in it says «proposal»: a row is what the page built
+  (`src/lib/queue.ts`: a proposal of the API becomes `{ id, text, title?,
+  who, why?, confidence?, correction?, before?, reviewError?, kind? }`). The
+  Home decides the first proposals from these rows; the Queue decides them
+  all, with the way to edit the text and accept it, and with its shortcuts.
+  **The page owns the list**: it wraps the rows in the `<ul>` it names, and
+  the Queue marks the current row with `aria-current` — the row so marked
+  is told apart by the component's style.
+- **The filters of the Notes and of the Decisions live in the address**
+  (`/notes?tag=…&type=…&actor=…&since=…&until=…`,
+  `/decisions?actor=…&since=…&until=…`), written in place through
+  `router.go(…, { replace: true })`: Back leaves the page, it does not walk
+  through every filter. A filter left empty is never asked; a text filter is
+  shown as the address wrote it and asked trimmed. The notes come a page at
+  a time: «Load more» asks the page after from the cursor the server gave,
+  with the same filters.
+- **What waits is told, not guessed** (`src/waiting.svelte.ts`): the Home and
+  the Queue read the proposals and say how many wait; the rail reads it and
+  puts the orange dot on the entry of the Queue, its name saying the count.
+  Nothing is shown until a page read them.
+- **The rail knows where the person is**: an entry is in view
+  (`aria-current="page"`) when the page shown is its own or a page within
+  its section — `within` in the registry: a note is of Notes.
 - **A page** is handed where it is: the frame renders
   `<Page section={route.section} params={route.params} query={route.query} />`.
   A page takes what it needs of `PageProps` and imports neither the router nor
@@ -97,7 +126,8 @@ Everything goes one way; nothing comes back.
 
 1. A line in the registry: `{ id, capability, group, icon, route, component }`. The
    rail shows it when the server serves its `capability`; a route with a parameter
-   (`/notes/:id`) is a page reached from a section, not an entry of the rail. And a
+   (`/notes/:id`) is a page reached from a section, not an entry of the rail —
+   `within` says of which section it is, so the rail marks that entry. And a
    route never ends in a dotted segment: the server would answer a 404, not the
    index — see the rules below.
 2. Its name, `nav.<id>`, in `src/i18n/en.json` **and** `src/i18n/it.json` — a
@@ -163,7 +193,25 @@ two files.
   the stylesheet of the build. No `eval`: ESLint forbids it, as it forbids the rest.
 - **The text of a note is hostile.** It enters the page as text, never as markup:
   no `{@html}`, no `innerHTML`, no `outerHTML`, no `insertAdjacentHTML` — ESLint
-  makes each of them an error.
+  makes each of them an error. Every name from the memory carries `dir="auto"`,
+  and a word of the memory is never looked up among what an object inherits: the
+  page's own words are found with `Object.hasOwn`.
+- **A write is the person's act, and asks first when it changes the story.** A
+  decision on a proposal goes through the one helper (`Decisions.take`): the id is
+  busy while the call is in flight, a refusal is the server's message beside the
+  row, and the list is read again after either. A restore, one cancellation and
+  the bulk one are written by their page, on a path of the document, with the
+  page's signal: the first two ask in the page — a restore says the current
+  text becomes a version, a cancellation asks its reason —; the bulk
+  cancellation is **a preview first**: the first click sends `dry_run: true`,
+  and the confirm is not in the page before the server answered a preview, nor
+  after the form changed.
+- **The shortcuts of the Queue are the page's, and the page names them.** `j`
+  and `k` move the current item, `a` accepts it, `r` rejects it, `e` opens its
+  text, Enter opens its note. They are silent while a field has the focus, under
+  any modifier, and when a key is held down; Enter on a button, a link or a
+  field is the browser's own. The current item is marked (`aria-current`),
+  said by a status, and brought into view.
 - **A button is `.button`, or `.button-quiet`**, written once in `src/theme.css`
   — the primary is the ink of the brand and carries the page's colour, the quiet
   one carries the ink on the mockup's light; both with the focus ring. A page
@@ -239,11 +287,12 @@ two files.
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
-| `src/i18n/` | `t`, `tCount` (a count, in its plural), `dayInWords` (a day in words), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
+| `src/i18n/` | `t`, `tCount` (a count, in its plural), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme, `.sr-only`, and the two buttons |
-| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, three ways — the address decides) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `fixtures.ts` (the fake answers of the tests) |
+| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, three ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `fixtures.ts` (the fake answers of the tests) |
+| `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it |
 | `src/test/server.ts` | the one fake server of the tests |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard` |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
 | `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

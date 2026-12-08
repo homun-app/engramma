@@ -1,0 +1,336 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<!-- The rows of a queue — for two senses, and knowing neither. It is handed
+      items and the actions each may take, and shows what an item carries:
+      its name — the way to its note —, its text as it was written, who asks
+      and why, how sure it is, what it is, the text it would replace when it
+      corrects a thing, and the words of an automatic review that did not
+      decide. Nothing in it says «proposal»: a row is what the page built.
+      The list around the rows is the page's too — it wraps these `<li>` in
+      the `<ul>` it names, and it is the page that marks the row a reader
+      should look at (`aria-current`: the shortcuts are the page's); the row
+      so marked is told apart here, by the wash of the brand and its blue.
+      A button of `actions` hands itself on; the one whose id is `edit`
+      opens the text instead, and the text confirmed there is handed on
+      with it. While `busy` holds an item its buttons wait — disabled,
+      `aria-busy`, their names unchanged — and the text stays open until its
+      write ends well: after a refusal it is kept, with the person's words
+      in it, and the server's message beside it, as an alert in English.
+      The text of a note is hostile: it enters as text, never as markup.
+      Every name from the memory carries `dir="auto"`, and a long one is cut
+      by a class: the whole of it stays. -->
+
+<script lang="ts" module>
+  /** How many text fields were opened, and the id of the next: a field is named once in the page, whoever opened it. */
+  let opened = 0;
+</script>
+
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { noteAddress } from '../lib/address';
+  import { queueName, type QueueAction, type QueueItem, type QueuePayload } from '../lib/queue';
+  import { t } from '../i18n';
+  import { navigate } from '../router.svelte';
+
+  interface Props {
+    items: QueueItem[];
+    /** What each row offers, in their order. None: the row is read, not acted on. */
+    actions: QueueAction[];
+    /** The items whose write is in flight: their buttons wait. */
+    busy: ReadonlySet<string>;
+    /** The refusal of the server, by item: said beside it. */
+    errors: ReadonlyMap<string, string>;
+    /** A button was pressed, or a text confirmed — then `payload` carries it. */
+    onAction: (item: QueueItem, action: QueueAction['id'], payload?: QueuePayload) => void;
+  }
+
+  let { items, actions, busy, errors, onAction }: Props = $props();
+
+  /** The item whose text is open, if any; the text as the person has it; and the id of its field. */
+  let editing = $state<string | null>(null);
+  let draft = $state('');
+  let fieldId = $state('');
+
+  /** The text field of the item being edited, and the way to edit of each item: the focus goes from one to the other. */
+  const fields: Record<string, HTMLTextAreaElement | undefined> = {};
+  const pressed: Record<string, HTMLButtonElement | undefined> = {};
+
+  /** The key of a button of an item, in `pressed`. */
+  const keyOf = (item: QueueItem, action: string): string => `${item.id} ${action}`;
+
+  /** Open the text of an item — the whole of it, and the focus in it. Open already: the focus goes back to it, and the person's words stay. */
+  function open(item: QueueItem): void {
+    if (editing !== item.id) {
+      opened += 1;
+      fieldId = `queue-text-${opened}`;
+      editing = item.id;
+      draft = item.text;
+    }
+    void tick().then(() => fields[item.id]?.focus());
+  }
+
+  /** Close the text of an item, sending nothing — and the focus goes back to its way to edit. */
+  function close(item: QueueItem): void {
+    editing = null;
+    void tick().then(() => pressed[keyOf(item, 'edit')]?.focus());
+  }
+
+  function act(item: QueueItem, action: QueueAction): void {
+    if (busy.has(item.id)) return;
+    if (action.id === 'edit') {
+      open(item);
+    } else {
+      onAction(item, action.id);
+    }
+  }
+
+  /** The text confirmed: handed on with the edit. */
+  function confirm(item: QueueItem): void {
+    if (!busy.has(item.id)) onAction(item, 'edit', { text: draft });
+  }
+
+  function escape(item: QueueItem, event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    close(item);
+  }
+
+  // the text stays open while its write is in flight, and after a refusal; it closes by itself when the write ends well
+  let wasInFlight = false;
+  $effect(() => {
+    const id = editing;
+    if (id === null) {
+      wasInFlight = false;
+      return;
+    }
+    const inFlight = busy.has(id);
+    if (wasInFlight && !inFlight && !errors.has(id)) editing = null;
+    wasInFlight = inFlight;
+  });
+
+  /** Open the text of an item, as its own way to edit does. */
+  export function edit(item: QueueItem): void {
+    if (actions.some((action) => action.id === 'edit')) open(item);
+  }
+
+  /** Accept the item — with the text as the person has it now, when that text is open. */
+  export function accept(item: QueueItem): void {
+    if (editing === item.id) confirm(item);
+    else if (!busy.has(item.id)) onAction(item, 'accept');
+  }
+
+</script>
+
+{#each items as item (item.id)}
+  {@const held = busy.has(item.id)}
+  {@const refused = errors.get(item.id)}
+  <li class="row">
+    <p class="name">
+      <a class="cut" href={noteAddress(item.id)} dir="auto" onclick={navigate}>{queueName(item)}</a>
+    </p>
+    <p class="text cut" dir="auto">{item.text}</p>
+    <p class="meta">
+      <span class="who" dir="auto">{item.who}</span>
+      {#if item.correction}<span class="what">{t('queue.correction')}</span>{/if}
+      {#if item.kind}<span class="kind" dir="auto">{item.kind}</span>{/if}
+    </p>
+    {#if item.why}
+      <p class="why"><span class="label">{t('why.inline')}</span> <span class="reason" dir="auto">{item.why}</span></p>
+    {/if}
+    {#if item.confidence}
+      <p class="confidence">{t('queue.confidence', { confidence: item.confidence })}</p>
+    {/if}
+    {#if item.correction && item.before}
+      <!-- what it would replace: the memory's text, on its own side -->
+      <p class="was"><span class="label">{t('queue.before')}</span> <span class="before cut" dir="auto">{item.before}</span></p>
+    {/if}
+    {#if item.reviewError}
+      <!-- the engine's words, as they are: English, whatever the language of the page -->
+      <p class="failed">
+        <span class="label">{t('queue.reviewFailed')}</span>
+        <span class="review cut" lang="en" dir="auto">{item.reviewError}</span>
+      </p>
+    {/if}
+    {#if refused}
+      <!-- the server's words, as they are: English, whatever the language of the page -->
+      <p class="refused" role="alert" lang="en">{refused}</p>
+    {/if}
+    {#if editing === item.id}
+      <div class="edit">
+        <label class="sr-only" for={fieldId}>{t('queue.edit.label')}</label>
+        <textarea
+          id={fieldId}
+          bind:this={fields[item.id]}
+          bind:value={draft}
+          dir="auto"
+          rows="6"
+          onkeydown={(event) => escape(item, event)}
+        ></textarea>
+        <div class="acts">
+          <!-- the server takes no edit without a text: the way is closed while there is none -->
+          <button
+            type="button"
+            class="button"
+            disabled={held || draft.trim() === ''}
+            aria-busy={held}
+            onclick={() => confirm(item)}>{t('queue.edit.confirm')}</button
+          >
+          <button type="button" class="button-quiet" disabled={held} onclick={() => close(item)}>
+            {t('action.cancel')}
+          </button>
+        </div>
+      </div>
+    {:else if actions.length > 0}
+      <div class="acts">
+        {#each actions as action (action.id)}
+          <button
+            type="button"
+            class={action.tone === 'ok' ? 'button' : 'button-quiet'}
+            disabled={held}
+            aria-busy={held}
+            bind:this={pressed[keyOf(item, action.id)]}
+            onclick={() => act(item, action)}>{t(action.label)}</button
+          >
+        {/each}
+      </div>
+    {/if}
+  </li>
+{/each}
+
+<style>
+  .row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 10px;
+  }
+  /* one row after another, a hairline between — across the lists a page groups them in */
+  .row:not(:first-child) {
+    border-top: 1px solid var(--line);
+  }
+  /* the row a reader should look at — marked by the page, `aria-current`
+     (the shortcuts are the page's, so the attribute is not in this
+     template: `:global` keeps the selector from being pruned as unused):
+     the wash of the brand, and a bar of its blue. `--muted` on `--wash` is
+     4.58:1 in light and 7.47:1 in dark */
+  .row:global([aria-current='true']) {
+    background: var(--wash);
+    box-shadow: inset 3px 0 0 var(--blue);
+  }
+  .name {
+    margin: 0;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .name a {
+    color: var(--link);
+    text-decoration: none;
+  }
+  .name a:hover {
+    text-decoration: underline;
+  }
+  .name a:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  /* the text as it was written: its lines are its own */
+  .text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  /* and cut on the page after a few lines — the class does it, the text stays whole */
+  .cut {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
+    overflow: hidden;
+  }
+  /* a name is a line or two: the same class, fewer lines */
+  .name a.cut {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  /* what a correction would replace is a note's body, and the engine's reason can be long: three lines */
+  .before.cut,
+  .review.cut {
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .meta,
+  .why,
+  .confidence,
+  .was,
+  .failed,
+  .refused {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .what::before {
+    content: '·';
+    margin-right: 6px;
+  }
+  .kind {
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 1px 9px;
+    border-radius: 12px;
+    background: var(--paper-light);
+    color: var(--ink);
+    font-size: 11.5px;
+  }
+  /* the memory's text on its own side, under the label that says what it is */
+  .was,
+  .failed {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .refused {
+    padding-left: 8px;
+    border-left: 3px solid var(--waiting);
+  }
+
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .edit {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .edit textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    resize: vertical;
+  }
+  .edit textarea:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 1px;
+  }
+</style>

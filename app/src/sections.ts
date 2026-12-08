@@ -6,27 +6,31 @@
 // `component` is what the frame draws — and the rail shows it only when
 // the server says it serves its `capability`. A route with a parameter
 // (`/notes/:id`) is a page reached from a section, not a destination: the
-// rail has no entry for it.
+// rail has no entry for it, but `within` says of which section it is, so
+// the rail knows where the person is.
 //
 // The modules look at each other one way: the registry imports its
 // pages, the router imports the registry, and a page is handed where it
 // is (`PageProps`) — it imports neither of the two to know that. A page
 // takes of `PageProps` what it needs: the Home its section, to name its
-// ids; the Search the query of its address; a note its `id`.
+// ids; the Search and the Notes the query of their address; a note its
+// `id`.
 //
-// Two pages are built, Home and Search; the other nine are the same
-// placeholder: the sections arrive one line at a time, each with its
-// component. Documents, Sharing, Organization and Cluster have no entry:
-// they are not of this version.
+// Six pages are built: Home, Search, Queue, Notes, the page of a note and
+// Decisions. The other five are the same placeholder: they arrive one
+// line at a time, each with its component. Documents, Sharing,
+// Organization and Cluster have no entry: they are not of this version.
 
 import type { Component } from 'svelte';
 import Placeholder from './components/Placeholder.svelte';
 import type { Query } from './lib/address';
-import type { Key } from './i18n';
 import type { IconName } from './icons';
+import Decisions from './sections/Decisions.svelte';
 import Home from './sections/Home.svelte';
+import NoteDetail from './sections/NoteDetail.svelte';
+import Notes from './sections/Notes.svelte';
+import Queue from './sections/Queue.svelte';
 import Search from './sections/Search.svelte';
-
 export type SectionId =
   | 'home'
   | 'search'
@@ -59,23 +63,28 @@ export interface Section {
   route: string;
   /** The page the frame draws for the route. It takes `PageProps`; it may use a part of them. */
   component: Component<PageProps>;
-  /** The key of the name a reader hears on the orange dot, when something waits here. */
-  badge?: Key;
+  /** A page reached from a section — a note is of Notes: the rail marks that entry while the person is on it. */
+  within?: SectionId;
 }
 
 export const sections: Section[] = [
   { id: 'home', capability: 'memory', group: 'memory', icon: 'home', route: '/', component: Home },
   { id: 'search', capability: 'memory', group: 'memory', icon: 'search', route: '/search', component: Search },
-  { id: 'queue', capability: 'memory', group: 'memory', icon: 'queue', route: '/queue', component: Placeholder },
-  { id: 'notes', capability: 'memory', group: 'memory', icon: 'notes', route: '/notes', component: Placeholder },
-  { id: 'note', capability: 'memory', group: 'memory', icon: 'note', route: '/notes/:id', component: Placeholder },
-  { id: 'decisions', capability: 'memory', group: 'memory', icon: 'decisions', route: '/decisions', component: Placeholder },
+  { id: 'queue', capability: 'memory', group: 'memory', icon: 'queue', route: '/queue', component: Queue },
+  { id: 'notes', capability: 'memory', group: 'memory', icon: 'notes', route: '/notes', component: Notes },
+  { id: 'note', capability: 'memory', group: 'memory', icon: 'note', route: '/notes/:id', component: NoteDetail, within: 'notes' },
+  { id: 'decisions', capability: 'memory', group: 'memory', icon: 'decisions', route: '/decisions', component: Decisions },
   { id: 'assistants', capability: 'grants', group: 'access', icon: 'assistants', route: '/assistants', component: Placeholder },
   { id: 'grants', capability: 'grants', group: 'access', icon: 'grants', route: '/grants', component: Placeholder },
   { id: 'devices', capability: 'devices', group: 'devices', icon: 'devices', route: '/devices', component: Placeholder },
   { id: 'settings', capability: 'settings', group: 'system', icon: 'settings', route: '/settings', component: Placeholder },
   { id: 'updates', capability: 'updates', group: 'system', icon: 'updates', route: '/updates', component: Placeholder },
 ];
+
+/** Whether the page shown is of this section — its own route, or a route that is within it. The rail marks that entry as the one in view. */
+export function inView(shown: Section | null, section: Section): boolean {
+  return shown !== null && (shown === section || shown.within === section.id);
+}
 
 /** The sections the server serves: those whose `capability` is among the ones it names. */
 export function visibleSections(capabilities: { sections: string[] } | null): Section[] {

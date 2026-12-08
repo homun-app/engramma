@@ -10,6 +10,10 @@
 // so they stay out of the modules with runes — where the lint asks for
 // their reactive twins, made for state that lives. Here nothing has to
 // react: the query is read into a record nothing can change.
+//
+// The address of a note's page is built here too: a row of a queue, the
+// note that corrected another, a shortcut that opens one. (The card and the
+// Search still write the same template where they are.)
 
 /** The query of an address, as a page reads it: each key once, with its first value, frozen, without a prototype. */
 export type Query = Readonly<Record<string, string>>;
@@ -41,4 +45,12 @@ export function address(path: string, query: Record<string, string | undefined>)
   }
   const search = new URLSearchParams(said).toString();
   return search ? `${path}?${search}` : path;
+}
+
+/**
+ * The address of the page of a note: its id, one encoded segment — an id
+ * may not pass for the slashes of the address.
+ */
+export function noteAddress(id: string): string {
+  return `/notes/${encodeURIComponent(id)}`;
 }

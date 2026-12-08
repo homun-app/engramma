@@ -6,6 +6,11 @@
      where something waits — and the page under a bar that names the
      connection. An entry carries its name to the pointer (a label that
      shows on hover and on focus) and to a reader (its accessible name).
+     An entry is in view — `aria-current="page"`, and the blue of the
+     brand — when the page shown is its own, or a page within its
+     section: a note is of Notes. The orange dot sits on the entry of the
+     Queue when proposals wait, and its name says how many: the pages that
+     read them tell it (`waiting`), the rail only listens.
      While the session loads only the skeleton is drawn; when it has
      expired the way in takes the place of everything; when the server
      does not answer, that page does; an address that is
@@ -24,10 +29,11 @@
   import Icon from './components/Icon.svelte';
   import Mark from './components/Mark.svelte';
   import Unreachable from './components/Unreachable.svelte';
-  import { t } from './i18n';
+  import { t, tCount } from './i18n';
   import { navigate, router } from './router.svelte';
-  import { groupsOf, inTheMenu, visibleSections } from './sections';
+  import { groupsOf, inTheMenu, inView, visibleSections } from './sections';
   import { session } from './session.svelte';
+  import { waiting } from './waiting.svelte';
 
   /**
    * The rail, group by group, in the order of the registry: only what
@@ -45,6 +51,9 @@
 
   /** The page of the route: in the template a capital letter is a component. */
   const Page = $derived(route?.section.component);
+
+  /** How many proposals wait, for the dot on the entry of the Queue: none until a page read them, and none shown then. */
+  const queueWaits = $derived(waiting.queue !== null && waiting.queue > 0 ? waiting.queue : null);
 
   /** The main of the frame: bound once it is in the document. */
   let main: HTMLElement | undefined = $state();
@@ -101,15 +110,17 @@
               <li>
                 <a
                   class="ico"
-                  class:on={route?.section === section}
+                  class:on={inView(route?.section ?? null, section)}
                   href={section.route}
                   data-name={t(`nav.${section.id}`)}
                   aria-label={t(`nav.${section.id}`)}
-                  aria-current={route?.section === section ? 'page' : undefined}
+                  aria-current={inView(route?.section ?? null, section) ? 'page' : undefined}
                   onclick={navigate}
                 >
                   <Icon name={section.icon} />
-                  {#if section.badge}<Badge label={t(section.badge)} />{/if}
+                  {#if section.id === 'queue' && queueWaits !== null}
+                    <Badge label={tCount(queueWaits, 'badge.queue')} />
+                  {/if}
                 </a>
               </li>
             {/each}

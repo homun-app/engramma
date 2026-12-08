@@ -18,6 +18,7 @@ import { router } from '../router.svelte';
 import { sections } from '../sections';
 import { session } from '../session.svelte';
 import { CAPABILITIES, comeIn, CSRF, memory, refused, stubServer } from '../test/server';
+import { waiting as waitingStore } from '../waiting.svelte';
 import Home from './Home.svelte';
 
 type UpdatesOut = components['schemas']['UpdatesOut'];
@@ -44,6 +45,7 @@ describe('the Home', () => {
     session.state = 'loading';
     session.capabilities = null;
     session.error = null;
+    waitingStore.queue = null;
     router.go('/');
   });
 
@@ -180,6 +182,23 @@ describe('the Home', () => {
     expect(times(cellPath(paths.proposals))).toBe(3);
     // and nothing else was asked of the decisions
     expect(times(cellPath(paths.decision, { id: noteId(103) }))).toBe(0);
+  });
+
+  it('the_home_feeds_the_dot', async () => {
+    comeIn();
+    stubServer(memory());
+    const first = show();
+
+    // the proposals that wait, as the rail's dot reads them
+    expect(await screen.findByRole('heading', { level: 2, name: '3 proposals wait for you' })).toBeTruthy();
+    expect(waitingStore.queue).toBe(3);
+    first.unmount();
+
+    // nothing waits: said so too — a dot that stayed would lie
+    stubServer(memory(EMPTY));
+    show();
+    // said when the answer lands — before it, the last count stands
+    await waitFor(() => expect(waitingStore.queue).toBe(0));
   });
 
   it('the brief counts the assistants and the devices only when the server serves them', async () => {

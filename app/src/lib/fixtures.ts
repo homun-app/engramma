@@ -2,7 +2,9 @@
 
 // The fake answers of the tests, typed as the document types them: a
 // memory of two thousand notes and three hundred tags, an empty one, an
-// update and none — and the hostile strings the review asks about. Only
+// update and none; proposals in every shape the queue has; a note with its
+// story and the one it corrected; the registry; and the hostile strings the
+// review asks about. Only
 // two people are in it, Claudio and Gaia, and the notes are written in
 // English: the Italian of the app lives in `it.json` alone. Nothing here
 // reaches the page the binary serves — the tests import it, the build
@@ -49,8 +51,8 @@ const BLACK_TEA = note(3, 'Gaia drank black tea', ['tea'], {
   valid_to: '2024-11-30',
 });
 const MILAN = note(4, 'Gaia lives in Milan', ['milano', 'gaia'], { valid_from: '2024-01-01' });
-const MARCH = note(5, 'The Orione project starts in March', ['orione'], { supersedes: [noteId(6)] });
-const FEBRUARY = note(6, 'The Orione project starts in February', ['orione'], {
+export const MARCH = note(5, 'The Orione project starts in March', ['orione'], { supersedes: [noteId(6)] });
+export const FEBRUARY = note(6, 'The Orione project starts in February', ['orione'], {
   status: 'superseded',
   valid_to: '2026-11-15',
 });
@@ -127,6 +129,201 @@ export const FOCUS: Out['NeighborsOut'] = {
   more: [{ depth: 1, omitted: 17 }],
 };
 
+/** What `GET …/tags` answers: the tags to choose among, the most notes first, as the server lists them. */
+export const TAG_LIST: Out['TagsOut'] = {
+  tags: [
+    { name: 'orione', note_count: 120 },
+    { name: 'preferences', note_count: 96 },
+    { name: 'tea', note_count: 74 },
+    { name: 'milano', note_count: 61 },
+    { name: 'torino', note_count: 55 },
+    { name: 'bologna', note_count: 48 },
+    { name: 'gaia', note_count: 40, parent: 'people' },
+    { name: 'claudio', note_count: 31, parent: 'people' },
+    { name: 'coffee', note_count: 12 },
+  ],
+};
+
+/**
+ * The Orione note with its story: the two texts it had before the one it
+ * has — the oldest first, as the server answers — and nobody corrected it.
+ */
+export const STORY: Out['NoteDetailOut'] = {
+  note: MARCH,
+  history: [
+    {
+      version: 1,
+      op_id: noteId(51),
+      // the proposal as it was decided: in quarantine, said by an assistant
+      note: note(5, 'The Orione project starts on March 15', ['orione'], {
+        source: 'mcp:codex',
+        status: 'quarantined',
+        confidence: 'external',
+      }),
+    },
+    {
+      version: 2,
+      op_id: noteId(52),
+      note: note(5, 'The Orione project starts in late March', ['orione'], { supersedes: [noteId(6)] }),
+    },
+  ],
+  superseded_by: null,
+};
+
+/** The note the Orione note corrected: it says which one took its place. */
+export const CORRECTED: Out['NoteDetailOut'] = {
+  note: FEBRUARY,
+  history: [
+    {
+      version: 1,
+      op_id: noteId(53),
+      // as it stood while it held
+      note: note(6, 'The Orione project starts in February', ['orione'], { status: 'active', valid_to: null }),
+    },
+  ],
+  superseded_by: MARCH.id,
+};
+
+/** The registry: who decided what, and whether it still stands. The instants are at midday, so the day is the same on every clock. */
+export const DECISIONS: Out['DecisionsOut'] = {
+  decisions: [
+    {
+      op_id: noteId(301),
+      proposal: noteId(104),
+      target: null,
+      decision: 'accept',
+      actor: 'user@app',
+      decided_at: '2026-12-04T12:12:00Z',
+      reason: 'Gaia said so',
+      review: null,
+      state: 'active',
+    },
+    {
+      op_id: noteId(302),
+      proposal: noteId(105),
+      target: noteId(6),
+      decision: 'reject',
+      actor: 'user@cli',
+      decided_at: '2026-12-04T14:30:00Z',
+      reason: null,
+      review: null,
+      state: 'reverted',
+    },
+    {
+      op_id: noteId(303),
+      proposal: noteId(106),
+      target: null,
+      decision: 'accept',
+      actor: 'reviewer:local',
+      decided_at: '2026-12-05T12:00:00Z',
+      reason: null,
+      review: null,
+      state: 'active',
+    },
+  ],
+};
+
+/**
+ * Proposals in every shape the queue has: a new fact through a client, a
+ * correction with the text it replaces, a correction whose target is gone,
+ * one whose automatic review failed, one waiting again after a cancellation,
+ * and a note with no title of its own.
+ */
+export const SHAPES: Out['ProposalsOut'] = {
+  proposals: [
+    {
+      id: noteId(111),
+      mode: 'new',
+      proposer: 'mcp:codex',
+      client: 'codex',
+      reason: 'Claudio asked to remember it',
+      state: 'pending',
+      proposed_at: '2026-12-06T09:41:02Z',
+      auto_failed: false,
+      note: note(11, 'Claudio takes the 8:05 train', ['claudio', 'trains'], {
+        source: 'mcp:codex',
+        status: 'quarantined',
+        confidence: 'external',
+      }),
+    },
+    {
+      id: noteId(112),
+      mode: 'supersede',
+      proposer: 'mcp:claude-code',
+      client: null,
+      reason: 'Gaia moved',
+      state: 'pending',
+      proposed_at: '2026-12-06T10:02:00Z',
+      auto_failed: false,
+      note: note(12, 'Gaia lives in Turin', ['torino', 'gaia'], { supersedes: [noteId(4)] }),
+      target: noteId(4),
+      target_text: MILAN.body,
+    },
+    {
+      id: noteId(113),
+      mode: 'supersede',
+      proposer: 'mcp:codex',
+      client: null,
+      reason: null,
+      state: 'pending',
+      proposed_at: '2026-12-06T11:15:40Z',
+      auto_failed: false,
+      note: note(13, 'Claudio lived in Rome', ['roma', 'claudio'], { supersedes: [noteId(99)] }),
+      target: noteId(99),
+      // the target was purged: nothing is left to compare with
+      target_text: null,
+    },
+    {
+      id: noteId(114),
+      mode: 'new',
+      proposer: 'mcp:grok',
+      client: null,
+      reason: 'the user asked to remember it',
+      state: 'pending',
+      proposed_at: '2026-12-06T11:20:00Z',
+      auto_failed: true,
+      review_error: 'the reviewer refused the write',
+      note: note(14, 'Sprint 13 closes the release', ['orione'], {
+        source: 'mcp:grok',
+        status: 'quarantined',
+        confidence: 'inferred',
+      }),
+    },
+    {
+      // decided, then cancelled: it waits again
+      id: noteId(115),
+      mode: 'new',
+      proposer: 'mcp:cursor',
+      client: null,
+      reason: 'a change of mind brought it back',
+      state: 'reverted',
+      proposed_at: '2026-12-05T15:00:00Z',
+      auto_failed: false,
+      note: note(15, 'Gaia drinks espresso after lunch', ['coffee', 'gaia'], {
+        source: 'mcp:cursor',
+        status: 'quarantined',
+      }),
+    },
+    {
+      // no title: its first line is its name
+      id: noteId(116),
+      mode: 'new',
+      proposer: 'mcp:codex',
+      client: null,
+      reason: 'found in a document',
+      state: 'pending',
+      proposed_at: '2026-12-07T08:00:00Z',
+      auto_failed: false,
+      note: {
+        ...note(16, '', []),
+        title: null,
+        body: 'The studio closes on the 24th of December.\nIt opens again on the 7th of January.',
+        type: 'note',
+      },
+    },
+  ],
+};
+
 /** What a memory answers on every path the pages read. */
 export interface Memory {
   overview: Out['OverviewOut'];
@@ -136,6 +333,13 @@ export interface Memory {
   neighbors: Out['NeighborsOut'];
   timeline: Out['TimelineOut'];
   notes: Out['NotesOut'];
+  /** The tags to choose among. */
+  tags: Out['TagsOut'];
+  /** The note with its story, and the one it corrected. */
+  story: Out['NoteDetailOut'];
+  corrected: Out['NoteDetailOut'];
+  /** The registry of the decisions. */
+  decisions: Out['DecisionsOut'];
   updates: Out['UpdatesOut'];
   assistants: Out['AssistantsOut'];
   devices: Out['DevicesOut'];
@@ -212,7 +416,12 @@ export const BIG: Memory = {
   },
   neighbors: FOCUS,
   timeline: { entity: 'Gaia', notes: [LEADS, MILAN, TEA] },
-  notes: { notes: [LEADS, MARCH, BOLOGNA, SPRINT], next_cursor: noteId(900) },
+  // the cursor is the id of the last note of the page, as the server answers it
+  notes: { notes: [LEADS, MARCH, BOLOGNA, SPRINT], next_cursor: SPRINT.id },
+  tags: TAG_LIST,
+  story: STORY,
+  corrected: CORRECTED,
+  decisions: DECISIONS,
   updates: {
     installed: { version: '0.7.0', changelog: '- the app' },
     latest: null,
@@ -263,6 +472,8 @@ export const BIG: Memory = {
 };
 
 /** A memory just after `init`: nothing in it, and nothing to update. */
+const NOTHING: Out['NoteDetailOut'] = { note: note(1, '', [], { title: null }), history: [], superseded_by: null };
+
 export const EMPTY: Memory = {
   overview: {
     notes_by_type: {},
@@ -278,6 +489,10 @@ export const EMPTY: Memory = {
   neighbors: { entity: '', depth: 1, steps: [] },
   timeline: { entity: '', notes: [] },
   notes: { notes: [], next_cursor: null },
+  tags: { tags: [] },
+  story: NOTHING,
+  corrected: NOTHING,
+  decisions: { decisions: [] },
   updates: BIG.updates,
   assistants: { clients: [] },
   devices: { devices: [], sync: null },

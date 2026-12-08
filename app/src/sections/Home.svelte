@@ -10,19 +10,23 @@
       and the devices are asked for only when the server serves their
       sections. Every request carries the signal of this page (`Requests`):
       none outlives it, and a late answer never lands.
-      A decision goes through one helper, `Decisions`, that the Queue will
-      reuse: the keyboard and the shortcuts are the Queue's.
+      A decision goes through one helper, `Decisions`: the keyboard and the
+      shortcuts are the Queue's. The rows are `QueueList`'s — the component
+      of two senses, which knows nothing of a proposal: the page builds
+      them from the answer, names the list around them, and hands the page's
+      own helper to their buttons. How many wait is told to the rail
+      (`waiting`): its orange dot reads it.
       The page is handed where it is: its section names the id of the page's
       search box, and nothing else of it is needed. The one thing it reads
       back is the registry, inside a function and never while it loads: the
       capability of a section is the registry's to say, not a string of
-      this page's.
-      Every name from the memory carries `dir="auto"`, and a long one is
-      cut by a class: a wall of text is no way to decide. -->
+      this page's. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import Map from '../components/Map.svelte';
+  // the component under another name: `Map` here would shadow the map of the language, and the page builds one
+  import MemoryMap from '../components/Map.svelte';
+  import QueueList from '../components/QueueList.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
@@ -31,11 +35,13 @@
   import { t, tCount } from '../i18n';
   import { address } from '../lib/address';
   import { Decisions, type Decision } from '../lib/decide.svelte';
-  import { islandOf, noteName, TAG_ISLANDS } from '../lib/graph';
+  import { islandOf, TAG_ISLANDS } from '../lib/graph';
+  import { DECIDE, queueItems, type QueueItem, type QueuePayload } from '../lib/queue';
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
   import { sections, type Section } from '../sections';
   import { session } from '../session.svelte';
+  import { waiting } from '../waiting.svelte';
 
   type Out = components['schemas'];
 
@@ -102,6 +108,8 @@
       (signal) => api.get(cellPath(paths.proposals), { signal }),
       (answer) => {
         proposals = answer.proposals;
+        // and the rail's dot knows how many wait
+        waiting.queue = answer.proposals.length;
       },
       (why) => {
         failed = why;
@@ -157,8 +165,8 @@
 
   /** A memory with no living note: nothing to draw. */
   const empty = $derived(overview?.notes_total === 0);
-  /** What waits, counted. */
-  const waiting = $derived(
+  /** What waits, counted — the words of the heading. */
+  const waitingSaid = $derived(
     proposals.length === 0 ? t('home.proposals.none') : tCount(proposals.length, 'home.proposals'),
   );
   /** The version to move to, when there is one. */
@@ -182,8 +190,15 @@
     if (islandOf(entity)) router.go(address('/search', { island: entity }));
   }
 
-  function decide(id: string, decision: Decision): void {
-    void decisions.take(id, decision, { signal: requests.begin(`decision:${id}`).signal });
+  /** The rows of what waits, as the component shows them. */
+  const items = $derived(queueItems(proposals));
+  /** The helper's state, in the component's terms. */
+  const busy = $derived(new Set(decisions.busy));
+  const errors = $derived(new Map(Object.entries(decisions.refused)));
+
+  /** A button of a row: the page's own helper takes the decision, with the page's signal. */
+  function act(item: QueueItem, decision: Decision, payload?: QueuePayload): void {
+    void decisions.take(item.id, decision, { ...payload, signal: requests.begin(`decision:${item.id}`).signal });
   }
 </script>
 
@@ -204,7 +219,7 @@
     </div>
   {:else}
     <div class="canvas">
-      <Map mode="islands" {islands} onOpen={openNote} onFocus={enter} />
+      <MemoryMap mode="islands" {islands} onOpen={openNote} onFocus={enter} />
     </div>
   {/if}
   <SearchBox id={boxId} onAsk={search} />
@@ -212,51 +227,12 @@
 
 <div class="row">
   <section class="panel" aria-labelledby="waiting-title">
-    <h2 id="waiting-title">{waiting}</h2>
+    <h2 id="waiting-title">{waitingSaid}</h2>
     {#if proposals.length > 0}
-      <ul class="proposals" aria-label={t('home.proposals.label')}>
-        {#each proposals.slice(0, SHOWN) as proposal, at (proposal.id)}
-          <li>
-            <p class="name cut" dir="auto">{noteName(proposal.note)}</p>
-            <p class="meta">
-              <span class="who">{proposal.proposer}</span>
-              {#if proposal.mode === 'supersede'}<span class="what">{t('home.proposal.correction')}</span>{/if}
-            </p>
-            {#if proposal.target_text}
-              <!-- what the correction would replace: the memory's text, on its own side -->
-              <p class="was cut">{t('home.proposal.was')} <span dir="auto">{proposal.target_text}</span></p>
-            {/if}
-            {#if proposal.review_error}
-              <p class="review cut">
-                {t('home.proposal.reviewFailed')} <span lang="en" dir="auto">{proposal.review_error}</span>
-              </p>
-            {/if}
-            {#if decisions.refused[proposal.id]}
-              <!-- the server's words, as they are: English, whatever the language of the page -->
-              <p class="refused" role="alert">
-                <span lang="en">{decisions.refused[proposal.id]}</span>
-              </p>
-            {/if}
-            {#if at < FIRST}
-              <div class="acts">
-                <button
-                  type="button"
-                  class="button"
-                  disabled={decisions.isBusy(proposal.id)}
-                  aria-busy={decisions.isBusy(proposal.id)}
-                  onclick={() => decide(proposal.id, 'accept')}>{t('proposal.accept')}</button
-                >
-                <button
-                  type="button"
-                  class="button-quiet"
-                  disabled={decisions.isBusy(proposal.id)}
-                  aria-busy={decisions.isBusy(proposal.id)}
-                  onclick={() => decide(proposal.id, 'reject')}>{t('proposal.reject')}</button
-                >
-              </div>
-            {/if}
-          </li>
-        {/each}
+      <!-- the list is the page's, and its name; the rows are the component's: the first two can be decided from here -->
+      <ul class="proposals" aria-label={t('queue.list')}>
+        <QueueList items={items.slice(0, FIRST)} actions={DECIDE} {busy} {errors} onAction={act} />
+        <QueueList items={items.slice(FIRST, SHOWN)} actions={[]} {busy} {errors} onAction={act} />
       </ul>
       <a class="all" href="/queue" onclick={navigate}>{t('home.proposals.all')}</a>
     {/if}
@@ -361,66 +337,15 @@
     font-weight: 650;
   }
 
+  /* the list is the page's: what a row shows and how it waits is the
+     component's (`QueueList`) */
   .proposals {
     list-style: none;
     margin: 0;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-  }
-  .proposals li {
-    display: flex;
-    flex-direction: column;
     gap: 4px;
-  }
-  .proposals li + li {
-    padding-top: 10px;
-    border-top: 1px solid var(--line);
-  }
-  /* cut on the page after a few lines — the class does it, the text stays whole */
-  .cut {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .name {
-    margin: 0;
-    font-weight: 650;
-    overflow-wrap: anywhere;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-  .meta,
-  .was,
-  .review {
-    margin: 0;
-    color: var(--muted);
-    font-size: 12.5px;
-    overflow-wrap: anywhere;
-  }
-  /* the text a correction would replace is a note's body, and the engine's reason can be long: three lines */
-  .was,
-  .review {
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-  }
-  .what::before {
-    content: '·';
-    margin: 0 6px;
-  }
-  .refused {
-    margin: 0;
-    padding-left: 8px;
-    border-left: 3px solid var(--waiting);
-    font-size: 12.5px;
-    overflow-wrap: anywhere;
-  }
-  .acts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 4px;
   }
   .all {
     align-self: flex-start;

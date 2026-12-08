@@ -16,10 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api/client';
 import { setLang } from './i18n';
 import { router } from './router.svelte';
-import { sections } from './sections';
 import type { Capabilities } from './session.svelte';
 import { session } from './session.svelte';
 import { stubServer } from './test/server';
+import { waiting } from './waiting.svelte';
 import App from './App.svelte';
 
 /** The five sections the server of v0.7.1 says it serves. */
@@ -82,7 +82,7 @@ describe('the frame', () => {
     session.error = null;
     router.go('/');
     setLang('en');
-    delete sections.find((section) => section.id === 'queue')?.badge;
+    waiting.queue = null;
   });
 
   it('expired_screen_names_the_command', () => {
@@ -344,15 +344,61 @@ describe('the frame', () => {
     expect(screen.queryByRole('heading')).toBeNull();
   });
 
-  it('the orange dot sits on the section where something waits', () => {
+  it('the_rail_shows_the_dot_when_something_waits', async () => {
     served(ALL);
-    sections.find((section) => section.id === 'queue')!.badge = 'badge.waiting';
     render(App);
 
+    // nothing read yet: no dot
+    expect(within(screen.getByRole('link', { name: 'Queue' })).queryByRole('img')).toBeNull();
+
+    // three wait: the dot is on the entry of the Queue, and its name says how many
+    waiting.queue = 3;
+    await tick();
     const queue = screen.getByRole('link', { name: 'Queue' });
-    expect(within(queue).getByRole('img', { name: 'Something is waiting here' })).toBeTruthy();
+    expect(within(queue).getByRole('img', { name: '3 proposals are waiting here' })).toBeTruthy();
     // and nowhere else
     expect(within(screen.getByRole('link', { name: 'Home' })).queryByRole('img')).toBeNull();
+    expect(within(screen.getByRole('link', { name: 'Decisions' })).queryByRole('img')).toBeNull();
+
+    // one, in its singular
+    waiting.queue = 1;
+    await tick();
+    expect(within(queue).getByRole('img', { name: '1 proposal is waiting here' })).toBeTruthy();
+
+    // none left: the dot is gone
+    waiting.queue = 0;
+    await tick();
+    expect(within(queue).queryByRole('img')).toBeNull();
+  });
+
+  it('the rail knows where the person is inside Notes: a note is of Notes', () => {
+    served(ALL);
+    render(App);
+    /** The addresses of the entries in view — `aria-current="page"`. */
+    const inView = (): (string | null)[] =>
+      within(rail())
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('aria-current') === 'page')
+        .map((link) => link.getAttribute('href'));
+
+    expect(inView()).toEqual(['/']);
+
+    // inside a note: the entry of Notes is the one in view, and only it
+    router.go('/notes/01M96HRA5HXVPK04EKHPX9ZKP4');
+    flushSync();
+    expect(inView()).toEqual(['/notes']);
+    expect(screen.getByRole('link', { name: 'Notes' }).classList.contains('on')).toBe(true);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Note');
+
+    router.go('/notes');
+    flushSync();
+    expect(inView()).toEqual(['/notes']);
+
+    // elsewhere, the entry of Notes is no more in view than the others
+    router.go('/queue');
+    flushSync();
+    expect(inView()).toEqual(['/queue']);
+    expect(screen.getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBeNull();
   });
 
   it('a note is reached by its id', () => {

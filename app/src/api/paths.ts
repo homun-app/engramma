@@ -115,6 +115,11 @@ export const paths = {
   timeline: '/api/v1/cells/{cell}/timeline',
   notes: '/api/v1/cells/{cell}/notes',
   note: '/api/v1/cells/{cell}/notes/{id}',
+  tags: '/api/v1/cells/{cell}/tags',
+  restore: '/api/v1/cells/{cell}/notes/{id}/restore',
+  decisions: '/api/v1/cells/{cell}/decisions',
+  revertOne: '/api/v1/cells/{cell}/decisions/{op}/revert',
+  revertMany: '/api/v1/cells/{cell}/decisions/revert',
   // the server's own
   capabilities: '/api/v1/capabilities',
   updates: '/api/v1/updates',

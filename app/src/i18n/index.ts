@@ -80,3 +80,28 @@ export function dayInWords(value: string): string {
     timeZone: 'UTC',
   }).format(date);
 }
+
+/** Whether the server wrote a day (`YYYY-MM-DD`) and not an instant. */
+function isADay(value: string): boolean {
+  return value.length === 10 && value[4] === '-' && value[7] === '-';
+}
+
+/**
+ * A moment of the server in words, in the language in use — and a day
+ * stays a day: a `YYYY-MM-DD` is that very day (`dayInWords`), never an
+ * instant moved to another clock. Anything else is an instant: its day and
+ * its time, on the clock of the person. A value that is no date is given
+ * back as it is.
+ */
+export function momentInWords(value: string): string {
+  if (isADay(value)) return dayInWords(value);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(lang.current, {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}

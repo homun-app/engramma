@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from './en.json';
 import italian from './it.json';
-import { t, tCount } from './index';
+import { dayInWords, momentInWords, t, tCount } from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
 import type { Key } from './index';
 
@@ -76,6 +76,23 @@ describe('the strings of the app', () => {
       expect(Object.hasOwn(italian, key), `it · ${key}`).toBe(true);
       expect(Object.hasOwn(italian, other), `it · ${other}`).toBe(true);
     }
+  });
+
+  it('momentInWords: a day stays a day, and an instant has its hour — in the language in use', () => {
+    // a day is that very day, never an instant on another clock
+    expect(momentInWords('2026-11-30')).toBe('November 30, 2026');
+    expect(momentInWords('2026-11-30')).toBe(dayInWords('2026-11-30'));
+    // an instant: the day and the time, in the words of the language — the hour is the clock's, and how the locale
+    // joins it to the day is the locale's: neither is asserted
+    expect(momentInWords('2026-12-04T12:12:00Z')).toMatch(/^December 4, 2026\b.*\d{2}:\d{2}/);
+    expect(momentInWords('2026-12-04T12:12:00Z')).not.toContain('T');
+    // a value that is no date is given back as it is
+    expect(momentInWords('not a date')).toBe('not a date');
+
+    setLang('it');
+
+    expect(momentInWords('2026-11-30')).toBe('30 novembre 2026');
+    expect(momentInWords('2026-12-04T12:12:00Z')).toMatch(/^4 dicembre 2026\b.*\d{2}:\d{2}/);
   });
 
   it('setLang changes every string at once, keeps the choice and tells the page', () => {

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import en from './i18n/en.json';
 import italian from './i18n/it.json';
-import { groupsOf, inTheMenu, sections, takesParameters, visibleSections } from './sections';
+import { groupsOf, inTheMenu, inView, sections, takesParameters, visibleSections } from './sections';
 
 const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
 
@@ -61,6 +61,21 @@ describe('the registry of the sections', () => {
 
     // a server that serves nothing shows nothing: no section is assumed
     expect(visibleSections({ sections: [] })).toEqual([]);
+  });
+
+  it('a page reached from a section is within it: the rail marks that entry while the person is on it', () => {
+    const of = (id: string) => sections.find((section) => section.id === id)!;
+    expect(of('note').within).toBe('notes');
+
+    // a note is of Notes — and of nothing else
+    expect(inView(of('note'), of('notes'))).toBe(true);
+    expect(inView(of('note'), of('note'))).toBe(true);
+    expect(inView(of('note'), of('queue'))).toBe(false);
+    // a section is its own page
+    expect(inView(of('notes'), of('notes'))).toBe(true);
+    expect(inView(of('notes'), of('decisions'))).toBe(false);
+    // and no page is of none
+    expect(inView(null, of('notes'))).toBe(false);
   });
 
   it('the rail lists the destinations: a route with a parameter is reached from a section', () => {
