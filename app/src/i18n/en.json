@@ -26,5 +26,9 @@
   "notFound.body": "No page of the app lives at {path}.",
   "notFound.home": "Back to Home",
   "notFound.title": "There is nothing here",
-  "placeholder.body": "{name} is not built in this version yet."
+  "placeholder.body": "{name} is not built in this version yet.",
+  "unreachable.again": "Try again",
+  "unreachable.body": "Engramma is not running, or it is taking too long.",
+  "unreachable.command": "To open it again, run this command in a terminal:",
+  "unreachable.title": "The server is not answering"
 }

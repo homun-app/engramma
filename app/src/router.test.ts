@@ -95,11 +95,16 @@ describe('navigate', () => {
    * browser. jsdom cannot follow a link: when it is left, the default
    * action is taken here in its place, so nothing is printed.
    */
-  function press(href: string, options: { target?: string } & MouseEventInit = {}): boolean {
-    const { target = '', ...click } = options;
+  function press(
+    href: string,
+    options: { target?: string; download?: boolean } & MouseEventInit = {},
+  ): boolean {
+    const { target = '', download = false, ...click } = options;
     const link = document.createElement('a');
     link.href = href;
     link.target = target;
+    // `<a download>`: an attribute with no value
+    if (download) link.setAttribute('download', '');
     link.textContent = 'a link';
     document.body.append(link);
     let left = false;
@@ -137,6 +142,11 @@ describe('navigate', () => {
     expect(press('/queue', { target: '_blank' })).toBe(true);
     expect(press('https://example.invalid/')).toBe(true);
     expect(press('mailto:someone@example.invalid')).toBe(true);
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it("a link that downloads is the browser's: it saves, it does not move", () => {
+    expect(press('/queue', { download: true })).toBe(true);
     expect(window.location.pathname).toBe('/');
   });
 });

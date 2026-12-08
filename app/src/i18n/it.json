@@ -26,5 +26,9 @@
   "notFound.body": "Nessuna pagina dell'app è all'indirizzo {path}.",
   "notFound.home": "Torna alla Home",
   "notFound.title": "Qui non c'è nulla",
-  "placeholder.body": "La sezione {name} non è ancora costruita in questa versione."
+  "placeholder.body": "La sezione {name} non è ancora costruita in questa versione.",
+  "unreachable.again": "Riprova",
+  "unreachable.body": "Engramma non è in esecuzione, o ci sta mettendo troppo.",
+  "unreachable.command": "Per riaprirlo, lancia questo comando nel terminale:",
+  "unreachable.title": "Il server non risponde"
 }

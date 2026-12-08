@@ -3,13 +3,15 @@
 // The client of the API, under a `fetch` of ours: jsdom has no `fetch`,
 // and no test may reach a server. What is proved here is what the browser
 // will send — the headers, the credentials, the body — and what the
-// client does with what comes back.
+// client does with what comes back, or with nothing coming back: the
+// network that fails, the answer that runs out of time.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Capabilities } from '../session.svelte';
 import { session } from '../session.svelte';
 import { cellPath } from './cell';
 import { ApiError, api } from './client';
+import { paths } from './paths';
 
 const SESSION = '/api/v1/session';
 const CSRF = '7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4';
@@ -45,10 +47,42 @@ function headersOf(call: unknown[] | undefined): Headers {
   return new Headers((call?.[1] as RequestInit | undefined)?.headers);
 }
 
+/**
+ * A request that never comes back — and ends when its signal says so, as
+ * the browser's `fetch` does.
+ */
+function neverAnswering(): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    }),
+  );
+}
+
+/**
+ * `AbortSignal.timeout` on the clock of the test. Under vitest the
+ * `AbortSignal` is Node's, and its timeout keeps a timer of its own that
+ * no fake clock moves: here it is one of ours, on `setTimeout` — as a
+ * browser's is on the clock of the page.
+ */
+function timeoutOnTheFakeClock(): void {
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('Signal timed out', 'TimeoutError')), ms);
+    return controller.signal;
+  });
+}
+
 describe('the client of the API', () => {
   afterEach(() => {
     session.state = 'loading';
     session.capabilities = null;
+    session.error = null;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('client_sends_csrf_on_writes_only', async () => {
@@ -202,6 +236,8 @@ describe('the client of the API', () => {
     network(() => new Response('<html>502 Bad Gateway</html>', { status: 502 }));
 
     await expect(api.get('/api/v1/capabilities')).rejects.toMatchObject({ status: 0 });
+    // an answer outside the API is not the server's silence: the session stays
+    expect(session.state).toBe('ready');
 
     vi.stubGlobal(
       'fetch',
@@ -214,8 +250,158 @@ describe('the client of the API', () => {
     expect(error).toMatchObject({ code: 'NO_SERVER', status: 0 });
     // what went wrong on the road is kept
     expect((error as ApiError).cause).toBeInstanceOf(TypeError);
-    // neither is the session's end
+    // and the server that does not answer is the session's: the screen says so
+    expect(session.state).toBe('unreachable');
+    expect(session.error).toBe(error);
+  });
+
+  it('client_times_out_after_fifteen_seconds', async () => {
+    session.state = 'ready';
+    timeoutOnTheFakeClock();
+    vi.useFakeTimers();
+    neverAnswering();
+
+    let thrown: unknown = 'nothing yet';
+    api.get('/api/v1/capabilities').catch((error: unknown) => {
+      thrown = error;
+    });
+    await vi.advanceTimersByTimeAsync(14_999);
+
+    // fourteen seconds and 999 milliseconds: nothing has happened
+    expect(thrown).toBe('nothing yet');
     expect(session.state).toBe('ready');
+
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(thrown).toMatchObject({
+      code: 'TIMEOUT',
+      message: 'the server did not answer within 15 seconds',
+      status: 0,
+    });
+    expect(session.state).toBe('unreachable');
+    expect(session.error).toBe(thrown);
+
+    // on the way in too: a load that runs out of time is the server not answering
+    const loading = session.load();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await loading;
+
+    expect(session.state).toBe('unreachable');
+    expect(session.capabilities).toBeNull();
+    expect(session.error).toMatchObject({ code: 'TIMEOUT', status: 0 });
+  });
+
+  it('an answer whose body never arrives runs out of time too', async () => {
+    session.state = 'ready';
+    timeoutOnTheFakeClock();
+    vi.useFakeTimers();
+    // the head of the answer comes; the body stops half way
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(stream) {
+                  stream.enqueue(new TextEncoder().encode('{"csrf":'));
+                },
+                pull() {
+                  return new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+                  });
+                },
+              }),
+            ),
+          ),
+      ),
+    );
+
+    const call = api.get('/api/v1/capabilities').catch((caught: unknown) => caught);
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(await call).toMatchObject({ code: 'TIMEOUT', status: 0 });
+    expect(session.state).toBe('unreachable');
+  });
+
+  it('a_secondary_call_does_not_trip_the_screen', async () => {
+    session.state = 'ready';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+
+    const error: unknown = await api
+      .get('/api/v1/updates', { unreachable: false })
+      .catch((caught: unknown) => caught);
+
+    // the error is the caller's — and the session is not touched
+    expect(error).toMatchObject({ code: 'NO_SERVER', status: 0 });
+    expect(session.state).toBe('ready');
+    expect(session.error).toBeNull();
+
+    // and the same when it runs out of time
+    timeoutOnTheFakeClock();
+    vi.useFakeTimers();
+    neverAnswering();
+    const timedOut = api
+      .get('/api/v1/updates', { unreachable: false })
+      .catch((caught: unknown) => caught);
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(await timedOut).toMatchObject({ code: 'TIMEOUT', status: 0 });
+    expect(session.state).toBe('ready');
+  });
+
+  it('a caller may wait less, and may give up first', async () => {
+    session.state = 'ready';
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    network(() => answer(200, {}));
+
+    await api.get('/api/v1/capabilities', { timeoutMs: 1_000 });
+    expect(timeout).toHaveBeenLastCalledWith(1_000);
+    // fifteen seconds is what a request waits, when nothing is said
+    await api.get('/api/v1/capabilities');
+    expect(timeout).toHaveBeenLastCalledWith(15_000);
+
+    // the caller gives up first: the call ends, and nothing is said of the server
+    neverAnswering();
+    const controller = new AbortController();
+    const givenUp = api
+      .get('/api/v1/updates', { signal: controller.signal })
+      .catch((caught: unknown) => caught);
+    controller.abort();
+
+    expect(await givenUp).toMatchObject({ code: 'ABORTED', status: 0 });
+    expect(session.state).toBe('ready');
+  });
+
+  it('a load whose server is not there ends unreachable, and does not reject', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+
+    await expect(session.load()).resolves.toBeUndefined();
+
+    expect(session.state).toBe('unreachable');
+    expect(session.capabilities).toBeNull();
+    expect(session.error).toMatchObject({ code: 'NO_SERVER', status: 0 });
+  });
+
+  it('a load the server fails is unreachable too, with the message of the server', async () => {
+    network(() =>
+      answer(500, { error: { code: 'ENGINE', message: 'the engine could not open the memory' } }),
+    );
+
+    await expect(session.load()).resolves.toBeUndefined();
+
+    expect(session.state).toBe('unreachable');
+    expect(session.error).toMatchObject({
+      code: 'ENGINE',
+      message: 'the engine could not open the memory',
+      status: 500,
+    });
   });
 
   it('the_cell_path_comes_from_capabilities', async () => {
@@ -223,12 +409,13 @@ describe('the client of the API', () => {
     session.state = 'ready';
     session.capabilities = { ...CAPABILITIES, cell: 'recipes' };
 
-    expect(cellPath('notes')).toBe('/api/v1/cells/recipes/notes');
-    expect(cellPath('notes', '01M96HRA5HXVPK04EKHPX9ZKP4', 'restore')).toBe(
-      '/api/v1/cells/recipes/notes/01M96HRA5HXVPK04EKHPX9ZKP4/restore',
+    expect(cellPath(paths.overview)).toBe('/api/v1/cells/recipes/overview');
+    // a parameter is one segment, encoded: a slash in it is no slash of the address
+    expect(cellPath(paths.note, { id: '01ABC/def x' })).toBe(
+      '/api/v1/cells/recipes/notes/01ABC%2Fdef%20x',
     );
 
-    await api.get(cellPath('notes'));
+    await api.get(cellPath(paths.notes));
 
     expect(fetch_.mock.calls[0]?.[0]).toBe('/api/v1/cells/recipes/notes');
   });

@@ -3,13 +3,16 @@
 // The frame, as a person meets it: the rail follows what the server
 // serves, every entry is named for the pointer and for a reader, the
 // connection is the one the server names, the session that ended takes
-// the place of everything — and takes the focus. The session is set by
-// hand here: what it reads from the server is the client's business
-// (api/client.test.ts).
+// the place of everything — and takes the focus — and so does a server
+// that does not answer. The session is set by hand here: what it reads
+// from the server is the client's business (api/client.test.ts) — save
+// for the way out of that last screen, which is a `load()` under a
+// `fetch` of ours.
 
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from './api/client';
 import { setLang } from './i18n';
 import { router } from './router.svelte';
 import { sections } from './sections';
@@ -20,15 +23,39 @@ import App from './App.svelte';
 /** The five sections the server of v0.7.1 says it serves. */
 const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
 
+/** The capabilities as the server gives them. */
+const CAPABILITIES: Capabilities = {
+  version: '0.7.0-beta.5',
+  sections: ALL,
+  connection: { id: 'local', label: 'This Mac' },
+  cell: 'default',
+};
+
+/** The server in: JSON for the session and for what is asked of it. */
+function answering(): ReturnType<typeof vi.fn> {
+  return vi.fn((input: RequestInfo | URL) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    const body =
+      path === '/api/v1/session'
+        ? { csrf: '7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4', actor: 'user@app' }
+        : CAPABILITIES;
+    return Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+  });
+}
+
+/** The server not there: the network fails. */
+function notThere(): ReturnType<typeof vi.fn> {
+  return vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+}
+
 /** The session as `load` leaves it when the server is in. */
 function served(sectionsServed: string[], label = 'This Mac'): void {
-  const capabilities: Capabilities = {
-    version: '0.7.0-beta.5',
-    sections: sectionsServed,
-    connection: { id: 'local', label },
-    cell: 'default',
-  };
-  session.capabilities = capabilities;
+  session.capabilities = { ...CAPABILITIES, sections: sectionsServed, connection: { id: 'local', label } };
   session.state = 'ready';
 }
 
@@ -45,6 +72,7 @@ describe('the frame', () => {
   afterEach(() => {
     session.state = 'loading';
     session.capabilities = null;
+    session.error = null;
     router.go('/');
     setLang('en');
     delete sections.find((section) => section.id === 'queue')?.badge;
@@ -77,6 +105,60 @@ describe('the frame', () => {
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.textContent).toBe('The session has expired');
     expect(document.activeElement).toBe(heading);
+  });
+
+  it('a_server_that_is_not_there_is_shown', async () => {
+    served(ALL);
+    render(App);
+    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    vi.stubGlobal('fetch', notThere());
+
+    await session.load();
+    await tick();
+
+    // the screen takes the place of everything: no rail, no link, no page
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.textContent).toBe('The server is not answering');
+    // the frame that was there is gone: the heading takes the focus
+    expect(document.activeElement).toBe(heading);
+    // and the error says why, as text
+    expect(screen.getByText('the server did not answer')).toBeTruthy();
+    expect(document.title).toBe('The server is not answering · engramma');
+
+    // and its words follow the language with no reload
+    setLang('it');
+    flushSync();
+
+    expect(screen.getByText('Il server non risponde')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Riprova' })).toBeTruthy();
+
+    // the server is back, and the person tries again…
+    vi.stubGlobal('fetch', answering());
+    setLang('en');
+    flushSync();
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(session.state).toBe('ready'));
+    await tick();
+
+    // …and is back where they were: the router did not move
+    expect(window.location.pathname).toBe('/queue');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Queue');
+    expect(screen.queryByText('The server is not answering')).toBeNull();
+    expect(document.title).toBe('Queue · engramma');
+    expect(session.error).toBeNull();
+  });
+
+  it('unreachable_screen_says_what_went_wrong', () => {
+    session.fail(new ApiError('TIMEOUT', 'the server did not answer within 15 seconds', 0));
+    render(App);
+
+    // the message of the error, as it is — the title names the page
+    expect(screen.getByText('the server did not answer within 15 seconds')).toBeTruthy();
+    expect(document.title).toBe('The server is not answering · engramma');
+    // and the way in is named, as on the page of the expired session
+    expect(screen.getByText('engramma app')).toBeTruthy();
   });
 
   it('menu_follows_capabilities', () => {

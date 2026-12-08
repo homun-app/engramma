@@ -10,25 +10,43 @@
 // with it, and `onUnauthorized` is called — before the body is read,
 // whatever the body says. A write asked before the session was read is
 // refused here, before anything is sent: it is a mistake of the app, not
-// a refusal of the server. This module knows nothing of the app: the
-// session store is the one that tells it, through that hook, what the
-// end of a session is.
+// a refusal of the server.
+//
+// Every request waits fifteen seconds, and no longer. The silence of the
+// server is of two kinds — the network that fails (`NO_SERVER`) and the
+// answer that does not come in time (`TIMEOUT`) — and both call
+// `onUnreachable`, unless the call said that its silence is the page's
+// own business (`unreachable: false`). Everything else is thrown as it
+// is: the API's `code`, `message` and `status`. This module knows
+// nothing of the app: the session store is the one that tells it,
+// through those two hooks, what the end of a session is and what a
+// server that does not answer is.
+//
+// A path built from the document (`paths.ts`) brings its answer with
+// it: `api.get(cellPath(paths.overview))` is `OverviewOut`. A string
+// stays what it was — the answer is the caller's to type.
 
+import type { Address, Answer, Answering, ApiPath, Body, TypedPath, Verb } from './paths';
 import type { components } from './schema';
 
 type SessionOut = components['schemas']['SessionOut'];
 
 /** The methods of a write: everything but GET, HEAD and OPTIONS. */
-export type Method = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+export type Method = Uppercase<Exclude<Verb, 'get'>>;
 
-/** What the app asks first: the csrf of its session. */
-export const SESSION_PATH = '/api/v1/session';
+/** What the app asks first: the csrf of its session — a path of the document. */
+export const SESSION_PATH = '/api/v1/session' satisfies ApiPath;
+
+/** How long a request waits for its answer, unless the caller says otherwise. */
+export const TIMEOUT_MS = 15_000;
 
 const CSRF_HEADER = 'X-Engramma-CSRF';
 
 /**
  * A refusal — the API's (`status` is its own) or the road's (`status` is
- * `0`). `options.cause` keeps what went wrong on the road.
+ * `0`: `NO_SERVER`, `TIMEOUT`, `ABORTED`, or `BAD_ANSWER` when what
+ * answered was not the server). `options.cause` keeps what went wrong on
+ * the road.
  */
 export class ApiError extends Error {
   constructor(
@@ -42,14 +60,52 @@ export class ApiError extends Error {
   }
 }
 
+/** What a call may say about itself. */
+export interface RequestOptions {
+  /**
+   * Whether the silence of the server on this call is the session's —
+   * the screen that says the server does not answer — or the page's own
+   * business: a secondary call, whose error the page handles. The
+   * default is `true`.
+   */
+  unreachable?: boolean;
+  /** How long to wait for the answer, in milliseconds. The default is fifteen seconds. */
+  timeoutMs?: number;
+  /**
+   * A signal of the caller. When it aborts, the call ends — `ABORTED` —
+   * and nothing is said of the server: the caller gave up, not the server.
+   */
+  signal?: AbortSignal;
+}
+
 /** What the app has to say to the client: the one thing it cannot know alone. */
 export interface Api {
   /** Called when the server answers 401: the session is over. The session store sets it. */
   onUnauthorized: (() => void) | null;
+  /**
+   * Called when the server does not answer — the network failed, or the
+   * request ran out of time — with the error the call throws. The
+   * session store sets it.
+   */
+  onUnreachable: ((error: ApiError) => void) | null;
   /** Come in: read the csrf of the session and keep it for every write. */
   start(): Promise<void>;
-  get<T>(path: string): Promise<T>;
-  send<T>(method: Method, path: string, body?: unknown): Promise<T>;
+  /** Read a path of the document: what it answers comes with it. */
+  get<P extends Answering<'get'>>(path: TypedPath<P>, options?: RequestOptions): Promise<Answer<'get', P>>;
+  /** Read any other address: the answer is the caller's to type. */
+  get<T>(path: Address, options?: RequestOptions): Promise<T>;
+  /**
+   * Write to a path of the document, with a method it has: the body is
+   * the document's, and so is what it answers.
+   */
+  send<M extends Method, P extends Answering<Lowercase<M>>>(
+    method: M,
+    path: TypedPath<P>,
+    body: Body<Lowercase<M>, P>,
+    options?: RequestOptions,
+  ): Promise<Answer<Lowercase<M>, P>>;
+  /** Write to any other address: the body and the answer are the caller's. */
+  send<T>(method: Method, path: Address, body?: unknown, options?: RequestOptions): Promise<T>;
 }
 
 /** The csrf of the session: in memory, and nowhere else. */
@@ -76,35 +132,67 @@ function refusal(value: unknown): { code: string; message: string } | null {
   return typeof code === 'string' && typeof message === 'string' ? { code, message } : null;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options: RequestOptions = {},
+): Promise<T> {
   const write = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (write) {
     headers['Content-Type'] = 'application/json';
     if (csrf !== null) headers[CSRF_HEADER] = csrf;
   }
+  const { unreachable = true, timeoutMs = TIMEOUT_MS, signal } = options;
+  const deadline = AbortSignal.timeout(timeoutMs);
+
+  /**
+   * The error of a request that never came back, from what ended it: the
+   * caller's own signal (`ABORTED`, and the server is not blamed), the
+   * deadline (`TIMEOUT`), or the network (`NO_SERVER`).
+   */
+  const notAnswered = (cause: unknown): ApiError => {
+    if (signal?.aborted && !deadline.aborted) {
+      return new ApiError('ABORTED', 'the request was cancelled', 0, { cause });
+    }
+    const seconds = timeoutMs / 1000;
+    const error = deadline.aborted
+      ? new ApiError(
+          'TIMEOUT',
+          `the server did not answer within ${seconds} second${seconds === 1 ? '' : 's'}`,
+          0,
+          { cause },
+        )
+      : new ApiError('NO_SERVER', 'the server did not answer', 0, { cause });
+    if (unreachable) api.onUnreachable?.(error);
+    return error;
+  };
 
   let answer: Response;
+  let text: string;
   try {
     answer = await fetch(path, {
       method,
       headers,
       credentials: 'same-origin',
       body: write ? JSON.stringify(body ?? {}) : undefined,
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
+    // the session is over, whatever the body says: the page must not
+    // wait for it to know — and the token of that session is worth nothing now
+    if (answer.status === 401) {
+      csrf = null;
+      api.onUnauthorized?.();
+    }
+    // the body is the request too: it may be the part that never arrives
+    text = await answer.text();
   } catch (cause) {
-    throw new ApiError('NO_SERVER', 'the server did not answer', 0, { cause });
+    throw notAnswered(cause);
   }
-  // the session is over, whatever the body says: the page must not
-  // wait for it to know — and the token of that session is worth nothing now
-  if (answer.status === 401) {
-    csrf = null;
-    api.onUnauthorized?.();
-  }
-
   let value: unknown;
   try {
-    value = JSON.parse(await answer.text());
+    value = JSON.parse(text);
   } catch {
     value = undefined;
   }
@@ -120,22 +208,23 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api: Api = {
   onUnauthorized: null,
+  onUnreachable: null,
 
   async start(): Promise<void> {
     csrf = null;
     csrf = (await request<SessionOut>('GET', SESSION_PATH)).csrf;
   },
 
-  get<T>(path: string): Promise<T> {
-    return request<T>('GET', path);
+  get(path: string, options?: RequestOptions) {
+    return request<unknown>('GET', path, undefined, options);
   },
 
-  async send<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  async send(method: Method, path: string, body?: unknown, options?: RequestOptions) {
     // a write before the session was read is a mistake of the app, not
     // a refusal of the server dressed as one: said before anything is sent
     if (csrf === null) {
       throw new Error('a write before the session was read: api.start() comes first');
     }
-    return request<T>(method, path, body);
+    return request<unknown>(method, path, body, options);
   },
 };

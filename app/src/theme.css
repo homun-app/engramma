@@ -19,6 +19,12 @@
 
   /* the brand */
   --blue: light-dark(#3a5bd9, #5574e8);
+  /* a link in text. The blue of the brand is a fill and an accent: in
+     dark it is 4.48:1 on --bg and 4.25:1 on --surface, under the 4.5:1 a
+     word asks — so a link has its own, lighter there. Computed (WCAG 2.x,
+     relative luminance): light 5.47:1 on --bg and 5.71:1 on --surface;
+     dark 7.58:1 on --bg and 7.19:1 on --surface */
+  --link: light-dark(#3a5bd9, #8aa0ff);
   --paper: light-dark(#f4f1ee, #141c1b);
   --ink: light-dark(#101917, #e6eae8);
   --waiting: #e8743b;

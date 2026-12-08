@@ -2,9 +2,10 @@
 
 // The entry: the language, the theme, the frame — then the way in. The
 // session is read once, here: the client comes in and reads what the
-// server serves. A failure that is not the end of the session (the
-// server gone, an answer that is not the API's) is left on the console:
-// the frame keeps its skeleton, and nothing pretends all is well.
+// server serves. What goes wrong is the store's to say, with its state:
+// a session that ended, a server that does not answer — the frame shows
+// each of them, and nothing pretends all is well. What reaches the
+// console is what is nobody's: a mistake of the app.
 
 import { mount } from 'svelte';
 import App from './App.svelte';

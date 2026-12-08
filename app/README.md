@@ -58,12 +58,20 @@ Everything goes one way; nothing comes back.
   needs of `PageProps` and imports neither the router nor the registry to know that.
 - **The client** (`src/api/client.ts`) knows nothing of the app. The session store
   (`src/session.svelte.ts`) is the one module that knows both: it loads the session
-  through the client, and tells it — `api.onUnauthorized` — what the end of a
-  session is.
-- **The cell** (`src/api/cell.ts`): `cellPath('notes', id, 'restore')` builds a
-  path of the memory under THE cell, the one the server names in
-  `capabilities.cell`. The app never writes a cell's name by hand; a test reads
-  every file under `src` to check.
+  through the client, and tells it — `api.onUnauthorized`, `api.onUnreachable` —
+  what the end of a session is, and what a server that does not answer is.
+- **The paths** (`src/api/paths.ts`) are the document's, and nobody writes them:
+  `paths` names the ones the app uses — each a key of `paths` in `src/api/schema.d.ts`,
+  so a path the document does not have does not compile — and two builders fill
+  them: `apiPath(paths.updates)` for every path outside the memory, and `cellPath`
+  for the memory, under THE cell. What a path asks for is typed from the path
+  (`cellPath(paths.note, { id })`: a missing `id` does not compile), and the path
+  built carries its answer: `api.get(cellPath(paths.overview))` is `OverviewOut`,
+  and `api.send` takes the body the document says. `withQuery(path, { limit: 24 })`
+  appends the query, and leaves out a value that is `undefined` or `null`.
+- **The cell** (`src/api/cell.ts`): `cellPath(paths.notes)` builds a path of the
+  memory under THE cell, the one the server names in `capabilities.cell`. The app
+  never writes a cell's name by hand; a test reads every file under `src` to check.
 
 ### To add a section
 
@@ -82,10 +90,15 @@ Everything goes one way; nothing comes back.
 
 ### The session
 
-Three states, as the plan gives them: `loading` (the skeleton: the client is coming
-in and reading the capabilities), `ready`, `expired` — the server answered 401, and
-the frame shows the way in again (`engramma app`) instead of everything. A load that
-fails for any other reason stays `loading`, with the error on the console.
+Four states. `loading` (the skeleton: the client is coming in and reading the
+capabilities), `ready`, `expired` — the server answered 401, and the frame shows
+the way in again (`engramma app`) instead of everything — and `unreachable`: the
+server does not answer, because the network fails or because fifteen seconds
+passed and nothing came (every request carries that deadline). The frame shows
+a page in its place — what went wrong, and «Try again», which loads the session
+again and brings the person back on the route they were. A load the server fails
+(500 on the way in) is `unreachable` too, with the server's message. A page's
+secondary call says `{ unreachable: false }`: its silence is the page's business.
 
 ## `openapi.json` and the types
 
@@ -148,13 +161,14 @@ two files.
 | `src/App.svelte` | the frame: the rail, the connection, the page |
 | `src/sections.ts` | the registry: the one place where a section exists |
 | `src/router.svelte.ts` | the router and the navigation, on the History API |
-| `src/session.svelte.ts` | the session: `loading`, `ready`, `expired` |
-| `src/api/client.ts` | the one client of the API, `ApiError` |
+| `src/session.svelte.ts` | the session: `loading`, `ready`, `expired`, `unreachable` |
+| `src/api/client.ts` | the one client of the API, `ApiError`, the deadline of a request |
+| `src/api/paths.ts` | `paths`: the paths of the document, named — and `apiPath`, `withQuery` |
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
 | `src/i18n/` | `t`, `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme, and `.sr-only` |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Placeholder` |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder` |
 | `src/test/setup.ts` | what every test file gets: the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

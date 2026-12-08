@@ -97,7 +97,8 @@ export const router = new Router();
  * A click on a link of the app is a step in the history, no reload —
  * unless the pointer asks for a tab of its own (a modifier key, another
  * button), or the link is not of this page: a `target` other than
- * `_self`, another origin. Then the browser does what it would have done.
+ * `_self`, another origin, or a download — the browser saves it, it is
+ * no address to go to. Then the browser does what it would have done.
  */
 export function navigate(event: MouseEvent): void {
   const link = event.currentTarget;
@@ -110,6 +111,7 @@ export function navigate(event: MouseEvent): void {
     event.altKey ||
     !(link instanceof HTMLAnchorElement) ||
     (link.target !== '' && link.target !== '_self') ||
+    link.hasAttribute('download') ||
     link.origin !== location.origin
   ) {
     return;

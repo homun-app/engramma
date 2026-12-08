@@ -7,7 +7,8 @@
      connection. An entry carries its name to the pointer (a label that
      shows on hover and on focus) and to a reader (its accessible name).
      While the session loads only the skeleton is drawn; when it has
-     expired the way in takes the place of everything; an address that is
+     expired the way in takes the place of everything; when the server
+     does not answer, that page does; an address that is
      no page says so, with the way back.
      The page is handed where it is — its section, the parameters of its
      route — and every link is `navigate`'s, from the router: a step in
@@ -21,6 +22,7 @@
   import Expired from './components/Expired.svelte';
   import Icon from './components/Icon.svelte';
   import Mark from './components/Mark.svelte';
+  import Unreachable from './components/Unreachable.svelte';
   import { t } from './i18n';
   import { navigate, router } from './router.svelte';
   import { groupsOf, inTheMenu, visibleSections } from './sections';
@@ -45,17 +47,22 @@
 
   /** The title of the tab names the page that is shown, in the language in use. */
   $effect(() => {
-    const shown = session.state === 'expired'
-      ? t('expired.title')
-      : route
-        ? t(`nav.${route.section.id}`)
-        : t('notFound.title');
+    const shown =
+      session.state === 'expired'
+        ? t('expired.title')
+        : session.state === 'unreachable'
+          ? t('unreachable.title')
+          : route
+            ? t(`nav.${route.section.id}`)
+            : t('notFound.title');
     document.title = t('app.title', { section: shown });
   });
 </script>
 
 {#if session.state === 'expired'}
   <Expired />
+{:else if session.state === 'unreachable'}
+  <Unreachable />
 {:else}
   <div class="app">
     <a class="skip sr-only" href="#main">{t('app.skip')}</a>
@@ -167,7 +174,7 @@
     white-space: normal;
     border-radius: 8px;
     background: var(--surface);
-    color: var(--ink);
+    color: var(--link);
     border: 1px solid var(--line);
   }
   .group {
@@ -303,7 +310,8 @@
     margin: 0;
     color: var(--muted);
   }
+  /* a link in text is `--link`: the blue of the brand is a fill */
   .missing a {
-    color: var(--blue);
+    color: var(--link);
   }
 </style>

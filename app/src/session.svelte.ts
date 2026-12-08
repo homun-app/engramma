@@ -2,47 +2,61 @@
 
 // The session of the person, one store: `loading` until the client came
 // in and read the capabilities, `ready` with them, `expired` when the
-// server answered 401 — the frame shows the way in again. The client
-// ends the session (`expire`); `load` starts it. Anything else that goes
-// wrong on the way in is not the session's end: the store stays
-// `loading`, nothing is pretended, and the error goes back to the caller.
+// server answered 401 — the frame shows the way in again — and
+// `unreachable` when the server does not answer: it is not there, or it
+// is not there in time. The client ends the session (`expire`) and says
+// when the server falls silent (`fail`); `load` starts it again. A load
+// that fails for any other reason is the server's silence too — a 500 on
+// the way in says so with the server's own message — and is not handed
+// back: the screen says what went wrong, and offers to try again.
 //
 // The client knows nothing of the app. This is the one module that knows
 // both: it loads the session through the client, and it is the one that
-// tells the client what the end of a session is.
+// tells the client what the end of a session is, and what a server that
+// does not answer is.
 
-import { api } from './api/client';
+import { ApiError, api } from './api/client';
+import { apiPath, paths } from './api/paths';
 import type { components } from './api/schema';
 
 /** What `GET /capabilities` answers: the type is the document's. */
 export type Capabilities = components['schemas']['CapabilitiesOut'];
 
-export type SessionState = 'loading' | 'ready' | 'expired';
+/** The server does not answer: it is not there — the network fails — or not in time. */
+export type SessionState = 'loading' | 'ready' | 'expired' | 'unreachable';
 
 class Session {
   state = $state<SessionState>('loading');
   capabilities = $state<Capabilities | null>(null);
+  /** Why the server does not answer: kept with `unreachable`, and only then. */
+  error = $state<ApiError | null>(null);
 
   /**
    * Come in and read what the server serves. A 401 ends the session —
-   * the client did, before the answer was read — and is not handed back.
+   * the client did, before the answer was read — and is not handed back;
+   * nor is the server's silence: the state says so, with the error.
    */
   async load(): Promise<void> {
     this.state = 'loading';
+    this.error = null;
     try {
       await api.start();
-      const capabilities = await api.get<Capabilities>('/api/v1/capabilities');
+      const capabilities = await api.get(apiPath(paths.capabilities));
       // the session may have ended while the answer was on its way
       if (!this.ended) {
         this.capabilities = capabilities;
+        this.error = null;
         this.state = 'ready';
       }
     } catch (error) {
       this.capabilities = null;
-      // the session ended — the state says so, whatever the answer's
-      // body was, or whether it was one: nothing is left to report
+      // the session ended on the way in — the state says so, whatever
+      // the answer's body was, or whether it was one: nothing is left to report
       if (this.ended) return;
-      throw error;
+      // what the client throws is always its one shape; anything else
+      // is a mistake of the app, and goes back to the caller as it is
+      if (!(error instanceof ApiError)) throw error;
+      this.fail(error);
     }
   }
 
@@ -58,9 +72,24 @@ class Session {
   expire(): void {
     this.state = 'expired';
     this.capabilities = null;
+    this.error = null;
+  }
+
+  /**
+   * The server does not answer — on any request, in session or not:
+   * nothing it read is shown any more, and the error says why. A session
+   * that ended stays ended: the server answered then, and only coming in
+   * again changes it.
+   */
+  fail(error: ApiError): void {
+    if (this.ended) return;
+    this.state = 'unreachable';
+    this.error = error;
+    this.capabilities = null;
   }
 }
 
 export const session = new Session();
 
 api.onUnauthorized = () => session.expire();
+api.onUnreachable = (error) => session.fail(error);
