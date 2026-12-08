@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The two themes, from the same names. Light is on :root; dark is the
+   same names under the system's preference, and again under the
+   person's choice (`data-theme="dark"` on <html>, what Impostazioni
+   will set). A light chosen (`data-theme="light"`) beats the system's
+   preference by specificity: it shares the rule of :root. The dark
+   palette is written twice — a media query cannot share its rule with a
+   plain one.
+
+   The brand: the blue (its dark twin), the paper, the ink. The neutrals
+   are the ones the mockup uses. The orange is the dot of what waits.
+   Fonts are the system's: nothing is loaded. */
+
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* the brand */
+  --blue: #3a5bd9;
+  --paper: #f4f1ee;
+  --ink: #101917;
+  --waiting: #e8743b;
+
+  /* the page */
+  --bg: #fbfaf8;
+  --surface: #ffffff;
+  --line: #e6e2dc;
+  --muted: #8e9a97;
+
+  /* the rail: dark in both themes */
+  --side-bg: #101917;
+  --side-fg: #8e9a97;
+  --side-hover: rgba(244, 241, 238, 0.08);
+  --side-line: #1e2826;
+  --side-bright: #f4f1ee;
+  --on-blue: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --blue: #5574e8;
+    --paper: #141c1b;
+    --ink: #e6eae8;
+
+    --bg: #0e1413;
+    --surface: #131a19;
+    --line: #1e2826;
+    --muted: #9fb0ab;
+
+    --side-bg: #0a0f0e;
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --blue: #5574e8;
+  --paper: #141c1b;
+  --ink: #e6eae8;
+
+  --bg: #0e1413;
+  --surface: #131a19;
+  --line: #1e2826;
+  --muted: #9fb0ab;
+
+  --side-bg: #0a0f0e;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* the title of a page: one size, from the mockup */
+h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}

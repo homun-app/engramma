@@ -2,3 +2,5 @@
 *.engramma-tmp
 crates/target/
 /.caccia/
+app/node_modules/
+app/dist/
