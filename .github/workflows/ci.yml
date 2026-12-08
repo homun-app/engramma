@@ -17,6 +17,8 @@
 # the binary carries none, and the tests of `app_ui` that need it skip WITH
 # a line in the log (`ENGRAMMA_APP_UI=0`, baked by build.rs); the suites
 # that branch on it — `serve`, `english` — take their other branch there.
+# In the `app` job that skip is a RED instead (`ENGRAMMA_REQUIRE_APP_UI`):
+# a job that exists to test the interface is green only if it did.
 #
 # Every property runs, INCLUDING the ones with a declared open defect
 # (crates/engramma-core/tests/open-defects.txt): PROPTEST_RNG_SEED is fixed,

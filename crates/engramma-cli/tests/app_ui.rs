@@ -71,19 +71,21 @@ fn let_in(server: &Server) -> String {
 /// line, as the model tests' skip shows theirs.
 ///
 /// Unless the run asked for the interface: with `ENGRAMMA_REQUIRE_APP_UI`
-/// in the environment the test FAILS instead — the `app` job of `ci.yml`
-/// exists to test the binary WITH the interface, and a skip there would
-/// be the silent green. The variable is read as the test RUNS, never
-/// compiled in: an `option_env!` would freeze it into the test binary,
-/// and every later run of that binary would inherit it.
+/// set — to anything but `0`, a switch read by value as the model tests
+/// read `ENGRAMMA_SKIP_MODEL_TESTS` — the test FAILS instead, and says
+/// what asked. The `app` job of `ci.yml` exists to test the binary WITH
+/// the interface, and a skip there would be the silent green. The
+/// variable is read as the test RUNS, never compiled in: an `option_env!`
+/// would freeze it into the test binary, and every later run of that
+/// binary would inherit it.
 fn skipped(test: &str) -> bool {
     if common::carries_the_interface() {
         return false;
     }
-    if std::env::var_os("ENGRAMMA_REQUIRE_APP_UI").is_some() {
+    if std::env::var_os("ENGRAMMA_REQUIRE_APP_UI").is_some_and(|value| value != "0") {
         panic!(
-            "this run must test the interface: `app/dist/index.html` was not there \
-             when the binary was built ({test})"
+            "this run must test the interface (`ENGRAMMA_REQUIRE_APP_UI` is set): \
+             `app/dist/index.html` was not there when the binary was built ({test})"
         );
     }
     eprintln!(
@@ -121,11 +123,20 @@ fn attributes<'a>(html: &'a str, attr: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Whether an address of the page is of this origin: it starts with `/`
-/// — and not with `//`, which names another host to the browser
-/// (`//cdn.example/x.js`), whatever the scheme.
+/// Whether an address of the page is of this origin, as a BROWSER reads
+/// it. The browser drops tab, CR and LF from an address before it reads
+/// it, and over `http` it reads `\` as `/`: `/\evil.example/x.js` is
+/// `//evil.example/x.js` — another host, whatever the scheme. So: the
+/// first byte `/`, and the second neither `/` nor `\`.
 fn same_origin(address: &str) -> bool {
-    address.starts_with('/') && !address.starts_with("//")
+    // the browser drops tab, CR and LF before it reads an address
+    let mut bytes = address
+        .bytes()
+        .filter(|byte| !matches!(byte, b'\t' | b'\r' | b'\n'));
+    matches!(
+        (bytes.next(), bytes.next()),
+        (Some(b'/'), Some(next)) if next != b'/' && next != b'\\'
+    )
 }
 
 /// Whether two JSON values say the same thing: maps by key (each key of
@@ -183,6 +194,31 @@ fn kind(value: &Value) -> &'static str {
         Value::String(_) => "a string",
         Value::Array(_) => "an array",
         Value::Object(_) => "an object",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// the address, as a browser reads it — neither server nor page
+// ---------------------------------------------------------------------------
+
+/// The tripwire of the page reads an address as a browser does: `/\host`
+/// and `//host` are another host, and a tab, a CR or a LF is dropped
+/// before the address is read at all; a path of this origin is one.
+#[test]
+fn an_address_is_of_this_origin_as_a_browser_reads_it() {
+    assert!(same_origin("/assets/x.js"));
+    for (how, address) in [
+        ("a backslash is a slash", "/\\evil.example/x.js"),
+        ("two slashes name a host", "//evil.example/x.js"),
+        ("a tab is dropped first", "/\t/evil.example/x.js"),
+        (
+            "a carriage return is dropped first",
+            "/\r/evil.example/x.js",
+        ),
+        ("a newline is dropped first", "/\n/evil.example/x.js"),
+        ("another scheme", "https://engramma.example/x.js"),
+    ] {
+        assert!(!same_origin(address), "{how}: {address:?}");
     }
 }
 

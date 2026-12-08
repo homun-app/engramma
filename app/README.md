@@ -69,7 +69,9 @@ Everything goes one way; nothing comes back.
 
 1. A line in the registry: `{ id, capability, group, icon, route, component }`. The
    rail shows it when the server serves its `capability`; a route with a parameter
-   (`/notes/:id`) is a page reached from a section, not an entry of the rail.
+   (`/notes/:id`) is a page reached from a section, not an entry of the rail. And a
+   route never ends in a dotted segment: the server would answer a 404, not the
+   index — see the rules below.
 2. Its name, `nav.<id>`, in `src/i18n/en.json` **and** `src/i18n/it.json` — a
    section without a name does not compile.
 3. Its component: a `.svelte` that takes `{ section, params }: PageProps` (or a
@@ -132,7 +134,7 @@ two files.
   hashed files go there, nothing of `public/assets/`.
 - **The server answers the index only where the last stretch of the path has
   no dot** — a route of the app never ends in a dotted segment (`/notes/01ABC`,
-  never `/e/<name>`).
+  never `/notes/Dr. House`).
 
 ## Where things are
 

@@ -4,10 +4,10 @@
 //! `app/dist/` — what `npm run build` writes in `app/` — and bakes every
 //! file into the table `ASSETS`: its path, its bytes and its MIME type,
 //! the mime decided THERE, at build time, from the extension (`mime`,
-//! a file of this folder). Nothing is read from disk at runtime: the binary needs no
-//! file beside it. A binary built without `app/dist/` carries an empty
-//! table — no interface: the server answers as it always did, and `app`
-//! says so ([`available`]).
+//! a file of this folder). Nothing is read from disk at runtime: the
+//! binary needs no file beside it. A binary built without `app/dist/`
+//! carries an empty table — no interface: the server answers as it
+//! always did, and `app` says so ([`available`]).
 //!
 //! This is pure logic over a table. What a path answers is a function of
 //! the table and of the path ([`answer`]): a file of the table; the index
