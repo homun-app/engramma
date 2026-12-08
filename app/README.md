@@ -2,8 +2,10 @@
 
 One page — Svelte 5, Vite, TypeScript — that speaks **only** to the local API of
 `engramma serve` ([`docs/serve.md`](../docs/serve.md)), like every other client will.
-Its built files **will go** inside the `engramma` binary and be served from there (a
-later task): nothing to install, nothing downloaded, nothing that leaves the computer.
+Its built files go **inside the `engramma` binary**: `crates/engramma-cli/build.rs`
+bakes `app/dist/` in when the folder is there at build time, and `engramma serve` and
+`engramma app` serve them behind the session — nothing to install, nothing downloaded,
+nothing that leaves the computer. A binary built without them says it has no interface.
 
 In this version the project holds the **frame** — the rail of sections, the
 connection, the session — and one placeholder page per section: the sections arrive

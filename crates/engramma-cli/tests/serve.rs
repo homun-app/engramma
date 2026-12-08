@@ -243,6 +243,19 @@ fn stderr_of(file: &Path) -> String {
     std::fs::read_to_string(file).unwrap_or_default()
 }
 
+/// v0.7.1: what `app --no-open` says on stderr. A binary built WITHOUT
+/// the interface says where the API is; one built with it (after
+/// `npm run build` in `app/`) says nothing — the browser would open, and
+/// `--no-open` keeps it closed. The truth is the one `app` itself
+/// branches on.
+fn app_said(base: &str) -> String {
+    if common::carries_the_interface() {
+        String::new()
+    } else {
+        format!("this build has no app interface: the API is at {base}/api/v1\n")
+    }
+}
+
 /// What a second `serve` on a root says, whole: where the first is, and
 /// the two ways out.
 fn refusal(listen: &str, port: u16, pid: u32) -> String {
@@ -830,10 +843,8 @@ fn app_reuses_a_running_server() {
     );
     assert_eq!(
         said(&out),
-        format!(
-            "this build has no app interface: the API is at http://127.0.0.1:{}/api/v1\n",
-            server.port
-        )
+        app_said(&server.base),
+        "what `app` says on stderr"
     );
 
     // the way in works once: the cookie, then the refusal
@@ -868,10 +879,8 @@ fn app_starts_a_server_when_none_is_alive() {
     assert_eq!(found["port"].as_u64(), Some(u64::from(server.port)));
     assert_eq!(
         server.stderr(),
-        format!(
-            "this build has no app interface: the API is at http://127.0.0.1:{}/api/v1\n",
-            server.port
-        )
+        app_said(&server.base),
+        "what `app` says on stderr"
     );
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
@@ -1065,10 +1074,8 @@ fn serve_listens_on_ipv6_loopback() {
     );
     assert_eq!(
         said(&out),
-        format!(
-            "this build has no app interface: the API is at http://[::1]:{}/api/v1\n",
-            server.port
-        )
+        app_said(&server.base),
+        "what `app` says on stderr"
     );
 
     // a second `serve` says where it is — there, on [::1]

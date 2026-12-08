@@ -21,6 +21,7 @@ use super::device::device_label;
 use super::discovery::{self, Discovery};
 use super::router;
 use super::session::Sessions;
+use super::ui;
 
 // ---------------------------------------------------------------------------
 // the server
@@ -120,17 +121,15 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
     served
 }
 
-/// Whether this binary carries the app's interface. The plan of the app
-/// will answer it with `ui::available()`; in this build it is always
-/// `false`, and `app` says where the API is instead of opening anything.
-const APP_INTERFACE: bool = false;
-
 /// `engramma app`: the server that runs on this root is reused — a fresh
 /// way in is asked of it through [`discovery::reuse`] — or one is started
 /// here, and this process serves until it is stopped. Either way the way
-/// in is on stdout; where there is no interface, stderr says where the
-/// API is. The runtime is for a server of its own: built when there is
-/// one to start, and only then.
+/// in is on stdout, and the browser opens at it when this binary carries
+/// the interface of the app ([`super::ui::available()`]: it was built
+/// after `npm run build` in `app/`) and `--no-open` was not given. Where
+/// the binary carries none, stderr says where the API is. The runtime is
+/// for a server of its own: built when there is one to start, and only
+/// then.
 ///
 /// `cell` and `cell_name` are the cell a server of its own serves (the
 /// caller opened it BEFORE building the runtime: a read that can block
@@ -165,28 +164,30 @@ pub(crate) fn app(
     rt.block_on(run(opts, |serving| announce_app(serving, no_open)))
 }
 
-/// What `app` says once a server is up, and does: the way in on stdout;
-/// the browser at it, when this binary has the interface and `--no-open`
-/// was not given; otherwise, on stderr, where the API is.
+/// What `app` says once a server is up, and does: the way in on stdout.
+/// Where the binary carries no interface, stderr says where the API is,
+/// and nothing is opened; where it carries one, the browser opens at the
+/// way in — unless `--no-open` was given.
 fn announce_app(serving: &Serving, no_open: bool) {
     println!("app: {}", serving.entry);
-    if APP_INTERFACE && !no_open {
-        open_browser(&serving.entry);
-    }
-    if !APP_INTERFACE {
+    if !ui::available() {
         eprintln!(
             "this build has no app interface: the API is at {}",
             serving.api
         );
+        return;
+    }
+    if !no_open {
+        open_browser(&serving.entry);
     }
 }
 
 /// Open the browser at an address — `open` on macOS, `xdg-open` elsewhere
 /// — started and left alone: best effort, as `review::run` does (the
 /// address is already on stdout), with a thread that waits for the opener
-/// so it leaves no zombie behind. Unreachable in this build, where
-/// [`APP_INTERFACE`] is `false`: the one piece of this task no test
-/// reaches.
+/// so it leaves no zombie behind. No test reaches it: every test of `app`
+/// passes `--no-open` — a browser opening on the machine that runs the
+/// suite would prove nothing.
 fn open_browser(url: &str) {
     let opener = if cfg!(target_os = "macos") {
         "open"

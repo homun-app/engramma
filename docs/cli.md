@@ -1003,9 +1003,13 @@ Then it depends. A server was running: `app` ends (exit `0`) and leaves
 it running. None was: the server lives in `app`'s own process, and `app`
 ends when the server does (Ctrl-C, exit `0`).
 
-**In this build the binary carries no app interface.** `app` opens no
-browser — `--no-open` changes nothing yet — and says on stderr where the
-API is:
+**The interface of the app is inside the binary** when it was built
+after `npm run build` in `app/` — the release always is. Then `app` opens
+the browser at that address, unless `--no-open`, and the server answers
+the app at every route outside the API, behind the session
+([serve.md](serve.md)). A binary built **without** the interface opens no
+browser — `--no-open` changes nothing — and says on stderr where the API
+is:
 
 ```
 this build has no app interface: the API is at http://127.0.0.1:43110/api/v1

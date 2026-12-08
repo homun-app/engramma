@@ -21,7 +21,7 @@ use ulid::Ulid;
 
 use super::session::Sessions;
 use super::testkit::test_dir;
-use super::{State, loopback_only, router};
+use super::{State, loopback_only, router, ui};
 
 /// The port the state names: nothing binds it, every header quotes it.
 const PORT: u16 = 41_723;
@@ -619,7 +619,15 @@ async fn every_response_carries_the_closed_headers() {
         .server
         .send(Method::GET, "/api/v1/capabilities", &[])
         .await;
-    let not_found = client.server.send(Method::GET, "/no-such-route", &[]).await;
+    // a path that is not one, outside the API. Where the binary carries
+    // the interface (v0.7.1) a stranger is answered the 401 there first —
+    // nothing of the interface, not even that a path is missing — so the
+    // 404 is asked for a file that is not there, in session
+    let not_found = if ui::available() {
+        client.read("/no-such-file.txt").await
+    } else {
+        client.server.send(Method::GET, "/no-such-route", &[]).await
+    };
     // the one answer the router does not make: the fence's own
     let refused = client
         .send(
@@ -723,7 +731,14 @@ async fn what_a_session_can_travel_through_is_never_stored() {
 
     // a page that does not exist owes nothing: nobody is in, nothing travels
     let plain = client.server.send(Method::GET, "/no-such-route", &[]).await;
-    assert_eq!(plain.status, StatusCode::NOT_FOUND, "{}", plain.body);
+    // v0.7.1: with the interface inside the binary a stranger is answered
+    // the 401 there first, for the same reason
+    let expected = if ui::available() {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::NOT_FOUND
+    };
+    assert_eq!(plain.status, expected, "{}", plain.body);
     assert_eq!(plain.header("cache-control"), None);
 }
 
@@ -813,9 +828,29 @@ async fn errors_have_one_shape() {
         );
     }
     let plain = client.server.send(Method::GET, "/no-such-route", &[]).await;
-    assert_eq!(plain.status, StatusCode::NOT_FOUND, "{}", plain.body);
-    assert_eq!(plain.header("content-type"), Some("application/json"));
-    assert_eq!(plain.error(), shape("NOT_FOUND", "no such route"));
+    if ui::available() {
+        // v0.7.1: with the interface inside the binary a stranger hears
+        // the 401 of the gate first — nothing of the interface, not even
+        // that a path is missing — and in session the 404 is for a file
+        // that is not there
+        assert_eq!(plain.status, StatusCode::UNAUTHORIZED, "{}", plain.body);
+        assert_eq!(plain.header("content-type"), Some("application/json"));
+        assert_eq!(
+            plain.error(),
+            shape(
+                "UNAUTHORIZED",
+                "No session: open the address that engramma app prints"
+            )
+        );
+        let missing = client.read("/no-such-file.txt").await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.body);
+        assert_eq!(missing.header("content-type"), Some("application/json"));
+        assert_eq!(missing.error(), shape("NOT_FOUND", "no such route"));
+    } else {
+        assert_eq!(plain.status, StatusCode::NOT_FOUND, "{}", plain.body);
+        assert_eq!(plain.header("content-type"), Some("application/json"));
+        assert_eq!(plain.error(), shape("NOT_FOUND", "no such route"));
+    }
 }
 
 #[tokio::test]

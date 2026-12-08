@@ -36,7 +36,13 @@
 //!   ([`discovery`]), and a second one on the same root refuses;
 //! - **a second way in, for `engramma app`** — `POST /mint` with the
 //!   file's secret as the bearer hands out a fresh entry: no cookie is
-//!   involved, so no CSRF token is asked.
+//!   involved, so no CSRF token is asked;
+//! - **the interface of the app inside the binary** (v0.7.1) — `ui`: a
+//!   binary built after `npm run build` in `app/` carries the page and
+//!   its files, baked by `build.rs`, and answers them at every route
+//!   outside the API — behind the session like the rest (the person is
+//!   asked before a single byte of them), under this same CSP. A binary
+//!   built without it answers the 404 it always did, and `app` says so.
 //!
 //! `engramma app` ([`command::app`]) reuses the server that runs — it
 //! asks the mint on the address the file names, and takes a 200 whose url
@@ -50,10 +56,11 @@
 //! error; `discovery` — the file that says a server is there; `command` —
 //! the two subcommands, `serve` and `app`, with what they say; `device` —
 //! what this computer is called; `openapi` — the document of the API and
-//! the table of the classes. This is the shell, then: what they share —
-//! the state and what a server hands over, the builder of JSON bodies,
-//! the address a server accepts — and what holds them together, the
-//! one declaration, the router and the fence.
+//! the table of the classes; `ui` — the interface of the app as the
+//! binary carries it, and what each of its paths answers. This is the
+//! shell, then: what they share — the state and what a server hands over,
+//! the builder of JSON bodies, the address a server accepts — and what
+//! holds them together, the one declaration, the router and the fence.
 
 mod api;
 pub(crate) mod command;
@@ -62,6 +69,7 @@ pub(crate) mod discovery;
 mod error;
 mod openapi;
 mod session;
+mod ui;
 
 #[cfg(test)]
 mod testkit;
@@ -205,13 +213,17 @@ fn declared() -> OpenApiRouter<Arc<State>> {
         .merge(api::v1())
 }
 
-/// The API, behind the fence: `/enter`, `/mint` and `/api/v1/…`.
+/// The API, behind the fence: `/enter`, `/mint` and `/api/v1/…` — and,
+/// where the binary carries the interface of the app, every route of it
+/// outside the API, through the fallback.
 pub(crate) fn router(state: Arc<State>) -> Router {
     // the routes as axum's router; the document is read from the same
     // declaration by `openapi::document`
     let (router, _) = declared().split_for_parts();
     router
-        // ONE rule for the whole `/api/` — the two below ask `Person` first
+        // ONE rule for the whole `/api/` — the two below ask `Person`
+        // first; the fallback asks it first outside the API too, wherever
+        // the interface of the app answers (`ui`)
         .fallback(not_found)
         // has to stay the LAST call that touches a route, and nothing
         // before it may set a `method_not_allowed_fallback` of its own:

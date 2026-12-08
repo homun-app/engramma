@@ -24,7 +24,10 @@
 //!
 //! The handlers live in this folder; where they sit is
 //! [`super::router`]'s — the fence, where `/api/` begins, and the
-//! registration of the fallbacks, in the order the rule needs.
+//! registration of the fallbacks, in the order the rule needs. v0.7.1:
+//! outside the API the fallback is also where the interface of the app
+//! answers, when the binary carries one ([`super::ui`]) — behind the
+//! session, like everything here.
 //!
 //! v0.7.1: every handler carries its `#[utoipa::path]` — the method, the
 //! path, the parameters, the body, the answers — and [`routes`] registers
@@ -66,7 +69,7 @@ use super::error::{
 };
 use super::openapi::{self, Class, THE_CELL};
 use super::session::{self, Person};
-use super::{Serving, State, json, under_api};
+use super::{Serving, State, json, ui, under_api};
 
 /// The entry: the token in the URL is used once, exchanged for the cookie,
 /// and the address is rewritten clean.
@@ -290,12 +293,36 @@ async fn person_if_under_api(parts: &mut Parts, state: &Arc<State>) -> Result<()
 
 /// An unknown path. Under the API the person has to be in even to hear
 /// that: a stranger gets the 401, never a map of the routes.
+///
+/// v0.7.1: outside the API, the interface of the app answers where the
+/// binary carries one ([`super::ui::answers`]) — in this order. `GET`
+/// and `HEAD` alone: no route of the app writes, and another method is
+/// the 405 of a path that is there. Then the person, on EVERY path: a
+/// stranger hears the 401 of the gate for the index, a hashed file and a
+/// file that is not there alike, and learns nothing of the interface. In
+/// session, what the path answers: a file of the table, the index at
+/// every route of the app, and the 404 in the one shape for a file that
+/// is not there ([`super::ui::Answer`]). A binary built without
+/// `app/dist/` carries an empty table: no path is the interface's, and
+/// every answer outside the API is the 404 it always was.
 pub(super) async fn not_found(
     AxumState(state): AxumState<Arc<State>>,
     mut parts: Parts,
-) -> Result<ApiError, ApiError> {
+) -> Result<Response, ApiError> {
+    // the rule of the boundary first: under the API nothing changed
     person_if_under_api(&mut parts, &state).await?;
-    Ok(ApiError::not_found())
+    let path = parts.uri.path();
+    if under_api(path) {
+        return Err(ApiError::not_found());
+    }
+    let Some(what) = ui::answers(path) else {
+        return Err(ApiError::not_found());
+    };
+    if !matches!(parts.method.as_str(), "GET" | "HEAD") {
+        return Err(ApiError::wrong_method());
+    }
+    Person::from_request_parts(&mut parts, &state).await?;
+    Ok(what.into_response())
 }
 
 /// A route that exists, called with a method it does not take. Under the

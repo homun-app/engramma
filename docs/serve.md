@@ -82,7 +82,8 @@ the door against DNS rebinding.
 **Every answer is closed**: a CSP that allows nothing but the app's own
 scripts, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
 `Content-Type: application/json`, and `Cache-Control: no-store` wherever
-a session can travel.
+a session can travel. The interface of the app is closed the same way,
+with the content type of each of its files.
 
 **Who acts.** The person's decisions on the cell — deciding a proposal,
 restoring a note, cancelling one decision, changing the policy — are
@@ -157,9 +158,23 @@ cookie, and a browser attaches no bearer of its own. `app` takes the
 answer only when it is a `200` whose url is an entry token written on
 that very address.
 
-In this build the binary carries **no app interface**: `app` opens no
-browser (`--no-open` changes nothing yet) and says on stderr where the
-API is.
+**The interface of the app is inside the binary.** It is built from
+`app/` first (`npm run build` in that folder; the release does it before
+the Rust build) and `build.rs` bakes `app/dist/` into `engramma`. `app`
+opens the browser at the way in, unless `--no-open`; the server answers
+the app at every route outside the API — `/`, `/queue`, `/notes/<id>`… —
+behind the session, under the same CSP: the index is `Cache-Control:
+no-store`, the hashed files under `/assets/` are `public,
+max-age=31536000, immutable`, and a file that is not there is a `404` in
+the one shape.
+
+A binary built **without** the interface (`cargo build` with no
+`app/dist/`) carries none: `app` opens no browser — `--no-open` changes
+nothing — and says on stderr where the API is:
+
+```
+this build has no app interface: the API is at http://127.0.0.1:43110/api/v1
+```
 
 ## The routes, and who each is for
 

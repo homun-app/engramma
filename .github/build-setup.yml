@@ -1,0 +1,40 @@
+# v0.7.1: the build setup of the release workflow. The interface of the
+# app lives in `app/` and goes INSIDE the `engramma` binary: build.rs of
+# engramma-cli bakes `app/dist/` into it. The release must carry it, so
+# the interface is built here — before `dist build` runs cargo.
+#
+# cargo-dist reads this file through `github-build-setup` in
+# dist-workspace.toml and renders these steps into the
+# `build-local-artifacts` job of .github/workflows/release.yml, right
+# after the checkout and the Rust install. That file is regenerated with
+# `dist generate` and never edited by hand; hand edits go HERE, then
+# `dist generate` again.
+#
+# The format is a list of GitHub steps (cargo-dist 0.34, GithubJobStep):
+# each with a `name` — the template writes `- name:` for every step — and
+# either `uses` (with `with:`) or `run` (with `shell`, `env`); a step with
+# both `uses` and `run` is refused. Third-party actions are pinned to the
+# commit SHA, as ci.yml pins them; the version beside it is a comment
+# here and does not survive into release.yml (a YAML comment is not part
+# of the value).
+#
+# NO `working-directory`: cargo-dist 0.34.0 accepts the key on a `run`
+# step and never renders it — the template reads `working_directory`,
+# the step is serialized as `working-directory` — and the same goes for
+# `continue-on-error` and `timeout-minutes` (verified on 0.34.0: a step
+# carrying all of them renders its `run`, `shell` and `env` alone). So
+# the two commands enter `app/` themselves. When the template is fixed,
+# `cd app && ` can go back to `working-directory: app` — and nothing else
+# changes.
+
+- name: Set up Node (the version of app/.nvmrc)
+  uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+  with:
+    node-version-file: app/.nvmrc
+
+- name: Install the dependencies of the app (app/package-lock.json)
+  run: cd app && npm ci
+
+# BEFORE the cargo build of dist: build.rs bakes app/dist/ into the binary
+- name: Build the interface of the app (app/dist/)
+  run: cd app && npm run build

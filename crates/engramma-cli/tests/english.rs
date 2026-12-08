@@ -2475,17 +2475,27 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
         0,
     );
     let printed = String::from_utf8_lossy(&app.stdout);
-    let no_interface = String::from_utf8_lossy(&app.stderr);
+    let said = String::from_utf8_lossy(&app.stderr);
     let entry = format!("app: {base}/enter?token=");
     assert!(
         printed.trim().starts_with(&entry),
         "the way in `app` prints: {printed}"
     );
-    assert_eq!(
-        no_interface.trim(),
-        format!("this build has no app interface: the API is at {base}/api/v1"),
-        "what `app` says on stderr"
-    );
+    // v0.7.1: a binary built WITH the interface says nothing on stderr —
+    // `--no-open` keeps the browser closed; one built without it says
+    // where the API is. The truth is the one `app` itself branches on
+    if common::carries_the_interface() {
+        assert!(
+            said.trim().is_empty(),
+            "with the interface, `app` says nothing on stderr: {said}"
+        );
+    } else {
+        assert_eq!(
+            said.trim(),
+            format!("this build has no app interface: the API is at {base}/api/v1"),
+            "what `app` says on stderr"
+        );
+    }
     // and that way in is a real one: the status, and the cookie under its
     // own name — never nothing, which the gate would pass over unseen
     let (status, set) = let_in(&agent, printed.trim().strip_prefix("app: ").unwrap(/* t */));
@@ -2525,6 +2535,16 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     assert_eq!(status, 401, "no cookie: {body}");
     gate.text("serve · capabilities without the cookie", &body);
     let with_cookie = [("Cookie", cookie.as_str())];
+    // v0.7.1: the interface of the app, when the binary carries it — the
+    // page the way in leads to, and a route of it, read through the gate:
+    // it declares lang="en", and what a browser shows of it is English
+    if common::carries_the_interface() {
+        for path in ["/", "/queue"] {
+            let (status, _, body) = get(&agent, &format!("{base}{path}"), &with_cookie);
+            assert_eq!(status, 200, "the interface at {path}: {body}");
+            gate.html(&format!("serve · the app at {path}"), &body);
+        }
+    }
     let (status, _, body) = get(&agent, &format!("{base}/api/v1/capabilities"), &with_cookie);
     assert_eq!(status, 200, "{body}");
     gate.text("serve · capabilities", &body);
@@ -2777,13 +2797,21 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
         "the way in: {printed}"
     );
     app.stop(gate, "app · stderr");
-    let no_interface = std::fs::read_to_string(&err).unwrap_or_default();
-    assert!(
-        no_interface
-            .trim()
-            .starts_with("this build has no app interface: the API is at http://127.0.0.1:"),
-        "what `app` says on stderr: {no_interface}"
-    );
+    let said = std::fs::read_to_string(&err).unwrap_or_default();
+    // as above: nothing with the interface inside the binary, where the
+    // API is without it
+    if common::carries_the_interface() {
+        assert!(
+            said.trim().is_empty(),
+            "with the interface, `app` says nothing on stderr: {said}"
+        );
+    } else {
+        assert!(
+            said.trim()
+                .starts_with("this build has no app interface: the API is at http://127.0.0.1:"),
+            "what `app` says on stderr: {said}"
+        );
+    }
 }
 
 /// v0.7.1: the other sections of the app, on the server that

@@ -267,6 +267,29 @@ pub fn loopback_agent() -> ureq::Agent {
         .new_agent()
 }
 
+// ---------------------------------------------------------------------------
+// v0.7.1: the interface of the app, inside the binary — or not
+// ---------------------------------------------------------------------------
+
+/// v0.7.1: whether THIS binary carries the interface of the app. It is the
+/// truth `engramma app` and the server branch on (`serve::ui::available()`,
+/// which a binary exports nothing of): the build script bakes
+/// `ENGRAMMA_APP_UI` — `1` or `0` — from the same table of files it baked
+/// into the binary, and the integration tests of the package read it. A
+/// binary built without `app/dist/` carries none (`cargo build` alone);
+/// one built after `npm run build` in `app/` carries it — as the release
+/// does. The value is always there: anything else means the build script's
+/// env does not reach the tests, and the suites say so rather than assume.
+pub fn carries_the_interface() -> bool {
+    match option_env!("ENGRAMMA_APP_UI") {
+        Some("1") => true,
+        Some("0") => false,
+        other => {
+            panic!("ENGRAMMA_APP_UI is {other:?}: the build script's env does not reach this test")
+        }
+    }
+}
+
 #[cfg(test)]
 mod sweep_gate {
     /// v0.6.13 (M4): the sweeper rides at the start of the suite —

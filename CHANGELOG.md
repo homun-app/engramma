@@ -23,6 +23,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Cell::superseded_by(id)`. And `GET /api/v1/capabilities` names in
   `cell` the one cell the server serves: the app reads it there, and
   never writes `default` by hand.
+- **The interface of the app is inside the `engramma` binary.** Built
+  from `app/` before the Rust build (`npm run build`; the release does
+  it in its own build setup), it is baked in by `build.rs` and served at
+  every route outside the API — behind the session, under the same CSP,
+  which does not move: the index is `no-store`, the hashed files
+  `immutable`, a file that is not there is a `404`. `engramma app` opens
+  the browser at the way in unless `--no-open`; a binary built without
+  the interface says so, as before.
 
 ### Security
 
