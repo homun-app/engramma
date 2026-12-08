@@ -75,7 +75,10 @@ Everything goes one way; nothing comes back.
 2. Its name, `nav.<id>`, in `src/i18n/en.json` **and** `src/i18n/it.json` — a
    section without a name does not compile.
 3. Its component: a `.svelte` that takes `{ section, params }: PageProps` (or a
-   part of them) in place of the `Placeholder` the registry points to now.
+   part of them) in place of the `Placeholder` the registry points to now. A link
+   inside the page imports `navigate` from the router: the one exception to
+   «nothing comes back» above, and a harmless one — the router touches the
+   registry only inside a function, never while it loads.
 
 ### The session
 
@@ -134,7 +137,8 @@ two files.
   hashed files go there, nothing of `public/assets/`.
 - **The server answers the index only where the last stretch of the path has
   no dot** — a route of the app never ends in a dotted segment (`/notes/01ABC`,
-  never `/notes/Dr. House`).
+  never `/notes/Dr. House`). The 404 is the built server's: under `npm run dev`
+  Vite answers the index for a dotted route all the same.
 
 ## Where things are
 

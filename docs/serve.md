@@ -83,7 +83,8 @@ the door against DNS rebinding.
 scripts, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
 `Content-Type: application/json`, and `Cache-Control: no-store` wherever
 a session can travel. The interface of the app is closed the same way,
-with the content type of each of its files.
+with the content type of each of its files — and it loads no font: the
+page uses the system's, and the CSP has no `font-src`.
 
 **Who acts.** The person's decisions on the cell — deciding a proposal,
 restoring a note, cancelling one decision, changing the policy — are
