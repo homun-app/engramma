@@ -32,8 +32,10 @@ function match(pattern: string[], address: string[]): Record<string, string> | n
   // no prototype: a segment called `__proto__` would be a key, like any other
   const params: Record<string, string> = Object.create(null);
   for (const [at, piece] of pattern.entries()) {
-    if (piece.startsWith(':')) params[piece.slice(1)] = address[at];
-    else if (piece !== address[at]) return null;
+    const segment = address[at];
+    if (segment === undefined) return null;
+    if (piece.startsWith(':')) params[piece.slice(1)] = segment;
+    else if (piece !== segment) return null;
   }
   return params;
 }

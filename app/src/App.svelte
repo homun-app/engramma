@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <!-- The frame of every screen, from the mockup «Costellazione»: a narrow
-     rail of signs — the mark of the brand on top, then one entry per
-     section the server serves, in its group, the orange dot where
-     something waits — and the page under a bar that names the
+     rail of signs — the mark of the brand on top, the way home, then one
+     entry per section the server serves, in its group, the orange dot
+     where something waits — and the page under a bar that names the
      connection. An entry carries its name to the pointer (a label that
      shows on hover and on focus) and to a reader (its accessible name).
      While the session loads only the skeleton is drawn; when it has
@@ -11,8 +11,10 @@
      no page says so, with the way back.
      The page is handed where it is — its section, the parameters of its
      route — and every link is `navigate`'s, from the router: a step in
-     the history, never a reload. No style is written from here: the CSP
-     of `serve` allows none — a class, or a variable of the theme. -->
+     the history, never a reload. The first thing of the page is the way
+     to skip the rail, and the title of the tab names the page.
+     No style is written from here: the CSP of `serve` allows none — a
+     class, or a variable of the theme. -->
 
 <script lang="ts">
   import Badge from './components/Badge.svelte';
@@ -40,14 +42,25 @@
 
   /** The page of the route: in the template a capital letter is a component. */
   const Page = $derived(route?.section.component);
+
+  /** The title of the tab names the page that is shown, in the language in use. */
+  $effect(() => {
+    const shown = session.state === 'expired'
+      ? t('expired.title')
+      : route
+        ? t(`nav.${route.section.id}`)
+        : t('notFound.title');
+    document.title = t('app.title', { section: shown });
+  });
 </script>
 
 {#if session.state === 'expired'}
   <Expired />
 {:else}
   <div class="app">
+    <a class="skip sr-only" href="#main">{t('app.skip')}</a>
     <nav class="side" aria-label={t('nav.label')}>
-      <div class="brand"><Mark /></div>
+      <a class="brand" href="/" aria-label={t('app.name')} onclick={navigate}><Mark /></a>
       {#if session.state === 'loading'}
         <div class="ghost" aria-hidden="true"></div>
         <div class="ghost" aria-hidden="true"></div>
@@ -76,7 +89,7 @@
       {/if}
     </nav>
 
-    <main class="main">
+    <main class="main" id="main" tabindex="-1">
       <header class="top">
         {#if session.capabilities}
           <span class="conn" title={t('connection.thisDevice')}>
@@ -87,7 +100,7 @@
         {/if}
       </header>
       {#if session.state === 'loading'}
-        <p class="status" role="status">{t('app.loading')}</p>
+        <p class="sr-only" role="status">{t('app.loading')}</p>
         <div class="skeleton" aria-hidden="true">
           <div class="ghost line"></div>
           <div class="ghost sheet"></div>
@@ -130,8 +143,32 @@
     background: var(--side-bg);
   }
   .brand {
+    display: block;
     margin-bottom: 8px;
     line-height: 0;
+    border-radius: 7px;
+  }
+  .brand:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  /* the first thing of the page: out of sight until the keyboard reaches it */
+  .skip:focus {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    z-index: 2;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 8px 12px;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line);
   }
   .group {
     list-style: none;
@@ -222,19 +259,6 @@
     height: 7px;
     border-radius: 50%;
     background: var(--ink);
-  }
-
-  /* read, not seen: the page is busy */
-  .status {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
   }
 
   /* the skeleton */

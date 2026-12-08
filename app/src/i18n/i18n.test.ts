@@ -51,12 +51,45 @@ describe('the strings of the app', () => {
     expect(localStorage.getItem(LANG_KEY)).toBe('it');
   });
 
+  it('a hole without its parameter is left as it is', () => {
+    expect(t('placeholder.body')).toBe('{name} is not built in this version yet.');
+    expect(t('notFound.body', { name: 'a hole of another string' })).toBe(
+      'No page of the app lives at {path}.',
+    );
+    // an inherited parameter is no parameter
+    expect(t('placeholder.body', Object.create({ name: 'inherited' }))).toBe(
+      '{name} is not built in this version yet.',
+    );
+  });
+
+  it('a kept value that is no language is no choice: the system decides', async () => {
+    localStorage.setItem(LANG_KEY, 'xx');
+    vi.resetModules();
+    vi.stubGlobal('navigator', { language: 'it-IT' });
+
+    const fresh = await import('./lang.svelte');
+
+    expect(fresh.lang.current).toBe('it');
+  });
+
+  it('a storage that cannot keep the choice still lets the language change', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError');
+    });
+
+    expect(() => setLang('it')).not.toThrow();
+    expect(lang.current).toBe('it');
+    expect(document.documentElement.lang).toBe('it');
+
+    setItem.mockRestore();
+  });
+
   it("the language at the first start is the system's", async () => {
     // a fresh module: the language is read once, when the app starts
     vi.resetModules();
     vi.stubGlobal('navigator', { language: 'it-IT' });
-    const italian = await import('./lang.svelte');
-    expect(italian.lang.current).toBe('it');
+    const started = await import('./lang.svelte');
+    expect(started.lang.current).toBe('it');
 
     // a system in another language gets English
     vi.resetModules();

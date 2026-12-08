@@ -1,6 +1,8 @@
 {
   "app.loading": "Carico…",
   "app.name": "engramma",
+  "app.skip": "Vai al contenuto",
+  "app.title": "{section} · engramma",
   "badge.waiting": "Qualcosa aspetta qui",
   "connection.thisDevice": "Questo dispositivo",
   "expired.body": "Il server è stato riavviato, o la sessione è finita. Per rientrare, lancia questo comando nel terminale:",

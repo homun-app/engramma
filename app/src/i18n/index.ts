@@ -5,6 +5,11 @@
 // compile time, `i18n_keys_match` at run time — and a key is typed, so a
 // string that is not there does not compile. `t` reads the rune of the
 // language: shown in a template, a string changes with `setLang`.
+//
+// The holes are not typed. The strings come from a JSON module, and
+// TypeScript widens its values to `string`: a template-literal type
+// built on them (`{${infer Name}}`) is `never` for every key. A hole
+// without its parameter is left as it is.
 
 import en from './en.json';
 import italian from './it.json';
@@ -17,11 +22,11 @@ export type Key = keyof typeof en;
 
 const strings: Record<Lang, Record<Key, string>> = { en, it: italian };
 
-/** The string of `key`, its `{name}` holes filled from `params`. */
+/** The string of `key`, its `{name}` holes filled from `params` — a hole nobody fills stays. */
 export function t(key: Key, params?: Record<string, string | number>): string {
   const template = strings[lang.current][key];
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (hole: string, name: string) =>
-    name in params ? String(params[name]) : hole,
+    Object.hasOwn(params, name) ? String(params[name]) : hole,
   );
 }

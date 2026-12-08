@@ -3,11 +3,12 @@
 // The frame, as a person meets it: the rail follows what the server
 // serves, every entry is named for the pointer and for a reader, the
 // connection is the one the server names, the session that ended takes
-// the place of everything. The session is set by hand here: what it
-// reads from the server is the client's business (client.test.ts).
+// the place of everything — and takes the focus. The session is set by
+// hand here: what it reads from the server is the client's business
+// (api/client.test.ts).
 
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLang } from './i18n';
 import { router } from './router.svelte';
@@ -65,12 +66,26 @@ describe('the frame', () => {
     expect(screen.getByText('engramma app')).toBeTruthy();
   });
 
+  it('when the session expires the focus lands on the heading that says so', async () => {
+    served(ALL);
+    render(App);
+    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+
+    session.expire();
+    await tick();
+
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.textContent).toBe('The session has expired');
+    expect(document.activeElement).toBe(heading);
+  });
+
   it('menu_follows_capabilities', () => {
     served(['memory']);
     const memory = render(App);
 
     expect(named(within(rail()).getAllByRole('list'), 'aria-label')).toEqual(['Memory']);
     expect(named(within(rail()).getAllByRole('link'), 'aria-label')).toEqual([
+      'engramma',
       'Home',
       'Search',
       'Queue',
@@ -90,6 +105,7 @@ describe('the frame', () => {
       'System',
     ]);
     expect(named(within(nav).getAllByRole('link'), 'aria-label')).toEqual([
+      'engramma',
       'Home',
       'Search',
       'Queue',
@@ -133,6 +149,46 @@ describe('the frame', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Queue');
   });
 
+  it('the mark is the way home', async () => {
+    served(ALL);
+    render(App);
+    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+
+    const home = within(rail()).getByRole('link', { name: 'engramma' });
+    expect(home.getAttribute('href')).toBe('/');
+    await fireEvent.click(home);
+
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('the first thing of the page is the way to the content', () => {
+    served(ALL);
+    render(App);
+
+    const skip = screen.getByRole('link', { name: 'Skip to the content' });
+    expect(skip.getAttribute('href')).toBe('#main');
+    expect(document.querySelector('.app')?.firstElementChild).toBe(skip);
+    expect(document.querySelector('main')?.id).toBe('main');
+  });
+
+  it('the title of the tab names the page, in the language in use', async () => {
+    served(ALL);
+    render(App);
+    await tick();
+    expect(document.title).toBe('Home · engramma');
+
+    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    expect(document.title).toBe('Queue · engramma');
+
+    setLang('it');
+    await tick();
+    expect(document.title).toBe('Coda · engramma');
+
+    session.state = 'expired';
+    await tick();
+    expect(document.title).toBe('La sessione è scaduta · engramma');
+  });
+
   it('the connection is the one the server names, and only once it is known', () => {
     served(ALL, 'The studio Mac');
     const first = render(App);
@@ -151,7 +207,9 @@ describe('the frame', () => {
     render(App);
 
     expect(screen.getByRole('status').textContent).toBe('Loading…');
-    expect(screen.queryAllByRole('link')).toHaveLength(0);
+    // in the rail, the way home alone: no group, no entry
+    expect(within(rail()).queryByRole('list')).toBeNull();
+    expect(named(within(rail()).getAllByRole('link'), 'aria-label')).toEqual(['engramma']);
     expect(screen.queryByRole('heading')).toBeNull();
   });
 

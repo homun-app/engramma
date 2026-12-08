@@ -8,7 +8,9 @@
 //
 // A 401 ends the session before anything else happens: the token dies
 // with it, and `onUnauthorized` is called — before the body is read,
-// whatever the body says. This module knows nothing of the app: the
+// whatever the body says. A write asked before the session was read is
+// refused here, before anything is sent: it is a mistake of the app, not
+// a refusal of the server. This module knows nothing of the app: the
 // session store is the one that tells it, through that hook, what the
 // end of a session is.
 
@@ -24,14 +26,18 @@ export const SESSION_PATH = '/api/v1/session';
 
 const CSRF_HEADER = 'X-Engramma-CSRF';
 
-/** A refusal — the API's (`status` is its own) or the road's (`status` is `0`). */
+/**
+ * A refusal — the API's (`status` is its own) or the road's (`status` is
+ * `0`). `options.cause` keeps what went wrong on the road.
+ */
 export class ApiError extends Error {
   constructor(
     readonly code: string,
     message: string,
     readonly status: number,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'ApiError';
   }
 }
@@ -86,8 +92,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       credentials: 'same-origin',
       body: write ? JSON.stringify(body ?? {}) : undefined,
     });
-  } catch {
-    throw new ApiError('NO_SERVER', 'the server did not answer', 0);
+  } catch (cause) {
+    throw new ApiError('NO_SERVER', 'the server did not answer', 0, { cause });
   }
   // the session is over, whatever the body says: the page must not
   // wait for it to know — and the token of that session is worth nothing now
@@ -124,7 +130,12 @@ export const api: Api = {
     return request<T>('GET', path);
   },
 
-  send<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  async send<T>(method: Method, path: string, body?: unknown): Promise<T> {
+    // a write before the session was read is a mistake of the app, not
+    // a refusal of the server dressed as one: said before anything is sent
+    if (csrf === null) {
+      throw new Error('a write before the session was read: api.start() comes first');
+    }
     return request<T>(method, path, body);
   },
 };

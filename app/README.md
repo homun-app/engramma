@@ -1,14 +1,13 @@
 # The app of Engramma
 
-One page — Svelte 5, Vite, TypeScript — that speaks **only** to the local API
-of `engramma serve` ([`docs/serve.md`](../docs/serve.md)), like every other
-client will. Its built files go inside the `engramma` binary and are served
-from there: nothing is installed, nothing is downloaded, nothing leaves the
-computer.
+One page — Svelte 5, Vite, TypeScript — that speaks **only** to the local API of
+`engramma serve` ([`docs/serve.md`](../docs/serve.md)), like every other client will.
+Its built files **will go** inside the `engramma` binary and be served from there (a
+later task): nothing to install, nothing downloaded, nothing that leaves the computer.
 
 In this version the project holds the **frame** — the rail of sections, the
-connection, the session — and one placeholder page per section: the sections
-arrive with the next tasks.
+connection, the session — and one placeholder page per section: the sections arrive
+with the next tasks.
 
 ## What it needs
 
@@ -18,15 +17,14 @@ arrive with the next tasks.
 
 ## The commands
 
-All from this folder, after `npm ci`. `node_modules/` and `dist/` are not
-committed; `package-lock.json` is, and every dependency is pinned to an exact
-version.
+All from this folder, after `npm ci`. `node_modules/` and `dist/` are not committed;
+`package-lock.json` is, and every dependency is pinned to an exact version.
 
 | Command | What it does |
 |---|---|
 | `npm run dev` | the page in development, with the API proxied to `engramma serve` |
 | `npm test` | Vitest on jsdom: no network, no browser |
-| `npm run lint` | svelte-check (the types of the `.svelte` files included), then ESLint |
+| `npm run lint` | svelte-check (the types of the `.svelte` files included), then ESLint — type-aware on promises |
 | `npm run build` | `dist/`: `index.html` and the assets with a hash in their name |
 | `npm run openapi` | copies `openapi.json` from the server (below) |
 | `npm run api` | writes `src/api/schema.d.ts` from `openapi.json` |
@@ -40,54 +38,93 @@ version.
    `http://localhost:5173/enter?token=…`. The token is good once: when it is
    spent, `engramma app` prints a fresh one.
 
-The proxy gives every request the server's own `Origin`, as it does its `Host`:
-a write that came from `localhost:5173` would be `403 Missing or foreign
-Origin`. In the built app there is no proxy — the page and the API are the
-same origin.
+The proxy gives every request the server's own `Origin`, as it does its `Host`: a
+write that came from `localhost:5173` would be `403 Missing or foreign Origin`. In
+the built app there is no proxy — the page and the API are the same origin.
+
+## How the pieces look at each other
+
+Everything goes one way; nothing comes back.
+
+- **The registry** (`src/sections.ts`) is the one place where a section exists.
+  It imports the pages.
+- **The router** (`src/router.svelte.ts`) reads the registry to match an address,
+  and owns the navigation: `router.go(url)` and `navigate(event)`, the handler of
+  every link of the app.
+- **A page** is handed where it is: the frame renders
+  `<Page section={route.section} params={route.params} />`. A page takes what it
+  needs of `PageProps` and imports neither the router nor the registry to know that.
+- **The client** (`src/api/client.ts`) knows nothing of the app. The session store
+  (`src/session.svelte.ts`) is the one module that knows both: it loads the session
+  through the client, and tells it — `api.onUnauthorized` — what the end of a
+  session is.
+- **The cell** (`src/api/cell.ts`): `cellPath('notes', id, 'restore')` builds a
+  path of the memory under THE cell, the one the server names in
+  `capabilities.cell`. The app never writes a cell's name by hand; a test reads
+  every file under `src` to check.
+
+### To add a section
+
+1. A line in the registry: `{ id, capability, group, icon, route, component }`. The
+   rail shows it when the server serves its `capability`; a route with a parameter
+   (`/notes/:id`) is a page reached from a section, not an entry of the rail.
+2. Its name, `nav.<id>`, in `src/i18n/en.json` **and** `src/i18n/it.json` — a
+   section without a name does not compile.
+3. Its component: a `.svelte` that takes `{ section, params }: PageProps` (or a
+   part of them) in place of the `Placeholder` the registry points to now.
+
+### The session
+
+Three states, as the plan gives them: `loading` (the skeleton: the client is coming
+in and reading the capabilities), `ready`, `expired` — the server answered 401, and
+the frame shows the way in again (`engramma app`) instead of everything. A load that
+fails for any other reason stays `loading`, with the error on the console.
 
 ## `openapi.json` and the types
 
 The server describes itself: `GET /api/v1/openapi.json` is built from the same
-declaration that registers the routes, so it cannot tell of a route the router
-does not have. `npm run openapi` copies it into `openapi.json`:
+declaration that registers the routes, so it cannot tell of a route the router does
+not have. `npm run openapi` copies it into `openapi.json`:
 
 ```
 node scripts/openapi.mjs [<path to the engramma binary>]
 ```
 
-The script starts `engramma serve` on a temporary root (`engramma init` runs
-there first), spends the way in the server prints, reads the document and
-stops the server. The binary sees a `HOME` of the script's own and
-`ENGRAMMA_NO_UPDATE_CHECK=1`: the person's root is never opened and nothing is
-asked of the network. The binary is the argument, or `target/debug/engramma`
-of the repository. The copy is pretty-printed with two spaces, the keys in the
-order the server gave them.
+The script starts `engramma serve` on a temporary root (`engramma init` runs there
+first), spends the way in the server prints, reads the document and stops the
+server. The binary sees a `HOME` of the script's own and `ENGRAMMA_NO_UPDATE_CHECK=1`:
+the person's root is never opened and nothing is asked of the network — the one
+address the script fetches has to be on the loopback, or it refuses it. The binary is
+the argument, or `target/debug/engramma` of the repository. The copy is
+pretty-printed with two spaces, the keys in the order the server gave them.
 
-Then `npm run api` writes `src/api/schema.d.ts` (`openapi-typescript`): the
-types of the client and of the frame come from there —
-`components["schemas"]["CapabilitiesOut"]` and the others — and nothing is
-typed by hand twice. `openapi.json` and `src/api/schema.d.ts` are committed:
-the app is built without the binary. After a change to the routes, run both
-commands and commit the two files.
+Then `npm run api` writes `src/api/schema.d.ts` (`openapi-typescript`): the types of
+the client and of the frame come from there —
+`components["schemas"]["CapabilitiesOut"]` and the others — and nothing is typed by
+hand twice. `openapi.json` and `src/api/schema.d.ts` are committed: the app is built
+without the binary. After a change to the routes, run both commands and commit the
+two files.
 
 ## The rules the code keeps
 
-- **The CSP of `serve` closes everything.** No inline style — never a
-  `style="…"` attribute, never `style={…}` in a template; a class, or a
-  `style:prop` directive — and no `<style>` written at runtime: Vite extracts
-  every component's CSS into the stylesheet of the build. No resource from
-  outside: the fonts are the system's.
-- **The text of a note is hostile.** It enters the page as text, never as
-  markup: no `{@html}`, no `innerHTML`, no `outerHTML`, no
-  `insertAdjacentHTML` — ESLint makes each of them an error.
-- **The cell is never written by hand.** The one cell the server serves is
-  read in `capabilities.cell`; `cellPath()` in `src/api/client.ts` builds
-  every path of the memory from it. A test reads every file under `src` and
-  finds the address written by hand in none.
+- **The CSP of `serve` closes everything.** No inline style — never a `style="…"`
+  attribute, never `style={…}` in a template; a class, or a `style:prop` directive
+  — and no `<style>` written at runtime: Vite extracts every component's CSS into
+  the stylesheet of the build. No `eval`: ESLint forbids it, as it forbids the rest.
+- **The text of a note is hostile.** It enters the page as text, never as markup:
+  no `{@html}`, no `innerHTML`, no `outerHTML`, no `insertAdjacentHTML` — ESLint
+  makes each of them an error.
 - **Every visible string is in two places**, `src/i18n/en.json` and
-  `src/i18n/it.json`, under the same key: a test compares them. The language is
-  the system's at the first start, then the one kept in `localStorage`.
+  `src/i18n/it.json`, under the same key: a test compares them. The language is the
+  system's at the first start, then the one kept in `localStorage`.
 - **No network in the tests.** The client is tested under a `fetch` of ours.
+- **The theme is `light-dark()`**: each colour is written once in `src/theme.css`
+  (`--blue: light-dark(#3a5bd9, #5574e8)`) and the browser picks by the
+  `color-scheme` in force. On `:root` it is `light dark` — the system's preference
+  decides; the choice of Impostazioni will be the attribute `data-theme="light"` or
+  `"dark"` on `<html>`. `light-dark()` is baseline since 2024 (Chrome 123, Safari
+  17.5, Firefox 120): the CSS is built for those (`build.cssTarget` in
+  `vite.config.ts`), and an older browser shows the page without its colours.
 
 ## Where things are
 
@@ -96,10 +133,14 @@ commands and commit the two files.
 | `src/main.ts` | the entry: the frame, then `session.load()` |
 | `src/App.svelte` | the frame: the rail, the connection, the page |
 | `src/sections.ts` | the registry: the one place where a section exists |
-| `src/router.svelte.ts` | the router, on the History API |
+| `src/router.svelte.ts` | the router and the navigation, on the History API |
 | `src/session.svelte.ts` | the session: `loading`, `ready`, `expired` |
-| `src/api/client.ts` | the one client of the API, `ApiError`, `cellPath` |
+| `src/api/client.ts` | the one client of the API, `ApiError` |
+| `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
-| `src/i18n/` | `t`, `setLang`, and the two languages |
-| `src/theme.css` | the variables of the two themes |
+| `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
+| `src/i18n/` | `t`, `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
+| `src/theme.css` | the variables of the theme, and `.sr-only` |
 | `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Placeholder` |
+| `src/test/setup.ts` | what every test file gets: the unmount after each test, no fake left |
+| `scripts/openapi.mjs` | the copy of the OpenAPI document |

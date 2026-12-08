@@ -1,6 +1,8 @@
 {
   "app.loading": "Loading…",
   "app.name": "engramma",
+  "app.skip": "Skip to the content",
+  "app.title": "{section} · engramma",
   "badge.waiting": "Something is waiting here",
   "connection.thisDevice": "This device",
   "expired.body": "The server was restarted, or the session ended. To come in again, run this command in a terminal:",

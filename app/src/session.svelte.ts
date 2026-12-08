@@ -11,7 +11,7 @@
 // both: it loads the session through the client, and it is the one that
 // tells the client what the end of a session is.
 
-import { ApiError, api } from './api/client';
+import { api } from './api/client';
 import type { components } from './api/schema';
 
 /** What `GET /capabilities` answers: the type is the document's. */
@@ -25,7 +25,7 @@ class Session {
 
   /**
    * Come in and read what the server serves. A 401 ends the session —
-   * the client did, before handing it back — and is not handed back.
+   * the client did, before the answer was read — and is not handed back.
    */
   async load(): Promise<void> {
     this.state = 'loading';
@@ -39,7 +39,10 @@ class Session {
       }
     } catch (error) {
       this.capabilities = null;
-      if (!(error instanceof ApiError && error.status === 401)) throw error;
+      // the session ended — the state says so, whatever the answer's
+      // body was, or whether it was one: nothing is left to report
+      if (this.ended) return;
+      throw error;
     }
   }
 

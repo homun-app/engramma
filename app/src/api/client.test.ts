@@ -13,6 +13,7 @@ import { ApiError, api } from './client';
 
 const SESSION = '/api/v1/session';
 const CSRF = '7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4';
+const NO_SESSION = { error: { code: 'UNAUTHORIZED', message: 'no session' } };
 
 const CAPABILITIES: Capabilities = {
   version: '0.7.0-beta.5',
@@ -40,8 +41,8 @@ function network(route: (path: string, init?: RequestInit) => Response) {
 }
 
 /** The headers of one call, as the browser would hold them. */
-function headersOf(call: unknown[]): Headers {
-  return new Headers((call[1] as RequestInit | undefined)?.headers);
+function headersOf(call: unknown[] | undefined): Headers {
+  return new Headers((call?.[1] as RequestInit | undefined)?.headers);
 }
 
 describe('the client of the API', () => {
@@ -73,13 +74,33 @@ describe('the client of the API', () => {
       expect(headersOf(call).get('Content-Type')).toBe('application/json');
     }
     expect(post?.[1]?.body).toBe(JSON.stringify({ decision: 'accept' }));
-    // the cookie of the session travels on every call
+    // every call asks for JSON, and carries the cookie of the session
     for (const call of fetch_.mock.calls) {
+      expect(headersOf(call).get('Accept')).toBe('application/json');
       expect(call[1]?.credentials).toBe('same-origin');
     }
   });
 
   it('client_turns_401_into_expired', async () => {
+    session.state = 'ready';
+    // a body that never arrives: the session must end before it is read
+    const pending = new Response(null, { status: 401 });
+    pending.text = vi.fn(() => new Promise<string>(() => undefined));
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(pending)));
+
+    let thrown: unknown = 'nothing yet';
+    api.get('/api/v1/capabilities').catch((error: unknown) => {
+      thrown = error;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(session.state).toBe('expired');
+    // the body is still on its way, the error not thrown yet
+    expect(pending.text).toHaveBeenCalled();
+    expect(thrown).toBe('nothing yet');
+  });
+
+  it("the error of a 401 is the API's own", async () => {
     session.state = 'ready';
     network(() =>
       answer(401, {
@@ -91,32 +112,52 @@ describe('the client of the API', () => {
       .get('/api/v1/capabilities')
       .catch((caught: unknown) => caught);
 
-    // the error is the API's own, and the session is over before it is thrown
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({
       code: 'UNAUTHORIZED',
       message: 'run `engramma app` again',
       status: 401,
     });
-    expect(session.state).toBe('expired');
   });
 
-  it('the token of a session that ended is not sent again', async () => {
+  it("a 401 whose body is not the API's still ends the session, and quietly", async () => {
+    network(() => new Response('<html>sign in</html>', { status: 401 }));
+
+    await session.load();
+
+    expect(session.state).toBe('expired');
+    expect(session.capabilities).toBeNull();
+  });
+
+  it('the token of a session that ended goes with it: the next write is not sent', async () => {
     let over = false;
-    const fetch_ = network(() =>
-      over ? answer(401, { error: { code: 'UNAUTHORIZED', message: 'no session' } }) : answer(200, {}),
-    );
+    const fetch_ = network(() => (over ? answer(401, NO_SESSION) : answer(200, {})));
     await api.start();
 
     over = true;
     await api.get('/api/v1/capabilities').catch(() => undefined);
-    await api.send('POST', '/api/v1/cells/x/proposals/1/decision', {}).catch(() => undefined);
+    const error: unknown = await api
+      .send('POST', '/api/v1/cells/x/proposals/1/decision', {})
+      .catch((caught: unknown) => caught);
 
-    expect(headersOf(fetch_.mock.calls[2]).get('X-Engramma-CSRF')).toBeNull();
+    expect(fetch_.mock.calls).toHaveLength(2);
+    expect((error as Error).message).toContain('api.start()');
+  });
+
+  it('a write before the session was read is said before anything is sent', async () => {
+    const fetch_ = network(() => answer(200, {}));
+
+    const error: unknown = await api
+      .send('POST', '/api/v1/grants/x/revoke', {})
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('api.start()');
+    expect(fetch_).not.toHaveBeenCalled();
   });
 
   it('a load without a live session ends expired, and quietly', async () => {
-    network(() => answer(401, { error: { code: 'UNAUTHORIZED', message: 'no session' } }));
+    network(() => answer(401, NO_SESSION));
 
     await session.load();
 
@@ -143,7 +184,12 @@ describe('the client of the API', () => {
 
   it('any other refusal keeps its code, its message and its status', async () => {
     session.state = 'ready';
-    network(() => answer(409, { error: { code: 'CONFLICT', message: 'decided already' } }));
+    network((path) =>
+      path === SESSION
+        ? answer(200, { csrf: CSRF, actor: 'user@app' })
+        : answer(409, { error: { code: 'CONFLICT', message: 'decided already' } }),
+    );
+    await api.start();
 
     await expect(
       api.send('POST', '/api/v1/cells/x/proposals/1/decision', {}),
@@ -161,10 +207,13 @@ describe('the client of the API', () => {
       'fetch',
       vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
     );
-    await expect(api.get('/api/v1/capabilities')).rejects.toMatchObject({
-      code: 'NO_SERVER',
-      status: 0,
-    });
+    const error: unknown = await api
+      .get('/api/v1/capabilities')
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: 'NO_SERVER', status: 0 });
+    // what went wrong on the road is kept
+    expect((error as ApiError).cause).toBeInstanceOf(TypeError);
     // neither is the session's end
     expect(session.state).toBe('ready');
   });

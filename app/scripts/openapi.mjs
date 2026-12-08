@@ -11,8 +11,10 @@
 // The binary is the argument, or `target/debug/engramma` of the
 // repository: build it first (`cargo build -p engramma-cli`). For the
 // time of one read a server runs on a root of ours, under a HOME of
-// ours: the person's root is never opened, the network is never asked
-// (`ENGRAMMA_NO_UPDATE_CHECK=1`), and everything it wrote goes with it.
+// ours: the person's root is never opened, the network is never asked —
+// `ENGRAMMA_NO_UPDATE_CHECK=1` on the child, and the one address the
+// script fetches has to be on the loopback — and everything that was
+// written goes with it, on every end: a failure, Ctrl-C included.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,36 +33,64 @@ const output = resolve(scripts, '../openapi.json');
 const PATIENCE = 30_000;
 /** How long a server that was told to stop has to go, before it is killed. */
 const GRACE = 5_000;
+/** The names a way in may come from: this computer, and nothing else. */
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 // a stage of ours: the HOME the binary will see, and the root it will serve
 const stage = mkdtempSync(join(tmpdir(), 'engramma-openapi-'));
 const home = join(stage, 'home');
 const root = join(stage, 'root');
 mkdirSync(home);
+// The child sees a HOME of ours and nothing else from this machine. That
+// holds while every subcommand the script runs is the binary alone, which
+// spawns nothing: a subcommand that needed `PATH` (or any other variable
+// of the shell) would break the assumption — it would have to be said here.
 const env = { HOME: home, ENGRAMMA_NO_UPDATE_CHECK: '1' };
 
-/** The way in, from the first line the server says. */
+/** An error that says what to do when the binary is not there. */
+function notThere(error) {
+  return error?.code === 'ENOENT'
+    ? new Error('the binary is not there — build it first: cargo build -p engramma-cli')
+    : error;
+}
+
+/** The way in, from the first address the server says — refused unless it is on the loopback. */
 function wayIn(server) {
   return new Promise((settle, refuse) => {
-    let said = '';
+    let printed = '';
     let complained = '';
     const timer = setTimeout(() => {
       refuse(new Error(`the server said no way in within ${PATIENCE} ms`));
     }, PATIENCE);
     server.stdout.on('data', (chunk) => {
-      said += chunk;
-      const address = said.match(/http:\/\/\S+/);
-      if (address) {
-        clearTimeout(timer);
-        settle(address[0]);
+      printed += chunk;
+      const address = printed.match(/http:\/\/\S+/);
+      if (!address) return;
+      clearTimeout(timer);
+      // the address is fetched below: if it were anywhere but this
+      // computer, «the network is never asked» would not hold
+      let hostname;
+      try {
+        hostname = new URL(address[0]).hostname;
+      } catch {
+        hostname = null;
       }
+      if (hostname === null || !LOOPBACK.has(hostname)) {
+        refuse(new Error(`the way in is not on this computer: refused (${address[0]})`));
+        return;
+      }
+      settle(address[0]);
     });
     server.stderr.on('data', (chunk) => {
       complained += chunk;
     });
     server.on('error', (error) => {
       clearTimeout(timer);
-      refuse(new Error(`the binary did not start: ${error.message}`));
+      refuse(
+        error.code === 'ENOENT'
+          ? notThere(error)
+          : new Error(`the binary did not start: ${error.message}`),
+      );
     });
     server.on('exit', (code, signal) => {
       clearTimeout(timer);
@@ -88,16 +118,33 @@ function stop(server) {
 }
 
 let server = null;
+let interrupted = false;
+
+// Ctrl-C: the server stops, and the flow unwinds by itself — the server's
+// end refuses the wait it is in, the `finally` takes the stage away — and
+// ends as a terminal expects (130). Should it not unwind within the grace,
+// the stage is taken away here and the end is cut.
+process.on('SIGINT', () => {
+  interrupted = true;
+  process.exitCode = 130;
+  if (server) server.kill('SIGTERM');
+  setTimeout(() => {
+    rmSync(stage, { recursive: true, force: true });
+    process.exit(130);
+  }, GRACE).unref();
+});
+
 try {
   const init = spawnSync(binary, ['--root', root, 'init'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
   });
-  if (init.error) throw init.error;
+  if (init.error) throw notThere(init.error);
   if (init.status !== 0) {
     throw new Error(`init ended with ${init.status}: ${init.stderr.trim()}`);
   }
+  if (interrupted) throw new Error('interrupted');
 
   server = spawn(binary, ['--root', root, 'serve'], {
     env,
@@ -137,8 +184,9 @@ try {
       `from engramma ${document.info.version} — ${relative(process.cwd(), output)}`,
   );
 } catch (error) {
-  console.error(`openapi: ${error.message}`);
-  process.exitCode = 1;
+  // after a Ctrl-C the error is only the consequence of the server's end
+  console.error(interrupted ? 'openapi: interrupted' : `openapi: ${error.message}`);
+  process.exitCode = interrupted ? 130 : 1;
 } finally {
   if (server) await stop(server);
   rmSync(stage, { recursive: true, force: true });

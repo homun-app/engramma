@@ -9,10 +9,8 @@ import Badge from './Badge.svelte';
 
 describe('Badge', () => {
   it('is an image whose name says what waits', () => {
-    const { container } = render(Badge, { label: '3 proposals wait' });
+    render(Badge, { label: '3 proposals wait' });
 
-    const dot = screen.getByRole('img', { name: '3 proposals wait' });
-    expect(dot.textContent).toBe('');
-    expect(container.contains(dot)).toBe(true);
+    expect(screen.getByRole('img', { name: '3 proposals wait' }).textContent).toBe('');
   });
 });
