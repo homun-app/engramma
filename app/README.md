@@ -56,7 +56,17 @@ Everything goes one way; nothing comes back.
   every link of the app. The query of the address lives here too (`router.query`),
   and is handed to the page with the path: a page never reads `window.location`.
   `go(url, { replace: true })` writes the entry in place, for a box a person types
-  in; every link and every Enter push.
+  in and for a line that moves; every link and every Enter push.
+- **The Search** (`src/sections/Search.svelte`) is one page, and its address says
+  which way it is. `/search` is the islands, the memory from far.
+  `/search?island=<tag:<key> | type:<key>>` is an island opened: its notes around it
+  and beside it, asked by its tag or by its type — and, being in the address, Back
+  closes it. `/search?q=…&at=…` is a question — `at` an RFC 3339 instant in UTC, the
+  memory as it stood then; the line of time writes it in place, and the notes are
+  judged faded at that day, not at today. `/search?focus=…&depth=…` is a focus and
+  its neighbours, one to three steps out; a click on a node pushes the next focus,
+  so Back returns to the one before. An empty or a blank question is no question:
+  the box goes back to the islands, and no empty text is ever asked.
 - **A page** is handed where it is: the frame renders
   `<Page section={route.section} params={route.params} query={route.query} />`.
   A page takes what it needs of `PageProps` and imports neither the router nor
@@ -92,9 +102,10 @@ Everything goes one way; nothing comes back.
    section without a name does not compile.
 3. Its component: a `.svelte` that takes `{ section, params, query }: PageProps` (or
    a part of them) in place of the `Placeholder` the registry points to now. A link
-   inside the page imports `navigate` from the router: the one exception to
-   «nothing comes back» above, and a harmless one — the router touches the
-   registry only inside a function, never while it loads.
+   inside the page imports `navigate` from the router, and the Home reads a
+   section's capability from the registry: the two exceptions to «nothing comes
+   back» above, and harmless ones — both are touched only inside a function,
+   never while a module loads.
 
 ### The session
 
@@ -160,16 +171,35 @@ two files.
   `src/i18n/it.json`, under the same key: a test compares them. The language is the
   system's at the first start, then the one kept in `localStorage`. A count is
   two keys, `<key>.one` and `<key>.other`, and `tCount` picks one.
-- **The map is Svelte's SVG.** `d3-force` gives the positions and nothing else —
-  no d3-selection, no d3-zoom — run to its end at once (`src/lib/layout.ts`): no
-  timer is left on the main thread, and the same graph gives the same positions.
-  A node is a button a reader reaches, named by its whole name; a position is an
-  attribute, never a style.
+- **The map is Svelte's SVG.** `d3-force` gives the forces and nothing else — no
+  d3-selection, no d3-zoom, not its simulation — and the integrator of `tick()` is
+  ours (`src/lib/layout.ts`): the layout runs to its end at once, no timer is
+  started and none is left on the main thread (a test under a fake clock holds it),
+  and the same graph gives the same positions. The map is ONE stop of the keyboard:
+  the node that holds the stop is the centre (or the first node), the arrow keys
+  move it to the nearest node on that side, Home and End to the first and the last,
+  Enter and Space open as a click does; the list beside stays the keyboard's way to
+  the notes. A node that can be operated is a button a reader hears by its whole
+  name; a position is an attribute, never a style. What no longer holds is faded by
+  colour, never by an opacity — a text under an opacity loses the contrast it was
+  given.
+- **A day is whole.** The engine holds a note to the end of the last day it names:
+  `2026-12-08` is past from `2026-12-09T00:00Z` on. And what no longer holds is
+  judged at the day viewed, never at today by itself: `isPast(value, now)` takes the
+  day, and the page hands it — that of the address, or now — to the builders of the
+  graph (`lib/graph.ts`) and to the cards. The builders are pure: nothing in them
+  reads the clock.
+- **A limit of the API:** a step of a walk names no note. A `note:<id>` node is named
+  by its note when that note is among the notes about the entity — the timeline the
+  page already holds (`neighborsGraph(walk, named)`); two steps out and further it
+  usually is not, and the node stays the eight characters of its id. Only the API
+  could name the rest (a `title` on a step).
 - **No network in the tests.** The client is tested under a `fetch` of ours; the
   pages under the one fake server, `src/test/server.ts` (`stubServer`), which
   answers by path and by query and is named by the constants as the app is. A
   literal address of the API is a lint error everywhere outside `src/api/` and
-  that file.
+  that file — in the code and in the markup of a component (`<a href="/api/v1/…">`
+  is an attribute's `SvelteLiteral`, and it is caught too).
 - **A page aborts its own requests** (`src/lib/requests.ts`): each carries the
   signal of the page, a newer request supersedes the older, and none outlives it.
 - **The theme is `light-dark()`**: each colour is written once in `src/theme.css`
@@ -201,11 +231,11 @@ two files.
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
-| `src/i18n/` | `t`, `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
+| `src/i18n/` | `t`, `tCount` (a count, in its plural), `dayInWords` (a day in words), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme, `.sr-only`, and the two buttons |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, three ways — the address decides) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws), `layout.ts` (`d3-force`, run to its end at once), `address.ts` (the query of an address, read and written), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision), `fixtures.ts` (the fake answers of the tests) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `fixtures.ts` (the fake answers of the tests) |
 | `src/test/server.ts` | the one fake server of the tests |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `Timeline`, `NoteCard` |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard` |
 | `src/test/setup.ts` | what every test file gets: the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |
