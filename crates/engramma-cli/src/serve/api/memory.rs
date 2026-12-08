@@ -492,7 +492,7 @@ fn resolve(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
     path = "/api/v1/cells/{cell}/notes/{id}",
     operation_id = "note",
     summary = "A note by its id, with its story",
-    description = "The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is deleted.",
+    description = "The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is no longer a living one — quarantined or deleted.",
     params(
         ("cell" = String, Path, description = THE_CELL),
         ("id" = String, Path, description = "The note's id: the whole ULID, or a prefix or a suffix of at least four characters (the eight the app shows)."),
@@ -535,7 +535,8 @@ struct NoteDetailOut {
     note: NoteOut,
     history: Vec<VersionOut>,
     /// The id of the note that corrected this one: a ULID. `null` when
-    /// nobody did, and when the note that did is deleted.
+    /// nobody did, and when the note that did is no longer a living one
+    /// — quarantined or deleted.
     superseded_by: Option<String>,
 }
 

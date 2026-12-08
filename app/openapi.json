@@ -975,7 +975,7 @@
           "person-or-tool"
         ],
         "summary": "A note by its id, with its story",
-        "description": "The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is deleted.",
+        "description": "The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is no longer a living one — quarantined or deleted.",
         "operationId": "note",
         "parameters": [
           {
@@ -3278,7 +3278,7 @@
               "string",
               "null"
             ],
-            "description": "The id of the note that corrected this one: a ULID. `null` when\nnobody did, and when the note that did is deleted."
+            "description": "The id of the note that corrected this one: a ULID. `null` when\nnobody did, and when the note that did is no longer a living one\n— quarantined or deleted."
           }
         }
       },

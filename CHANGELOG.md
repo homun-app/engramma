@@ -19,10 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`superseded_by` on a note, and `cell` in the capabilities.** `GET
   /api/v1/cells/{cell}/notes/{id}` answers the id of the note that
   corrected the one asked for — `null` when nobody did, or when that
-  note is deleted — through the engine's new read
-  `Cell::superseded_by(id)`. And `GET /api/v1/capabilities` names in
-  `cell` the one cell the server serves: the app reads it there, and
-  never writes `default` by hand.
+  note is no longer a living one, quarantined or deleted — through the
+  engine's new read `Cell::superseded_by(id)`. And
+  `GET /api/v1/capabilities` names in `cell` the one cell the server
+  serves: the app reads it there, and never writes `default` by hand.
 - **The interface of the app is inside the `engramma` binary.** Built
   from `app/` before the Rust build (`npm run build`; the release does
   it in its own build setup), it is baked in by `build.rs` and served at

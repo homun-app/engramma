@@ -4392,20 +4392,24 @@ impl Cell {
     /// correction still waiting in the queue names nothing, and so does
     /// a faded note — a `valid_to` of its own, nobody's correction.
     ///
-    /// The visibility is the bin's, in both its halves. The note asked
-    /// for answers as [`Cell::get`] answers it: an id that is no row of
-    /// `notes` is [`CellError::NoteNotFound`], and so is the bin's COPY
-    /// (an OPEN conflict copy whose original holds a lapide) — the arm
-    /// of [`bin::not_in_bin`] verbatim, read in the SAME statement; a
-    /// tombstone is asked and answered, as `get` and [`Cell::history`]
-    /// read it. And the bin is never NAMED: a correction stands as a
-    /// candidate only while its own row passes [`bin::not_in_bin`] — a
-    /// deleted new side is not an answer (its row stays: a lapide is no
-    /// purge), and a purged one has no row left. More than one correction
-    /// can stand on a note: the queue refuses to accept a correction of a
-    /// target that stands superseded already ([`CellError::StaleTarget`]),
-    /// [`Cell::supersede`] has no such rule — two closings, two rows. The
-    /// greatest ULID is the answer: the newest.
+    /// The asked side keeps the bin's visibility, the named side takes
+    /// the home's. The note asked for answers as [`Cell::get`] answers
+    /// it: an id that is no row of `notes` is [`CellError::NoteNotFound`],
+    /// and so is the bin's COPY (an OPEN conflict copy whose original
+    /// holds a lapide) — the arm of [`bin::not_in_bin`] verbatim, read in
+    /// the SAME statement; a tombstone is asked and answered, as `get`
+    /// and [`Cell::history`] read it. A correction is an answer only
+    /// while it is a LIVING note — as [`Cell::overview`] and
+    /// [`Cell::islands`] count the living ones, through their one text
+    /// ([`overview::living_notes`]) — so the app is never handed a link
+    /// to a note the API does not list: a new side in quarantine is never
+    /// named, nor a deleted one (its row stays: a lapide is no purge),
+    /// nor the bin's copy; a purged one has no row left. More than one
+    /// correction can stand on a note: the queue refuses to accept a
+    /// correction of a target that stands superseded already
+    /// ([`CellError::StaleTarget`]), [`Cell::supersede`] has no such rule
+    /// — two closings, two rows. Of the living ones, the greatest ULID is
+    /// the answer: the newest.
     ///
     /// # Errors
     /// [`CellError::NoteNotFound`] when missing or in the bin (the copy);
@@ -4416,9 +4420,9 @@ impl Cell {
         let id_str = id.to_string();
         // ONE plain read: the asked note's row, with the bin's copy arm
         // as a computed column — the words of `get`'s read — and the
-        // newest correction as the other. No row: the note is not there
-        // (`.optional()`, so a failing read stays a `Db` error and is
-        // never dressed as a missing note)
+        // newest LIVING correction as the other. No row: the note is not
+        // there (`.optional()`, so a failing read stays a `Db` error and
+        // is never dressed as a missing note)
         let mut read = inner.conn.prepare_cached(&format!(
             "SELECT EXISTS(SELECT 1 FROM conflict_copies cc
                            JOIN notes o ON o.id = cc.original_id
@@ -4428,7 +4432,7 @@ impl Cell {
                      WHERE s.old_id = n.id AND {}
                      ORDER BY s.new_id DESC LIMIT 1)
               FROM notes n WHERE n.id = ?1",
-            bin::not_in_bin("c")
+            overview::living_notes("c")
         ))?;
         let row: Option<(bool, Option<String>)> = read
             .query_row([&id_str], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -6266,6 +6270,35 @@ mod tests {
 
         cell.delete_note(&new.id, "tester").unwrap(/* test-only */);
         assert_eq!(cell.superseded_by(&old.id).unwrap(/* test-only */), None);
+    }
+
+    /// v0.7.1: a correction is an answer only while it is a LIVING note
+    /// — as the overview and the islands count them. A new side in
+    /// quarantine is never named: the app would link to a note the API
+    /// does not list. And the link is back when the note is living
+    /// again: the rule reads the state, not an event.
+    #[test]
+    fn superseded_by_never_names_a_quarantined_note() {
+        let (_d, cell) = test_cell();
+        let old = note(1, "Claudio abita a Roma");
+        let new = note(2, "Claudio abita a Milano");
+        cell.put_note(&old, "tester").unwrap(/* test-only */);
+        cell.supersede(&old.id, &new, None, "tester")
+            .unwrap(/* test-only */);
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(new.id)
+        );
+
+        cell.set_status(&new.id, Status::Quarantined, "tester")
+            .unwrap(/* test-only */);
+        assert_eq!(cell.superseded_by(&old.id).unwrap(/* test-only */), None);
+
+        cell.confirm(&new.id, "tester").unwrap(/* test-only */);
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(new.id)
+        );
     }
 
     /// v0.7.1: should two corrections stand on one note, the greatest

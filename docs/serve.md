@@ -252,8 +252,8 @@ from MCP, never from a tool, never from a remote page (DESIGN § 8.5).
   id (`GET …/notes/{id}`, marked by its `status`), or found again with
   `at`. The note read by id carries the link to the one that corrected
   it — `superseded_by`, the engine's `Cell::superseded_by(id)`: the
-  newest correction when more than one stands, and `null` when that
-  note is deleted.
+  newest living correction when more than one stands, and `null` when
+  the note that did is no longer a living one — quarantined or deleted.
 - **The bulk revert is signed `user@bulk-revert`.** For real,
   `POST …/decisions/revert` undoes many decisions in one operation and
   the engine fixes that actor; the single revert, `POST

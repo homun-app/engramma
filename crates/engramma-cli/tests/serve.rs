@@ -1815,6 +1815,50 @@ fn a_note_detail_names_the_note_that_replaced_it() {
 }
 
 #[test]
+fn a_note_detail_names_nobody_while_the_replacement_is_in_quarantine() {
+    let stage = Stage::new();
+    let cell = bare(&stage);
+    let old = note("Claudio lives in Rome.", &[], "cli");
+    cell.put_note(&old, "test").unwrap(/* t */);
+    let mut new = note("Claudio lives in Milan.", &[], "cli");
+    new.supersedes = vec![old.id];
+    new.valid_from = Some(Validity::parse("2026-06-01").unwrap(/* t */));
+    cell.supersede(&old.id, &new, None, "test").unwrap(/* t */);
+    // the correction is no living note now: it is in quarantine, where
+    // the notes the app lists are not. A status is the person's act
+    // alone (`gestisci`: no agent holds it), so the hand is the app's
+    let app_hand = "user@app";
+    cell.set_status(&new.id, Status::Quarantined, app_hand)
+        .unwrap(/* t */);
+
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+
+    // the closing stands — the old note is read by id, superseded, its
+    // validity closed — and the correction, read in its turn, still
+    // declares it. But a correction is named only while it is a living
+    // note: the key is THERE, `null`, as when nobody corrected the note
+    let faded = app.get(&format!("{API}/notes/{}", old.id)).json();
+    assert_eq!(faded["note"]["status"], "superseded", "{faded}");
+    assert_eq!(faded["note"]["valid_to"], "2026-06-01", "{faded}");
+    assert_eq!(
+        faded.get("superseded_by"),
+        Some(&Value::Null),
+        "a correction in quarantine is not named ({faded})"
+    );
+    let held = app.get(&format!("{API}/notes/{}", new.id)).json();
+    assert_eq!(held["note"]["status"], "quarantined", "{held}");
+    assert_eq!(
+        held["note"]["supersedes"],
+        serde_json::json!([old.id.to_string()]),
+        "{held}"
+    );
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
 fn neighbors_depth_is_capped() {
     let stage = Stage::new();
     let server = Server::start(&stage, "serve", &[]);

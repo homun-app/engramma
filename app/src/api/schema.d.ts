@@ -210,7 +210,7 @@ export interface paths {
         };
         /**
          * A note by its id, with its story
-         * @description The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is deleted.
+         * @description The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is no longer a living one — quarantined or deleted.
          */
         get: operations["note"];
         put?: never;
@@ -954,7 +954,8 @@ export interface components {
             note: components["schemas"]["NoteOut"];
             /**
              * @description The id of the note that corrected this one: a ULID. `null` when
-             *     nobody did, and when the note that did is deleted.
+             *     nobody did, and when the note that did is no longer a living one
+             *     — quarantined or deleted.
              */
             superseded_by?: string | null;
         };
