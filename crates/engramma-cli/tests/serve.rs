@@ -1766,6 +1766,48 @@ fn search_at_shows_the_past() {
 }
 
 #[test]
+fn a_note_detail_names_the_note_that_replaced_it() {
+    let stage = Stage::new();
+    let cell = bare(&stage);
+    let old = note("Claudio lives in Rome.", &[], "cli");
+    cell.put_note(&old, "test").unwrap(/* t */);
+    let mut new = note("Claudio lives in Milan.", &[], "cli");
+    new.supersedes = vec![old.id];
+    new.valid_from = Some(Validity::parse("2026-06-01").unwrap(/* t */));
+    cell.supersede(&old.id, &new, None, "test").unwrap(/* t */);
+
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+
+    // the old note, read by id, names the one that corrected it: a whole
+    // id, as the API writes ids — the search of the present does not
+    // show it, the detail says where the fact went
+    let faded = app.get(&format!("{API}/notes/{}", old.id));
+    assert_eq!(faded.status, 200, "{}", faded.body);
+    let faded = faded.json();
+    assert_eq!(faded["note"]["id"], old.id.to_string(), "{faded}");
+    assert_eq!(faded["note"]["status"], "superseded", "{faded}");
+    assert_eq!(faded["superseded_by"], new.id.to_string(), "{faded}");
+    // the correction, read in its turn: it names the notes it replaced
+    // in `supersedes`, and nobody replaced IT — the key is THERE, `null`
+    // (`.get`: a missing key would read as `null` all the same)
+    let correction = app.get(&format!("{API}/notes/{}", new.id)).json();
+    assert_eq!(
+        correction["note"]["supersedes"],
+        serde_json::json!([old.id.to_string()]),
+        "{correction}"
+    );
+    assert_eq!(
+        correction.get("superseded_by"),
+        Some(&Value::Null),
+        "the key is always there: null when nobody corrected the note ({correction})"
+    );
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
 fn neighbors_depth_is_capped() {
     let stage = Stage::new();
     let server = Server::start(&stage, "serve", &[]);
@@ -1851,6 +1893,48 @@ fn other_cells_are_not_found() {
     let stranger = get(&format!("{}/api/v1/cells/ricette/proposals", server.base));
     stranger.refusal(401, "UNAUTHORIZED");
 
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn capabilities_name_the_cell_served() {
+    // a root with a second cell: the server that serves IT names it —
+    // the cell of the routes, read off the server, not a word written
+    // by hand
+    let stage = Stage::new();
+    let created = stage.run(&["cell", "create", "ricette"]);
+    assert!(
+        created.status.success(),
+        "`cell create` ended with {:?}: {}",
+        created.status,
+        said(&created)
+    );
+    let server = Server::start(&stage, "serve", &["--cell", "ricette"]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let value = app.get("/api/v1/capabilities").json();
+    assert_eq!(value["cell"], "ricette", "{value}");
+    // and it IS the cell served: the memory answers under that name, and
+    // `default` is not this server's to speak of
+    assert_eq!(
+        app.get("/api/v1/cells/ricette/overview").status,
+        200,
+        "the cell `capabilities` names is the cell served"
+    );
+    assert_eq!(
+        app.get("/api/v1/cells/default/overview")
+            .refusal(404, "NOT_FOUND"),
+        "no such cell"
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+
+    // the same root, served as the default cell: the name follows
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let value = app.get("/api/v1/capabilities").json();
+    assert_eq!(value["cell"], "default", "{value}");
+    assert_eq!(app.get(&format!("{API}/overview")).status, 200);
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }
 

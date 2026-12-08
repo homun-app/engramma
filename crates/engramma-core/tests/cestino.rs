@@ -433,6 +433,10 @@ const READS_THE_NOTES: &[&str] = &[
     // and groups), so the bin's copy must be in neither
     "overview",
     "islands",
+    // v0.7.1: the link from an old note to the one that corrected it —
+    // a read by id that speaks two notes (the asked one and its
+    // correction): the bin's copy is neither
+    "superseded_by",
 ];
 
 /// The contract: the copy of a deleted note appears NOWHERE. Each check
@@ -478,6 +482,27 @@ fn the_bin_copy_appears_in_no_public_read() {
     // nothing, and its own preview says so
     walked.push("purge_preview");
     b.purge_preview(&copy).unwrap(/* t */);
+
+    // v0.7.1, superseded_by: the read BY ID answers of the bin's copy as
+    // `get` does — NoteNotFound, the word for a note that is not there.
+    // The original (a tombstone nobody corrected) and the alive note are
+    // asked, and answer that nothing corrected them — the copy is never
+    // named
+    walked.push("superseded_by");
+    match b.superseded_by(&copy) {
+        Err(engramma_core::CellError::NoteNotFound(_)) => {}
+        other => panic!("superseded_by(copy) must be NoteNotFound; got {other:?}"),
+    }
+    assert_eq!(
+        b.superseded_by(&original).unwrap(/* t */),
+        None,
+        "a tombstone nobody corrected is asked and answered"
+    );
+    assert_eq!(
+        b.superseded_by(&alive).unwrap(/* t */),
+        None,
+        "the alive note was corrected by nobody — the copy is not named"
+    );
 
     // search, both views: the copy's token answers nothing
     walked.push("search");
@@ -790,6 +815,18 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
     // and the preview reads it like any living note
     walked.push("purge_preview");
     b.purge_preview(&copy).unwrap(/* t */);
+
+    // v0.7.1, superseded_by: the taken copy is the user's note — asked
+    // like any note, it answers: nothing corrected it. So say the
+    // tombstone and the alive note
+    walked.push("superseded_by");
+    assert_eq!(
+        b.superseded_by(&copy).unwrap(/* t */),
+        None,
+        "the taken copy hides from superseded_by (the user's note)"
+    );
+    assert_eq!(b.superseded_by(&original).unwrap(/* t */), None);
+    assert_eq!(b.superseded_by(&alive).unwrap(/* t */), None);
 
     // search, both views: the copy's token answers
     walked.push("search");

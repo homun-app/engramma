@@ -182,13 +182,13 @@ operation in the document:
 | GET | `/enter?token=…` | — | the way in, once: `303`, the cookie |
 | POST | `/mint` | — | a fresh entry, for the bearer of `serve.json` |
 | GET | `/api/v1/session` | person-or-tool | the CSRF token of the session, and `actor` |
-| GET | `/api/v1/capabilities` | person-or-tool | the version, the sections of the app, the device |
+| GET | `/api/v1/capabilities` | person-or-tool | the version, the sections of the app, the device, the cell served |
 | GET | `/api/v1/openapi.json` | person-or-tool | the OpenAPI 3.1 document of this API |
 | GET | `/api/v1/cells/{cell}/overview?since=` | person-or-tool | the numbers of the home, by day from `since` |
 | GET | `/api/v1/cells/{cell}/islands?limit=` | person-or-tool | the groups the living notes form, and their bridges |
 | GET | `/api/v1/cells/{cell}/proposals` | person-or-tool | the queue: what waits for a decision |
 | GET | `/api/v1/cells/{cell}/notes?q&tag&type&actor&since&until&limit&cursor` | person-or-tool | a page of the notes, and the cursor of the next |
-| GET | `/api/v1/cells/{cell}/notes/{id}` | person-or-tool | a note by its id, with the versions before |
+| GET | `/api/v1/cells/{cell}/notes/{id}` | person-or-tool | a note by its id, with the versions before, and the note that corrected it (`superseded_by`) |
 | POST | `/api/v1/cells/{cell}/notes/{id}/restore` | **person** | a previous version becomes the note again (`{version}`) |
 | GET | `/api/v1/cells/{cell}/search?q&at&limit` | person-or-tool | the notes that answer a text — as the memory stood `at`, when given |
 | GET | `/api/v1/cells/{cell}/neighbors?entity&depth` | person-or-tool | the walk around an entity, one to three steps out |
@@ -234,9 +234,10 @@ from MCP, never from a tool, never from a remote page (DESIGN § 8.5).
 - **The search of the present does not list a faded fact.** A
   superseded note is not among the hits of `search` now: it is read by
   id (`GET …/notes/{id}`, marked by its `status`), or found again with
-  `at`. The link from the old note to the one that corrected it —
-  `Cell::superseded_by(id)` — is not there yet: the engine has no such
-  read, and the note view of the app needs it.
+  `at`. The note read by id carries the link to the one that corrected
+  it — `superseded_by`, the engine's `Cell::superseded_by(id)`: the
+  newest correction when more than one stands, and `null` when that
+  note is deleted.
 - **The bulk revert is signed `user@bulk-revert`.** For real,
   `POST …/decisions/revert` undoes many decisions in one operation and
   the engine fixes that actor; the single revert, `POST

@@ -16,12 +16,11 @@
 //! What this stage does not have, and says so: the search takes the
 //! engine's own view of the memory. A superseded note is not among the
 //! hits of the present — it is read by id (`GET /notes/{id}`, marked by
-//! its `status`), or through `at`, which answers the memory as it stood
-//! then. The engine's `include_superseded` was tried, and changes nothing
-//! there: its present view sends out a note whose validity ended, and a
-//! superseded note always has a `valid_to`. No `superseded_by` travels
-//! here yet — the engine has no read from an old note to the one that
-//! corrected it.
+//! its `status`, and with `superseded_by`: the note that corrected it),
+//! or through `at`, which answers the memory as it stood then. The
+//! engine's `include_superseded` was tried, and changes nothing there:
+//! its present view sends out a note whose validity ended, and a
+//! superseded note always has a `valid_to`.
 //!
 //! v0.7.1: every handler carries its `#[utoipa::path]` — what the query
 //! takes (read by hand, [`query`]), what it answers — and its class as
@@ -486,13 +485,14 @@ fn resolve(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
         })
 }
 
-/// `GET /notes/{id}`: the note and its story.
+/// `GET /notes/{id}`: the note, its story, and the note that corrected
+/// it.
 #[utoipa::path(
     get,
     path = "/api/v1/cells/{cell}/notes/{id}",
     operation_id = "note",
     summary = "A note by its id, with its story",
-    description = "The versions before the one the note has now — what a restore can bring back — the oldest first.",
+    description = "The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is deleted.",
     params(
         ("cell" = String, Path, description = THE_CELL),
         ("id" = String, Path, description = "The note's id: the whole ULID, or a prefix or a suffix of at least four characters (the eight the app shows)."),
@@ -516,7 +516,9 @@ async fn note(
         let id = resolve(&cell, &path.id)?;
         let note = cell.get(&id).map_err(ApiError::from)?;
         let history = cell.history(&id).map_err(ApiError::from)?;
+        let superseded_by = cell.superseded_by(&id).map_err(ApiError::from)?;
         Ok::<_, ApiError>(NoteDetailOut {
+            superseded_by: superseded_by.map(|id| id.to_string()),
             history: history.iter().map(VersionOut::from).collect(),
             note: NoteOut::from(&note),
         })
@@ -526,11 +528,15 @@ async fn note(
 }
 
 /// A note with its story: the versions before the one it has now — what
-/// a restore can bring back — the oldest first.
+/// a restore can bring back — the oldest first; and the note that
+/// corrected it.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct NoteDetailOut {
     note: NoteOut,
     history: Vec<VersionOut>,
+    /// The id of the note that corrected this one: a ULID. `null` when
+    /// nobody did, and when the note that did is deleted.
+    superseded_by: Option<String>,
 }
 
 /// `{ "version": n }`: the body of a restore.

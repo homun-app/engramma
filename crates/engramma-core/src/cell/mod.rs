@@ -4381,6 +4381,72 @@ impl Cell {
         Ok(out)
     }
 
+    /// v0.7.1: the note that corrected `id` — the link from an old note
+    /// to the one that took its place; the other way round from the
+    /// `supersedes` the new note declares. One plain read on the tables
+    /// the cell already has; nothing is written.
+    ///
+    /// The rows of `supersedes` are the corrections that TOOK EFFECT —
+    /// one per closing — and a revert or a purge takes its row away: the
+    /// answer is the memory's standing word, never a note's claim. A
+    /// correction still waiting in the queue names nothing, and so does
+    /// a faded note — a `valid_to` of its own, nobody's correction.
+    ///
+    /// The visibility is the bin's, in both its halves. The note asked
+    /// for answers as [`Cell::get`] answers it: an id that is no row of
+    /// `notes` is [`CellError::NoteNotFound`], and so is the bin's COPY
+    /// (an OPEN conflict copy whose original holds a lapide) — the arm
+    /// of [`bin::not_in_bin`] verbatim, read in the SAME statement; a
+    /// tombstone is asked and answered, as `get` and [`Cell::history`]
+    /// read it. And the bin is never NAMED: a correction stands as a
+    /// candidate only while its own row passes [`bin::not_in_bin`] — a
+    /// deleted new side is not an answer (its row stays: a lapide is no
+    /// purge), and a purged one has no row left. Should more than one
+    /// correction stand on a note — the engine writes one row per
+    /// closing, so this is the defensive case — the greatest ULID is the
+    /// answer: the newest.
+    ///
+    /// # Errors
+    /// [`CellError::NoteNotFound`] when missing or in the bin (the copy);
+    /// [`CellError::Db`] when the cell lock is poisoned, on SQL failure,
+    /// or on a `supersedes` row whose new side is not a ULID.
+    pub fn superseded_by(&self, id: &Ulid) -> Result<Option<Ulid>, CellError> {
+        let inner = self.lock()?;
+        let id_str = id.to_string();
+        // ONE plain read: the asked note's row, with the bin's copy arm
+        // as a computed column — the words of `get`'s read — and the
+        // newest correction as the other. No row: the note is not there
+        // (`.optional()`, so a failing read stays a `Db` error and is
+        // never dressed as a missing note)
+        let mut read = inner.conn.prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM conflict_copies cc
+                           JOIN notes o ON o.id = cc.original_id
+                           WHERE cc.copy_id = n.id
+                             AND o.status = 'deleted' AND cc.open = 1),
+                    (SELECT s.new_id FROM supersedes s JOIN notes c ON c.id = s.new_id
+                     WHERE s.old_id = n.id AND {}
+                     ORDER BY s.new_id DESC LIMIT 1)
+              FROM notes n WHERE n.id = ?1",
+            bin::not_in_bin("c")
+        ))?;
+        let row: Option<(bool, Option<String>)> = read
+            .query_row([&id_str], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((in_bin, new_id)) = row else {
+            return Err(CellError::NoteNotFound(id_str));
+        };
+        // the bin's copy answers like a missing note: the word `get` says
+        if in_bin {
+            return Err(CellError::NoteNotFound(id_str));
+        }
+        match new_id {
+            Some(new_id) => Ulid::from_string(&new_id)
+                .map(Some)
+                .map_err(|_| CellError::Db(format!("bad new_id {new_id}"))),
+            None => Ok(None),
+        }
+    }
+
     /// Operations after `seq` (for replicas and applications).
     ///
     /// # Errors
@@ -6069,6 +6135,160 @@ mod tests {
         let fresh = cell.get(&new.id).unwrap(/* test-only */);
         assert_eq!(fresh.status, Status::Active);
         assert_eq!(fresh.supersedes, vec![old.id]);
+    }
+
+    /// v0.7.1: `superseded_by` is the link from an old note to the one
+    /// that corrected it — the new note, for the old one; nothing for
+    /// the new one (nothing corrected IT), nor for a note nobody
+    /// corrected.
+    #[test]
+    fn superseded_by_names_the_note_that_corrected_it() {
+        let (_d, cell) = test_cell();
+        let old = note(1, "Claudio abita a Roma");
+        let mut new = note(2, "Claudio abita a Milano");
+        new.valid_from = Some(Validity::parse("2026-09-01").unwrap(/* test-only */));
+        let untouched = note(3, "Gaia abita a Torino");
+        cell.put_note(&old, "tester").unwrap(/* test-only */);
+        cell.put_note(&untouched, "tester").unwrap(/* test-only */);
+        cell.supersede(&old.id, &new, None, "tester")
+            .unwrap(/* test-only */);
+
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(new.id)
+        );
+        assert_eq!(cell.superseded_by(&new.id).unwrap(/* test-only */), None);
+        assert_eq!(
+            cell.superseded_by(&untouched.id).unwrap(/* test-only */),
+            None
+        );
+    }
+
+    /// v0.7.1: a faded note is nobody's correction — a `valid_to` of its
+    /// own, in the past, closes nothing: the link is the `supersedes`
+    /// rows', not the validity's.
+    #[test]
+    fn superseded_by_of_a_faded_note_is_none() {
+        let (_d, cell) = test_cell();
+        let mut faded = note(1, "Claudio abitava a Roma");
+        faded.valid_to = Some(Validity::parse("2020-01-01").unwrap(/* test-only */));
+        cell.put_note(&faded, "tester").unwrap(/* test-only */);
+
+        assert_eq!(cell.superseded_by(&faded.id).unwrap(/* test-only */), None);
+    }
+
+    /// v0.7.1: an id that is no note of the cell answers as `history`
+    /// answers it.
+    #[test]
+    fn superseded_by_of_a_missing_note_is_not_found() {
+        let (_d, cell) = test_cell();
+        cell.put_note(&note(1, "Claudio abita a Roma"), "tester")
+            .unwrap(/* test-only */);
+
+        assert!(matches!(
+            cell.superseded_by(&note(2, "mai scritta").id),
+            Err(CellError::NoteNotFound(_))
+        ));
+    }
+
+    /// v0.7.1: the rows the read speaks are the corrections that TOOK
+    /// EFFECT. A correction through the queue writes none while it
+    /// waits, one when it is accepted — the old note names the proposal —
+    /// and the revert of the decision takes it away: the old note names
+    /// nothing again.
+    #[test]
+    fn superseded_by_forgets_a_reverted_correction() {
+        use crate::cell::proposals::{
+            DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext,
+        };
+
+        let (_d, cell) = test_cell();
+        let old = note(1, "Claudio abita a Roma");
+        cell.put_note(&old, "tester").unwrap(/* test-only */);
+        cell.set_policy(
+            serde_json::json!({ "write": "propose" }),
+            "tester",
+        )
+        .unwrap(/* test-only */);
+        let correction = cell
+            .propose(
+                &ProposalInput {
+                    note: note(2, "Claudio abita a Milano"),
+                    mode: ProposalMode::Supersede(old.id),
+                    client: None,
+                    reason: None,
+                },
+                "mcp:claude-code",
+                &ProposeContext::default(),
+            )
+            .unwrap(/* test-only */)
+            .id
+            .unwrap(/* test-only */);
+        assert_eq!(cell.superseded_by(&old.id).unwrap(/* test-only */), None);
+
+        let decision = cell
+            .decide(
+                &correction,
+                &DecisionInput {
+                    action: DecisionAction::Accept { edited: None },
+                    reason: None,
+                    review: None,
+                },
+                "tester",
+            )
+            .unwrap(/* test-only */);
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(correction)
+        );
+
+        cell.revert_decision(&decision, "ripensata", "tester")
+            .unwrap(/* test-only */);
+        assert_eq!(cell.superseded_by(&old.id).unwrap(/* test-only */), None);
+    }
+
+    /// v0.7.1: the bin's rule holds for the correction too — a deleted
+    /// new side is never named (its row stays: a lapide is no purge), so
+    /// the old note is left with nobody to point at.
+    #[test]
+    fn superseded_by_never_names_a_deleted_note() {
+        let (_d, cell) = test_cell();
+        let old = note(1, "Claudio abita a Roma");
+        let new = note(2, "Claudio abita a Milano");
+        cell.put_note(&old, "tester").unwrap(/* test-only */);
+        cell.supersede(&old.id, &new, None, "tester")
+            .unwrap(/* test-only */);
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(new.id)
+        );
+
+        cell.delete_note(&new.id, "tester").unwrap(/* test-only */);
+        assert_eq!(cell.superseded_by(&old.id).unwrap(/* test-only */), None);
+    }
+
+    /// v0.7.1: should two corrections stand on one note, the greatest
+    /// ULID — the newest — is the answer, whatever the order of the two
+    /// closings: the rule of the chain walker (`current_head_of`), not
+    /// "the last one wins".
+    #[test]
+    fn superseded_by_names_the_newest_of_two_corrections() {
+        let (_d, cell) = test_cell();
+        let old = note(1, "Claudio abita a Roma");
+        let first = note(2, "Claudio abita a Milano");
+        let second = note(3, "Claudio abita a Torino");
+        cell.put_note(&old, "tester").unwrap(/* test-only */);
+        // the greater ULID closes FIRST: were the answer "the last
+        // closing", it would be `first`
+        cell.supersede(&old.id, &second, None, "tester")
+            .unwrap(/* test-only */);
+        cell.supersede(&old.id, &first, None, "tester")
+            .unwrap(/* test-only */);
+
+        assert_eq!(
+            cell.superseded_by(&old.id).unwrap(/* test-only */),
+            Some(second.id)
+        );
     }
 
     #[test]

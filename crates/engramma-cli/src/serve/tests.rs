@@ -828,6 +828,7 @@ async fn capabilities_say_what_this_server_serves() {
         answer.json(),
         serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "cell": "default",
             "sections": ["memory", "grants", "devices", "updates", "settings"],
             "connection": { "id": "local", "label": LABEL },
         })

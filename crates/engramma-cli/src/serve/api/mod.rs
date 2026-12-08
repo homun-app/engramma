@@ -215,15 +215,15 @@ struct SessionOut {
     actor: &'static str,
 }
 
-/// What this server serves: the version, the sections of the app, and the
-/// connection it came through.
+/// What this server serves: the version, the sections of the app, the
+/// connection it came through, and the cell.
 #[utoipa::path(
     get,
     path = "/api/v1/capabilities",
     operation_id = "capabilities",
     summary = "What this server serves",
     responses(
-        (status = OK, description = "The version of the binary, the sections of the app it answers for, and the device it is called.", body = CapabilitiesOut),
+        (status = OK, description = "The version of the binary, the sections of the app it answers for, the device it is called, and the one cell it serves.", body = CapabilitiesOut),
         (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
         (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
         (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
@@ -241,6 +241,7 @@ async fn capabilities(
             id: "local",
             label: state.label.clone(),
         },
+        cell: state.cell_name.clone(),
     })
 }
 
@@ -253,6 +254,10 @@ struct CapabilitiesOut {
     sections: Vec<&'static str>,
     /// The connection the app came through.
     connection: ConnectionOut,
+    /// The one cell this server serves: the one `--cell` named. It is
+    /// the `{cell}` of every path under `/api/v1/cells/…` — the app
+    /// reads it here and never writes `default` by its own hand.
+    cell: String,
 }
 
 /// The connection: local, always, in this phase.

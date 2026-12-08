@@ -16,6 +16,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   — the memory and its decisions, the grants, the devices, the assistants,
   the policy, the reviewers, the models, the updates — is described by an
   OpenAPI 3.1 document at `GET /api/v1/openapi.json`. See `docs/serve.md`.
+- **`superseded_by` on a note, and `cell` in the capabilities.** `GET
+  /api/v1/cells/{cell}/notes/{id}` answers the id of the note that
+  corrected the one asked for — `null` when nobody did, or when that
+  note is deleted — through the engine's new read
+  `Cell::superseded_by(id)`. And `GET /api/v1/capabilities` names in
+  `cell` the one cell the server serves: the app reads it there, and
+  never writes `default` by hand.
 
 ### Security
 
