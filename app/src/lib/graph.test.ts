@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import type { components } from '../api/schema';
 import { BIG, FOCUS, HOSTILE, noteId } from './fixtures';
 import {
+  entityName,
   islandsGraph,
   islandOf,
   isPast,
@@ -19,6 +20,8 @@ import {
   noteName,
   notesGraph,
   searchGraph,
+  shortId,
+  shortName,
   TAG_ISLANDS,
 } from './graph';
 
@@ -91,10 +94,10 @@ describe('the graph of a focus', () => {
       'Bologna',
       'Sprint 12',
     ]);
-    // a note is an entity too: its id is the note's, its name the eight characters the app shows
+    // a note is an entity too: its id is the note's, its name the LAST eight characters the app shows
     expect(graph.nodes.find((node) => node.kind === 'note')).toEqual({
       id: noteId(8),
-      label: '01M96HRA',
+      label: 'HPX00008',
       kind: 'note',
       depth: 1,
       faded: false,
@@ -214,10 +217,10 @@ describe('the graph of a focus', () => {
       named,
       NOW,
     );
-    expect(stranger.nodes[1]?.label).toBe('01M96HRA');
+    expect(stranger.nodes[1]?.label).toBe('HPX0004D');
     // and the walk alone still builds
     expect(neighborsGraph(FOCUS, undefined, NOW).nodes.find((node) => node.id === noteId(8))?.label).toBe(
-      '01M96HRA',
+      'HPX00008',
     );
   });
 
@@ -245,7 +248,7 @@ describe('the graph of a focus', () => {
       ],
     }, undefined, NOW);
     expect(onNote.nodes).toEqual([
-      { id: noteId(8), label: '01M96HRA', kind: 'note', depth: 0 },
+      { id: noteId(8), label: 'HPX00008', kind: 'note', depth: 0 },
       { id: 'Orione', label: 'Orione', kind: 'entity', depth: 1, faded: false },
     ]);
     expect(onNote.links).toEqual([{ from: noteId(8), to: 'Orione', faded: false }]);
@@ -355,10 +358,36 @@ describe('the graph of an island opened', () => {
 });
 
 describe('the name of a note', () => {
-  it('is the title, else the first line of the body, else the eight characters of its id', () => {
+  it('is the title, else the first line of the body, else the last eight characters of its id', () => {
     expect(noteName(BIG.search.hits[0]!.note)).toBe('Gaia prefers green tea');
     expect(noteName({ ...BIG.search.hits[0]!.note, title: null, body: '  First line\r\nSecond line' })).toBe('First line');
-    expect(noteName({ ...BIG.search.hits[0]!.note, title: '  ', body: '' })).toBe('01M96HRA');
+    expect(noteName({ ...BIG.search.hits[0]!.note, title: '  ', body: '' })).toBe('HPX00001');
     expect(noteName({ ...BIG.search.hits[0]!.note, title: HOSTILE.tag })).toBe(HOSTILE.tag);
+  });
+});
+
+describe('a short id, and a name cut', () => {
+  it('is the LAST eight characters: a burst of ids born together is told apart', () => {
+    // the fixture says it, as every ULID does: ten characters of time, the same for all born in one 256 ms
+    const burst = [noteId(1), noteId(2), noteId(3)];
+    expect(new Set(burst.map((id) => id.slice(0, 8))).size).toBe(1);
+
+    expect(burst.map(shortId)).toEqual(['HPX00001', 'HPX00002', 'HPX00003']);
+    // and so are the notes named when nothing else names them — on the map, in the links of a page
+    const unnamed = (id: string): Out['NoteOut'] => ({ ...BIG.search.hits[0]!.note, id, title: null, body: '' });
+    expect(burst.map((id) => noteName(unnamed(id)))).toEqual(['HPX00001', 'HPX00002', 'HPX00003']);
+    expect(entityName(`note:${noteId(1)}`)).toBe('HPX00001');
+    // an entity that is no note keeps its name
+    expect(entityName('Gaia')).toBe('Gaia');
+  });
+
+  it('a name is cut by graphemes for a reader — never inside one — and keeps «…» for what is left', () => {
+    expect(shortName('Gaia prefers green tea')).toBe('Gaia prefers green tea');
+    // ten thousand characters are no name to hear: the first eighty, and the mark of what is left
+    expect(shortName(HOSTILE.long)).toBe(`${'x'.repeat(79)}…`);
+    expect(shortName('abcdef', 3)).toBe('ab…');
+    expect(shortName('abc', 3)).toBe('abc');
+    // a sign and its skin tone are one grapheme: not cut inside
+    expect(shortName('👍🏽'.repeat(100))).toBe(`${'👍🏽'.repeat(79)}…`);
   });
 });

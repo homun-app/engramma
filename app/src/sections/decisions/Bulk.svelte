@@ -6,13 +6,16 @@
       body that forgot to say so.
       The first click asks what WOULD happen (`POST …/decisions/revert`,
       `dry_run: true`: nothing moves) and shows it: how many decisions it
-      would cancel, the ones a later operation stands in the way of, the
+      would cancel, the ones a later operation stands in the way of — each
+      NAMED, as the server named it: which decision stays, and why —, the
       purged. Only then is the confirm in the page — never before the
       preview answered, and only from an answer that says itself a
       preview —, and a form that changed takes it away: its preview was of
       something else. The second click runs it for real: the cancellations
       are signed `user@bulk-revert`, as the page says, and the report
       follows — and the page above reads the registry again (`onDone`).
+      The count is the status a reader hears, and it is a line alone: the
+      ways are outside it, so their waiting re-announces nothing.
       With no filter the way is closed: every decision is no selection, and
       the server would say so; when it refuses all the same, its words are
       shown.
@@ -149,10 +152,16 @@
   {/if}
 
   {#if preview}
-    <div class="report" role="status">
-      <p class="count">{tCount(preview.reverted, 'decisions.bulk.would')}</p>
+    <div class="report">
+      <!-- the status is the count alone: the ways are outside it, and their waiting re-announces nothing -->
+      <p class="count" role="status">{tCount(preview.reverted, 'decisions.bulk.would')}</p>
       {#if preview.conflicts.length > 0}
         <p>{tCount(preview.conflicts.length, 'decisions.bulk.conflicts')}</p>
+        <ul class="conflicts" lang="en">
+          {#each preview.conflicts as conflict, at (at)}
+            <li dir="auto">{conflict}</li>
+          {/each}
+        </ul>
       {/if}
       {#if preview.purged > 0}
         <p>{tCount(preview.purged, 'decisions.bulk.purged')}</p>
@@ -172,13 +181,18 @@
   {/if}
 
   {#if report}
-    <div class="report" role="status">
-      <p class="count">{tCount(report.reverted, 'decisions.bulk.done')}</p>
+    <div class="report">
+      <p class="count" role="status">{tCount(report.reverted, 'decisions.bulk.done')}</p>
       {#if report.purged > 0}
         <p>{tCount(report.purged, 'decisions.bulk.purged')}</p>
       {/if}
       {#if report.conflicts.length > 0}
         <p>{tCount(report.conflicts.length, 'decisions.bulk.conflicts')}</p>
+        <ul class="conflicts" lang="en">
+          {#each report.conflicts as conflict, at (at)}
+            <li dir="auto">{conflict}</li>
+          {/each}
+        </ul>
       {/if}
       <p class="signed">{t('decisions.bulk.signed')}</p>
     </div>
@@ -267,6 +281,17 @@
   }
   .report .count {
     font-weight: 650;
+  }
+  /* the conflicts, each named by the server: which decision stays, and why */
+  .conflicts {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 100%;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
   }
   .report .signed {
     color: var(--muted);

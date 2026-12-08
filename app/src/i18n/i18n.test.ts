@@ -37,8 +37,8 @@ describe('the strings of the app', () => {
 
   it('t gives the string, and fills its {name} holes', () => {
     expect(t('nav.home')).toBe('Home');
-    expect(t('placeholder.body', { name: 'Queue' })).toBe(
-      'Queue is not built in this version yet.',
+    expect(t('placeholder.body', { name: 'Assistants' })).toBe(
+      'Assistants is not built in this version yet.',
     );
     expect(t('notFound.body', { path: '/nowhere' })).toBe(
       'No page of the app lives at /nowhere.',
@@ -103,8 +103,8 @@ describe('the strings of the app', () => {
 
     expect(lang.current).toBe('it');
     expect(t('nav.queue')).toBe('Coda');
-    expect(t('placeholder.body', { name: 'Coda' })).toBe(
-      'La sezione Coda non è ancora costruita in questa versione.',
+    expect(t('placeholder.body', { name: 'Assistenti' })).toBe(
+      'La sezione Assistenti non è ancora costruita in questa versione.',
     );
     expect(document.documentElement.lang).toBe('it');
     expect(localStorage.getItem(LANG_KEY)).toBe('it');

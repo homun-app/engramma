@@ -53,10 +53,10 @@
     since: query.since ?? '',
     until: query.until ?? '',
   });
-  /** A filter as it is asked: trimmed; a blank is none, and is not asked. The days are sent as the address wrote them: the server refuses one that is no day, and its words are shown. */
+  /** A filter as it is asked: a blank is none, and is not asked. A text one is trimmed; a chosen one — the tag, the type — is taken as the address says it, and so are the days: the server refuses a day that is no day, and its words are shown. */
   const askedFor = $derived({
-    tag: filters.tag.trim() || undefined,
-    type: filters.type.trim() || undefined,
+    tag: filters.tag || undefined,
+    type: filters.type || undefined,
     actor: filters.actor.trim() || undefined,
     since: filters.since || undefined,
     until: filters.until || undefined,

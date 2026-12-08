@@ -18,11 +18,16 @@
       text the note has now becomes a version of the story —, and the way
       out is the focus's; the confirmation sends
       `POST …/notes/{id}/restore { version }`, the person's act, and then
-      the page is loaded again and says what came back. A refusal is the
+      the page is loaded again, says what came back and keeps the place:
+      a status that was in the page before it had anything to say — a
+      reader hears its text change, never its arrival —, and the focus on
+      the story's heading, which the loading kept. A refusal is the
       server's message beside the version, and the way comes back.
       A note that is not there — purged, or never there — is a state, not
       an empty page: the server's words, and the way to the notes.
-      Another note at the same page is read again: the id decides.
+      Another note at the same page is read again: the id decides. The
+      name of the note is told to the frame (`opened`): the title of the
+      tab carries it.
       The text of a note is hostile: it enters as text, never as markup.
       Every name from the memory carries `dir="auto"`.
       Every request carries the signal of this page (`Requests`). -->
@@ -35,15 +40,13 @@
   import type { components } from '../api/schema';
   import { dayInWords, momentInWords, t, type Key } from '../i18n';
   import { noteAddress } from '../lib/address';
-  import { isPast, noLongerHoldsFrom, noteName } from '../lib/graph';
+  import { isPast, noLongerHoldsFrom, noteName, shortId } from '../lib/graph';
   import { Requests } from '../lib/requests';
   import { navigate } from '../router.svelte';
   import type { PageProps } from '../sections';
+  import { opened } from '../opened.svelte';
 
   type Out = components['schemas'];
-
-  /** The characters of an id the app shows, when the answer gives no name. */
-  const SHORT_ID = 8;
 
   /** What a status other than `active` is called; one the page does not know is shown as the engine spells it. */
   const STATUS: Record<string, Key> = {
@@ -72,9 +75,16 @@
   /** The version that came back, when one did: said. */
   let restored = $state<number | null>(null);
 
-  /** The way to restore of each version: the focus goes back to the one that asked. And the way out of a question, which takes it first. */
-  const ways: Record<number, HTMLButtonElement | undefined> = {};
+  /**
+   * The way to restore of each version — state, though nothing is drawn
+   * from it: a `bind:this` into a plain object is tracked by nothing, and
+   * Svelte warns of it on every render. The focus goes back to the one
+   * that asked. And the way out of a question, which takes it first.
+   */
+  const ways = $state<Record<number, HTMLButtonElement | undefined>>({});
   let wayOut = $state<HTMLButtonElement>();
+  /** The heading of the story: it stays through a loading, and takes the focus after a restore. */
+  let story = $state<HTMLHeadingElement>();
 
   /** The day the note is judged at: today — this page looks at no other. */
   const now = Date.now();
@@ -88,9 +98,6 @@
     note !== null && note.status !== 'active' && Object.hasOwn(STATUS, note.status) ? STATUS[note.status]! : null,
   );
 
-  /** The characters of an id the app shows. */
-  const short = (id: string): string => id.slice(0, SHORT_ID);
-
   /** Read the note: its story, and the note that corrected it. A 404 is a state of its own — there is no such note —; anything else is a read that failed. */
   async function read(): Promise<void> {
     const request = requests.begin('note');
@@ -98,7 +105,11 @@
     missing = null;
     try {
       const answer = await api.get(cellPath(paths.note, { id }), { signal: request.signal });
-      if (!request.signal.aborted) detail = answer;
+      if (!request.signal.aborted) {
+        detail = answer;
+        // and the tab carries the note's name
+        opened.name = noteName(answer.note);
+      }
     } catch (error) {
       if (request.signal.aborted) return;
       if (!(error instanceof ApiError)) throw error;
@@ -147,6 +158,9 @@
     if (refused !== null) return;
     restored = version;
     await read();
+    // the place is kept: the question and its ways went with the answer; the story's heading stayed, and takes the focus
+    await tick();
+    story?.focus();
   }
 
   // the id decides what is read: another note at the same page starts again
@@ -156,11 +170,15 @@
     restoring = false;
     refused = null;
     restored = null;
+    opened.name = null;
     void read();
     return () => requests.abort();
   });
 
-  onDestroy(() => requests.abort());
+  onDestroy(() => {
+    requests.abort();
+    opened.name = null;
+  });
 </script>
 
 <h1>{t('nav.note')}</h1>
@@ -194,7 +212,7 @@
       </div>
       <div>
         <dt>{t('note.confidence')}</dt>
-        <dd class="confidence">{note.confidence}</dd>
+        <dd class="confidence" lang="en" dir="auto">{note.confidence}</dd>
       </div>
       <div>
         <dt>{t('note.source')}</dt>
@@ -233,7 +251,7 @@
     {#if detail.superseded_by}
       <p class="links">
         {t('note.supersededBy')}
-        <a href={noteAddress(detail.superseded_by)} onclick={navigate}>{short(detail.superseded_by)}</a>
+        <a href={noteAddress(detail.superseded_by)} onclick={navigate}>{shortId(detail.superseded_by)}</a>
       </p>
     {/if}
     {#if note.supersedes.length > 0}
@@ -241,17 +259,17 @@
         {t('note.supersedes')}
         {#each note.supersedes as corrected, at (at)}
           {#if at > 0}<span class="sep">, </span>{/if}
-          <a href={noteAddress(corrected)} onclick={navigate}>{short(corrected)}</a>
+          <a href={noteAddress(corrected)} onclick={navigate}>{shortId(corrected)}</a>
         {/each}
       </p>
     {/if}
 
     {#if detail.history.length > 0}
       <section class="story" aria-labelledby="note-story">
-        <h2 id="note-story">{t('note.story')}</h2>
-        {#if restored !== null}
-          <p class="restored" role="status">{t('note.restore.done', { n: restored })}</p>
-        {/if}
+        <!-- the heading takes the focus after a restore: it stays through the loading that follows one -->
+        <h2 id="note-story" tabindex="-1" bind:this={story}>{t('note.story')}</h2>
+        <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
+        <p class="restored" role="status">{restored !== null ? t('note.restore.done', { n: restored }) : ''}</p>
         <ol class="versions">
           {#each detail.history as version (version.version)}
             <li class="version">

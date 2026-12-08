@@ -11,9 +11,9 @@
 // their reactive twins, made for state that lives. Here nothing has to
 // react: the query is read into a record nothing can change.
 //
-// The address of a note's page is built here too: a row of a queue, the
-// note that corrected another, a shortcut that opens one. (The card and the
-// Search still write the same template where they are.)
+// The address of a note's page is built here too, and nowhere else: the
+// card, a row of a queue, the note that corrected another, a shortcut that
+// opens one.
 
 /** The query of an address, as a page reads it: each key once, with its first value, frozen, without a prototype. */
 export type Query = Readonly<Record<string, string>>;

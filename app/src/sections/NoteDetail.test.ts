@@ -27,8 +27,8 @@ type NoteDetailOut = components['schemas']['NoteDetailOut'];
 
 const at = (id: string): string => cellPath(paths.note, { id });
 const restore = (id: string): string => cellPath(paths.restore, { id });
-/** The eight characters of an id the app shows. */
-const SHORT = MARCH.id.slice(0, 8);
+/** The eight characters of an id the app shows: the LAST eight, as the engine names a note — the first are the same for every id born in one 256 ms. */
+const SHORT = 'HPX00005';
 
 /** The page of a note, handed where it is as the frame hands it: its id. */
 function show(id: string): ReturnType<typeof render> {
@@ -91,6 +91,32 @@ describe('the page of a note', () => {
     expect(screen.queryByText('Bring back version 1?')).toBeNull();
   });
 
+  it('after a restore the place is kept: the focus lands on the story, and a status that was there before speaks', async () => {
+    comeIn();
+    const server = stubServer([[restore(FEBRUARY.id), { ok: FEBRUARY.id }], ...memory()]);
+    await api.start();
+    show(FEBRUARY.id);
+    const way = await screen.findByRole('button', { name: 'Restore this version' });
+
+    // the status is in the page before it has anything to say: a reader hears its text change, never its arrival
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('');
+    const story = screen.getByRole('heading', { level: 2, name: 'The versions before' });
+    expect(document.activeElement).not.toBe(story);
+
+    await fireEvent.click(way);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+
+    // it is the same element whose text changed
+    await waitFor(() => expect(status.textContent).toBe('Version 1 is back.'));
+    expect(screen.getByRole('status')).toBe(status);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    // the page was loaded again, and the focus is on the story's heading — a target the loading kept
+    await waitFor(() => expect(times(server, at(FEBRUARY.id))).toBe(2));
+    expect(screen.getByRole('heading', { level: 2, name: 'The versions before' })).toBe(story);
+    await waitFor(() => expect(document.activeElement).toBe(story));
+  });
+
   it('the story is told oldest first, and the note links to those it corrected', async () => {
     comeIn();
     stubServer(memory());
@@ -102,7 +128,8 @@ describe('the page of a note', () => {
     expect(within(article()).getByText('The Orione project starts in late March', { selector: '.version .text' })).toBeTruthy();
     // and nobody corrected it: no such link
     expect(screen.queryByText('Corrected by')).toBeNull();
-    const corrected = screen.getByRole('link', { name: SHORT });
+    // the note it corrected: February, by ITS last eight characters
+    const corrected = screen.getByRole('link', { name: 'HPX00006' });
     expect(corrected.getAttribute('href')).toBe(`/notes/${FEBRUARY.id}`);
     expect(screen.getByText('It corrected')).toBeTruthy();
   });
@@ -286,6 +313,8 @@ describe('the page of a note', () => {
     const fact = (name: string): string => within(article()).getByText(name, { selector: 'dt' }).nextElementSibling?.textContent ?? '';
     expect(fact('Type')).toBe('fact');
     expect(fact('Confidence')).toBe('stated');
+    // the confidence is a word of the engine's: said in English, on its own side
+    expect(within(article()).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
     expect(fact('Source')).toBe('user');
     // a day stays a day; an instant is said in words too, and keeps the instant on the element
     expect(fact('Valid until')).toBe('November 15, 2026');

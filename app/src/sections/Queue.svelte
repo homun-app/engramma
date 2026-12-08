@@ -105,8 +105,15 @@
     }
   });
 
-  /** A button of a row: the one helper takes the decision, with the page's signal. */
+  /**
+   * A button of a row, or a key: the one helper takes the decision, with
+   * the page's signal. A row whose write is in flight is left alone here,
+   * before anything is begun: to begin its request again is to abort the
+   * write on the road, and its answer would be nobody's. (The helper
+   * refuses a second decision all the same.)
+   */
   function act(item: QueueItem, decision: Decision, payload?: QueuePayload): void {
+    if (decisions.isBusy(item.id)) return;
     void decisions.take(item.id, decision, { ...payload, signal: requests.begin(`decision:${item.id}`).signal });
   }
 

@@ -93,8 +93,14 @@ Everything goes one way; nothing comes back.
   with the same filters.
 - **What waits is told, not guessed** (`src/waiting.svelte.ts`): the Home and
   the Queue read the proposals and say how many wait; the rail reads it and
-  puts the orange dot on the entry of the Queue, its name saying the count.
-  Nothing is shown until a page read them.
+  puts the orange dot on the entry of the Queue — hidden from a reader —, and
+  gives the entry its name with the count («Queue, 3 proposals wait»). Nothing
+  is shown until a page read them, and the count is dropped with the session:
+  it does not outlive what it was read under.
+- **The tab carries what a page has open** (`src/opened.svelte.ts`): the page of
+  a note says the note's name, and the title of the tab becomes «Gaia lives in
+  Milan · Note · engramma» — the name cut where it is long (`shortName`), and
+  the section alone on leaving.
 - **The rail knows where the person is**: an entry is in view
   (`aria-current="page"`) when the page shown is its own or a page within
   its section — `within` in the registry: a note is of Notes.
@@ -151,7 +157,10 @@ wrong, and «Try again», which loads the session again and brings the person
 back on the route they were, the focus on the main. A load the server fails
 (500 on the way in) is `unreachable` too, with the server's message — and other
 words: that server is up, nobody is sent to restart it. A page's secondary call
-says `{ unreachable: false }`: its silence is the page's business.
+says `{ unreachable: false }`: its silence is the page's business. When the
+session ends, or the server falls silent, what it read is dropped with it — the
+capabilities, and the count of what waits (`waiting`): nothing of a session is
+shown under the next.
 
 A call may carry a `{ signal }`: when it aborts, the call ends `ABORTED`, and
 nothing is said of the server. **A page aborts its own requests when it
@@ -198,8 +207,14 @@ two files.
   page's own words are found with `Object.hasOwn`.
 - **A write is the person's act, and asks first when it changes the story.** A
   decision on a proposal goes through the one helper (`Decisions.take`): the id is
-  busy while the call is in flight, a refusal is the server's message beside the
-  row, and the list is read again after either. A restore, one cancellation and
+  busy while the call is in flight — and a second decision on it is refused
+  there, whoever asks; a page begins no request for a row in flight either, for
+  a begun request aborts the one before it —, a refusal is the server's message
+  beside the row, and the list is read again after either. After a write that
+  changes what is shown the place is kept: a status that is in the page BEFORE
+  it has anything to say tells what the server did (a reader hears its text
+  change, never its arrival), and the focus goes to what stays — the story's
+  heading after a restore, the row after a cancellation. A restore, one cancellation and
   the bulk one are written by their page, on a path of the document, with the
   page's signal: the first two ask in the page — a restore says the current
   text becomes a version, a cancellation asks its reason —; the bulk
@@ -233,6 +248,10 @@ two files.
   name; a position is an attribute, never a style. What no longer holds is faded by
   colour, never by an opacity — a text under an opacity loses the contrast it was
   given.
+- **A short id is the LAST eight characters** of its id (`shortId`, in
+  `lib/graph.ts`): the engine's way, and what the API takes as a unique suffix.
+  A ULID is ten characters of time and sixteen of chance — the first eight are
+  the same for every id born in one 256 ms, a burst of proposals or an import.
 - **A day is whole.** The engine holds a note to the end of the last day it names:
   `2026-12-08` holds on the 8th of December, and stops holding from
   `2024-12-09T00:00Z`. One function holds that calendar, `noLongerHoldsFrom(value)` in
@@ -290,8 +309,9 @@ two files.
 | `src/i18n/` | `t`, `tCount` (a count, in its plural), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme, `.sr-only`, and the two buttons |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, three ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `fixtures.ts` (the fake answers of the tests) |
-| `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; a walk in bands, one a depth), `address.ts` (the query of an address, read and written; the address of a note's page), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `fixtures.ts` (the fake answers of the tests) |
+| `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
+| `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |
 | `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
 | `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |

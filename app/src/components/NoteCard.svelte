@@ -22,6 +22,7 @@
 <script lang="ts">
   import { t, dayInWords } from '../i18n';
   import type { components } from '../api/schema';
+  import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName } from '../lib/graph';
   import { navigate } from '../router.svelte';
 
@@ -42,7 +43,7 @@
 
 <article class="card" class:faded={ended !== null}>
   <h3 class="cut">
-    <a href={`/notes/${encodeURIComponent(note.id)}`} dir="auto" onclick={navigate}>{name}</a>
+    <a href={noteAddress(note.id)} dir="auto" onclick={navigate}>{name}</a>
   </h3>
   {#if note.body}
     <p class="body cut" dir="auto">{note.body}</p>

@@ -80,8 +80,14 @@ export const TAG_ISLANDS = 24;
 /** How many tags the map of a search draws: those the most hits share. */
 export const TAGS_DRAWN = 40;
 
-/** The eight characters of an id the app shows. */
+/** The characters of an id the app shows. */
 const SHORT_ID = 8;
+
+/** How many characters a name is given where a reader meets it short: the name of a link in a queue, the title of the tab. */
+export const NAME_AT_MOST = 80;
+
+/** A name is cut by graphemes: one is never cut inside. */
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /** A day, in milliseconds: the engine holds a note to the end of the last day it names. */
 const DAY = 86_400_000;
@@ -102,6 +108,28 @@ export function islandOf(id: string): { kind: 'tag' | 'type'; key: string } | nu
   if (id.startsWith(TAG)) return { kind: 'tag', key: id.slice(TAG.length) };
   if (id.startsWith(TYPE)) return { kind: 'type', key: id.slice(TYPE.length) };
   return null;
+}
+
+/**
+ * An id as the app shows it short: its LAST eight characters — the
+ * engine's way, and what the API takes as a unique suffix. A ULID is ten
+ * characters of time and sixteen of chance: the first eight are the same
+ * for every id born in one 256 ms — a burst of proposals, an import —, and
+ * the last tell them apart.
+ */
+export function shortId(id: string): string {
+  return id.slice(-SHORT_ID);
+}
+
+/**
+ * A name as a reader gets it where it must be short: its first `atMost`
+ * characters — graphemes, whatever the script: one is never cut inside —,
+ * and «…» when there were more. A name is kept whole wherever it is read;
+ * ten thousand characters are no name to hear.
+ */
+export function shortName(name: string, atMost = NAME_AT_MOST): string {
+  const parts = [...segmenter.segment(name)].map((part) => part.segment);
+  return parts.length <= atMost ? name : `${parts.slice(0, atMost - 1).join('')}…`;
 }
 
 /**
@@ -140,16 +168,16 @@ export function firstLine(text: string): string {
 
 /**
  * The name of a note, as the map and the card give it: its title, else
- * the first line of its body, else the eight characters of its id — never
- * nothing, for a reader.
+ * the first line of its body, else the last eight characters of its id —
+ * never nothing, for a reader.
  */
 export function noteName(note: NoteOut): string {
-  return note.title?.trim() || firstLine(note.body) || note.id.slice(0, SHORT_ID);
+  return note.title?.trim() || firstLine(note.body) || shortId(note.id);
 }
 
-/** The name of an entity as it is shown: a note's by the eight characters the app shows. */
+/** The name of an entity as it is shown: a note's by the last eight characters of its id. */
 export function entityName(entity: string): string {
-  return entity.startsWith(NOTE) ? entity.slice(NOTE.length, NOTE.length + SHORT_ID) : entity;
+  return entity.startsWith(NOTE) ? shortId(entity.slice(NOTE.length)) : entity;
 }
 
 /**
@@ -199,7 +227,7 @@ export function neighborsGraph(
   const idOf = (entity: string): string => (entity.startsWith(NOTE) ? entity.slice(NOTE.length) : entity);
   const nameOfNote = (id: string): string => {
     const note = named?.get(id);
-    return note ? noteName(note) : id.slice(0, SHORT_ID);
+    return note ? noteName(note) : shortId(id);
   };
   const centreId = idOf(walk.entity);
   const centre: GraphNode =

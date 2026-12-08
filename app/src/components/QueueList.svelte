@@ -5,7 +5,9 @@
       its name — the way to its note —, its text as it was written, who asks
       and why, how sure it is, what it is, the text it would replace when it
       corrects a thing, and the words of an automatic review that did not
-      decide. Nothing in it says «proposal»: a row is what the page built.
+      decide — the confidence in the engine's own word, said in English on
+      its own side, as the error of a review is. Nothing in it says
+      «proposal»: a row is what the page built.
       The list around the rows is the page's too — it wraps these `<li>` in
       the `<ul>` it names, and it is the page that marks the row a reader
       should look at (`aria-current`: the shortcuts are the page's); the row
@@ -16,6 +18,13 @@
       `aria-busy`, their names unchanged — and the text stays open until its
       write ends well: after a refusal it is kept, with the person's words
       in it, and the server's message beside it, as an alert in English.
+      The way to confirm is closed while the text is blank, and so is
+      `accept` on an open text: beside the text, the page's key that
+      accepts with it is named. A name too long to hear is cut for a
+      reader — the link's name —, and kept whole for the eye.
+      The elements the focus goes to are held in records that are state:
+      a `bind:this` into a plain object is tracked by nothing, and Svelte
+      says so on every render.
       The text of a note is hostile: it enters as text, never as markup.
       Every name from the memory carries `dir="auto"`, and a long one is cut
       by a class: the whole of it stays. -->
@@ -28,6 +37,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { noteAddress } from '../lib/address';
+  import { NAME_AT_MOST, shortName } from '../lib/graph';
   import { queueName, type QueueAction, type QueueItem, type QueuePayload } from '../lib/queue';
   import { t } from '../i18n';
   import { navigate } from '../router.svelte';
@@ -50,10 +60,23 @@
   let editing = $state<string | null>(null);
   let draft = $state('');
   let fieldId = $state('');
+  /** The text as it stands says nothing: the server takes no edit without one, so no way confirms it. */
+  const blank = $derived(draft.trim() === '');
 
-  /** The text field of the item being edited, and the way to edit of each item: the focus goes from one to the other. */
-  const fields: Record<string, HTMLTextAreaElement | undefined> = {};
-  const pressed: Record<string, HTMLButtonElement | undefined> = {};
+  /** The name a reader hears when the name is long: its first characters, and the mark of the rest. A name that fits is read as it is: nothing is said over it. */
+  function heard(item: QueueItem): string | undefined {
+    const name = queueName(item);
+    return name.length > NAME_AT_MOST ? shortName(name) : undefined;
+  }
+
+  /**
+   * The text field of the item being edited, and the way to edit of each
+   * item: the focus goes from one to the other. They are state, though
+   * nothing is drawn from them: a `bind:this` into a plain object is
+   * tracked by nothing, and Svelte warns of it on every render.
+   */
+  const fields = $state<Record<string, HTMLTextAreaElement | undefined>>({});
+  const pressed = $state<Record<string, HTMLButtonElement | undefined>>({});
 
   /** The key of a button of an item, in `pressed`. */
   const keyOf = (item: QueueItem, action: string): string => `${item.id} ${action}`;
@@ -84,9 +107,9 @@
     }
   }
 
-  /** The text confirmed: handed on with the edit. */
+  /** The text confirmed — by its way, or by the page's key: handed on with the edit, never without a text. */
   function confirm(item: QueueItem): void {
-    if (!busy.has(item.id)) onAction(item, 'edit', { text: draft });
+    if (!busy.has(item.id) && !blank) onAction(item, 'edit', { text: draft });
   }
 
   function escape(item: QueueItem, event: KeyboardEvent): void {
@@ -126,7 +149,9 @@
   {@const refused = errors.get(item.id)}
   <li class="row">
     <p class="name">
-      <a class="cut" href={noteAddress(item.id)} dir="auto" onclick={navigate}>{queueName(item)}</a>
+      <a class="cut" href={noteAddress(item.id)} dir="auto" aria-label={heard(item)} onclick={navigate}>
+        {queueName(item)}
+      </a>
     </p>
     <p class="text cut" dir="auto">{item.text}</p>
     <p class="meta">
@@ -138,7 +163,10 @@
       <p class="why"><span class="label">{t('why.inline')}</span> <span class="reason" dir="auto">{item.why}</span></p>
     {/if}
     {#if item.confidence}
-      <p class="confidence">{t('queue.confidence', { confidence: item.confidence })}</p>
+      <p class="confidence">
+        <span class="label">{t('queue.confidence.label')}</span>
+        <span class="sure" lang="en" dir="auto">{item.confidence}</span>
+      </p>
     {/if}
     {#if item.correction && item.before}
       <!-- what it would replace: the memory's text, on its own side -->
@@ -166,12 +194,14 @@
           rows="6"
           onkeydown={(event) => escape(item, event)}
         ></textarea>
+        <!-- the page's key accepts WITH the text that stands: said here, beside it -->
+        <p class="hint">{t('queue.edit.hint')}</p>
         <div class="acts">
           <!-- the server takes no edit without a text: the way is closed while there is none -->
           <button
             type="button"
             class="button"
-            disabled={held || draft.trim() === ''}
+            disabled={held || blank}
             aria-busy={held}
             onclick={() => confirm(item)}>{t('queue.edit.confirm')}</button
           >
@@ -305,6 +335,11 @@
     border-left: 3px solid var(--waiting);
   }
 
+  .hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
   .acts {
     display: flex;
     flex-wrap: wrap;

@@ -142,6 +142,17 @@ describe('the Notes', () => {
     expect([...tag.options].map((option) => option.value)).toContain('zzz-not-a-tag');
   });
 
+  it('a chosen filter is asked as the address says it: it is not trimmed as if it were typed', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go('/notes?tag=%20orione%20');
+    render(App);
+
+    // a tag is chosen among the memory's: the page takes the address at its word, spaces included
+    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { tag: ' orione ' })));
+    expect((screen.getByRole('combobox', { name: 'Tag' }) as HTMLSelectElement).value).toBe(' orione ');
+  });
+
   it('notes_page_with_the_cursor', async () => {
     comeIn();
     const before = BIG.notes.notes.slice(0, 2);

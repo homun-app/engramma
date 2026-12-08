@@ -3,13 +3,21 @@
 <!-- Decisions: the registry of what was decided — who decided, when, what
       and why, and whether it still stands —, with the filters of the
       address (`/decisions?actor=…&since=…&until=…`), written in place as
-      the Notes' are, and read by the page as the address says them.
+      the Notes' are, and read by the page as the address says them. The
+      ids in a row are the notes': links to them, named by the last eight
+      characters — told apart even born together.
       One cancellation: «Cancel this decision» asks its reason first — the
       server takes the reason as a key of its body and asks nothing of
       what it says, so the page asks: a blank one is none —, then sends
       `POST …/decisions/{op}/revert { reason }`, the person's act. A
-      refusal is the server's message beside the decision, and the way
-      comes back; after either the registry is read again.
+      refusal is the server's message beside the decision: the question
+      stays, with the reason typed — as a text stays in the Queue —, and
+      its way comes back. After either the registry is read again; after a
+      cancellation the place is kept: a status that was in the page before
+      it had anything to say tells what the server did, and the row — it
+      stays, cancelled — takes the focus. While one cancellation is written
+      its own way waits; the ways of the other decisions stay open, and the
+      end of the first closes no question but its own.
       The bulk cancellation is a part of its own (`decisions/Bulk.svelte`,
       where its file says how): a form, and a preview first — the confirm
       is not in the page before the preview answered —; when a run for real
@@ -25,7 +33,8 @@
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { momentInWords, t, type Key } from '../i18n';
-  import { address } from '../lib/address';
+  import { address, noteAddress } from '../lib/address';
+  import { shortId } from '../lib/graph';
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
   import Bulk from './decisions/Bulk.svelte';
@@ -35,9 +44,6 @@
 
   /** How long after the last letter the actor filter moves: the history is not flooded, the list does not flicker. */
   const TYPING_MS = 250;
-  /** The characters of an id the app shows, when the answer gives no name. */
-  const SHORT_ID = 8;
-
   /** What the registry says of a decision, in the page's words; one it does not say is shown as the registry spells it. */
   const DECISION: Record<string, Key> = { accept: 'decisions.accepted', reject: 'decisions.rejected' };
 
@@ -130,12 +136,20 @@
   /** The decision whose reason is asked, if any; the reason as the person wrote it. */
   let asking = $state<string | null>(null);
   let reason = $state('');
-  /** Whether a cancellation is being written. */
-  let cancelling = $state(false);
-  /** The refusal of a cancellation: said beside its decision. */
+  /** The decision whose cancellation is being written, if any: its own way waits, and no other. */
+  let cancelling = $state<string | null>(null);
+  /** The refusal of a cancellation, by decision: said beside it — and the question stays, with its reason. */
   let refused = $state<{ op: string; message: string } | null>(null);
-  /** The way to cancel of each decision: the focus goes back to the one that asked. */
-  const ways: Record<string, HTMLButtonElement | undefined> = {};
+  /** What the server did of the last cancellation, when it did one: said by a status that is in the page before it has anything to say. */
+  let done = $state<Out['RevertedOut'] | null>(null);
+  /**
+   * The way to cancel of each decision, and its row — state, though
+   * nothing is drawn from them: a `bind:this` into a plain object is
+   * tracked by nothing, and Svelte warns of it on every render. The focus
+   * goes from the one that asked to the other after the cancellation.
+   */
+  const ways = $state<Record<string, HTMLButtonElement | undefined>>({});
+  const rows = $state<Record<string, HTMLElement | undefined>>({});
   let field = $state<HTMLInputElement>();
 
   /** Ask the reason of a decision's cancellation: the focus goes to the field. */
@@ -147,30 +161,47 @@
     field?.focus();
   }
 
-  /** Leave a decision as it stands: nothing is sent, and the focus goes back to the way that asked. */
+  /** Leave a decision as it stands: nothing is sent, and the focus goes back to the way that asked. Only the question of that decision: another opened meanwhile is not this one's to close. */
   async function keep(op: string): Promise<void> {
+    if (asking !== op) return;
     asking = null;
     await tick();
     ways[op]?.focus();
   }
 
-  /** Cancel one decision, with its reason: the person's act. A refusal is said beside the decision; after either the registry is read again — a refusal says the registry moved under the page. */
+  /**
+   * Cancel one decision, with its reason: the person's act. A refusal is
+   * said beside the decision, and the question stays with its reason; a
+   * success is told by the status, and the place is kept: the question of
+   * this decision closes — another's stays —, and its row, which the
+   * re-read keeps, takes the focus. After either the registry is read
+   * again: a refusal says it moved under the page.
+   */
   async function cancel(op: string): Promise<void> {
     const request = requests.begin(`revert:${op}`);
-    cancelling = true;
+    cancelling = op;
     refused = null;
+    let outcome: Out['RevertedOut'] | null = null;
     try {
-      await api.send('POST', cellPath(paths.revertOne, { op }), { reason: reason.trim() }, { signal: request.signal });
+      outcome = await api.send('POST', cellPath(paths.revertOne, { op }), { reason: reason.trim() }, {
+        signal: request.signal,
+      });
     } catch (error) {
       if (request.signal.aborted) return;
       if (!(error instanceof ApiError)) throw error;
       refused = { op, message: error.message };
     } finally {
-      if (!request.signal.aborted) cancelling = false;
+      if (!request.signal.aborted && cancelling === op) cancelling = null;
     }
     if (request.signal.aborted) return;
-    await keep(op);
     await readRegistry();
+    if (outcome === null) return;
+    done = outcome;
+    if (asking === op) {
+      asking = null;
+      await tick();
+      rows[op]?.focus();
+    }
   }
 
   /** Enter in the question, or its way: the cancellation, with the reason as it stands — if it is one. */
@@ -178,9 +209,6 @@
     event.preventDefault();
     if (reason.trim()) void cancel(op);
   }
-
-  /** The characters of an id the app shows. */
-  const short = (id: string): string => id.slice(0, SHORT_ID);
 
   onDestroy(() => {
     clearTimeout(timer);
@@ -226,6 +254,11 @@
   </div>
 </form>
 
+<!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
+<p class="done" role="status">
+  {done === null ? '' : t(done.outcome === 'purged' ? 'decisions.cancel.done.purged' : 'decisions.cancel.done.reverted')}
+</p>
+
 {#if failed}
   <p class="failed" role="alert">{t('decisions.failed.title')} <span lang="en">{failed}</span></p>
 {:else if decisions.length > 0}
@@ -233,14 +266,23 @@
   <ul class="decisions" aria-label={t('decisions.list')} aria-busy={!read}>
     {#each decisions as decision (decision.op_id)}
       {@const word = wordOf(decision.decision)}
-      <li class="decision" class:cancelled={decision.state === 'reverted'}>
+      <li
+        class="decision"
+        class:cancelled={decision.state === 'reverted'}
+        tabindex="-1"
+        bind:this={rows[decision.op_id]}
+      >
         <p class="what">
           <b>
             {#if word}{t(word)}
             {:else}<span lang="en" dir="auto">{decision.decision}</span>{/if}
           </b>
-          {t('decisions.proposal', { id: short(decision.proposal) })}
-          {#if decision.target}{t('decisions.target', { id: short(decision.target) })}{/if}
+          <span class="label">{t('decisions.proposal')}</span>
+          <a href={noteAddress(decision.proposal)} onclick={navigate}>{shortId(decision.proposal)}</a>
+          {#if decision.target}
+            <span class="label">{t('decisions.target')}</span>
+            <a href={noteAddress(decision.target)} onclick={navigate}>{shortId(decision.target)}</a>
+          {/if}
         </p>
         <dl class="facts">
           <div>
@@ -281,10 +323,15 @@
               <button
                 type="submit"
                 class="button"
-                disabled={!reason.trim() || cancelling}
-                aria-busy={cancelling}>{t('decisions.cancel.ok')}</button
+                disabled={!reason.trim() || cancelling === decision.op_id}
+                aria-busy={cancelling === decision.op_id}>{t('decisions.cancel.ok')}</button
               >
-              <button type="button" class="button-quiet" disabled={cancelling} onclick={() => void keep(decision.op_id)}>
+              <button
+                type="button"
+                class="button-quiet"
+                disabled={cancelling === decision.op_id}
+                onclick={() => void keep(decision.op_id)}
+              >
                 {t('decisions.cancel.keep')}
               </button>
             </div>
@@ -429,6 +476,16 @@
     margin: 0;
     padding-left: 8px;
     border-left: 3px solid var(--line);
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  /* a link in text is `--link`: the blue of the brand is a fill */
+  .what a {
+    color: var(--link);
+  }
+  /* what the server did of a cancellation: a line that speaks, and is nothing before */
+  .done {
+    margin: 0;
     color: var(--muted);
     font-size: 12.5px;
   }

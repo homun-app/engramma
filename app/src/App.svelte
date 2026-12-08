@@ -9,8 +9,11 @@
      An entry is in view — `aria-current="page"`, and the blue of the
      brand — when the page shown is its own, or a page within its
      section: a note is of Notes. The orange dot sits on the entry of the
-     Queue when proposals wait, and its name says how many: the pages that
-     read them tell it (`waiting`), the rail only listens.
+     Queue when proposals wait, and says nothing itself: the entry's NAME
+     says how many («Queue, 3 proposals wait») — the pages that read them
+     tell it (`waiting`), the rail only listens. The title of the tab names
+     the page — and, when a page has something open (`opened`: a note),
+     that first, cut where it is long: «Gaia lives in Milan · Note».
      While the session loads only the skeleton is drawn; when it has
      expired the way in takes the place of everything; when the server
      does not answer, that page does; an address that is
@@ -30,8 +33,10 @@
   import Mark from './components/Mark.svelte';
   import Unreachable from './components/Unreachable.svelte';
   import { t, tCount } from './i18n';
-  import { navigate, router } from './router.svelte';
-  import { groupsOf, inTheMenu, inView, visibleSections } from './sections';
+  import { shortName } from './lib/graph';
+  import { navigate, router, type Route } from './router.svelte';
+  import { groupsOf, inTheMenu, inView, visibleSections, type Section } from './sections';
+  import { opened } from './opened.svelte';
   import { session } from './session.svelte';
   import { waiting } from './waiting.svelte';
 
@@ -55,6 +60,22 @@
   /** How many proposals wait, for the dot on the entry of the Queue: none until a page read them, and none shown then. */
   const queueWaits = $derived(waiting.queue !== null && waiting.queue > 0 ? waiting.queue : null);
 
+  /**
+   * What a reader hears for an entry: its name — and, on the Queue, how
+   * many wait. The dot is hidden from a reader; the count could live only
+   * in the entry's name.
+   */
+  function called(section: Section): string {
+    if (section.id !== 'queue' || queueWaits === null) return t(`nav.${section.id}`);
+    return t('nav.queue.waiting', { name: t(`nav.${section.id}`), count: tCount(queueWaits, 'queue.count') });
+  }
+
+  /** How the page is named in the title of the tab: its section — and, when the page has something open, that first, cut where it is long. */
+  function titleOf(page: Route): string {
+    const section = t(`nav.${page.section.id}`);
+    return opened.name === null ? section : t('app.title.withName', { name: shortName(opened.name), section });
+  }
+
   /** The main of the frame: bound once it is in the document. */
   let main: HTMLElement | undefined = $state();
 
@@ -76,7 +97,7 @@
     }
   });
 
-  /** The title of the tab names the page that is shown, in the language in use. */
+  /** The title of the tab names the page that is shown — and what it has open —, in the language in use. */
   $effect(() => {
     const shown =
       session.state === 'expired'
@@ -84,7 +105,7 @@
         : session.state === 'unreachable'
           ? t('unreachable.title')
           : route
-            ? t(`nav.${route.section.id}`)
+            ? titleOf(route)
             : t('notFound.title');
     document.title = t('app.title', { section: shown });
   });
@@ -113,13 +134,13 @@
                   class:on={inView(route?.section ?? null, section)}
                   href={section.route}
                   data-name={t(`nav.${section.id}`)}
-                  aria-label={t(`nav.${section.id}`)}
+                  aria-label={called(section)}
                   aria-current={inView(route?.section ?? null, section) ? 'page' : undefined}
                   onclick={navigate}
                 >
                   <Icon name={section.icon} />
                   {#if section.id === 'queue' && queueWaits !== null}
-                    <Badge label={tCount(queueWaits, 'badge.queue')} />
+                    <Badge />
                   {/if}
                 </a>
               </li>

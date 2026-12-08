@@ -121,7 +121,8 @@ describe('the map', () => {
     render(Map, { mode: 'focus', graph: neighborsGraph(FOCUS, undefined, NOW), onOpen, onFocus });
 
     const claudio = screen.getByRole('button', { name: 'Claudio' });
-    const note = screen.getByRole('button', { name: '01M96HRA' });
+    // named by the LAST eight characters of its id, when nothing else names it
+    const note = screen.getByRole('button', { name: 'HPX00008' });
 
     // a node a reader can operate is a button, named by its whole name
     for (const node of buttons()) {
@@ -273,7 +274,7 @@ describe('the map', () => {
     });
 
     // a note at the centre is a button, and it is the one that holds the stop
-    const centre = screen.getByRole('button', { name: '01M96HRA' });
+    const centre = screen.getByRole('button', { name: 'HPX00008' });
     expect(centre.getAttribute('tabindex')).toBe('0');
     await fireEvent.keyDown(centre, { key: 'Enter' });
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(noteId(8));

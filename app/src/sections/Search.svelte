@@ -40,7 +40,7 @@
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { t, tCount } from '../i18n';
-  import { address } from '../lib/address';
+  import { address, noteAddress } from '../lib/address';
   import {
     entityName,
     islandId,
@@ -252,7 +252,7 @@
   });
 
   function openNote(id: string): void {
-    router.go(`/notes/${encodeURIComponent(id)}`);
+    router.go(noteAddress(id));
   }
 
   /**

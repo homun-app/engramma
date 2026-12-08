@@ -77,7 +77,9 @@ describe('QueueList', () => {
     expect(within(row!).getByText('mcp:claude-code')).toBeTruthy();
     expect(within(row!).getByText('the user asked to remember it')).toBeTruthy();
     expect(within(row!).getByText('Why:')).toBeTruthy();
-    expect(within(row!).getByText('Confidence: stated')).toBeTruthy();
+    // the confidence is a word of the engine's: said in English, on its own side
+    expect(within(row!).getByText('Confidence:')).toBeTruthy();
+    expect(within(row!).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
     expect(within(row!).getByText('fact')).toBeTruthy();
     // Accept is the primary, Reject the quiet one
     expect(within(row!).getByRole('button', { name: 'Accept' }).classList.contains('button')).toBe(true);
@@ -154,6 +156,8 @@ describe('QueueList', () => {
     const field = within(rows()[1]!).getByRole('textbox', { name: 'The text, as it will be kept' }) as HTMLTextAreaElement;
     expect(field.value).toBe('The Orione project starts in March');
     await waitFor(() => expect(document.activeElement).toBe(field));
+    // beside the text: what a means while it is open
+    expect(within(rows()[1]!).getByText('Press a to accept with this text.')).toBeTruthy();
     // while the text is open the other buttons of the item give way to it
     expect(within(rows()[1]!).queryByRole('button', { name: 'Accept' })).toBeNull();
     expect(within(rows()[0]!).getByRole('button', { name: 'Accept' })).toBeTruthy();
@@ -174,6 +178,20 @@ describe('QueueList', () => {
     expect(button(rows()[0]!, 'Accept with this text').disabled).toBe(true);
     await fireEvent.input(field, { target: { value: 'The Orione project starts in April' } });
     expect(button(rows()[0]!, 'Accept with this text').disabled).toBe(false);
+  });
+
+  it('a long name is cut for a reader, and kept whole for the eye', () => {
+    const short = show([{ ...TEA, title: 'Gaia prefers green tea' }], { actions: [] });
+    // a name that fits is its own name: nothing is said over it
+    expect(within(short.rows()[0]!).getByRole('link', { name: 'Gaia prefers green tea' }).getAttribute('aria-label')).toBeNull();
+    short.unmount();
+
+    const { rows } = show([{ ...TEA, title: HOSTILE.long }], { actions: [] });
+    const link = rows()[0]!.querySelector('a')!;
+    // the eye keeps the whole of it, cut by the class; a reader hears the first characters, and the mark of the rest
+    expect(link.textContent).toBe(HOSTILE.long);
+    expect(link.classList.contains('cut')).toBe(true);
+    expect(link.getAttribute('aria-label')).toBe(`${'x'.repeat(79)}…`);
   });
 
   it('cancel, or Escape, closes the text and sends nothing — and the focus goes back to the way to edit', async () => {

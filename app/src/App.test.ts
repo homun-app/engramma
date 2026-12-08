@@ -18,7 +18,8 @@ import { setLang } from './i18n';
 import { router } from './router.svelte';
 import type { Capabilities } from './session.svelte';
 import { session } from './session.svelte';
-import { stubServer } from './test/server';
+import { FEBRUARY, HOSTILE, MARCH, STORY } from './lib/fixtures';
+import { memory, stubServer } from './test/server';
 import { waiting } from './waiting.svelte';
 import App from './App.svelte';
 
@@ -348,27 +349,87 @@ describe('the frame', () => {
     served(ALL);
     render(App);
 
-    // nothing read yet: no dot
-    expect(within(screen.getByRole('link', { name: 'Queue' })).queryByRole('img')).toBeNull();
+    // nothing read yet: the entry is called by its name alone, and no dot is drawn
+    /** The dot: a span hidden from a reader, on an entry — its sign is hidden too, and is an svg. */
+    const dot = (entry: HTMLElement): Element | null => entry.querySelector('span[aria-hidden="true"]');
 
-    // three wait: the dot is on the entry of the Queue, and its name says how many
+    const queue = screen.getByRole('link', { name: 'Queue' });
+    expect(dot(queue)).toBeNull();
+
+    // three wait: the dot is on the entry of the Queue — and the entry's NAME says how many, in its plural
     waiting.queue = 3;
     await tick();
-    const queue = screen.getByRole('link', { name: 'Queue' });
-    expect(within(queue).getByRole('img', { name: '3 proposals are waiting here' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Queue, 3 proposals wait' })).toBe(queue);
+    expect(dot(queue)).not.toBeNull();
+    expect(screen.queryByRole('link', { name: 'Queue' })).toBeNull();
+    // the dot itself says nothing to a reader: the name carries the count
+    expect(within(queue).queryByRole('img')).toBeNull();
     // and nowhere else
-    expect(within(screen.getByRole('link', { name: 'Home' })).queryByRole('img')).toBeNull();
-    expect(within(screen.getByRole('link', { name: 'Decisions' })).queryByRole('img')).toBeNull();
+    expect(dot(screen.getByRole('link', { name: 'Home' }))).toBeNull();
 
     // one, in its singular
     waiting.queue = 1;
     await tick();
-    expect(within(queue).getByRole('img', { name: '1 proposal is waiting here' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Queue, 1 proposal waits' })).toBe(queue);
 
-    // none left: the dot is gone
+    // in Italian too, with no reload — and the name at the pointer stays the short one
+    setLang('it');
+    flushSync();
+    expect(screen.getByRole('link', { name: 'Coda, 1 proposta aspetta' })).toBe(queue);
+    expect(queue.getAttribute('data-name')).toBe('Coda');
+    setLang('en');
+    flushSync();
+
+    // none left: the dot is gone, and the name is the name alone
     waiting.queue = 0;
     await tick();
-    expect(within(queue).queryByRole('img')).toBeNull();
+    expect(dot(queue)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Queue' })).toBe(queue);
+  });
+
+  it('the count of the waiting does not outlive the session: it is dropped with what the session read', async () => {
+    served(ALL);
+    render(App);
+    waiting.queue = 3;
+    await tick();
+    expect(screen.getByRole('link', { name: 'Queue, 3 proposals wait' })).toBeTruthy();
+
+    // the server falls silent: nothing it said is shown any more, the count included
+    session.fail(new ApiError('TIMEOUT', 'the server did not answer within 15 seconds', 0));
+    await tick();
+    expect(waiting.queue).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Queue, 3 proposals wait' })).toBeNull();
+
+    // back in: nothing is said to wait until a page reads again — a count of before would lie
+    served(ALL);
+    await tick();
+    expect(screen.getByRole('link', { name: 'Queue' })).toBeTruthy();
+
+    // and a session that ends drops it the same
+    waiting.queue = 2;
+    await tick();
+    session.expire();
+    await tick();
+    expect(waiting.queue).toBeNull();
+  });
+
+  it('the tab of a note carries its name — cut when it is long — and the section alone on leaving it', async () => {
+    served(ALL);
+    stubServer(memory({ story: { ...STORY, note: { ...STORY.note, title: HOSTILE.long } } }));
+    render(App);
+
+    router.go(`/notes/${FEBRUARY.id}`);
+    // what the page has open comes first, then its section
+    await waitFor(() => expect(document.title).toBe('The Orione project starts in February · Note · engramma'));
+
+    // a name of ten thousand characters: the first ones, and the mark of the rest
+    router.go(`/notes/${MARCH.id}`);
+    await waitFor(() => expect(document.title).toBe(`${'x'.repeat(79)}… · Note · engramma`));
+
+    // leaving the note: the section alone, as for every page
+    router.go('/notes');
+    flushSync();
+    expect(document.title).toBe('Notes · engramma');
   });
 
   it('the rail knows where the person is inside Notes: a note is of Notes', () => {

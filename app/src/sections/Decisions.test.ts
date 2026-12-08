@@ -43,6 +43,15 @@ function sent(server: ReturnType<typeof stubServer>, address: string): unknown {
   return typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
 }
 
+/** The last eight characters of an id the app shows: the engine's way — the first are the same for every id born together. */
+const short = (n: number): string => `HPX${n.toString(16).toUpperCase().padStart(5, '0')}`;
+
+/** The conflicts the page names, in the bulk's region: the strings the server sent. */
+function named(): (string | null)[] {
+  const bulk = screen.getByRole('region', { name: 'Cancel many decisions' });
+  return [...bulk.querySelectorAll<HTMLElement>('.conflicts li')].map((it) => it.textContent);
+}
+
 /** What a bulk revert answers: a preview, or the real one. */
 function report(dryRun: boolean, reverted: number, conflicts: string[] = [], purged = 0) {
   return { dry_run: dryRun, reverted, conflicts, purged };
@@ -71,11 +80,18 @@ describe('Decisions', () => {
     expect(within(mine!).getByText('Gaia said so')).toBeTruthy();
     expect(within(mine!).getByRole('button', { name: 'Cancel this decision' })).toBeTruthy();
     expect(within(mine!).queryByText('Cancelled')).toBeNull();
+    // the ids are the notes': links to them, named by the last eight characters — told apart even born together
+    expect(within(mine!).getByRole('link', { name: short(104) }).getAttribute('href')).toBe(`/notes/${noteId(104)}`);
+    expect(within(mine!).getByText('proposal')).toBeTruthy();
+    expect(within(mine!).queryByText(/in place of/)).toBeNull();
     // from the terminal: rejected, then cancelled — it stands no more, and cannot be cancelled again
     expect(within(terminal!).getByText('user@cli', { selector: '.actor' })).toBeTruthy();
     expect(within(terminal!).getByText('Rejected')).toBeTruthy();
     expect(within(terminal!).getByText('Cancelled')).toBeTruthy();
     expect(within(terminal!).queryByRole('button')).toBeNull();
+    // what it would have corrected is said as what it was — not as what the rejection put in place
+    expect(within(terminal!).getByText('a correction of')).toBeTruthy();
+    expect(within(terminal!).getByRole('link', { name: short(6) }).getAttribute('href')).toBe(`/notes/${noteId(6)}`);
     // an automatic one
     expect(within(automatic!).getByText('reviewer:local', { selector: '.actor' })).toBeTruthy();
     expect(within(automatic!).getByText('Accepted')).toBeTruthy();
@@ -161,12 +177,12 @@ describe('Decisions', () => {
     expect(server.fetch.mock.calls.find(([asked]) => asked === ONE())?.[1]?.method).toBe('POST');
     expect(sent(server, ONE())).toEqual({ reason: 'a change of mind' });
 
-    // and the registry is read again
+    // and the registry is read again; the question is closed
     await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
-    expect(screen.queryByRole('textbox', { name: 'The reason' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'The reason' })).toBeNull());
   });
 
-  it('a cancellation the server refuses is said beside the decision, and the way comes back', async () => {
+  it('a refused cancellation is said beside the decision, and keeps the question and the reason typed — the way comes back', async () => {
     comeIn();
     const server = stubServer([[ONE(), refusal('reverted')], ...memory()]);
     await api.start();
@@ -175,7 +191,8 @@ describe('Decisions', () => {
     await screen.findByRole('list', { name: 'The decisions' });
 
     await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel this decision' }));
-    await fireEvent.input(within(rows()[0]!).getByRole('textbox', { name: 'The reason' }), { target: { value: 'again' } });
+    const reason = within(rows()[0]!).getByRole('textbox', { name: 'The reason' }) as HTMLInputElement;
+    await fireEvent.input(reason, { target: { value: 'again' } });
     await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel it' }));
 
     // the engine's words, as they are: English, an alert, on the decision acted on
@@ -183,20 +200,107 @@ describe('Decisions', () => {
     expect(said.textContent).toBe(REFUSALS.reverted.message);
     expect(said.getAttribute('lang')).toBe('en');
     expect(within(rows()[1]!).queryByRole('alert')).toBeNull();
-    // the question is gone and the way is back
-    expect(within(rows()[0]!).queryByRole('textbox', { name: 'The reason' })).toBeNull();
-    const back = within(rows()[0]!).getByRole('button', { name: 'Cancel this decision' }) as HTMLButtonElement;
-    expect(back.disabled).toBe(false);
-    // and the registry is read again all the same
+
+    // the question stays, with the reason typed — as the Queue keeps a text — and its way is back
+    expect(within(rows()[0]!).getByRole('textbox', { name: 'The reason' })).toBe(reason);
+    expect(reason.value).toBe('again');
+    const again = within(rows()[0]!).getByRole('button', { name: 'Cancel it' }) as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+    expect(again.getAttribute('aria-busy')).toBe('false');
+    // nothing was cancelled: nothing is said
+    expect(screen.getByRole('status').textContent).toBe('');
+    // and the registry is read again all the same: a refusal says it moved under the page
     await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
+  });
+
+  it('after a cancellation the focus goes to the row, and a status that was there before speaks', async () => {
+    comeIn();
+    // the registry as the server will answer it once the decision is cancelled
+    let registry = DECISIONS.decisions;
+    const server = stubServer([
+      [ONE(), { decision: noteId(301), outcome: 'reverted', proposal: noteId(104) }],
+      [REGISTRY(), () => ({ decisions: registry })],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+
+    // the status is in the page before it has anything to say
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('');
+    const row = rows()[0]!;
+    registry = registry.map((decision) =>
+      decision.op_id === noteId(301) ? { ...decision, state: 'reverted' } : decision,
+    );
+
+    await fireEvent.click(within(row).getByRole('button', { name: 'Cancel this decision' }));
+    await fireEvent.input(within(row).getByRole('textbox', { name: 'The reason' }), { target: { value: 'a change of mind' } });
+    await fireEvent.click(within(row).getByRole('button', { name: 'Cancel it' }));
+
+    // what the server did is said: the same element whose text changed
+    await waitFor(() => expect(status.textContent).toBe('The decision is cancelled: its proposal is back in the Queue.'));
+    expect(screen.getByRole('status')).toBe(status);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    // the row stays — cancelled now — and takes the focus: the way that had it is gone with the question
+    await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
+    expect(await within(row).findByText('Cancelled')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it('while one cancellation is in flight the other ways stay open, and its end closes no other question', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = stubServer([
+      [
+        ONE(),
+        async () => {
+          await inFlight;
+          return { decision: noteId(301), outcome: 'reverted', proposal: noteId(104) };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+
+    // the first: its way waits while it is written
+    await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel this decision' }));
+    await fireEvent.input(within(rows()[0]!).getByRole('textbox', { name: 'The reason' }), { target: { value: 'first' } });
+    await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel it' }));
+    const waiting = within(rows()[0]!).getByRole('button', { name: 'Cancel it' }) as HTMLButtonElement;
+    expect(waiting.disabled).toBe(true);
+    expect(waiting.getAttribute('aria-busy')).toBe('true');
+
+    // another decision's way stays open meanwhile, and its question takes the field
+    const other = within(rows()[2]!).getByRole('button', { name: 'Cancel this decision' }) as HTMLButtonElement;
+    expect(other.disabled).toBe(false);
+    await fireEvent.click(other);
+    const second = within(rows()[2]!).getByRole('textbox', { name: 'The reason' }) as HTMLInputElement;
+    await fireEvent.input(second, { target: { value: 'second' } });
+
+    // the first ends well: the second question is still open, with its words, and keeps the focus
+    release();
+    await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
+    expect(within(rows()[2]!).getByRole('textbox', { name: 'The reason' })).toBe(second);
+    expect(second.value).toBe('second');
+    expect(document.activeElement).toBe(second);
+    expect(within(rows()[0]!).queryByRole('textbox')).toBeNull();
   });
 
   it('bulk_revert_previews_first', async () => {
     comeIn();
+    const conflicts = [`decision ${noteId(303)}: a later operation stands in the way`, `decision ${noteId(302)}: closed by a correction`];
     const server = stubServer([
       [
         MANY(),
-        (call) => ((call.body as { dry_run: boolean }).dry_run ? report(true, 2, [noteId(303)]) : report(false, 2)),
+        (call) => ((call.body as { dry_run: boolean }).dry_run ? report(true, 2, conflicts) : report(false, 1, [conflicts[0]!])),
       ],
       ...memory(),
     ]);
@@ -217,15 +321,29 @@ describe('Decisions', () => {
     expect(await screen.findByText('This would cancel 2 decisions.')).toBeTruthy();
     expect(times(server, MANY())).toBe(1);
     expect(sent(server, MANY())).toEqual({ by: 'user@app', dry_run: true });
-    expect(screen.getByText('1 cannot be cancelled: a later operation stands in the way.')).toBeTruthy();
+    expect(screen.getByText('2 cannot be cancelled: later operations stand in the way.')).toBeTruthy();
+    // and each is named, as the server named it: which decision stays, and why
+    expect(named()).toEqual(conflicts);
+    // the server's words, as they are
+    expect(screen.getByRole('region', { name: 'Cancel many decisions' }).querySelector('.conflicts')?.getAttribute('lang')).toBe('en');
     expect(screen.getByText('They are cancelled as user@bulk-revert.')).toBeTruthy();
+    // the status is the line of the count alone: the ways are outside it, and their waiting re-announces nothing
+    const region = screen.getByRole('region', { name: 'Cancel many decisions' });
+    const said = within(region).getByRole('status');
+    expect(said.textContent).toBe('This would cancel 2 decisions.');
+    expect(within(said).queryByRole('button')).toBeNull();
 
     // only now the second click is in the page: it runs it for real
     await fireEvent.click(screen.getByRole('button', { name: 'Cancel them' }));
-    expect(await screen.findByText('2 decisions cancelled.')).toBeTruthy();
+    expect(await screen.findByText('1 decision cancelled.')).toBeTruthy();
     expect(times(server, MANY())).toBe(2);
     expect(sent(server, MANY())).toEqual({ by: 'user@app', dry_run: false });
     expect(screen.queryByRole('button', { name: 'Cancel them' })).toBeNull();
+    // the report names what stayed too
+    expect(named()).toEqual([conflicts[0]]);
+    const reported = within(screen.getByRole('region', { name: 'Cancel many decisions' })).getByRole('status');
+    expect(reported.textContent).toBe('1 decision cancelled.');
+    expect(within(reported).queryByRole('button')).toBeNull();
 
     // and the list follows
     await waitFor(() => expect(times(server, REGISTRY())).toBe(2));

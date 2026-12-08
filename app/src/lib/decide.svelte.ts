@@ -54,8 +54,14 @@ export class Decisions {
     return this.busy.includes(id);
   }
 
-  /** Take a decision on a proposal: `options` in any order — `take(id, 'accept', { signal })`, `take(id, 'edit', { text })`. */
+  /**
+   * Take a decision on a proposal: `options` in any order — `take(id, 'accept', { signal })`, `take(id, 'edit', { text })`.
+   * While one is in flight on a proposal, another is refused here: it would abort the first on the road — and one
+   * aborted on the road may have landed — and bring its buttons back in the middle of its write. Every page is safe
+   * then, the shortcuts too, whatever asks.
+   */
   async take(id: string, decision: Decision, { text, reason, signal }: Options = {}): Promise<void> {
+    if (this.busy.includes(id)) return;
     this.refused = without(this.refused, id);
     this.busy = [...this.busy, id];
     const body: Written = { decision, text, reason };

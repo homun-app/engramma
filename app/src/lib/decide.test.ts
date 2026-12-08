@@ -79,6 +79,44 @@ describe('the one helper of a decision', () => {
     expect(again).toBe(1);
   });
 
+  it('a second decision on an id in flight writes nothing: the first goes on, alone', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = stubServer([
+      [
+        decision(),
+        async () => {
+          await inFlight;
+          return { decision: 'accept', op: noteId(201) };
+        },
+      ],
+    ]);
+    await api.start();
+    let again = 0;
+    const decisions = new Decisions(() => {
+      again += 1;
+    });
+
+    const taking = decisions.take(ID, 'accept');
+    expect(decisions.isBusy(ID)).toBe(true);
+
+    // r on a row in flight, or a on it: the helper refuses the second itself, whoever asks
+    await decisions.take(ID, 'reject');
+    expect(server.fetch.mock.calls.filter(([asked]) => asked === decision())).toHaveLength(1);
+    // the first was not aborted on the road — its buttons still wait
+    expect(decisions.isBusy(ID)).toBe(true);
+
+    release();
+    await taking;
+
+    expect(again).toBe(1);
+    expect(decisions.busy).toEqual([]);
+    expect(decisions.refused).toEqual({});
+  });
+
   it('a page that stopped waiting hears nothing more: the list is not read again', async () => {
     comeIn();
     let release!: () => void;

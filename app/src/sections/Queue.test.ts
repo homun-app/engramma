@@ -83,7 +83,9 @@ describe('the Queue', () => {
     // who asks, why, how sure, and what it is — and what it says, twice: its name and its text
     expect(within(first!).getByText('mcp:claude-code').closest('[dir="auto"]')).toBeTruthy();
     expect(within(first!).getByText('the user asked to remember it')).toBeTruthy();
-    expect(within(first!).getByText('Confidence: stated')).toBeTruthy();
+    // the confidence is a word of the engine's: said in English, on its own side
+    expect(within(first!).getByText('Confidence:')).toBeTruthy();
+    expect(within(first!).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
     expect(within(first!).getByText('fact')).toBeTruthy();
     // the name is the way to the note: the proposal's id is its note's, the server says
     expect(within(first!).getByRole('link', { name: 'Gaia prefers green tea' }).getAttribute('href')).toBe(
@@ -359,6 +361,77 @@ describe('the Queue', () => {
     document.body.focus();
     await press('Enter');
     expect(window.location.pathname).toBe(`/notes/${noteId(102)}`);
+  });
+
+  it('r on a row in flight writes nothing more, and its buttons stay busy until the one write ends', async () => {
+    comeIn();
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = stubServer([
+      [
+        decision(101),
+        async () => {
+          await inFlight;
+          return { decision: 'accepted', op: noteId(201) };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/queue');
+    show();
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+
+    // a: the write goes, and the row waits
+    await press('a');
+    expect(times(server, decision(101))).toBe(1);
+    expect(button(rows()[0]!, 'Accept').disabled).toBe(true);
+
+    // r on the same row while it is in flight — pressed, and held down: nothing more is written
+    await press('r');
+    await press('r', { repeat: true });
+    expect(times(server, decision(101))).toBe(1);
+
+    // the buttons stay busy until the one write ends: they do not come back in the middle of it
+    expect(button(rows()[0]!, 'Reject').disabled).toBe(true);
+    expect(button(rows()[0]!, 'Accept').getAttribute('aria-busy')).toBe('true');
+
+    release();
+    await waitFor(() => expect(times(server, QUEUE())).toBe(2));
+    expect(times(server, decision(101))).toBe(1);
+  });
+
+  it('a on an open text accepts with the draft — and writes nothing while the draft is blank; the page says so beside the text', async () => {
+    comeIn();
+    const server = stubServer([[decision(101), { decision: 'accepted', op: noteId(201) }], ...memory()]);
+    await api.start();
+    router.go('/queue');
+    show();
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+
+    await press('e');
+    const field = within(rows()[0]!).getByRole('textbox', {
+      name: 'The text, as it will be kept',
+    }) as HTMLTextAreaElement;
+    // beside the text: what a means while it is open
+    expect(within(rows()[0]!).getByText('Press a to accept with this text.')).toBeTruthy();
+
+    // the text emptied, and the focus out of it: a is silent, as the way to confirm is closed
+    await fireEvent.input(field, { target: { value: '   ' } });
+    expect(button(rows()[0]!, 'Accept with this text').disabled).toBe(true);
+    field.blur();
+    await press('a');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(server.fetch.mock.calls.some(([asked]) => asked === decision(101))).toBe(false);
+
+    // with words in it: a accepts with them
+    await fireEvent.input(field, { target: { value: 'Gaia prefers black tea' } });
+    field.blur();
+    await press('a');
+    await waitFor(() => expect(times(server, decision(101))).toBe(1));
+    expect(written(server, decision(101))?.body).toBe(JSON.stringify({ decision: 'edit', text: 'Gaia prefers black tea' }));
   });
 
   it('an_empty_queue_says_so', async () => {

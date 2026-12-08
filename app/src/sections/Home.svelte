@@ -33,7 +33,7 @@
   import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { t, tCount } from '../i18n';
-  import { address } from '../lib/address';
+  import { address, noteAddress } from '../lib/address';
   import { Decisions, type Decision } from '../lib/decide.svelte';
   import { islandOf, TAG_ISLANDS } from '../lib/graph';
   import { DECIDE, queueItems, type QueueItem, type QueuePayload } from '../lib/queue';
@@ -178,7 +178,7 @@
   }
 
   function openNote(id: string): void {
-    router.go(`/notes/${encodeURIComponent(id)}`);
+    router.go(noteAddress(id));
   }
 
   /**
@@ -196,8 +196,9 @@
   const busy = $derived(new Set(decisions.busy));
   const errors = $derived(new Map(Object.entries(decisions.refused)));
 
-  /** A button of a row: the page's own helper takes the decision, with the page's signal. */
+  /** A button of a row: the page's own helper takes the decision, with the page's signal. A row whose write is in flight is left alone — to begin its request again is to abort the write on the road. */
   function act(item: QueueItem, decision: Decision, payload?: QueuePayload): void {
+    if (decisions.isBusy(item.id)) return;
     void decisions.take(item.id, decision, { ...payload, signal: requests.begin(`decision:${item.id}`).signal });
   }
 </script>

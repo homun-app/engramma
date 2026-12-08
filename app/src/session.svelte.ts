@@ -13,11 +13,14 @@
 // The client knows nothing of the app. This is the one module that knows
 // both: it loads the session through the client, and it is the one that
 // tells the client what the end of a session is, and what a server that
-// does not answer is.
+// does not answer is. What the session read is dropped when it ends, the
+// count of what waits with it (`waiting`): nothing of a session is shown
+// under the next.
 
 import { ApiError, api } from './api/client';
 import { apiPath, paths } from './api/paths';
 import type { components } from './api/schema';
+import { waiting } from './waiting.svelte';
 
 /** What `GET /capabilities` answers: the type is the document's. */
 export type Capabilities = components['schemas']['CapabilitiesOut'];
@@ -56,7 +59,7 @@ class Session {
         this.state = 'ready';
       }
     } catch (error) {
-      this.capabilities = null;
+      this.forget();
       // the session ended on the way in — the state says so, whatever
       // the answer's body was, or whether it was one: nothing is left to report
       if (this.ended) return;
@@ -78,8 +81,18 @@ class Session {
   /** The session is over: nothing it read is shown any more. */
   expire(): void {
     this.state = 'expired';
-    this.capabilities = null;
+    this.forget();
     this.error = null;
+  }
+
+  /**
+   * The session shows nothing any more: what it read is gone, and what
+   * waited with it — the count of the Queue was read under this session,
+   * and would lie under the next one until a page read again.
+   */
+  private forget(): void {
+    this.capabilities = null;
+    waiting.queue = null;
   }
 
   /**
@@ -95,7 +108,7 @@ class Session {
     if (this.ended) return;
     this.state = 'unreachable';
     this.error = error;
-    this.capabilities = null;
+    this.forget();
   }
 }
 
