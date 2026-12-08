@@ -48,7 +48,7 @@
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
-  import { t, tCount } from '../i18n';
+  import { t, tCount, typeName } from '../i18n';
   import { address, noteAddress } from '../lib/address';
   import {
     entityName,
@@ -153,9 +153,18 @@
   const settled = $derived(way !== 'focus' || told !== null || unlisted !== null);
   /** Whether the list stands beside the map: when there are notes to read, or why they could not be. Never an empty column. */
   const listed = $derived(notes.length > 0 || unlisted !== null);
+  /**
+   * The name of the island opened, as the page says it: a tag as the
+   * person wrote it; a type in the words of the page — the plural, as the
+   * map names its island, when it holds more than one note. The address
+   * keeps the key: the server is asked by it.
+   */
+  const islandName = $derived(
+    opened === null ? '' : opened.kind === 'tag' ? opened.key : typeName(opened.key, listedNotes?.notes.length ?? 2),
+  );
   /** How the list is named for a reader: what it holds, and of what — said once, with a space. */
   const title = $derived.by(() => {
-    if (way === 'island' && opened) return `${t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')} ${opened.key}`;
+    if (way === 'island' && opened) return `${t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')} ${opened.kind === 'tag' ? opened.key : typeName(opened.key)}`;
     if (way === 'focus' && focus !== undefined) return `${t('search.notes')} ${entityName(focus)}`;
     return t('search.answer');
   });
@@ -367,7 +376,7 @@
       {/each}
     {:else if way === 'island'}
       <li><a href="/search" onclick={navigate}>{t('search.crumbs.all')}</a></li>
-      <li><b aria-current="page" dir="auto">{opened?.key}</b></li>
+      <li><b aria-current="page" dir="auto">{islandName}</b></li>
     {:else if way === 'question'}
       <li><a href="/search" onclick={navigate}>{t('search.crumbs.all')}</a></li>
       <li><b aria-current="page" dir="auto">{text}</b></li>
@@ -417,7 +426,8 @@
       <aside class="list" aria-label={title}>
         <h2>
           {#if way === 'island' && opened}
-            {t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')} <span dir="auto">{opened.key}</span>
+            {t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')}
+            <span dir="auto">{opened.kind === 'tag' ? opened.key : typeName(opened.key)}</span>
           {:else if way === 'focus' && focus !== undefined}
             {t('search.notes')} <span dir="auto">{entityName(focus)}</span>
           {:else}
@@ -503,6 +513,14 @@
   }
   .stage.solo {
     grid-template-columns: 1fr;
+  }
+  /* with no list beside it, the map keeps the width it has with one: in
+     the whole width of the page the same islands were drawn twice the
+     size, their names 26 pixels high — the eye saw it */
+  .stage.solo .canvas {
+    width: 100%;
+    max-width: 720px;
+    margin: 0 auto;
   }
   @media (max-width: 820px) {
     .stage {

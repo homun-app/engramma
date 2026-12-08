@@ -16,8 +16,12 @@
 // holds at most about a hundred and thirty nodes, so it is walked left to
 // right and stops at the first node too far to meet the one in hand. On
 // the largest walk — three depths of forty, a hundred and twenty-four
-// nodes — the pass costs 13 ms of the 55 the layout takes (Node 24, a
-// cold engine); over every pair with no early-out it would be 52.
+// nodes — the pass costs, in Node 24, 6.5 ms of the 35 the layout takes
+// once the engine is warm, and 10 of 50 on the first, cold, call; over
+// every pair with no early-out the same layout took 91 ms for 55 — and
+// the plain pass ran the warmer of the two. The count a bridge carries
+// is a body too: a box that follows the middle of its thread and that
+// the nodes keep off, so the count is written whole.
 //
 // The DOM is Svelte's: no d3-selection, no d3-zoom — this module knows
 // numbers alone, and no language: the words a node shows are the page's,
@@ -48,7 +52,8 @@
 // THE VIEW is what the page scales (`viewBox`): the smallest box of the
 // page's ratio — 3 : 2, so the page never jumps when the graph changes —
 // around everything drawn, the labels of the links included, and a
-// margin. It never grows past the box (nothing is zoomed OUT of), and
+// margin. A link's label is written on its thread where no node's box
+// is (`labelSpot`). It never grows past the box (nothing is zoomed OUT of), and
 // never shrinks below 480 × 320: a focus and three neighbours would else
 // fill the frame — a circle a hundred pixels wide, a name as large as a
 // heading.
@@ -141,18 +146,24 @@ const COUNT_PX = 11;
 const COUNT_LINE = 13;
 const COUNT_BASE = 10;
 const LABEL_GAP = 3;
-/** The room on each side of a name, beyond the estimate of its text. */
-const LABEL_PAD = 2;
 /**
- * The room a node keeps on every side of what it draws, over the whole
- * run: two boxes that merely touch in the collision are this far apart on
- * the page — twice the rounding of a position to a decimal, so no two
- * meet once they are written, and no name sits against a circle.
+ * The room on each side of a name, beyond the estimate of its text, and
+ * the room a node keeps on every side of what it draws over the whole
+ * run. Together they part two names on one line by eleven units: a word
+ * space is three, and at a word's width apart «green tea» and
+ * «programmazione» read as one name — the eye saw it. The hair is also
+ * more than the rounding of a position to a decimal can take from the
+ * room between two boxes, so no two meet once they are written, and no
+ * name sits against a circle.
  */
-const HAIR = 0.3;
-/** The label of a link: 11 units, its baseline this much above the middle of the thread. */
+const LABEL_PAD = 5;
+const HAIR = 0.5;
+/** The label of a link: 11 units, its baseline this much above the point of the thread it is written at. */
 const THREAD_PX = 11;
 export const THREAD_BASE = 5;
+/** Where along its thread a link's label may be written, the middle first; and, when the thread is taken everywhere, where beside it. */
+const ALONG = [0.5, 0.42, 0.58, 0.35, 0.65, 0.28, 0.72, 0.2, 0.8, 0.12, 0.88];
+const BESIDE = [0.5, 0.42, 0.58, 0.35, 0.65];
 
 /**
  * How many graphemes of a name the eye is given, by what the node is;
@@ -182,38 +193,97 @@ const SQUARE = Math.sqrt(Math.PI) / 2;
 export const CORNER = 0.4;
 
 /**
- * What a grapheme takes, in em of the size it is drawn at — the average
- * advance of the fonts the page falls back to (system-ui: SF Pro on a
- * Mac, Segoe UI on Windows, Roboto on Android, and Helvetica or DejaVu
- * elsewhere), read from their tables:
+ * What a grapheme takes, in em of the size it is drawn at. The figures are
+ * the ADVANCES of the font the page draws a name with on a Mac — SF Pro,
+ * the `system-ui` of the stack, read in the browser at 12 px in its
+ * semi-bold, the weight of an island's name and the widest the page
+ * draws —, each class rounded UP to its widest letter, so every letter of
+ * the font is met before the factor:
  *
  *   - a combining mark adds nothing: an accent over a letter (a grapheme
  *     of marks alone, or a mark cut loose where there is no segmenter);
- *   - an emoji is 1.25 (they are drawn larger than a letter, by every
- *     fallback of the system), a grapheme of the wide scripts — Han,
- *     kana, Hangul, the fullwidth forms — and the ellipsis 1;
- *   - `m`, `w`, `M`, `W` are the widest letters (0.72–0.94): 0.85;
- *   - an uppercase letter is 0.70 (0.61 on average, and 0.94 for a W);
- *   - `i j l t f r`, `I`, the points and the brackets are 0.30 (0.22–0.33);
- *   - a space is 0.28;
- *   - the rest — the lowercase of Latin, the digits, the letters of the
- *     other scripts, of which Greek and Cyrillic are the widest at 0.6 —
- *     is 0.56 (the lowercase averages 0.53).
+ *   - an emoji is 1.25 (it is drawn larger than a letter), a grapheme of
+ *     the wide scripts — Han, kana, Hangul, the fullwidth forms — and the
+ *     ellipsis 1;
+ *   - the widest letters: `W` 1.00, `m` 0.92, `M` 0.90, `w` 0.83;
+ *   - `b d g p q` and the digits are 0.68 (0.64–0.68);
+ *   - the rest of the lowercase of Latin is 0.63 (0.55–0.62);
+ *   - `f t` are 0.40, `r` 0.42, `i j l I` 0.31;
+ *   - an uppercase letter is 0.79 for the wide ones (D G H N O Q U),
+ *     0.74 for the others but the narrow, 0.66 for E F J L T;
+ *   - the points and the apostrophes 0.34, the brackets 0.42, the hyphen
+ *     0.49, a space 0.28 (0.25); a letter with its accent is the letter;
+ *   - a letter of another script — Greek and Cyrillic, the widest, at
+ *     0.65 — is 0.68.
  *
- * All of it is then taken 1.10 times: Helvetica, SF, Segoe and Roboto are
- * met before the factor, and DejaVu Sans — the sans of many a Linux, a
- * tenth wider than the rest — by it. So the estimate is over the real
- * width in the common cases, never under: a name may keep more room than
- * it needs, and never less.
+ * All of it is then taken 1.08 times. SF is met before the factor, and so
+ * are Segoe UI and Roboto, narrower than it; the factor is for the fonts
+ * that come after them in the stack on a machine without those — DejaVu
+ * Sans Bold, the sans of many a Linux, is wider still by a few per cent,
+ * and there a long name may overrun its box by a hair, which the pad and
+ * the hair around every name absorb. So the estimate is over the real
+ * width in the common cases, never under: a name keeps more room than it
+ * needs, and never less.
  */
-const SAFETY = 1.1;
+const SAFETY = 1.08;
 const MARK = /^\p{M}+$/u;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const WIDE = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}|[\uFF01-\uFF60\uFFE0-\uFFE6…]/u;
-const BROAD = /[mwMW]/;
 const UPPER = /\p{Uppercase}/u;
-const NARROW = /[ijltrfI!.,;:'‘’"“”\-/\\|()[\]·°]/;
-const SPACE = /\p{White_Space}/u;
+/** What a sign of the ASCII table takes: the rest of its characters fall back on `OTHER`. */
+const SIGNS: Record<string, number> = {
+  '|': 0.29,
+  '/': 0.33,
+  '\\': 0.33,
+  '.': 0.34,
+  ',': 0.34,
+  ';': 0.34,
+  ':': 0.34,
+  "'": 0.34,
+  '·': 0.34,
+  '(': 0.42,
+  ')': 0.42,
+  '[': 0.42,
+  ']': 0.42,
+  '{': 0.42,
+  '}': 0.42,
+  '-': 0.49,
+  '°': 0.49,
+  '–': 0.62,
+  '_': 0.62,
+  '#': 0.66,
+  '“': 0.53,
+  '”': 0.53,
+  '"': 0.54,
+  '&': 0.74,
+  '—': 0.9,
+  '@': 1,
+  '%': 1,
+};
+/**
+ * A character nothing else names: a sign the table does not hold, a
+ * letter of another script — Greek and Cyrillic, the widest, at 0.65.
+ */
+const OTHER = 0.68;
+const SPACE = 0.28;
+/** The table of the ASCII characters, by class: a letter of it is found here in one look. */
+const ASCII: Record<string, number> = {};
+for (const [letters, em] of [
+  ['W', 1],
+  ['m', 0.92],
+  ['M', 0.9],
+  ['w', 0.83],
+  ['bdgpq0123456789', 0.68],
+  ['acehknosuvxyz', 0.63],
+  ['ft', 0.4],
+  ['r', 0.42],
+  ['ijlI', 0.31],
+  ['GHNOQUD', 0.79],
+  ['ABCKPRSVXYZ', 0.74],
+  ['EFLTJ', 0.66],
+] as const) {
+  for (const letter of letters) ASCII[letter] = em;
+}
 
 /** A box of the map: its corners, from the top left to the bottom right. */
 export interface Box {
@@ -263,7 +333,8 @@ export interface PlacedLink {
   x2: number;
   y2: number;
   faded?: boolean;
-  label?: string;
+  /** What the link carries — the notes two islands share —, and where it is written. */
+  label?: { text: string; x: number; y: number };
 }
 
 export interface Layout {
@@ -279,9 +350,10 @@ export interface Layout {
 
 /** A node while the forces hold it: its place is theirs to move. */
 type Held = GraphNode & SimulationNodeDatum;
-/** Whether a node is held where it is: the centre, by `fx` and `fy`. */
-const held = (node: Held): boolean => node.fx !== undefined && node.fx !== null;
-type Thread = GraphLink & SimulationLinkDatum<Held>;
+/** Whether a place is held: the centre, by `fx` and `fy` — and the place of a count, which only follows its thread. */
+const held = (node: SimulationNodeDatum): boolean => node.fx !== undefined && node.fx !== null;
+/** A link while the forces hold its ends: both are nodes of the graph, never the id of one. */
+type Thread = GraphLink & { source: Held; target: Held };
 /** Any of the forces: the link's datum is the type's second argument, unused by the force itself. */
 type AnyForce = Force<Held, SimulationLinkDatum<Held>>;
 
@@ -311,31 +383,95 @@ interface Band {
   outer: number;
 }
 
+/** What collides — a node measured, or the place a link's count is written at: its box, around a place the forces may hold. */
+interface Body {
+  node: SimulationNodeDatum;
+  hw: number;
+  up: number;
+  down: number;
+  off: number;
+  hh: number;
+}
+
+/**
+ * The place a link's count is written at: a box without a force of its
+ * own, following the middle of its thread, that the nodes keep off as
+ * they keep off one another. Nothing else reserved that room — three
+ * islands' names could close around the middle of a bridge, and the
+ * count had nowhere to go but over them —; the count is written over it,
+ * whole, and `labelSpot` has only to confirm the middle.
+ */
+interface Ghost extends Body {
+  /** The ends of the thread it follows, both drawn. */
+  thread: { source: Held; target: Held };
+}
+
+/** The box of a count: 11 units, from nine above its baseline to three below, and the halo around it. */
+const GHOST_HALF = 7;
+/** Where the box of a count sits against the point of its thread: its baseline is `THREAD_BASE` above the point, its middle three more. */
+const GHOST_OFF = -(THREAD_BASE + 3);
+
+/**
+ * The ghosts of the links that carry a count. Their places are found by
+ * `follow`: a ghost is never a force's to move, only the middle of its
+ * thread's to follow.
+ */
+function ghosts(links: Thread[]): Ghost[] {
+  return links.flatMap(({ label, source, target }) => {
+    if (label === undefined) return [];
+    // held (`fx`, `fy`): the collision moves the nodes away from it, never it
+    const node: SimulationNodeDatum = { x: 0, y: 0, vx: 0, vy: 0, fx: 0, fy: 0 };
+    return [
+      {
+        node,
+        thread: { source, target },
+        hw: textWidth(label, THREAD_PX) / 2 + 3,
+        hh: GHOST_HALF,
+        up: GHOST_HALF - GHOST_OFF,
+        down: GHOST_HALF + GHOST_OFF,
+        off: GHOST_OFF,
+      },
+    ];
+  });
+}
+
+/** The ghosts to the middles of their threads — where each node is heading, or where it is. */
+function follow(ghosts: Ghost[], heading: boolean): void {
+  for (const { node, thread } of ghosts) {
+    const { source, target } = thread;
+    node.x = ((source.x ?? 0) + (target.x ?? 0) + (heading ? (source.vx ?? 0) + (target.vx ?? 0) : 0)) / 2;
+    node.y = ((source.y ?? 0) + (target.y ?? 0) + (heading ? (source.vy ?? 0) + (target.vy ?? 0) : 0)) / 2;
+    node.fx = node.x;
+    node.fy = node.y;
+  }
+}
+
 /** How the eye reads a name: its first graphemes by what the node is, shorter two steps out. */
 function shown(node: GraphNode): string {
   const far = (node.depth ?? 0) >= 2;
   return shortName(node.label, far ? Math.min(SHOWN[node.kind], SHOWN_FAR) : SHOWN[node.kind]);
 }
 
+/** What one grapheme takes, in em: its class in the table above. */
+function taken(grapheme: string): number {
+  if (MARK.test(grapheme)) return 0;
+  if (EMOJI.test(grapheme)) return 1.25;
+  if (WIDE.test(grapheme)) return 1;
+  if (/\s/u.test(grapheme)) return SPACE;
+  // the letter under its accent, however it was typed: `è` is an `e`
+  for (const char of grapheme.normalize('NFD')) {
+    if (MARK.test(char)) continue;
+    const em = ASCII[char] ?? SIGNS[char];
+    if (em !== undefined) return em;
+    return UPPER.test(char) ? 0.79 : OTHER;
+  }
+  return 0;
+}
+
 /** The width a text takes, in units of the box, ESTIMATED: the numbers and their origin are at `SAFETY`. */
 export function textWidth(text: string, px: number): number {
   let em = 0;
-  for (const grapheme of graphemes(text)) {
-    if (MARK.test(grapheme)) continue;
-    em += EMOJI.test(grapheme)
-      ? 1.25
-      : WIDE.test(grapheme)
-        ? 1
-        : BROAD.test(grapheme)
-          ? 0.85
-          : UPPER.test(grapheme)
-            ? 0.7
-            : NARROW.test(grapheme)
-              ? 0.3
-              : SPACE.test(grapheme)
-                ? 0.28
-                : 0.56;
-  }
+  for (const grapheme of graphemes(text)) em += taken(grapheme);
   return em * SAFETY * px;
 }
 
@@ -514,20 +650,22 @@ function byX(at: Float64Array, order: number[]): void {
  * right to meet the one in hand: a node meets its near neighbours, not
  * the whole graph.
  */
-function collide(nodes: Measured[], iterations: number, random: () => number): AnyForce {
-  const order = nodes.map((_, at) => at);
-  const headed = new Float64Array(nodes.length);
-  const widest = Math.max(...nodes.map(({ hw }) => hw));
+function collide(nodes: Measured[], ghosts: Ghost[], iterations: number, random: () => number): AnyForce {
+  const bodies: Body[] = [...nodes, ...ghosts];
+  const order = bodies.map((_, at) => at);
+  const headed = new Float64Array(bodies.length);
+  const widest = Math.max(...bodies.map(({ hw }) => hw));
   return () => {
     for (let pass = 0; pass < iterations; pass++) {
-      for (const { node } of nodes) headed[node.index!] = (node.x ?? 0) + (node.vx ?? 0);
+      follow(ghosts, true);
+      bodies.forEach(({ node }, at) => (headed[at] = (node.x ?? 0) + (node.vx ?? 0)));
       byX(headed, order);
       for (let at = 0; at < order.length; at++) {
-        const a = nodes[order[at]!]!;
+        const a = bodies[order[at]!]!;
         const ax = headed[order[at]!]!;
         const ay = (a.node.y ?? 0) + (a.node.vy ?? 0) + a.off;
         for (let ahead = at + 1; ahead < order.length; ahead++) {
-          const b = nodes[order[ahead]!]!;
+          const b = bodies[order[ahead]!]!;
           const dx = headed[order[ahead]!]! - ax;
           if (dx >= a.hw + widest) break;
           const overX = a.hw + b.hw - dx;
@@ -638,21 +776,23 @@ function walls(nodes: Measured[], box: { width: number; height: number }): AnyFo
  * cap made too small for what it holds is left with what could not be
  * parted.
  */
-function part(nodes: Measured[], box: { width: number; height: number }, random: () => number): void {
+function part(nodes: Measured[], ghosts: Ghost[], box: { width: number; height: number }, random: () => number): void {
   const PASSES = 120;
-  const order = nodes.map((_, at) => at);
-  const placed = new Float64Array(nodes.length);
-  const widest = Math.max(...nodes.map(({ hw }) => hw));
+  const bodies: Body[] = [...nodes, ...ghosts];
+  const order = bodies.map((_, at) => at);
+  const placed = new Float64Array(bodies.length);
+  const widest = Math.max(...bodies.map(({ hw }) => hw));
   /** The nodes by their place, left to right, as they are now. */
   const lineUp = (): void => {
-    for (const { node } of nodes) placed[node.index!] = node.x ?? 0;
+    follow(ghosts, false);
+    bodies.forEach(({ node }, at) => (placed[at] = node.x ?? 0));
     byX(placed, order);
   };
   /**
    * Whether two boxes meet: the smaller of their two overlaps is above
    * zero when they meet on both axes.
    */
-  const meets = (a: Measured, b: Measured): boolean =>
+  const meets = (a: Body, b: Body): boolean =>
     Math.min(
       a.hw + b.hw - Math.abs((b.node.x ?? 0) - (a.node.x ?? 0)),
       a.hh + b.hh - Math.abs((b.node.y ?? 0) + b.off - (a.node.y ?? 0) - a.off),
@@ -661,9 +801,9 @@ function part(nodes: Measured[], box: { width: number; height: number }, random:
   const crowded = (): boolean => {
     lineUp();
     for (let at = 0; at < order.length; at++) {
-      const a = nodes[order[at]!]!;
+      const a = bodies[order[at]!]!;
       for (let ahead = at + 1; ahead < order.length; ahead++) {
-        const b = nodes[order[ahead]!]!;
+        const b = bodies[order[ahead]!]!;
         // within a pass nothing moves; the first too far right ends the row
         if ((b.node.x ?? 0) - (a.node.x ?? 0) >= a.hw + widest) break;
         if (meets(a, b)) return true;
@@ -674,9 +814,9 @@ function part(nodes: Measured[], box: { width: number; height: number }, random:
   for (let pass = 0; pass < PASSES && crowded(); pass++) {
     lineUp();
     for (let at = 0; at < order.length; at++) {
-      const a = nodes[order[at]!]!;
+      const a = bodies[order[at]!]!;
       for (let ahead = at + 1; ahead < order.length; ahead++) {
-        const b = nodes[order[ahead]!]!;
+        const b = bodies[order[ahead]!]!;
         const dx = (b.node.x ?? 0) - (a.node.x ?? 0);
         // within the pass a node only moves away from the ones on either side, so the first too far right ends the row
         if (dx >= a.hw + widest) break;
@@ -702,6 +842,52 @@ function part(nodes: Measured[], box: { width: number; height: number }, random:
       if (!held(node.node)) inside(node, box);
     }
   }
+}
+
+/** The area two boxes share: zero when they are apart. */
+const shared = (a: Box, b: Box): number =>
+  Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+
+/**
+ * Where the label of a link is written (`x`, `y`: its baseline): on its
+ * thread, at the first of `ALONG` where it is over no INK — the shapes
+ * and the written names of the nodes (`ink`), not their whole boxes,
+ * whose corners beside a circle hold nothing. The thread of a bridge ends
+ * on an island whose name and count hang below it, and the middle of a
+ * short thread falls on them — the eye read «3» on «3 note» as «33
+ * note». A thread taken from end to end gets its count a hair BESIDE it,
+ * on either side; and when every place is over something, the one over
+ * the least: a link's label is not a node, and nobody parts the nodes
+ * for it.
+ */
+export function labelSpot(
+  thread: { x1: number; y1: number; x2: number; y2: number },
+  text: string,
+  ink: Box[],
+): { x: number; y: number } {
+  const half = textWidth(text, THREAD_PX) / 2 + 1;
+  const at = (share: number): { x: number; y: number } => ({
+    x: thread.x1 + (thread.x2 - thread.x1) * share,
+    y: thread.y1 + (thread.y2 - thread.y1) * share - THREAD_BASE,
+  });
+  // the way beside the thread: its normal, and how far — the count's near edge a hair off the thread
+  const length = Math.hypot(thread.x2 - thread.x1, thread.y2 - thread.y1) || 1;
+  const beside = { x: -(thread.y2 - thread.y1) / length, y: (thread.x2 - thread.x1) / length };
+  const off = half + 3;
+  const places = [
+    ...ALONG.map((share) => ({ share, side: 0 })),
+    ...BESIDE.flatMap((share) => [1, -1].map((side) => ({ share, side }))),
+  ];
+  let best = { spot: at(ALONG[0]!), over: Infinity };
+  for (const { share, side } of places) {
+    const on = at(share);
+    const spot = side === 0 ? on : { x: on.x + beside.x * side * off, y: on.y + beside.y * side * off };
+    const written: Box = { x1: spot.x - half, y1: spot.y - 9, x2: spot.x + half, y2: spot.y + 3 };
+    const over = ink.reduce((sum, box) => sum + shared(written, box), 0);
+    if (over === 0) return { x: round(spot.x), y: round(spot.y) };
+    if (over < best.over) best = { spot, over };
+  }
+  return { x: round(best.spot.x), y: round(best.spot.y) };
 }
 
 /** A position rounded to a decimal: the attribute carries no more. */
@@ -766,11 +952,13 @@ export function layout(graph: Graph): Layout {
   const cx = box.width / 2;
   const cy = box.height / 2;
   const random = chance();
+  // the places the counts of the links are written at: the nodes keep off them
+  const counts = ghosts(links);
 
   const forces: AnyForce[] = [
     forceManyBody<Held>().strength(walk ? -200 : -420),
     forceLink<Held, Thread>(links).distance(walk ? 75 : 90).strength(walk ? 0.2 : 0.5),
-    collide(nodes, 3, random),
+    collide(nodes, counts, 3, random),
     // a cluster is pulled to the middle, hard enough to stay off the walls; a walk is held by its bands
     forceX<Held>(cx).strength(walk ? 0 : 0.4),
     forceY<Held>(cy).strength(walk ? 0 : 0.8),
@@ -803,7 +991,7 @@ export function layout(graph: Graph): Layout {
     }
   }
   settle(heldNodes, forces, random);
-  part(nodes, box, random);
+  part(nodes, counts, box, random);
 
   const placed: PlacedNode[] = nodes.map((measured) => {
     const { node, r, half, square, name, caption, wide, hw, up, down } = measured;
@@ -827,36 +1015,38 @@ export function layout(graph: Graph): Layout {
     };
   });
   const spots = new Map(placed.map((spot) => [spot.node.id, spot]));
+  // what a node draws — its shape and its written name, a unit around each for the halo: what a link's label keeps off
+  const ink: Box[] = placed.flatMap(({ x, y, half, label }) => [
+    { x1: x - half - 1, y1: y - half - 1, x2: x + half + 1, y2: y + half + 1 },
+    { x1: label.x1 - 1, y1: label.y1 - 1, x2: label.x2 + 1, y2: label.y2 + 1 },
+  ]);
   const threads = links.map(({ from, to, faded, label }) => {
     const source = spots.get(from)!;
     const target = spots.get(to)!;
+    const line = { x1: source.x, y1: source.y, x2: target.x, y2: target.y };
     return {
       from,
       to,
-      x1: source.x,
-      y1: source.y,
-      x2: target.x,
-      y2: target.y,
+      ...line,
       ...(faded === undefined ? {} : { faded }),
-      ...(label === undefined ? {} : { label }),
+      ...(label === undefined ? {} : { label: { text: label, ...labelSpot(line, label, ink) } }),
     };
   });
 
-  // everything drawn: the boxes of the nodes, and the labels of the links at the middle of theirs
+  // everything drawn: the boxes of the nodes, and the labels of the links where they are written
   const bounds: Box = {
     x1: Math.min(...placed.map(({ box }) => box.x1)),
     y1: Math.min(...placed.map(({ box }) => box.y1)),
     x2: Math.max(...placed.map(({ box }) => box.x2)),
     y2: Math.max(...placed.map(({ box }) => box.y2)),
   };
-  for (const { label, x1, y1, x2, y2 } of threads) {
+  for (const { label } of threads) {
     if (label === undefined) continue;
-    const half = textWidth(label, THREAD_PX) / 2;
-    bounds.x1 = Math.min(bounds.x1, (x1 + x2) / 2 - half);
-    bounds.x2 = Math.max(bounds.x2, (x1 + x2) / 2 + half);
-    // its baseline sits `THREAD_BASE` above the middle of the thread: the caps a little higher, the tail a little lower
-    bounds.y1 = Math.min(bounds.y1, (y1 + y2) / 2 - THREAD_BASE - 9);
-    bounds.y2 = Math.max(bounds.y2, (y1 + y2) / 2 - THREAD_BASE + 3);
+    const half = textWidth(label.text, THREAD_PX) / 2;
+    bounds.x1 = Math.min(bounds.x1, label.x - half);
+    bounds.x2 = Math.max(bounds.x2, label.x + half);
+    bounds.y1 = Math.min(bounds.y1, label.y - 9);
+    bounds.y2 = Math.max(bounds.y2, label.y + 3);
   }
 
   return { nodes: placed, links: threads, box, bounds, view: theView(bounds, box) };

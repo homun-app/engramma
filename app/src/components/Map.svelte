@@ -28,7 +28,9 @@
        Every name is UNDER its shape, never inside it: a name of thirty
        graphemes cannot fit a circle of twenty-six units, and the layout
        keeps the room the name takes — no name sits on a circle, or on
-       another. Colours come from the theme through classes; a position is
+       another. A thread may cross a name: every word is drawn over a
+       halo of the wash, so the thread is interrupted around its letters.
+       Colours come from the theme through classes; a position is
        an attribute, never a style: the CSP of `serve` allows none. What no
        longer holds is faded by colour, never by light: a text under an
        opacity loses the contrast it was given. The name of anything is
@@ -37,7 +39,7 @@
 <script lang="ts">
   import { t, tCount, typeName, TYPES } from '../i18n';
   import { islandOf, islandsGraph, type Graph, type GraphNode, type IslandsOut } from '../lib/graph';
-  import { CORNER, layout, THREAD_BASE, type PlacedNode } from '../lib/layout';
+  import { CORNER, layout, type PlacedNode } from '../lib/layout';
 
   interface Props {
     /** What is drawn: the islands, or the graph the page built. */
@@ -187,12 +189,8 @@
       aria-hidden="true"
     />
     {#if link.label}
-      <text
-        class="shared"
-        x={(link.x1 + link.x2) / 2}
-        y={(link.y1 + link.y2) / 2 - THREAD_BASE}
-        aria-hidden="true">{link.label}</text
-      >
+      <!-- what the link carries, where the layout found no node under it -->
+      <text class="shared" x={link.label.x} y={link.label.y} aria-hidden="true">{link.label.text}</text>
     {/if}
   {/each}
   {#each laid.nodes as spot (spot.node.id)}
@@ -275,6 +273,18 @@
     fill: var(--surface);
     stroke: var(--blue);
     stroke-width: 1.5;
+  }
+  /* every word of the map is written over a halo of the wash: a thread
+     that crosses a name is interrupted around its letters — the eye saw
+     «lavoro» and «Milano» cut through — and a bridge's count stands out
+     of its own thread */
+  .name,
+  .count,
+  .shared {
+    paint-order: stroke fill;
+    stroke: var(--wash);
+    stroke-width: 2.5px;
+    stroke-linejoin: round;
   }
   .name {
     fill: var(--ink);

@@ -138,7 +138,8 @@ describe('the Search', () => {
     // a type island asks by its type
     server = stubServer(memory());
     view = render(Search, { query: { island: 'type:fact' } });
-    expect(await screen.findByRole('list', { name: 'Notes of the type fact' })).toBeTruthy();
+    // a type island asks by its type — and the page names it in its own words
+    expect(await screen.findByRole('list', { name: 'Notes of the type Fact' })).toBeTruthy();
     expect(server.asked).toContain(withQuery(cellPath(paths.notes), { type: 'fact', limit: 40 }));
     view.unmount();
 
@@ -315,8 +316,22 @@ describe('the Search', () => {
     // and a type island by its type — its name on the map is the page's word, the address keeps the key
     await fireEvent.click(screen.getByRole('button', { name: 'Facts' }));
     await waitFor(() => expect(window.location.search).toBe('?island=type%3Afact'));
-    await screen.findByRole('list', { name: 'Notes of the type fact' });
+    await screen.findByRole('list', { name: 'Notes of the type Fact' });
     expect(server.asked).toContain(withQuery(cellPath(paths.notes), { type: 'fact', limit: 40 }));
+    // so is its name on the page: the crumb names the island as the map does, the list names the type
+    expect(crumbs()).toEqual(['The whole memory', 'Facts']);
+    expect(within(screen.getByRole('complementary', { name: 'Notes of the type Fact' })).getByRole('heading', { level: 2 }).textContent).toBe(
+      'Notes of the type Fact',
+    );
+    // a tag is the person's word, as it is
+    router.go('/search?island=tag:orione');
+    await screen.findByRole('list', { name: 'Notes with the tag orione' });
+    expect(crumbs()).toEqual(['The whole memory', 'orione']);
+    // and a type the app does not know is named as it came
+    stubServer(memory());
+    router.go('/search?island=type:recipe');
+    await screen.findByRole('list', { name: 'Notes of the type recipe' });
+    expect(crumbs()).toEqual(['The whole memory', 'recipe']);
 
     // the crumb is the way back, and it is a link
     expect(screen.getByRole('link', { name: 'The whole memory' }).getAttribute('href')).toBe('/search');

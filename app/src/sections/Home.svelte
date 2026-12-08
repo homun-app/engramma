@@ -350,9 +350,13 @@
     background: var(--wash);
     border: 1px solid var(--line);
   }
+  /* the map fills the hero up to the width the Search gives it beside the
+     list: the same graph has the same size on the two pages. Wider, the
+     hero would push the proposals under the fold; at 560 the map was a
+     small drawing in a hero twice as wide — the eye saw it */
   .canvas {
     width: 100%;
-    max-width: 560px;
+    max-width: 720px;
     margin: 0 auto;
   }
   .row {

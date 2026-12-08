@@ -296,7 +296,10 @@ two files.
   server: any other is given back as it came, for the page to print as text —
   never looked up among what an object inherits (`recipe` is `recipe`).
   Every page that prints a type goes through it: the card, the row of a queue,
-  the filter of the Notes, the page of a note, the map.
+  the filter of the Notes, the page of a note, the map — and the Search,
+  whose crumb names an island by type as the map does and whose list says
+  «Note del tipo Progetto»; the address keeps the key, which the server is
+  asked by.
 - **The map is Svelte's SVG.** `d3-force` gives the forces and nothing else — no
   d3-selection, no d3-zoom, not its simulation — and the integrator of `tick()` is
   ours (`src/lib/layout.ts`): the layout runs to its end at once, no timer is
@@ -319,7 +322,10 @@ two files.
   660 × 440 it always had, never above 1590 × 1060: the forces work in a room
   that fits, the view scales it to the frame. The radius of an island grows
   with the square root of its count, from 9 to the 34 of the largest island
-  drawn.
+  drawn. THE FRAME is 720 pixels wide wherever the map is: the hero of the
+  Home caps its canvas there, and so does the Search when no list stands
+  beside the map — the same graph has the same size on every page (the eye
+  saw the islands drawn twice as large in the whole width of the Search).
 - **No name sits on a circle, or on another.** Every name is UNDER its shape
   (an island's count on a second line; the centre's under the centre). Each
   node keeps a BOX — as wide as the wider of its shape and its name, as tall
@@ -327,10 +333,20 @@ two files.
   knows circles alone: the boxes are parted on the axis where the overlap is
   smaller, a few times a tick, and for good when the run is over; the walls
   answer the box too, so a label never leaves the view. The width of a name is
-  ESTIMATED from its graphemes (0.56 em for a Latin letter, 1 for a wide
-  script, 0 for a combining mark, 1.10 over all), never measured: a test has
-  no metrics, and the same graph must give the same positions in a test and
-  in the page.
+  ESTIMATED from its graphemes, never measured (a test has no metrics, and
+  the same graph must give the same positions in a test and in the page): the
+  advances of SF Pro semi-bold by class, read in the browser — `t` 0.40 em,
+  `b` and a digit 0.68, an uppercase letter 0.66–0.79, a wide script 1, a
+  combining mark 0 —, 1.08 over all, so the real width is never over the
+  estimate (`layout.test.ts` holds the words the eye found under it). Two
+  names on one line are eleven units apart: at a word's width they read as
+  one. Every word of the map is drawn over a halo of the wash
+  (`paint-order`): a thread may cross a name, and is interrupted around its
+  letters. The count a bridge carries is a body of the collision too — the
+  place it is written at follows the middle of its thread, and the nodes
+  keep off it (`labelSpot` finds the place: on the thread, or a hair beside
+  it when the thread is taken) — or it fell on an island's count, and «3»
+  on «3 note» read «33 note».
 - **An island by type is a rounded square, by tag a circle**: told apart by
   shape, never by colour alone (WCAG 1.4.1). Each of the seven types has a
   fill and a stroke in `src/theme.css` (`--type-fact`, `--type-fact-stroke`…),

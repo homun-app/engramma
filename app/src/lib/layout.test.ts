@@ -33,7 +33,19 @@ import {
   type Graph,
   type NodeKind,
 } from './graph';
-import { HEIGHT, layout, radius, RATIO, STRETCH, textWidth, WIDEST, WIDTH, type Box } from './layout';
+import {
+  HEIGHT,
+  labelSpot,
+  layout,
+  radius,
+  RATIO,
+  STRETCH,
+  textWidth,
+  THREAD_BASE,
+  WIDEST,
+  WIDTH,
+  type Box,
+} from './layout';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 /** The error of a position rounded to a decimal. */
@@ -408,32 +420,86 @@ describe('the labels of the map', () => {
   });
 
   it('the width of a text is estimated, never measured: by its graphemes and their class, with a safety factor', () => {
-    // the figures are in em of the size asked: Latin letters and digits about 0.56, wide scripts 1, combining marks 0 — and 1.10 over all
+    // the figures are in em of the size asked — the advances of SF Pro semi-bold, by class — and 1.08 over all
     const em = (text: string): number => textWidth(text, 12) / 12;
-    expect(em('mmmmmmmmmm')).toBeCloseTo(0.85 * 10 * 1.1, 6);
-    expect(em('aaaaaaaaaa')).toBeCloseTo(0.56 * 10 * 1.1, 6);
-    expect(em('1111111111')).toBeCloseTo(0.56 * 10 * 1.1, 6);
-    expect(em('AAAAAAAAAA')).toBeCloseTo(0.7 * 10 * 1.1, 6);
-    expect(em('iiiiiiiiii')).toBeCloseTo(0.3 * 10 * 1.1, 6);
-    expect(em('          ')).toBeCloseTo(0.28 * 10 * 1.1, 6);
-    expect(em('東京都')).toBeCloseTo(3 * 1.1, 6);
-    expect(em('…')).toBe(1.1);
-    // a combining mark adds nothing: an e with an acute accent is as wide as an e
+    expect(em('mmmmmmmmmm')).toBeCloseTo(0.92 * 10 * 1.08, 6);
+    expect(em('wwwwwwwwww')).toBeCloseTo(0.83 * 10 * 1.08, 6);
+    expect(em('WWWWWWWWWW')).toBeCloseTo(10 * 1.08, 6);
+    expect(em('aaaaaaaaaa')).toBeCloseTo(0.63 * 10 * 1.08, 6);
+    expect(em('dddddddddd')).toBeCloseTo(0.68 * 10 * 1.08, 6);
+    expect(em('1111111111')).toBeCloseTo(0.68 * 10 * 1.08, 6);
+    expect(em('GGGGGGGGGG')).toBeCloseTo(0.79 * 10 * 1.08, 6);
+    expect(em('AAAAAAAAAA')).toBeCloseTo(0.74 * 10 * 1.08, 6);
+    expect(em('EEEEEEEEEE')).toBeCloseTo(0.66 * 10 * 1.08, 6);
+    expect(em('tttttttttt')).toBeCloseTo(0.4 * 10 * 1.08, 6);
+    expect(em('rrrrrrrrrr')).toBeCloseTo(0.42 * 10 * 1.08, 6);
+    expect(em('iiiiiiiiii')).toBeCloseTo(0.31 * 10 * 1.08, 6);
+    expect(em('          ')).toBeCloseTo(0.28 * 10 * 1.08, 6);
+    expect(em('----------')).toBeCloseTo(0.49 * 10 * 1.08, 6);
+    expect(em('東京都')).toBeCloseTo(3 * 1.08, 6);
+    expect(em('…')).toBeCloseTo(1.08, 9);
+    // a combining mark adds nothing: an e with an acute accent is as wide as an e, typed either way
     expect(em('e\u0301')).toBeCloseTo(em('e'), 9);
-    // a sign and its skin tone are one grapheme, one emoji: wider than a letter
+    expect(em('é')).toBeCloseTo(em('e'), 9);
+    expect(em('È')).toBeCloseTo(em('E'), 9);
     expect(em('👍🏽')).toBeGreaterThan(1);
     expect(em('👍🏽👍🏽👍🏽')).toBeCloseTo(3 * em('👍🏽'), 9);
     // an empty text is nothing, and the size scales it
     expect(textWidth('', 12)).toBe(0);
     expect(textWidth('Claudio', 11)).toBeCloseTo((textWidth('Claudio', 12) * 11) / 12, 9);
-    // never under the real width in the common cases: Helvetica's advances for these names (in em), each under the estimate
-    const helvetica: Record<string, number> = { Milan: 0.833 + 0.222 + 0.222 + 0.556 + 0.556, Orione: 0.778 + 0.278 + 0.222 + 0.556 + 0.556 + 0.556, 'SPRINT 12': 0.667 + 0.556 + 0.722 + 0.278 + 0.722 + 0.611 + 0.278 + 0.556 + 0.556, Claudio: 0.722 + 0.222 + 0.556 + 0.556 + 0.556 + 0.222 + 0.556, 'The Orione project starts in March': 15.116 };
+
+    // never under the real width in the common cases. The font the page draws with on a Mac, SF Pro, read in the
+    // browser at 12 px — semi-bold, the weight of an island's name (the eye found «tè» 4 % over the first table):
+    const semibold: Record<string, number> = { treni: 2.293, tè: 0.988, caffè: 2.534, Progetti: 3.982, Orione: 3.288, Persona: 4.023, Milano: 3.253, Claudio: 3.731, 'green tea': 4.662, Fatti: 2.235 };
+    for (const [name, real] of Object.entries(semibold)) {
+      expect(em(name), name).toBeGreaterThanOrEqual(real);
+      // and never by a fifth: the classes are the font's own letters, the factor is the only slack
+      expect(em(name) / real, name).toBeLessThan(1.2);
+    }
+    // Helvetica, narrower, for these names (in em)
+    const helvetica: Record<string, number> = { Milan: 2.389, Orione: 3.001, 'SPRINT 12': 5.057, Claudio: 3.39, 'The Orione project starts in March': 15.116 };
     for (const [name, real] of Object.entries(helvetica)) {
       expect(em(name), name).toBeGreaterThanOrEqual(real);
     }
-    // over the estimate before its factor, so a font wider than Helvetica's is met too (DejaVu Sans, the sans of many a Linux)
-    expect(em('Claudio') / 1.1).toBeGreaterThan(3.39);
-    expect(em('Claudio')).toBeGreaterThan(3.39 * 1.1);
+  });
+
+  it('the count a bridge carries is written on its thread where no ink is, beside it when the thread is taken, at the middle when everywhere is', () => {
+    // a thread from top to bottom, a node on its middle: the count is written at the first place off it
+    const thread = { x1: 0, y1: 0, x2: 0, y2: 200 };
+    const spot = labelSpot(thread, '38', [{ x1: -10, y1: 90, x2: 10, y2: 110 }]);
+    expect(spot.x).toBe(0);
+    expect(spot.y + THREAD_BASE).toBe(84);
+    // the thread taken from end to end by something two units wide: the count goes beside its middle, its near edge three units off
+    const beside = labelSpot(thread, '38', [{ x1: -2, y1: 0, x2: 2, y2: 200 }]);
+    expect(beside.y).toBe(100 - THREAD_BASE);
+    expect(Math.abs(beside.x)).toBeCloseTo(textWidth('38', 11) / 2 + 1 + 3, 1);
+    // and everything around it taken: the middle, over what is there
+    const everywhere = labelSpot(thread, '38', [{ x1: -30, y1: 0, x2: 30, y2: 200 }]);
+    expect(everywhere).toEqual({ x: 0, y: 100 - THREAD_BASE });
+    // and nothing under it: the middle too
+    expect(labelSpot(thread, '38', [])).toEqual({ x: 0, y: 100 - THREAD_BASE });
+  });
+
+  it('on the islands, every count a bridge carries is written over no ink, and on — or a hair beside — its own thread', () => {
+    const laid = layout(islandsGraph(BIG.islands));
+    const bridges = laid.links.filter((link) => link.label !== undefined);
+    expect(bridges).toHaveLength(4);
+    // what a node draws: its shape and its written name
+    const ink = laid.nodes.flatMap(({ node, x, y, half, label }) => [
+      { node, x1: x - half, y1: y - half, x2: x + half, y2: y + half },
+      { node, x1: label.x1, y1: label.y1, x2: label.x2, y2: label.y2 },
+    ]);
+    for (const { label, x1, y1, x2, y2 } of bridges) {
+      const half = textWidth(label!.text, 11) / 2 + 1;
+      const written: Box = { x1: label!.x - half, y1: label!.y - 9, x2: label!.x + half, y2: label!.y + 3 };
+      for (const box of ink) {
+        expect(meet(written, box), `${label!.text} over ${box.node.id}`).toBe(false);
+      }
+      // on its thread, or a hair beside it: the distance of its point from the line
+      const off = ((label!.y + THREAD_BASE - y1) * (x2 - x1) - (label!.x - x1) * (y2 - y1)) / Math.hypot(x2 - x1, y2 - y1);
+      const near = Math.abs(off) < 0.08 ? 0 : Math.abs(Math.abs(off) - (half + 3));
+      expect(near, `${label!.text}: ${off.toFixed(1)} off its thread`).toBeLessThan(0.08);
+    }
   });
 
   it('a name is cut to the eye as the map always cut it, and the box is as wide as what is shown', () => {
