@@ -43,7 +43,7 @@ function contrast(a: string, b: string): number {
   return (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
 }
 
-/** OKLab (Björn Ottosson): a colour where the distance between two is the one the eye reads. */
+/** OKLab: a colour where the distance between two is the one the eye reads. */
 function lab(hex: string): RGB {
   const [r, g, b] = channels(hex).map(shown) as RGB;
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);

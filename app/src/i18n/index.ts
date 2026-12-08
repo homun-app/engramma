@@ -15,8 +15,9 @@
 // key that counts is written twice, `<key>.one` and `<key>.other`, and
 // `tCount` picks one — each language with its own plural.
 //
-// `typeName` is the other door in: the name of a type of note, which the
-// server spells as it likes — the seven the app knows are translated,
+// `typeName` and `typeGroup` are the other door in: the name of a type of
+// note — the type of ONE note, and the name of a GROUP of them —, which
+// the server spells as it likes: the seven the app knows are translated,
 // the rest is given back as it came.
 
 import en from './en.json';
@@ -61,23 +62,45 @@ export const TYPES = ['fact', 'person', 'place', 'project', 'event', 'preference
 const A_TYPE = /^[a-z]+$/;
 
 /**
- * The name of a type of note, in the language in use: the word of the
- * page for the seven the app knows (`type.fact`, `type.person`…), as a
- * label — capitalised — and in its plural (`type.fact.many`) when `count`
- * says many: an island of the map says «Progetti · 46 note». Any other
- * type is a free string from the server — a memory can hold one the app
- * was not built around — and is given back as it came, for the page to
- * print as text. A type the app knows is one lowercase word: nothing else
- * is looked up at all, and what is looked up is found among the
- * language's own keys, never among what an object inherits.
+ * The word of a type in the language in use — its label, or its plural
+ * (`.many`) —, read among the language's own keys, never among what an
+ * object inherits. A type the app knows is one lowercase word: nothing
+ * else is looked up at all, and a type the table does not have is given
+ * back as it came. A type known by its label and not by its plural falls
+ * back on the label.
  */
-export function typeName(key: string, count = 1): string {
+function typeWord(key: string, many: '' | '.many'): string {
   if (!A_TYPE.test(key)) return key;
   const table: Record<string, string> = strings[lang.current];
-  const name = `type.${key}`;
-  if (!Object.hasOwn(table, name)) return key;
-  const many = `${name}.many`;
-  return count !== 1 && Object.hasOwn(table, many) ? table[many]! : table[name]!;
+  const label = `type.${key}`;
+  const word = `${label}${many}`;
+  if (Object.hasOwn(table, word)) return table[word]!;
+  return Object.hasOwn(table, label) ? table[label]! : key;
+}
+
+/**
+ * The name of a type of note, in the language in use: the word of the
+ * page for the seven the app knows (`type.fact`, `type.person`…), as a
+ * label — capitalised. It is the SINGULAR, the type of ONE note: the
+ * chip of a card, a row of the queue, the filter of the Notes, the page
+ * of a note, the list of the Search. Any other type is a free string
+ * from the server — a memory can hold one the app was not built around
+ * — and is given back as it came, for the page to print as text.
+ */
+export function typeName(key: string): string {
+  return typeWord(key, '');
+}
+
+/**
+ * The name of a type as a GROUP of notes — its plural, `type.fact.many`
+ * —, in the language in use. An island by type is a group, and is named
+ * by its plural WHATEVER it holds («Note / 1 nota», «Persone / 2 note»):
+ * on the map, and wherever a page names an island as the map does. The
+ * count under the name says how many; the name does not bend to it. A
+ * type the app does not know is given back as it came, as `typeName` does.
+ */
+export function typeGroup(key: string): string {
+  return typeWord(key, '.many');
 }
 
 /**

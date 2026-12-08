@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from './en.json';
 import italian from './it.json';
-import { dayInWords, momentInWords, t, tCount, typeName } from './index';
+import { dayInWords, momentInWords, t, tCount, typeGroup, typeName } from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
 import type { Key } from './index';
 
@@ -33,22 +33,19 @@ describe('the strings of the app', () => {
     }
     expect(Object.keys(en).filter((key) => key.startsWith('type.'))).toHaveLength(14);
 
-    // a label, capitalised: the word of the language — and the plural says it right (people, not persons)
+    // a label, capitalised: the word of the language — and the plural, the name of a group, says it right (people, not persons)
     expect(TYPES.map((key) => typeName(key))).toEqual(['Fact', 'Person', 'Place', 'Project', 'Event', 'Preference', 'Note']);
-    expect(TYPES.map((key) => typeName(key, 46))).toEqual(['Facts', 'People', 'Places', 'Projects', 'Events', 'Preferences', 'Notes']);
-    // a count of one is the singular
-    expect(typeName('project', 1)).toBe('Project');
+    expect(TYPES.map((key) => typeGroup(key))).toEqual(['Facts', 'People', 'Places', 'Projects', 'Events', 'Preferences', 'Notes']);
 
     setLang('it');
 
     expect(TYPES.map((key) => typeName(key))).toEqual(['Fatto', 'Persona', 'Luogo', 'Progetto', 'Evento', 'Preferenza', 'Nota']);
-    expect(TYPES.map((key) => typeName(key, 46))).toEqual(['Fatti', 'Persone', 'Luoghi', 'Progetti', 'Eventi', 'Preferenze', 'Note']);
-    expect(typeName('project', 1)).toBe('Progetto');
+    expect(TYPES.map((key) => typeGroup(key))).toEqual(['Fatti', 'Persone', 'Luoghi', 'Progetti', 'Eventi', 'Preferenze', 'Note']);
   });
 
   it('a type the app does not know is given back as it came: a free string from the server, never looked up among what an object inherits', () => {
     expect(typeName('recipe')).toBe('recipe');
-    expect(typeName('recipe', 3)).toBe('recipe');
+    expect(typeGroup('recipe')).toBe('recipe');
     expect(typeName('')).toBe('');
     // nothing is inherited: `constructor` is a word like any other
     expect(typeName('constructor')).toBe('constructor');

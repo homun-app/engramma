@@ -16,12 +16,12 @@
 // holds at most about a hundred and thirty nodes, so it is walked left to
 // right and stops at the first node too far to meet the one in hand. On
 // the largest walk — three depths of forty, a hundred and twenty-four
-// nodes — the pass costs, in Node 24, 6.5 ms of the 35 the layout takes
-// once the engine is warm, and 10 of 50 on the first, cold, call; over
-// every pair with no early-out the same layout took 91 ms for 55 — and
-// the plain pass ran the warmer of the two. The count a bridge carries
-// is a body too: a box that follows the middle of its thread and that
-// the nodes keep off, so the count is written whole.
+// nodes — the pass costs, in Node 24, 6.4 ms of the 33 the layout takes
+// once the engine is warm, and 8 of 49 on the first, cold, call; over
+// every pair, with no early-out, the same layout takes 38 — and gives the
+// same positions (measured 2026-12-09). The count a bridge carries is a
+// body too: a box that follows the middle of its thread and that the
+// nodes keep off, so the count is written whole.
 //
 // The DOM is Svelte's: no d3-selection, no d3-zoom — this module knows
 // numbers alone, and no language: the words a node shows are the page's,
@@ -105,10 +105,12 @@ const EDGE_LEAST = 12;
 /**
  * How much of a band its nodes may fill, boxes and all, and the space
  * left between two bands. At 0.6 the largest walk of the fixtures — forty
- * steps a depth, three deep, short names — asks for a box of 1120 and is
- * parted with room to spare; a walk of long names (every step a note of
+ * steps a depth, three deep, short names — asks for a box of 1261 and is
+ * parted with room to spare. A walk of long names (every step a note of
  * its own, titled) asks for more than the cap, and is held by the walls
- * with its names still apart.
+ * with no two names on one another — not with every name off every
+ * circle: what the cap leaves no room for stays as it is (`part`).
+ * (Measured 2026-12-09.)
  */
 const PACKED = 0.6;
 const GAP_BAND = 6;
@@ -116,10 +118,10 @@ const GAP_BAND = 6;
 /**
  * The room the box gives a cluster, over the area its nodes take with
  * their names: four times. The largest search (forty hits, forty tags) is
- * parted with room to spare in a box of 1300, and its drawing covers four
- * fifths of it; at six the box would be the cap, and the drawing two
- * thirds of it — the same nodes, further from the walls they never
- * reach.
+ * parted with room to spare in a box of 1452, and its view covers 86 % of
+ * that width; at six the box would be the cap, and the view 78 % of it —
+ * the same nodes, further from the walls they never reach (measured
+ * 2026-12-09).
  */
 const ROOM = 4;
 
@@ -178,10 +180,12 @@ const SHOWN_FAR = 12;
  * An island's radius: 9 at the least, 34 at the most, and between the two
  * it grows with the square root of the count — from the least by the
  * share `sqrt(count / largest)` of the way to the most. The least is a
- * dot the size of a letter on the Home, where the map is 560 pixels wide
- * whatever the box: at 9 it is 4 there, and seen; the most is one and a
- * half times the centre of a focus, so the largest island — the facts, in
- * every memory — is the first thing the eye finds and never a wall.
+ * dot on the Home, where the map is 720 pixels wide whatever the box:
+ * there 9 draws at 10 px, under a name 13 high, and it is seen (measured
+ * 2026-12-09 on the islands of the fixtures, in a view of 643 units); the
+ * most is one and a half times the centre of a focus, so the largest
+ * island — the facts, in every memory — is the first thing the eye finds
+ * and never a wall.
  */
 export const ISLAND_LEAST = 9;
 export const ISLAND_MOST = 34;

@@ -37,7 +37,7 @@
        hostile: it enters as text, and no element is born from it. -->
 
 <script lang="ts">
-  import { t, tCount, typeName, TYPES } from '../i18n';
+  import { t, tCount, typeGroup, TYPES } from '../i18n';
   import { islandOf, islandsGraph, type Graph, type GraphNode, type IslandsOut } from '../lib/graph';
   import { CORNER, layout, type PlacedNode } from '../lib/layout';
 
@@ -55,11 +55,12 @@
   let { mode, islands = null, graph = null, onOpen, onFocus }: Props = $props();
 
   /**
-   * The graph as the page words it: an island by type is named by its type
-   * in the language in use — the plural, when it holds many —, and an
-   * island carries its count as the line under its name. Nothing else
-   * changes: the layout measures these very strings, so the room a name
-   * takes is the room it has.
+   * The graph as the page words it: an island by type is named by its
+   * type in the language in use — the plural, for an island is a group
+   * whatever it holds: «Note / 1 nota» —, and an island carries its
+   * count as the line under its name. Nothing else changes: the layout
+   * measures these very strings, so the room a name takes is the room
+   * it has.
    */
   const shape = $derived.by<Graph>(() => {
     const built = mode === 'islands' ? islandsGraph(islands) : (graph ?? { nodes: [], links: [] });
@@ -68,7 +69,7 @@
         const island = node.kind === 'island' ? islandOf(node.id) : null;
         const count = node.count === undefined ? {} : { caption: tCount(node.count, 'map.count') };
         return island?.kind === 'type'
-          ? { ...node, label: typeName(island.key, node.count ?? 0), ...count }
+          ? { ...node, label: typeGroup(island.key), ...count }
           : { ...node, ...count };
       }),
       links: built.links,

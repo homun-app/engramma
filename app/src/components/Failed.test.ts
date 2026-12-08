@@ -2,14 +2,15 @@
 
 // The alert of a failed read (`Failed`): heard as it arrives, with the
 // words of the page and the server's — in English, whatever the language
-// —, and «Try again», which calls the page and nothing else. It knows
-// whether it holds the focus, for a page to move it before the alert goes.
+// —, and «Try again», which calls the page and nothing else. It says the
+// page when it goes with the focus it held, so that the page moves it —
+// and says nothing when the focus is elsewhere.
 
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLang } from '../i18n';
-import Failed, { holdsTheFocus } from './Failed.svelte';
+import Failed from './Failed.svelte';
 
 describe('the alert of a failed read', () => {
   afterEach(() => {
@@ -48,26 +49,26 @@ describe('the alert of a failed read', () => {
     expect(within(alert).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
   });
 
-  it('knows whether it holds the focus: on its way out, and only there', () => {
-    render(Failed, {
+  it('a focus that went elsewhere is not the alert’s when it goes — not even when what took it has left', () => {
+    const onGone = vi.fn();
+    const view = render(Failed, {
       title: 'The queue could not be read.',
       message: 'the engine could not read the queue',
       again: () => undefined,
-      onGone: () => undefined,
+      onGone,
     });
-    const button = within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' });
 
-    // nothing has the focus: not held
-    expect(holdsTheFocus()).toBe(false);
-    button.focus();
-    expect(holdsTheFocus()).toBe(true);
-    // the focus that went elsewhere — to a field of the page — is not the alert's
+    // the focus came to «Try again», then went to a field of the page — and the field left: nothing is said of that, and the focus is nobody's
+    within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' }).focus();
     const field = document.createElement('input');
     document.body.append(field);
     field.focus();
-    expect(holdsTheFocus()).toBe(false);
     field.remove();
-    expect(holdsTheFocus()).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+
+    // the alert goes: it does not hold the focus, and says nothing — a focus the page lost is the page's
+    view.unmount();
+    expect(onGone).not.toHaveBeenCalled();
   });
 
   it('says the page when it goes with the focus it held — and says nothing when the focus is elsewhere', () => {

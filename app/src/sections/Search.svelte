@@ -49,7 +49,7 @@
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
-  import { t, tCount, typeName } from '../i18n';
+  import { t, tCount, typeGroup, typeName } from '../i18n';
   import { address, noteAddress } from '../lib/address';
   import {
     entityName,
@@ -163,13 +163,11 @@
   const listed = $derived(notes.length > 0 || list.failed !== null);
   /**
    * The name of the island opened, as the page says it: a tag as the
-   * person wrote it; a type in the words of the page — the plural, as the
-   * map names its island, when it holds more than one note. The address
-   * keeps the key: the server is asked by it.
+   * person wrote it; a type in the words of the page — the plural, as
+   * the map names its island: an island is a group, whatever it holds.
+   * The address keeps the key: the server is asked by it.
    */
-  const islandName = $derived(
-    opened === null ? '' : opened.kind === 'tag' ? opened.key : typeName(opened.key, listedNotes?.notes.length ?? 2),
-  );
+  const islandName = $derived(opened === null ? '' : opened.kind === 'tag' ? opened.key : typeGroup(opened.key));
   /** How the list is named for a reader: what it holds, and of what — said once, with a space. */
   const listName = $derived.by(() => {
     if (way === 'island' && opened) return `${t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')} ${opened.kind === 'tag' ? opened.key : typeName(opened.key)}`;

@@ -22,18 +22,6 @@
       Styled by the global `.failed` of `src/theme.css`: the CSP of `serve`
       allows no style written from a page, and the block is every page's. -->
 
-<script lang="ts" module>
-  /**
-   * Whether an alert of a failed read holds the focus — on its «Try
-   * again» —, asked of the document. No page asks it any more: the alert
-   * says itself when it goes with the focus it held (`onGone`). It stays
-   * for its test alone (`Failed.test.ts`), the one that still asks.
-   */
-  export function holdsTheFocus(): boolean {
-    return document.activeElement?.closest('.again') != null;
-  }
-</script>
-
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { t } from '../i18n';

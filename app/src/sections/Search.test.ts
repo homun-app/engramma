@@ -362,6 +362,18 @@ describe('the Search', () => {
     expect(screen.getByRole('link', { name: 'The whole memory' }).getAttribute('href')).toBe('/search');
   });
 
+  it('a type island opened with ONE note is named by its plural on the page, as on the map; the list names the type of that note', async () => {
+    comeIn();
+    stubServer(memory({ notes: { notes: [BIG.notes.notes[0]!], next_cursor: null } }));
+    router.go('/search?island=type:project');
+    render(App);
+
+    // the crumb names the island as the map does — the plural, whatever it holds —; the list, the type of one note
+    expect(await screen.findByRole('list', { name: 'Notes of the type Project' })).toBeTruthy();
+    expect(crumbs()).toEqual(['The whole memory', 'Projects']);
+    expect(screen.getByRole('img', { name: 'Projects' }).textContent).toContain('1 note');
+  });
+
   it('the_day_is_in_the_address: asked at it, shown on the line, and written in place when it moves', async () => {
     comeIn();
     const server = stubServer(memory());

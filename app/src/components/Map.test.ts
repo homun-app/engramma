@@ -418,7 +418,7 @@ describe('the map', () => {
     const tagged = (tag: string): (string | null)[] =>
       [...container.querySelectorAll(`g.node[aria-label="${tag}"] text`)].map((text) => text.textContent);
 
-    // a label, in English — the plural, for what holds many
+    // a label, in English — the plural: an island is a group, whatever it holds
     expect(says('fact')).toEqual(['Facts', '1,400 notes']);
     expect(says('person')).toEqual(['People', '90 notes']);
     expect(tagged('orione')).toEqual(['orione', '120 notes']);
@@ -452,7 +452,7 @@ describe('the map', () => {
     expect(container.querySelector('foreignObject')).toBeNull();
   });
 
-  it('the centre of an opened type island is the same rounded square, and says the name of its type — one note, the singular', async () => {
+  it('the centre of an opened type island is the same rounded square, and says the name of its type — one note or many, the plural', async () => {
     const view = render(Map, {
       mode: 'focus',
       graph: notesGraph({ kind: 'type', key: 'project' }, BIG.notes, NOW),
@@ -476,17 +476,21 @@ describe('the map', () => {
     expect(screen.getByRole('img', { name: 'orione' }).querySelector('rect')).toBeNull();
     tag.unmount();
 
-    // one note: the singular, in both languages
+    // one note: still the plural — a group is named by it whatever it holds —, in both languages: read under the square, heard by a reader, and in its title
     render(Map, {
       mode: 'focus',
       graph: notesGraph({ kind: 'type', key: 'project' }, { notes: [BIG.notes.notes[0]!], next_cursor: null }, NOW),
       onOpen: vi.fn(),
       onFocus: vi.fn(),
     });
-    expect(screen.getByRole('img', { name: 'Project' }).querySelector('text')?.textContent).toBe('Project');
+    const inEnglish = screen.getByRole('img', { name: 'Projects' });
+    expect(inEnglish.querySelector('text')?.textContent).toBe('Projects');
+    expect(inEnglish.querySelector('title')?.textContent).toBe('Projects');
     setLang('it');
     await tick();
-    expect(screen.getByRole('img', { name: 'Progetto' }).querySelector('text')?.textContent).toBe('Progetto');
+    const inItalian = screen.getByRole('img', { name: 'Progetti' });
+    expect(inItalian.querySelector('text')?.textContent).toBe('Progetti');
+    expect(inItalian.querySelector('title')?.textContent).toBe('Progetti');
   });
 
   it('every name is under its shape, never inside — and the centre’s under the centre', () => {
