@@ -3,6 +3,150 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## v0.7.1-b — l'app di Engramma, prima versione: le dieci sezioni, la mappa, la cornice presa una volta
+
+2026-12-09. Base: la fine della fase prima, `1fd2802` su `feat/v0.7.1-a-serve`; di lì nasce `feat/v0.7.1-app`. Fase
+di superficie: schema, formato delle operazioni, sync e contratto MCP **non cambiano**, salvo ciò che i commit
+dell'API hanno **aggiunto** (`from`, `title`, `reverted_by`, `root`, le forme tipizzate); il motore riceve una
+lettura (`Cell::superseded_by`) e un campo (`Neighbor.from`), e nessuna scrittura. Tre tappe — tredici, quattordici
+e ventiquattro commit, questa da `28cb40c` —, **51 commit** dopo `1fd2802`, l'ultimo `82b6e96`: nessun push, nessun
+tag, nessuna release. Esce come `0.7.1-beta.1` dopo la revisione delle due fasi, con l'OK dell'utente.
+
+**Che cosa c'è.** L'app sta in `app/` — Svelte 5 + TypeScript, Vite, `d3-force` per le posizioni della mappa,
+disegnata in SVG — e parla **solo** con `/api/v1`; `crates/engramma-cli/build.rs` incorpora `app/dist/` nel binario,
+e la servono `engramma serve` ed `engramma app` sotto la CSP del server, che non si è mossa. Dieci sezioni in due
+lingue e due temi: Home, Ricerca e mappa, Coda, Note, Decisioni, Assistenti, Permessi, Dispositivi, Impostazioni,
+Aggiornamenti. **La mappa**: la vista contiene il disegnato; i nomi fuori dalle forme e senza scontrarsi; mai un
+filo per un nome, né per il conteggio d'un ponte; i tipi distinti dai tag per **forma e colore**.
+La **cornice, presa una volta**: `Read`, `Failed` e «Riprova» su **ogni** lettura fallita, `typing.ts`, `write.ts`,
+percorsi e chiavi tipizzati dal documento. Il lettore Markdown a token, mai HTML; le scorciatoie della Coda dette in
+pagina, la mappa un solo stop della tastiera. I test: Vitest + Testing Library, senza rete per costruzione; in Rust
+`app_ui`, `english` e `serve`. Il job `app` del CI e la build della release non hanno mai corso su un runner.
+
+**Le scelte del revisore.** *1, Svelte 5 e non React* — tenuta: pacchetto piccolo, nessun `eval`, l'interpolazione è
+testo. *2, la mappa in SVG con `d3-force`, non WebGL* — tenuta (a queste dimensioni basta); **cambiato il modo**:
+`d3-force` dà le forze e basta, l'integratore (`settle.ts`) è nostro; i nomi fuori dalle forme; l'aritmetica solo
+`+ − × ÷` e `sqrt`, così lo stesso grafo dà le stesse posizioni in un test e nella pagina, in ogni
+motore. *3, i tipi dall'OpenAPI* — tenuta: `app/openapi.json`, copia committata che un test tiene uguale al
+documento servito. *4, un client solo* — tenuta, **con un quarto stato**: `unreachable` («il server non risponde»)
+con la sua schermata e «Riprova». *5, la History API* — tenuta: `index.html` a ogni `GET` fuori da `/api`, `/enter`,
+`/mint`; gli indirizzi sono cresciuti (`/search?island=…`, `?focus=…&depth=…`). *6, il registro delle sezioni* —
+tenuta: un solo posto dove una sezione esiste; Documenti, Condivisione, Organizzazione e Cluster non hanno una
+voce. *7, il changelog con un lettore fatto in casa* — tenuta: a token, mai HTML; **cambiato** in Aggiornamenti: un
+solo `<h1>`. *8, la Coda un componente per due sensi* — tenuta: `QueueList` riceve elementi e azioni, e la Home lo
+usa. Il **riallineamento all'API costruita** è tenuto tutto: il Compito 0 c'è (`Cell::superseded_by` dà solo una
+sostitutiva **viva**; la pagina della v0.7.1-a la diceva mancante), la CSP è quella del server, gli atti delle
+concessioni li firma il dispositivo. **Decisioni lungo la fase:** i nullable dell'OpenAPI restano; la strada 1
+dell'aritmetica ha retto, e costa la spaziatura uguale dei primi posti; il conteggio d'un ponte si muove prima, e si
+taglia solo dove nessun posto è libero.
+
+**L'API** (`ed1ad19`, `002d0f7`; i minori in `b4b555e`). `NeighborOut` porta `from` (il nome **visualizzato** da cui
+parte il passo) e `title` (la nota che dichiara il filo): li usa la mappa, e li stampano motore, binding Node, CLI e
+lo strumento MCP. `DecisionOut.reverted_by`: l'operazione che ha annullato una decisione. Tipizzate `DevicesOut`,
+`PolicyDoc`, il corpo di `PUT …/policy`, `ModelsOut`, `GrantsView`: i byte della CLI restano gli stessi, salvo
+l'ordine delle chiavi di `policy set --json`. `root` su `GET /assistants`: la Home conta come collegato solo chi
+punta alla radice servita. Liberi per natura: l'`entry` d'un cliente, la `review` d'una proposta, il vocabolario del
+registro.
+
+**I numeri**, sull'albero finale `82b6e96`. L'app: lint 301 file, 0 errori; **460 test in 39 file**; `npm audit` 0
+vulnerabilità; JS **248 542 B** (gzip 78 900), CSS **36 871 B** (gzip 6 139); `app/dist`
+intera **286 561 B in 4 file**: è ciò che entra nel binario, non compresso (quanto cresca il binario compilato: non
+misurato). Rust: `fmt` muto, `clippy` pulito, `deny` verde (tre avvisi che non fermano: due concessioni di
+`deny.toml` non incontrate, `pin-project-lite 0.2.17` yanked nel lock, preesistente).
+**L'intero workspace: 1175 prove in 110 `test result:`, nessuna rossa, 15 ignorate, 21 minuti** — cli 403 (10 in
+`app_ui`), core 578, sync 84, mcp 43, embed 35, vault 29, bench 2, node 0, doc-test 1 —: 48 prove e due bersagli più
+della fase prima. La mappa: il passo dei nomi costa mezzo millisecondo sulla passeggiata più grande e 1.6 ms sulla
+ricerca di quaranta (il layout intero: 43, 53 e 21 ms); i fili stanno a 3.77 : 1 e 4.62 : 1 (quelli del mockup: 1.55
+e 1.96). Il disco alla chiusura: 117.94 GiB liberi prima dei cancelli, 116.47 dopo; `target` 12G; mai sotto i 15. La
+pulizia del punto 7, fatta dal controllore con `find … -delete` (niente sweep, niente rimozione forzata ricorsiva su
+questa macchina; il `df` attorno a lei: non misurato): le due cartelle che `relay_cli.rs` ricrea (2.1 + 2.2 GiB) e,
+in `target/debug/deps`, gli eseguibili superati (21 + 171 file, 1.2 GiB).
+
+**Trovato facendo.** (1) **Due premesse false.** In Svelte 5.60.2 i nodi d'un ramo `{#if}` lasciano il DOM **prima**
+che un teardown di un figlio corra (l'avviso chiede al documento in `$effect.pre`, non in `onDestroy`); in Chromium
+`blur` e `focusout` partono su un elemento a fuoco **prima** che la sua rimozione lo stacchi, quando la pagina tiene
+il fuoco: chi ricordava il fuoco dagli eventi lo perdeva su Chrome, e una prova senza testa deve **emulare** il
+fuoco. (2) **Il pavimento del disco è stato attraversato per pochi minuti**, nella build dell'intero workspace prima
+del riavvio (11.4 GiB liberi contro i 12: il watchdog del cancello non era partito); il controllore, guardando, ha
+lasciato finire la build. (3) **Scivoloni, detti**: un `cargo tree` nudo, due `npx tsc` senza il wrapper, un
+`git checkout -- <path>` che ha buttato il lavoro d'un file (rifatto identico), un `pkill -f` per nome che ha
+colpito i crash reporter di quattro altre applicazioni del computer — da allora mai un kill per pattern —; e un
+riavvio del computer a metà tappa, che ha perso la cartella di lavoro (lo stato, ricostruito da git).
+
+**I limiti dichiarati.** Una cella per server. `demo_reviewer_is_explained` non è costruito: `GET /reviewers` dà un
+nome e un tipo, mai gli argomenti d'un comando — servirebbe `demo: bool` su `ReviewerOut`. L'API non dà, e la pagina
+lo dice: l'ultima sessione d'un dispositivo e i suoi servizi, quale dispositivo sia «questo», quante note portano il
+vettore d'un modello. La mappa: al più grande dell'API (121 nodi) i nomi si disegnano a 5 px — servirebbe un livello
+di dettaglio; la stima della larghezza è sotto per le maiuscole del greco e del cirillico e per il devanagari (`Ш`
+0.96–1.05 em contro 0.73 stimati); l'eroe della Home è largo quanto la pagina e la mappa 720. `build.rs` rifà a ogni
+build (preesistente). Non di questa fase: un nome di battesimo vero nei fixture più vecchi sotto `crates/` e in un
+esempio di `docs/cli.md` — il revisore lo tratta a parte.
+
+**Le domande aperte.** (1) **L'asimmetria del motore su `set_status` d'un agente** — trovata e **non toccata**, per
+ordine: è di chi possiede il motore. Si riproduce dall'API Rust del nucleo, sull'handle nudo (`Cell::open_unjudged`)
+d'una cella fatta con `engramma init`: `set_status` e `confirm` dell'agente, `NotGranted` col giudice, rispondono
+`Ok(())`; la nota resta `Active` con la riga in coda `Pending`, e `verify` è rosso (`replay_ok=false`: l'altro lato
+tiene `status: quarantined`); la finestra si chiude alla prima operazione pesante sopra il taglio — che forza la
+riderivazione, `reconcile_after_local_write` → `materialize` — o a un `restore` della nota: l'operazione viene
+replicata e trattenuta, la nota torna `Quarantined`, `verify` verde. Nessuna superficie pubblica ci arriva (la CLI
+firma come la persona; l'MCP espone solo `memory_propose` e `memory_request_grant`): per il triage (regola 6) non si
+raggiunge dall'API stabile di Homun, non perde testo, e `verify` lo vede; il test minimo, corso e cancellato, non è
+mai stato committato. (2) La passeggiata non dice cos'è un'entità né che una nota è la nota dell'entità stessa
+(l'arco `mentions` del motore: «Orione» due volte su un fuoco); il centro porta il nome come l'indirizzo lo scrive
+(`?focus=claudio`), e `NeighborsOut.entity` ripete la richiesta mentre `from` è il nome visualizzato. (3) L'API deve
+ancora dire la `history`, i filtri di `proposals`, un `reason` anche vuoto.
+
+**Dopo la fase.** Tutto ciò che resta, per ordine del revisore (nessun altro commit dopo questa pagina):
+- *Dalle tre revisioni della sera.* *R1 (`61cbd92`)*: il tracking d'un `#` perso sotto `Markdown`; l'avviso d'un
+  numero rifiutato, assertivo mentre si digita; il test «in volo» che preme Escape su una via disabilitata; la
+  guardia «in volo» solo sulle concessioni, e l'README che non lo dice; Escape scritto in tre modi in quattro file
+  (un `lib/escape.ts`); `Form` col campo vuoto in due modi; `decimalSign()` oltre ciò che tiene; `numberInWords` che
+  scrive cifre; `1e-7` com'è; i campi numerici senza `autocomplete="off"`; il limite inferiore di `level`, e un
+  `level` cambiato dopo il montaggio, senza test; «Il suo changelog» letto come inglese; l'README che ripete la via
+  chiusa; `Settings.test.ts` (767 righe) e `Grants.test.ts` (817) da dividere. *R2a (`2af7e83`)*: i giri di `part`
+  interi dove il CAP tiene la folla, e fermi al pelo mentre i test chiedono zero; il doc di `through` che dice ciò
+  che il codice non fa, e `clear` che conta ciò che `gaps` non taglia; `COUNT_BASE` morto, e `lines` scritto tre
+  volte; la lingua della confidenza in due pagine; un titolo di test che promette più del corpo; le figure del banco
+  in nessun log; l'icona col solo blu chiaro; una doppia riga vuota; `collide.ts` e i due elenchi dell'README sulla
+  mappa da dividere. *R2b (`8848442`)*: per `layout()` nessuno vede il moto d'un conteggio né un taglio al
+  conteggio; tre letterali di `settle.ts` senza test, e `GOLDEN` orfano; la regola del conteggio due volte
+  nell'README, sotto il file sbagliato; la promessa del layout in un punto a sé, con `normalize('NFD')` e d3-force
+  nominate; due commenti con metà regola; `others` facoltativo; `cutAt` fuori dalla porta, `shield` che non
+  ripulisce, `gaps` che chiede `through` due volte; il tripwire dell'aritmetica lista nera, un `//` in una stringa
+  che taglia il resto, un `Math.hypot` fuori percorso non detto; il box d'un conteggio riscritto a mano nel test; il
+  costo del passo del conteggio non misurato, e un commento di `collide.ts` non più vero; «after its first proof»
+  nel CHANGELOG; l'intestazione del layout due parole corta; le due regole che muovono (nome e conteggio) gemelle
+  separate; `layout.test.ts` (1023 righe) da dividere.
+- *Dalle note della fase*: `PolicyDoc` col doppio `Option`; `PolicyPutBody` con `#[allow(dead_code)]`; la
+  passeggiata dello schema (300 righe in un test) da dividere; `main.rs` (+362 righe) e un `refactor(cli)` suo
+  (`policy.rs`, `devices.rs`); i metodi e i campi di `Read`; la terza via di `keepThePlace` senza test; l'ordine di
+  `failure()`; i casi di `Failed.test.ts` due volte; un Bulk rifiutato che salta col focus al titolo; la Home che
+  disegna un `<svg>` vuoto prima delle isole; un test della collisione a seme; le ripetizioni di `Map.svelte`; il
+  CSS copiato dalle cinque pagine (un terzo); `Grants.svelte` a 744 righe (le righe componenti, `lib/grants.ts`); il
+  modello dei due store; il terzo pallino una catena; un select largo quanto l'opzione più lunga; `supersede` senza
+  `--lang`; il palco dei test doppio; il percorso d'un cliente stampato intero in Assistenti (per scelta).
+- *Le schermate da rifare*: delle 80, sedici sono dell'albero di `8848442`, nessuna dell'ultimo commit; le altre
+  sessantaquattro della prima prova (`cb387e4`) — 18 con una mappa cambiata (`search-it-light.png`: ancora fili
+  sotto i conteggi), una ventina con una pagina cambiata, le due delle Note col valore tagliato —; quelle delle
+  Impostazioni mostrano il percorso della radice di prova.
+- *I limiti della mappa densa*: al più grande (tre profondità di quaranta) quasi ogni nome attraversato è costretto
+  — 42 nomi mossi, 97 di 120 fili tagliati — e quell'aspetto non è mai stato visto in una pagina vera; il passo va
+  per id, e gli id sono il tempo (due memorie uguali, due mappe); un filo può passare dietro una forma estranea; i
+  grafi li conta il motore (`Intl.Segmenter`); una tacca di 2.7 unità accanto a «python» sulla Home in inglese.
+
+**Ciò che l'app non fa ancora, e dove la persona lo fa oggi.** Collegare e scollegare (`engramma connect`,
+`engramma disconnect`), scaricare e usare il modello (`engramma model pull`, `engramma model use`), le celle, i
+documenti, la condivisione, Organizzazione e Cluster: la CLI, oggi; le pagine leggono e danno i comandi da copiare,
+nessun pulsante scrive. **La prova**: 80 schermate in `~/…/progetti/engramma/app-v1-schermate/`, fuori dal repo —
+ogni sezione in chiaro e in scuro, in italiano e in inglese —, zero violazioni della CSP e la console vuota su ogni
+schermata dell'ultimo albero fotografato. Visto: la mappa della Home che riempie la cornice, i tipi quadrati e
+colorati, nessun nome su un filo; un fuoco di due passi coi nomi sui quattro lati; Permessi con la richiesta che
+aspetta; Impostazioni con la politica e i modelli in sola lettura.
+
+**Il verdetto.** Le dieci sezioni ci sono, in due lingue e due temi, dentro il binario sotto una CSP che non si è
+mossa, e i cancelli dell'albero finale sono verdi; la mappa regge fino alla densità che l'occhio ha visto — oltre,
+non è provato.
+
 ## v0.7.1-a — `engramma serve` su loopback: la persona, l'API dell'app e la regola della politica
 
 2026-12-08. Base `main` @ `5283cfa` (la `0.7.0-beta.5`); la fase esce come **`0.7.1-beta.1`** insieme al piano
