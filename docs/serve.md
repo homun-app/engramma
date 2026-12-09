@@ -83,8 +83,7 @@ the door against DNS rebinding.
 scripts, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
 `Content-Type: application/json`, and `Cache-Control: no-store` wherever
 a session can travel. The interface of the app is closed the same way,
-with the content type of each of its files — and it loads no font: the
-page uses the system's, and the CSP has no `font-src`.
+with the content type of each of its files.
 
 **Who acts.** The person's decisions on the cell — deciding a proposal,
 restoring a note, cancelling one decision, changing the policy — are
@@ -199,23 +198,29 @@ computer turned off — and a tab left open says so at its next request:
 prints a fresh way in and opens it.
 
 **What the server answers outside the API.** `GET` and `HEAD` only, and
-the person first: without the session, each of the three below is the
+the person first: without the session, each of the four below is the
 `401` of the gate — the index, a file of the build and a file that is not
 there alike — so a stranger learns nothing of the interface. In session:
 
 | The path asks for | The answer | `Cache-Control` |
 |---|---|---|
 | a route of the app — `/`, `/search`, `/queue`, `/notes`, `/notes/<id>`, `/decisions`, `/assistants`, `/grants`, `/devices`, `/settings`, `/updates` | the index, `text/html`: the page's own router reads the address, so a bookmark and a reload land on the page | `no-store` |
-| a file of the build — `/assets/index-<hash>.js`, `/assets/index-<hash>.css` | the file, with the MIME type of its extension | `public, max-age=31536000, immutable` |
+| a file of the build at its root, by its own name — `/index.html`, `/favicon.svg` | the file, with the MIME type of its extension (`text/html`, `image/svg+xml`) | `no-store` |
+| a hashed file of the build — `/assets/index-<hash>.js`, `/assets/index-<hash>.css` | the file, with the MIME type of its extension | `public, max-age=31536000, immutable` |
 | anything else — `/favicon.ico`, `/assets/nope.js` | `404 NOT_FOUND`, `no such route`, in the one shape | nothing travels |
 
 A route never has a dot in its last stretch: `/notes/01ABC` is the page
 of a note, `/notes/01ABC.js` is a file that is not there. A hashed file
 is kept for good because its name changes with its content; the index
-never is, because a new build is a new page. Another method on a route of
-the app is `405`. The build carries no icon: a browser asks for
-`/favicon.ico` at the first open, and that is the one `404` its console
-shows.
+never is — by a route or by its own name —, because a new build is a new
+page. Another method on a route of the app is `405`. **The build carries
+its icon**, `/favicon.svg`: the mark of the design, from `app/public/`,
+which the page declares (`<link rel="icon" type="image/svg+xml">`). A
+browser reads the declaration: the Chrome of this machine asks for that
+file — and for nothing else at the first open —, answered `200` as
+`image/svg+xml` behind the session like the page, and the console of the
+first open is empty. A browser that asked for `/favicon.ico` by its own
+would get the `404` of the last row: no build writes that file.
 
 **The CSP does not move.** The fence closes the files of the app as it
 closes every answer, with the API's own policy:
@@ -250,8 +255,11 @@ and disconnecting an assistant (`engramma connect`,
 `engramma disconnect <client>`) and downloading and choosing the
 embedding model (`engramma model pull <id>`, `engramma model use <id>`):
 the Assistants and the Settings only read, and show the command to run.
-Creating and dropping a cell (`engramma cell`), the documents and the
-sharing of a memory have no page: they are not of this version.
+Creating and dropping a cell (`engramma cell`) has no page either. The
+documents and the sharing of a memory with other people are **not in this
+version** — no page, and no command of `docs/cli.md` makes or shares them
+today: `engramma vault` is a Markdown view of the notes, `engramma sync`
+is between the devices of one person.
 
 ## The routes, and who each is for
 

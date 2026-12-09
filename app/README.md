@@ -38,19 +38,29 @@ All from this folder, after `npm ci`. `node_modules/` and `dist/` are not commit
 
 ### The page against a local server: two terminals
 
-1. `engramma serve --port 43110` — it prints the way in,
-   `http://127.0.0.1:43110/enter?token=…`. **The port is not free to
-   choose.** The proxy of `vite.config.ts` aims at one fixed address, the
-   constant `API` there (`http://127.0.0.1:43110`): there is no
-   environment variable. A server on another port, or bound to `localhost`
-   or `::1`, is not reached — to aim elsewhere, change `API` (Vite starts
-   again when its configuration changes).
+1. A server on the port the proxy aims at, **and nothing opened**:
+   `engramma app --no-open --port 43110` — it starts the server there when
+   none runs on the root, or reuses the one that runs, and prints the way
+   in: `app: http://127.0.0.1:43110/enter?token=…`, on the address of the
+   server it found. A server of its own serves until it is stopped.
+   (`engramma app` alone, on a binary that carries the interface, opens
+   the browser at the way in and spends the token it just printed: the
+   built page would open, and the token would be lost to the tab of Vite.
+   `engramma serve --port 43110` starts a server and prints a way in all
+   the same, and opens nothing.)
+   **The port is not free to choose.** The proxy of `vite.config.ts` aims
+   at one fixed address, the constant `API` there
+   (`http://127.0.0.1:43110`): there is no environment variable. The
+   server listens on `127.0.0.1` — `serve` by default and `app` always —,
+   or on `::1` with `engramma serve --listen ::1`: a server on another
+   port, or on `::1`, is not reached — to aim elsewhere, change `API`
+   (Vite starts again when its configuration changes).
 2. `npm run dev` here — Vite listens on `http://localhost:5173` and proxies
    `/api`, `/enter` and `/mint` to that address.
 3. Open the way in **with its port replaced by Vite's**:
    `http://localhost:5173/enter?token=…`. The token is good once: when it is
-   spent, `engramma app` prints a fresh one — on the server's address
-   (`127.0.0.1:43110`), so its port is replaced by Vite's again.
+   spent, `engramma app --no-open` prints a fresh one — on the server's
+   address (`127.0.0.1:43110`), so its port is replaced by Vite's again.
 
 The proxy gives every request the server's own `Origin`, as it does its `Host`: a
 write that came from `localhost:5173` would be `403 Missing or foreign Origin`. In

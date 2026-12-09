@@ -445,6 +445,8 @@ The details, the limits, and the test behind each line:
 - `crates/engramma-cli` — the `engramma` binary
 - `crates/engramma-mcp` — the MCP server
 - `crates/engramma-sync` — the end-to-end encrypted sync
+- `app/` — the interface of the app (Svelte 5, Vite, TypeScript), baked
+  into the `engramma` binary at build ([`app/README.md`](app/README.md))
 - `spec/` — the note format specification, with valid and invalid examples
   used as tests
 - `bench/` — the benchmark (`engramma-bench`, deterministic corpus)
