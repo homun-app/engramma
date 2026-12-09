@@ -130,3 +130,20 @@ for (const name of THEMES) {
 it('the stroke of a person is the blue of the brand, as the design gives it', () => {
   expect(theme.get('--type-person-stroke')).toEqual(theme.get('--blue'));
 });
+
+/** What stands between the braces of a rule of the stylesheet, its comments left out — the first rule of that selector. */
+function declared(sheet: string, selector: string): string | undefined {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return sheet
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1];
+}
+
+it('a select is as wide as its longest word, and never past its field: no value is cut', () => {
+  // a select sizes to its longest option; a cap in pixels cut the one selected — «Proponi — ogni
+  // proposta aspe», «Propose — every proposal wai» — in both languages
+  const select = declared(css, '.field select');
+  expect(select).toMatch(/\bwidth:\s*max-content\b/);
+  expect(select).toMatch(/\bmax-width:\s*100%/);
+  expect(select).not.toMatch(/\dpx/);
+});

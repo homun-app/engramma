@@ -30,7 +30,7 @@ All from this folder, after `npm ci`. `node_modules/` and `dist/` are not commit
 | `npm run dev` | the page in development, with the API proxied to `engramma serve` |
 | `npm test` | Vitest on jsdom: no network, no browser |
 | `npm run lint` | svelte-check (the types of the `.svelte` files included), then ESLint — type-aware on promises |
-| `npm run build` | `dist/`: `index.html` and the assets with a hash in their name |
+| `npm run build` | `dist/`: `index.html`, the assets with a hash in their name, and what `public/` holds at the root (the icon) |
 | `npm run openapi` | copies `openapi.json` from the server (below) |
 | `npm run api` | writes `src/api/schema.d.ts` from `openapi.json` |
 
@@ -424,6 +424,9 @@ two files — the order, and the test that goes red on a stale copy, are under
   `.filters` (their form), `.acts` (the row of the ways), `.chip` (a tag, a
   type, the kind of a row). A component's `<style>` names none of them — a test reads every one
   under `src` (`src/source.test.ts`). What varies by design stays each page's.
+  A SELECT of a field is as wide as its longest word (`width: max-content`),
+  never past its field (`max-width: 100%`): a select sizes to its widest
+  option, and a cap in pixels cut the value it showed mid-word.
 - **A text filter has the pause** (`src/lib/typing.ts`): a letter typed moves
   the page `TYPING_MS` after the last one, Enter moves it at once and forgets
   the pause, and a page that goes ends it (`stop()`). What a move means is the
@@ -617,6 +620,13 @@ two files — the order, and the test that goes red on a stale copy, are under
     seconds —, and the page, which checks its own signal, still shows nothing of
     an answer that comes after it stopped waiting.
   Nothing else is guarded: the rest of the script is Vite's own target.
+- **The icon is the mark of the design** — `public/favicon.svg`, the symbol
+  of `docs/assets/engramma-lockup-light.svg` alone, not the word —, linked
+  from `index.html` (`<link rel="icon" type="image/svg+xml">`). A file of
+  `public/` lands at the root of `dist/`, `build.rs` bakes it, the server
+  answers it as `image/svg+xml` behind the session like the page, and the
+  CSP takes it as an image of the same origin. Before it, the console of
+  the first open said `/favicon.ico`: 404.
 - **A file under `assets/` is served immutable for a year** — so only Vite's
   hashed files go there, nothing of `public/assets/`.
 - **The server answers the index only where the last stretch of the path has

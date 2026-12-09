@@ -327,8 +327,12 @@ code {
   font: inherit;
   font-size: 13px;
 }
+/* a select is as wide as its LONGEST word: it sizes to its widest option,
+   and is never past its field. A cap in pixels cut the value it showed
+   mid-word — «Proponi — ogni proposta aspe» —, in both languages */
 .field select {
-  max-width: 220px;
+  width: max-content;
+  max-width: 100%;
 }
 .field input[type='search'],
 .field input[type='text'] {
