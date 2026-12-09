@@ -51,7 +51,9 @@ describe('the Home', () => {
     session.state = 'loading';
     session.capabilities = null;
     session.error = null;
+    // nothing of what this page read waits for the next test: the proposals, and the version that is out
     waitingStore.queue = null;
+    waitingStore.update = null;
     router.go('/');
   });
 

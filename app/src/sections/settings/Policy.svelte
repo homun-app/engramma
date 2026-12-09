@@ -16,6 +16,14 @@
       to the default — said on the form. The way is closed while nothing
       changed, while the form holds something the server would refuse, and
       while the write is in flight.
+      THE TWO NUMBER FIELDS ARE TEXT, with the keyboard of a decimal and
+      of digits (`inputmode`): a number input of the browser refuses in
+      ITS words — a bubble in the language of the browser — and reads what
+      it cannot read as an empty field. The page reads the text as the
+      engine would (`confidenceOf`, `autoPerHourOf`: a comma is the dot),
+      refuses in its own words beside the field — which says it is
+      invalid, and names the words —, and writes the reading as the
+      language in use writes a number (`numberInWords`).
       After a save the page reads the policy again (`onSaved`), and the
       form shows what the ENGINE reads now — all six fields, the defaults
       included —, never the document the PUT answers, which holds the
@@ -37,8 +45,8 @@
   import { cellPath } from '../../api/cell';
   import { paths } from '../../api/paths';
   import type { components } from '../../api/schema';
-  import { t, typeName, TYPES, type Key } from '../../i18n';
-  import { bodyOf, formOf, SUPERSEDES, WRITES, type Form, type ToSend } from '../../lib/policy';
+  import { numberInWords, t, typeName, TYPES, type Key } from '../../i18n';
+  import { autoPerHourOf, bodyOf, confidenceOf, formOf, SUPERSEDES, WRITES, type Form, type ToSend } from '../../lib/policy';
   import { Requests } from '../../lib/requests';
   import { write } from '../../lib/write';
 
@@ -87,14 +95,18 @@
   /** What Save has to send, against the reading the form shows. */
   const toSend = $derived<ToSend>(shown === null ? { body: {}, invalid: false } : bodyOf(form, shown));
   const changed = $derived(Object.keys(toSend.body).length > 0);
+  /** What the two number fields hold, as Save reads them: `undefined` says a field holds something the way refuses — said beside it, in the page's words. */
+  const confidence = $derived(confidenceOf(form.min_confidence));
+  const autoPerHour = $derived(autoPerHourOf(form.max_auto_per_hour));
 
   /**
    * A reading landed: the form takes its values — unless it holds edits
    * the person has not saved, which a reading asked for another reason
    * («Try again» after another part failed) must not take away. After a
    * save of ours it takes them all the same: the form shows what the
-   * engine reads now. Only the reading is a dependency: the form and
-   * what it shows are no dependencies of their own filling.
+   * engine reads now. The reading and the LANGUAGE are its dependencies —
+   * the figures are the language's —: the form and what it shows are no
+   * dependencies of their own filling.
    */
   let afterSave = false;
   $effect(() => {
@@ -103,7 +115,7 @@
     if (!untrack(() => shown === null || afterSave || !changed)) return;
     afterSave = false;
     shown = read.policy;
-    form = formOf(read.policy);
+    form = formOf(read.policy, numberInWords);
   });
 
   /** Whether the write is in flight — and the reading that follows it is awaited. */
@@ -182,7 +194,20 @@
     </div>
     <div class="field">
       <label for="settings-confidence">{t('settings.policy.minConfidence')}</label>
-      <input id="settings-confidence" type="number" min="0" max="1" step="0.01" bind:value={form.min_confidence} disabled={writing} />
+      <!-- a number typed as a person writes it — text, the keyboard of a decimal: read by the page, never sanitized by the browser's number input -->
+      <input
+        id="settings-confidence"
+        type="text"
+        inputmode="decimal"
+        bind:value={form.min_confidence}
+        disabled={writing}
+        aria-invalid={confidence === undefined}
+        aria-describedby={confidence === undefined ? 'settings-confidence-wrong' : undefined}
+      />
+      {#if confidence === undefined}
+        <!-- refused in the page's own words, beside the field: the bubble of the browser never stands between the person and them -->
+        <p class="refused" id="settings-confidence-wrong" role="alert">{t('settings.policy.minConfidence.wrong')}</p>
+      {/if}
     </div>
     <fieldset class="kinds" disabled={writing}>
       <legend>{t('settings.policy.kinds')}</legend>
@@ -205,7 +230,18 @@
     </div>
     <div class="field">
       <label for="settings-max-auto">{t('settings.policy.maxAutoPerHour')}</label>
-      <input id="settings-max-auto" type="number" min="0" step="1" bind:value={form.max_auto_per_hour} disabled={writing} />
+      <input
+        id="settings-max-auto"
+        type="text"
+        inputmode="numeric"
+        bind:value={form.max_auto_per_hour}
+        disabled={writing}
+        aria-invalid={autoPerHour === undefined}
+        aria-describedby={autoPerHour === undefined ? 'settings-max-auto-wrong' : undefined}
+      />
+      {#if autoPerHour === undefined}
+        <p class="refused" id="settings-max-auto-wrong" role="alert">{t('settings.policy.maxAutoPerHour.wrong')}</p>
+      {/if}
     </div>
     <p class="hint">{t('settings.policy.empty')}</p>
     <button type="submit" class="button" disabled={!changed || toSend.invalid || writing} aria-busy={writing}>
@@ -263,5 +299,13 @@
   .told span {
     display: block;
     color: var(--ink);
+  }
+  /* the page's words under a number field it refuses: the orange bar of what waits, the ink for the words */
+  .refused {
+    margin: 0;
+    padding-left: 8px;
+    border-left: 3px solid var(--waiting);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
   }
 </style>

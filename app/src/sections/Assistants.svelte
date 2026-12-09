@@ -147,7 +147,7 @@
               {#if client.also_in.length > 0}
                 <p class="apart">{t('assistants.hidden')}</p>
                 <ul class="hidden">
-                  {#each client.also_in as where (where)}
+                  {#each client.also_in as where, at (at)}
                     <li><code dir="auto">{where}</code></li>
                   {/each}
                 </ul>

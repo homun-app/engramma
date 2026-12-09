@@ -4,15 +4,19 @@
 // frame and the one fake server. Four parts, each read only when the
 // server serves the page. The POLICY: a form on the six fields, signed
 // user@app — said; Save sends only the fields that changed, `null` for one
-// left empty; the way is closed while nothing changed and while the write
-// is in flight; the server's warnings and refusals are shown under the
-// form, its words in English; after a save the policy is read again. The
-// REVIEWERS: name and kind, a sentence on what each kind is — and nothing
-// more, for the API gives nothing more: a reviewer called «demo» is not
-// guessed to be one. The MODELS: read-only, with the commands of the CLI.
-// The APPEARANCE: the language and the theme, chosen among the system's
-// and their own, kept in `localStorage`, the theme worn by <html>. A read
-// that fails offers «Try again».
+// left empty; the way is closed while nothing changed, while the write is
+// in flight and while the reading that follows it is on its way; the two
+// number fields are text — a comma is the dot, and the field writes the
+// reading in the figures of the language —, and a number that is no
+// number is refused in the page's words, never the browser's; the
+// server's warnings and refusals are shown under the form, its words in
+// English; after a save the policy is read again. The REVIEWERS: name and
+// kind, a sentence on what each kind is — and nothing more, for the API
+// gives nothing more: a reviewer called «demo» is not guessed to be one.
+// The MODELS: read-only, with the commands of the CLI. The APPEARANCE:
+// the language and the theme, chosen among the system's and their own,
+// kept in `localStorage`, the theme worn by <html>. A read that fails
+// offers «Try again».
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -151,13 +155,13 @@ describe('Settings', () => {
     const policy = part('Policy');
     const save = policy.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 
-    // the six fields, as the engine reads them
+    // the six fields, as the engine reads them — the two numbers as a text, in the figures of the page's language
     expect((policy.getByRole('combobox', { name: 'Proposals' }) as HTMLSelectElement).value).toBe('off');
     expect((policy.getByRole('textbox', { name: 'Reviewer of the automatic path' }) as HTMLInputElement).value).toBe('');
-    expect((policy.getByRole('spinbutton', { name: 'Minimum confidence of the reviewer' }) as HTMLInputElement).value).toBe('0.8');
+    expect((policy.getByRole('textbox', { name: 'Minimum confidence of the reviewer' }) as HTMLInputElement).value).toBe('0.8');
     expect((policy.getByRole('checkbox', { name: 'Fact' }) as HTMLInputElement).checked).toBe(false);
     expect((policy.getByRole('combobox', { name: 'An automatic correction may close' }) as HTMLSelectElement).value).toBe('none');
-    expect((policy.getByRole('spinbutton', { name: 'Automatic decisions an hour at most' }) as HTMLInputElement).value).toBe('20');
+    expect((policy.getByRole('textbox', { name: 'Automatic decisions an hour at most' }) as HTMLInputElement).value).toBe('20');
 
     // nothing changed: the way is closed
     expect(save.disabled).toBe(true);
@@ -188,6 +192,173 @@ describe('Settings', () => {
     expect(sent(server, POLICY_PATH())).toEqual({ reviewer: null });
   });
 
+  it('a number field is text: typed into and emptied, it sends null — the field goes away, back to the default', async () => {
+    // the engine, as the saves move it: a field written null is one the reading does not hold
+    let reading = POLICY;
+    comeIn();
+    const server = policyServer(() => reading);
+    await api.start();
+    router.go('/settings');
+    render(App);
+    await screen.findByRole('form', { name: 'Policy' });
+    const policy = part('Policy');
+    const save = policy.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    const confidence = policy.getByRole('textbox', { name: 'Minimum confidence of the reviewer' }) as HTMLInputElement;
+    const breaker = policy.getByRole('textbox', { name: 'Automatic decisions an hour at most' }) as HTMLInputElement;
+
+    // text, and no number input of the browser: the keyboard offered is the decimal's, and the digits'
+    expect(confidence.getAttribute('inputmode')).toBe('decimal');
+    expect(breaker.getAttribute('inputmode')).toBe('numeric');
+    expect(within(policy.getByRole('form', { name: 'Policy' })).queryByRole('spinbutton')).toBeNull();
+
+    // typed into, then emptied: where the reading held 0.8 the field shows nothing — a change
+    await fireEvent.input(confidence, { target: { value: '0.9' } });
+    await fireEvent.input(confidence, { target: { value: '' } });
+    expect(save.disabled).toBe(false);
+    reading = { ...POLICY, set: true, policy: { ...POLICY.policy, min_confidence: null } };
+    await fireEvent.click(save);
+    await waitFor(() => expect(times(server, POLICY_PATH(), 'PUT')).toBe(1));
+    expect(sent(server, POLICY_PATH(), 'PUT')).toEqual({ min_confidence: null });
+
+    // the policy is read again, and the form shows what the engine reads now: the field is empty, and nothing is left to save
+    await waitFor(() => expect(times(server, POLICY_PATH(), 'GET')).toBe(2));
+    await waitFor(() => expect(confidence.value).toBe(''));
+    await waitFor(() => expect(save.disabled).toBe(true));
+
+    // the breaker, the same way
+    await fireEvent.input(breaker, { target: { value: '' } });
+    expect(save.disabled).toBe(false);
+    reading = { ...reading, policy: { ...reading.policy, max_auto_per_hour: null } };
+    await fireEvent.click(save);
+    await waitFor(() => expect(times(server, POLICY_PATH(), 'PUT')).toBe(2));
+    expect(sent(server, POLICY_PATH(), 'PUT')).toEqual({ max_auto_per_hour: null });
+    await waitFor(() => expect(save.disabled).toBe(true));
+    expect(times(server, POLICY_PATH(), 'PUT')).toBe(2);
+  });
+
+  it('a comma is the dot: on the Italian page the field shows «0,8», and `0,5` typed goes up the wire as 0.5', async () => {
+    comeIn();
+    const server = policyServer(() => POLICY);
+    await api.start();
+    router.go('/settings');
+    render(App);
+    await screen.findByRole('form', { name: 'Policy' });
+
+    // Italiano: the reading is written as Italian writes a number — with no edit of the person's to keep
+    setLang('it');
+    const policy = await screen.findByRole('region', { name: 'Politica' });
+    const confidence = within(policy).getByRole('textbox', { name: 'Confidenza minima del revisore' }) as HTMLInputElement;
+    const breaker = within(policy).getByRole('textbox', { name: 'Decisioni automatiche al massimo in un’ora' }) as HTMLInputElement;
+    const save = within(policy).getByRole('button', { name: 'Salva' }) as HTMLButtonElement;
+    await waitFor(() => expect(confidence.value).toBe('0,8'));
+    expect(breaker.value).toBe('20');
+    expect(save.disabled).toBe(true);
+
+    // typed with the comma: on the wire it is the engine's dot — and it is compared with the reading as a number, however it is spelled
+    await fireEvent.input(confidence, { target: { value: '0,5' } });
+    expect(save.disabled).toBe(false);
+    await fireEvent.click(save);
+    await waitFor(() => expect(times(server, POLICY_PATH(), 'PUT')).toBe(1));
+    expect(sent(server, POLICY_PATH(), 'PUT')).toEqual({ min_confidence: 0.5 });
+
+    // the page's words for a number that is no number are Italian too: a comma in a count is no decimal
+    await waitFor(() => expect(times(server, POLICY_PATH(), 'GET')).toBe(2));
+    await fireEvent.input(breaker, { target: { value: '2,5' } });
+    expect(within(policy).getByRole('alert').textContent).toBe('Un numero intero da 0 in su, solo cifre.');
+    expect(save.disabled).toBe(true);
+    expect(times(server, POLICY_PATH(), 'PUT')).toBe(1);
+  });
+
+  it('a number that is no number is refused in the page’s words, beside its field — never the browser’s —, and the way stays closed: nothing is asked', async () => {
+    comeIn();
+    const server = policyServer(() => POLICY);
+    await api.start();
+    router.go('/settings');
+    render(App);
+    await screen.findByRole('form', { name: 'Policy' });
+    const policy = part('Policy');
+    const form = policy.getByRole('form', { name: 'Policy' });
+    const save = policy.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    const confidence = policy.getByRole('textbox', { name: 'Minimum confidence of the reviewer' }) as HTMLInputElement;
+    const breaker = policy.getByRole('textbox', { name: 'Automatic decisions an hour at most' }) as HTMLInputElement;
+    expect(policy.queryByRole('alert')).toBeNull();
+
+    // 2.5 in a field of whole numbers — what the bubble of a number input refused, in the language of the BROWSER
+    await fireEvent.input(breaker, { target: { value: '2.5' } });
+    const said = policy.getByRole('alert');
+    expect(said.textContent).toBe('A whole number from 0 up, in digits alone.');
+    // the field says it is invalid, and names the words — which stand under it
+    expect(breaker.getAttribute('aria-invalid')).toBe('true');
+    expect(breaker.getAttribute('aria-describedby')).toBe(said.id);
+    expect(breaker.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // the way stays closed — and nothing is asked: not by its click, nor by the form's own submission
+    const askedSoFar = (): number => server.fetch.mock.calls.length;
+    const before = askedSoFar();
+    expect(save.disabled).toBe(true);
+    await fireEvent.click(save);
+    await fireEvent.submit(form);
+    expect(askedSoFar()).toBe(before);
+    expect(times(server, POLICY_PATH(), 'PUT')).toBe(0);
+
+    // mended: the words go, and the way is open — 25 is a change from 20
+    await fireEvent.input(breaker, { target: { value: '25' } });
+    expect(policy.queryByRole('alert')).toBeNull();
+    expect(breaker.getAttribute('aria-invalid')).toBe('false');
+    expect(breaker.hasAttribute('aria-describedby')).toBe(false);
+    expect(save.disabled).toBe(false);
+
+    // the confidence has a range of its own, and words of its own — said the same way: the field invalid, the words named
+    await fireEvent.input(confidence, { target: { value: 'high' } });
+    const notANumber = policy.getByRole('alert');
+    expect(notANumber.textContent).toBe('A number between 0 and 1.');
+    expect(confidence.getAttribute('aria-invalid')).toBe('true');
+    expect(confidence.getAttribute('aria-describedby')).toBe(notANumber.id);
+    expect(policy.getAllByRole('alert')).toEqual([notANumber]);
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(confidence, { target: { value: '1.5' } });
+    expect(policy.getByRole('alert').textContent).toBe('A number between 0 and 1.');
+    expect(policy.getAllByRole('alert')).toHaveLength(1);
+    // both ends of the range are taken: 1 is a number of it
+    await fireEvent.input(confidence, { target: { value: '1' } });
+    expect(policy.queryByRole('alert')).toBeNull();
+    expect(confidence.getAttribute('aria-invalid')).toBe('false');
+    expect(save.disabled).toBe(false);
+    expect(times(server, POLICY_PATH(), 'PUT')).toBe(0);
+  });
+
+  it('the button is disabled while a field holds one of the page’s refusals — though another field changed, and nothing goes', async () => {
+    comeIn();
+    const server = policyServer(() => POLICY);
+    await api.start();
+    router.go('/settings');
+    render(App);
+    await screen.findByRole('form', { name: 'Policy' });
+    const policy = part('Policy');
+    const form = policy.getByRole('form', { name: 'Policy' });
+    const save = policy.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    const confidence = policy.getByRole('textbox', { name: 'Minimum confidence of the reviewer' }) as HTMLInputElement;
+
+    // a field refused, and another changed: the way stays closed for all
+    await fireEvent.input(confidence, { target: { value: '1.5' } });
+    expect(policy.getByRole('alert').textContent).toBe('A number between 0 and 1.');
+    await fireEvent.change(policy.getByRole('combobox', { name: 'Proposals' }), { target: { value: 'confirm' } });
+    expect(save.disabled).toBe(true);
+    expect(save.getAttribute('aria-busy')).toBe('false');
+    await fireEvent.click(save);
+    await fireEvent.submit(form);
+    expect(times(server, POLICY_PATH(), 'PUT')).toBe(0);
+    expect(sent(server, POLICY_PATH(), 'PUT')).toBeUndefined();
+
+    // mended: both go — only what changed, and the number as a number
+    await fireEvent.input(confidence, { target: { value: '0,75' } });
+    expect(policy.queryByRole('alert')).toBeNull();
+    expect(save.disabled).toBe(false);
+    await fireEvent.click(save);
+    await waitFor(() => expect(times(server, POLICY_PATH(), 'PUT')).toBe(1));
+    expect(sent(server, POLICY_PATH(), 'PUT')).toEqual({ write: 'confirm', min_confidence: 0.75 });
+  });
+
   it('the types are chosen among the seven the app knows, by their names — and a type the reading holds that the app does not know is offered too', async () => {
     comeIn();
     const server = policyServer(() => ({ ...POLICY, policy: { ...POLICY.policy, kinds: ['recipe'] } }));
@@ -214,17 +385,27 @@ describe('Settings', () => {
     expect(sent(server, POLICY_PATH())).toEqual({ kinds: ['fact'] });
   });
 
-  it('the button is disabled while nothing changed, and while the write is in flight', async () => {
+  it('the button is disabled while nothing changed, while the write is in flight, and while the reading that follows it is on its way', async () => {
     let release!: () => void;
+    let releaseRead!: () => void;
     const inFlight = new Promise<void>((resolve) => {
       release = resolve;
     });
+    // the reading that follows the save waits for a release of its own, as the write does
+    const onItsWay = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let readings = 0;
     comeIn();
     const server = stubServer([
       [
         POLICY_PATH(),
         async (call: { method: string; body: unknown }) => {
-          if (call.method !== 'PUT') return POLICY;
+          if (call.method !== 'PUT') {
+            // the first reading is the page's own; the one that follows the save is held
+            if (++readings > 1) await onItsWay;
+            return POLICY;
+          }
           await inFlight;
           return { policy: call.body as PolicyPutOut['policy'], warnings: [] };
         },
@@ -250,9 +431,18 @@ describe('Settings', () => {
     await fireEvent.click(save);
     expect(times(server, POLICY_PATH(), 'PUT')).toBe(1);
 
-    // it ends: the policy is read again, the form shows the reading — and the focus, whose button closed, goes to the heading
+    // the write is answered, and the policy is read again: THAT reading is awaited too — while it is on its way
+    // the way still waits, and a click sends no second write
     release();
     await waitFor(() => expect(times(server, POLICY_PATH(), 'GET')).toBe(2));
+    expect(save.disabled).toBe(true);
+    expect(save.getAttribute('aria-busy')).toBe('true');
+    expect(times(server, POLICY_PATH(), 'PUT')).toBe(1);
+    await fireEvent.click(save);
+    expect(times(server, POLICY_PATH(), 'PUT')).toBe(1);
+
+    // the reading lands: the form shows it — and the focus, whose button closed, goes to the heading
+    releaseRead();
     await waitFor(() => expect(save.getAttribute('aria-busy')).toBe('false'));
     await waitFor(() => expect(document.activeElement).toBe(policy.getByRole('heading', { level: 2 })));
     expect(times(server, POLICY_PATH(), 'PUT')).toBe(1);
@@ -301,7 +491,7 @@ describe('Settings', () => {
     const proposals = policy.getByRole('combobox', { name: 'Proposals' }) as HTMLSelectElement;
     const save = policy.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 
-    // Auto with no reviewer to decide through: the engine refuses it. (The form's own boxes refuse before any request leaves: a 2.5 in a field of whole numbers never reaches the server.)
+    // Auto with no reviewer to decide through: the engine refuses it. (What the page can refuse itself never comes here: a number that is no number of its field is refused in the page's words, and the way stays closed.)
     await fireEvent.change(proposals, { target: { value: 'auto' } });
     save.focus();
     await fireEvent.click(save);

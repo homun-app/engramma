@@ -115,6 +115,9 @@ describe('Markdown, as nodes', () => {
       '<a href="javascript:alert(1)">x</a>',
       '',
       '[x](javascript:alert(1)) and [y](http://example.com) and [z](/relative) and [w](HTTPS://example.com)',
+      '',
+      // a tag inside a span of code, and runs of backticks nobody closes: a `<code>` that holds text, and characters
+      '`<script>alert(2)</script>` and an unclosed ``run```',
     ].join('\n');
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => '');
     const { container } = render(Markdown, { source });
@@ -130,6 +133,11 @@ describe('Markdown, as nodes', () => {
     expect(screen.getByText('javascript:alert(1)').tagName).toBe('CODE');
     expect(screen.getByText('http://example.com').tagName).toBe('CODE');
     expect(screen.getByText('/relative').tagName).toBe('CODE');
+    // a tag in a span of code is the text of a `<code>` — no script is born of it —, and the runs nobody closes are characters, in the paragraph around it
+    const span = screen.getByText('<script>alert(2)</script>');
+    expect(span.tagName).toBe('CODE');
+    expect(span.parentElement?.textContent).toBe('<script>alert(2)</script> and an unclosed ``run```');
+    expect(container.querySelectorAll('code')).toHaveLength(5);
     // the alt of an image is shown as text — never an image
     expect(screen.getByText('<img src=x onerror=alert(1)>').tagName).toBe('P');
     expect(container.querySelector('[onerror], [onclick], [src]')).toBeNull();
@@ -158,5 +166,33 @@ describe('Markdown, as nodes', () => {
     expect(container.firstElementChild).toBeTruthy();
     expect(container.firstElementChild?.children).toHaveLength(0);
     expect(container.textContent).toBe('');
+  });
+
+  it('under a heading of the page a document takes its levels below it — the element moves, and the look stays the source’s', () => {
+    const source = '# a\n\n## b\n\n### c\n\n#### d';
+    const levels = (root: HTMLElement): string[] =>
+      [...root.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((heading) => `${heading.tagName.toLowerCase()}:${heading.textContent}`);
+    const drawn = (root: HTMLElement): (string | null)[] =>
+      [...root.querySelectorAll('[data-level]')].map((heading) => heading.getAttribute('data-level'));
+
+    // alone — the default — a document is a page's: its `#` an `h1`
+    const alone = render(Markdown, { source });
+    expect(levels(alone.container)).toEqual(['h1:a', 'h2:b', 'h3:c', 'h4:d']);
+    expect(drawn(alone.container)).toEqual(['1', '2', '3', '4']);
+    alone.unmount();
+
+    // under a heading of the third level: a `#` is an `h3`, a `##` an `h4`… and the page keeps its first two levels
+    const under = render(Markdown, { source, level: 3 });
+    expect(levels(under.container)).toEqual(['h3:a', 'h4:b', 'h5:c', 'h6:d']);
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    // the stylesheet follows the SOURCE: each heading says the level it was written at
+    expect(drawn(under.container)).toEqual(['1', '2', '3', '4']);
+    under.unmount();
+
+    // never a seventh: what the page gives and the source ask past the sixth is drawn a sixth
+    const deep = render(Markdown, { source, level: 5 });
+    expect(levels(deep.container)).toEqual(['h5:a', 'h6:b', 'h6:c', 'h6:d']);
+    expect(drawn(deep.container)).toEqual(['1', '2', '3', '4']);
   });
 });

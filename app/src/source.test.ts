@@ -80,10 +80,6 @@ it('no_component_copies_the_shared_blocks', () => {
 const MARKUP = '{' + '@html';
 
 it('no file hands markup to Svelte: the text of the network enters the page as text', () => {
-  // the reading itself: the tag is found where it is, and not a longer word that holds its pieces
-  expect([MARKUP].filter((source) => source.includes(MARKUP))).toHaveLength(1);
-  expect('an {@code} block'.includes(MARKUP)).toBe(false);
-
   const offenders = Object.entries(files).filter(([, source]) => source.includes(MARKUP)).map(([path]) => path);
   expect(offenders).toEqual([]);
 });

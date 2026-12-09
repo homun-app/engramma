@@ -15,6 +15,15 @@
       concession KEEPS — chosen among what it holds, so the page can never
       ask wider; the server would refuse it, with its words beside the
       row —, an expiry, a note. Deny is one click.
+      BOTH QUESTIONS ARE NAMED, as the restore's and the cancellation's
+      are: a reader put on the way that grants hears what it grants —
+      the approval asks in a group named by what it grants, the
+      restriction in a form named by what it asks. ESCAPE LEAVES EITHER
+      QUESTION — nothing goes, and the focus goes back to the way in —,
+      and is heard where the focus can stand inside it: on either way of
+      the approval, on every box, on the date and on either way of the
+      restriction, as the restore's hears it on either way. Never on the
+      question itself: it is no interactive element.
       Every act goes through the one shape of a write (`lib/write.ts`),
       signed by THE DEVICE — never `user@app`: the page does not say
       they are the person's, from the app. One act at a time on a row: its
@@ -238,9 +247,9 @@
     grantWays[id]?.focus();
   }
 
-  /** Leave a request waiting: nothing is sent, and the focus goes back to the way that asked. */
+  /** Leave a request waiting: nothing is sent, and the focus goes back to the way that asked. While the act is in flight the question stays: its ways wait. */
   async function keep(id: string): Promise<void> {
-    if (confirming !== id) return;
+    if (confirming !== id || busy.includes(id)) return;
     confirming = null;
     await tick();
     approves[id]?.focus();
@@ -257,12 +266,25 @@
     forms[grant.id]?.querySelector('input')?.focus();
   }
 
-  /** Leave a concession as it stands: nothing is sent, and the focus goes back to the way that asked. */
+  /** Leave a concession as it stands: nothing is sent, and the focus goes back to the way that asked. While the act is in flight the question stays: its ways wait. */
   async function leave(grant: Out['GrantOut']): Promise<void> {
-    if (restricting !== grant.id) return;
+    if (restricting !== grant.id || busy.includes(grant.id)) return;
     restricting = null;
     await tick();
     restricts[grant.id]?.focus();
+  }
+
+  /**
+   * Escape leaves a question — as the restore's does: nothing goes, and
+   * the focus goes back to the way that asked. The key is heard on what
+   * can hold the focus inside the question — its ways, its boxes, its
+   * date —, so it leaves from wherever the focus stands in it. A key
+   * that is composing another is no Escape.
+   */
+  function escape(event: KeyboardEvent, back: () => Promise<void>): void {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    void back();
   }
 
   /** Confirm the restriction of a concession — its way, or Enter in one of its fields: nothing goes, when it changes nothing. */
@@ -322,7 +344,7 @@
               <div>
                 <dt>{t('grants.ask.actions')}</dt>
                 <dd class="actions">
-                  {#each ask.actions as action (action)}
+                  {#each ask.actions as action, at (at)}
                     <!-- the registry's words, as they are -->
                     <span class="chip" lang="en" dir="auto">{action}</span>
                   {/each}
@@ -359,9 +381,11 @@
               />
             </div>
             {#if confirming === ask.id}
-              <div class="ask">
+              <!-- the question of an approval: a group NAMED by what it grants. Escape, on either way, leaves it — as the restore's does -->
+              {@const leaving = (event: KeyboardEvent): void => escape(event, () => keep(ask.id))}
+              <div class="ask" role="group" aria-labelledby="grants-approve-{ask.id}">
                 <!-- what it grants, before anything goes: the actions, the cell, the expiry -->
-                <p class="asking">
+                <p class="asking" id="grants-approve-{ask.id}">
                   {t('grants.approve.asking', {
                     who: ask.subject,
                     actions: ask.actions.join(', '),
@@ -376,9 +400,10 @@
                     bind:this={grantWays[ask.id]}
                     disabled={held}
                     aria-busy={held}
+                    onkeydown={leaving}
                     onclick={() => void act(ask.id, 'approve', noted(ask.id))}>{t('grants.approve.grant')}</button
                   >
-                  <button type="button" class="button-quiet" disabled={held} onclick={() => void keep(ask.id)}>
+                  <button type="button" class="button-quiet" disabled={held} onkeydown={leaving} onclick={() => void keep(ask.id)}>
                     {t('grants.approve.keep')}
                   </button>
                 </div>
@@ -433,7 +458,7 @@
               <div>
                 <dt>{t('grants.grant.actions')}</dt>
                 <dd class="actions">
-                  {#each grant.actions as action (action)}
+                  {#each grant.actions as action, at (at)}
                     <span class="chip" lang="en" dir="auto">{action}</span>
                   {/each}
                   {#if grant.actions.length === 0}{t('grants.grant.actions.none')}{/if}
@@ -473,20 +498,27 @@
               />
             </div>
             {#if restricting === grant.id}
-              <form class="restrict" aria-labelledby="grants-restrict-{grant.id}" bind:this={forms[grant.id]} onsubmit={(event) => restrictIt(event, grant)}>
+              <!-- the question of a restriction: a form NAMED by what it asks. Escape, on every box, on the date and on either way, leaves it -->
+              {@const leaving = (event: KeyboardEvent): void => escape(event, () => leave(grant))}
+              <form
+                class="restrict"
+                aria-labelledby="grants-restrict-{grant.id}"
+                bind:this={forms[grant.id]}
+                onsubmit={(event) => restrictIt(event, grant)}
+              >
                 <p class="asking" id="grants-restrict-{grant.id}">{t('grants.restrict.asking')}</p>
                 <!-- only what the concession holds is offered: the page can never ask wider -->
                 <div class="keeps">
-                  {#each grant.actions as action (action)}
+                  {#each grant.actions as action, at (at)}
                     <label class="keep">
-                      <input type="checkbox" bind:group={keeps[grant.id]} value={action} />
+                      <input type="checkbox" bind:group={keeps[grant.id]} value={action} onkeydown={leaving} />
                       <span lang="en" dir="auto">{action}</span>
                     </label>
                   {/each}
                 </div>
                 <div class="until field">
                   <label for="grants-until-{grant.id}">{t('grants.restrict.until')}</label>
-                  <input id="grants-until-{grant.id}" type="date" bind:value={untils[grant.id]} />
+                  <input id="grants-until-{grant.id}" type="date" bind:value={untils[grant.id]} onkeydown={leaving} />
                 </div>
                 <div class="acts">
                   <!-- the way is closed while the restriction changes nothing -->
@@ -494,9 +526,10 @@
                     type="submit"
                     class="button"
                     disabled={held || restrictionOf(grant) === null}
-                    aria-busy={held}>{t('grants.restrict.confirm')}</button
+                    aria-busy={held}
+                    onkeydown={leaving}>{t('grants.restrict.confirm')}</button
                   >
-                  <button type="button" class="button-quiet" disabled={held} onclick={() => void leave(grant)}>
+                  <button type="button" class="button-quiet" disabled={held} onkeydown={leaving} onclick={() => void leave(grant)}>
                     {t('grants.restrict.keep')}
                   </button>
                 </div>

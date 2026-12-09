@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from './en.json';
 import italian from './it.json';
-import { dayInWords, momentInWords, t, tCount, typeGroup, typeName } from './index';
+import { dayInWords, momentInWords, numberInWords, t, tCount, typeGroup, typeName } from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
 import type { Key } from './index';
 import { followSystem, keptLang } from './lang.svelte';
@@ -74,9 +74,7 @@ describe('the strings of the app', () => {
 
   it('t gives the string, and fills its {name} holes', () => {
     expect(t('nav.home')).toBe('Home');
-    expect(t('placeholder.body', { name: 'Assistants' })).toBe(
-      'Assistants is not built in this version yet.',
-    );
+    expect(t('nav.updates.waiting', { name: 'Updates' })).toBe('Updates, a version is out');
     expect(t('notFound.body', { path: '/nowhere' })).toBe(
       'No page of the app lives at /nowhere.',
     );
@@ -132,6 +130,22 @@ describe('the strings of the app', () => {
     expect(momentInWords('2026-12-04T12:12:00Z')).toMatch(/^4 dicembre 2026\b.*\d{2}:\d{2}/);
   });
 
+  it('numberInWords: a number in the figures of the language in use, exact — a dot in English, a comma in Italian', () => {
+    expect(numberInWords(0.8)).toBe('0.8');
+    expect(numberInWords(20)).toBe('20');
+    expect(numberInWords(0)).toBe('0');
+    // exact: no digit is rounded away, as a count formatted for the eye would be
+    expect(numberInWords(0.1234567890123)).toBe('0.1234567890123');
+    expect(numberInWords(1e-7)).toBe('1e-7');
+
+    setLang('it');
+
+    // the engine writes a dot; the page writes it as Italian does
+    expect(numberInWords(0.8)).toBe('0,8');
+    expect(numberInWords(20)).toBe('20');
+    expect(numberInWords(0.1234567890123)).toBe('0,1234567890123');
+  });
+
   it('setLang changes every string at once, keeps the choice and tells the page', () => {
     expect(lang.current).toBe('en');
     expect(document.documentElement.lang).toBe('en');
@@ -140,9 +154,7 @@ describe('the strings of the app', () => {
 
     expect(lang.current).toBe('it');
     expect(t('nav.queue')).toBe('Coda');
-    expect(t('placeholder.body', { name: 'Assistenti' })).toBe(
-      'La sezione Assistenti non è ancora costruita in questa versione.',
-    );
+    expect(t('nav.updates.waiting', { name: 'Aggiornamenti' })).toBe('Aggiornamenti, una versione è fuori');
     expect(document.documentElement.lang).toBe('it');
     expect(localStorage.getItem(LANG_KEY)).toBe('it');
   });
@@ -153,19 +165,19 @@ describe('the strings of the app', () => {
     // are read once
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    expect(t('placeholder.body')).toBe('{name} is not built in this version yet.');
+    expect(t('nav.updates.waiting')).toBe('{name}, a version is out');
     expect(t('notFound.body', { name: 'a hole of another string' })).toBe(
       'No page of the app lives at {path}.',
     );
     // an inherited parameter is no parameter
-    expect(t('placeholder.body', Object.create({ name: 'inherited' }))).toBe(
-      '{name} is not built in this version yet.',
+    expect(t('nav.updates.waiting', Object.create({ name: 'inherited' }))).toBe(
+      '{name}, a version is out',
     );
     // a filled hole says nothing: the three above, each once, in their order
     expect(warn.mock.calls.map(([said]) => said)).toEqual([
-      't(placeholder.body): no parameter for {name} — the string keeps it',
+      't(nav.updates.waiting): no parameter for {name} — the string keeps it',
       't(notFound.body): no parameter for {path} — the string keeps it',
-      't(placeholder.body): no parameter for {name} — the string keeps it',
+      't(nav.updates.waiting): no parameter for {name} — the string keeps it',
     ]);
 
     warn.mockRestore();

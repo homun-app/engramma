@@ -3,7 +3,9 @@
 <!-- Updates: three things. WHAT IS INSTALLED — its version, and its
       changelog, the file of the repository that the binary bakes in: read
       through the reader of Markdown (`lib/markdown.ts`), and drawn as a
-      document of its own, in English. WHAT IS OUT, when a version is: its
+      document of its own, in English — under the title of the part, its
+      levels below it (`Markdown` takes `level`): the page has one `h1`,
+      its own. WHAT IS OUT, when a version is: its
       number, the command to copy, and — when the move changes the sync
       rules — the warning that every device updates together. The notes of
       the release are shown AS THEY ARE: they came from the network, so
@@ -80,10 +82,11 @@
   <section class="part" aria-labelledby="updates-installed">
     <h2 id="updates-installed">{t('updates.installed')}</h2>
     <p class="version"><b dir="auto">{update.installed.version}</b></p>
-    <h3 id="updates-changelog">{t('updates.changelog')}</h3>
-    <!-- the changelog is a document of its own: the file of the repository, in English by the rule of the project -->
-    <article class="changelog" aria-labelledby="updates-changelog" lang="en">
-      <Markdown source={update.installed.changelog} />
+    <!-- the changelog is a document of its own: the file of the repository, in English by the rule of the project.
+         Named by the page — the document's title says what it is, no heading of the page's repeats it —, and drawn
+         UNDER the title of this part: its `#` is a third level, so the page keeps its one `h1` -->
+    <article class="changelog" aria-label={t('updates.changelog')} lang="en">
+      <Markdown source={update.installed.changelog} level={3} />
     </article>
   </section>
 

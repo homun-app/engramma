@@ -12,10 +12,18 @@
       and its address always stands beside it, in code: the person sees
       where it goes before going. The ring of the focus is the app's own.
       The source is read once per source: the reader is pure.
+      THE LEVELS. Alone, a document is a page's: its `#` is an `h1`. Drawn
+      under a heading of a page — the changelog under the title of its
+      part —, it takes its levels BELOW that heading (`level`): a page has
+      one `h1`, its own, and the outline of the document nests in the
+      page's. The ELEMENT moves; the LOOK does not: the stylesheet is
+      keyed by the level of the SOURCE (`data-level` on the heading), so a
+      `#` has the size of a `#` wherever it is drawn, and never past the
+      sixth.
       Styled here, and scoped: the class the page gives lands on the
       root. The elements a block becomes are written with `:global`
-      under the root — a heading has the level the source gives it, and
-      the stylesheet of a component is not to depend on which. -->
+      under the root — a heading has whatever level the page gave it,
+      and no rule of the stylesheet names the element: `data-level`. -->
 
 <script lang="ts">
   import { openable, readMarkdown, type Block, type Inline, type Link } from '../lib/markdown';
@@ -25,12 +33,17 @@
     source: string;
     /** The class the page gives the root. */
     class?: string;
+    /** The heading level a `#` of the source takes — 1 by default, as a document of its own: drawn under a heading of the page, the level below that heading. */
+    level?: number;
   }
 
-  let { source, class: klass = '' }: Props = $props();
+  let { source, class: klass = '', level = 1 }: Props = $props();
 
   /** The tokens of the source: the reader is pure, so they are read when the source changes — and only then. */
   const blocks = $derived(readMarkdown(source));
+
+  /** The element a heading of the source becomes: its level under the level the page gives — a first level at least, and never a seventh. */
+  const element = (of: number): string => `h${Math.min(6, Math.max(1, level + of - 1))}`;
 </script>
 
 {#snippet inline(tokens: Inline[])}
@@ -49,16 +62,17 @@
   <code class="where">{of.href}</code>
 {/snippet}
 
-{#snippet draw(block: Block, key: string)}
+{#snippet draw(block: Block)}
   {#if block.kind === 'heading'}
-    <svelte:element this={`h${block.level}`}>{@render inline(block.inline)}</svelte:element>
+    <!-- the element takes the level of the page; `data-level` keeps the level of the source, for the look -->
+    <svelte:element this={element(block.level)} data-level={block.level}>{@render inline(block.inline)}</svelte:element>
   {:else if block.kind === 'paragraph'}
     <p>{@render inline(block.inline)}</p>
   {:else if block.kind === 'list'}
     <svelte:element this={block.ordered ? 'ol' : 'ul'}>
       {#each block.items as item, at (at)}
         <li>
-          {#each item as inner, depth (depth)}{@render draw(inner, `${key}.${at}.${depth}`)}{/each}
+          {#each item as inner, depth (depth)}{@render draw(inner)}{/each}
         </li>
       {/each}
     </svelte:element>
@@ -70,7 +84,7 @@
   {/if}
 {/snippet}
 
-<div class="markdown {klass}">{#each blocks as block, at (at)}{@render draw(block, `${at}`)}{/each}</div>
+<div class="markdown {klass}">{#each blocks as block, at (at)}{@render draw(block)}{/each}</div>
 
 <style>
   .markdown {
@@ -82,30 +96,26 @@
   .markdown > :global(* + *) {
     margin-top: 8px;
   }
-  .markdown :global(h1),
-  .markdown :global(h2),
-  .markdown :global(h3),
-  .markdown :global(h4),
-  .markdown :global(h5),
-  .markdown :global(h6) {
+  /* the headings by the level of the SOURCE (`data-level`), never by the element: the element follows the page */
+  .markdown :global([data-level]) {
     margin: 18px 0 6px;
     font-size: 14px;
     font-weight: 650;
     line-height: 1.3;
   }
-  .markdown :global(h1) {
+  .markdown :global([data-level='1']) {
     font-size: 18px;
   }
-  .markdown :global(h2) {
+  .markdown :global([data-level='2']) {
     font-size: 16px;
   }
-  .markdown :global(h3) {
+  .markdown :global([data-level='3']) {
     font-size: 14.5px;
   }
   /* a heading that opens the text opens it flush */
-  .markdown > :global(h1:first-child),
-  .markdown > :global(h2:first-child),
-  .markdown > :global(h3:first-child) {
+  .markdown > :global([data-level='1']:first-child),
+  .markdown > :global([data-level='2']:first-child),
+  .markdown > :global([data-level='3']:first-child) {
     margin-top: 0;
   }
   .markdown :global(p),

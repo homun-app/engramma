@@ -3,13 +3,16 @@
 // Permessi — the Grants —, as a person meets them, through the frame and
 // the one fake server: the preset in a word, the requests that wait, the
 // concessions with their tracts, the tools — all from one answer. Revoking
-// costs one click; approving a request asks first, and shows what it
-// grants. Every act is written once, waits for the reading that follows,
-// says what was done by a status that was in the page before, and keeps
-// the focus on a target that stays. A refusal is the server's message
-// beside the row. The acts are signed by the DEVICE: the page never says
-// they are signed by the person from the app. The rail's orange dot is on
-// Permessi while a request waits. A read that fails offers «Try again».
+// costs one click; approving a request asks first, in a question that is
+// named by what it grants, and shows what it grants. Escape leaves either
+// question — the approval's and the restriction's —: nothing goes, and the
+// focus goes back to the way in. Every act is written once, waits for the
+// reading that follows, says what was done by a status that was in the
+// page before, and keeps the focus on a target that stays. A refusal is
+// the server's message beside the row. The acts are signed by the DEVICE:
+// the page never says they are signed by the person from the app. The
+// rail's orange dot is on Permessi while a request waits. A read that
+// fails offers «Try again».
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -147,6 +150,162 @@ describe('Grants', () => {
     const approve = within(grok).getByRole('button', { name: 'Approve' });
     await waitFor(() => expect(document.activeElement).toBe(approve));
     expect(server.asked).toEqual([VIEW()]);
+    expect(told().textContent).toBe('');
+  });
+
+  it('the question of an approval is a group named by what it grants', async () => {
+    comeIn();
+    stubServer([...memory()]);
+    router.go('/grants');
+    render(App);
+    await screen.findByRole('list', { name: /requests? waits?$/ });
+
+    await fireEvent.click(within(row(asks(), 'mcp:grok')).getByRole('button', { name: 'Approve' }));
+
+    // a group — as the restore's question is —, NAMED by what it grants: a reader put on a way hears what the way is about
+    const question = screen.getByRole('group', {
+      name: /^Approving grants to mcp:grok exactly what it asked: read, propose, on the cell studio, until January 31, 2027/,
+    });
+    expect(within(question).getByRole('button', { name: 'Grant it' })).toBeTruthy();
+    expect(within(question).getByRole('button', { name: 'Keep it waiting' })).toBeTruthy();
+    // its two ways are in it, and they are all it holds to press
+    expect(within(question).getAllByRole('button')).toHaveLength(2);
+  });
+
+  it('Escape leaves the question: nothing is sent, and the focus goes back to Approve', async () => {
+    comeIn();
+    const server = stubServer([...memory()]);
+    router.go('/grants');
+    render(App);
+    await screen.findByRole('list', { name: /requests? waits?$/ });
+
+    // the approval's, from the way that grants — where the focus went when the question opened. The ways are drawn again
+    // each time a question closes: the way back is asked for each time
+    const grok = row(asks(), 'mcp:grok');
+    const approve = (): HTMLButtonElement => within(grok).getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
+    await fireEvent.click(approve());
+    const grant = within(grok).getByRole('button', { name: 'Grant it' }) as HTMLButtonElement;
+    await waitFor(() => expect(document.activeElement).toBe(grant));
+    await fireEvent.keyDown(grant, { key: 'Escape' });
+
+    // the question closes, nothing was sent, and the focus goes back to the way that asked
+    expect(within(grok).queryByRole('group')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(approve()));
+    expect(server.asked).toEqual([VIEW()]);
+    expect(told().textContent).toBe('');
+
+    // and from the other way
+    await fireEvent.click(approve());
+    await fireEvent.keyDown(within(grok).getByRole('button', { name: 'Keep it waiting' }), { key: 'Escape' });
+    expect(within(grok).queryByRole('group')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(approve()));
+
+    // a key that is composing another is no Escape, and another key is none: the question stays
+    await fireEvent.click(approve());
+    await fireEvent.keyDown(within(grok).getByRole('button', { name: 'Grant it' }), { key: 'Escape', isComposing: true });
+    await fireEvent.keyDown(within(grok).getByRole('button', { name: 'Grant it' }), { key: 'Tab' });
+    expect(within(grok).getByRole('group')).toBeTruthy();
+    await fireEvent.keyDown(within(grok).getByRole('button', { name: 'Grant it' }), { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(approve()));
+    expect(server.asked).toEqual([VIEW()]);
+
+    // the restriction's — a form named by what it asks —, from its first box: where the focus went when the question opened
+    const cursor = row(concessions(), 'tool:9a3f5c21');
+    const restrict = (): HTMLButtonElement => within(cursor).getByRole('button', { name: 'Restrict' }) as HTMLButtonElement;
+    const asking = 'Restrict it: it keeps what is chosen — never more than it holds.';
+    await fireEvent.click(restrict());
+    expect(within(cursor).getByRole('form', { name: asking })).toBeTruthy();
+    const first = within(cursor).getByRole('checkbox', { name: 'read' });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    await fireEvent.keyDown(first, { key: 'Escape' });
+    await waitFor(() => expect(within(cursor).queryByRole('form')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(restrict()));
+
+    // and from anywhere else the focus can stand in it: its date, and either way
+    for (const place of [
+      (): HTMLElement => within(cursor).getByLabelText('Ends on (optional)'),
+      (): HTMLElement => within(cursor).getByRole('button', { name: 'Restrict it' }),
+      (): HTMLElement => within(cursor).getByRole('button', { name: 'Leave it' }),
+    ]) {
+      await fireEvent.click(restrict());
+      // the way that restricts is closed while the restriction changes nothing: a box less opens it
+      await fireEvent.click(within(cursor).getByRole('checkbox', { name: 'propose' }));
+      const standing = place();
+      standing.focus();
+      await fireEvent.keyDown(standing, { key: 'Escape' });
+
+      await waitFor(() => expect(within(cursor).queryByRole('form')).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(restrict()));
+    }
+    expect(server.asked).toEqual([VIEW()]);
+    expect(told().textContent).toBe('');
+  });
+
+  it('while an act is in flight its question stays: Escape leaves nothing — the write is on its way, and cannot be called back', async () => {
+    let release!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    comeIn();
+    const server = stubServer([
+      [
+        APPROVE(ASK.id),
+        async () => {
+          await inFlight;
+          return act('granted', 'concedi');
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/grants');
+    render(App);
+    await screen.findByRole('list', { name: /requests? waits?$/ });
+
+    // the approval is on its way: its question stays, and Escape — on the way that grants, which waits — leaves nothing
+    const grok = row(asks(), 'mcp:grok');
+    await fireEvent.click(within(grok).getByRole('button', { name: 'Approve' }));
+    const grant = within(grok).getByRole('button', { name: 'Grant it' }) as HTMLButtonElement;
+    await fireEvent.click(grant);
+    expect(grant.disabled).toBe(true);
+    await fireEvent.keyDown(grant, { key: 'Escape' });
+    expect(within(grok).getByRole('group')).toBeTruthy();
+    expect(times(server, APPROVE(ASK.id))).toBe(1);
+
+    // it is granted: the act closes its question itself, after the reading that follows
+    release();
+    await waitFor(() => expect(times(server, VIEW())).toBe(2));
+    await waitFor(() => expect(within(grok).queryByRole('group')).toBeNull());
+    expect(told().textContent).toBe('The request is granted.');
+    expect(times(server, APPROVE(ASK.id))).toBe(1);
+  });
+
+  it('an approval the server refuses is said beside the row — somebody answered first —, and the question stays with its way back', async () => {
+    comeIn();
+    const server = stubServer([[APPROVE(ASK.id), refusal('closed')], ...memory()]);
+    await api.start();
+    router.go('/grants');
+    render(App);
+    await screen.findByRole('list', { name: /requests? waits?$/ });
+
+    const grok = row(asks(), 'mcp:grok');
+    await fireEvent.click(within(grok).getByRole('button', { name: 'Approve' }));
+    const grant = within(grok).getByRole('button', { name: 'Grant it' }) as HTMLButtonElement;
+    grant.focus();
+    await fireEvent.click(grant);
+
+    // the registry's words, as they are: English, an alert, on the row acted on — the request is closed already
+    const said = await within(grok).findByRole('alert');
+    expect(said.textContent).toBe(REFUSALS.closed.message);
+    expect(said.getAttribute('lang')).toBe('en');
+    expect(within(row(concessions(), 'homun:story')).queryByRole('alert')).toBeNull();
+    // the question stays, with the way that was pressed — and its ways are back, once the view has been read again
+    expect(within(grok).getByRole('button', { name: 'Grant it' })).toBe(grant);
+    await waitFor(() => expect(grant.disabled).toBe(false));
+    expect(grant.getAttribute('aria-busy')).toBe('false');
+    expect(times(server, VIEW())).toBe(2);
+    expect(document.activeElement).toBe(grant);
+    // nothing was granted: nothing is said
     expect(told().textContent).toBe('');
   });
 
@@ -358,11 +517,17 @@ describe('Grants', () => {
     expect(within(cursor).getByRole('button', { name: 'Restrict' })).toBeTruthy();
   });
 
-  it('one write at a time on a row: while it is in flight the row’s ways wait, and another row’s stay open', async () => {
+  it('one write at a time on a row: while it is in flight — and while the reading that follows it is on its way — the row’s ways wait, and another row’s stay open', async () => {
     let release!: () => void;
+    let releaseRead!: () => void;
     const inFlight = new Promise<void>((resolve) => {
       release = resolve;
     });
+    // the reading that follows the act waits for a release of its own, as the write does
+    const onItsWay = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let readings = 0;
     comeIn();
     const server = stubServer([
       [
@@ -370,6 +535,13 @@ describe('Grants', () => {
         async () => {
           await inFlight;
           return act('revoked', 'revoca');
+        },
+      ],
+      [
+        VIEW(),
+        async () => {
+          if (++readings > 1) await onItsWay;
+          return GRANTS;
         },
       ],
       ...memory(),
@@ -393,9 +565,19 @@ describe('Grants', () => {
     const story = row(concessions(), 'homun:story');
     expect((within(story).getByRole('button', { name: 'Revoke' }) as HTMLButtonElement).disabled).toBe(false);
 
-    // the reading that follows the act is awaited too: between the two, a click would send a second act
+    // the write is answered, and the view is read again: THAT reading is awaited too — while it is on its way
+    // the ways still wait, and a click sends no second act
     release();
     await waitFor(() => expect(times(server, VIEW())).toBe(2));
+    expect(revoke.disabled).toBe(true);
+    expect(revoke.getAttribute('aria-busy')).toBe('true');
+    expect((within(cursor).getByRole('button', { name: 'Restrict' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(times(server, REVOKE(GRANT_IN_FORCE.id))).toBe(1);
+    await fireEvent.click(revoke);
+    expect(times(server, REVOKE(GRANT_IN_FORCE.id))).toBe(1);
+
+    // the reading lands: the ways come back — and it is still one write
+    releaseRead();
     await waitFor(() => expect(revoke.disabled).toBe(false));
     expect(times(server, REVOKE(GRANT_IN_FORCE.id))).toBe(1);
   });

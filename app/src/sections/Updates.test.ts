@@ -2,7 +2,8 @@
 
 // Updates, as a person meets them, through the frame and the one fake
 // server: what is installed and its changelog — read through the reader
-// of Markdown, a document of its own in English —; what is out when a
+// of Markdown, a document of its own in English, its levels under the
+// title of its part: one `h1` in the page —; what is out when a
 // version is, with the notes of the release AS THEY ARE (they came from
 // the network: Markdown and a tag are shown, never drawn), the command to
 // copy, and the warning of the sync rules when the move changes them; why
@@ -30,11 +31,6 @@ const ASKED = (): string => apiPath(paths.updates);
 /** The dot: a span hidden from a reader, on an entry of the rail. */
 const dot = (entry: HTMLElement): Element | null => entry.querySelector('span[aria-hidden="true"]');
 
-/** The title of the page: the heading of the first level that takes the focus — the changelog has a title of its own. */
-function pageTitle(): HTMLElement {
-  return screen.getAllByRole('heading', { level: 1 }).find((heading) => heading.hasAttribute('tabindex')) as HTMLElement;
-}
-
 describe('Updates', () => {
   afterEach(() => {
     cleanup();
@@ -47,7 +43,7 @@ describe('Updates', () => {
     setLang('en');
   });
 
-  it('the changelog of the installed version is drawn as text and structure — a document of its own, in English', async () => {
+  it('the changelog of the installed version is drawn as text and structure — a document of its own, in English, its levels under the part’s title', async () => {
     comeIn();
     stubServer(memory({ updates: SYNC_CHANGE }));
     router.go('/updates');
@@ -55,14 +51,18 @@ describe('Updates', () => {
     const installed = within(await screen.findByRole('region', { name: 'What is installed' }));
 
     // the version, and its changelog: the reader of Markdown draws what the file holds
-    expect(pageTitle().textContent).toBe('Updates');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Updates');
     expect(installed.getByText('0.7.0').tagName).toBe('B');
-    expect(installed.getByRole('heading', { level: 3, name: 'Its changelog' }).textContent).toBe('Its changelog');
-    const changelog = installed.getByRole('article');
+    // the changelog is an article of its own, named by the page — its title says what it is: no heading of the page's comes before it
+    const changelog = installed.getByRole('article', { name: 'Its changelog' });
     expect(changelog.getAttribute('lang')).toBe('en');
-    // its own title — a document in the page, with the levels the source gives it
-    expect(screen.getAllByRole('heading', { level: 1 }).map((heading) => heading.textContent)).toEqual(['Updates', 'Changelog']);
-    expect(within(changelog).getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+    expect(installed.queryByRole('heading', { name: 'Its changelog' })).toBeNull();
+    // ONE heading of the first level in the page: the title. The document's title is UNDER it — a third level under the part's second, its versions a fourth: the outline nests in the page's
+    expect(screen.getAllByRole('heading', { level: 1 }).map((heading) => heading.textContent)).toEqual(['Updates']);
+    expect(screen.getByRole('heading', { level: 1 }).compareDocumentPosition(changelog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(changelog).queryByRole('heading', { level: 1 })).toBeNull();
+    expect(within(changelog).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Changelog']);
+    expect(within(changelog).getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent)).toEqual([
       '[Unreleased]',
       '[0.7.0-beta.5] - 2026-12-06',
     ]);
@@ -183,7 +183,7 @@ describe('Updates', () => {
     expect(changelog.querySelector('script, b, [onclick]')).toBeNull();
     expect(alert).not.toHaveBeenCalled();
     expect(within(changelog).getByText('<script>window.alert(1)</script>').tagName).toBe('P');
-    expect(within(changelog).getByRole('heading', { level: 1, name: '<b onclick="alert(1)">a title</b>' })).toBeTruthy();
+    expect(within(changelog).getByRole('heading', { level: 3, name: '<b onclick="alert(1)">a title</b>' })).toBeTruthy();
 
     alert.mockRestore();
   });
@@ -251,7 +251,7 @@ describe('Updates', () => {
     expect(await screen.findByRole('region', { name: 'What is installed' })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(server.asked).toEqual([ASKED(), ASKED()]);
-    const heading = pageTitle();
+    const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.getAttribute('tabindex')).toBe('-1');
     expect(document.activeElement).toBe(heading);
   });
@@ -265,8 +265,8 @@ describe('Updates', () => {
 
     setLang('it');
     expect(await screen.findByRole('region', { name: 'Cosa c’è di nuovo' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Cosa è installato' })).toBeTruthy();
-    expect(pageTitle().textContent).toBe('Aggiornamenti');
+    expect(screen.getByRole('region', { name: 'Cos’è installato' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Aggiornamenti');
     expect(screen.getByText('È disponibile la 0.8.0')).toBeTruthy();
     expect(screen.getByText(/What's new in 0\.7\.1:/).textContent).toBe(NOTES);
   });

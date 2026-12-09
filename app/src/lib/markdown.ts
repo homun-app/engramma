@@ -23,13 +23,15 @@
 // no expression over the whole text, so nothing backtracks. Two caps make
 // the reading bounded, whatever the text: the nesting of lists (past
 // `NESTED_AT_MOST` a marker is a character, or a text would be read by a
-// recursion as deep as its indentation) and the reach of a link (its text
-// and its address are read within `LINK_AT_MOST` characters of the
-// bracket, or ten thousand open brackets would each be followed to the
-// end). The changelog is 50 KB and 900 lines today, and the reader takes
-// under a millisecond on it — ten times as long takes ten times as long,
-// and a text of 300 KB built to defeat it a few (`markdown.test.ts` holds
-// ceilings far above what was measured, so a loaded machine stays green).
+// recursion as deep as its indentation) and the reach of a link and of a
+// code span (the text and the address of a link, and the text of a span,
+// are read within `LINK_AT_MOST` characters of where they open, or ten
+// thousand open brackets — or as many runs of backticks — would each be
+// followed to the end). The changelog is 50 KB and 900 lines today, and
+// the reader takes under a millisecond on it — ten times as long takes
+// ten times as long, and a text of 300 KB built to defeat it a few
+// (`markdown.test.ts` holds ceilings far above what was measured, so a
+// loaded machine stays green).
 //
 // The dialect is CommonMark's where the changelog lives, and says so where
 // it is thinner: `_` is no mark of emphasis (a word of code keeps its
@@ -106,7 +108,7 @@ export interface Link {
 /** How deep lists may nest before a marker is a character like any other. The changelog nests two. */
 export const NESTED_AT_MOST = 16;
 
-/** How far from its `[` a link is read — its text and its address. Beyond it the bracket is a character like any other. */
+/** How far from where it opens a link is read — its text and its address —, and a code span. Beyond it the bracket, and the backtick, are characters like any other. */
 export const LINK_AT_MOST = 1024;
 
 /**
@@ -348,10 +350,18 @@ function punctuation(ch: string): boolean {
 
 const isSpace = (ch: string | undefined): boolean => ch === undefined || /\s/.test(ch);
 
-/** Where the code span opened by `run` backticks closes: the start of the next run of exactly that many. A run of another length is inside the span. */
-function codeClose(text: string, from: number, run: number): number | null {
-  let at = text.indexOf('`', from);
-  while (at !== -1) {
+/**
+ * Where the code span opened by the run of `run` backticks at `open`
+ * closes: the start of the next run of exactly that many — a run of
+ * another length is inside the span. THE SPAN IS READ WITHIN THE REACH OF
+ * A LINK: its closing run ends within `LINK_AT_MOST` characters of the
+ * backtick that opens it, or the backticks are characters like any other
+ * — with no reach, a text of runs would each be followed to its end.
+ */
+function codeClose(text: string, open: number, run: number): number | null {
+  const limit = Math.min(text.length, open + LINK_AT_MOST);
+  let at = text.indexOf('`', open + run);
+  while (at !== -1 && at + run <= limit) {
     let end = at;
     while (text[end] === '`') end += 1;
     if (end - at === run) return at;
@@ -482,7 +492,7 @@ function readInline(text: string): Inline[] {
       let end = i;
       while (text[end] === '`') end += 1;
       const run = end - i;
-      const close = codeClose(text, end, run);
+      const close = codeClose(text, i, run);
       if (close === null) {
         held += '`'.repeat(run);
       } else {

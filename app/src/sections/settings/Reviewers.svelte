@@ -49,7 +49,7 @@
     <p>{t('settings.reviewers.none')}</p>
   {:else}
     <ul class="reviewers">
-      {#each reviewers.reviewers as reviewer (reviewer.name)}
+      {#each reviewers.reviewers as reviewer, at (at)}
         {@const kind = said(reviewer.kind)}
         <li>
           <p class="who">

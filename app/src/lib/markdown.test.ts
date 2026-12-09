@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { CHANGELOG } from './fixtures';
-import { openable, readMarkdown, type Block, type Inline } from './markdown';
+import { LINK_AT_MOST, NESTED_AT_MOST, openable, readMarkdown, type Block, type Inline } from './markdown';
 
 /** Inline tokens as a line one can read: text as it is, the others between marks. */
 function said(tokens: Inline[]): string {
@@ -231,6 +231,36 @@ describe('the reader of Markdown', () => {
     ]);
   });
 
+  it('a link and a code span are read within the reach of a link — `LINK_AT_MOST` characters of where they open; past it, they are characters', () => {
+    // a code span as long as the reach, to the character: read
+    const inside = 'a'.repeat(LINK_AT_MOST - 3);
+    expect(lines(`\`${inside}x\``)).toEqual([`⟦code:${inside}x⟧`]);
+    // one character more: its closing run falls past the reach — no span, and the backticks are characters
+    expect(lines(`\`${inside}xy\``)).toEqual([`\`${inside}xy\``]);
+    // a run of another length closes nothing: the span is read only by a run of exactly as many
+    expect(lines(`\`${inside}x\`\``)).toEqual([`\`${inside}x\`\``]);
+
+    // a link as long as the reach: read — one character more, and its address falls past it
+    const address = 'b'.repeat(LINK_AT_MOST - 5);
+    expect(lines(`[a](${address})`)).toEqual([`⟦link:a→${address}⟧`]);
+    expect(lines(`[a](${address}b)`)).toEqual([`[a](${address}b)`]);
+  });
+
+  it('a backslash before a mark of punctuation is a character: the mark is not read', () => {
+    // no strong, no emphasis, no code — the marks are text
+    expect(lines('\\*not strong\\* and \\*\\*nor this\\*\\*')).toEqual(['*not strong* and **nor this**']);
+    expect(lines('`a span` and \\`no span\\`')).toEqual(['⟦code:a span⟧ and `no span`']);
+    // no link: an escaped bracket opens nothing — and inside a link, an escaped bracket closes nothing
+    expect(lines('\\[not a link\\](https://example.com) and [a link](https://example.com)')).toEqual([
+      '[not a link](https://example.com) and ⟦link:a link→https://example.com⟧',
+    ]);
+    expect(lines('[a \\] b](x)')).toEqual(['⟦link:a \\] b→x⟧']);
+    // a backslash before a backslash is a backslash: the mark after it is read as any other
+    expect(lines('\\\\*em*')).toEqual(['\\⟦em:em⟧']);
+    // and before what is no mark of punctuation it is a backslash: a path, a brace, a letter
+    expect(lines('C:\\Users\\x and \\n and {x} and \\a')).toEqual(['C:\\Users\\x and \\n and {x} and \\a']);
+  });
+
   it('lists: ordered ones are read as such, a lazy line continues the item, and a lone marker is an empty item', () => {
     const [ordered, lazy, loose, empty] = readMarkdown(
       [
@@ -296,12 +326,25 @@ describe('the reader of Markdown', () => {
   });
 
   it('the reading is bounded: a text the size of the changelog, built to defeat it, is read in a few milliseconds', () => {
+    // runs of backticks, every length once: no run closes the one before it — without the reach of a link, each would be followed to the end of the text.
+    // After a word: a line that starts with backticks opens a fence, and its text would be nobody's to read
+    const unclosed = `x${Array.from({ length: 400 }, (_, at) => `${'`'.repeat(400 - at)}x`).join('')}`;
+    // and spans whose closing run stands past the reach of a link: none is a span, and their backticks are characters
+    const far = `x ${Array.from({ length: 40 }, (_, at) => {
+      const run = '`'.repeat(2 + (at % 7));
+      return `${run}${'y'.repeat(LINK_AT_MOST)}${run}`;
+    }).join(' ')}`;
     const hostile = [
       // brackets, bangs, stars and backticks nobody closes — as many as a changelog is long
       '[`![*a**'.repeat(2_000),
       '',
       // a list nested past any reading: two more spaces a line, for six hundred lines
       ...Array.from({ length: 600 }, (_, at) => `${' '.repeat((at % 100) * 2)}- x`),
+      '',
+      // runs of backticks: before the fence, which would keep them as its own text
+      unclosed,
+      '',
+      far,
       '',
       // a strong nobody closes, a fence nobody closes, tags
       `**${'y '.repeat(4_000)}`,
@@ -311,7 +354,7 @@ describe('the reader of Markdown', () => {
       ']('.repeat(20_000),
     ].join('\n');
 
-    // the caps of the reader hold: the depth of the nesting is one number, whoever wrote the text
+    // the caps of the reader hold: the depth of the nesting is one number — the cap's —, whoever wrote the text
     const blocks = readMarkdown(hostile);
     let deepest = 0;
     const walk = (items: Block[][], depth: number): void => {
@@ -325,8 +368,12 @@ describe('the reader of Markdown', () => {
     for (const block of blocks) {
       if (block.kind === 'list') walk(block.items, 1);
     }
-    expect(deepest).toBeGreaterThan(1);
-    expect(deepest).toBeLessThanOrEqual(32);
+    expect(deepest).toBe(NESTED_AT_MOST);
+
+    // and the reach holds: no span is read past it — among runs that close nothing every backtick is a character,
+    // and a run followed by one as long, past the reach, closes nothing
+    expect(prose(blocks)).toContain(unclosed);
+    expect(prose(blocks)).toContain(far);
 
     // and it is fast: the changelog is read in under a millisecond, a text built to defeat it in a few — the ceilings are far above, for a loaded machine
     const started = performance.now();

@@ -51,7 +51,7 @@
       <p class="label">{t('settings.models.warnings')}</p>
       <!-- the server's words, as they are: English, whatever the language of the page -->
       <ul lang="en">
-        {#each models.warnings as warning (warning)}
+        {#each models.warnings as warning, at (at)}
           <li dir="auto">{warning}</li>
         {/each}
       </ul>

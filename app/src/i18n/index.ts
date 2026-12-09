@@ -28,6 +28,10 @@
 // free string from the server — a memory can hold one the app was not
 // built around — and is given back as it came, for the page to print as
 // text.
+//
+// `dayInWords`, `momentInWords` and `numberInWords` write what the server
+// holds in the figures of the language in use; the number is EXACT — a
+// field of the policy shows it, and reads it back as the same number.
 
 import en from './en.json';
 import italian from './it.json';
@@ -159,4 +163,25 @@ export function momentInWords(value: string): string {
     hour: '2-digit',
     minute: '2-digit',
   }).format(date);
+}
+
+/**
+ * The sign that parts a whole from its fraction, in the language in use —
+ * a dot or a comma: read from the language itself (`Intl`), never written
+ * here.
+ */
+function decimalSign(): string {
+  return new Intl.NumberFormat(lang.current).format(1.1).replace(/\d/g, '');
+}
+
+/**
+ * A number of the server in the figures of the language in use — EXACT:
+ * every digit stays, nothing is rounded away (a count goes through
+ * `toLocaleString`, which rounds a fourth decimal off: a value a person
+ * is about to save does not). The engine writes the dot; a language that
+ * writes the comma gets the comma — «0,8» in Italian, `0.8` in English —
+ * and the field that shows it reads it back (`lib/policy.ts`).
+ */
+export function numberInWords(value: number): string {
+  return String(value).replace('.', decimalSign());
 }

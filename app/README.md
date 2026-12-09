@@ -293,9 +293,13 @@ two files — the order, and the test that goes red on a stale copy, are under
   never `javascript:`, never a relative path (`openable`). The reader is pure,
   deterministic and bounded: a line-based scanner with a stack, no expression
   over the whole text, and two caps — lists nest at most `NESTED_AT_MOST`, a
-  link is read within `LINK_AT_MOST` characters of its bracket; it takes
-  under a millisecond on the changelog of today (50 KB, 900 lines). The
-  notes of a release are not Markdown at all: they came from the network,
+  link and a code span are read within `LINK_AT_MOST` characters of where they
+  open; it takes under a millisecond on the changelog of today (50 KB, 900
+  lines). A document drawn under a heading of the page takes its levels below
+  it (`level`): the changelog of the Updates sits under the title of its part —
+  a `#` of the source is an `h3` there — so the page keeps one `h1`, its own,
+  and the look of a heading stays that of the level the source was written at.
+  The notes of a release are not Markdown at all: they came from the network,
   and the page shows them as they are — text, `white-space: pre-wrap`.
 - **A write is the person's act, and asks first when it changes the story.** A
   decision on a proposal goes through the one helper (`Decisions.take`): the id is
@@ -338,8 +342,18 @@ two files — the order, and the test that goes red on a stale copy, are under
   document. After a save the policy is read again and the form shows what
   the engine reads now; a reading that comes for another reason — «Try
   again» after another part of the page failed — leaves a form that holds
-  edits alone. The two number fields are bound as the browser binds a number
-  input: a number, and `null` when emptied.
+  edits alone. THE TWO NUMBER FIELDS ARE TEXT, with the keyboard of a
+  decimal (`inputmode="decimal"`) and of digits (`inputmode="numeric"`): a
+  number input of the browser refuses in its own bubble, in the language of
+  the BROWSER, and reads what it cannot read as an empty field. The page
+  reads the text itself (`confidenceOf`, `autoPerHourOf` in `policy.ts`): a
+  comma is the dot; the confidence is a number from 0 to 1, and the breaker
+  a whole number from 0 up, in digits alone — a dot or a comma in a count
+  may be a thousand, and a thousand is never saved as one. A number that is
+  no number of its range is refused in the page's words, beside its field —
+  never the browser's —, and the way stays closed: nothing is asked. A field
+  shows the reading in the figures of the language in use (`numberInWords`:
+  `0,8` in Italian, `0.8` in English) and reads it back as the same number.
 - **The shortcuts of the Queue are the page's, and the page names them.** `j`
   and `k` move the current item, `a` accepts it, `r` rejects it, `e` opens its
   text, Enter opens its note. They are silent while a field has the focus, under
@@ -529,10 +543,14 @@ two files — the order, and the test that goes red on a stale copy, are under
   `color-scheme` in force. On `:root` it is `light dark` — the system's preference
   decides; the choice of Impostazioni is the attribute `data-theme="light"` or
   `"dark"` on `<html>`. The store `src/theme.svelte.ts` — the shape of the
-  language's — wears the choice as the page loads and keeps it in
-  `localStorage`; it holds the CHOICE (`system`, `light`, `dark`), never the
-  theme in use, which only a browser knows; «system» takes the attribute
-  away, and nothing in the script knows a colour. `light-dark()` is baseline
+  language's — wears the choice as its MODULE loads — the script is
+  deferred — and keeps it in `localStorage`; it holds the CHOICE (`system`,
+  `light`, `dark`), never the theme in use, which only a browser knows;
+  «system» takes the attribute away, and nothing in the script knows a
+  colour. One limit is named: before that module runs nothing is worn, so
+  the first paint of the empty page can be the system's theme for a person
+  who chose the other — the page carries no inline script to wear it
+  sooner. `light-dark()` is baseline
   since 2024 (Chrome 123, Safari
   17.5, Firefox 120), which is why the source is written this way; the build
   downgrades it for older browsers (Lightning CSS, on Vite's default CSS target),
@@ -572,7 +590,7 @@ two files — the order, and the test that goes red on a stale copy, are under
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
-| `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, `followSystem` (the language follows the system again: the choice kept is forgotten), `keptLang` (the choice kept, or nothing), and the two languages (`lang.svelte.ts` holds the rune) |
+| `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `numberInWords` (a number in the figures of the language, exact: a field of the policy shows it, and reads it back), `setLang`, `followSystem` (the language follows the system again: the choice kept is forgotten), `keptLang` (the choice kept, or nothing), and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
 | `src/theme.svelte.ts` | the theme of the app, one rune: the choice — the system’s, `light` or `dark` — worn as `data-theme` on `<html>` and kept in `localStorage` (`setTheme`; `theme.current`) |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file), `Assistants.svelte` (what `connect --status` reads, in three groups — it only shows), `Grants.svelte` (the requests, the concessions, the tools; the four acts), `Devices.svelte` (the devices of the root, the sync of the cell), `Settings.svelte` (four parts — the policy, the reviewers, the models, the appearance —, each in `settings/`, its own file), `Updates.svelte` (what is installed and its changelog, what is out, why nothing is) |
