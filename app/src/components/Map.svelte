@@ -69,6 +69,13 @@
   /** The id of the glow of this map: two maps on a page never share one. */
   const uid = $props.id();
   const glow = `glow-${uid}`;
+  /** The half side of the mark of an island by type: small, the size of a star — its room stays the layout's. */
+  const MARK = 6;
+  /** The radius of a point of light: from 3.5 to 7 by how much it holds, the centre of a focus a little more. */
+  function point(spot: PlacedNode): number {
+    const grown = 3.5 + (spot.r - 9) * 0.14;
+    return Math.min(spot.node.kind === 'center' ? 9 : 7, Math.max(3.5, grown));
+  }
 
   /** Where the nodes are while the map moves — a drag, the opening —; nothing at rest, when every node is where the layout put it. */
   let spots = $state<Spots | null>(null);
@@ -249,6 +256,30 @@
     };
   });
 
+  /**
+   * The sky as it opens: the points and their names fill it. The layout's
+   * box keeps room for shapes as large as an island's — the points are
+   * smaller, and a graph of a few nodes would float in the middle of the
+   * wash. Never smaller than the layout, at most twice as large.
+   */
+  const fitted = $derived.by(() => {
+    const view = laid.view;
+    if (laid.nodes.length < 2) return zoomIdentity;
+    let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const spot of laid.nodes) {
+      const reach = spot.square ? MARK : point(spot);
+      x1 = Math.min(x1, spot.x - reach, spot.label.x1);
+      y1 = Math.min(y1, spot.y - reach, spot.label.y1);
+      x2 = Math.max(x2, spot.x + reach, spot.label.x2);
+      y2 = Math.max(y2, spot.y + reach, spot.label.y2);
+    }
+    const margin = 24;
+    const k = Math.min(2, Math.max(1, Math.min(view.width / (x2 - x1 + 2 * margin), view.height / (y2 - y1 + 2 * margin))));
+    const cx = view.x + view.width / 2;
+    const cy = view.y + view.height / 2;
+    return zoomIdentity.translate(cx - k * ((x1 + x2) / 2), cy - k * ((y1 + y2) / 2)).scale(k);
+  });
+
   /** The zoom and the pan: a pinch, the wheel with ⌘ or Ctrl, a drag of the sky — never of a node, which the pointer drags itself. A new graph is seen whole again. */
   $effect(() => {
     const view = laid.view;
@@ -269,7 +300,7 @@
       })
       .on('zoom', (event: { transform: { toString(): string } }) => (world = event.transform.toString()));
     sky.call(behaviour).on('dblclick.zoom', null);
-    behaviour.transform(sky, zoomIdentity);
+    behaviour.transform(sky, fitted);
     zoomer = behaviour;
     return () => {
       sky.on('.zoom', null);
@@ -309,7 +340,7 @@
   function zoomBy(factor: number | null): void {
     if (!svg || !zoomer) return;
     const sky = select(svg);
-    if (factor === null) zoomer.transform(sky, zoomIdentity);
+    if (factor === null) zoomer.transform(sky, fitted);
     else zoomer.scaleBy(sky, factor);
   }
 </script>
@@ -326,10 +357,13 @@
 >
   <defs>
     <!-- the light around a node: a star of the sky, never a word — the halo is drawn under the shape, and no text is under an opacity -->
-    <radialGradient id={glow}>
-      <stop class="glow-in" offset="0" />
-      <stop class="glow-out" offset="1" />
-    </radialGradient>
+    {#each [0, 1, 2, 3, 4, 5, 6] as tint (tint)}
+      <!-- one light per colour: a gradient takes its colour where it is defined, never from the node that uses it -->
+      <radialGradient id="{glow}-{tint}" class="tint-{tint}">
+        <stop class="glow-in" offset="0" />
+        <stop class="glow-out" offset="1" />
+      </radialGradient>
+    {/each}
   </defs>
   <!-- the sky the zoom and the pan move: everything drawn is in it -->
   <g class="world" transform={world} bind:this={worldGroup}>
@@ -355,7 +389,7 @@
         {/each}
         {#if link.label}
           <!-- what the link carries, where the layout found no node under it -->
-          <text class="shared" x={link.label.x} y={link.label.y} aria-hidden="true">{link.label.text}</text>
+          <text class="shared" class:touched x={link.label.x} y={link.label.y} aria-hidden="true">{link.label.text}</text>
         {/if}
       {/if}
     {/each}
@@ -368,26 +402,23 @@
           <!-- an ellipse, never a circle: the circle is the shape of a tag, and a reader of the shape counts circles -->
           <ellipse
             class="halo"
-            rx={(spot.square ? spot.half : spot.r) * 1.9}
-            ry={(spot.square ? spot.half : spot.r) * 1.9}
-            fill="url(#{glow})"
+            rx={(spot.square ? MARK : point(spot)) * 4}
+            ry={(spot.square ? MARK : point(spot)) * 4}
+            fill="url(#{glow}-{spot.square ? 0 : hue(node)})"
             aria-hidden="true"
           />
         {/if}
         {#if spot.square}
           <!-- an island by type: the square of the area of its circle, its corners cut — a frame of its colour, dashed -->
+          <!-- the room: what the pointer takes, and the ring of the focus — no ink; the mark inside is small, as the stars are -->
           <rect x={-spot.half} y={-spot.half} width={spot.half * 2} height={spot.half * 2} rx={spot.half * CORNER} />
+          <rect class="mark" x={-MARK} y={-MARK} width={MARK * 2} height={MARK * 2} rx="2" aria-hidden="true" />
         {:else}
           <!-- the room of the node: what the pointer takes, the ring of the hover and of the focus -->
           <circle r={spot.r} />
           {#if node.kind !== 'more'}
             <!-- the point of light: small, as a star is — the room around it is its glow -->
-            <ellipse
-              class="core"
-              rx={Math.max(3.5, spot.r * (node.kind === 'center' ? 0.5 : 0.34))}
-              ry={Math.max(3.5, spot.r * (node.kind === 'center' ? 0.5 : 0.34))}
-              aria-hidden="true"
-            />
+            <ellipse class="core" rx={point(spot)} ry={point(spot)} aria-hidden="true" />
           {/if}
         {/if}
         <!-- the name outside its shape — under it, or moved from a thread: above it, beside it —; the count of an island under the name -->
@@ -473,10 +504,15 @@
     stroke: var(--link);
     stroke-width: 1.5;
   }
+  /* what a thread carries is said when its node is lit: at rest the sky has no figures on its threads */
   .shared {
+    display: none;
     fill: var(--muted);
     font-size: 11px;
     text-anchor: middle;
+  }
+  .shared.touched {
+    display: inline;
   }
 
   .node {
@@ -487,11 +523,32 @@
      no part of what a reader or the eye must read */
   .glow-in {
     stop-color: var(--star);
-    stop-opacity: 0.2;
+    stop-opacity: 0.32;
   }
   .glow-out {
     stop-color: var(--star);
     stop-opacity: 0;
+  }
+  .tint-0 stop {
+    stop-color: var(--muted);
+  }
+  .tint-1 stop {
+    stop-color: var(--hue-1);
+  }
+  .tint-2 stop {
+    stop-color: var(--hue-2);
+  }
+  .tint-3 stop {
+    stop-color: var(--hue-3);
+  }
+  .tint-4 stop {
+    stop-color: var(--hue-4);
+  }
+  .tint-5 stop {
+    stop-color: var(--hue-5);
+  }
+  .tint-6 stop {
+    stop-color: var(--hue-6);
   }
   .node .halo {
     stroke: none;
@@ -563,37 +620,39 @@
     font-weight: 600;
   }
 
-  /* an island by type: a frame of its colour, dashed, on a tint of it — told from the tags by its shape */
+  /* an island by type: a small square of its colour, dashed, hollow — told from the tags by its shape; its room has no ink */
   .node.island rect {
-    stroke-width: 1.3;
-    stroke-dasharray: 3 2.5;
+    fill: transparent;
+    stroke: transparent;
+    stroke-width: 1.5;
+    pointer-events: all;
   }
-  .node.island[data-type='fact'] rect {
-    fill: var(--type-fact);
+  .node.island rect.mark {
+    fill: var(--wash);
+    stroke: var(--muted);
+    stroke-width: 1.4;
+    stroke-dasharray: 2.5 2;
+    pointer-events: none;
+  }
+  .node.island[data-type='fact'] rect.mark {
     stroke: var(--type-fact-stroke);
   }
-  .node.island[data-type='person'] rect {
-    fill: var(--type-person);
+  .node.island[data-type='person'] rect.mark {
     stroke: var(--type-person-stroke);
   }
-  .node.island[data-type='place'] rect {
-    fill: var(--type-place);
+  .node.island[data-type='place'] rect.mark {
     stroke: var(--type-place-stroke);
   }
-  .node.island[data-type='project'] rect {
-    fill: var(--type-project);
+  .node.island[data-type='project'] rect.mark {
     stroke: var(--type-project-stroke);
   }
-  .node.island[data-type='event'] rect {
-    fill: var(--type-event);
+  .node.island[data-type='event'] rect.mark {
     stroke: var(--type-event-stroke);
   }
-  .node.island[data-type='preference'] rect {
-    fill: var(--type-preference);
+  .node.island[data-type='preference'] rect.mark {
     stroke: var(--type-preference-stroke);
   }
-  .node.island[data-type='note'] rect {
-    fill: var(--type-note);
+  .node.island[data-type='note'] rect.mark {
     stroke: var(--type-note-stroke);
   }
   .node[role='img'] {
@@ -610,7 +669,7 @@
 
   /* what no longer holds: hollow, dashed, its name in the muted ink — never under an opacity, which undoes the contrast */
   .node.faded circle,
-  .node.faded rect {
+  .node.faded rect.mark {
     fill: var(--wash);
     stroke: var(--muted);
     stroke-dasharray: 4 3;
@@ -629,7 +688,7 @@
 
   /* under the pointer, and in the focus: a ring around the room of the node */
   .node[role='button']:hover circle,
-  .node[role='button']:hover rect {
+  .node[role='button']:hover rect.mark {
     stroke: var(--link);
     stroke-dasharray: none;
   }
