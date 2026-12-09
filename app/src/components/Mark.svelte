@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <!-- The sign of Engramma — the shape with the closed eyes — as the lockup
-     of the brand draws it, alone: the rail is too narrow for the word.
+     of the brand draws it; the word stands beside it, in the frame.
      The colours come from the theme; nothing here is a style of the page. -->
 
 <script lang="ts">
@@ -19,15 +19,15 @@
 <style>
   .mark {
     display: block;
-    width: 26px;
-    height: 26px;
+    width: 22px;
+    height: 22px;
   }
   .shape {
     fill: var(--blue);
   }
   .eyes {
     fill: none;
-    stroke: var(--side-bright);
+    stroke: var(--on-blue);
     stroke-width: 5;
     stroke-linecap: round;
   }

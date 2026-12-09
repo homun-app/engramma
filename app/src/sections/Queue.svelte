@@ -242,22 +242,22 @@
   }
   .count {
     margin: 0;
-    font-size: 14px;
-    font-weight: 650;
+    font-size: 13px;
+    font-weight: 600;
   }
   .keys {
     color: var(--muted);
     font-size: 12.5px;
   }
   .sheet {
-    border-radius: 12px;
-    background: var(--surface);
+    border-radius: var(--radius-lg);
+    background: var(--bg);
     border: 1px solid var(--line);
     overflow: hidden;
   }
   .rows {
     list-style: none;
     margin: 0;
-    padding: 2px 6px;
+    padding: 0;
   }
 </style>

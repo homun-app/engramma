@@ -106,8 +106,10 @@ describe('Assistants', () => {
     expect(within(cursor!).getByText('Identity', { selector: 'dt' })).toBeTruthy();
     expect(within(cursor!).getByText('mcp:cursor').tagName).toBe('CODE');
     expect(within(cursor!).getByText('Where the entry is', { selector: 'dt' })).toBeTruthy();
-    expect(within(cursor!).getByText('~/.cursor/mcp.json').closest('[lang="en"]')).toBeTruthy();
-    expect(within(cursor!).getByText('/home/gaia/.cursor/mcp.json').tagName).toBe('CODE');
+    expect(within(cursor!).getByText('~/.cursor/mcp.json', { selector: '[lang="en"]' })).toBeTruthy();
+    // the file, its home said ~: the folder is named after a person, and the page is filmed and shown
+    expect(within(cursor!).getByText('~/.cursor/mcp.json', { selector: 'code' })).toBeTruthy();
+    expect(within(cursor!).queryByText(/\/home\/gaia/)).toBeNull();
 
     // a client of another memory says so: it IS connected, to another root of the same computer
     const opencode = rows(group('Connected to another memory'))[0]!;

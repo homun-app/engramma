@@ -27,14 +27,6 @@ import App from './App.svelte';
 /** The five sections the server of v0.7.1 says it serves. */
 const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
 
-/** The source of the frame, as Vite hands a test a file: read as text. */
-const FRAME: Record<string, string> = import.meta.glob('./App.svelte', {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-});
-const stylesheet = FRAME['./App.svelte'] ?? '';
-
 /** The capabilities as the server gives them. */
 const CAPABILITIES: Capabilities = {
   version: '0.7.0-beta.5',
@@ -265,57 +257,20 @@ describe('the frame', () => {
     }
   });
 
-  it('every entry of the rail carries its name to the pointer and to a reader', () => {
+  it('every entry of the side shows its name, and carries it to a reader', () => {
     served(ALL);
     render(App);
 
     const queue = screen.getByRole('link', { name: 'Queue' });
-    expect(queue.getAttribute('data-name')).toBe('Queue');
+    expect(queue.textContent?.trim()).toBe('Queue');
     expect(queue.getAttribute('href')).toBe('/queue');
+    // the groups are headed in words too, hidden from a reader: the list says its name already
+    expect(within(rail()).getByText('Memory').getAttribute('aria-hidden')).toBe('true');
     // in Italian too, with no reload
     setLang('it');
     flushSync();
     expect(screen.queryByRole('link', { name: 'Queue' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Coda' }).getAttribute('data-name')).toBe('Coda');
-  });
-
-  it('the label of an entry closes at the click, and comes back when the pointer leaves or the focus does', async () => {
-    served(ALL);
-    render(App);
-    const queue = screen.getByRole('link', { name: 'Queue' });
-    expect(queue.classList.contains('quiet')).toBe(false);
-
-    // the click moves the page — and closes the label: the entry is still there, under the pointer, and its label would stay over the page that came
-    await fireEvent.click(queue);
-    expect(window.location.pathname).toBe('/queue');
-    expect(queue.classList.contains('quiet')).toBe(true);
-
-    // the pointer leaves the icon: the label can show again when it comes back
-    await fireEvent.pointerLeave(queue);
-    expect(queue.classList.contains('quiet')).toBe(false);
-
-    // a click of the keyboard — Enter on the link, the same event — closes it until the focus leaves the entry
-    queue.focus();
-    await fireEvent.click(queue);
-    expect(queue.classList.contains('quiet')).toBe(true);
-    await fireEvent.blur(queue);
-    expect(queue.classList.contains('quiet')).toBe(false);
-
-    // and no other entry is touched
-    for (const entry of within(rail()).getAllByRole('link')) {
-      expect(entry.classList.contains('quiet'), entry.getAttribute('href') ?? '').toBe(false);
-    }
-  });
-
-  it('the label takes no pointer: the hover ends at the icon, never on the label', () => {
-    // read from the stylesheet of the frame, as the build writes it
-    const label = stylesheet.slice(stylesheet.indexOf('.ico::after {'));
-    const rule = label.slice(0, label.indexOf('}'));
-    expect(rule).toMatch(/pointer-events:\s*none/);
-    // the label still shows on hover and on focus…
-    expect(stylesheet).toMatch(/\.ico:hover::after,\s*\.ico:focus-visible::after\s*\{/);
-    // …and a click dismisses it: the rule that closes it comes after the ones that show it, so it wins
-    expect(stylesheet.indexOf('.ico.quiet::after')).toBeGreaterThan(stylesheet.indexOf('.ico:focus-visible::after'));
+    expect(screen.getByRole('link', { name: 'Coda' }).textContent?.trim()).toBe('Coda');
   });
 
   it('an entry moves the page, and the one in view is said', async () => {
@@ -369,10 +324,12 @@ describe('the frame', () => {
     expect(document.title).toBe('La sessione è scaduta · engramma');
   });
 
-  it('the connection is the one the server names, and only once it is known', () => {
+  it('the connection is said for what it is, its name on the network only at the pointer, and only once it is known', () => {
     served(ALL, 'The studio Mac');
     const first = render(App);
-    expect(screen.getByTitle('This device').textContent).toBe('The studio Mac');
+    // a name on the network is often a person's: it is not printed on the page, that a screen shows
+    expect(screen.getByTitle('The studio Mac').textContent).toBe('This device');
+    expect(screen.queryByText('The studio Mac')).toBeNull();
     first.unmount();
 
     session.state = 'loading';
@@ -393,7 +350,7 @@ describe('the frame', () => {
     expect(screen.queryByRole('heading')).toBeNull();
   });
 
-  it('the_rail_shows_the_dot_when_something_waits', async () => {
+  it('the_side_shows_the_count_when_something_waits', async () => {
     served(ALL);
     render(App);
 
@@ -420,11 +377,13 @@ describe('the frame', () => {
     await tick();
     expect(screen.getByRole('link', { name: 'Queue, 1 proposal waits' })).toBe(queue);
 
-    // in Italian too, with no reload — and the name at the pointer stays the short one
+    // the count is written after the name, for the eye
+    expect(dot(queue)?.textContent).toBe('1');
+
+    // in Italian too, with no reload
     setLang('it');
     flushSync();
     expect(screen.getByRole('link', { name: 'Coda, 1 proposta aspetta' })).toBe(queue);
-    expect(queue.getAttribute('data-name')).toBe('Coda');
     setLang('en');
     flushSync();
 

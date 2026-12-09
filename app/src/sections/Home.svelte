@@ -298,100 +298,115 @@
 
 <Failed title={t('home.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
 
-<section class="hero">
-  {#if empty}
-    <div class="empty center">
-      <h2>{t('home.empty.title')}</h2>
-      <p>{t('home.empty.body')}</p>
-      <p><code>engramma connect</code></p>
-    </div>
-  {:else}
-    <div class="canvas">
-      <MemoryMap mode="islands" {islands} onOpen={openNote} onFocus={enter} />
-    </div>
-  {/if}
-  <SearchBox id={boxId} onAsk={search} />
-</section>
-
-<div class="row">
-  <section class="panel" aria-labelledby="waiting-title">
-    <!-- it takes the focus when a decision takes away the row that held it -->
-    <h2 id="waiting-title" tabindex="-1" bind:this={waitingTitle}>{waitingSaid}</h2>
-    <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
-    <p class="sr-only" role="status">{told}</p>
-    {#if proposals.length > 0}
-      <!-- the list is the page's, and its name; the rows are the component's: the first two can be decided from here -->
-      <ul class="proposals" aria-label={t('queue.list')} bind:this={list}>
-        <QueueList items={items.slice(0, FIRST)} actions={DECIDE} {busy} {errors} onAction={act} />
-        <QueueList items={items.slice(FIRST, SHOWN)} actions={[]} {busy} {errors} onAction={act} />
-      </ul>
-      <a class="all" href="/queue" onclick={navigate}>{t('home.proposals.all')}</a>
+<div class="home">
+  <section class="hero">
+    {#if empty}
+      <div class="empty center">
+        <h2>{t('home.empty.title')}</h2>
+        <p>{t('home.empty.body')}</p>
+        <p><code>engramma connect</code></p>
+      </div>
+    {:else}
+      <div class="canvas">
+        <MemoryMap mode="islands" {islands} onOpen={openNote} onFocus={enter} />
+      </div>
     {/if}
+    <SearchBox id={boxId} onAsk={search} />
   </section>
 
-  <section class="panel" aria-labelledby="brief-title">
-    <h2 id="brief-title">{t('home.brief')}</h2>
-    {#if overview}
-      <ul class="chips">
-        <li>{tCount(overview.notes_total, 'home.brief.notes')}</li>
-        {#if assistants !== null}<li>{tCount(assistants, 'home.brief.assistants')}</li>{/if}
-        {#if devices !== null}<li>{tCount(devices, 'home.brief.devices')}</li>{/if}
-        <li>{tCount(overview.notes_since, 'home.brief.week')}</li>
-      </ul>
-    {/if}
-    {#if latest}
-      <p class="update">
-        <b>{t('home.update.available', { version: latest.version })}</b>
-        <a href="/updates" onclick={navigate}>{t('home.update.notes')}</a>
-      </p>
-    {/if}
-  </section>
+  <div class="aside">
+    <section class="panel" aria-labelledby="waiting-title">
+      <!-- it takes the focus when a decision takes away the row that held it -->
+      <h2 id="waiting-title" tabindex="-1" bind:this={waitingTitle}>{waitingSaid}</h2>
+      <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
+      <p class="sr-only" role="status">{told}</p>
+      {#if proposals.length > 0}
+        <!-- the list is the page's, and its name; the rows are the component's: the first two can be decided from here -->
+        <ul class="proposals" aria-label={t('queue.list')} bind:this={list}>
+          <QueueList items={items.slice(0, FIRST)} actions={DECIDE} {busy} {errors} onAction={act} />
+          <QueueList items={items.slice(FIRST, SHOWN)} actions={[]} {busy} {errors} onAction={act} />
+        </ul>
+        <a class="all" href="/queue" onclick={navigate}>{t('home.proposals.all')}</a>
+      {/if}
+    </section>
+
+    <section class="panel" aria-labelledby="brief-title">
+      <h2 id="brief-title">{t('home.brief')}</h2>
+      {#if overview}
+        <ul class="chips">
+          <li>{tCount(overview.notes_total, 'home.brief.notes')}</li>
+          {#if assistants !== null}<li>{tCount(assistants, 'home.brief.assistants')}</li>{/if}
+          {#if devices !== null}<li>{tCount(devices, 'home.brief.devices')}</li>{/if}
+          <li>{tCount(overview.notes_since, 'home.brief.week')}</li>
+        </ul>
+      {/if}
+      {#if latest}
+        <p class="update">
+          <b>{t('home.update.available', { version: latest.version })}</b>
+          <a href="/updates" onclick={navigate}>{t('home.update.notes')}</a>
+        </p>
+      {/if}
+    </section>
+  </div>
 </div>
 
 <style>
-  /* the hero: the map over the wash of the brand, the big search under it */
+  /* the Home is one surface in two parts: the sky of the memory — the
+     map, the big search over its foot — and beside it what waits and the
+     numbers, parted by hairlines, never boxed one by one */
+  .home {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    overflow: hidden;
+  }
+  @media (max-width: 1000px) {
+    .home {
+      grid-template-columns: 1fr;
+    }
+    .aside {
+      border-left: 0;
+      border-top: 1px solid var(--line);
+    }
+  }
+  /* the sky: the wash, lit in its middle by the accent; the map fills it
+     up to the width the Search gives it — the same graph has the same
+     size on the two pages */
   .hero {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 14px 16px;
-    border-radius: 14px;
-    background: var(--wash);
-    border: 1px solid var(--line);
+    justify-content: space-between;
+    gap: 14px;
+    min-height: 420px;
+    padding: 18px 22px 20px;
+    background: radial-gradient(ellipse 70% 60% at 50% 42%, var(--accent-soft), var(--wash) 72%);
   }
-  /* the map fills the hero up to the width the Search gives it beside the
-     list: the same graph has the same size on the two pages. Wider, the
-     hero would push the proposals under the fold; at 560 the map was a
-     small drawing in a hero twice as wide — the eye saw it */
   .canvas {
     width: 100%;
-    max-width: 720px;
+    max-width: 760px;
     margin: 0 auto;
   }
-  .row {
-    display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-    gap: 12px;
-    align-items: start;
-  }
-  @media (max-width: 760px) {
-    .row {
-      grid-template-columns: 1fr;
-    }
+  .aside {
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--line);
+    background: var(--bg);
   }
   .panel {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 12px 14px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
+    padding: 16px 18px;
+  }
+  .panel + .panel {
+    border-top: 1px solid var(--line);
   }
   .panel h2 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 650;
+    font-size: 13px;
+    font-weight: 600;
   }
 
   /* the list is the page's: what a row shows and how it waits is the
@@ -402,34 +417,39 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
   }
   .all {
     align-self: flex-start;
     color: var(--link);
     font-size: 12.5px;
+    text-decoration: none;
+  }
+  .all:hover {
+    text-decoration: underline;
   }
 
+  /* the numbers: one per line, the figure first, as the eye scans them */
   .chips {
     list-style: none;
     margin: 0;
     padding: 0;
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-direction: column;
   }
   .chips li {
-    padding: 4px 10px;
-    border-radius: 14px;
-    background: var(--paper-light);
-    border: 1px solid var(--line);
-    font-size: 12.5px;
+    padding: 7px 0;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .chips li + li {
+    border-top: 1px solid var(--line);
   }
   .update {
     margin: 0;
     padding: 10px 12px;
-    border-radius: 8px;
-    background: var(--paper-light);
+    border-radius: var(--radius);
+    background: var(--accent-soft);
     display: flex;
     flex-direction: column;
     gap: 2px;

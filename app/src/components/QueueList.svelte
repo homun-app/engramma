@@ -240,8 +240,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 8px 10px;
-    border-radius: 10px;
+    padding: 12px 14px;
   }
   /* one row after another, a hairline between — across the lists a page groups them in */
   .row:not(:first-child) {
@@ -250,23 +249,23 @@
   /* the row a reader should look at — marked by the page, `aria-current`
      (the shortcuts are the page's, so the attribute is not in this
      template: `:global` keeps the selector from being pruned as unused):
-     the wash of the brand, and a bar of its blue. `--muted` on `--wash` is
-     4.58:1 in light and 7.47:1 in dark */
+     the soft wash of the accent, and a bar of it. `--muted` on it stays
+     past 4.5:1 in both themes */
   .row:global([aria-current='true']) {
-    background: var(--wash);
-    box-shadow: inset 3px 0 0 var(--blue);
+    background: var(--accent-soft);
+    box-shadow: inset 2px 0 0 var(--blue);
   }
   .name {
     margin: 0;
-    font-weight: 650;
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
   .name a {
-    color: var(--link);
+    color: var(--ink);
     text-decoration: none;
   }
   .name a:hover {
-    text-decoration: underline;
+    color: var(--link);
   }
   .name a:focus-visible {
     outline: 2px solid var(--blue);
@@ -327,11 +326,15 @@
   .undecided {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    background: var(--panel);
+    border-left: 2px solid var(--line);
   }
   .refused {
     padding-left: 8px;
-    border-left: 3px solid var(--waiting);
+    border-left: 2px solid var(--warn);
   }
 
   .hint {
@@ -352,8 +355,8 @@
   .edit textarea {
     box-sizing: border-box;
     width: 100%;
-    padding: 9px 12px;
-    border-radius: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius);
     border: 1px solid var(--line);
     background: var(--surface);
     color: var(--ink);

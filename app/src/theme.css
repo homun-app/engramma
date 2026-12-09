@@ -2,80 +2,72 @@
 
 /* The two themes, from the same names, each colour written once:
    `light-dark(light, dark)` picks by the `color-scheme` in force. On
-   :root that is `light dark` — the system's preference decides, as the
-   plan asks (`prefers-color-scheme`); the choice of Impostazioni is the
-   attribute `data-theme` on <html>, which sets `color-scheme` and
-   nothing else. `light-dark()` is baseline: Chrome 123, Safari 17.5,
-   Firefox 120.
+   :root that is `light dark` — the system's preference decides; the
+   choice of Impostazioni is the attribute `data-theme` on <html>, which
+   sets `color-scheme` and nothing else. `light-dark()` is baseline:
+   Chrome 123, Safari 17.5, Firefox 120.
 
-   The brand: the blue (its dark twin), the paper, the ink. The neutrals
-   are the ones the mockup uses — `--muted` a grey darker than the
-   mockup's, because text has to pass 4.5:1 on `--bg` and on `--surface`.
-   The orange is the dot of what waits. Fonts are the system's: nothing
-   is loaded. */
+   The direction is a quiet tool (2026-12-09, the person chose it over
+   the first one): surfaces that differ by a step of grey, hairlines
+   instead of boxes, one desaturated indigo as the only accent, and the
+   map — a constellation — as the one bold thing. Fonts are the system's
+   (Inter where it is installed): the CSP of `serve` loads none.
+
+   Text on the page — computed (WCAG 2.x) on 2026-12-09:
+     --ink   light 17.3:1 on --bg, 17.9:1 on --surface; dark 16.7:1, 15.6:1
+     --muted light  6.0:1,  6.2:1;                       dark  7.2:1,  6.7:1
+     --link  light  5.9:1,  6.1:1;                       dark  8.8:1,  8.3:1
+   The accent is a fill: the white on it is 4.7:1. */
 
 :root {
   color-scheme: light dark;
 
-  /* the brand */
-  --blue: light-dark(#3a5bd9, #5574e8);
-  /* a link in text. The blue of the brand is a fill and an accent: in
-     dark it is 4.48:1 on --bg and 4.25:1 on --surface, under the 4.5:1 a
-     word asks — so a link has its own, lighter there. Computed (WCAG 2.x,
-     relative luminance): light 5.47:1 on --bg and 5.71:1 on --surface;
-     dark 7.58:1 on --bg and 7.19:1 on --surface */
-  --link: light-dark(#3a5bd9, #8aa0ff);
-  --paper: light-dark(#f4f1ee, #141c1b);
-  --ink: light-dark(#101917, #e6eae8);
-  --waiting: #e8743b;
+  /* the accent: a fill, a selection, a ring of focus */
+  --blue: light-dark(#5e6ad2, #5e6ad2);
+  /* a link in text: the accent, lighter in dark where the fill is too deep for a word */
+  --link: light-dark(#4b55c8, #a3a9ff);
+  /* the accent as a wash: the selected row, the glow of the sky */
+  --accent-soft: light-dark(#eceefb, #1b1d33);
+  --ink: light-dark(#16171b, #eeeff1);
+  /* what no longer holds, said in words: 5.4:1 on --surface in light, 8.2:1 in dark */
+  --warn: light-dark(#9a5b00, #e3a34a);
+  /* what waits: the dot of the rail, the count of the queue */
+  --waiting: #7b81f5;
 
-  /* the page */
-  --bg: light-dark(#fbfaf8, #0e1413);
-  --surface: light-dark(#ffffff, #131a19);
-  --line: light-dark(#e6e2dc, #1e2826);
-  --muted: light-dark(#65716e, #9fb0ab);
-  /* the paper one tone off — the mockup's `#F0ECE7`: the quiet button's fill */
-  --paper-light: light-dark(#f0ece7, #1e2826);
+  /* the page: three greys a step apart, and the hairline */
+  --bg: light-dark(#fbfbfc, #0e0f11);
+  --panel: light-dark(#f5f6f8, #131416);
+  --surface: light-dark(#ffffff, #16171a);
+  --hover: light-dark(#eef0f3, #1d1e22);
+  --line: light-dark(#e4e5ea, #25262b);
+  --muted: light-dark(#5d616b, #9a9ea8);
+  /* the quiet button's fill */
+  --paper-light: light-dark(#f0f1f4, #1d1e22);
 
-  /* the map: the tint of an island and the thread between two nodes — the
-    mockup's `#E7ECFF`, its dark twin under it — and the wash the map sits
-    on, the same tint a tone off. The thread is NOT the mockup's
-    (`#B8C4F2` / `#3D4979`: 1.55:1 and 1.96:1 on the wash, under the 3:1
-    a line asks — WCAG 1.4.11): it is the same periwinkle, dark enough
-    and light enough. Computed (WCAG 2.x, relative luminance) on --wash on
-    2026-12-08, and again in `theme.test.ts` at every run — light 3.77:1,
-    dark 4.62:1 —, so the figures cannot drift. The tag islands wear the
-    thread's colour for their stroke: the same figures */
-  --island: light-dark(#e7ecff, #1b2444);
-  --thread: light-dark(#647ab9, #6c84c3);
-  --wash: light-dark(#f1f3fc, #151c30);
+  /* the map: the sky it sits on (the wash), the thread between two
+    nodes, the tint of a tag island and the light of a star. The thread
+    is seen on the wash — light 3.26:1, dark 3.28:1, computed again in
+    `theme.test.ts` at every run (WCAG 1.4.11): thin, never faint by
+    opacity. The tag islands wear the thread's colour for their stroke:
+    the same figures */
+  --island: light-dark(#e3e6fb, #20233f);
+  --thread: light-dark(#7a83c9, #5d6394);
+  --wash: light-dark(#f4f5f9, #111216);
+  --star: light-dark(#3b40b8, #e8eaff);
 
-  /* the seven types of a note, an island of the map each: a fill (a tint
-    of the wash) and a stroke. Four are the mockup's hues — a person the
-    blue of the brand, a project green, a preference orange, a place
-    purple —; the other three were chosen so the seven are apart in hue
-    and in lightness: a fact teal, an event rose, a note the stone of no
-    hue (the type by default). To a colour-blind eye the hues alone do
-    not tell the seven apart: what carries the distinction is the name
-    under each island, and the shape — said just below. Every stroke is
-    3:1 at least on the wash, in both themes (WCAG 1.4.11), computed on
-    2026-12-08 and again in `theme.test.ts` at every run; every fill is
-    apart from the wash and from the other six by the distance of OKLab
-    — the closest pair 0.034 in light and 0.047 in dark.
-    Strokes on the wash — light / dark:
-      person     the blue of the brand (--blue): 5.16:1 / 4.07:1
-      project    #298a41 / #6dc17b:               3.95:1 / 7.71:1
-      preference #b0660c / #f09b48:               3.99:1 / 7.65:1
-      fact       #02787d / #56b6bb:               4.76:1 / 7.10:1
-      event      #ae2749 / #e56c7f:               5.95:1 / 5.47:1
-      place      #8141a4 / #bd81e1:               5.88:1 / 5.96:1
-      note       #5b5d65 / #c3bdb6:               5.93:1 / 9.09:1
-    A type is told by its SHAPE too (a rounded square, where a tag is a
-    circle): colour alone is no means (WCAG 1.4.1). */
+  /* the seven types of a note, an island of the map each: a fill and a
+    stroke. A person is the accent, a project green, a preference orange,
+    a place purple, a fact teal, an event rose, a note the stone of no
+    hue. To a colour-blind eye the hues alone do not tell the seven apart:
+    the name under each island does, and the shape — a rounded square,
+    where a tag is a circle (WCAG 1.4.1). Every stroke is 3:1 at least on
+    the wash in both themes, every fill apart from the wash and from the
+    other six by the distance of OKLab — both computed in `theme.test.ts`
+    at every run. */
   --type-fact: light-dark(#b4eaec, #023235);
   --type-fact-stroke: light-dark(#02787d, #56b6bb);
-  --type-person: light-dark(#d9e5fe, #1b2b56);
-  --type-person-stroke: light-dark(#3a5bd9, #5574e8);
+  --type-person: light-dark(#d4dcfd, #1b2b56);
+  --type-person-stroke: light-dark(#5e6ad2, #5e6ad2);
   --type-place: light-dark(#f4e4ff, #3c254a);
   --type-place-stroke: light-dark(#8141a4, #bd81e1);
   --type-project: light-dark(#c8f4cc, #183c1f);
@@ -87,13 +79,16 @@
   --type-note: light-dark(#e8e2db, #413931);
   --type-note-stroke: light-dark(#5b5d65, #c3bdb6);
 
-  /* the rail: dark in both themes */
-  --side-bg: light-dark(#101917, #0a0f0e);
-  --side-fg: #8e9a97;
-  --side-hover: rgba(244, 241, 238, 0.08);
-  --side-line: #1e2826;
-  --side-bright: #f4f1ee;
+  /* the side: the panel of the theme, its entries in the muted ink */
+  --side-bg: var(--panel);
+  --side-fg: var(--muted);
+  --side-hover: var(--hover);
+  --side-line: var(--line);
+  --side-bright: var(--ink);
   --on-blue: #ffffff;
+
+  --radius: 6px;
+  --radius-lg: 10px;
 }
 
 /* the choice of Impostazioni: the system's preference, or one of the two */
@@ -114,6 +109,8 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family:
+    'Inter Variable',
+    Inter,
     system-ui,
     -apple-system,
     'Segoe UI',
@@ -121,8 +118,9 @@ body {
     'Helvetica Neue',
     Arial,
     sans-serif;
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
 }
 
@@ -130,8 +128,8 @@ body {
 h1 {
   margin: 0;
   font-size: 20px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
 
 /* read, not seen: for a reader what the eye has elsewhere — the way to
@@ -156,59 +154,55 @@ code {
    `.button-quiet`, and never copies one. The CSP of `serve` allows no
    style written from a page, and a component's style is scoped to it:
    the global stylesheet is the one place a button can be shared from.
-   From the mockup's block C: the primary is the ink of the
-   brand (`#101917`), the quiet one the mockup's light (`#F0ECE7`).
-   The primary carries the page's colour, as the label of the rail does:
-   17.2:1 in light and 15.3:1 in dark — the brand's white on its blue is
-   4.2:1 in dark, not enough for a word. The quiet one carries the ink:
-   15.2:1 in light and 12.5:1 in dark.
-   The states are written here too, for the same reason. Under the
-   pointer the fill leans toward the page's colour (`color-mix`, from the
-   same variables) and the label keeps its light: hovered 11.4:1 and
-   pressed 7.4:1 for the primary in light; 8.4:1 and 5.8:1 for the quiet
-   one in dark, the lowest of them. A button that cannot be pressed keeps
-   its shape — the same box, the same label — and goes quiet: `--muted`
-   on `--surface`, 5.07:1 in light and 7.80:1 in dark, a hairline where
-   the fill was (a border would move the box), and a pointer that says
-   no. */
+   The primary is the accent with a white label (4.7:1); the quiet one
+   the surface with a hairline and the ink. Under the pointer the fill
+   leans toward the ink; a button that cannot be pressed keeps its box
+   and goes quiet — the muted ink on the surface, a pointer that says no. */
 .button,
 .button-quiet {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   box-sizing: border-box;
-  padding: 8px 18px;
-  border: 0;
-  border-radius: 10px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   font: inherit;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
 }
 .button {
-  background: var(--ink);
-  color: var(--bg);
+  background: var(--blue);
+  color: var(--on-blue);
 }
 .button-quiet {
-  background: var(--paper-light);
+  background: var(--surface);
+  border-color: var(--line);
   color: var(--ink);
 }
 .button:hover {
-  background: color-mix(in srgb, var(--ink) 86%, var(--bg));
+  background: color-mix(in srgb, var(--blue) 88%, #000000);
 }
 .button:active {
-  background: color-mix(in srgb, var(--ink) 74%, var(--bg));
+  background: color-mix(in srgb, var(--blue) 78%, #000000);
 }
 .button-quiet:hover {
-  background: color-mix(in srgb, var(--paper-light) 86%, var(--ink));
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--line) 50%, var(--muted));
 }
 .button-quiet:active {
-  background: color-mix(in srgb, var(--paper-light) 74%, var(--ink));
+  background: color-mix(in srgb, var(--hover) 80%, var(--ink));
 }
 .button:disabled,
 .button-quiet:disabled {
   background: var(--surface);
+  border-color: var(--line);
   color: var(--muted);
-  box-shadow: inset 0 0 0 1px var(--line);
   cursor: not-allowed;
 }
 .button:focus-visible,
@@ -233,7 +227,7 @@ code {
 .failed {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--line);
   color: var(--muted);
@@ -264,7 +258,8 @@ code {
 }
 .empty h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .empty p {
   margin: 0;
@@ -290,7 +285,7 @@ code {
 }
 .empty.center code {
   padding: 7px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--line);
   color: var(--ink);
@@ -319,8 +314,8 @@ code {
 .field input {
   box-sizing: border-box;
   min-width: 0;
-  padding: 7px 10px;
-  border-radius: 9px;
+  padding: 5px 9px;
+  border-radius: var(--radius);
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
@@ -354,8 +349,8 @@ code {
   align-items: flex-end;
   gap: 10px 14px;
   padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
   border: 1px solid var(--line);
 }
 
@@ -371,10 +366,26 @@ code {
   margin: 0;
   max-width: 100%;
   box-sizing: border-box;
-  padding: 2px 9px;
-  border-radius: 12px;
-  background: var(--paper-light);
-  color: var(--ink);
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+}
+
+/* a key of the keyboard, said beside the action it does */
+kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  box-sizing: border-box;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 500 11px/1.3 inherit;
+  font-family: inherit;
+  text-align: center;
 }

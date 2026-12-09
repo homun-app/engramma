@@ -72,15 +72,47 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 8px 16px 12px;
+    padding: 10px 18px 8px;
     border-top: 1px solid var(--line);
+    background: var(--bg);
   }
+  /* the line of time: a hairline track, and the day a point of the accent with a soft ring */
   input[type='range'] {
     display: block;
     width: 100%;
+    height: 20px;
     margin: 0;
+    background: transparent;
     accent-color: var(--blue);
     cursor: pointer;
+    appearance: none;
+  }
+  input[type='range']::-webkit-slider-runnable-track {
+    height: 2px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  input[type='range']::-moz-range-track {
+    height: 2px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  input[type='range']::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -6px;
+    border-radius: 50%;
+    background: var(--blue);
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+  input[type='range']::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--blue);
+    box-shadow: 0 0 0 4px var(--accent-soft);
   }
   input[type='range']:focus-visible {
     outline: 2px solid var(--blue);

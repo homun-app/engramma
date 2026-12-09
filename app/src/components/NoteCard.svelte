@@ -66,22 +66,25 @@
 </article>
 
 <style>
+  /* a row of a list, not a box: the hairline under it parts it from the next */
   .card {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
     box-sizing: border-box;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
+    padding: 12px 12px 13px;
+    border-radius: var(--radius);
+    border-bottom: 1px solid var(--line);
+  }
+  .card:hover {
+    background: var(--hover);
   }
   /* what no longer holds: faded by colour, not by light — a text under an
      opacity loses the contrast it was given. The title stays a link, the
      chips their ink: `--muted` does not pass on `--paper-light`. The body
      is 5.07:1 in light and 7.80:1 in dark, the title 5.71:1 and 7.19:1 */
   .card.faded {
-    border: 1px dashed var(--line);
+    border-bottom-style: dashed;
   }
   .card.faded .body {
     color: var(--muted);
@@ -90,13 +93,16 @@
   h3 {
     margin: 0;
     font-size: 13.5px;
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
   h3 a {
-    color: var(--link);
+    color: var(--ink);
     text-decoration: none;
+  }
+  .card.faded h3 a {
+    color: var(--muted);
   }
   h3 a:hover {
     text-decoration: underline;
@@ -110,6 +116,7 @@
   /* the body as it was written: its lines are its own */
   .body {
     margin: 0;
+    color: var(--muted);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-size: 13px;
@@ -130,7 +137,7 @@
 
   .ended {
     margin: 0;
-    color: var(--muted);
+    color: var(--warn);
     font-size: 12.5px;
   }
 

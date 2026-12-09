@@ -62,6 +62,10 @@
 
   let { mode, islands = null, graph = null, onOpen, onFocus }: Props = $props();
 
+  /** The id of the glow of this map: two maps on a page never share one. */
+  const uid = $props.id();
+  const glow = `glow-${uid}`;
+
   /**
    * The graph as the page words it: an island by type is named by its
    * type in the language in use — `typeGroup`, a group's name whatever
@@ -187,6 +191,13 @@
   aria-label={label}
   bind:this={svg}
 >
+  <defs>
+    <!-- the light around a node: a star of the sky, never a word — the halo is drawn under the shape, and no text is under an opacity -->
+    <radialGradient id={glow}>
+      <stop class="glow-in" offset="0" />
+      <stop class="glow-out" offset="1" />
+    </radialGradient>
+  </defs>
   {#each laid.links as link, at (`${link.from}|${link.to}|${at}`)}
     <!-- the thread as the layout gives it: whole, or in parts around a name that could not move and the count of another bridge -->
     {#each parts(link, link.gaps) as part, n (n)}
@@ -209,11 +220,25 @@
     {@const node = spot.node}
     {#snippet drawn()}
       <title>{named(node)}</title>
+      {#if node.kind !== 'more' && !node.faded}
+        <!-- an ellipse, never a circle: the circle is the shape of a tag, and a reader of the shape counts circles -->
+        <ellipse
+          class="halo"
+          rx={(spot.square ? spot.half : spot.r) * 2.4}
+          ry={(spot.square ? spot.half : spot.r) * 2.4}
+          fill="url(#{glow})"
+          aria-hidden="true"
+        />
+      {/if}
       {#if spot.square}
         <!-- an island by type: the square of the area of its circle, its corners cut -->
         <rect x={-spot.half} y={-spot.half} width={spot.half * 2} height={spot.half * 2} rx={spot.half * CORNER} />
       {:else}
         <circle r={spot.r} />
+        {#if node.kind === 'island' && !node.faded}
+          <!-- the star at the heart of a tag: a point of light in its disc -->
+          <ellipse class="core" rx={Math.max(3, spot.r * 0.3)} ry={Math.max(3, spot.r * 0.3)} aria-hidden="true" />
+        {/if}
       {/if}
       <!-- the name outside its shape — under it, or moved from a thread: above it, beside it —; the count of an island under the name -->
       <text class="name" x={spot.nameX} y={spot.nameY}>{spot.name}</text>
@@ -265,7 +290,7 @@
   /* the thread between two nodes: solid while it holds, dashed when it no longer does */
   .thread {
     stroke: var(--thread);
-    stroke-width: 1.4;
+    stroke-width: 1;
   }
   .thread.faded {
     stroke-dasharray: 4 4;
@@ -279,6 +304,20 @@
   .node {
     cursor: pointer;
     outline: none;
+  }
+  /* the glow: the light of a star, fading to nothing — under the shape, and
+     no part of what a reader or the eye must read */
+  .glow-in {
+    stop-color: var(--star);
+    stop-opacity: 0.16;
+  }
+  .glow-out {
+    stop-color: var(--star);
+    stop-opacity: 0;
+  }
+  .node .halo {
+    stroke: none;
+    pointer-events: none;
   }
   .node circle,
   .node rect {
@@ -310,18 +349,25 @@
 
   /* the centre carries the ink, as the primary button does: its name is under it, in the ink of the page */
   .node.center circle {
-    fill: var(--ink);
-    stroke: var(--ink);
+    fill: var(--blue);
+    stroke: var(--star);
   }
   .node.center .name {
     font-weight: 600;
   }
-  /* an island by tag: the neutral tint of the brand — a tag is a name the person gave, of no type. Its stroke is the thread's, seen on the wash */
+  /* an island by tag: a star in its disc — a tag is a name the person
+     gave, of no type. The disc is the tint of the sky, its rim the
+     thread's colour (seen on the wash), and the star at its heart the
+     light of the theme */
   .node.island circle,
   .node.island rect {
     fill: var(--island);
     stroke: var(--thread);
-    stroke-width: 2;
+    stroke-width: 1;
+  }
+  .node .core {
+    fill: var(--star);
+    pointer-events: none;
   }
   .node.island .name {
     font-weight: 600;
@@ -385,12 +431,12 @@
   /* under the pointer, and in the focus: the ink, that no colour of a type is — 16.2:1 on the wash in light, 13.9:1 in dark */
   .node[role='button']:hover circle,
   .node[role='button']:hover rect {
-    stroke: var(--ink);
-    stroke-width: 2.5;
+    stroke: var(--link);
+    stroke-width: 3;
   }
   .node:focus-visible circle,
   .node:focus-visible rect {
-    stroke: var(--ink);
-    stroke-width: 3;
+    stroke: var(--blue);
+    stroke-width: 3.5;
   }
 </style>

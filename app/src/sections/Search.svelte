@@ -463,10 +463,8 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 12px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
+    padding: 2px 0 10px;
+    border-bottom: 1px solid var(--line);
   }
   .crumbs {
     flex: 1;
@@ -513,11 +511,15 @@
   }
 
   /* the map, and the list beside it when there are notes to read */
+  /* one surface: the sky of the map, and the list beside it parted by a hairline */
   .stage {
     display: grid;
-    grid-template-columns: minmax(0, 1.55fr) minmax(240px, 1fr);
-    gap: 12px;
-    align-items: start;
+    grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
+    align-items: stretch;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    overflow: hidden;
   }
   .stage.solo {
     grid-template-columns: 1fr;
@@ -525,22 +527,36 @@
   /* with no list beside it, the map keeps the width it has with one: in
      the whole width of the page the same islands were drawn twice the
      size, their names 26 pixels high — the eye saw it */
-  .stage.solo .canvas {
+  .stage.solo {
     width: 100%;
-    max-width: 720px;
-    margin: 0 auto;
+    max-width: 860px;
   }
   @media (max-width: 820px) {
     .stage {
       grid-template-columns: 1fr;
     }
+    .canvas {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
   }
+  /* the map in the middle of its sky, the line of time at its foot */
   .canvas {
     min-width: 0;
-    border-radius: 12px;
-    background: var(--wash);
-    border: 1px solid var(--line);
-    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 420px;
+    background: radial-gradient(ellipse 75% 65% at 50% 45%, var(--accent-soft), var(--wash) 75%);
+    border-right: 1px solid var(--line);
+  }
+  .stage.solo .canvas {
+    border-right: 0;
+  }
+  /* the margins of a column take what is left: the map stands in the middle of the sky */
+  .canvas > :global(svg) {
+    margin: auto 0;
+    padding: 16px 0;
   }
   .nothing {
     margin: 0;
@@ -559,12 +575,16 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
+    padding: 14px 10px;
+    max-height: 720px;
+    overflow-y: auto;
   }
   .list h2 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 650;
+    padding: 0 12px 6px;
+    font-size: 13px;
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
   .list ul {
@@ -573,6 +593,5 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
   }
 </style>

@@ -32,6 +32,7 @@
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
   import { apiPath, paths } from '../api/paths';
+  import { homeShort } from '../lib/home';
   import type { components } from '../api/schema';
   import { t, type Key } from '../i18n';
   import { Read } from '../lib/read.svelte';
@@ -133,7 +134,7 @@
                     <!-- where the entry is: in the server's words, in English — and the file itself -->
                     <div>
                       <dt>{t('assistants.where')}</dt>
-                      <dd><span lang="en" dir="auto">{client.how}</span> <code dir="auto">{client.file}</code></dd>
+                      <dd><span lang="en" dir="auto">{homeShort(client.how)}</span> <code dir="auto">{homeShort(client.file)}</code></dd>
                     </div>
                   {/if}
                 {/if}
@@ -148,13 +149,13 @@
                 <p class="apart">{t('assistants.hidden')}</p>
                 <ul class="hidden">
                   {#each client.also_in as where, at (at)}
-                    <li><code dir="auto">{where}</code></li>
+                    <li><code dir="auto">{homeShort(where)}</code></li>
                   {/each}
                 </ul>
               {/if}
               {#if client.error}
                 <!-- why the file cannot be read: the server's words, as they are -->
-                <p class="apart" lang="en" dir="auto">{client.error}</p>
+                <p class="apart" lang="en" dir="auto">{homeShort(client.error)}</p>
               {/if}
               <!-- the command to copy: the client's own to disconnect it, the one to connect them all otherwise -->
               <p class="command">

@@ -1,37 +1,27 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-<!-- The frame of every screen, from the mockup «Costellazione»: a narrow
-     rail of signs — the mark of the brand on top, the way home, then one
-     entry per section the server serves, in its group, the orange dot
-     where something waits — and the page under a bar that names the
-     connection. An entry carries its name to the pointer (a label that
-     shows on hover and on focus) and to a reader (its accessible name)
-     — and the label closes at the click: the entry survives the
-     navigation, and a label that stayed would cover the text of the page
-     that came.
-     An entry is in view — `aria-current="page"`, and the blue of the
-     brand — when the page shown is its own, or a page within its
-     section: a note is of Notes. The orange dot sits on the entry of the
-     Queue when proposals wait, on the entry of the Grants when a request
-     waits, on the entry of Updates when a version is out — and says
-     nothing itself: the entry's NAME
-     says what waits («Queue, 3 proposals wait», «Grants, 1 request
-      waits», «Updates, a version is out») — the pages that read them
-     tell it (`waiting`), the rail only listens. The title of the tab names
-     the page — and, when a page has something open (`opened`: a note),
-     that first, cut where it is long: «Gaia lives in Milan · Note».
+<!-- The frame of every screen: a side panel — the mark and the word of
+     the brand on top, the way home, then one entry per section the
+     server serves, named in words under the heading of its group — and
+     the page beside it. Where proposals or requests wait, their count
+     stands after the name; where a version is out, a dot. The count and
+     the dot say nothing themselves: the entry's NAME says what waits
+     («Queue, 3 proposals wait») — the pages that read them tell it
+     (`waiting`), the side only listens. At the foot, the device the page
+     speaks to, named for what it is: its name on the network — a
+     person's name, often — only at the pointer.
+     An entry is in view — `aria-current="page"` — when the page shown is
+     its own, or a page within its section: a note is of Notes. The
+     title of the tab names the page — and, when a page has something
+     open (`opened`: a note), that first, cut where it is long.
      While the session loads only the skeleton is drawn; when it has
      expired the way in takes the place of everything; when the server
-     does not answer, that page does; an address that is
-     no page says so, with the way back — the shared block `.empty` of
-     `theme.css`, flush with the page under its own title.
-     The page is handed where it is — its section, the parameters of its
-     route, the query of its address — and every link is `navigate`'s,
-     from the router: a step in the history, never a reload. The first
-     thing of the page is the way to skip the rail, and the title of the
-     tab names the page.
-     No style is written from here: the CSP of `serve` allows none — a
-     class, or a variable of the theme. -->
+     does not answer, that page does; an address that is no page says
+     so, with the way back — the shared block `.empty` of `theme.css`.
+     Every link is `navigate`'s, from the router: a step in the history,
+     never a reload. The first thing of the page is the way to skip the
+     side. No style is written from here: the CSP of `serve` allows none
+     — a class, or a variable of the theme. -->
 
 <script lang="ts">
   import Badge from './components/Badge.svelte';
@@ -88,7 +78,14 @@
     return name;
   }
 
-  /** Whether something waits on an entry: the orange dot sits on it. */
+  /** How many wait on an entry, written beside its name — hidden from a reader, whose name of the entry says it already. */
+  function countOf(section: Section): number | null {
+    if (section.id === 'queue') return queueWaits;
+    if (section.id === 'grants') return asksWaits;
+    return null;
+  }
+
+  /** Whether something waits on an entry with no count: the dot sits on it. */
   function waits(section: Section): boolean {
     if (section.id === 'queue') return queueWaits !== null;
     if (section.id === 'grants') return asksWaits !== null;
@@ -103,12 +100,6 @@
 
   /** The main of the frame: bound once it is in the document. */
   let main: HTMLElement | undefined = $state();
-
-  /**
-   * The entry whose label a click dismissed: it stays off until the
-   * pointer comes back or the focus leaves it.
-   */
-  let quiet = $state<string | null>(null);
 
   // whether the screen of a server that does not answer took the frame's
   // place — no rune: nothing is drawn from it
@@ -150,33 +141,33 @@
   <div class="app">
     <a class="skip sr-only" href="#main">{t('app.skip')}</a>
     <nav class="side" aria-label={t('nav.label')}>
-      <a class="brand" href="/" aria-label={t('app.name')} onclick={navigate}><Mark /></a>
+      <a class="brand" href="/" aria-label={t('app.name')} onclick={navigate}>
+        <Mark />
+        <span class="word" aria-hidden="true">Engramma</span>
+      </a>
       {#if session.state === 'loading'}
         <div class="ghost" aria-hidden="true"></div>
         <div class="ghost" aria-hidden="true"></div>
         <div class="ghost" aria-hidden="true"></div>
       {:else}
         {#each menu as { group, entries } (group)}
+          <p class="heading" aria-hidden="true">{t(`nav.group.${group}`)}</p>
           <ul class="group" aria-label={t(`nav.group.${group}`)}>
             {#each entries as section (section.id)}
               <li>
                 <a
-                  class="ico"
+                  class="entry"
                   class:on={inView(route?.section ?? null, section)}
-                  class:quiet={quiet === section.id}
                   href={section.route}
-                  data-name={t(`nav.${section.id}`)}
                   aria-label={called(section)}
                   aria-current={inView(route?.section ?? null, section) ? 'page' : undefined}
-                  onclick={(event) => {
-                    quiet = section.id;
-                    navigate(event);
-                  }}
-                  onpointerleave={() => (quiet = null)}
-                  onblur={() => (quiet = null)}
+                  onclick={navigate}
                 >
                   <Icon name={section.icon} />
-                  {#if waits(section)}
+                  <span class="name">{t(`nav.${section.id}`)}</span>
+                  {#if countOf(section) !== null}
+                    <span class="count" aria-hidden="true">{countOf(section)}</span>
+                  {:else if waits(section)}
                     <Badge />
                   {/if}
                 </a>
@@ -185,18 +176,18 @@
           </ul>
         {/each}
       {/if}
-    </nav>
-
-    <main class="main" id="main" tabindex="-1" bind:this={main}>
-      <header class="top">
+      <div class="foot">
         {#if session.capabilities}
-          <span class="conn" title={t('connection.thisDevice')}>
-            <span class="dot" aria-hidden="true"></span>{session.capabilities.connection.label}
+          <span class="conn" title={session.capabilities.connection.label}>
+            <span class="dot" aria-hidden="true"></span>{t('connection.thisDevice')}
           </span>
         {:else}
           <span class="conn ghost" aria-hidden="true"></span>
         {/if}
-      </header>
+      </div>
+    </nav>
+
+    <main class="main" id="main" tabindex="-1" bind:this={main}>
       {#if session.state === 'loading'}
         <p class="sr-only" role="status">{t('app.loading')}</p>
         <div class="skeleton" aria-hidden="true">
@@ -219,36 +210,45 @@
 <style>
   .app {
     display: grid;
-    grid-template-columns: 64px 1fr;
+    grid-template-columns: 224px 1fr;
     min-height: 100vh;
     background: var(--bg);
     color: var(--ink);
   }
 
-  /* the rail: in front of the page, so the name of an entry is never
-     covered; nothing scrolls in it — a scroll would clip that name */
+  /* the side: a panel of the theme a step off the page, its entries
+     named in words, in their groups; nothing scrolls in it but itself */
   .side {
     position: sticky;
     top: 0;
-    z-index: 1;
     box-sizing: border-box;
     height: 100vh;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    padding: 14px 0;
+    padding: 10px 8px;
     background: var(--side-bg);
+    border-right: 1px solid var(--line);
   }
   .brand {
-    display: block;
-    margin-bottom: 8px;
-    line-height: 0;
-    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 14px;
+    padding: 6px 8px;
+    border-radius: var(--radius);
+    color: var(--ink);
+    text-decoration: none;
   }
-  .brand:focus-visible {
+  .word {
+    font-weight: 600;
+    font-size: 14px;
+    letter-spacing: -0.01em;
+  }
+  .brand:focus-visible,
+  .entry:focus-visible {
     outline: 2px solid var(--blue);
-    outline-offset: 2px;
+    outline-offset: -2px;
   }
   /* the first thing of the page: out of sight until the keyboard reaches it */
   .skip:focus {
@@ -263,123 +263,106 @@
     overflow: visible;
     clip-path: none;
     white-space: normal;
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: var(--surface);
     color: var(--link);
     border: 1px solid var(--line);
   }
+  .heading {
+    margin: 0;
+    padding: 4px 10px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+  }
   .group {
     list-style: none;
-    margin: 0;
+    margin: 0 0 14px;
     padding: 0;
     display: flex;
     flex-direction: column;
+    gap: 1px;
+  }
+  .entry {
+    position: relative;
+    display: flex;
     align-items: center;
     gap: 10px;
-  }
-  .group + .group {
-    margin-top: 6px;
-    padding-top: 14px;
-    border-top: 1px solid var(--side-line);
-  }
-  .ico {
-    position: relative;
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-    display: grid;
-    place-items: center;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius);
     color: var(--side-fg);
     text-decoration: none;
+    font-weight: 500;
   }
-  .ico:hover {
+  .entry:hover {
     background: var(--side-hover);
     color: var(--side-bright);
   }
-  .ico.on {
-    background: var(--blue);
-    color: var(--on-blue);
+  .entry.on {
+    background: var(--hover);
+    color: var(--ink);
   }
-  .ico:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 2px;
+  .entry.on :global(svg) {
+    color: var(--blue);
   }
-  /* the name at the pointer — and to the keyboard: a label out of the rail,
-     out of the way of readers (hidden, the entry is named already) */
-  .ico::after {
-    content: attr(data-name);
-    position: absolute;
-    left: calc(100% + 10px);
-    top: 50%;
-    translate: 0 -50%;
-    padding: 4px 8px;
-    border-radius: 6px;
-    background: var(--ink);
-    color: var(--bg);
-    font-size: 11.5px;
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
-    visibility: hidden;
-    opacity: 0;
-    transition: opacity 0.12s;
-    /* the label is no target: the hover ends as soon as the pointer
-       leaves the icon — never when it reaches the label */
-    pointer-events: none;
   }
-  .ico:hover::after,
-  .ico:focus-visible::after {
-    visibility: visible;
-    opacity: 1;
-  }
-  /* a click closed it: it stays closed until the pointer comes back or
-     the focus leaves the entry */
-  .ico.quiet::after {
-    visibility: hidden;
-    opacity: 0;
+  .count {
+    color: var(--link);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
 
-  /* the page, under the bar of the connection */
-  .main {
-    min-width: 0;
-    padding: 16px 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .top {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    min-height: 26px;
+  /* the foot: the device the page speaks to — named for what it is, its
+     name on the network only at the pointer */
+  .foot {
+    margin-top: auto;
+    padding: 10px 10px 4px;
+    border-top: 1px solid var(--line);
   }
   .conn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    padding: 4px 10px;
-    border-radius: 20px;
-    background: var(--surface);
-    border: 1px solid var(--line);
+    gap: 8px;
+    color: var(--muted);
+    font-size: 12px;
   }
   .dot {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--ink);
+    background: #4cb782;
+    box-shadow: 0 0 0 3px color-mix(in srgb, #4cb782 22%, transparent);
+  }
+
+  /* the page */
+  .main {
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 22px 32px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    outline: none;
   }
 
   /* the skeleton */
   .ghost {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-    background: var(--side-line);
+    height: 30px;
+    margin: 2px 0;
+    border-radius: var(--radius);
+    background: var(--hover);
   }
   .conn.ghost {
     width: 110px;
-    height: 24px;
-    border-radius: 20px;
-    background: var(--line);
+    height: 14px;
   }
   .skeleton {
     display: flex;
@@ -389,13 +372,33 @@
   .ghost.line {
     width: 180px;
     height: 22px;
-    border-radius: 7px;
-    background: var(--line);
   }
   .ghost.sheet {
     height: 240px;
-    border-radius: 14px;
-    background: var(--surface);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
     border: 1px solid var(--line);
+  }
+
+  /* narrow: the side keeps its signs, its words go */
+  @media (max-width: 760px) {
+    .app {
+      grid-template-columns: 56px 1fr;
+    }
+    .word,
+    .heading,
+    .name,
+    .count,
+    .foot {
+      display: none;
+    }
+    .entry,
+    .brand {
+      justify-content: center;
+      padding: 0;
+    }
+    .main {
+      padding: 16px;
+    }
   }
 </style>
