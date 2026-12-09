@@ -31,8 +31,11 @@
       a map that was drawn. Every read follows a change of the address:
       what was shown before answered another address, and is dropped. When
       an alert goes with the focus it held, the title of the page takes it
-      — save when the list's column leaves with its alert: nothing is said
-      then, and its place in the template says why.
+      — and when an ANSWER takes the list's column away with its alert, the
+      page asks the document first (`columnLeaves`): the alert inside it
+      is gone with the column before its own effect runs. A change of the
+      address that takes the column away with it is not told (the
+      template says so, at the alert).
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and the requests before are aborted when the address changes: a late
@@ -119,6 +122,8 @@
   let chain = $state<string[]>([]);
   /** The title of the page: it takes the focus when an alert of a failed read goes while it held it. */
   let title = $state<HTMLHeadingElement>();
+  /** The column of the list beside the map, while it is in the document. */
+  let column = $state<HTMLElement>();
   /** The box's pause: while the person types, the address is written in place a moment after the last letter — a box left empty or blank is no question, back to the whole memory. Enter is a step in the history. */
   const typing = new Typing(
     (written) =>
@@ -184,6 +189,21 @@
     return Number.isNaN(at.getTime()) ? null : at;
   }
 
+  /**
+   * The column of the list is about to leave WITH its alert — a retried
+   * read of the list that lands with no notes, or the map's read failing
+   * and its alert taking the place of the stage — and the focus may be on
+   * that alert. The alert cannot say it: an alert taken with a branch of
+   * the PAGE's is gone before its effect runs (`Failed.svelte`), and
+   * Svelte gives «before the DOM updates» to an alert's own block alone.
+   * So the PAGE asks the document here, BEFORE the state changes and the
+   * column goes with its nodes: the focus inside it goes to the title, as
+   * it does when an alert says the page itself.
+   */
+  function columnLeaves(): void {
+    if (column?.contains(document.activeElement)) title?.focus();
+  }
+
   /** The islands of the memory, from far. */
   function seeIslands(): Promise<void> {
     return load(
@@ -222,12 +242,18 @@
           walk = { entity, out };
           map.land();
         },
-        map.fail,
+        // the map's alert takes the place of the stage, and the column with it
+        (why) => {
+          columnLeaves();
+          map.fail(why);
+        },
       ),
       load(
         requests.begin('story'),
         (signal) => api.get(withQuery(cellPath(paths.timeline), { entity }), { signal }),
         (out) => {
+          // the notes about the entity are none: the column leaves with its alert
+          if (out.notes.length === 0) columnLeaves();
           story = { entity, out };
           list.land();
         },
@@ -255,6 +281,8 @@
           { signal },
         ),
       (out) => {
+        // the island holds no note: the column leaves with its alert
+        if (out.notes.length === 0) columnLeaves();
         page = { island: id, out };
         list.land();
         map.land();
@@ -410,7 +438,7 @@
       {/if}
     </div>
     {#if listed}
-      <aside class="list" aria-label={listName}>
+      <aside class="list" aria-label={listName} bind:this={column}>
         <h2>
           {#if way === 'island' && opened}
             {t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')}
@@ -421,7 +449,7 @@
             {t('search.answer')}
           {/if}
         </h2>
-        <!-- in its column, which is the page's: when the column goes with it — a retried read that lands with no notes, or the map's read failing and its alert taking the place of the stage — the alert says nothing, for an alert taken with a branch of the page's is gone before its effect runs (`Failed.svelte`) -->
+        <!-- in its column, which is the page's: when the column goes with it, the alert says nothing — an alert taken with a branch of the page's is gone before its effect runs (`Failed.svelte`) —, so at the two landings that take the column away the page asks the document first (`columnLeaves`); a change of the address that takes it away is not told -->
         <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
         {#if list.failed === null}
           <ul aria-label={listName}>

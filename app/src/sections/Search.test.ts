@@ -304,6 +304,105 @@ describe('the Search', () => {
     expect(document.activeElement).toBe(heading);
   });
 
+  it('the column leaves with its alert when a retried read of the list lands with no notes: the focus on «Try again» goes to the title', async () => {
+    comeIn();
+    // the notes of the tag cannot be read once, and then the tag holds none
+    let readings = 0;
+    const ofTheTag = withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 });
+    const server = stubServer([
+      [ofTheTag, () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes of the tag could not be read') : { notes: [], next_cursor: null })],
+      ...memory(),
+    ]);
+    const view = render(Search, { query: { island: 'tag:orione' } });
+    const column = await screen.findByRole('complementary', { name: 'Notes with the tag orione' });
+    const again = within(column).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the same address, once more; the answer holds no note: the column leaves with its alert, and the island stays on the map, alone
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('img', { name: 'orione' })).toBeTruthy();
+    expect(askedOf(server, cellPath(paths.notes))).toEqual([ofTheTag, ofTheTag]);
+    // and the focus went to the title of the page: the page asked the document before the column left — the alert inside it is gone with it before it can
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading);
+    view.unmount();
+
+    // the notes about the entity, the same: they cannot be read once, and then there are none
+    let stories = 0;
+    stubServer([
+      [
+        withQuery(cellPath(paths.timeline), { entity: 'Gaia' }),
+        () => (++stories === 1 ? refused(500, 'ENGINE', 'the notes about Gaia could not be read') : { entity: 'Gaia', notes: [] }),
+      ],
+      ...memory(),
+    ]);
+    render(Search, { query: { focus: 'Gaia' } });
+    const story = await screen.findByRole('complementary', { name: 'Notes about Gaia' });
+    const retry = within(story).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    retry.focus();
+    await fireEvent.click(retry);
+
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  });
+
+  it('the column leaves with its alert when the map’s read fails on the retry and its alert takes the place of the stage: the focus goes to the title', async () => {
+    comeIn();
+    let walks = 0;
+    const server = stubServer([
+      // the walk is answered once, then refused
+      [
+        withQuery(cellPath(paths.neighbors), { entity: 'Gaia', depth: 1 }),
+        () => (++walks === 1 ? BIG.neighbors : refused(500, 'ENGINE', 'the walk could not be made')),
+      ],
+      [withQuery(cellPath(paths.timeline), { entity: 'Gaia' }), () => refused(500, 'ENGINE', 'the notes about Gaia could not be read')],
+      ...memory(),
+    ]);
+    render(Search, { query: { focus: 'Gaia' } });
+    const column = await screen.findByRole('complementary', { name: 'Notes about Gaia' });
+    const again = within(column).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // both reads are asked again; the walk is refused: the map's alert takes the place of the stage — and of the column with its alert
+    expect(await screen.findByText('The memory could not be read.')).toBeTruthy();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(document.querySelector('svg')).toBeNull();
+    expect(askedOf(server, cellPath(paths.neighbors))).toHaveLength(2);
+    expect(askedOf(server, cellPath(paths.timeline))).toHaveLength(2);
+    // and the focus went to the title of the page
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  });
+
+  it('the column leaves, and the focus that went elsewhere stays there: the page asks the document only for what is inside the column', async () => {
+    comeIn();
+    // the notes of the tag cannot be read once, and then the tag holds none
+    let readings = 0;
+    const ofTheTag = withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 });
+    stubServer([
+      [ofTheTag, () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes of the tag could not be read') : { notes: [], next_cursor: null })],
+      ...memory(),
+    ]);
+    const view = render(Search, { query: { island: 'tag:orione' } });
+    const column = await screen.findByRole('complementary', { name: 'Notes with the tag orione' });
+
+    // «Try again» is pressed with the focus on the box — outside the column
+    const box = screen.getByRole('searchbox', { name: 'Search the memory' });
+    box.focus();
+    await fireEvent.click(within(column).getByRole('button', { name: 'Try again' }));
+
+    // the column leaves with its alert, and the focus is left where it went
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(box);
+    view.unmount();
+  });
+
   it('search_without_a_question_is_the_islands', async () => {
     comeIn();
     const server = stubServer(memory());
