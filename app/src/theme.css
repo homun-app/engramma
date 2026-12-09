@@ -42,9 +42,9 @@
     on, the same tint a tone off. The thread is NOT the mockup's
     (`#B8C4F2` / `#3D4979`: 1.55:1 and 1.96:1 on the wash, under the 3:1
     a line asks — WCAG 1.4.11): it is the same periwinkle, dark enough
-    and light enough. Computed (WCAG 2.x, relative luminance) on --wash:
-    light 3.77:1, dark 4.62:1. `theme.test.ts` reads these pairs and
-    computes them again, so they cannot drift. The tag islands wear the
+    and light enough. Computed (WCAG 2.x, relative luminance) on --wash on
+    2026-12-08, and again in `theme.test.ts` at every run — light 3.77:1,
+    dark 4.62:1 —, so the figures cannot drift. The tag islands wear the
     thread's colour for their stroke: the same figures */
   --island: light-dark(#e7ecff, #1b2444);
   --thread: light-dark(#647ab9, #6c84c3);
@@ -55,11 +55,13 @@
     blue of the brand, a project green, a preference orange, a place
     purple —; the other three were chosen so the seven are apart in hue
     and in lightness: a fact teal, an event rose, a note the stone of no
-    hue (the type by default, and the one a colour-blind eye never
-    confuses with the rest). Every stroke is 3:1 at least on the wash, in
-    both themes (WCAG 1.4.11), computed here and again in `theme.test.ts`;
-    every fill is apart from the wash and from the other six by the
-    distance of OKLab — the closest pair 0.034 in light and 0.047 in dark.
+    hue (the type by default). To a colour-blind eye the hues alone do
+    not tell the seven apart: what carries the distinction is the name
+    under each island, and the shape — said just below. Every stroke is
+    3:1 at least on the wash, in both themes (WCAG 1.4.11), computed on
+    2026-12-08 and again in `theme.test.ts` at every run; every fill is
+    apart from the wash and from the other six by the distance of OKLab
+    — the closest pair 0.034 in light and 0.047 in dark.
     Strokes on the wash — light / dark:
       person     the blue of the brand (--blue): 5.16:1 / 4.07:1
       project    #298a41 / #6dc17b:               3.95:1 / 7.71:1

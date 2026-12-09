@@ -16,9 +16,18 @@
 // `tCount` picks one — each language with its own plural.
 //
 // `typeName` and `typeGroup` are the other door in: the name of a type of
-// note — the type of ONE note, and the name of a GROUP of them —, which
-// the server spells as it likes: the seven the app knows are translated,
-// the rest is given back as it came.
+// note, which the server spells as it likes. THE RULE of the two names is
+// said here alone: a type is named by its SINGULAR for ONE note —
+// `typeName`, a label: the chip of a card, a row of the queue, the filter
+// of the Notes, the page of a note, the list of the Search — and by its
+// PLURAL for a GROUP, whatever the group holds — `typeGroup`: an island
+// by type on the map, and wherever a page names an island as the map
+// does («Note / 1 nota», «Persone / 2 note»: the count under the name
+// says how many, the name does not bend to it). The seven the app knows
+// (`TYPES`) are translated in the two languages; any other type is a
+// free string from the server — a memory can hold one the app was not
+// built around — and is given back as it came, for the page to print as
+// text.
 
 import en from './en.json';
 import italian from './it.json';
@@ -79,25 +88,18 @@ function typeWord(key: string, many: '' | '.many'): string {
 }
 
 /**
- * The name of a type of note, in the language in use: the word of the
- * page for the seven the app knows (`type.fact`, `type.person`…), as a
- * label — capitalised. It is the SINGULAR, the type of ONE note: the
- * chip of a card, a row of the queue, the filter of the Notes, the page
- * of a note, the list of the Search. Any other type is a free string
- * from the server — a memory can hold one the app was not built around
- * — and is given back as it came, for the page to print as text.
+ * The SINGULAR: the name of a type for ONE note, in the language in use —
+ * capitalised for the seven the app knows, given back as it came for the
+ * rest (the rule is at the head of the file).
  */
 export function typeName(key: string): string {
   return typeWord(key, '');
 }
 
 /**
- * The name of a type as a GROUP of notes — its plural, `type.fact.many`
- * —, in the language in use. An island by type is a group, and is named
- * by its plural WHATEVER it holds («Note / 1 nota», «Persone / 2 note»):
- * on the map, and wherever a page names an island as the map does. The
- * count under the name says how many; the name does not bend to it. A
- * type the app does not know is given back as it came, as `typeName` does.
+ * The PLURAL: the name of a type for a GROUP of notes, whatever the group
+ * holds, in the language in use — as `typeName` for a type the app does
+ * not know (the rule is at the head of the file).
  */
 export function typeGroup(key: string): string {
   return typeWord(key, '.many');

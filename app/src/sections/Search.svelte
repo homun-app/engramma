@@ -177,9 +177,9 @@
   const columnStands = $derived(map.failed === null && listed);
   /**
    * The name of the island opened, as the page says it: a tag as the
-   * person wrote it; a type in the words of the page — the plural, as
-   * the map names its island: an island is a group, whatever it holds.
-   * The address keeps the key: the server is asked by it.
+   * person wrote it; a type in the words of the page — `typeGroup`, as
+   * the map names its island (the rule is `i18n`'s). The address keeps
+   * the key: the server is asked by it.
    */
   const islandName = $derived(opened === null ? '' : opened.kind === 'tag' ? opened.key : typeGroup(opened.key));
   /** How the list is named for a reader: what it holds, and of what — said once, with a space. */

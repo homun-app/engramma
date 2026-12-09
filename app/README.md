@@ -316,24 +316,13 @@ two files.
   `src/i18n/it.json`, under the same key: a test compares them. The language is the
   system's at the first start, then the one kept in `localStorage`. A count is
   two keys, `<key>.one` and `<key>.other`, and `tCount` picks one.
-- **The name of a type is the page's word** (`src/i18n/`): the seven types
-  the app knows — `fact`, `person`, `place`, `project`, `event`, `preference`,
-  `note` (`TYPES`) — are `type.<key>` in the two languages, a label,
-  capitalised, with the plural beside it (`type.<key>.many`). Two helpers, one
-  for each way a type is named. `typeName(key)` is the SINGULAR, the type of
-  ONE note: the chip of a card, the row of a queue, the filter of the Notes,
-  the page of a note, and the list of the Search («Note del tipo Progetto»).
-  `typeGroup(key)` is the PLURAL, the name of a GROUP: an island by type is
-  named by it on the map whatever it holds — the islands seen from far, the
-  centre of one opened, and the name a reader hears — («Note / 1 nota»,
-  «Persone / 2 note»), and so is the crumb of the Search, which names the
-  island as the map does. A type is a free string from the server: any other
-  is given back as it came, by either helper, for the page to print as text —
-  never looked up among what an object inherits (`recipe` is `recipe`); the
-  address keeps the key, which the server is asked by.
+- **The name of a type is the page's word** (`src/i18n/`): two helpers,
+  `typeName` and `typeGroup` — the singular and the plural. Which names
+  what, and why a type the app does not know is given back as it came, is
+  said once, at the head of `src/i18n/index.ts`.
 - **The map is Svelte's SVG.** `d3-force` gives the forces and nothing else — no
   d3-selection, no d3-zoom, not its simulation — and the integrator of `tick()` is
-  ours (`src/lib/layout.ts`): the layout runs to its end at once, no timer is
+  ours (`src/lib/layout/`): the layout runs to its end at once, no timer is
   started and none is left on the main thread (a test under a fake clock holds it),
   and the same graph gives the same positions. The map is ONE stop of the keyboard:
   the node that holds the stop is the centre (or the first node), the arrow keys
@@ -362,8 +351,9 @@ two files.
   node keeps a BOX — as wide as the wider of its shape and its name, as tall
   as both — and the collision is ours, in place of d3's `forceCollide`, which
   knows circles alone: the boxes are parted on the axis where the overlap is
-  smaller, a few times a tick, and for good when the run is over; the walls
-  answer the box too, so a label never leaves the view. The width of a name is
+  smaller, a few times a tick, and for good when the run is over — while the
+  box has room for them; past its cap, what could not be parted stays —;
+  the walls answer the box too, so a label never leaves the view. The width of a name is
   ESTIMATED from its graphemes, never measured (a test has no metrics, and
   the same graph must give the same positions in a test and in the page): the
   advances of SF Pro semi-bold by class, read in the browser — `t` 0.40 em,
@@ -470,7 +460,7 @@ two files.
 | `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout.ts` (the forces of `d3-force` and an integrator of ours, run to its end at once; the collision of the boxes; a walk in bands, one a depth; the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout/` (the layout of the map, one subject a file: `index.ts` — `layout()`, a walk in bands one a depth, and `labelSpot`; `estimate.ts`, the width of a text; `shape.ts`, a node measured; `collide.ts`, the collision of the boxes; `settle.ts`, an integrator of ours for the forces of `d3-force`, run to its end at once; `frame.ts`, the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
 | `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |

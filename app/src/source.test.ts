@@ -25,6 +25,8 @@ const files = import.meta.glob('./**/*', {
 it('the_app_never_writes_the_cell_by_hand', () => {
   const read = Object.keys(files).filter((path) => path !== './source.test.ts');
   expect(read.length).toBeGreaterThan(10);
+  // the theme among them is READ, not answered as an empty module by accident of the CSS plugin (`vite.config.ts`)
+  expect(files['./theme.css']!.length).toBeGreaterThan(1000);
 
   for (const path of read) {
     expect(files[path], path).not.toContain(WRITTEN_BY_HAND);

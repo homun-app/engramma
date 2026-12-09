@@ -42,7 +42,10 @@ export default defineConfig({
     setupFiles: ['src/test/setup.ts'],
     // Vitest answers every stylesheet with an empty module — a test needs
     // no styles. The theme is the exception, and only to be READ:
-    // `theme.test.ts` imports the file as text and computes its contrasts.
+    // `theme.test.ts` imports the file as text and computes its contrasts,
+    // and the glob of `source.test.ts` reads every file under `src` as
+    // text, the theme included: one module id for both, so the exception
+    // holds for both — and a test asserts that the theme is not read empty.
     css: { include: [/theme\.css/] },
   },
 });

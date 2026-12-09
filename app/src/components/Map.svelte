@@ -28,8 +28,10 @@
        Every name is UNDER its shape, never inside it: a name of thirty
        graphemes cannot fit a circle of twenty-six units, and the layout
        keeps the room the name takes — no name sits on a circle, or on
-       another. A thread may cross a name: every word is drawn over a
-       halo of the wash, so the thread is interrupted around its letters.
+       another, while the box has room; past its cap, what could not be
+       parted stays (`lib/layout`). A thread may cross a name: every word
+       is drawn over a halo of the wash, so the thread is interrupted
+       around its letters.
        Colours come from the theme through classes; a position is
        an attribute, never a style: the CSP of `serve` allows none. What no
        longer holds is faded by colour, never by light: a text under an
@@ -56,9 +58,9 @@
 
   /**
    * The graph as the page words it: an island by type is named by its
-   * type in the language in use — the plural, for an island is a group
-   * whatever it holds: «Note / 1 nota» —, and an island carries its
-   * count as the line under its name. Nothing else changes: the layout
+   * type in the language in use — `typeGroup`, a group's name whatever
+   * it holds (the rule is `i18n`'s) —, and an island carries its count
+   * as the line under its name. Nothing else changes: the layout
    * measures these very strings, so the room a name takes is the room
    * it has.
    */
