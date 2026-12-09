@@ -670,7 +670,6 @@ pub(super) struct DecisionOut {
     pub state: &'static str,
     /// v0.7.1: the operation that cancelled the decision, when one did —
     /// a ULID, as the registry keeps it; `null` while the decision stands.
-    /// A cancelled row names the operation that cancelled it.
     pub reverted_by: Option<String>,
 }
 
@@ -720,7 +719,9 @@ pub(super) struct NeighborOut {
     pub entity: String,
     /// v0.7.1: the entity the step starts from, in the namespace of
     /// `entity` (a note's is `note:<id>`): the entity asked for at the
-    /// first depth, an entity the depth before reached at the next ones.
+    /// first depth — named as the graph names it, the display name, where
+    /// the case of the query's may differ —, an entity the depth before
+    /// reached at the next ones.
     pub from: String,
     pub rel: String,
     /// `->` or `<-`, from the walk's point of view.

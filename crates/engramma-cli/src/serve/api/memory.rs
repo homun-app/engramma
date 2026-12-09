@@ -27,7 +27,8 @@
 //! the tag of its operation: a read is [`Class::PersonOrTool`], the one
 //! write, the restore, [`Class::Person`].
 
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use axum::extract::{Query, State as AxumState};
@@ -690,7 +691,7 @@ const STEPS_A_DEPTH: usize = 40;
     path = "/api/v1/cells/{cell}/neighbors",
     operation_id = "neighbors",
     summary = "The neighbours of an entity",
-    description = "One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
+    description = "One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth — named as the graph names it, the display name, where the case of the query's may differ —, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
     params(
         ("cell" = String, Path, description = THE_CELL),
         ("entity" = String, Query, description = "The entity the walk starts from."),
@@ -762,11 +763,21 @@ fn cut(neighbors: Vec<engramma_core::search::Neighbor>) -> (Vec<NeighborOut>, Ve
 
 /// v0.7.1: the titles of the notes that declare the steps that stayed —
 /// read AFTER the cut, so a depth of thousands costs no more than
-/// [`STEPS_A_DEPTH`] reads, and only for the steps that have a note.
+/// [`STEPS_A_DEPTH`] reads, and only for the steps that have a note; and
+/// once per NOTE, not per step: the notes repeat — the centre's own note
+/// declares every forward step of the first depth.
 fn titled(cell: &Cell, steps: &mut [NeighborOut]) -> Result<(), CellError> {
+    let mut titles: HashMap<String, Option<String>> = HashMap::new();
     for step in steps {
-        if let Some(id) = step.note_id.as_deref() {
-            step.title = title_of(cell, id)?;
+        if let Some(id) = step.note_id.clone() {
+            step.title = match titles.entry(id.clone()) {
+                Entry::Occupied(read) => read.get().clone(),
+                Entry::Vacant(unread) => {
+                    let title = title_of(cell, &id)?;
+                    unread.insert(title.clone());
+                    title
+                }
+            };
         }
     }
     Ok(())

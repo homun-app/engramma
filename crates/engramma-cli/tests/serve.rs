@@ -3205,7 +3205,8 @@ fn entry_of(id: &str, root: Option<&Path>) -> String {
 /// --json` never carries `root`: it knows its own root. Under a fake
 /// `HOME`, three clients found by their folders hold entries written by
 /// hand: Cursor names the root served, Claude Desktop another root, Gemini
-/// names none — so it points at the default one.
+/// names none — so it points at the default one; a fourth, Codex, is found
+/// with no entry, and its row carries no `root` at all.
 #[test]
 fn assistants_say_whose_entry_points_at_the_root_served() {
     use machine::Machine;
@@ -3221,6 +3222,8 @@ fn assistants_say_whose_entry_points_at_the_root_served() {
     for (folder, _) in &files {
         m.folder(folder);
     }
+    // a client found by its folder, with no entry in it
+    m.folder(".codex");
     let stage = Stage::at(
         common::test_dir(),
         m.home.clone(),
@@ -3254,8 +3257,8 @@ fn assistants_say_whose_entry_points_at_the_root_served() {
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
     assert_eq!(
         clients.len(),
-        3,
-        "three clients on this computer: {clients:?}"
+        4,
+        "four clients on this computer: {clients:?}"
     );
 
     // the entry that names the root served; the one that names another;
@@ -3268,8 +3271,14 @@ fn assistants_say_whose_entry_points_at_the_root_served() {
             .unwrap_or_else(|| panic!("no {id}: {clients:?}"))
     };
     for client in &clients {
-        assert_eq!(client["connected"], true, "{client}");
+        if client["id"] != "codex" {
+            assert_eq!(client["connected"], true, "{client}");
+        }
     }
+    // a client found and not connected holds no entry: its row carries no
+    // `root` at all — said of the real server, not of the code alone
+    assert_eq!(row("codex")["connected"], false, "{}", row("codex"));
+    assert!(row("codex").get("root").is_none(), "{}", row("codex"));
     assert_eq!(row("cursor")["root"], "served", "{}", row("cursor"));
     assert_eq!(
         row("claude-desktop")["root"],
@@ -3342,6 +3351,7 @@ fn assistants_say_whose_entry_points_at_the_root_served() {
         row("claude-desktop")
     );
     assert_eq!(row("gemini")["root"], "served", "{}", row("gemini"));
+    assert!(row("codex").get("root").is_none(), "{}", row("codex"));
 }
 
 /// One walk through the other sections, on a root with no device list

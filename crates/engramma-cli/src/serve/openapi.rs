@@ -770,6 +770,13 @@ mod tests {
                 .any(|it| it["properties"]["except"]["type"] == "array"),
             "or an object with `except`: {cells:?}"
         );
+        // ONE branch of `string`: a `oneOf` is «exactly one», and two would
+        // refuse every string — `*` and a cell's name are one variant
+        assert_eq!(
+            cells.iter().filter(|it| it["type"] == "string").count(),
+            1,
+            "one string branch: {cells:?}"
+        );
         // and nothing else: no shape that prints nothing is in the list
         assert!(
             cells

@@ -136,7 +136,7 @@ Edges declared by quarantined or deleted notes are excluded (manual `link`
 edges always stay); `--include-quarantined` brings the quarantined ones back.
 JSON: `{entity, neighbors: [{depth, entity, from, rel, direction, note_id,
 valid_from, valid_to}]}` — `from` is the entity the step starts from (the one
-asked for at depth 1).
+asked for at depth 1, named as the graph names it).
 
 ### `path A B [--include-quarantined]`
 Shortest graph path (≤ 4 steps), same edge visibility rules as `neighbors`.

@@ -34,7 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A step of the graph says where it starts, and the document types what
   was a bare object.** `engramma neighbors --json`, `memory_neighbors`
   and the Node binding carry `from` on every step — the entity the step
-  leaves, the one asked for at the first depth — and `GET
+  leaves, the one asked for at the first depth, named as the graph names
+  it — and `GET
   /api/v1/cells/{cell}/neighbors` carries `from` and `title`, the title of
   the note that declares the edge. `GET …/decisions` carries
   `reverted_by`: the operation that cancelled a decision, `null` while it

@@ -111,7 +111,15 @@ export const FOCUS: Out['NeighborsOut'] = {
       note_id: noteId(8),
       title: 'Gaia leads the Orione project',
     },
-    { depth: 1, entity: 'Claudio', from: 'Gaia', rel: 'knows', direction: '->', note_id: noteId(20), title: 'Gaia knows Claudio' },
+    {
+      depth: 1,
+      entity: 'Claudio',
+      from: 'Gaia',
+      rel: 'knows',
+      direction: '->',
+      note_id: noteId(20),
+      title: 'Gaia knows Claudio',
+    },
     {
       depth: 1,
       entity: 'Milano',

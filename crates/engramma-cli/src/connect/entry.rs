@@ -99,10 +99,12 @@ impl Entry {
     /// decides when it starts (`engramma mcp` given no root). Absolute
     /// and clean, as connect writes a root ([`super::detect::absolute`]).
     pub fn root(&self) -> PathBuf {
-        self.value_of("--root")
-            .map(PathBuf::from)
-            .map(|root| super::detect::absolute(&root))
-            .unwrap_or_else(crate::default_root)
+        super::detect::absolute(
+            &self
+                .value_of("--root")
+                .map(PathBuf::from)
+                .unwrap_or_else(crate::default_root),
+        )
     }
 
     /// Whether the program the entry names is still on the disk.
@@ -251,7 +253,10 @@ mod tests {
             PathBuf::from("/srv/demo/root")
         );
         // no `--root`: the default one, wherever this process would start
-        assert_eq!(of(&["mcp", "--actor=x"]).root(), crate::default_root());
+        assert_eq!(
+            of(&["mcp", "--actor=x"]).root(),
+            crate::connect::detect::absolute(&crate::default_root())
+        );
     }
 
     #[test]

@@ -242,7 +242,7 @@ each:
 |---|---|
 | `depth` | `1` for the entity's own neighbours, `2` one step further, `3` the last |
 | `entity` | the entity the step reaches |
-| `from` | the entity the step starts from, in the namespace of `entity` (a note's is `note:<id>`): the entity asked for at the first depth, an entity the depth before reached at the next ones |
+| `from` | the entity the step starts from, in the namespace of `entity` (a note's is `note:<id>`): the entity asked for at the first depth — named as the graph names it, the display name, where the case of the query's may differ —, an entity the depth before reached at the next ones |
 | `rel`, `direction` | the relation, and `->` or `<-` from the walk's point of view |
 | `note_id` | the note that declares the edge; `null` for a manual edge |
 | `title` | the title of that note; `null` when there is no note, when it has no title, or when it is gone |

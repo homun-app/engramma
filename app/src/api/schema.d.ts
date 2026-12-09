@@ -170,7 +170,7 @@ export interface paths {
         };
         /**
          * The neighbours of an entity
-         * @description One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.
+         * @description One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth — named as the graph names it, the display name, where the case of the query's may differ —, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.
          */
         get: operations["neighbors"];
         put?: never;
@@ -827,7 +827,6 @@ export interface components {
             /**
              * @description v0.7.1: the operation that cancelled the decision, when one did —
              *     a ULID, as the registry keeps it; `null` while the decision stands.
-             *     A cancelled row names the operation that cancelled it.
              */
             reverted_by?: string | null;
             /** @description What the automatic review said, when one decided. */
@@ -1047,7 +1046,9 @@ export interface components {
             /**
              * @description v0.7.1: the entity the step starts from, in the namespace of
              *     `entity` (a note's is `note:<id>`): the entity asked for at the
-             *     first depth, an entity the depth before reached at the next ones.
+             *     first depth — named as the graph names it, the display name, where
+             *     the case of the query's may differ —, an entity the depth before
+             *     reached at the next ones.
              */
             from: string;
             /** @description The note that declares the edge, when one does. */

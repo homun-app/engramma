@@ -713,7 +713,7 @@
           "person-or-tool"
         ],
         "summary": "The neighbours of an entity",
-        "description": "One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
+        "description": "One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth — named as the graph names it, the display name, where the case of the query's may differ —, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
         "operationId": "neighbors",
         "parameters": [
           {
@@ -2980,7 +2980,7 @@
               "string",
               "null"
             ],
-            "description": "v0.7.1: the operation that cancelled the decision, when one did —\na ULID, as the registry keeps it; `null` while the decision stands.\nA cancelled row names the operation that cancelled it."
+            "description": "v0.7.1: the operation that cancelled the decision, when one did —\na ULID, as the registry keeps it; `null` while the decision stands."
           },
           "review": {
             "type": [
@@ -3421,7 +3421,7 @@
           },
           "from": {
             "type": "string",
-            "description": "v0.7.1: the entity the step starts from, in the namespace of\n`entity` (a note's is `note:<id>`): the entity asked for at the\nfirst depth, an entity the depth before reached at the next ones."
+            "description": "v0.7.1: the entity the step starts from, in the namespace of\n`entity` (a note's is `note:<id>`): the entity asked for at the\nfirst depth — named as the graph names it, the display name, where\nthe case of the query's may differ —, an entity the depth before\nreached at the next ones."
           },
           "note_id": {
             "type": [
@@ -4500,12 +4500,8 @@
         "oneOf": [
           {
             "type": "string",
-            "description": "Every cell.",
+            "description": "One cell by its name — or every cell, by the word of the list (`*`).",
             "example": "*"
-          },
-          {
-            "type": "string",
-            "description": "One cell: its name."
           },
           {
             "type": "object",

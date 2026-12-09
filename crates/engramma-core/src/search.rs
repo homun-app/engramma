@@ -3815,8 +3815,10 @@ mod tests {
     }
 
     /// v0.7.1: a step says where it starts. A graph of our own — Claudio
-    /// knows Gaia; Gaia works on Orione, and knows Claudio back — read two
-    /// steps out of Claudio.
+    /// knows Gaia and wrote the sprint; Gaia works on Orione, and knows
+    /// Claudio back; the sprint works on Orione too — read two steps out of
+    /// Claudio: two parents reach Orione by one relation, and the step is
+    /// one, started from the first parent found.
     #[test]
     fn a_step_says_where_it_starts() {
         let dir = tempfile::Builder::new()
@@ -3828,7 +3830,7 @@ mod tests {
         let claudio = note(
             30,
             "Claudio",
-            "## Relations\n- knows:: [[Gaia]]\n",
+            "## Relations\n- knows:: [[Gaia]]\n- wrote:: [[Sprint 12]]\n",
             NoteType::Person,
         );
         let gaia = note(
@@ -3837,7 +3839,13 @@ mod tests {
             "## Relations\n- works_on:: [[Orione]]\n- knows:: [[Claudio]]\n",
             NoteType::Person,
         );
-        for person in [&claudio, &gaia] {
+        let sprint = note(
+            32,
+            "Sprint 12",
+            "## Relations\n- works_on:: [[Orione]]\n",
+            NoteType::Project,
+        );
+        for person in [&claudio, &gaia, &sprint] {
             cell.put_note(person, "t").unwrap(/* test-only */);
         }
         let ns = cell
@@ -3863,11 +3871,19 @@ mod tests {
             second.iter().all(|n| reached.contains(&n.from.as_str())),
             "the second depth starts from the first: {ns:?}"
         );
+        // Gaia and the sprint both work on Orione: ONE step — the walk
+        // keeps the first parent found, and `from` says it
+        assert_eq!(
+            second.iter().filter(|n| n.entity == "Orione").count(),
+            1,
+            "{ns:?}"
+        );
         let orione = second
             .iter()
             .find(|n| n.entity == "Orione")
             .unwrap_or_else(|| panic!("Orione is two steps out: {ns:?}"));
         assert_eq!(orione.from, "Gaia");
+        assert!(reached.contains(&"Sprint 12"), "{ns:?}");
 
         // a step that comes back to the start reaches Claudio again, and
         // names where it starts: Gaia, the entity between

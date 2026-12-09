@@ -4090,8 +4090,9 @@ impl From<&engramma_core::cell::policy::WritePolicy> for WriteOut {
 )]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AllowSupersedeOut {
-    /// None: the person decides every correction.
-    None,
+    /// No note: the person decides every correction — `none` on the wire.
+    #[serde(rename = "none")]
+    No,
     /// Only notes that are not `stated` by a person.
     Inferred,
     /// Any.
@@ -4102,7 +4103,7 @@ impl From<&engramma_core::cell::policy::AllowSupersede> for AllowSupersedeOut {
     fn from(allow: &engramma_core::cell::policy::AllowSupersede) -> Self {
         use engramma_core::cell::policy::AllowSupersede;
         match allow {
-            AllowSupersede::None => Self::None,
+            AllowSupersede::None => Self::No,
             AllowSupersede::Inferred => Self::Inferred,
             AllowSupersede::Any => Self::Any,
         }

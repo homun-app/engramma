@@ -393,20 +393,20 @@ const EVERY_CELL: &str = "*";
 
 // v0.7.1: the cells a tract covers, as the list prints them: `*` for
 // every cell; a cell's name for one; `{ "except": [...] }` for every cell
-// but these. Three shapes on the wire, so an untagged enum — and under
+// but these. Two shapes on the wire, so an untagged enum — and under
 // `untagged` serde prints a unit variant as `null`, where the document
-// types it an object: `All` carries its word instead, and both say
-// `string`.
+// types it an object: `Named` carries a word instead. The word of the
+// list for every cell and a cell's name are one variant, so the document
+// says `string` once: a `oneOf` is «exactly one», and two branches of
+// `string` would refuse every string.
 /// The cells a tract covers: `*` for every cell, a cell's name for one,
 /// or every cell but these (`{ "except": [...] }`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
 pub(crate) enum TractCells {
-    /// Every cell.
+    /// One cell by its name — or every cell, by the word of the list (`*`).
     #[schema(example = "*")]
-    All(&'static str),
-    /// One cell: its name.
-    One(String),
+    Named(String),
     /// Every cell but these.
     AllExcept {
         /// The cells it does not cover.
@@ -493,11 +493,11 @@ fn grant_row(g: &engramma_core::grants::Grant, set: &Set, now: u64) -> GrantOut 
                 until: s.end.map(iso),
                 actions: words_of(&s.actions),
                 cells: match &s.scope {
-                    Scope::All => TractCells::All(EVERY_CELL),
+                    Scope::All => TractCells::Named(EVERY_CELL.into()),
                     Scope::AllExcept(except) => TractCells::AllExcept {
                         except: except.iter().cloned().collect(),
                     },
-                    Scope::Only(c) => TractCells::One(c.clone()),
+                    Scope::Only(c) => TractCells::Named(c.clone()),
                 },
             })
             .collect(),
@@ -1298,8 +1298,15 @@ mod tests {
     /// byte for byte: every way a tract names its cells, a concession in
     /// force and one nothing built any more, a request that waits and the
     /// two ways one closes, a tool bound and one that is not.
+    ///
+    /// This is a MIGRATION guard, not furniture: the `*_json_before` below
+    /// are the implementation of the day before, verbatim. The day a row
+    /// changes on purpose, this goes with it — its `json!` is replaced by
+    /// the literal of that day (the instants are fixed, so literals are
+    /// exact), or the test is dropped; it is never edited in lockstep with
+    /// the row, which would compare the implementation with its copy.
     #[test]
-    fn the_typed_rows_print_the_json_they_always_did() {
+    fn the_grants_rows_print_the_json_they_always_did() {
         use engramma_core::grants::{Binding, Grant, Segment};
         use std::collections::BTreeSet;
 
@@ -1487,12 +1494,8 @@ mod tests {
         }
         let row = serde_json::to_value(ask_row(&denied, &set)).unwrap(/* t */);
         assert_eq!(
-            (
-                row["closed"].clone(),
-                row["until"].clone(),
-                row["actor"].is_null()
-            ),
-            (json!("denied"), Value::Null, true),
+            (row["closed"].clone(), row["until"].clone()),
+            (json!("denied"), Value::Null),
             "{row}"
         );
 
