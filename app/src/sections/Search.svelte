@@ -45,6 +45,7 @@
   import { onDestroy, untrack } from 'svelte';
   // the component under another name: `Map` here would shadow the map of the language, and the page builds one
   import MemoryMap from '../components/Map.svelte';
+  import NoteGraph from '../components/NoteGraph.svelte';
   import NoteCard from '../components/NoteCard.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import Timeline from '../components/Timeline.svelte';
@@ -65,6 +66,8 @@
     TAG_ISLANDS,
     type Graph,
   } from '../lib/graph';
+  import { allNotes, PAGE } from '../lib/allnotes';
+  import { fromGraph, noteGraph, type GraphPoint } from '../lib/notegraph';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { Typing } from '../lib/typing';
@@ -106,6 +109,10 @@
   let walk = $state<{ entity: string; out: Out['NeighborsOut'] } | null>(null);
   let story = $state<{ entity: string; out: Out['TimelineOut'] } | null>(null);
   let page = $state<{ island: string; out: Out['NotesOut'] } | null>(null);
+  /** Every note, for the view from far — read quietly: while it is not there, or when it fails, the islands are drawn. */
+  let every = $state<Out['NoteOut'][] | null>(null);
+  /** How many notes the view from far draws at most. */
+  const EVERY = 600;
   /**
    * The read of the map — its alert takes the place of the stage — and
    * the read of the list beside it, which fails alone under a map that was
@@ -150,6 +157,28 @@
     if (way === 'island' && opened && listedNotes) return notesGraph(opened, listedNotes, now);
     return null;
   });
+  /**
+   * What the living map draws, the way Obsidian draws a vault: every note
+   * from far; the hits of a question with their tags; an island's notes
+   * around it; the walk around an entity. Null: the map of the islands.
+   */
+  const sky = $derived.by(() => {
+    if (way === 'islands') return every && every.length > 0 ? noteGraph(every, { now }) : null;
+    if (way === 'island' && opened && listedNotes) {
+      const around = opened.kind === 'tag' ? { centre: opened.key } : { hub: { id: islandId('type', opened.key), name: typeGroup(opened.key) } };
+      return noteGraph(listedNotes.notes, { now, ...around });
+    }
+    if (way === 'question' && found) return noteGraph(found.hits.map((hit) => hit.note), { now });
+    return graph && fromGraph(graph);
+  });
+
+  /** A point of the living map opened: a note its page, a tag its island, an entity a focus. */
+  function openPoint(point: GraphPoint): void {
+    if (point.kind === 'note') openNote(point.id);
+    else if (point.kind === 'tag') router.go(address('/search', { island: islandId('tag', point.tag!) }));
+    else focusOn(point.id);
+  }
+
   /** The notes beside the map: the ones it lights. */
   const notes = $derived.by<Out['NoteOut'][]>(() => {
     if (way === 'focus') return told?.notes ?? [];
@@ -198,8 +227,20 @@
     return Number.isNaN(at.getTime()) ? null : at;
   }
 
+  /** Every note, from far: secondary, and quiet. */
+  async function seeEvery(): Promise<void> {
+    const signal = requests.begin('every').signal;
+    try {
+      const all = await allNotes((cursor) => api.get(withQuery(cellPath(paths.notes), { limit: PAGE, cursor }), { signal }), EVERY);
+      if (!signal.aborted) every = all;
+    } catch {
+      // quiet: the islands stay
+    }
+  }
+
   /** The islands of the memory, from far. */
   function seeIslands(): Promise<void> {
+    void seeEvery();
     return load(
       requests.begin('islands'),
       (signal) => api.get(withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), { signal }),
@@ -437,7 +478,11 @@
       </aside>
     {/if}
     <div class="canvas">
-      {#if drawn}
+      {#if drawn && sky && sky.points.length > 0}
+        <div class="living">
+          <NoteGraph graph={sky} onOpen={openPoint} />
+        </div>
+      {:else if drawn}
         <MemoryMap
           mode={way === 'islands' ? 'islands' : 'focus'}
           {islands}
@@ -543,6 +588,12 @@
     }
   }
   /* the map in the middle of its sky, the line of time at its foot */
+  /* the living map: the room the column leaves it, and a height of its own — a canvas has none */
+  .living {
+    flex: 1;
+    display: flex;
+    min-height: 460px;
+  }
   .canvas {
     min-width: 0;
     display: flex;

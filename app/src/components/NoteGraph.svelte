@@ -8,10 +8,12 @@
   many elements — and d3-force keeps it alive: a point dragged pulls its
   neighbours, and the graph settles again.
 
-  The canvas is no text for a reader: the box around it is the way in. It
-  takes the focus, the arrows move from point to point — the largest
-  first —, Enter opens the one reached, and a live line says where the
-  focus is. The point reached is lit on the canvas, as under the pointer.
+  The canvas is only paint: under it every point is a button, read and
+  not seen — the way charts drawn on a canvas give a reader their points.
+  The group has one stop of the Tab; the arrows move from point to point —
+  the largest first —, Home and End to the first and the last, Enter and
+  Space open. The point in the focus is ringed on the canvas, and lit as
+  under the pointer.
 
   The wheel alone scrolls the page, as everywhere: the map zooms with a
   pinch, or with ⌘ or Ctrl held — and says so, a moment, when the wheel
@@ -24,37 +26,40 @@
   import { select } from 'd3-selection';
   import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from 'd3-zoom';
   import { onDestroy } from 'svelte';
-  import type { components } from '../api/schema';
   import { t, tCount } from '../i18n';
   import { stillness } from '../lib/motion';
-  import { nameAlpha, noteGraph, pointAt, radiusOf, type GraphPoint } from '../lib/notegraph';
+  import { nameAlpha, pointAt, radiusOf, type GraphPoint, type NoteGraph } from '../lib/notegraph';
 
-  type NoteOut = components['schemas']['NoteOut'];
   type Body = GraphPoint & SimulationNodeDatum;
-  type Tie = { source: Body; target: Body; corrects?: boolean };
+  type Tie = { source: Body; target: Body; dashed?: boolean };
 
   interface Props {
-    notes: readonly NoteOut[];
-    /** A note opened: its page. */
-    onOpenNote: (id: string) => void;
-    /** A tag opened: its island, in the Search. */
-    onOpenTag: (tag: string) => void;
+    /** What is drawn: `noteGraph` of a list of notes, or `fromGraph` of a walk (`lib/notegraph.ts`). */
+    graph: NoteGraph;
+    /** A point opened — by a click, or by Enter —: the page says where it goes. «+N» opens nothing. */
+    onOpen: (point: GraphPoint) => void;
   }
 
-  let { notes, onOpenNote, onOpenTag }: Props = $props();
-
-  const graph = $derived(noteGraph(notes));
+  let { graph, onOpen }: Props = $props();
   /** The order of the keyboard: the largest points first, then by name. */
   const order = $derived(
     [...graph.points].sort((a, b) => b.degree - a.degree || a.name.localeCompare(b.name)).map((point) => point.id),
   );
-  const tagCount = $derived(graph.points.filter((point) => point.kind === 'tag').length);
-  const help = $derived(
-    t('graph.help', {
-      notes: tCount(graph.points.length - tagCount, 'graph.notes'),
-      tags: tCount(tagCount, 'graph.tags'),
-    }),
-  );
+  /** The points in the order of the keyboard. */
+  const ordered = $derived(order.map((id) => graph.points.find((point) => point.id === id)!));
+  const operable = $derived(ordered.filter((point) => !point.inert));
+  /** What the group tells a reader: the points to open, among all those drawn. */
+  const label = $derived(`${t('map.label')}. ${tCount(operable.length, 'map.hint', { total: graph.points.length })}`);
+  /** The one stop of the Tab in the group: the point the arrows last reached, while it is drawn — else the first. */
+  const stop = $derived(operable.find((point) => point.id === reached)?.id ?? operable[0]?.id);
+  /** The buttons under the canvas, by id: the arrows move the focus among them. */
+  let proxies = $state<HTMLElement>();
+
+  /** A point as a reader hears it: its name — «+N» in words. */
+  function spoken(point: GraphPoint): string {
+    if (point.more) return tCount(point.more.count, point.more.what === 'tags' ? 'map.tags' : 'map.more');
+    return point.name;
+  }
 
   let box = $state<HTMLDivElement>();
   let canvas = $state<HTMLCanvasElement>();
@@ -63,8 +68,6 @@
   /** The point under the pointer, and the one the keyboard reached. */
   let hover = $state<Body | null>(null);
   let reached = $state<string | null>(null);
-  /** The line the live region says. */
-  let said = $state('');
   /** The hint of the wheel, shown a moment. */
   let hinted = $state(false);
 
@@ -130,7 +133,7 @@
       context.globalAlpha = touched ? 0.9 : lit ? 0.08 : 0.45;
       context.strokeStyle = touched ? ink.link! : ink.thread!;
       context.lineWidth = (touched ? 1.4 : 0.8) / k;
-      context.setLineDash(tie.corrects ? [4 / k, 3 / k] : []);
+      context.setLineDash(tie.dashed ? [4 / k, 3 / k] : []);
       context.beginPath();
       context.moveTo(tie.source.x ?? 0, tie.source.y ?? 0);
       context.lineTo(tie.target.x ?? 0, tie.target.y ?? 0);
@@ -156,6 +159,14 @@
       if (body.faded) context.setLineDash([2 / k, 2 / k]);
       context.stroke();
       context.setLineDash([]);
+      if (body.centre) {
+        // the centre of the view: a ring of its own colour
+        context.strokeStyle = colourOf(body);
+        context.lineWidth = 1.5 / k;
+        context.beginPath();
+        context.arc(body.x ?? 0, body.y ?? 0, r + 3 / k, 0, Math.PI * 2);
+        context.stroke();
+      }
       if (body.id === reached) {
         // the focus of the keyboard: a ring in the accent
         context.globalAlpha = 1;
@@ -184,7 +195,7 @@
       context.lineWidth = 3;
       context.strokeStyle = ink.wash!;
       context.strokeText(name, x, y);
-      context.fillStyle = body.kind === 'tag' ? colourOf(body) : body.faded ? ink.muted! : ink.ink!;
+      context.fillStyle = body.kind === 'tag' && body.hue !== 0 ? colourOf(body) : body.faded ? ink.muted! : ink.ink!;
       context.fillText(name, x, y);
     }
     context.globalAlpha = 1;
@@ -225,8 +236,9 @@
   }
 
   function open(body: Body): void {
-    if (body.kind === 'tag') onOpenTag(body.tag!);
-    else onOpenNote(body.id);
+    if (body.inert) return;
+    // the point as the page made it: not the body the physics moves
+    onOpen(graph.points.find((point) => point.id === body.id) ?? body);
   }
 
   // a new graph: new bodies — those already drawn keep their place —, and the physics again
@@ -384,13 +396,11 @@
     if (body) open(body);
   }
 
-  /** The point reached by the keyboard, said, and brought into view. */
+  /** The point in the focus: ringed, lit, and brought into view. */
   function reach(id: string): void {
     reached = id;
     const body = bodies.find((one) => one.id === id);
     if (!body) return;
-    const threads = tCount(body.degree, 'graph.threads');
-    said = t(body.kind === 'tag' ? 'graph.point.tag' : 'graph.point.note', { name: body.name, threads });
     const x = view.x + (body.x ?? 0) * view.k;
     const y = view.y + (body.y ?? 0) * view.k;
     if ((x < 40 || x > width - 40 || y < 40 || y > height - 40) && zoomer && canvas) {
@@ -400,37 +410,25 @@
     paint();
   }
 
+  /** The arrows, Home and End move the focus among the buttons; plus, minus and zero zoom. Enter and Space are the buttons' own. */
   function keyed(event: KeyboardEvent): void {
-    if (order.length === 0) return;
-    const at = reached === null ? -1 : order.indexOf(reached);
-    const step = (by: number): string => order[(Math.max(at, by > 0 ? -1 : 0) + by + order.length) % order.length]!;
+    const ids = operable.map((point) => point.id);
+    const at = reached === null ? -1 : ids.indexOf(reached);
+    let next: string | undefined;
     switch (event.key) {
       case 'ArrowRight':
       case 'ArrowDown':
-        reach(step(1));
+        next = ids[Math.min(ids.length - 1, at + 1)];
         break;
       case 'ArrowLeft':
       case 'ArrowUp':
-        reach(step(-1));
+        next = ids[Math.max(0, at - 1)];
         break;
       case 'Home':
-        reach(order[0]!);
+        next = ids[0];
         break;
       case 'End':
-        reach(order[order.length - 1]!);
-        break;
-      case 'Enter':
-      case ' ': {
-        const body = bodies.find((one) => one.id === reached);
-        if (!body) return;
-        open(body);
-        break;
-      }
-      case 'Escape':
-        if (reached === null) return;
-        reached = null;
-        said = '';
-        paint();
+        next = ids[ids.length - 1];
         break;
       case '+':
       case '=':
@@ -446,6 +444,7 @@
         return;
     }
     event.preventDefault();
+    if (next !== undefined) [...(proxies?.querySelectorAll<HTMLElement>('[data-node]') ?? [])].find((one) => one.dataset.node === next)?.focus();
   }
 
   onDestroy(() => {
@@ -456,20 +455,7 @@
 </script>
 
 <div class="graph">
-  <!-- the way in for a reader and the keyboard: the canvas is only paint. An application: its keys are its own, and a reader hands them to it -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="sky"
-    role="application"
-    aria-label="{t('graph.label')}. {help}"
-    tabindex="0"
-    bind:this={box}
-    onkeydown={keyed}
-    onblur={() => {
-      reached = null;
-      paint();
-    }}
-  >
+  <div class="sky" bind:this={box}>
     <canvas
       bind:this={canvas}
       class:over={hover !== null}
@@ -484,7 +470,31 @@
     <p class="hint" class:on={hinted} aria-hidden="true">{t('graph.wheel')}</p>
     <span class="probe" hidden bind:this={probe}></span>
   </div>
-  <p class="sr-only" aria-live="polite">{said}</p>
+  <!-- the points for a reader and the keyboard: a button each, read and not seen — the canvas rings the one in the focus -->
+  <!-- the keys of the buttons, heard where they rise: the group only moves the focus among them -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="points sr-only" role="group" aria-label={label} bind:this={proxies} onkeydown={keyed}>
+    {#each ordered as point (point.id)}
+      {#if point.inert}
+        <span role="img" aria-label={spoken(point)} data-node={point.id} data-kind={point.kind} data-faded={point.faded}></span>
+      {:else}
+        <button
+          type="button"
+          tabindex={point.id === stop ? 0 : -1}
+          aria-label={spoken(point)}
+          data-node={point.id}
+          data-kind={point.kind}
+          data-faded={point.faded}
+          onfocus={() => reach(point.id)}
+          onblur={() => {
+            if (reached === point.id) reached = null;
+            paint();
+          }}
+          onclick={() => onOpen(point)}
+        ></button>
+      {/if}
+    {/each}
+  </div>
   <div class="zoom" role="group" aria-label={t('map.zoom.label')}>
     <button type="button" aria-label={t('map.zoom.in')} title={t('map.zoom.in')} onclick={() => zoomBy(1.4)}>+</button>
     <button type="button" aria-label={t('map.zoom.out')} title={t('map.zoom.out')} onclick={() => zoomBy(1 / 1.4)}>−</button>

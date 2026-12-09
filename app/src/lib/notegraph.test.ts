@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest';
-import { hueOf, nameAlpha, noteGraph, pointAt, radiusOf } from './notegraph';
+import { fromGraph, hueOf, nameAlpha, noteGraph, pointAt, radiusOf } from './notegraph';
 import type { components } from '../api/schema';
 
 type NoteOut = components['schemas']['NoteOut'];
@@ -52,12 +52,12 @@ describe('the graph of the notes', () => {
   it('a note is named by its title, else by the first line of its text; a correction is a dashed thread to a note on the page', () => {
     const graph = noteGraph([
       note('new', [], { title: 'Gaia drinks matcha', supersedes: ['old', 'gone'] }),
-      note('old', [], { status: 'superseded' }),
+      note('old', [], { status: 'superseded', valid_to: '2020-01-01' } as Partial<NoteOut>),
     ]);
     expect(graph.points.map((point) => point.name)).toEqual(['Gaia drinks matcha', 'body of old']);
-    // the note it corrects is drawn faded; one that is not on the page has no thread
+    // the note it corrects, ended before today, is drawn faded; one that is not on the page has no thread
     expect(graph.points[1]!.faded).toBe(true);
-    expect(graph.threads).toEqual([{ source: 'new', target: 'old', corrects: true }]);
+    expect(graph.threads).toEqual([{ source: 'new', target: 'old', dashed: true }]);
   });
 
   it('a tag is larger than a note of as many threads, and both grow with them', () => {
@@ -84,5 +84,47 @@ describe('the graph of the notes', () => {
     // the margin is the screen's: zoomed in, the same place of the sky is farther from the point
     expect(pointAt(points, 0, 9, 1)?.id).toBe('a');
     expect(pointAt(points, 0, 9, 4)).toBeNull();
+  });
+
+  it('a note no longer valid at the day viewed is faded, and the tag named the centre is the centre — and larger', () => {
+    const graph = noteGraph([note('a', ['gaia'], { valid_to: '2026-06-01' } as Partial<NoteOut>), note('b', ['gaia'])], {
+      now: Date.parse('2026-12-01'),
+      centre: 'gaia',
+    });
+    expect(graph.points.find((point) => point.id === 'a')!.faded).toBe(true);
+    expect(graph.points.find((point) => point.id === 'b')!.faded).toBe(false);
+    const gaia = graph.points.find((point) => point.id === '#gaia')!;
+    expect(gaia.centre).toBe(true);
+    expect(radiusOf(gaia)).toBeGreaterThan(radiusOf({ kind: 'tag', degree: gaia.degree }));
+  });
+
+  it('a walk of the map becomes points: an entity a hub, an island by tag a tag, «+N» named and inert; a note takes the colour of its hub', () => {
+    const graph = fromGraph({
+      nodes: [
+        { id: 'Gaia', label: 'Gaia', kind: 'center', depth: 0 },
+        { id: 'n1', label: 'Gaia works in Milan', kind: 'note', depth: 1 },
+        { id: 'tag:cibo', label: 'cibo', kind: 'island' },
+        { id: 'more:2', label: '+3', kind: 'more', count: 3, what: 'neighbours' },
+      ],
+      links: [
+        { from: 'Gaia', to: 'n1' },
+        { from: 'tag:cibo', to: 'n1', faded: true },
+      ],
+    });
+    const [gaia, n1, cibo, more] = graph.points;
+    expect(gaia).toMatchObject({ kind: 'hub', name: 'Gaia', centre: true, inert: true, hue: hueOf('Gaia'), degree: 1 });
+    expect(n1).toMatchObject({ kind: 'note', hue: hueOf('Gaia'), degree: 2 });
+    expect(cibo).toMatchObject({ kind: 'tag', name: '#cibo', tag: 'cibo' });
+    expect(more).toMatchObject({ kind: 'hub', name: '+3', inert: true, hue: 0, more: { count: 3, what: 'neighbours' } });
+    expect(graph.threads[1]).toEqual({ source: 'tag:cibo', target: 'n1', dashed: true });
+  });
+
+  it('an island with no notes on the page is its centre alone; an island by type is a hub at the centre of its notes', () => {
+    expect(noteGraph([], { centre: 'orione' }).points).toEqual([
+      { id: '#orione', kind: 'tag', name: '#orione', tag: 'orione', degree: 0, hue: hueOf('orione'), faded: false, centre: true, inert: true },
+    ]);
+    const typed = noteGraph([note('a', [])], { hub: { id: 'type:project', name: 'Projects' } });
+    expect(typed.points[0]).toMatchObject({ id: 'type:project', kind: 'hub', name: 'Projects', centre: true, inert: true, degree: 1 });
+    expect(typed.threads).toEqual([{ source: 'type:project', target: 'a' }]);
   });
 });

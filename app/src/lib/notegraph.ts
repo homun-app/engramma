@@ -8,13 +8,15 @@
 // on a canvas and moves it with d3-force.
 
 import type { components } from '../api/schema';
+import { isPast, type Graph } from './graph';
 
 type NoteOut = components['schemas']['NoteOut'];
 
 export interface GraphPoint {
   /** The note's id, or `#` and the tag. */
   id: string;
-  kind: 'note' | 'tag';
+  /** A note; a tag its notes hang from; any other hub — an entity of a walk, an island by type, «+N». */
+  kind: 'note' | 'tag' | 'hub';
   /** What the map writes beside it: the title of a note, `#tag` for a tag. */
   name: string;
   /** The tag itself, for a tag: the key of the island the Search opens. */
@@ -25,13 +27,19 @@ export interface GraphPoint {
   hue: number;
   /** A note that no longer holds: drawn hollow. */
   faded: boolean;
+  /** The centre of the view — the island opened, the entity walked from —: larger, ringed. */
+  centre?: boolean;
+  /** Named for a reader, and nothing to open: «+N», and the centre of a walk. */
+  inert?: boolean;
+  /** Of a «+N»: how many it leaves out, and of what — the page says it in words. */
+  more?: { count: number; what: 'neighbours' | 'tags' };
 }
 
 export interface GraphThread {
   source: string;
   target: string;
-  /** From a note to the one it corrects: dashed. */
-  corrects?: boolean;
+  /** Dashed: from a note to the one it corrects, or a tie that no longer holds. */
+  dashed?: boolean;
 }
 
 export interface NoteGraph {
@@ -48,8 +56,16 @@ export function hueOf(tag: string): number {
   return (Math.abs(hash) % 6) + 1;
 }
 
-/** The graph of a list of notes: the notes, their tags, the threads between them. */
-export function noteGraph(notes: readonly NoteOut[]): NoteGraph {
+/**
+ * The graph of a list of notes: the notes, their tags, the threads between
+ * them. A note that no longer holds — superseded, or its `valid_to` behind
+ * the day viewed — is faded; the tag named `centre` is the centre.
+ */
+export function noteGraph(
+  notes: readonly NoteOut[],
+  options: { now?: number; centre?: string; hub?: { id: string; name: string } } = {},
+): NoteGraph {
+  const now = options.now ?? Date.now();
   const points: GraphPoint[] = [];
   const threads: GraphThread[] = [];
   const known = new Set(notes.map((note) => note.id));
@@ -62,20 +78,36 @@ export function noteGraph(notes: readonly NoteOut[]): NoteGraph {
       name: note.title || note.body.split('\n')[0]!.slice(0, 60),
       degree: 0,
       hue: first === undefined ? 0 : hueOf(first),
-      faded: note.status !== 'active',
+      faded: isPast(note.valid_to, now),
     });
     for (const tag of new Set(note.tags)) {
       if (!tags.has(tag)) {
         const point: GraphPoint = { id: `#${tag}`, kind: 'tag', name: `#${tag}`, tag, degree: 0, hue: hueOf(tag), faded: false };
+        if (tag === options.centre) Object.assign(point, { centre: true, inert: true });
         tags.set(tag, point);
         points.push(point);
       }
       threads.push({ source: note.id, target: `#${tag}` });
     }
     for (const old of note.supersedes) {
-      if (known.has(old)) threads.push({ source: note.id, target: old, corrects: true });
+      if (known.has(old)) threads.push({ source: note.id, target: old, dashed: true });
     }
   }
+  // the centre named and not among the tags of the notes — an island whose notes are not there —: drawn alone
+  if (options.centre !== undefined && !tags.has(options.centre)) {
+    const tag = options.centre;
+    points.unshift({ id: `#${tag}`, kind: 'tag', name: `#${tag}`, tag, degree: 0, hue: hueOf(tag), faded: false, centre: true, inert: true });
+  }
+  // a hub of the page — an island by type —: at the centre, every note around it
+  if (options.hub !== undefined) {
+    points.unshift({ id: options.hub.id, kind: 'hub', name: options.hub.name, degree: 0, hue: 0, faded: false, centre: true, inert: true });
+    for (const note of notes) threads.push({ source: options.hub.id, target: note.id });
+  }
+  return tied(points, threads);
+}
+
+/** The neighbours of every point, and its degree: what a hover lights, and its size. */
+function tied(points: GraphPoint[], threads: GraphThread[]): NoteGraph {
   const near = new Map(points.map((point) => [point.id, new Set<string>()]));
   for (const { source, target } of threads) {
     near.get(source)!.add(target);
@@ -85,10 +117,46 @@ export function noteGraph(notes: readonly NoteOut[]): NoteGraph {
   return { points, threads, near };
 }
 
+/**
+ * A graph of the map's model (`lib/graph.ts`) — the walk around an entity —
+ * as points: a note a note, an island by tag a tag, every other node a
+ * hub; «+N» is named and opens nothing. A note takes the colour of the
+ * first tag tied to it; an entity its own.
+ */
+export function fromGraph(graph: Graph): NoteGraph {
+  const points: GraphPoint[] = graph.nodes.map((node) => {
+    const centre = node.kind === 'center' || node.depth === 0 ? { centre: true, inert: true } : {};
+    if (node.kind === 'note') return { id: node.id, kind: 'note', name: node.label, degree: 0, hue: 0, faded: node.faded === true, ...centre };
+    const tag = node.kind === 'island' && node.id.startsWith('tag:') ? node.id.slice(4) : undefined;
+    if (tag !== undefined) return { id: node.id, kind: 'tag', name: `#${tag}`, tag, degree: 0, hue: hueOf(tag), faded: false, ...centre };
+    return {
+      id: node.id,
+      kind: 'hub',
+      name: node.kind === 'more' ? `+${node.count ?? 0}` : node.label,
+      degree: 0,
+      hue: node.kind === 'more' || node.id.startsWith('type:') ? 0 : hueOf(node.label),
+      faded: node.faded === true,
+      ...(node.kind === 'more' ? { inert: true, more: { count: node.count ?? 0, what: node.what ?? 'neighbours' } } : {}),
+      ...centre,
+    };
+  });
+  const threads: GraphThread[] = graph.links.map((link) => ({ source: link.from, target: link.to, ...(link.faded ? { dashed: true } : {}) }));
+  const out = tied(points, threads);
+  // a note takes the colour of the first hub tied to it
+  const byId = new Map(points.map((point) => [point.id, point]));
+  for (const point of points) {
+    if (point.kind !== 'note') continue;
+    const hub = [...out.near.get(point.id)!].map((id) => byId.get(id)!).find((other) => other.kind !== 'note' && other.hue !== 0);
+    if (hub) point.hue = hub.hue;
+  }
+  return out;
+}
+
 /** The radius of a point, in the units of the sky: a tag larger than a note, and both grow with their threads — slowly, as a root does. */
-export function radiusOf(point: Pick<GraphPoint, 'kind' | 'degree'>): number {
+export function radiusOf(point: Pick<GraphPoint, 'kind' | 'degree'> & { centre?: boolean }): number {
   const grown = Math.sqrt(point.degree);
-  return point.kind === 'tag' ? 3.5 + 1.5 * grown : 2.6 + 1.1 * grown;
+  const r = point.kind === 'note' ? 2.6 + 1.1 * grown : 3.5 + 1.5 * grown;
+  return point.centre ? r + 3 : r;
 }
 
 /**
@@ -99,7 +167,7 @@ export function radiusOf(point: Pick<GraphPoint, 'kind' | 'degree'>): number {
 export function nameAlpha(kind: GraphPoint['kind'], scale: number, lit: 'self' | 'near' | 'other' | 'none'): number {
   if (lit === 'self' || lit === 'near') return 1;
   if (lit === 'other') return 0;
-  const from = kind === 'tag' ? 0.65 : 1.1;
+  const from = kind === 'note' ? 1.1 : 0.65;
   return Math.max(0, Math.min(1, (scale - from) / 0.45));
 }
 

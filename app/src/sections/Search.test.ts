@@ -30,9 +30,14 @@ type NoteOut = components['schemas']['NoteOut'];
 /** A day the page can be asked at: the first of June 2024, in UTC. */
 const AT = '2024-06-01T00:00:00.000Z';
 
-/** The names of the notes the map lights: a node each. */
+/** The names of the notes the map lights: a point each — the buttons under its canvas. */
 function lit(): (string | null)[] {
-  return [...document.querySelectorAll('svg g.node.note')].map((node) => node.getAttribute('aria-label'));
+  return [...document.querySelectorAll('[data-kind="note"]')].map((node) => node.getAttribute('aria-label'));
+}
+
+/** Whether a point of the map is faded. */
+function fadedOnMap(point: HTMLElement): boolean {
+  return point.dataset.faded === 'true';
 }
 
 /** The names of the cards of a list, in their order. */
@@ -87,8 +92,8 @@ describe('the Search', () => {
     expect(living?.classList.contains('faded')).toBe(false);
     expect(within(living as HTMLElement).queryByText(/No longer valid/)).toBeNull();
     // and on the map the same: the note faded, its tags not
-    expect(screen.getByRole('button', { name: 'Gaia drank black tea' }).classList.contains('faded')).toBe(true);
-    expect(screen.getByRole('button', { name: 'tea' }).classList.contains('faded')).toBe(false);
+    expect(fadedOnMap(screen.getByRole('button', { name: 'Gaia drank black tea' }))).toBe(true);
+    expect(fadedOnMap(screen.getByRole('button', { name: '#tea' }))).toBe(false);
   });
 
   it('is faded by the day viewed, not by today: alive at the day in the address, it is not faded', async () => {
@@ -105,8 +110,8 @@ describe('the Search', () => {
     expect(gone?.classList.contains('faded')).toBe(true);
 
     // the map agrees with the list: it is the same day for both
-    expect(screen.getByRole('button', { name: 'Gaia drank black tea' }).classList.contains('faded')).toBe(false);
-    expect(screen.getByRole('button', { name: 'Gaia drank mint tea' }).classList.contains('faded')).toBe(true);
+    expect(fadedOnMap(screen.getByRole('button', { name: 'Gaia drank black tea' }))).toBe(false);
+    expect(fadedOnMap(screen.getByRole('button', { name: 'Gaia drank mint tea' }))).toBe(true);
     // and the engine was asked at that day
     expect(askedOf(server, cellPath(paths.search))).toEqual([
       withQuery(cellPath(paths.search), { q: 'green tea', at: AT, limit: 40 }),
@@ -121,7 +126,7 @@ describe('the Search', () => {
     let view = render(Search, { query: { q: 'green tea' } });
     const answer = await screen.findByRole('list', { name: 'The answer' });
 
-    expect(cards(answer)).toEqual(lit());
+    expect([...cards(answer)].sort()).toEqual([...lit()].sort());
     expect([...lit()].sort()).toEqual(BIG.search.hits.map((hit) => noteName(hit.note)).sort());
     expect(server.asked).toEqual([withQuery(cellPath(paths.search), { q: 'green tea', limit: 40 })]);
     view.unmount();
@@ -130,7 +135,7 @@ describe('the Search', () => {
     server = stubServer(memory());
     view = render(Search, { query: { island: 'tag:orione' } });
     const opened = await screen.findByRole('list', { name: 'Notes with the tag orione' });
-    expect(cards(opened)).toEqual(lit());
+    expect([...cards(opened)].sort()).toEqual([...lit()].sort());
     expect([...lit()].sort()).toEqual(BIG.notes.notes.map(noteName).sort());
     expect(server.asked).toContain(withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 }));
     view.unmount();
@@ -149,7 +154,7 @@ describe('the Search', () => {
 
     const story = await screen.findByRole('list', { name: 'Notes about Gaia' });
     expect(cards(story)).toEqual(BIG.timeline.notes.map(noteName));
-    expect(screen.getByText('+17')).toBeTruthy();
+    expect(screen.getByRole('img', { name: '17 more neighbours, not drawn' })).toBeTruthy();
     // and a note of the walk that is among those notes is named by it, not by eight characters
     expect(screen.getByRole('button', { name: 'Gaia leads the Orione project' })).toBeTruthy();
     // the centre of a focus is no button: it would push the very focus it is the centre of
@@ -161,7 +166,7 @@ describe('the Search', () => {
     stubServer(memory({ search: { query: 'the weather', hits: [] } }));
     view = render(Search, { query: { q: 'the weather' } });
     expect(await screen.findByText('Nothing answers.')).toBeTruthy();
-    expect(document.querySelector('svg g.node')).toBeNull();
+    expect(document.querySelector('[data-node]')).toBeNull();
     expect(screen.queryByRole('complementary')).toBeNull();
     view.unmount();
 
@@ -187,7 +192,7 @@ describe('the Search', () => {
     expect(within(column).queryByRole('list')).toBeNull();
 
     // the page stays whole: the map with the island at its centre (no button: it is the centre), the way back, and no «nothing answers»
-    expect(screen.getByRole('img', { name: 'orione' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: '#orione' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'The whole memory' }).getAttribute('href')).toBe('/search');
     // the one alert is the list's own, inside its column — an alert is heard as it arrives —, and it carries the way to read again: none outside it
     expect(screen.getAllByRole('alert')).toEqual([within(column).getByRole('alert')]);
@@ -322,7 +327,7 @@ describe('the Search', () => {
     // the same address, once more; the answer holds no note: the column leaves with its alert, and the island stays on the map, alone
     await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('img', { name: 'orione' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: '#orione' })).toBeTruthy();
     expect(askedOf(server, cellPath(paths.notes))).toEqual([ofTheTag, ofTheTag]);
     // and the focus went to the title of the page: the page asked the document before the column left — the alert inside it is gone with it before it can
     const heading = screen.getByRole('heading', { level: 1 });
@@ -427,13 +432,15 @@ describe('the Search', () => {
     const server = stubServer(memory());
     render(Search, { query: {} });
 
-    expect(await screen.findByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
-    // the types and the twenty-four tag islands the app asked for
-    expect(document.querySelectorAll('svg g.node.island')).toHaveLength(BIG.islands.by_type.length + 24);
+    // the whole memory, the way Obsidian draws a vault: every note a point, every tag a point its notes hang from
+    expect(await screen.findByRole('button', { name: '#orione' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
+    expect([...lit()].sort()).toEqual(BIG.notes.notes.map(noteName).sort());
     // no line of time, no card beside: no note is lit yet
     expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.queryByRole('article')).toBeNull();
-    expect(server.asked).toEqual([withQuery(cellPath(paths.islands), { limit: 24 })]);
+    // the islands — the map while the notes are on their way, and if they cannot be read —, and the notes, a page of the most the server gives
+    expect([...server.asked].sort()).toEqual([withQuery(cellPath(paths.islands), { limit: 24 }), withQuery(cellPath(paths.notes), { limit: 200 })].sort());
   });
 
   it('an_opened_island_is_in_the_address_and_back_closes_it', async () => {
@@ -441,10 +448,10 @@ describe('the Search', () => {
     const server = stubServer(memory());
     router.go('/search');
     render(App);
-    await screen.findByRole('button', { name: 'orione' });
+    await screen.findByRole('button', { name: '#orione' });
 
-    // a click on a tag island is a step in the history: its nodes by its tag, as the plan says
-    await fireEvent.click(screen.getByRole('button', { name: 'orione' }));
+    // a click on a tag is a step in the history: its notes by its tag, as the plan says
+    await fireEvent.click(screen.getByRole('button', { name: '#orione' }));
     expect(window.location.search).toBe('?island=tag%3Aorione');
     await screen.findByRole('list', { name: 'Notes with the tag orione' });
     expect(server.asked).toContain(withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 }));
@@ -453,12 +460,11 @@ describe('the Search', () => {
     // Back closes it: the whole memory is back
     window.history.back();
     await waitFor(() => expect(window.location.search).toBe(''));
-    await screen.findByRole('button', { name: 'Facts' });
+    await screen.findByRole('button', { name: '#orione' });
     expect(screen.queryByRole('complementary')).toBeNull();
 
     // and a type island by its type — its name on the map is the page's word, the address keeps the key
-    await fireEvent.click(screen.getByRole('button', { name: 'Facts' }));
-    await waitFor(() => expect(window.location.search).toBe('?island=type%3Afact'));
+    router.go('/search?island=type%3Afact');
     await screen.findByRole('list', { name: 'Notes of the type Fact' });
     expect(server.asked).toContain(withQuery(cellPath(paths.notes), { type: 'fact', limit: 40 }));
     // so is its name on the page: the crumb names the island as the map does, the list names the type
@@ -489,7 +495,9 @@ describe('the Search', () => {
     // the crumb names the island as the map does — the plural, whatever it holds —; the list, the type of one note
     expect(await screen.findByRole('list', { name: 'Notes of the type Project' })).toBeTruthy();
     expect(crumbs()).toEqual(['The whole memory', 'Projects']);
-    expect(screen.getByRole('img', { name: 'Projects' }).textContent).toContain('1 note');
+    // at the centre of its notes on the map, named as the crumb names it — the centre opens nothing: it is the island in view
+    expect(screen.getByRole('img', { name: 'Projects' })).toBeTruthy();
+    expect(lit()).toEqual([noteName(BIG.notes.notes[0]!)]);
   });
 
   it('the_day_is_in_the_address: asked at it, shown on the line, and written in place when it moves', async () => {
@@ -544,7 +552,7 @@ describe('the Search', () => {
     await fireEvent.input(range, { target: { value: String(Number(range.value) - 100) } });
     await waitFor(() => expect(server.asked.length).toBeGreaterThan(asked));
     expect(within(screen.getByRole('list', { name: 'The answer' })).getAllByRole('link')).toHaveLength(3);
-    expect(document.querySelectorAll('svg g.node.note')).toHaveLength(3);
+    expect(lit()).toHaveLength(3);
     expect(screen.queryByText('Nothing answers.')).toBeNull();
   });
 
@@ -567,7 +575,7 @@ describe('the Search', () => {
     render(Search, { query: { focus: 'Gaia' } });
 
     // the walk has landed — the map is drawn —, and the notes about the entity have not: nothing is said to answer nothing
-    await waitFor(() => expect(document.querySelector('svg g.node')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-node]')).not.toBeNull());
     expect(screen.queryByText('Nothing answers.')).toBeNull();
 
     // they land, and they are none: said then, under the map

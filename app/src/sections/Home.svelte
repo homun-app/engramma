@@ -66,6 +66,8 @@
   import { Decisions } from '../lib/decide.svelte';
   import { islandOf, TAG_ISLANDS } from '../lib/graph';
   import { DECIDE, queueItems, type QueueItem, type QueuePayload } from '../lib/queue';
+  import { allNotes, PAGE } from '../lib/allnotes';
+  import { noteGraph } from '../lib/notegraph';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
@@ -107,6 +109,8 @@
   let drawn = $state<Out['NoteOut'][] | null>(null);
   /** How many notes the sky draws at most: past them, the graph is the Search's. */
   const DRAWN = 600;
+  /** The graph the sky draws, once its notes are read. */
+  const sky = $derived(drawn && drawn.length > 0 ? noteGraph(drawn) : null);
   /** How many the Home lists of them. */
   const RECENT = 6;
   /** The islands the sky draws: the groups by tag and by type. */
@@ -191,17 +195,9 @@
   /** The notes of the sky, page after page: a failure leaves the islands in their place. */
   async function readDrawn(): Promise<void> {
     const signal = requests.begin('drawn').signal;
-    const all: Out['NoteOut'][] = [];
-    let cursor: string | undefined;
     try {
-      do {
-        const answer = await api.get(withQuery(cellPath(paths.notes), { limit: 200, cursor }), { signal });
-        all.push(...answer.notes);
-        // a page that is not full is the last; a cursor given twice would be a page read twice
-        const next = answer.notes.length < 200 ? undefined : (answer.next_cursor ?? undefined);
-        cursor = next === cursor ? undefined : next;
-      } while (cursor !== undefined && all.length < DRAWN);
-      if (!signal.aborted) drawn = all.slice(0, DRAWN);
+      const all = await allNotes((cursor) => api.get(withQuery(cellPath(paths.notes), { limit: PAGE, cursor }), { signal }), DRAWN);
+      if (!signal.aborted) drawn = all;
     } catch {
       // quiet: the islands stay
     }
@@ -387,9 +383,9 @@
         <p><code>engramma connect</code></p>
       </div>
     {:else}
-      {#if drawn && drawn.length > 0}
+      {#if sky}
         <div class="graph">
-          <NoteGraph notes={drawn} onOpenNote={openNote} onOpenTag={openTag} />
+          <NoteGraph graph={sky!} onOpen={(point) => (point.kind === 'tag' ? openTag(point.tag!) : openNote(point.id))} />
         </div>
       {:else}
         <div class="canvas">
