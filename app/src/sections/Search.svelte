@@ -156,6 +156,8 @@
     if (way === 'question') return found?.hits.map((hit) => hit.note) ?? [];
     return listedNotes?.notes ?? [];
   });
+  /** How near each note is to the question: the score of its hit, in the question's way alone. */
+  const scores = $derived(new Map(way === 'question' ? (found?.hits.map((hit) => [hit.note.id, hit.score] as const) ?? []) : []));
   /** Whether the map has something to draw. */
   const drawn = $derived(way === 'islands' ? islands !== null : (graph?.nodes.length ?? 0) > 0);
   /**
@@ -411,6 +413,29 @@
 <!-- the map's alert takes the place of the stage -->
 {#if map.failed === null}
   <div class="stage" class:solo={!columnStands}>
+    {#if columnStands}
+      <aside class="list" aria-label={listName} bind:this={column}>
+        <h2>
+          {#if way === 'island' && opened}
+            {t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')}
+            <span dir="auto">{opened.kind === 'tag' ? opened.key : typeName(opened.key)}</span>
+          {:else if way === 'focus' && focus !== undefined}
+            {t('search.notes')} <span dir="auto">{entityName(focus)}</span>
+          {:else}
+            {t('search.answer')}
+          {/if}
+        </h2>
+        <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
+        <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
+        {#if list.failed === null}
+          <ul aria-label={listName}>
+            {#each notes as note (note.id)}
+              <li><NoteCard {note} {now} score={scores.get(note.id)} /></li>
+            {/each}
+          </ul>
+        {/if}
+      </aside>
+    {/if}
     <div class="canvas">
       {#if drawn}
         <MemoryMap
@@ -430,29 +455,6 @@
         <Timeline {at} onChange={travel} {from} />
       {/if}
     </div>
-    {#if columnStands}
-      <aside class="list" aria-label={listName} bind:this={column}>
-        <h2>
-          {#if way === 'island' && opened}
-            {t(opened.kind === 'tag' ? 'search.inTag' : 'search.inType')}
-            <span dir="auto">{opened.kind === 'tag' ? opened.key : typeName(opened.key)}</span>
-          {:else if way === 'focus' && focus !== undefined}
-            {t('search.notes')} <span dir="auto">{entityName(focus)}</span>
-          {:else}
-            {t('search.answer')}
-          {/if}
-        </h2>
-        <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
-        <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
-        {#if list.failed === null}
-          <ul aria-label={listName}>
-            {#each notes as note (note.id)}
-              <li><NoteCard {note} {now} /></li>
-            {/each}
-          </ul>
-        {/if}
-      </aside>
-    {/if}
   </div>
 {/if}
 
@@ -514,7 +516,7 @@
   /* one surface: the sky of the map, and the list beside it parted by a hairline */
   .stage {
     display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
+    grid-template-columns: minmax(300px, 1fr) minmax(0, 1.1fr);
     align-items: stretch;
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
@@ -535,7 +537,7 @@
     .stage {
       grid-template-columns: 1fr;
     }
-    .canvas {
+    .list {
       border-right: 0;
       border-bottom: 1px solid var(--line);
     }
@@ -548,13 +550,9 @@
     justify-content: space-between;
     min-height: 420px;
     background: radial-gradient(ellipse 75% 65% at 50% 45%, var(--accent-soft), var(--wash) 75%);
-    border-right: 1px solid var(--line);
-  }
-  .stage.solo .canvas {
-    border-right: 0;
   }
   /* the margins of a column take what is left: the map stands in the middle of the sky */
-  .canvas > :global(svg) {
+  .canvas > :global(.mapbox) {
     margin: auto 0;
     padding: 16px 0;
   }
@@ -573,6 +571,7 @@
   }
   .list {
     min-width: 0;
+    border-right: 1px solid var(--line);
     display: flex;
     flex-direction: column;
     gap: 4px;

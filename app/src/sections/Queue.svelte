@@ -42,7 +42,7 @@
   import { t, tCount } from '../i18n';
   import { noteAddress } from '../lib/address';
   import { Decisions, type Decision } from '../lib/decide.svelte';
-  import { DECIDE_AND_EDIT, queueItems, type QueueItem, type QueuePayload } from '../lib/queue';
+  import { DECIDE_AND_EDIT, queueItems, queueName, type QueueItem, type QueuePayload } from '../lib/queue';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { router } from '../router.svelte';
@@ -168,6 +168,21 @@
     (shown?.[left.at] ?? shown?.[shown.length - 1] ?? heading)?.focus();
   });
 
+  /** The sign of who asks: the two letters of its name — `mcp:claude-code` is «CC». */
+  function initials(who: string): string {
+    const name = who.includes(':') ? who.slice(who.indexOf(':') + 1) : who;
+    const words = name.split(/[-_\s.]+/).filter(Boolean);
+    const letters = words.length > 1 ? words[0]![0]! + words[1]![0]! : name.slice(0, 2);
+    return letters.toUpperCase();
+  }
+
+  /** The colour of who asks, one of six, by its name: the same assistant the same colour. */
+  function hueOf(who: string): number {
+    let hash = 2166136261;
+    for (const unit of who.toLowerCase()) hash = Math.imul(hash ^ unit.codePointAt(0)!, 16777619);
+    return (Math.abs(hash) % 6) + 1;
+  }
+
   /** What has the focus makes the shortcuts silent: a field takes its letters. */
   const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
   /** What Enter already acts on: there it is the browser's own, and never the page's. */
@@ -217,6 +232,16 @@
   </div>
   {#if items.length > 0}
     <div class="sheet">
+      <!-- the inbox: every proposal a line — who asks and what — and the one chosen read whole beside it. Choosing one is what j and k do -->
+      <nav class="index" aria-label={t('queue.index')}>
+        {#each items as item, index (item.id)}
+          <button type="button" class="pick" aria-current={index === at ? 'true' : undefined} onclick={() => (current = index)}>
+            <span class="avatar" data-hue={hueOf(item.who)} aria-hidden="true">{initials(item.who)}</span>
+            <span class="what" dir="auto">{queueName(item)}</span>
+            <span class="who" dir="auto">{item.who}{item.correction ? ` · ${t('queue.correction')}` : ''}</span>
+          </button>
+        {/each}
+      </nav>
       <ul class="rows" aria-label={t('queue.list')} bind:this={list}>
         <QueueList bind:this={rows} {items} actions={DECIDE_AND_EDIT} {busy} {errors} onAction={act} />
       </ul>
@@ -249,15 +274,116 @@
     color: var(--muted);
     font-size: 12.5px;
   }
+  /* the inbox: the index on the left, the proposal chosen read whole on the right */
   .sheet {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    min-height: 480px;
     border-radius: var(--radius-lg);
     background: var(--bg);
     border: 1px solid var(--line);
     overflow: hidden;
   }
+  .index {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .pick {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 1px 10px;
+    padding: 11px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .pick:hover {
+    background: var(--hover);
+  }
+  .pick[aria-current='true'] {
+    background: var(--hover);
+    box-shadow: inset 2px 0 0 var(--blue);
+  }
+  .pick:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
+  }
+  .avatar {
+    grid-row: 1 / span 2;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--hue-1);
+    color: var(--on-blue);
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .avatar[data-hue='2'] {
+    background: var(--hue-2);
+  }
+  .avatar[data-hue='3'] {
+    background: var(--hue-3);
+  }
+  .avatar[data-hue='4'] {
+    background: var(--hue-4);
+  }
+  .avatar[data-hue='5'] {
+    background: var(--hue-5);
+  }
+  .avatar[data-hue='6'] {
+    background: var(--hue-6);
+  }
+  .what {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .who {
+    color: var(--muted);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .rows {
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  /* wide, the proposal chosen is the only one the right side shows — read whole, at the size of a page;
+     the index holds the others, a click away. Narrow, the index goes and the rows are a list again */
+  @media (min-width: 901px) {
+    .rows > :global(li:not([aria-current='true'])) {
+      display: none;
+    }
+    .rows > :global(li[aria-current='true']) {
+      padding: 26px 34px;
+      background: transparent;
+      box-shadow: none;
+      border-top: 0;
+      gap: 8px;
+      font-size: 14px;
+    }
+    .rows > :global(li[aria-current='true'] .name) {
+      font-size: 20px;
+      letter-spacing: -0.015em;
+    }
+  }
+  @media (max-width: 900px) {
+    .sheet {
+      grid-template-columns: 1fr;
+    }
+    .index {
+      display: none;
+    }
   }
 </style>

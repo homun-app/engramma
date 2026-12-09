@@ -60,7 +60,7 @@
   import { cellPath } from '../api/cell';
   import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
-  import { t, tCount } from '../i18n';
+  import { agoInWords, t, tCount } from '../i18n';
   import { address, noteAddress } from '../lib/address';
   import { Decisions } from '../lib/decide.svelte';
   import { islandOf, TAG_ISLANDS } from '../lib/graph';
@@ -96,6 +96,18 @@
   let assistants = $state<number | null>(null);
   /** How many devices the memory reaches; null until the server said. */
   let devices = $state<number | null>(null);
+  /** The latest notes of the month, the newest first: a secondary read — when it fails, its list is not shown. */
+  let recent = $state<Out['NoteOut'][]>([]);
+  /** How many the Home lists of them. */
+  const RECENT = 6;
+  /** The islands the sky draws: the groups by tag and by type. */
+  const islandCount = $derived((islands?.by_tag.length ?? 0) + (islands?.by_type.length ?? 0));
+  /** The heights of the bars of the week, from 2 to 28: the busiest day the tallest. */
+  const bars = $derived.by(() => {
+    const days = overview?.proposals_per_day ?? [];
+    const most = Math.max(1, ...days.map((day) => day.count));
+    return days.map((day, at) => ({ at, height: 2 + Math.round((26 * day.count) / most) }));
+  });
   /** The three primary reads: each fails alone, and one alert says the first of them — in the order of the page. «Try again» asks each of them again (`lib/read.svelte.ts`). */
   const reads = {
     overview: new Read(() => void readOverview()),
@@ -154,6 +166,19 @@
     );
   }
 
+  /** The notes born in the last month, the newest first: the list under the sky. Secondary: a failure takes the list away, never the page. */
+  function readRecent(): Promise<void> {
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    return load(
+      requests.begin('recent'),
+      (signal) => api.get(withQuery(cellPath(paths.notes), { since, limit: 200 }), { signal }),
+      (answer) => {
+        recent = answer.notes.slice(-RECENT).reverse();
+      },
+      quiet,
+    );
+  }
+
   /** «Try again»: the three primary reads are asked again — the same addresses. An alert goes when its read lands, and the focus inside it goes to the title of the page; a read that fails again keeps it there. */
   function again(): void {
     for (const read of Object.values(reads)) read.again();
@@ -206,6 +231,7 @@
     void readOverview();
     void readIslands();
     void readProposals();
+    void readRecent();
     void readUpdate();
     readCounts();
   });
@@ -300,6 +326,20 @@
 
 <div class="home">
   <section class="hero">
+    {#if !empty && overview}
+      <div class="sky-head">
+        <!-- the key of the sky: for the eye — the map tells a reader what each node is by its name -->
+        <p class="legend" aria-hidden="true">
+          <span><i class="dot"></i>{t('home.legend.tag')}</span>
+          <span><i class="ring"></i>{t('home.legend.type')}</span>
+          <span>{t('home.legend.thread')}</span>
+        </p>
+        <p class="headline">
+          <b>{tCount(overview.notes_total, 'home.sky.notes')}</b>
+          <span>{tCount(islandCount, 'home.sky.islands')} · {tCount(proposals.length, 'home.sky.waiting')}</span>
+        </p>
+      </div>
+    {/if}
     {#if empty}
       <div class="empty center">
         <h2>{t('home.empty.title')}</h2>
@@ -340,6 +380,16 @@
           <li>{tCount(overview.notes_since, 'home.brief.week')}</li>
         </ul>
       {/if}
+      {#if bars.length > 0}
+        <figure class="spark">
+          <svg viewBox="0 0 {bars.length * 10} 28" preserveAspectRatio="none" aria-hidden="true">
+            {#each bars as bar (bar.at)}
+              <rect x={bar.at * 10 + 1} y={28 - bar.height} width="8" height={bar.height} rx="1.5" />
+            {/each}
+          </svg>
+          <figcaption>{t('home.brief.days')}</figcaption>
+        </figure>
+      {/if}
       {#if latest}
         <p class="update">
           <b>{t('home.update.available', { version: latest.version })}</b>
@@ -349,6 +399,27 @@
     </section>
   </div>
 </div>
+
+{#if recent.length > 0}
+  <section class="recent" aria-labelledby="recent-title">
+    <h2 id="recent-title">{t('home.recent')}</h2>
+    <ul>
+      {#each recent as note (note.id)}
+        <li>
+          <a href={noteAddress(note.id)} onclick={navigate}>
+            <span class="title" dir="auto">{note.title || note.body}</span>
+            <span class="tags">
+              {#each note.tags.slice(0, 3) as tag (tag)}
+                <span class="chip" dir="auto">{tag}</span>
+              {/each}
+            </span>
+            <time datetime={note.created_at}>{agoInWords(note.created_at)}</time>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
 
 <style>
   /* the Home is one surface in two parts: the sky of the memory — the
@@ -375,6 +446,7 @@
      up to the width the Search gives it — the same graph has the same
      size on the two pages */
   .hero {
+    position: relative;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -383,10 +455,61 @@
     padding: 18px 22px 20px;
     background: radial-gradient(ellipse 70% 60% at 50% 42%, var(--accent-soft), var(--wash) 72%);
   }
+  /* the margins of a column take what is left: the map in the middle of its sky */
   .canvas {
     width: 100%;
     max-width: 760px;
-    margin: 0 auto;
+    margin: auto;
+  }
+  /* the head of the sky: its key on the left, what it holds on the right */
+  .sky-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .legend {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+  }
+  .legend .dot {
+    border-radius: 50%;
+    background: var(--hue-2);
+  }
+  .legend .ring {
+    border-radius: 2px;
+    border: 1.3px dashed var(--muted);
+    box-sizing: border-box;
+  }
+  .headline {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+  }
+  .headline b {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  .headline span {
+    color: var(--muted);
   }
   .aside {
     display: flex;
@@ -429,21 +552,90 @@
     text-decoration: underline;
   }
 
-  /* the numbers: one per line, the figure first, as the eye scans them */
+  /* the numbers: two to a line, the figure first, as the eye scans them */
   .chips {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 10px;
   }
   .chips li {
-    padding: 7px 0;
-    color: var(--muted);
+    padding-left: 9px;
+    border-left: 2px solid var(--line);
+    color: var(--ink);
     font-variant-numeric: tabular-nums;
   }
-  .chips li + li {
+  /* the week, a bar a day: for the eye — the numbers are said in words above */
+  .spark {
+    margin: 4px 0 0;
+  }
+  .spark svg {
+    display: block;
+    width: 100%;
+    height: 28px;
+  }
+  .spark rect {
+    fill: var(--blue);
+  }
+  .spark figcaption {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+
+  /* the latest memories: rows on hairlines, the way Linear lists its issues */
+  .recent {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .recent h2 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .recent ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .recent li + li {
     border-top: 1px solid var(--line);
+  }
+  .recent a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 72px;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 10px;
+    border-radius: var(--radius);
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .recent a:hover {
+    background: var(--hover);
+  }
+  .recent a:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
+  }
+  .recent .title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .recent .tags {
+    display: flex;
+    gap: 5px;
+  }
+  .recent time {
+    color: var(--muted);
+    font-size: 12px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
   .update {
     margin: 0;

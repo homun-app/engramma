@@ -18,14 +18,20 @@
     "api": "openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
+    "d3-drag": "3.0.1",
     "d3-force": "3.0.1",
+    "d3-selection": "3.0.1",
+    "d3-zoom": "3.0.1",
     "svelte": "5.60.2"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@testing-library/svelte": "5.4.2",
+    "@types/d3-drag": "3.0.7",
     "@types/d3-force": "3.0.10",
+    "@types/d3-selection": "3.0.14",
+    "@types/d3-zoom": "3.0.9",
     "eslint": "10.16.0",
     "eslint-plugin-svelte": "3.24.1",
     "globals": "17.15.0",

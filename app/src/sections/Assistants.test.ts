@@ -81,9 +81,10 @@ describe('Assistants', () => {
     expect(screen.getAllByText('To disconnect it')).toHaveLength(5);
     expect(screen.getAllByText('To connect it')).toHaveLength(2);
 
-    // and nothing writes: no button, no form, no link to an address of the API
-    expect(container.querySelector('button, form, input')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
+    // and nothing writes: no button, no form, no link to an address of the API — on the page; the frame's way to the search is the frame's
+    const page = container.querySelector<HTMLElement>('#main')!;
+    expect(page.querySelector('button, form, input')).toBeNull();
+    expect(within(page).queryByRole('button')).toBeNull();
     expect(screen.getByText(/This page only reads/)).toBeTruthy();
   });
 

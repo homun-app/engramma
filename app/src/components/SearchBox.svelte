@@ -51,10 +51,11 @@
     autocomplete="off"
     oninput={(event) => onType?.(event.currentTarget.value)}
   />
-  <button type="submit" class="button">{t('search.go')}</button>
+  <button type="submit" class="button-quiet">{t('search.go')} <kbd aria-hidden="true">↵</kbd></button>
 </form>
 
 <style>
+  /* the question: one wide line, a lens at its start, the way to ask at its end */
   .ask {
     display: flex;
     gap: 8px;
@@ -63,12 +64,16 @@
     flex: 1;
     min-width: 0;
     box-sizing: border-box;
-    padding: 9px 14px;
-    border-radius: 10px;
+    height: 40px;
+    padding: 0 14px 0 38px;
+    border-radius: var(--radius-lg);
     border: 1px solid var(--line);
-    background: var(--surface);
+    background: var(--surface)
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%238a8e98' stroke-width='1.5'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='m10.5 10.5 3 3'/%3E%3C/svg%3E")
+      no-repeat 13px center;
     color: var(--ink);
     font: inherit;
+    font-size: 14.5px;
   }
   .ask input::placeholder {
     color: var(--muted);
@@ -76,5 +81,8 @@
   .ask input:focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: 1px;
+  }
+  .ask button {
+    height: 40px;
   }
 </style>

@@ -22,7 +22,7 @@
       is the way to the note, through `navigate`. -->
 
 <script lang="ts">
-  import { t, dayInWords, typeName } from '../i18n';
+  import { t, dayInWords, lang, typeName } from '../i18n';
   import type { components } from '../api/schema';
   import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName } from '../lib/graph';
@@ -34,9 +34,15 @@
     note: NoteOut;
     /** The day viewed, in milliseconds: today unless the page looks at another. */
     now?: number;
+    /** How near the note is to a question, from 0 to 1: said beside its title, when there was a question. */
+    score?: number | undefined;
   }
 
-  let { note, now = Date.now() }: Props = $props();
+  let { note, now = Date.now(), score }: Props = $props();
+  /** The score in the figures of the language in use, two decimals. */
+  const scored = $derived(
+    score === undefined ? null : new Intl.NumberFormat(lang.current, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(score),
+  );
 
   const name = $derived(noteName(note));
   /** From when it no longer holds, when that is behind the day viewed; else null. */
@@ -44,9 +50,14 @@
 </script>
 
 <article class="card" class:faded={ended !== null}>
-  <h3 class="cut">
-    <a href={noteAddress(note.id)} dir="auto" onclick={navigate}>{name}</a>
-  </h3>
+  <div class="head">
+    <h3 class="cut">
+      <a href={noteAddress(note.id)} dir="auto" onclick={navigate}>{name}</a>
+    </h3>
+    {#if scored !== null}
+      <span class="score" title={t('search.score')}>{scored}</span>
+    {/if}
+  </div>
   {#if note.body}
     <p class="body cut" dir="auto">{note.body}</p>
   {/if}
@@ -90,6 +101,18 @@
     color: var(--muted);
   }
 
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .score {
+    flex: none;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
   h3 {
     margin: 0;
     font-size: 13.5px;

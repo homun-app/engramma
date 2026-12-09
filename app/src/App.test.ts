@@ -273,6 +273,29 @@ describe('the frame', () => {
     expect(screen.getByRole('link', { name: 'Coda' }).textContent?.trim()).toBe('Coda');
   });
 
+  it('the search is a key away from anywhere, and a box of the side', async () => {
+    served(ALL);
+    render(App);
+
+    // off a Mac the key is Control+K: the search, its box in the focus
+    await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    await tick();
+    expect(window.location.pathname).toBe('/search');
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+
+    // a K alone is no jump: it is the Queue's, and the text's
+    await fireEvent.click(screen.getByRole('link', { name: 'Home' }));
+    await fireEvent.keyDown(window, { key: 'k' });
+    expect(window.location.pathname).toBe('/');
+
+    // the box of the side, named with its key
+    const jump = screen.getByRole('button', { name: 'Search the memory (Command K or Control K)' });
+    expect(jump.getAttribute('aria-keyshortcuts')).toBe('Control+K');
+    await fireEvent.click(jump);
+    await tick();
+    expect(window.location.pathname).toBe('/search');
+  });
+
   it('an entry moves the page, and the one in view is said', async () => {
     served(ALL);
     render(App);

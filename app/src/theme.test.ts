@@ -107,6 +107,14 @@ for (const name of THEMES) {
     expect(contrast(inTheme(theme.get('--thread'), name), wash)).toBeGreaterThanOrEqual(3);
   });
 
+  it(`in ${name}, the light of every tag is seen on the wash: 4 : 1 at least`, () => {
+    const wash = inTheme(theme.get('--wash'), name);
+    for (const hue of [1, 2, 3, 4, 5, 6]) {
+      const light = inTheme(theme.get(`--hue-${hue}`), name);
+      expect(contrast(light, wash), `${name} · hue ${hue}: ${light}`).toBeGreaterThanOrEqual(4);
+    }
+  });
+
   it(`in ${name}, every fill is apart from the wash, and the seven from one another`, () => {
     const wash = inTheme(theme.get('--wash'), name);
     const fills = TYPES.map((type) => [type, inTheme(theme.get(`--type-${type}`), name)] as const);

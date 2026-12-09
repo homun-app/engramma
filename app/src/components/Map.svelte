@@ -48,6 +48,10 @@
   import { t, tCount, typeGroup, TYPES } from '../i18n';
   import { islandOf, islandsGraph, type Graph, type GraphNode, type IslandsOut } from '../lib/graph';
   import { CORNER, layout, parts, type PlacedNode } from '../lib/layout';
+  import { motion, stillness, type Motion, type Spots } from '../lib/motion';
+  import { drag } from 'd3-drag';
+  import { select } from 'd3-selection';
+  import { zoom, zoomIdentity, type ZoomBehavior } from 'd3-zoom';
 
   interface Props {
     /** What is drawn: the islands, or the graph the page built. */
@@ -65,6 +69,17 @@
   /** The id of the glow of this map: two maps on a page never share one. */
   const uid = $props.id();
   const glow = `glow-${uid}`;
+
+  /** Where the nodes are while the map moves — a drag, the opening —; nothing at rest, when every node is where the layout put it. */
+  let spots = $state<Spots | null>(null);
+  /** The view the person zoomed and panned to: d3's transform, as the attribute writes it. */
+  let world = $state('');
+  /** The node under the pointer or in the focus: it and its neighbours are lit, the threads between them in the accent. */
+  let lit = $state<string | null>(null);
+  /** The group the nodes are drawn in: the drag reads the pointer in its coordinates, the zoom included. */
+  let worldGroup: SVGGElement | undefined = $state();
+  let moving: Motion | null = null;
+  let zoomer: ZoomBehavior<SVGSVGElement, unknown> | null = null;
 
   /**
    * The graph as the page words it: an island by type is named by its
@@ -181,11 +196,129 @@
       open(here.node);
     }
   }
+
+  /** Where a node is drawn: where the motion has it, or its place in the layout. */
+  function at(spot: PlacedNode): { x: number; y: number } {
+    return spots?.get(spot.node.id) ?? spot;
+  }
+
+  /** A thread drawn while the map moves: whole, from one node to the other, wherever they are. */
+  function liveLine(link: { from: string; to: string }): { x1: number; y1: number; x2: number; y2: number } | null {
+    const a = spots?.get(link.from);
+    const b = spots?.get(link.to);
+    return a && b ? { x1: a.x, y1: a.y, x2: b.x, y2: b.y } : null;
+  }
+
+  /** The node lit and its neighbours: nothing when no node is. */
+  const near = $derived.by(() => {
+    if (lit === null) return null;
+    // a set born and read inside the derivation: nothing watches it change
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const found = new Set([lit]);
+    for (const { from, to } of laid.links) {
+      if (from === lit) found.add(to);
+      if (to === lit) found.add(from);
+    }
+    return found;
+  });
+
+  /** The light of a tag, one of six, chosen by its name: the same tag the same colour on every page. */
+  function hue(node: GraphNode): number {
+    const island = node.kind === 'island' ? islandOf(node.id) : null;
+    const key = island?.kind === 'tag' ? island.key : node.label;
+    let hash = 2166136261;
+    for (const unit of key.toLowerCase()) hash = Math.imul(hash ^ unit.codePointAt(0)!, 16777619);
+    return (Math.abs(hash) % 6) + 1;
+  }
+
+  /** The motion of the graph drawn: a new one for every graph, the map opening — unless the person asked for less motion. */
+  $effect(() => {
+    const placed = laid;
+    const live = motion(
+      placed.nodes.map(({ node, x, y }) => ({ id: node.id, x, y })),
+      placed.links,
+      (next) => (spots = next),
+      () => (spots = null),
+    );
+    moving = live;
+    if (!stillness()) live.bloom();
+    return () => {
+      live.stop();
+      moving = null;
+      spots = null;
+    };
+  });
+
+  /** The zoom and the pan: a pinch, the wheel with ⌘ or Ctrl, a drag of the sky — never of a node, which the pointer drags itself. A new graph is seen whole again. */
+  $effect(() => {
+    const view = laid.view;
+    if (!svg) return;
+    const sky = select(svg);
+    const behaviour = zoom<SVGSVGElement, unknown>()
+      .extent([
+        [view.x, view.y],
+        [view.x + view.width, view.y + view.height],
+      ])
+      .scaleExtent([0.5, 4])
+      .filter((event: Event & { button?: number; ctrlKey?: boolean; metaKey?: boolean }) => {
+        // the wheel alone scrolls the page, as it does everywhere: the map zooms with a pinch (the browser sends it
+        // as a wheel with Control) or with Command or Control held — the way the maps of the web do it
+        if (event.type === 'wheel') return event.ctrlKey === true || event.metaKey === true;
+        const onNode = event.target instanceof Element && event.target.closest('g.node') !== null;
+        return !onNode && !event.button && !event.ctrlKey;
+      })
+      .on('zoom', (event: { transform: { toString(): string } }) => (world = event.transform.toString()));
+    sky.call(behaviour).on('dblclick.zoom', null);
+    behaviour.transform(sky, zoomIdentity);
+    zoomer = behaviour;
+    return () => {
+      sky.on('.zoom', null);
+      zoomer = null;
+    };
+  });
+
+  /** The drag of a node: held where the pointer is, its neighbours following, home again when it is let go. A drag is no click: d3 keeps the click that ends it from opening the node. */
+  $effect(() => {
+    void laid;
+    if (!svg || !worldGroup) return;
+    const group = worldGroup;
+    const nodes = select(svg).selectAll<SVGGElement, unknown>('g.node');
+    nodes.call(
+      drag<SVGGElement, unknown>()
+        .container(() => group)
+        .subject(function () {
+          const spot = laid.nodes.find(({ node }) => node.id === this.dataset.node);
+          return spot ? at(spot) : { x: 0, y: 0 };
+        })
+        .on('start', function (event: { x: number; y: number }) {
+          moving?.grab(this.dataset.node!, event.x, event.y);
+        })
+        .on('drag', function (event: { x: number; y: number }) {
+          moving?.drag(this.dataset.node!, event.x, event.y);
+        })
+        .on('end', function () {
+          moving?.release(this.dataset.node!);
+        }),
+    );
+    return () => {
+      nodes.on('.drag', null);
+    };
+  });
+
+  /** The buttons of the zoom: the keyboard's way to what the wheel does. */
+  function zoomBy(factor: number | null): void {
+    if (!svg || !zoomer) return;
+    const sky = select(svg);
+    if (factor === null) zoomer.transform(sky, zoomIdentity);
+    else zoomer.scaleBy(sky, factor);
+  }
 </script>
 
+<div class="mapbox">
 <svg
   class="map"
   class:islands={mode === 'islands'}
+  class:lighting={near !== null}
   viewBox="{laid.view.x} {laid.view.y} {laid.view.width} {laid.view.height}"
   role="group"
   aria-label={label}
@@ -198,102 +331,147 @@
       <stop class="glow-out" offset="1" />
     </radialGradient>
   </defs>
-  {#each laid.links as link, at (`${link.from}|${link.to}|${at}`)}
-    <!-- the thread as the layout gives it: whole, or in parts around a name that could not move and the count of another bridge -->
-    {#each parts(link, link.gaps) as part, n (n)}
-      <line
-        class="thread"
-        class:faded={link.faded}
-        x1={part.x1}
-        y1={part.y1}
-        x2={part.x2}
-        y2={part.y2}
-        aria-hidden="true"
-      />
-    {/each}
-    {#if link.label}
-      <!-- what the link carries, where the layout found no node under it -->
-      <text class="shared" x={link.label.x} y={link.label.y} aria-hidden="true">{link.label.text}</text>
-    {/if}
-  {/each}
-  {#each laid.nodes as spot (spot.node.id)}
-    {@const node = spot.node}
-    {#snippet drawn()}
-      <title>{named(node)}</title>
-      {#if node.kind !== 'more' && !node.faded}
-        <!-- an ellipse, never a circle: the circle is the shape of a tag, and a reader of the shape counts circles -->
-        <ellipse
-          class="halo"
-          rx={(spot.square ? spot.half : spot.r) * 2.4}
-          ry={(spot.square ? spot.half : spot.r) * 2.4}
-          fill="url(#{glow})"
-          aria-hidden="true"
-        />
-      {/if}
-      {#if spot.square}
-        <!-- an island by type: the square of the area of its circle, its corners cut -->
-        <rect x={-spot.half} y={-spot.half} width={spot.half * 2} height={spot.half * 2} rx={spot.half * CORNER} />
+  <!-- the sky the zoom and the pan move: everything drawn is in it -->
+  <g class="world" transform={world} bind:this={worldGroup}>
+    {#each laid.links as link, at (`${link.from}|${link.to}|${at}`)}
+      {@const touched = near !== null && (near.has(link.from) && near.has(link.to)) && (link.from === lit || link.to === lit)}
+      {@const live = liveLine(link)}
+      {#if live}
+        <!-- while the map moves: the thread whole, from where one node is to where the other is -->
+        <line class="thread" class:faded={link.faded} class:touched {...live} aria-hidden="true" />
       {:else}
-        <circle r={spot.r} />
-        {#if node.kind === 'island' && !node.faded}
-          <!-- the star at the heart of a tag: a point of light in its disc -->
-          <ellipse class="core" rx={Math.max(3, spot.r * 0.3)} ry={Math.max(3, spot.r * 0.3)} aria-hidden="true" />
+        <!-- at rest, the thread as the layout gives it: whole, or in parts around a name that could not move and the count of another bridge -->
+        {#each parts(link, link.gaps) as part, n (n)}
+          <line
+            class="thread"
+            class:faded={link.faded}
+            class:touched
+            x1={part.x1}
+            y1={part.y1}
+            x2={part.x2}
+            y2={part.y2}
+            aria-hidden="true"
+          />
+        {/each}
+        {#if link.label}
+          <!-- what the link carries, where the layout found no node under it -->
+          <text class="shared" x={link.label.x} y={link.label.y} aria-hidden="true">{link.label.text}</text>
         {/if}
       {/if}
-      <!-- the name outside its shape — under it, or moved from a thread: above it, beside it —; the count of an island under the name -->
-      <text class="name" x={spot.nameX} y={spot.nameY}>{spot.name}</text>
-      {#if spot.caption !== undefined}
-        <text class="count" x={spot.nameX} y={spot.countY}>{spot.caption}</text>
+    {/each}
+    {#each laid.nodes as spot (spot.node.id)}
+      {@const node = spot.node}
+      {@const here = at(spot)}
+      {#snippet drawn()}
+        <title>{named(node)}</title>
+        {#if node.kind !== 'more' && !node.faded}
+          <!-- an ellipse, never a circle: the circle is the shape of a tag, and a reader of the shape counts circles -->
+          <ellipse
+            class="halo"
+            rx={(spot.square ? spot.half : spot.r) * 1.9}
+            ry={(spot.square ? spot.half : spot.r) * 1.9}
+            fill="url(#{glow})"
+            aria-hidden="true"
+          />
+        {/if}
+        {#if spot.square}
+          <!-- an island by type: the square of the area of its circle, its corners cut — a frame of its colour, dashed -->
+          <rect x={-spot.half} y={-spot.half} width={spot.half * 2} height={spot.half * 2} rx={spot.half * CORNER} />
+        {:else}
+          <!-- the room of the node: what the pointer takes, the ring of the hover and of the focus -->
+          <circle r={spot.r} />
+          {#if node.kind !== 'more'}
+            <!-- the point of light: small, as a star is — the room around it is its glow -->
+            <ellipse
+              class="core"
+              rx={Math.max(3.5, spot.r * (node.kind === 'center' ? 0.5 : 0.34))}
+              ry={Math.max(3.5, spot.r * (node.kind === 'center' ? 0.5 : 0.34))}
+              aria-hidden="true"
+            />
+          {/if}
+        {/if}
+        <!-- the name outside its shape — under it, or moved from a thread: above it, beside it —; the count of an island under the name -->
+        <text class="name" x={spot.nameX} y={spot.nameY}>{spot.name}</text>
+        {#if spot.caption !== undefined}
+          <text class="count" x={spot.nameX} y={spot.countY}>{spot.caption}</text>
+        {/if}
+      {/snippet}
+      {#if operableNode(node)}
+        <g
+          class="node {node.kind}"
+          class:faded={node.faded}
+          class:dim={near !== null && !near.has(node.id)}
+          data-type={typed(node)}
+          data-hue={hue(node)}
+          role="button"
+          tabindex={node.id === tabstop?.id ? 0 : -1}
+          data-node={node.id}
+          aria-label={named(node)}
+          transform="translate({here.x} {here.y})"
+          onclick={() => open(node)}
+          onkeydown={keyed}
+          onpointerenter={() => (lit = node.id)}
+          onpointerleave={() => (lit = null)}
+          onfocus={() => (lit = node.id)}
+          onblur={() => (lit = null)}
+        >
+          {@render drawn()}
+        </g>
+      {:else}
+        <!-- the centre of a focus on an entity, or «+N»: named for a reader, and no button -->
+        <g
+          class="node {node.kind}"
+          class:faded={node.faded}
+          class:dim={near !== null && !near.has(node.id)}
+          data-type={typed(node)}
+          data-hue={hue(node)}
+          role="img"
+          aria-label={named(node)}
+          data-node={node.id}
+          transform="translate({here.x} {here.y})"
+        >
+          {@render drawn()}
+        </g>
       {/if}
-    {/snippet}
-    {#if operableNode(node)}
-      <g
-        class="node {node.kind}"
-        class:faded={node.faded}
-        data-type={typed(node)}
-        role="button"
-        tabindex={node.id === tabstop?.id ? 0 : -1}
-        data-node={node.id}
-        aria-label={named(node)}
-        transform="translate({spot.x} {spot.y})"
-        onclick={() => open(node)}
-        onkeydown={keyed}
-      >
-        {@render drawn()}
-      </g>
-    {:else}
-      <!-- the centre of a focus on an entity, or «+N»: named for a reader, and no button -->
-      <g
-        class="node {node.kind}"
-        class:faded={node.faded}
-        data-type={typed(node)}
-        role="img"
-        aria-label={named(node)}
-        data-node={node.id}
-        transform="translate({spot.x} {spot.y})"
-      >
-        {@render drawn()}
-      </g>
-    {/if}
-  {/each}
+    {/each}
+  </g>
 </svg>
+  <!-- the zoom for the keyboard: what the wheel and a pinch do -->
+  <div class="zoom" role="group" aria-label={t('map.zoom.label')}>
+    <button type="button" aria-label={t('map.zoom.in')} title={t('map.zoom.in')} onclick={() => zoomBy(1.4)}>+</button>
+    <button type="button" aria-label={t('map.zoom.out')} title={t('map.zoom.out')} onclick={() => zoomBy(1 / 1.4)}>−</button>
+    <button type="button" aria-label={t('map.zoom.reset')} title={t('map.zoom.reset')} onclick={() => zoomBy(null)}>⤢</button>
+  </div>
+</div>
 
 <style>
+  .mapbox {
+    position: relative;
+  }
   .map {
     display: block;
     width: 100%;
     height: auto;
     font-size: 12px;
     user-select: none;
+    touch-action: none;
+    cursor: grab;
+  }
+  .map:active {
+    cursor: grabbing;
   }
 
-  /* the thread between two nodes: solid while it holds, dashed when it no longer does */
+  /* the thread between two nodes: thin, solid while it holds, dashed when it no longer does; in the accent when it touches the node lit */
   .thread {
     stroke: var(--thread);
     stroke-width: 1;
   }
   .thread.faded {
     stroke-dasharray: 4 4;
+  }
+  .thread.touched {
+    stroke: var(--link);
+    stroke-width: 1.5;
   }
   .shared {
     fill: var(--muted);
@@ -309,7 +487,7 @@
      no part of what a reader or the eye must read */
   .glow-in {
     stop-color: var(--star);
-    stop-opacity: 0.16;
+    stop-opacity: 0.2;
   }
   .glow-out {
     stop-color: var(--star);
@@ -319,16 +497,49 @@
     stroke: none;
     pointer-events: none;
   }
-  .node circle,
-  .node rect {
-    fill: var(--surface);
-    stroke: var(--blue);
+  /* the room of a node: no ink — it takes the pointer, and shows a ring on hover and in the focus */
+  .node circle {
+    fill: transparent;
+    stroke: transparent;
     stroke-width: 1.5;
+    pointer-events: all;
   }
+  /* the point of light: a tag's own colour, an entity's too; the light of the sky for the rest */
+  .node .core {
+    fill: var(--star);
+    pointer-events: none;
+  }
+  .node[data-hue='1'] .core {
+    fill: var(--hue-1);
+  }
+  .node[data-hue='2'] .core {
+    fill: var(--hue-2);
+  }
+  .node[data-hue='3'] .core {
+    fill: var(--hue-3);
+  }
+  .node[data-hue='4'] .core {
+    fill: var(--hue-4);
+  }
+  .node[data-hue='5'] .core {
+    fill: var(--hue-5);
+  }
+  .node[data-hue='6'] .core {
+    fill: var(--hue-6);
+  }
+  /* a note is a point of the link's colour; the centre of a focus the accent, ringed */
+  .node.note .core {
+    fill: var(--link);
+  }
+  .node.center .core {
+    fill: var(--blue);
+  }
+  .node.center circle {
+    stroke: var(--line);
+  }
+
   /* every word of the map is written over a halo of the wash: a thread
-     that crosses a name is interrupted around its letters — the eye saw
-     «lavoro» and «Milano» cut through — and a bridge's count stands out
-     of its own thread */
+     that crosses a name is interrupted around its letters */
   .name,
   .count,
   .shared {
@@ -340,39 +551,23 @@
   .name {
     fill: var(--ink);
     text-anchor: middle;
+    font-weight: 500;
   }
   .count {
     fill: var(--muted);
     font-size: 11px;
     text-anchor: middle;
   }
-
-  /* the centre carries the ink, as the primary button does: its name is under it, in the ink of the page */
-  .node.center circle {
-    fill: var(--blue);
-    stroke: var(--star);
-  }
-  .node.center .name {
-    font-weight: 600;
-  }
-  /* an island by tag: a star in its disc — a tag is a name the person
-     gave, of no type. The disc is the tint of the sky, its rim the
-     thread's colour (seen on the wash), and the star at its heart the
-     light of the theme */
-  .node.island circle,
-  .node.island rect {
-    fill: var(--island);
-    stroke: var(--thread);
-    stroke-width: 1;
-  }
-  .node .core {
-    fill: var(--star);
-    pointer-events: none;
-  }
+  .node.center .name,
   .node.island .name {
     font-weight: 600;
   }
-  /* an island by type: its colour, a fill and a stroke, from the theme — told from the tags by its shape too */
+
+  /* an island by type: a frame of its colour, dashed, on a tint of it — told from the tags by its shape */
+  .node.island rect {
+    stroke-width: 1.3;
+    stroke-dasharray: 3 2.5;
+  }
   .node.island[data-type='fact'] rect {
     fill: var(--type-fact);
     stroke: var(--type-fact-stroke);
@@ -401,15 +596,11 @@
     fill: var(--type-note);
     stroke: var(--type-note-stroke);
   }
-  .node.note circle {
-    fill: var(--island);
-    stroke: var(--link);
-  }
   .node[role='img'] {
     cursor: default;
   }
   .node.more circle {
-    fill: var(--surface);
+    fill: transparent;
     stroke: var(--muted);
     stroke-dasharray: 3 2;
   }
@@ -417,26 +608,69 @@
     fill: var(--muted);
   }
 
-  /* what no longer holds: hollow, dashed, its name in the muted ink — 4.58:1 on the wash in
-      light and 7.47:1 in dark — never under an opacity, which undoes the contrast */
+  /* what no longer holds: hollow, dashed, its name in the muted ink — never under an opacity, which undoes the contrast */
   .node.faded circle,
   .node.faded rect {
     fill: var(--wash);
+    stroke: var(--muted);
     stroke-dasharray: 4 3;
   }
   .node.faded .name {
     fill: var(--muted);
   }
 
-  /* under the pointer, and in the focus: the ink, that no colour of a type is — 16.2:1 on the wash in light, 13.9:1 in dark */
+  /* a node lit, and what is not its neighbour: the names that are not the lit one's go quiet — by colour, never by light */
+  .lighting .node.dim .name {
+    fill: var(--muted);
+  }
+  .lighting .node.dim .halo {
+    display: none;
+  }
+
+  /* under the pointer, and in the focus: a ring around the room of the node */
   .node[role='button']:hover circle,
   .node[role='button']:hover rect {
     stroke: var(--link);
-    stroke-width: 3;
+    stroke-dasharray: none;
   }
   .node:focus-visible circle,
   .node:focus-visible rect {
     stroke: var(--blue);
-    stroke-width: 3.5;
+    stroke-width: 2.5;
+    stroke-dasharray: none;
+  }
+
+  /* the zoom for the keyboard: three quiet buttons in a corner of the sky */
+  .zoom {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .zoom button {
+    width: 28px;
+    height: 26px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .zoom button + button {
+    border-top: 1px solid var(--line);
+  }
+  .zoom button:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .zoom button:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
   }
 </style>

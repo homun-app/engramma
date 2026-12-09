@@ -31,6 +31,7 @@
   import Unreachable from './components/Unreachable.svelte';
   import { t, tCount } from './i18n';
   import { shortName } from './lib/graph';
+  import { tick } from 'svelte';
   import { navigate, router, type Route } from './router.svelte';
   import { groupsOf, inTheMenu, inView, visibleSections, type Section } from './sections';
   import { opened } from './opened.svelte';
@@ -98,6 +99,24 @@
     return opened.name === null ? section : t('app.title.withName', { name: shortName(opened.name), section });
   }
 
+  /** On a Mac the key is Command; elsewhere Control. */
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+  /** To the search, its box in the focus: from the box of the side, and from ⌘K / Ctrl+K anywhere. */
+  async function toSearch(): Promise<void> {
+    if (router.path !== '/search') router.go('/search');
+    await tick();
+    document.querySelector<HTMLInputElement>('#main input[type="search"]')?.focus();
+  }
+
+  /** ⌘K — Ctrl+K off a Mac —: the search, from anywhere, the way every tool of its kind has it. */
+  function jumped(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.altKey || event.shiftKey) return;
+    if (!(mac ? event.metaKey : event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+    event.preventDefault();
+    void toSearch();
+  }
+
   /** The main of the frame: bound once it is in the document. */
   let main: HTMLElement | undefined = $state();
 
@@ -133,6 +152,8 @@
   });
 </script>
 
+<svelte:window onkeydown={jumped} />
+
 {#if session.state === 'expired'}
   <Expired />
 {:else if session.state === 'unreachable'}
@@ -145,6 +166,13 @@
         <Mark />
         <span class="word" aria-hidden="true">Engramma</span>
       </a>
+      {#if session.state !== 'loading'}
+        <button type="button" class="jump" aria-label={t('app.jump.label')} aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'} onclick={() => void toSearch()}>
+          <Icon name="search" />
+          <span class="name">{t('app.jump')}</span>
+          <kbd aria-hidden="true">{mac ? '⌘K' : 'Ctrl K'}</kbd>
+        </button>
+      {/if}
       {#if session.state === 'loading'}
         <div class="ghost" aria-hidden="true"></div>
         <div class="ghost" aria-hidden="true"></div>
@@ -268,6 +296,30 @@
     color: var(--link);
     border: 1px solid var(--line);
   }
+  /* the way to the search: a box of the side, its key said in it */
+  .jump {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 2px 16px;
+    height: 30px;
+    padding: 0 8px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--muted);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .jump:hover {
+    border-color: color-mix(in srgb, var(--line) 50%, var(--muted));
+    color: var(--ink);
+  }
+  .jump:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 1px;
+  }
   .heading {
     margin: 0;
     padding: 4px 10px;
@@ -342,15 +394,34 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, #4cb782 22%, transparent);
   }
 
-  /* the page */
+  /* the page: its title is the bar on top of it — a line of 44, a hairline under it, held there as the page scrolls */
   .main {
     min-width: 0;
     box-sizing: border-box;
-    padding: 22px 32px 40px;
+    padding: 0 32px 40px;
     display: flex;
     flex-direction: column;
     gap: 14px;
     outline: none;
+  }
+
+  .main > :global(h1:first-child) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    height: 44px;
+    margin: 0 -32px 4px;
+    padding: 0 32px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .skeleton {
+    padding-top: 22px;
   }
 
   /* the skeleton */
@@ -398,7 +469,18 @@
       padding: 0;
     }
     .main {
-      padding: 16px;
+      padding: 0 16px 24px;
+    }
+    .main > :global(h1:first-child) {
+      margin: 0 -16px 4px;
+      padding: 0 16px;
+    }
+    .jump {
+      justify-content: center;
+      padding: 0;
+    }
+    .jump kbd {
+      display: none;
     }
   }
 </style>

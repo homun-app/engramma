@@ -54,6 +54,16 @@
   --thread: light-dark(#7a83c9, #5d6394);
   --wash: light-dark(#f4f5f9, #111216);
   --star: light-dark(#3b40b8, #e8eaff);
+  /* the light of a tag: each tag its own, among six, chosen by its name —
+    the same tag the same colour on every page. Each is 4:1 at least on the
+    wash, in both themes (`theme.test.ts`); the name beside it carries what
+    the colour cannot (WCAG 1.4.1) */
+  --hue-1: light-dark(#4c52c9, #8b91ff);
+  --hue-2: light-dark(#23874f, #4cb782);
+  --hue-3: light-dark(#a4620f, #e3a34a);
+  --hue-4: light-dark(#1f7aa8, #5bb3e0);
+  --hue-5: light-dark(#8f43a8, #c77ddb);
+  --hue-6: light-dark(#b23a36, #ec7a75);
 
   /* the seven types of a note, an island of the map each: a fill and a
     stroke. A person is the accent, a project green, a preference orange,

@@ -236,6 +236,20 @@ export function momentInWords(value: string): string {
 }
 
 /**
+ * How long ago a moment of the server was, in days, in the language in
+ * use — «today», «yesterday», «3 days ago» —, and its day past a month.
+ * A value that is no date is given back as it is.
+ */
+export function agoInWords(value: string, now: number = Date.now()): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const day = (time: number): number => Math.floor(time / 86_400_000);
+  const days = day(now) - day(date.getTime());
+  if (days < 0 || days > 30) return dayInWords(value);
+  return new Intl.RelativeTimeFormat(lang.current, { numeric: 'auto' }).format(-days, 'day');
+}
+
+/**
  * The sign that parts a whole from its fraction, in the language in use —
  * a dot or a comma: read from the language itself (`Intl`), never written
  * here.
