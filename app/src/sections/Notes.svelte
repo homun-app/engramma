@@ -24,7 +24,7 @@
       with the server's words, and offers to try again (`Read`,
       `Failed`): the notes of the address before are dropped — they
       answered another question —, and when the alert goes with the focus
-      it held, the title of the page takes it. A next page that fails says
+      inside it, the title of the page takes it. A next page that fails says
       it beside its way; an empty memory and an empty answer each say so.
       A row is the way to its note.
       The page is handed the query of its address and reads nothing else of
@@ -90,7 +90,7 @@
   /** The tags to choose among, and the types the memory holds: secondary calls, that fail alone. */
   let tags = $state<string[]>([]);
   let types = $state<string[]>([]);
-  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
   /** The pause of the assistant filter: the address is written in place a moment after the last letter. */
   const typing = new Typing((written) => set({ actor: written }));

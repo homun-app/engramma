@@ -747,7 +747,7 @@ describe('Decisions', () => {
     expect(server.asked).toEqual([REGISTRY(), withQuery(REGISTRY(), { since: '2026-12-04' })]);
   });
 
-  it('an alert that goes for a change of the address gives the focus it held to the title: every departure is told', async () => {
+  it('an alert that goes for a change of the address gives the focus inside it to the title: every departure is told', async () => {
     comeIn();
     const server = stubServer([
       [REGISTRY(), () => refused(500, 'ENGINE', 'the registry could not be read')],
@@ -762,7 +762,7 @@ describe('Decisions', () => {
     await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-04' } });
     await waitFor(() => expect(server.asked).toContain(withQuery(REGISTRY(), { since: '2026-12-04' })));
 
-    // the new address fails too — a new alert is heard —, and the focus the one before held went to the title, not to the body
+    // the new address fails too — a new alert is heard —, and the focus that was inside the one before went to the title, not to the body
     expect(await screen.findByRole('alert')).not.toBe(said);
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));

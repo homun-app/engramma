@@ -22,8 +22,7 @@
       Two limits are the page's. An alert stands directly in the page,
       never inside an `{#if}` of the page's that can change while it is
       shown: taken with a branch of the page's, it is gone before its
-      effect runs, and says nothing (the alert of the Search's list stands
-      in one: the Search says why). And a page that goes is not told: its
+      effect runs, and says nothing. And a page that goes is not told: its
       heading goes with it.
       The refusal of a WRITE is not this: its form stays, and its way is
       pressed again (`decisions/Bulk.svelte`).

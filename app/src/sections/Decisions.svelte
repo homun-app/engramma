@@ -23,7 +23,7 @@
       A read the server fails says so with its words, and offers to try
       again (`Read`, `Failed`): the registry of the address before is
       dropped — it answered another question —, and when the alert goes
-      with the focus it held, the title of the page takes it; the one the
+      with the focus inside it, the title of the page takes it; the one the
       page holds stays under the alert after a cancellation.
       Every write goes through the one shape of a write (`lib/write.ts`).
       The bulk cancellation is a part of its own (`decisions/Bulk.svelte`,
@@ -76,7 +76,7 @@
   const read = new Read(() => void readRegistry());
 
   let decisions = $state<Out['DecisionOut'][]>([]);
-  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
   /** The pause of the actor filter: the address is written in place a moment after the last letter. */
   const typing = new Typing((written) => set({ actor: written }));

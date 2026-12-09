@@ -273,9 +273,8 @@ two files.
   its node away, and a teardown runs when the nodes are gone). Two limits
   are the page's. An alert taken with a branch of the PAGE's goes before
   its effect runs and says nothing: an alert never stands under an `{#if}`
-  of the page's that can change while it is shown — the alert of the
-  Search's list is the one that cannot stand elsewhere, in its column. And
-  a page that goes is not told: its heading goes with it. A 404 of a note
+  of the page's that can change while it is shown. And a page that goes
+  is not told: its heading goes with it. A 404 of a note
   is a state, not a failure; the refusal of a write stays beside its form,
   whose way is pressed again.
 - **The lifecycle of a read is said once** (`src/lib/read.svelte.ts`): a `Read`

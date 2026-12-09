@@ -23,7 +23,7 @@
       A read the server fails says so with its words, and offers to try
       again (`Read`, `Failed`): the three primary reads share one alert —
       each fails alone, and the first of them is said —, and what the page
-      holds stays under it. When the alert goes with the focus it held,
+      holds stays under it. When the alert goes with the focus inside it,
       the title of the page takes it.
       The page is handed where it is: its section names the id of the page's
       search box, and nothing else of it is needed. The one thing it reads
@@ -103,7 +103,7 @@
   };
   /** What the one alert says: the words of the first read that failed, or nothing. */
   const failed = $derived(reads.overview.failed ?? reads.islands.failed ?? reads.proposals.failed);
-  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
   /** A secondary call that fails says nothing: its part is taken away, never the page. */
   const quiet = (): void => undefined;
@@ -153,7 +153,7 @@
     );
   }
 
-  /** «Try again»: the three primary reads are asked again — the same addresses. An alert goes when its read lands, and the focus it held goes to the title of the page; a read that fails again keeps it there. */
+  /** «Try again»: the three primary reads are asked again — the same addresses. An alert goes when its read lands, and the focus inside it goes to the title of the page; a read that fails again keeps it there. */
   function again(): void {
     for (const read of Object.values(reads)) read.again();
   }

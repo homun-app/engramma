@@ -26,7 +26,7 @@
       A read the server fails says so with its words, and offers to try
       again (`Read`, `Failed`): a first one shows the alert alone; the one
       that follows a decision leaves the rows under it, and the place. The
-      alert says when it goes with the focus it held, and the place is
+      alert says when it goes with the focus inside it, and the place is
       kept then too: the row that keeps it, else the title of the page.
       An empty queue says so, and names no key: there is nothing to act
       on. -->
@@ -60,7 +60,7 @@
   let proposals = $state<Out['ProposalOut'][]>([]);
   /** The read of the queue: whether it failed and why, whether an answer is held, and the way out (`lib/read.svelte.ts`). */
   const read = new Read(() => void readProposals());
-  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it, and no row is waited for. */
+  /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it, and no row is waited for. */
   let title = $state<HTMLHeadingElement>();
   /** Where the shortcuts are: the item they act on. The first, until the person moves. */
   let current = $state(0);
@@ -142,12 +142,12 @@
   }
 
   /**
-   * The alert of a failed read held the focus — on «Try again» — and is
-   * going: the place is kept, as after a good re-read. Nothing is waited
-   * for: the title of the page takes the focus. The row that held it when
-   * its decision was taken is still there — its decision was refused —:
-   * the focus goes back to it. It left: the effect below carries the
-   * focus to the row that took its place.
+   * The alert of a failed read is going with the focus inside it — on
+   * «Try again» —: the place is kept, as after a good re-read. Nothing is
+   * waited for: the title of the page takes the focus. The row that held
+   * it when its decision was taken is still there — its decision was
+   * refused —: the focus goes back to it. It left: the effect below
+   * carries the focus to the row that took its place.
    */
   function keepThePlace(): void {
     const waited = held;

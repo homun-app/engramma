@@ -253,7 +253,7 @@ describe('the Search', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(askedOf(server, cellPath(paths.search))).toEqual([asked, asked]);
     expect(server.asked).toHaveLength(2);
-    // and the focus went to the title of the page: the alert that held it is gone
+    // and the focus went to the title of the page: the alert it was inside is gone
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.getAttribute('tabindex')).toBe('-1');
     expect(document.activeElement).toBe(heading);
@@ -400,6 +400,25 @@ describe('the Search', () => {
     await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.activeElement).toBe(box);
+    view.unmount();
+  });
+
+  it('the column leaves on a change of the address with the focus on its «Try again»: the focus goes to the title too — every departure is the page’s', async () => {
+    comeIn();
+    stubServer([
+      [withQuery(cellPath(paths.notes), { tag: 'orione', limit: 40 }), () => refused(500, 'ENGINE', 'the notes of the tag could not be read')],
+      ...memory(),
+    ]);
+    const view = render(Search, { query: { island: 'tag:orione' } });
+    const column = await screen.findByRole('complementary', { name: 'Notes with the tag orione' });
+    within(column).getByRole('button', { name: 'Try again' }).focus();
+
+    // the way back to the whole memory: the address changes, and the column leaves with its alert
+    await view.rerender({ query: {} });
+    await screen.findByRole('group', { name: /^Map of the memory\./ });
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     view.unmount();
   });
 

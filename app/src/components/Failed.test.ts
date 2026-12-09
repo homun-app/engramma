@@ -72,7 +72,7 @@ describe('the alert of a failed read', () => {
     expect(onGone).not.toHaveBeenCalled();
   });
 
-  it('says the page when it goes with the focus it held — and says nothing when the focus is elsewhere', async () => {
+  it('says the page when it goes with the focus inside it — and says nothing when the focus is elsewhere', async () => {
     const onGone = vi.fn();
     const words = { title: 'The queue could not be read.', message: 'the engine could not read the queue' };
     const show = (): ReturnType<typeof render> => render(Failed, { ...words, again: () => undefined, onGone });

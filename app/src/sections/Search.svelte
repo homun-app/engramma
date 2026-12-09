@@ -30,12 +30,11 @@
       again (`Read`, `Failed`) — the map's alone, or the list's alone under
       a map that was drawn. Every read follows a change of the address:
       what was shown before answered another address, and is dropped. When
-      an alert goes with the focus it held, the title of the page takes it
-      — and when an ANSWER takes the list's column away with its alert, the
-      page asks the document first (`columnLeaves`): the alert inside it
-      is gone with the column before its own effect runs. A change of the
-      address that takes the column away with it is not told (the
-      template says so, at the alert).
+      an alert goes with the focus inside it, the title of the page takes
+      it. The alert of the list stands in the column, under a branch of
+      the page's, where it cannot say it is going (`Failed.svelte`): the
+      page asks the document for its column itself, before the DOM
+      updates, whenever the column is about to leave (`columnStands`).
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and the requests before are aborted when the address changes: a late
@@ -120,7 +119,7 @@
   const list = new Read(() => void readAddress());
   /** The focuses walked, the last the one in view: the crumbs. */
   let chain = $state<string[]>([]);
-  /** The title of the page: it takes the focus when an alert of a failed read goes while it held it. */
+  /** The title of the page: it takes the focus when an alert of a failed read goes with the focus inside it, and when the column of the list leaves with it. */
   let title = $state<HTMLHeadingElement>();
   /** The column of the list beside the map, while it is in the document. */
   let column = $state<HTMLElement>();
@@ -169,6 +168,14 @@
   /** Whether the list stands beside the map: when there are notes to read, or why they could not be. Never an empty column. */
   const listed = $derived(notes.length > 0 || list.failed !== null);
   /**
+   * Whether the column of the list stands in the document: the map's
+   * alert is not taking the place of the stage, and the list stands. The
+   * template draws the column by it, and the effect below asks the
+   * document by it — ONE spelling, so that a guard added tomorrow is
+   * known to both.
+   */
+  const columnStands = $derived(map.failed === null && listed);
+  /**
    * The name of the island opened, as the page says it: a tag as the
    * person wrote it; a type in the words of the page — the plural, as
    * the map names its island: an island is a group, whatever it holds.
@@ -187,21 +194,6 @@
     if (value === undefined) return null;
     const at = new Date(value);
     return Number.isNaN(at.getTime()) ? null : at;
-  }
-
-  /**
-   * The column of the list is about to leave WITH its alert — a retried
-   * read of the list that lands with no notes, or the map's read failing
-   * and its alert taking the place of the stage — and the focus may be on
-   * that alert. The alert cannot say it: an alert taken with a branch of
-   * the PAGE's is gone before its effect runs (`Failed.svelte`), and
-   * Svelte gives «before the DOM updates» to an alert's own block alone.
-   * So the PAGE asks the document here, BEFORE the state changes and the
-   * column goes with its nodes: the focus inside it goes to the title, as
-   * it does when an alert says the page itself.
-   */
-  function columnLeaves(): void {
-    if (column?.contains(document.activeElement)) title?.focus();
   }
 
   /** The islands of the memory, from far. */
@@ -242,18 +234,12 @@
           walk = { entity, out };
           map.land();
         },
-        // the map's alert takes the place of the stage, and the column with it
-        (why) => {
-          columnLeaves();
-          map.fail(why);
-        },
+        map.fail,
       ),
       load(
         requests.begin('story'),
         (signal) => api.get(withQuery(cellPath(paths.timeline), { entity }), { signal }),
         (out) => {
-          // the notes about the entity are none: the column leaves with its alert
-          if (out.notes.length === 0) columnLeaves();
           story = { entity, out };
           list.land();
         },
@@ -281,8 +267,6 @@
           { signal },
         ),
       (out) => {
-        // the island holds no note: the column leaves with its alert
-        if (out.notes.length === 0) columnLeaves();
         page = { island: id, out };
         list.land();
         map.land();
@@ -290,7 +274,7 @@
       (why) => {
         page = { island: id, out: { notes: [], next_cursor: null } };
         list.fail(why);
-        map.answered = true;
+        map.land();
       },
     );
   }
@@ -318,6 +302,15 @@
     list.begin();
     void readAddress();
     return () => requests.abort();
+  });
+
+  // before the DOM updates: the column is about to leave — with a branch of the page's, its alert
+  // inside it — and the focus may be inside it. An alert taken with a branch of the page's is gone
+  // before its own effect runs and says nothing (`Failed.svelte`): so the page asks the document
+  // for its COLUMN, in an effect created before every block of the template. Untracked: where the
+  // focus goes is no dependency of the question
+  $effect.pre(() => {
+    if (!columnStands && column?.contains(document.activeElement)) untrack(() => title?.focus());
   });
 
   // the crumbs: a focus already on the way cuts it where it stands — the person went Back, or chose a crumb; a new one is appended
@@ -417,7 +410,7 @@
 
 <!-- the map's alert takes the place of the stage -->
 {#if map.failed === null}
-  <div class="stage" class:solo={!listed}>
+  <div class="stage" class:solo={!columnStands}>
     <div class="canvas">
       {#if drawn}
         <MemoryMap
@@ -437,7 +430,7 @@
         <Timeline {at} onChange={travel} {from} />
       {/if}
     </div>
-    {#if listed}
+    {#if columnStands}
       <aside class="list" aria-label={listName} bind:this={column}>
         <h2>
           {#if way === 'island' && opened}
@@ -449,7 +442,7 @@
             {t('search.answer')}
           {/if}
         </h2>
-        <!-- in its column, which is the page's: when the column goes with it, the alert says nothing — an alert taken with a branch of the page's is gone before its effect runs (`Failed.svelte`) —, so at the two landings that take the column away the page asks the document first (`columnLeaves`); a change of the address that takes it away is not told -->
+        <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
         <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
         {#if list.failed === null}
           <ul aria-label={listName}>

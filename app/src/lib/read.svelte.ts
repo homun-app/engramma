@@ -20,8 +20,8 @@
 // requests (`lib/requests.ts`) — and the content it holds, the rows, the
 // article. What it stops spelling is the bookkeeping of a failure and its
 // way out. The alert itself is `components/Failed.svelte`, which says when
-// it goes with the focus it held: the page moves that focus where its rule
-// says, to its heading as a rule.
+// it goes with the focus inside it: the page moves that focus where its
+// rule says, to its heading as a rule.
 
 /**
  * A read of a page, from its beginning to its answer: whether it failed

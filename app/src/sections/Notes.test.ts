@@ -412,7 +412,7 @@ describe('the Notes', () => {
     expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'Gaia' }), withQuery(NOTES(), { actor: 'Gaia' })]);
   });
 
-  it('an alert that goes for a change of the address gives the focus it held to the title: every departure is told', async () => {
+  it('an alert that goes for a change of the address gives the focus inside it to the title: every departure is told', async () => {
     comeIn();
     let readings = 0;
     const server = stubServer([
@@ -430,7 +430,7 @@ describe('the Notes', () => {
     await fireEvent.input(actor, { target: { value: 'Gaia' } });
     await fireEvent.submit(actor.closest('form')!);
 
-    // the new address is asked and answered: the alert is gone, and the focus the one before held went to the title, not to the body
+    // the new address is asked and answered: the alert is gone, and the focus that was inside the one before went to the title, not to the body
     expect(await screen.findByRole('list', { name: 'The notes' })).toBeTruthy();
     expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'Gaia' })]);
     expect(screen.queryByRole('alert')).toBeNull();

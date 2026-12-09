@@ -33,7 +33,7 @@
       again (`Read`, `Failed`): a first read shows the alert alone; the
       reading that follows a restore leaves the article under it — the
       write happened, and its status is said all the same. When the alert
-      goes with the focus it held, the title of the page takes it.
+      goes with the focus inside it, the title of the page takes it.
       Another note at the same page is read again: the id decides. The
       name of the note is told to the frame (`opened`): the title of the
       tab carries it.
@@ -79,7 +79,7 @@
   let detail = $state<Out['NoteDetailOut'] | null>(null);
   /** Why the note is not there (404): the server's words, in English — a state, not a failure. */
   let missing = $state<string | null>(null);
-  /** The title of the page: it takes the focus when the alert of a failed read goes while it held it. */
+  /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
   /** The version whose restore is asked about, if any. */
   let asking = $state<number | null>(null);
