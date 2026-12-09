@@ -19,8 +19,10 @@
 // middle — and nothing of its own keeps time: the integrator is ours, run
 // to its end at once. No timer is started, not even one stopped in the
 // same task; nothing is left on the main thread; and the same graph gives
-// the same positions in a test and in the page (the source of chance is
-// seeded here). The map derives the positions from the graph, so they are
+// the same positions in a test and in the page — in every engine: the
+// arithmetic here is `+ − × ÷` and `Math.sqrt`, which all give equal, and
+// no trigonometry (`settle.ts`; a tripwire of `source.test.ts` holds the
+// folder to it). The map derives the positions from the graph, so they are
 // found again when it changes.
 //
 // A graph with a centre — a walk, an island opened — is drawn in BANDS,
@@ -75,7 +77,7 @@ import {
   type Measured,
   type PlacedNode,
 } from './shape';
-import { GOLDEN, held, settle, type AnyForce, type Held, type Thread } from './settle';
+import { held, spiral, settle, type AnyForce, type Held, type Thread } from './settle';
 
 // the door the callers go in by: what `Map.svelte` and the tests import from `lib/layout`, as they always did
 export { textWidth } from './estimate';
@@ -163,7 +165,7 @@ function bands(nodes: Measured[]): Map<number, Band> {
   const drawn = new Map<number, Band>();
   let inner = FIRST_BAND;
   for (const [depth, room] of [...depths].sort(([a], [b]) => a - b)) {
-    const outer = Math.sqrt(inner ** 2 + room / (PACKED * Math.PI * STRETCH));
+    const outer = Math.sqrt(inner * inner + room / (PACKED * Math.PI * STRETCH));
     drawn.set(depth, { inner, outer });
     inner = outer + GAP_BAND;
   }
@@ -183,7 +185,7 @@ function bandForce(nodes: Held[], bands: ReadonlyMap<number, Band>, box: { width
       if (!band) continue;
       const ux = ((node.x ?? 0) - box.width / 2) / STRETCH;
       const uy = (node.y ?? 0) - box.height / 2;
-      const at = Math.hypot(ux, uy) || 1;
+      const at = Math.sqrt(ux * ux + uy * uy) || 1;
       const nx = ux / at;
       const ny = uy / at;
       const vx = node.vx ?? 0;
@@ -253,9 +255,11 @@ export function labelSpot(
     x: thread.x1 + (thread.x2 - thread.x1) * share,
     y: thread.y1 + (thread.y2 - thread.y1) * share - THREAD_BASE,
   });
+  const along = thread.x2 - thread.x1;
+  const down = thread.y2 - thread.y1;
+  const length = Math.sqrt(along * along + down * down) || 1;
   // the way beside the thread: its normal, and how far — the count's near edge a hair off the thread
-  const length = Math.hypot(thread.x2 - thread.x1, thread.y2 - thread.y1) || 1;
-  const beside = { x: -(thread.y2 - thread.y1) / length, y: (thread.x2 - thread.x1) / length };
+  const beside = { x: -down / length, y: along / length };
   const off = half + 3;
   const places = [
     ...ALONG.map((share) => ({ share, side: 0 })),
@@ -317,20 +321,20 @@ export function layout(graph: Graph): Layout {
   ];
   if (drawn) {
     forces.push(bandForce(heldNodes, drawn, box));
-    // every depth starts where it will stay: on its band, its nodes a space apart
-    const ofDepth = new Map<number, number>();
-    for (const node of heldNodes) ofDepth.set(node.depth ?? 0, (ofDepth.get(node.depth ?? 0) ?? 0) + 1);
-    const started = new Map<number, number>();
+    // every depth starts where it will stay: on its band, its nodes a golden turn apart; and a depth starts a turn after the one before, so two bands do not line up
+    const facing = new Map<number, () => [number, number]>();
+    for (const depth of drawn.keys()) {
+      const turn = spiral();
+      for (let k = 0; k < depth; k++) turn();
+      facing.set(depth, turn);
+    }
     for (const node of heldNodes) {
-      const depth = node.depth ?? 0;
-      const band = drawn.get(depth);
+      const band = drawn.get(node.depth ?? 0);
       if (!band) continue;
-      const at = started.get(depth) ?? 0;
-      started.set(depth, at + 1);
-      const angle = (at / (ofDepth.get(depth) ?? 1)) * 2 * Math.PI + depth * GOLDEN;
+      const [dx, dy] = facing.get(node.depth ?? 0)!();
       const middle = (band.inner + band.outer) / 2;
-      node.x = cx + Math.cos(angle) * middle * STRETCH;
-      node.y = cy + Math.sin(angle) * middle;
+      node.x = cx + dx * middle * STRETCH;
+      node.y = cy + dy * middle;
     }
   }
   // the walls answer last, after every force has pushed

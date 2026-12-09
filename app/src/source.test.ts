@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Three tripwires, each reading the sources as Vite hands them to a test.
+// Four tripwires, each reading the sources as Vite hands them to a test.
 // The one cell the server serves is read where the server says it — the
 // `cell` of the capabilities — and never written by hand: a test reads
 // every file under `src` and finds the address written by hand in none.
@@ -9,7 +9,10 @@
 // written once, in `theme.css`: a test reads the `<style>` of every
 // component and finds none of them there — a page uses the class, and
 // never copies the rule. And the text of the network is hostile: no file
-// under `src` hands any of it to Svelte as markup.
+// under `src` hands any of it to Svelte as markup. And the layout
+// promises the same positions in every engine: its arithmetic is the
+// kind every engine gives equal, and no file of it calls what does not
+// — the trigonometry, the powers, `hypot` (`lib/layout/settle.ts`).
 
 import { expect, it } from 'vitest';
 
@@ -82,4 +85,35 @@ const MARKUP = '{' + '@html';
 it('no file hands markup to Svelte: the text of the network enters the page as text', () => {
   const offenders = Object.entries(files).filter(([, source]) => source.includes(MARKUP)).map(([path]) => path);
   expect(offenders).toEqual([]);
+});
+
+/**
+ * What no engine promises equal to another: the trigonometry, the powers
+ * (the operator too), the logarithms, `hypot`. `+ − × ÷`, `Math.sqrt`,
+ * `Math.abs`, the min and the max and the rounding — every engine gives
+ * those equal, and the layout is written with them alone, so a test and
+ * the page lay one graph out the same (measured 2026-12-09: Node 24 and
+ * Chrome 159 answer `cos`, `sin`, `atan2`, `exp` and `log` with different
+ * bits, and gave two maps of the same islands).
+ */
+const NOT_PROMISED = /Math\.(?:cos|sin|tan|acos|asin|atan|atan2|exp|log|pow|hypot|cbrt|random)\(|\*\*/g;
+
+/** A source without its comments — a comment may name what the code gave up. */
+function code(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+}
+
+it('the_arithmetic_of_the_layout_is_the_kind_every_engine_gives_equal', () => {
+  // the reading itself: a comment is left out, and a call is found
+  const sample = '// Math.cos(x)\n/* Math.sin(x) */\nconst a = Math.sqrt(2); // a ** b\n';
+  expect(code(sample)).toBe('\n\nconst a = Math.sqrt(2); \n');
+  expect(code(sample).match(NOT_PROMISED)).toBeNull();
+  expect(code('const t = Math.cos(angle) ** 2;').match(NOT_PROMISED)!.slice(0, 2)).toEqual(['Math.cos(', '**']);
+
+  // the layout, and the builders of the graph it is handed — its tests are not held: a test of geometry may call what it likes
+  const laid = Object.entries(files).filter(([path]) => (!path.endsWith('.test.ts') && /^\.\/lib\/layout\/[^/]+\.ts$/.test(path)) || path === './lib/graph.ts');
+  expect(laid.map(([path]) => path)).toEqual(expect.arrayContaining(['./lib/layout/index.ts', './lib/layout/settle.ts', './lib/layout/names.ts', './lib/graph.ts']));
+  for (const [path, source] of laid) {
+    expect(code(source).match(NOT_PROMISED), path).toBeNull();
+  }
 });

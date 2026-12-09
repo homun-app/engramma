@@ -35,10 +35,11 @@
 //
 // What it costs (Node 24, measured 2026-12-09, under `nice`): half a
 // millisecond on the largest walk — three depths of forty, a hundred and
-// twenty-four nodes and as many threads —, beside the 66 the layout
-// takes; 1.6 ms on a search of forty, of 48; and under a quarter of a
-// millisecond on the islands of thirty-one, of 10. A place is asked of
-// at most four sides, each against every shape, every label and every
+// twenty-four nodes and as many threads —, 1.6 ms on a search of forty,
+// and under a quarter of a millisecond on the islands of thirty-one. The
+// layouts themselves take 43, 53 and 21 ms there (measured again with the
+// arithmetic of `settle.ts`, which moved them). A place is asked of at
+// most four sides, each against every shape, every label and every
 // thread — segments times boxes.
 
 import { edge } from './frame';
@@ -159,7 +160,9 @@ function overlap(a: Box, b: Box, hair: number): boolean {
 
 /** Whether the shape of a node meets a box: the distance from the node's centre to the box is under its half-side, the hair over it. */
 function over(x: number, y: number, half: number, box: Box, hair: number): boolean {
-  return Math.hypot(Math.max(box.x1 - x, 0, x - box.x2), Math.max(box.y1 - y, 0, y - box.y2)) < half + hair;
+  const dx = Math.max(box.x1 - x, 0, x - box.x2);
+  const dy = Math.max(box.y1 - y, 0, y - box.y2);
+  return Math.sqrt(dx * dx + dy * dy) < half + hair;
 }
 
 /** A node as the pass reads it: where the forces left it, and what its shape and its label take. */
@@ -249,7 +252,9 @@ export function clear(nodes: Named[], threads: Segment[], box: { width: number; 
  * touches the margin of a label is not cut.
  */
 export function gaps(thread: Segment, labels: readonly Box[]): Segment[] {
-  const length = Math.hypot(thread.x2 - thread.x1, thread.y2 - thread.y1);
+  const along = thread.x2 - thread.x1;
+  const down = thread.y2 - thread.y1;
+  const length = Math.sqrt(along * along + down * down);
   const cuts: [number, number][] = [];
   for (const label of labels) {
     const within = through(thread, label, CLIP);
@@ -290,5 +295,5 @@ export function parts(thread: Segment, cut: readonly Segment[] = []): Segment[] 
     y = gap.y2;
   }
   drawn.push({ x1: x, y1: y, x2: thread.x2, y2: thread.y2 });
-  return drawn.filter((part) => Math.hypot(part.x2 - part.x1, part.y2 - part.y1) >= TINY);
+  return drawn.filter(({ x1, y1, x2, y2 }) => Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)) >= TINY);
 }

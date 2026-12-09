@@ -20,11 +20,35 @@ import type { GraphLink, GraphNode } from '../graph';
    hundred ticks move a node by a fraction of a pixel and cost as much as
    all the ones before), how the steps shrink, how a velocity is damped. */
 const ALPHA_MIN = 0.01;
-const ALPHA_DECAY = 1 - 0.001 ** (1 / 300);
+/** d3's: `1 - 0.001 ** (1 / 300)`, written as the number it is — a power is not promised equal from one engine to the next. */
+const ALPHA_DECAY = 0.02276277904418933;
 const VELOCITY_DECAY = 0.6;
 
 /** The golden angle: two bands start a turn apart, so their nodes do not line up. */
 export const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+/** Its cosine and its sine, as numbers: a turn of the golden angle is a multiplication by these. */
+const TURN_X = -0.73736887807831974;
+const TURN_Y = 0.67549029426152385;
+
+/**
+ * The spiral of the first positions, a unit vector at a time: the first
+ * is `(1, 0)`, each after it a golden turn further. A multiplication and
+ * no trigonometry — `Math.cos` and `Math.sin` do not give the same bits
+ * in every engine (measured: Node 24 and Chrome 159 differ), and the
+ * first place of one node is enough to give two layouts of one graph.
+ * The arithmetic here is the kind every engine gives equal: `+ − × ÷`
+ * and `Math.sqrt`.
+ */
+export function spiral(): () => [number, number] {
+  let x = 1;
+  let y = 0;
+  return () => {
+    const now: [number, number] = [x, y];
+    x = now[0] * TURN_X - now[1] * TURN_Y;
+    y = now[0] * TURN_Y + now[1] * TURN_X;
+    return now;
+  };
+}
 
 /** A node while the forces hold it: its place is theirs to move. */
 export type Held = GraphNode & SimulationNodeDatum;
@@ -44,13 +68,15 @@ export type AnyForce = Force<Held, SimulationLinkDatum<Held>>;
  * the positions.
  */
 export function settle(nodes: Held[], forces: AnyForce[], random: () => number): void {
+  // a node nobody placed: d3's spiral, the same at every index — a golden turn an index, placed or not
+  const turn = spiral();
   for (const [index, node] of nodes.entries()) {
+    const [dx, dy] = turn();
     node.index = index;
     if (node.fx !== null && node.fx !== undefined) node.x = node.fx;
     if (node.fy !== null && node.fy !== undefined) node.y = node.fy;
-    // a node nobody placed: d3's spiral, the same at every index
-    node.x ??= 10 * Math.sqrt(0.5 + index) * Math.cos(index * GOLDEN);
-    node.y ??= 10 * Math.sqrt(0.5 + index) * Math.sin(index * GOLDEN);
+    node.x ??= 10 * Math.sqrt(0.5 + index) * dx;
+    node.y ??= 10 * Math.sqrt(0.5 + index) * dy;
     node.vx ??= 0;
     node.vy ??= 0;
   }

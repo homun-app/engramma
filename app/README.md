@@ -464,7 +464,17 @@ two files — the order, and the test that goes red on a stale copy, are under
   d3-selection, no d3-zoom, not its simulation — and the integrator of `tick()` is
   ours (`src/lib/layout/`): the layout runs to its end at once, no timer is
   started and none is left on the main thread (a test under a fake clock holds it),
-  and the same graph gives the same positions. The map is ONE stop of the keyboard:
+  and the same graph gives the same positions — in a test and in the page, in
+  every engine. The layout's arithmetic is `+ − × ÷` and `Math.sqrt`, the kind
+  every engine gives equal; its first positions come from a spiral turned by two
+  constants (`spiral`, `settle.ts`), never from `Math.cos`, and a tripwire of
+  `src/source.test.ts` holds every file of the layout to it. Measured
+  2026-12-09: Node 24 and Chrome 159 answer `cos`, `sin`, `atan2`, `exp` and
+  `log` with different bits, and laid the same islands out two ways; with this
+  arithmetic they give the same map — the islands in two languages and a focus of
+  two steps, node for node. One limit is named: the graphemes of a name are the
+  engine's to count (`Intl.Segmenter`), and a name two engines cut differently is
+  the one case the promise does not cover. The map is ONE stop of the keyboard:
   the node that holds the stop is the centre (or the first node), the arrow keys
   move it to the nearest node on that side, Home and End to the first and the last,
   Enter and Space open as a click does; the list beside stays the keyboard's way to
@@ -541,9 +551,10 @@ two files — the order, and the test that goes red on a stale copy, are under
   box, two units around it, and taken up again where it leaves it (`gaps`;
   `parts` hands the page what is left): the name sits in a gap of the thread.
   On the largest graphs most crossed names are hemmed, a hub having a thread
-  on every side — on the walk of three depths of forty, 40 names moved and 98
-  of 120 threads are cut —; on the graphs a person reads every day few are — a
-  focus of eleven: six names moved, no thread cut. The halo of the wash stays
+  on every side — on the walk of three depths of forty, 42 names moved and 97
+  of 120 threads are cut (measured 2026-12-09, with the arithmetic of
+  `settle.ts`) —; on the graphs a person reads every day few are — a focus of
+  eleven: four names moved, one thread cut. The halo of the wash stays
   under every word (`paint-order`), for a thread that only comes close.
 - **An island by type is a rounded square, by tag a circle**: told apart by
   shape, never by colour alone (WCAG 1.4.1). Each of the seven types has a
