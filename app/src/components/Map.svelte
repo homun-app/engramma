@@ -33,7 +33,9 @@
        layout moved it from a thread that crossed it — above the shape, or
        beside it (`nameX`, `nameY`). And no thread is drawn through a
        name: one that crosses a label which could not move is cut around
-       it, and the page draws the parts it is given (`parts`). The halo of
+       it, and the page draws the parts it is given (`parts`). Nor through
+       the count a bridge carries: the threads of the other bridges are cut
+       at its box, and its own is not — the count sits on it. The halo of
        the wash stays under every word, for a thread that only comes
        close.
        Colours come from the theme through classes; a position is
@@ -186,7 +188,7 @@
   bind:this={svg}
 >
   {#each laid.links as link, at (`${link.from}|${link.to}|${at}`)}
-    <!-- the thread as the layout gives it: whole, or in parts around a name that could not move -->
+    <!-- the thread as the layout gives it: whole, or in parts around a name that could not move and the count of another bridge -->
     {#each parts(link, link.gaps) as part, n (n)}
       <line
         class="thread"

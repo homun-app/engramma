@@ -55,7 +55,9 @@
 // under a name. After the boxes are parted and before the nodes are
 // rounded, one pass moves a label whose place a thread crosses — above
 // the shape, or beside it — and cuts the threads that cross a label
-// which could not move: no thread is drawn through a name.
+// which could not move: no thread is drawn through a name. The COUNT of
+// a bridge is a label too: the threads of the other bridges are cut at
+// its box, the same margin — its own is not, the count sits on it.
 //
 // The DOM is Svelte's: no d3-selection, no d3-zoom — this module knows
 // numbers alone, and no language: the words a node shows are the page's.
@@ -65,7 +67,7 @@ import type { Graph } from '../graph';
 import { collide, ghosts, inside, part } from './collide';
 import { textWidth } from './estimate';
 import { HEIGHT, STRETCH, WIDTH, edge, round, theBox, theView, type Band, type View } from './frame';
-import { clear, gaps, labelled, type Segment } from './names';
+import { clear, cutAt, gaps, labelled, type Segment } from './names';
 import {
   COUNT_LINE,
   HAIR,
@@ -83,7 +85,7 @@ import { held, spiral, settle, type AnyForce, type Held, type Thread } from './s
 export { textWidth } from './estimate';
 export { HEIGHT, LEAST_VIEW, RATIO, STRETCH, WIDEST, WIDTH, type View } from './frame';
 export { CORNER, ISLAND_LEAST, ISLAND_MOST, THREAD_BASE, radius, type Box, type PlacedNode, type Side } from './shape';
-export { CLIP, clear, gaps, labelled, parts, type Cleared, type Labelled, type Named, type Segment } from './names';
+export { CLIP, clear, cutAt, gaps, labelled, parts, type Cleared, type Labelled, type Named, type Segment } from './names';
 
 /** How far from the middle the first band begins. */
 const FIRST_BAND = 80;
@@ -118,9 +120,9 @@ export interface PlacedLink {
   label?: { text: string; x: number; y: number };
   /**
    * What is NOT drawn of the thread: the parts of it inside the labels
-   * that could not move, a margin around each (`names.ts`), in the order
-   * of the thread. The thread is whole in `x1…y2`; `parts` says what the
-   * page draws.
+   * that could not move and inside the counts of the OTHER bridges, a
+   * margin around each (`names.ts`), in the order of the thread. The
+   * thread is whole in `x1…y2`; `parts` says what the page draws.
    */
   gaps?: Segment[];
 }
@@ -224,7 +226,8 @@ const shared = (a: Box, b: Box): number =>
 /**
  * What a link's count covers where it is written — its text, 11 units,
  * from nine above its baseline to three under it: what the counts written
- * after it keep off, as they keep off the ink of the nodes.
+ * after it keep off, as they keep off the ink of the nodes — and what the
+ * threads of the other bridges are cut at (`gaps`).
  */
 const covers = (spot: { x: number; y: number }, text: string): Box => {
   const half = textWidth(text, THREAD_PX) / 2 + 1;
@@ -244,11 +247,23 @@ const covers = (spot: { x: number; y: number }, text: string): Box => {
  * for it. And a count already written is ink to the ones after it: two
  * bridges whose threads cross had their counts on one place, and «1»
  * over «1» read as one.
+ *
+ * A place is FREE when no thread of ANOTHER bridge (`others`) is cut at
+ * it too (`cutAt`): a count in the gap of a thread reads as that
+ * thread's — the eye took «1» for the count of the bridge it did not
+ * belong to. So the count moves along its own thread to the first place
+ * free of both. HEMMED IN — every place over nothing is met, as where two
+ * bridges leave one island side by side —, it keeps, among those places,
+ * the one where the fewest threads are cut, as a name keeps the place
+ * its threads cross the least (`names.ts`); and there the threads are cut
+ * around it (`gaps`). A place over ink is never taken for a free one:
+ * «3» on «3 note» is the worse reading.
  */
 export function labelSpot(
   thread: { x1: number; y1: number; x2: number; y2: number },
   text: string,
   ink: Box[],
+  others: Segment[] = [],
 ): { x: number; y: number } {
   const half = textWidth(text, THREAD_PX) / 2 + 1;
   const at = (share: number): { x: number; y: number } => ({
@@ -265,16 +280,41 @@ export function labelSpot(
     ...ALONG.map((share) => ({ share, side: 0 })),
     ...BESIDE.flatMap((share) => [1, -1].map((side) => ({ share, side }))),
   ];
+  // over no ink and met — hemmed in: the place where the fewest threads of other bridges are cut, the first of equals
+  let met: { spot: { x: number; y: number }; cuts: number } | undefined;
+  // the place over the least ink, when every place is over something
   let best = { spot: at(ALONG[0]!), over: Infinity };
   for (const { share, side } of places) {
     const on = at(share);
     const spot = side === 0 ? on : { x: on.x + beside.x * side * off, y: on.y + beside.y * side * off };
     const written = covers(spot, text);
     const over = ink.reduce((sum, box) => sum + shared(written, box), 0);
-    if (over === 0) return { x: round(spot.x), y: round(spot.y) };
-    if (over < best.over) best = { spot, over };
+    if (over > 0) {
+      if (over < best.over) best = { spot, over };
+      continue;
+    }
+    const cuts = others.reduce((sum, other) => sum + Number(cutAt(other, written)), 0);
+    if (cuts === 0) return { x: round(spot.x), y: round(spot.y) };
+    if (met === undefined || cuts < met.cuts) met = { spot, cuts };
   }
-  return { x: round(best.spot.x), y: round(best.spot.y) };
+  const taken = (met ?? best).spot;
+  return { x: round(taken.x), y: round(taken.y) };
+}
+
+/**
+ * The last step of the layout: no thread is drawn through a label that
+ * could not move (`hemmed`), nor through the count of ANOTHER bridge —
+ * the gaps of each thread are written on it (`gaps`). A count sits on
+ * its own thread, which is not cut at it. The ends of a gap are rounded
+ * to a decimal, as every position the page draws: the margin loses less
+ * than a tenth of a unit.
+ */
+export function shield(threads: PlacedLink[], hemmed: readonly Box[]): void {
+  const written = threads.flatMap((own) => (own.label === undefined ? [] : [{ of: own, box: covers(own.label, own.label.text) }]));
+  for (const thread of threads) {
+    const cut = gaps(thread, [...hemmed, ...written.filter((count) => count.of !== thread).map(({ box }) => box)]);
+    if (cut.length > 0) thread.gaps = cut.map((gap) => ({ x1: round(gap.x1), y1: round(gap.y1), x2: round(gap.x2), y2: round(gap.y2) }));
+  }
 }
 
 /** The positions of a graph: where each node and each end of each link goes, in a box that fits, and the view that holds them. */
@@ -394,23 +434,23 @@ export function layout(graph: Graph): Layout {
     { x1: x - half - 1, y1: y - half - 1, x2: x + half + 1, y2: y + half + 1 },
     { x1: label.x1 - 1, y1: label.y1 - 1, x2: label.x2 + 1, y2: label.y2 + 1 },
   ]);
-  const threads: PlacedLink[] = links.map(({ from, to, faded, label }) => {
+  // the threads, from the centre of a node to the centre of another: what a count keeps off — the threads of the OTHER bridges
+  const lines: Segment[] = links.map(({ from, to }) => {
     const source = spots.get(from)!;
     const target = spots.get(to)!;
-    const line = { x1: source.x, y1: source.y, x2: target.x, y2: target.y };
+    return { x1: source.x, y1: source.y, x2: target.x, y2: target.y };
+  });
+  const threads: PlacedLink[] = links.map(({ from, to, faded, label }, at) => {
+    const line = lines[at]!;
     if (label === undefined) return { from, to, ...line, ...(faded === undefined ? {} : { faded }) };
-    const count = { text: label, ...labelSpot(line, label, ink) };
+    const count = { text: label, ...labelSpot(line, label, ink, lines.filter((other) => other !== line)) };
     // written: ink to the counts of the bridges after it
     ink.push(covers(count, label));
     return { from, to, ...line, ...(faded === undefined ? {} : { faded }), label: count };
   });
-  // the labels that could not move: no thread is drawn through them
+  // the labels that could not move: no thread is drawn through them, nor through the count of another bridge
   const hemmed = placed.filter(({ node }) => cleared.get(node.id)!.hemmed).map(({ label }) => label);
-  for (const thread of threads) {
-    const cut = gaps(thread, hemmed);
-    // a position rounded to a decimal, as every position the page draws: the margin loses less than a tenth of a unit
-    if (cut.length > 0) thread.gaps = cut.map((gap) => ({ x1: round(gap.x1), y1: round(gap.y1), x2: round(gap.x2), y2: round(gap.y2) }));
-  }
+  shield(threads, hemmed);
 
   // everything drawn: the boxes of the nodes — a label moved out of its box included —, and the labels of the links where they are written
   const bounds: Box = {

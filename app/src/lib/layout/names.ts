@@ -158,6 +158,20 @@ function overlap(a: Box, b: Box, hair: number): boolean {
   return a.x1 - hair < b.x2 + hair && b.x1 - hair < a.x2 + hair && a.y1 - hair < b.y2 + hair && b.y1 - hair < a.y2 + hair;
 }
 
+/**
+ * Whether a thread is CUT at a box — the one rule, for the pass and for
+ * `gaps`: the part of it inside the box grown by `CLIP` is more than a
+ * point. A thread that only grazes the margin is not cut, and is no
+ * reason to move a count.
+ */
+export function cutAt(thread: Segment, box: Box): boolean {
+  const within = through(thread, box, CLIP);
+  if (within === null) return false;
+  const along = thread.x2 - thread.x1;
+  const down = thread.y2 - thread.y1;
+  return (within[1] - within[0]) * Math.sqrt(along * along + down * down) >= TINY;
+}
+
 /** Whether the shape of a node meets a box: the distance from the node's centre to the box is under its half-side, the hair over it. */
 function over(x: number, y: number, half: number, box: Box, hair: number): boolean {
   const dx = Math.max(box.x1 - x, 0, x - box.x2);
@@ -245,22 +259,18 @@ export function clear(nodes: Named[], threads: Segment[], box: { width: number; 
 }
 
 /**
- * What is NOT drawn of a thread: the parts of it inside the labels that
- * could not move, `CLIP` units around each — in the order of the thread,
- * from its first end. Two labels close together on one thread leave one
- * gap, not two with a hair of thread between them. A thread that only
- * touches the margin of a label is not cut.
+ * What is NOT drawn of a thread: the parts of it inside the boxes it is
+ * cut at — the labels that could not move, and the counts of the other
+ * bridges —, `CLIP` units around each, in the order of the thread, from
+ * its first end. Two boxes close together on one thread leave one gap,
+ * not two with a hair of thread between them. A thread that only grazes
+ * the margin of a box is not cut (`cutAt`).
  */
 export function gaps(thread: Segment, labels: readonly Box[]): Segment[] {
-  const along = thread.x2 - thread.x1;
-  const down = thread.y2 - thread.y1;
-  const length = Math.sqrt(along * along + down * down);
   const cuts: [number, number][] = [];
   for (const label of labels) {
-    const within = through(thread, label, CLIP);
-    // a thread that only grazes the margin — a part of no length — is not cut
-    if (within === null || (within[1] - within[0]) * length < TINY) continue;
-    cuts.push(within);
+    if (!cutAt(thread, label)) continue;
+    cuts.push(through(thread, label, CLIP)!);
   }
   if (cuts.length === 0) return [];
   cuts.sort((a, b) => a[0] - b[0]);

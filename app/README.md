@@ -531,10 +531,11 @@ two files — the order, and the test that goes red on a stale copy, are under
   finds the place: on the thread, or a hair beside it when the thread is
   taken) — or it fell on an island's count, and «3» on «3 note» read «33
   note». A count already written is ink to the ones after it: two bridges
-  never share a place. A thread of another bridge may still pass under a
-  count — the halo keeps the figure whole; the pass below is for the names
-  of the nodes.
-- **A thread never crosses a name** (`names.ts`). The collision parts the
+  never share a place. Nor does a thread of another bridge pass under a
+  count: the count moves along its own thread from it, and where no place is
+  free the thread is cut at its box, the same two units (`shield`) — the
+  count's own thread is not cut, the count sits on it.
+- **A thread never crosses a name — nor the count of a bridge** (`names.ts`). The collision parts the
   nodes, but a thread — a segment from the centre of a node to the centre of
   another — is no body, and one could pass under the name of a third node,
   or under the name of its own (a node whose neighbour lay under its name).
@@ -556,6 +557,11 @@ two files — the order, and the test that goes red on a stale copy, are under
   `settle.ts`) —; on the graphs a person reads every day few are — a focus of
   eleven: four names moved, one thread cut. The halo of the wash stays
   under every word (`paint-order`), for a thread that only comes close.
+  The COUNT of a bridge is kept the same way, by its own rule: a thread of
+  another bridge would be cut at it — and a count in the gap of a thread
+  reads as that thread's (the eye took «1» for the count of a bridge it was
+  not) —, so it moves along its own thread from it, and hemmed in it keeps
+  the place where the fewest are cut (`labelSpot`, `shield`).
 - **An island by type is a rounded square, by tag a circle**: told apart by
   shape, never by colour alone (WCAG 1.4.1). Each of the seven types has a
   fill and a stroke in `src/theme.css` (`--type-fact`, `--type-fact-stroke`…),

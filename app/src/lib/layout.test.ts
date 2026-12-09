@@ -46,6 +46,7 @@ import {
   parts,
   radius,
   RATIO,
+  shield,
   STRETCH,
   textWidth,
   THREAD_BASE,
@@ -53,6 +54,7 @@ import {
   WIDTH,
   type Box,
   type Named,
+  type PlacedLink,
   type PlacedNode,
 } from './layout';
 
@@ -553,6 +555,32 @@ describe('the labels of the map', () => {
     expect(labelSpot(thread, '38', [])).toEqual({ x: 0, y: 100 - THREAD_BASE });
   });
 
+  it('a count moves along its own thread from a thread of another bridge: the first place none is cut at — and, hemmed in, where the fewest are', () => {
+    // a thread from top to bottom, and another crossing it at its middle
+    const thread = { x1: 0, y1: 0, x2: 0, y2: 200 };
+    const across = (y: number): Line => ({ x1: -100, y1: y, x2: 100, y2: y });
+    // alone, its middle
+    expect(labelSpot(thread, '38', [])).toEqual({ x: 0, y: 100 - THREAD_BASE });
+    // crossed there — the other thread two units under the count, inside its margin: the first place after the middle that it is not cut at, 0.42 of the way down
+    expect(labelSpot(thread, '38', [], [across(98)])).toEqual({ x: 0, y: 84 - THREAD_BASE });
+    // a thread that only comes near — forty units below the middle — is no reason to move
+    expect(labelSpot(thread, '38', [], [across(140)])).toEqual({ x: 0, y: 100 - THREAD_BASE });
+    // every place met — a thread every four units, from side to side, none on the edge of a box: as many cut at each, so the middle, over no ink, and the threads are cut around it
+    const everywhere = Array.from({ length: 51 }, (_, k) => across(k * 4 + 1));
+    expect(labelSpot(thread, '38', [], everywhere)).toEqual({ x: 0, y: 100 - THREAD_BASE });
+    // hemmed in, where they are cut the least — a thread the whole length of ours on either side, ten and a half units off: two would be cut on the thread, one beside it
+    const flanks = [{ x1: -10.5, y1: 0, x2: -10.5, y2: 200 }, { x1: 10.5, y1: 0, x2: 10.5, y2: 200 }];
+    const beside = labelSpot(thread, '38', [], flanks);
+    expect(beside.y).toBe(100 - THREAD_BASE);
+    expect(Math.abs(beside.x)).toBeCloseTo(textWidth('38', 11) / 2 + 1 + 3, 1);
+    // a thread that passes clear of every place is no thread: the middle
+    expect(labelSpot(thread, '38', [], [{ x1: 60, y1: 0, x2: 60, y2: 200 }])).toEqual({ x: 0, y: 100 - THREAD_BASE });
+    // and ink comes first: a name under the middle sends the count to the next place over nothing — met by a thread or not
+    const named = [{ x1: -10, y1: 84, x2: 10, y2: 100 }];
+    expect(labelSpot(thread, '38', named)).toEqual({ x: 0, y: 84 - THREAD_BASE });
+    expect(labelSpot(thread, '38', named, everywhere)).toEqual({ x: 0, y: 84 - THREAD_BASE });
+  });
+
   it('on the islands, every count a bridge carries is written over no ink, and on — or a hair beside — its own thread', () => {
     const laid = layout(islandsGraph(BIG.islands));
     const bridges = laid.links.filter((link) => link.label !== undefined);
@@ -925,5 +953,71 @@ describe('no thread through a name', () => {
         }
       }
     }
+  });
+
+  it('no thread but its own meets the box of a count a bridge carries, on the islands large and dense — and a thread that does, whole, is cut', () => {
+    for (const [name, islands, lang] of [
+      ['the islands, as the page words them in English', BIG.islands, 'en'],
+      ['the islands of a small, dense memory, as the page words them in Italian', DENSE, 'it'],
+      ['the islands of a small, dense memory, as the page words them in English', DENSE, 'en'],
+    ] as const) {
+      const laid = layout(worded(islands, lang));
+      expect(laid.links.length).toBeGreaterThan(1);
+      // what each count covers where it is written: its text, from nine above its baseline to three under it
+      const counts = laid.links.flatMap(({ label }, at) =>
+        label === undefined
+          ? []
+          : [
+              {
+                at,
+                text: label.text,
+                box: { x1: label.x - textWidth(label.text, 11) / 2 - 1, y1: label.y - 9, x2: label.x + textWidth(label.text, 11) / 2 + 1, y2: label.y + 3 },
+              },
+            ],
+      );
+      expect(counts.length).toBeGreaterThan(1);
+      for (const [at, link] of laid.links.entries()) {
+        const whole = { x1: link.x1, y1: link.y1, x2: link.x2, y2: link.y2 };
+        for (const { at: own, text, box } of counts) {
+          if (own === at) continue;
+          // what the page draws of another bridge — part by part — comes nowhere near the count
+          for (const part of parts(link, link.gaps)) {
+            expect(crosses(part, box), `${name}: ${link.from} → ${link.to} through «${text}»`).toBe(false);
+          }
+          // so a thread that meets it, whole as the layout holds it, is cut
+          if (crosses(whole, box)) expect(link.gaps, `${name}: ${link.from} → ${link.to} under «${text}»`).toBeDefined();
+        }
+      }
+    }
+  });
+
+  it('the last step: a thread under the count of another bridge is cut at its box, the same margin — the count’s own thread is not, and a thread that misses it stays whole', () => {
+    // a bridge from top to bottom, its count where another bridge crosses it; a third that passes clear
+    const half = textWidth('5', 11) / 2 + 1;
+    const down: PlacedLink = { from: 'a', to: 'b', x1: 100, y1: 0, x2: 100, y2: 200, label: { text: '5', x: 100, y: 100 } };
+    const across: PlacedLink = { from: 'c', to: 'd', x1: 0, y1: 103, x2: 200, y2: 103 };
+    const clear: PlacedLink = { from: 'e', to: 'f', x1: 0, y1: 160, x2: 200, y2: 160 };
+    const kept: Box = { x1: 100 - half, y1: 91, x2: 100 + half, y2: 103 };
+
+    shield([down, across, clear], []);
+
+    // the count's own thread is whole, and so is a thread that passes clear of its box
+    expect(down.gaps).toBeUndefined();
+    expect(clear.gaps).toBeUndefined();
+    expect(parts(down)).toEqual([{ x1: 100, y1: 0, x2: 100, y2: 200 }]);
+    // the other stops CLIP units short of the box, and starts again CLIP units past it — its ends written to a decimal
+    expect(tidy(across.gaps!)).toEqual([{ x1: 93, y1: 103, x2: 107, y2: 103 }]);
+    for (const part of parts(across, across.gaps)) expect(clearance(part, kept)).toBeGreaterThan(CLIP - EPS);
+    // and with the label of a node that could not move on the way: both cuts, in the order of the thread
+    const hemmed: Box = { x1: 30, y1: 95, x2: 50, y2: 115 };
+    shield([down, across], [hemmed]);
+    expect(tidy(across.gaps!)).toEqual([
+      { x1: 28, y1: 103, x2: 52, y2: 103 },
+      { x1: 93, y1: 103, x2: 107, y2: 103 },
+    ]);
+    // a bridge that carries no count is not shielded
+    const bare: PlacedLink = { from: 'g', to: 'h', x1: 0, y1: 0, x2: 200, y2: 0 };
+    shield([bare], [hemmed]);
+    expect(bare.gaps).toBeUndefined();
   });
 });
