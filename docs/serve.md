@@ -161,13 +161,9 @@ that very address.
 
 **The interface of the app is inside the binary.** It is built from
 `app/` first (`npm run build` in that folder; the release does it before
-the Rust build) and `build.rs` bakes `app/dist/` into `engramma`. `app`
-opens the browser at the way in, unless `--no-open`; the server answers
-the app at every route outside the API — `/`, `/queue`, `/notes/<id>`… —
-behind the session, under the same CSP: the index is `Cache-Control:
-no-store`, the hashed files under `/assets/` are `public,
-max-age=31536000, immutable`, and a file that is not there is a `404` in
-the one shape.
+the Rust build) and `build.rs` bakes `app/dist/` into `engramma`. The
+server answers it at every route outside the API, behind the session:
+[the app](#the-app), below.
 
 A binary built **without** the interface (`cargo build` with no
 `app/dist/`) carries none: `app` opens no browser — `--no-open` changes
@@ -176,6 +172,86 @@ nothing — and says on stderr where the API is:
 ```
 this build has no app interface: the API is at http://127.0.0.1:43110/api/v1
 ```
+
+## The app
+
+The interface of the first version: **ten sections** — the Home, the
+Search with its map, the Queue, the Notes, the Decisions, the Assistants,
+the Grants, the Devices, the Settings and the Updates — in English and in
+Italian, light and dark. It speaks to this API and to nothing else. Its
+sources are in `app/` (Svelte 5, Vite, TypeScript); how it is built, how
+to develop it and the rules its code keeps are in
+[`app/README.md`](../app/README.md).
+
+**Open it with `engramma app`.** The command starts the server — or
+reuses the one that runs on the same root — prints the way in and opens
+the browser at it: the token is spent, the cookie is set, the Home is
+there. `engramma app --no-open` is the second way in: the address is
+printed and nothing is opened, to paste into another browser of this
+computer (the server is on the loopback: no other computer reaches it).
+While the server runs, every `engramma app` is one more way in — a second
+tab, another browser.
+
+**A session lives as long as the server.** Nothing times it out. It ends
+when the server ends — Ctrl-C on `engramma app`, a stop of `serve`, the
+computer turned off — and a tab left open says so at its next request:
+*The session has expired*, with the command to run. `engramma app` again
+prints a fresh way in and opens it.
+
+**What the server answers outside the API.** `GET` and `HEAD` only, and
+the person first: without the session, each of the three below is the
+`401` of the gate — the index, a file of the build and a file that is not
+there alike — so a stranger learns nothing of the interface. In session:
+
+| The path asks for | The answer | `Cache-Control` |
+|---|---|---|
+| a route of the app — `/`, `/search`, `/queue`, `/notes`, `/notes/<id>`, `/decisions`, `/assistants`, `/grants`, `/devices`, `/settings`, `/updates` | the index, `text/html`: the page's own router reads the address, so a bookmark and a reload land on the page | `no-store` |
+| a file of the build — `/assets/index-<hash>.js`, `/assets/index-<hash>.css` | the file, with the MIME type of its extension | `public, max-age=31536000, immutable` |
+| anything else — `/favicon.ico`, `/assets/nope.js` | `404 NOT_FOUND`, `no such route`, in the one shape | nothing travels |
+
+A route never has a dot in its last stretch: `/notes/01ABC` is the page
+of a note, `/notes/01ABC.js` is a file that is not there. A hashed file
+is kept for good because its name changes with its content; the index
+never is, because a new build is a new page. Another method on a route of
+the app is `405`. The build carries no icon: a browser asks for
+`/favicon.ico` at the first open, and that is the one `404` its console
+shows.
+
+**The CSP does not move.** The fence closes the files of the app as it
+closes every answer, with the API's own policy:
+
+```
+default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'
+```
+
+No `unsafe-inline`, no `unsafe-eval`, no external resource — and no
+`font-src`: a font falls back on `default-src 'none'`, so the page uses
+the system's. The interface is built to fit it: one external script, one
+external stylesheet, no inline script, no `<style>`, no `style=`
+attribute, and the text of a note enters the page as text, never as
+markup. A test of the binary holds the built page to it
+(`crates/engramma-cli/tests/app_ui.rs`).
+
+**What the first version has, and what it has not.** The Home shows the
+memory from far — the map by type and by tag —, the first proposals that
+wait, the memory in brief and the card of an update. The Search answers a
+question, on a day, and walks the graph around an entity; the list beside
+the map is the way to the notes. The Queue decides — accept, reject, edit
+and accept —; the Notes filter, and show the story of a note with the way
+to bring a version back; the Decisions cancel one decision, or many after
+a preview. The Assistants only show what `connect --status` reads. The
+Grants show the requests that wait and the concessions, and approve, deny,
+restrict and revoke. The Devices show the devices of the root and how the
+cell stands in the sync. The Settings change the policy — signed
+`user@app` —, the language and the theme, and read the reviewers and the
+models. The Updates show the changelog of the version installed and the
+release that is out. **What it has not stays with the CLI.** Connecting
+and disconnecting an assistant (`engramma connect`,
+`engramma disconnect <client>`) and downloading and choosing the
+embedding model (`engramma model pull <id>`, `engramma model use <id>`):
+the Assistants and the Settings only read, and show the command to run.
+Creating and dropping a cell (`engramma cell`), the documents and the
+sharing of a memory have no page: they are not of this version.
 
 ## The routes, and who each is for
 

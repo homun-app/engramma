@@ -31,6 +31,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `immutable`, a file that is not there is a `404`. `engramma app` opens
   the browser at the way in unless `--no-open`; a binary built without
   the interface says so, as before.
+- **The app: ten sections to see the memory and decide what it
+  proposed.** `engramma app` opens the Home — the map of the memory by
+  type and by tag, the first proposals that wait, the memory in brief —;
+  the Search answers a question on a day and walks the graph around an
+  entity; the Queue accepts, rejects, or accepts with an edit; the Notes
+  filter and tell the story of a note, with the way to bring a version
+  back; the Decisions cancel one decision or many, after a preview. The
+  Assistants, the Grants, the Devices and the Updates read what
+  `connect --status`, `grants`, `devices` and the update check read, and
+  the Grants approve, deny, restrict and revoke. The Settings change the
+  policy (signed `user@app`), the language and the theme.
+- **In English and in Italian, light and dark, with the keyboard.** The
+  language and the theme follow the system until the Settings choose
+  them. The Queue takes `j` and `k`, `a`, `r`, `e` and Enter, and names
+  its shortcuts on the page; the map is one stop of the keyboard, the
+  arrows going to the nearest node. A read that fails says so and offers
+  «Try again»; when the answer lands, the focus goes to the heading of
+  the page.
+- **What the app does not do yet stays with the CLI**: connecting and
+  disconnecting an assistant (`engramma connect`,
+  `engramma disconnect <client>`), downloading and choosing the embedding
+  model (`engramma model pull <id>`, `engramma model use <id>`), creating
+  and dropping a cell (`engramma cell`). The Assistants and the Settings
+  show the command of the first two; the cells, the documents and the
+  sharing of a memory have no page in this version. What the first
+  version has is in `docs/serve.md`.
 - **A step of the graph says where it starts, and the document types what
   was a bare object.** `engramma neighbors --json`, `memory_neighbors`
   and the Node binding carry `from` on every step — the entity the step

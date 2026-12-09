@@ -473,8 +473,9 @@ both undoes both, and `--dry-run` says so.
 
 The cell's policy: who may propose, how far the machine may go.
 `set write=… reviewer=… min_confidence=… kinds=a,b
-allow_supersede=… max_auto_per_hour=…` — only from here, never from
-the web, never from MCP.
+allow_supersede=… max_auto_per_hour=…` — from a human surface only:
+here, or the Settings of the app (v0.7.1, signed `user@app`,
+[serve.md](serve.md)); never from MCP, never from a tool.
 
 ### `engramma review [--port N] [--open]`
 
@@ -1001,17 +1002,34 @@ app: http://127.0.0.1:43110/enter?token=<64 hex characters>
 ```
 
 Then it depends. A server was running: `app` ends (exit `0`) and leaves
-it running. None was: the server lives in `app`'s own process, and `app`
-ends when the server does (Ctrl-C, exit `0`).
+it running — with the interface of the binary that started it (after
+`engramma self update`, stop it first: Ctrl-C on the terminal that
+started it, or `app` reuses the old one). None was: the server lives in
+`app`'s own process, and `app` ends when the server does (Ctrl-C, exit
+`0`). As `serve`, `app` serves the root `--root` names (`~/.engramma`
+unless said) and the one cell `--cell` names: a root without that cell
+refuses before any server starts (`run engramma init first?`).
+
+**`--port` is for a server of its own**: any free one unless given. On
+the reuse path the port is the running server's, whoever chose it. `app`
+listens on `127.0.0.1` and takes no `--listen`.
 
 **The interface of the app is inside the binary** when it was built
 after `npm run build` in `app/` — the release always is. Then `app` opens
-the browser at that address, unless `--no-open`, and the server answers
-the app at every route outside the API, behind the session
-([serve.md](serve.md)). A binary built **without** the interface opens no
-browser — `--no-open` changes nothing — and says on stderr where the API
-is:
+the browser at that address, and the server answers the app at every
+route outside the API, behind the session ([serve.md](serve.md)).
+**`--no-open` is the second way in**: the address is printed and no
+browser is opened — to paste into another browser of this computer. A
+binary built **without** the interface opens no browser — `--no-open`
+changes nothing — and says on stderr where the API is:
 
 ```
 this build has no app interface: the API is at http://127.0.0.1:43110/api/v1
 ```
+
+**The session ends with the server.** It is the server's memory, and
+nothing else ends it: a tab that is open when the server stops — Ctrl-C,
+the computer turned off — gets a `401` at its next request and shows
+*The session has expired*, with the command. Run `engramma app` again:
+a fresh way in is printed, and the browser opens at it — on a new
+address, when no server was left to reuse.

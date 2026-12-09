@@ -34,18 +34,74 @@ All from this folder, after `npm ci`. `node_modules/` and `dist/` are not commit
 | `npm run openapi` | copies `openapi.json` from the server (below) |
 | `npm run api` | writes `src/api/schema.d.ts` from `openapi.json` |
 
-## To develop: two terminals
+## How to develop
 
-1. `engramma serve` — it prints the way in, `http://127.0.0.1:43110/enter?token=…`.
+### The page against a local server: two terminals
+
+1. `engramma serve --port 43110` — it prints the way in,
+   `http://127.0.0.1:43110/enter?token=…`. **The port is not free to
+   choose.** The proxy of `vite.config.ts` aims at one fixed address, the
+   constant `API` there (`http://127.0.0.1:43110`): there is no
+   environment variable. A server on another port, or bound to `localhost`
+   or `::1`, is not reached — to aim elsewhere, change `API` (Vite starts
+   again when its configuration changes).
 2. `npm run dev` here — Vite listens on `http://localhost:5173` and proxies
-   `/api`, `/enter` and `/mint` to `127.0.0.1:43110`.
+   `/api`, `/enter` and `/mint` to that address.
 3. Open the way in **with its port replaced by Vite's**:
    `http://localhost:5173/enter?token=…`. The token is good once: when it is
-   spent, `engramma app` prints a fresh one.
+   spent, `engramma app` prints a fresh one — on the server's address
+   (`127.0.0.1:43110`), so its port is replaced by Vite's again.
 
 The proxy gives every request the server's own `Origin`, as it does its `Host`: a
 write that came from `localhost:5173` would be `403 Missing or foreign Origin`. In
 the built app there is no proxy — the page and the API are the same origin.
+
+The page under `npm run dev` is Vite's: it sends no CSP, and asks no session for
+its files. It proves nothing of the closed CSP — the build does (`npm run
+build`, then the tests of the binary, `crates/engramma-cli/tests/app_ui.rs`),
+and so do the tripwires of `src/source.test.ts` (the rules below).
+
+### The gates: `npm run lint`, `npm test`
+
+Before a commit: `npm run lint` (svelte-check, then ESLint with
+`--max-warnings 0`) and `npm test` (Vitest on jsdom: no network, no browser).
+The `app` job of CI runs the same two, after `npm audit --omit=dev
+--audit-level=high`.
+
+### When the server's document changes
+
+A route, a parameter or an answer that moves on the server moves the types the
+app is written against. Build the binary first (`cargo build -p engramma-cli`
+from the repository: the script runs it), then, from this folder:
+
+```
+npm run openapi     # app/openapi.json: the document, from the server itself
+npm run api         # src/api/schema.d.ts: the types, from the copy
+npm run lint        # red where the app used a field that moved
+```
+
+and commit the two files. A copy left behind is red in the Rust suite too:
+`openapi_copy_is_current` (`crates/engramma-cli/tests/app_ui.rs`) compares
+`app/openapi.json` with what the binary serves, and says to run `npm run
+openapi`. How the copy is read is under
+[`openapi.json` and the types](#openapijson-and-the-types).
+
+### Before a Rust build: `npm run build`
+
+The binary carries `dist/` **as it stands when `engramma-cli` is compiled**:
+`build.rs` walks the folder and bakes every file. So `npm run build` comes
+BEFORE `cargo build -p engramma-cli`, and again after a change under `src/` —
+or the binary keeps serving the interface it baked. No `cargo clean` in
+between: `build.rs` watches the folder, present or not.
+
+Without `dist/` the binary builds all the same and carries none: `engramma
+app` prints the way in, says on stderr `this build has no app interface: the
+API is at …`, and opens no browser. In `cargo test`, the tests of `app_ui.rs`
+that need the page skip with a line each (`ENGRAMMA_APP_UI=0: skipping …`) and
+FAIL instead under `ENGRAMMA_REQUIRE_APP_UI=1` — the `app` job of
+`.github/workflows/ci.yml` sets it, so a skip is never a green job there. A
+`dist/` without an `index.html` (what an interrupted build leaves) carries
+nothing either: `build.rs` says so in a warning.
 
 ## How the pieces look at each other
 
@@ -211,7 +267,8 @@ the client and of the frame come from there —
 `components["schemas"]["CapabilitiesOut"]` and the others — and nothing is typed by
 hand twice. `openapi.json` and `src/api/schema.d.ts` are committed: the app is built
 without the binary. After a change to the routes, run both commands and commit the
-two files.
+two files — the order, and the test that goes red on a stale copy, are under
+[How to develop](#how-to-develop).
 
 ## The rules the code keeps
 

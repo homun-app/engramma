@@ -128,6 +128,20 @@ place; `engramma self update --check` only says whether there is one. The
 check is one request a day to GitHub, and it can be turned off — see
 [what Engramma sends over the network](#what-engramma-sends-over-the-network).
 
+### The app
+
+**`engramma app` opens the app** — the interface of your memory, inside
+the binary: nothing to install, nothing downloaded, and it speaks only to
+the local API. Ten sections to see what the memory knows and to decide
+what it proposed: the Home with its map, the Search, the Queue, the
+Notes, the Decisions, the Assistants, the Grants, the Devices, the
+Settings and the Updates — in English and in Italian, light and dark.
+What it does not do yet — connecting an assistant, downloading the
+model, the cells — is done from the terminal: the first two with the
+command the page shows. How to open it and what it answers:
+[`docs/serve.md`](docs/serve.md#the-app). How it is built and how to work
+on it: [`app/README.md`](app/README.md).
+
 ### Build from source
 
 Requires Rust 1.95 (edition 2024). The app's interface is TypeScript and
