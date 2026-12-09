@@ -37,10 +37,12 @@ const CSP: &str = concat!(
     "base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
 );
 
-/// How the build types the three files it bakes today, by their extension.
+/// How the build types the files it bakes today, by their extension: the
+/// three the page asks for, and the icon it declares.
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
+const SVG: &str = "image/svg+xml";
 
 /// How a hashed file of the interface is kept: its name changes with its
 /// content, so it never grows stale.
@@ -552,9 +554,11 @@ fn a_missing_file_is_a_404_not_the_index() {
     let cookie = let_in(&server);
     let with_cookie = [("Cookie", cookie.as_str())];
 
-    // a file that is not there — the icon no build writes yet, a hashed
-    // name nobody built — is a 404 in the one shape: an HTML 200 would be
-    // a lie the browser tries to decode. And the wire decodes nothing
+    // a file that is not there — `/favicon.ico`, which no build writes
+    // (the build carries its icon as `/favicon.svg`: the test after this
+    // one), a hashed name nobody built — is a 404 in the one shape: an
+    // HTML 200 would be a lie the browser tries to decode. And the wire
+    // decodes nothing
     // between the socket and the table: an encoded `..` and a doubled
     // slash reach the server as they are written, and are a row of no
     // table — the last stretch of the path carries a dot, so not the
@@ -582,6 +586,61 @@ fn a_missing_file_is_a_404_not_the_index() {
             "{path}"
         );
     }
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// The icon the page declares is a file of the build at the root of the
+/// interface — `favicon.svg`, from `app/public/` —: answered with the
+/// MIME type of its extension, behind the session and closed like every
+/// answer, and never stored (its name carries no hash). A browser that
+/// finds it declared asks for nothing else at the first open.
+#[test]
+fn the_icon_is_served_as_an_image_behind_the_session() {
+    if skipped("the_icon_is_served_as_an_image_behind_the_session") {
+        return;
+    }
+    let stage = Stage::new();
+    let server = Server::start(&stage);
+    server.printed();
+
+    // the address is read from the page the server answered, as a browser
+    // reads it — never written by hand
+    let cookie = let_in(&server);
+    let with_cookie = [("Cookie", cookie.as_str())];
+    let index = get_with(&format!("{}/", server.base), &with_cookie);
+    assert_eq!(index.status, 200, "{}", index.body);
+    let icon = asset_of(&index.body, "<link rel=\"icon\"", "href=\"");
+    assert_eq!(icon, "/favicon.svg");
+
+    // a stranger is answered as little as for the page
+    let stranger = get(&format!("{}{icon}", server.base));
+    assert_eq!(
+        stranger.refusal(401, "UNAUTHORIZED"),
+        "No session: open the address that engramma app prints"
+    );
+    assert!(!stranger.body.contains("<svg"), "{}", stranger.body);
+
+    // in session: the file, an image, closed like every answer, never stored
+    let answer = get_with(&format!("{}{icon}", server.base), &with_cookie);
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.header("content-type"), Some(SVG));
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
+    assert_eq!(
+        answer.header("content-security-policy"),
+        Some(CSP),
+        "the server's own CSP"
+    );
+    assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
+    // and it is the file of the repository, byte for byte: the build copies `app/public/` to the root of `dist/`
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/public/favicon.svg");
+    let bytes = std::fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    assert_eq!(
+        answer.body.as_bytes(),
+        bytes.as_slice(),
+        "the icon served is not the icon of the repository"
+    );
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }

@@ -163,8 +163,9 @@ mod tests {
 
     /// What a build of the interface writes today, under the names a build
     /// gives them (the hash is whatever the build made), and one file more
-    /// at the root of the interface — an icon, which no build writes yet:
-    /// a file of the table that is not hashed.
+    /// at the root of the interface, as its icon is (`favicon.svg`,
+    /// typed by its extension) — spelled here with the name a browser asks
+    /// for on its own: a file of the table that is not hashed.
     const SCRIPT: &[u8] = b"export const app = 1;";
     const STYLE: &[u8] = b":root { --blue: #3a5bd9; }";
     const ICON: &[u8] = b"\x00\x00\x01\x00";
