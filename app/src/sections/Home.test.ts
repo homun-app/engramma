@@ -99,8 +99,8 @@ describe('the Home', () => {
     // and the way to all of them
     expect(screen.getByRole('link', { name: 'All of them' }).getAttribute('href')).toBe('/queue');
 
-    // the hero holds the map of the islands, and the brief counts what the server said
-    expect(screen.getByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
+    // the hero holds the map of the notes, and the brief counts what the server said
+    expect(await screen.findByRole('application', { name: /^Map of the notes\./ })).toBeTruthy();
     expect(screen.getByText('2,000 notes')).toBeTruthy();
     expect(screen.getByText('12 notes this week')).toBeTruthy();
     expect(screen.getByText('2 assistants connected')).toBeTruthy();
@@ -301,15 +301,29 @@ describe('the Home', () => {
     expect(window.location.search).toBe('?q=where+does+Claudio+work%3F');
     first.unmount();
 
-    // a tag island: its nodes by its tag; a type island: by its type — not the focus way
+    // the map of the notes, by the keyboard: the arrows go from point to point, a line says which; Enter on a tag opens its island
     router.go('/');
-    show();
-    await fireEvent.click(await screen.findByRole('button', { name: 'orione' }));
+    const second = show();
+    const sky = await screen.findByRole('application', { name: /^Map of the notes\./ });
+    sky.focus();
+    const live = (): string => second.container.querySelector('[aria-live="polite"].sr-only')?.textContent ?? '';
+    for (let step = 0; step < 50 && !live().startsWith('#orione,'); step++) await fireEvent.keyDown(sky, { key: 'ArrowDown' });
+    expect(live()).toMatch(/^#orione, tag of \d+ threads?$/);
+    await fireEvent.keyDown(sky, { key: 'Enter' });
     expect(window.location.pathname).toBe('/search');
     expect(window.location.search).toBe('?island=tag%3Aorione');
+    second.unmount();
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Facts' }));
-    expect(window.location.search).toBe('?island=type%3Afact');
+    // and on a note, its page
+    router.go('/');
+    const third = show();
+    const again = await screen.findByRole('application', { name: /^Map of the notes\./ });
+    again.focus();
+    const said = (): string => third.container.querySelector('[aria-live="polite"].sr-only')?.textContent ?? '';
+    for (let step = 0; step < 50 && !/, note, /.test(said()); step++) await fireEvent.keyDown(again, { key: 'ArrowDown' });
+    expect(said()).toMatch(/, note, /);
+    await fireEvent.keyDown(again, { key: 'Enter' });
+    expect(window.location.pathname).toMatch(/^\/notes\//);
   });
 
   it('a_page_that_unmounts_with_a_decision_in_flight_reads_nothing_again', async () => {
@@ -411,6 +425,8 @@ describe('the Home', () => {
     const server = stubServer([
       // fails once, then answers
       [withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }), () => (++islands === 1 ? refused(500, 'ENGINE', 'the islands could not be read') : BIG.islands)],
+      // the notes of the sky cannot be read: the islands stand in their place
+      [withQuery(cellPath(paths.notes), { limit: 200 }), () => refused(500, 'ENGINE', 'the notes could not be read')],
       ...memory(BIG),
     ]);
     show();
@@ -615,6 +631,11 @@ describe('the Home', () => {
       [
         withQuery(cellPath(paths.islands), { limit: TAG_ISLANDS }),
         () => (++islands === 1 ? refused(500, 'ENGINE', 'the islands could not be read') : BIG.islands),
+      ],
+      [
+        // the notes of the sky cannot be read: the islands stand in their place
+        withQuery(cellPath(paths.notes), { limit: 200 }),
+        () => refused(500, 'ENGINE', 'the notes could not be read'),
       ],
       ...memory(BIG),
     ]);

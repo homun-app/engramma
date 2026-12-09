@@ -53,6 +53,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   // the component under another name: `Map` here would shadow the map of the language, and the page builds one
   import MemoryMap from '../components/Map.svelte';
+  import NoteGraph from '../components/NoteGraph.svelte';
   import Failed from '../components/Failed.svelte';
   import QueueList from '../components/QueueList.svelte';
   import SearchBox from '../components/SearchBox.svelte';
@@ -98,6 +99,14 @@
   let devices = $state<number | null>(null);
   /** The latest notes of the month, the newest first: a secondary read — when it fails, its list is not shown. */
   let recent = $state<Out['NoteOut'][]>([]);
+  /**
+   * The notes the sky draws, the way Obsidian draws a vault: read a page
+   * at a time, up to `DRAWN`. A secondary read: while it is not there, or
+   * when it fails, the sky draws the islands, as it did.
+   */
+  let drawn = $state<Out['NoteOut'][] | null>(null);
+  /** How many notes the sky draws at most: past them, the graph is the Search's. */
+  const DRAWN = 600;
   /** How many the Home lists of them. */
   const RECENT = 6;
   /** The islands the sky draws: the groups by tag and by type. */
@@ -179,6 +188,30 @@
     );
   }
 
+  /** The notes of the sky, page after page: a failure leaves the islands in their place. */
+  async function readDrawn(): Promise<void> {
+    const signal = requests.begin('drawn').signal;
+    const all: Out['NoteOut'][] = [];
+    let cursor: string | undefined;
+    try {
+      do {
+        const answer = await api.get(withQuery(cellPath(paths.notes), { limit: 200, cursor }), { signal });
+        all.push(...answer.notes);
+        // a page that is not full is the last; a cursor given twice would be a page read twice
+        const next = answer.notes.length < 200 ? undefined : (answer.next_cursor ?? undefined);
+        cursor = next === cursor ? undefined : next;
+      } while (cursor !== undefined && all.length < DRAWN);
+      if (!signal.aborted) drawn = all.slice(0, DRAWN);
+    } catch {
+      // quiet: the islands stay
+    }
+  }
+
+  /** A tag of the sky opens its island in the Search. */
+  function openTag(tag: string): void {
+    enter(`tag:${tag}`);
+  }
+
   /** «Try again»: the three primary reads are asked again — the same addresses. An alert goes when its read lands, and the focus inside it goes to the title of the page; a read that fails again keeps it there. */
   function again(): void {
     for (const read of Object.values(reads)) read.again();
@@ -232,6 +265,7 @@
     void readIslands();
     void readProposals();
     void readRecent();
+    void readDrawn();
     void readUpdate();
     readCounts();
   });
@@ -330,9 +364,15 @@
       <div class="sky-head">
         <!-- the key of the sky: for the eye — the map tells a reader what each node is by its name -->
         <p class="legend" aria-hidden="true">
-          <span><i class="dot"></i>{t('home.legend.tag')}</span>
-          <span><i class="ring"></i>{t('home.legend.type')}</span>
-          <span>{t('home.legend.thread')}</span>
+          {#if drawn && drawn.length > 0}
+            <span><i class="dot"></i>{t('home.legend.tag')}</span>
+            <span><i class="dot small"></i>{t('home.legend.note')}</span>
+            <span><i class="dash"></i>{t('home.legend.corrects')}</span>
+          {:else}
+            <span><i class="dot"></i>{t('home.legend.tag')}</span>
+            <span><i class="ring"></i>{t('home.legend.type')}</span>
+            <span>{t('home.legend.thread')}</span>
+          {/if}
         </p>
         <p class="headline">
           <b>{tCount(overview.notes_total, 'home.sky.notes')}</b>
@@ -347,9 +387,15 @@
         <p><code>engramma connect</code></p>
       </div>
     {:else}
-      <div class="canvas">
-        <MemoryMap mode="islands" {islands} onOpen={openNote} onFocus={enter} />
-      </div>
+      {#if drawn && drawn.length > 0}
+        <div class="graph">
+          <NoteGraph notes={drawn} onOpenNote={openNote} onOpenTag={openTag} />
+        </div>
+      {:else}
+        <div class="canvas">
+          <MemoryMap mode="islands" {islands} onOpen={openNote} onFocus={enter} />
+        </div>
+      {/if}
     {/if}
     <SearchBox id={boxId} onAsk={search} />
   </section>
@@ -461,6 +507,12 @@
     max-width: 760px;
     margin: auto;
   }
+  /* the graph of the notes: the whole width of the sky, and a height of its own — a canvas has none */
+  .graph {
+    flex: 1;
+    min-height: 460px;
+    margin: 0 -8px;
+  }
   /* the head of the sky: its key on the left, what it holds on the right */
   .sky-head {
     display: flex;
@@ -489,6 +541,16 @@
   .legend .dot {
     border-radius: 50%;
     background: var(--hue-2);
+  }
+  .legend .dot.small {
+    width: 5px;
+    height: 5px;
+    background: var(--muted);
+  }
+  .legend .dash {
+    width: 14px;
+    height: 0;
+    border-top: 1.3px dashed var(--muted);
   }
   .legend .ring {
     border-radius: 2px;
