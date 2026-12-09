@@ -29,6 +29,14 @@
 // built around — and is given back as it came, for the page to print as
 // text.
 //
+// `confidenceName` is a door of the same kind: how sure a note is, which
+// the engine spells `stated`, `inferred` or `external` today — and may
+// spell otherwise tomorrow. The page does not print the engine's word: it
+// says what it MEANS in its own language («Confidenza: dedotta»; the
+// eye read «Confidenza: inferred» on the Italian page). A confidence the
+// app does not know is given back as it came, and the page keeps it in
+// English, on its own side — the word is the engine's, not the page's.
+//
 // `dayInWords`, `momentInWords` and `numberInWords` write what the server
 // holds in the figures of the language in use; the number is EXACT — a
 // field of the policy shows it, and reads it back as the same number.
@@ -107,6 +115,30 @@ export function typeName(key: string): string {
  */
 export function typeGroup(key: string): string {
   return typeWord(key, '.many');
+}
+
+/**
+ * How sure a note can be, in the words the engine spells it: `stated` —
+ * said by the person —, `inferred` — deduced by an assistant — and
+ * `external` — from a third party, born in quarantine. The word is the
+ * server's, and `confidence.<word>` what it means in the two languages;
+ * a page asks whether a word is one of these before it says a language
+ * over it.
+ */
+export const CONFIDENCES: readonly string[] = ['stated', 'inferred', 'external'];
+
+/**
+ * How sure a note is, in the language in use — the MEANING of the
+ * engine's word («dedotta» in Italian), read among the language's own
+ * keys, never among what an object inherits. English keeps the engine's
+ * word. A confidence the app does not know is a free string from the
+ * server, and is given back as it came.
+ */
+export function confidenceName(word: string): string {
+  if (!CONFIDENCES.includes(word)) return word;
+  const table: Record<string, string> = strings[lang.current];
+  const key = `confidence.${word}`;
+  return Object.hasOwn(table, key) ? table[key]! : word;
 }
 
 /**

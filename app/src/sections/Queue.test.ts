@@ -85,9 +85,10 @@ describe('the Queue', () => {
     // who asks, why, how sure, and what it is — and what it says, twice: its name and its text
     expect(within(first!).getByText('mcp:claude-code').closest('[dir="auto"]')).toBeTruthy();
     expect(within(first!).getByText('the user asked to remember it')).toBeTruthy();
-    // the confidence is a word of the engine's: said in English, on its own side
+    // how sure: the confidence in the words of the page — the engine's own word, in English, and no language said over it
     expect(within(first!).getByText('Confidence:')).toBeTruthy();
-    expect(within(first!).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
+    expect(within(first!).getByText('stated').closest('[dir="auto"]')).toBeTruthy();
+    expect(within(first!).getByText('stated').getAttribute('lang')).toBeNull();
     expect(within(first!).getByText('Fact')).toBeTruthy();
     // the name is the way to the note: the proposal's id is its note's, the server says
     expect(within(first!).getByRole('link', { name: 'Gaia prefers green tea' }).getAttribute('href')).toBe(

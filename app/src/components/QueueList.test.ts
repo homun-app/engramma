@@ -80,9 +80,10 @@ describe('QueueList', () => {
     expect(within(row!).getByText('mcp:claude-code')).toBeTruthy();
     expect(within(row!).getByText('the user asked to remember it')).toBeTruthy();
     expect(within(row!).getByText('Why:')).toBeTruthy();
-    // the confidence is a word of the engine's: said in English, on its own side
+    // how sure: the confidence in the words of the page — the engine's own word, in English, and no language said over it
     expect(within(row!).getByText('Confidence:')).toBeTruthy();
-    expect(within(row!).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
+    expect(within(row!).getByText('stated').closest('[dir="auto"]')).toBeTruthy();
+    expect(within(row!).getByText('stated').getAttribute('lang')).toBeNull();
     // the type in the words of the page, on its chip — a word of the engine stays English on its own side
     expect(within(row!).getByText('Fact').closest('.kind.chip')).toBeTruthy();
     // Accept is the primary, Reject the quiet one
@@ -259,6 +260,33 @@ describe('QueueList', () => {
     expect(within(other.rows()[0]!).getByText('recipe')).toBeTruthy();
   });
 
+  it('how sure a row is follows the language — «Confidenza: dedotta» — and a confidence the app does not know is the engine’s word, in English', async () => {
+    /** What a row says of how sure it is: its label and its word. */
+    const said = (row: HTMLElement): string => (row.querySelector('.confidence')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const { rows, unmount } = show([{ ...TEA, confidence: 'inferred' }]);
+
+    expect(said(rows()[0]!)).toBe('Confidence: inferred');
+    // a word the app knows is the page's own: no language is said over it
+    expect(rows()[0]!.querySelector('.sure')?.getAttribute('lang')).toBeNull();
+
+    // the same row, in Italian: the engine's word says what it means
+    setLang('it');
+    await tick();
+    expect(said(rows()[0]!)).toBe('Confidenza: dedotta');
+    expect(rows()[0]!.querySelector('.sure')?.getAttribute('lang')).toBeNull();
+    unmount();
+    setLang('en');
+
+    // a free string from the server: as it came, in English — on its own side, whatever the language
+    const other = show([{ ...TEA, confidence: 'guessed' }]);
+    expect(said(other.rows()[0]!)).toBe('Confidence: guessed');
+    expect(within(other.rows()[0]!).getByText('guessed').closest('[lang="en"][dir="auto"]')).toBeTruthy();
+    setLang('it');
+    await tick();
+    expect(said(other.rows()[0]!)).toBe('Confidenza: guessed');
+    expect(within(other.rows()[0]!).getByText('guessed').closest('[lang="en"][dir="auto"]')).toBeTruthy();
+  });
+
   it('hostile text is text: every name from the memory is shown as it is, on its own side, and nothing is born from it', () => {
     const { container, rows } = show(
       [
@@ -269,6 +297,7 @@ describe('QueueList', () => {
           who: HOSTILE.rtl,
           why: HOSTILE.braces,
           kind: HOSTILE.tag,
+          confidence: HOSTILE.rtl,
           correction: true,
           before: HOSTILE.long,
           reviewError: HOSTILE.tag,
@@ -292,10 +321,11 @@ describe('QueueList', () => {
     for (const link of container.querySelectorAll('[href]')) {
       expect(link.getAttribute('href')?.startsWith('/notes/')).toBe(true);
     }
-    // every name from the memory carries dir="auto"
-    for (const selector of ['.name a', '.text', '.who', '.reason', '.before', '.review', '.kind']) {
+    // every name from the memory carries dir="auto" — the confidence too, here a word the app does not know: as it is, in English
+    for (const selector of ['.name a', '.text', '.who', '.reason', '.before', '.review', '.kind', '.sure']) {
       expect(row!.querySelector(selector)?.getAttribute('dir'), selector).toBe('auto');
     }
+    expect(within(row!).getByText(HOSTILE.rtl, { selector: '.sure' }).closest('[lang="en"]')).toBeTruthy();
     alert.mockRestore();
   });
 });

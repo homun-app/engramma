@@ -3,14 +3,15 @@
 <!-- The rows of a queue — for two senses, and knowing neither. It is handed
       items and the actions each may take, and shows what an item carries:
       its name — the way to its note —, its text as it was written, who asks
-      and why, how sure it is, what it is (the type of its note, in the
+      and why, how sure it is (the confidence in the words of the page,
+      `confidenceName`: a word the app does not know is the engine's, in
+      English on its own side), what it is (the type of its note, in the
       words of the page: `typeName`), the text it would replace when it
       corrects a thing, and the words of an automatic review that did not
-      decide — the confidence in the engine's own word, said in English on
-      its own side, as the error of a review is (that line is `undecided`:
-      `.failed` is the alert of a read that failed, every page's in
-      `theme.css`, and no row wears it). Nothing in it says «proposal»: a
-      row is what the page built.
+      decide — the engine's, in English on their own side (that line is
+      `undecided`: `.failed` is the alert of a read that failed, every
+      page's in `theme.css`, and no row wears it). Nothing in it says
+      «proposal»: a row is what the page built.
       The list around the rows is the page's too — it wraps these `<li>` in
       the `<ul>` it names, and it is the page that marks the row a reader
       should look at (`aria-current`: the shortcuts are the page's); the row
@@ -44,7 +45,7 @@
   import { noteAddress } from '../lib/address';
   import { NAME_AT_MOST, shortName } from '../lib/graph';
   import { queueName, type QueueAction, type QueueItem, type QueuePayload } from '../lib/queue';
-  import { t, typeName } from '../i18n';
+  import { confidenceName, CONFIDENCES, t, typeName } from '../i18n';
   import { navigate } from '../router.svelte';
 
   interface Props {
@@ -169,9 +170,10 @@
       <p class="why"><span class="label">{t('why.inline')}</span> <span class="reason" dir="auto">{item.why}</span></p>
     {/if}
     {#if item.confidence}
+      <!-- how sure, in the words of the page. A word the app knows is the page's own: no language is said over it; one it does not know is the engine's, in English -->
       <p class="confidence">
         <span class="label">{t('queue.confidence.label')}</span>
-        <span class="sure" lang="en" dir="auto">{item.confidence}</span>
+        <span class="sure" lang={CONFIDENCES.includes(item.confidence) ? undefined : 'en'} dir="auto">{confidenceName(item.confidence)}</span>
       </p>
     {/if}
     {#if item.correction && item.before}

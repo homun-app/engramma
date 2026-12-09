@@ -444,6 +444,18 @@ two files — the order, and the test that goes red on a stale copy, are under
   `typeName` and `typeGroup` — the singular and the plural. Which names
   what, and why a type the app does not know is given back as it came, is
   said once, at the head of `src/i18n/index.ts`.
+- **A word of the engine is said in the words of the page, through ONE
+  table each** — the vocabulary a page shows: the types (`typeName` and
+  `typeGroup`), the statuses (`STATUS`, on the page of a note), the
+  decisions (`DECISION`, on the Decisions), the confidence
+  (`confidenceName`, with the words it knows in `CONFIDENCES`). The
+  engine's word is never printed as it is on a page that is not English:
+  it is looked up with `Object.hasOwn` among the page's own keys — never
+  among what an object inherits — and says what it MEANS («Confidenza:
+  dedotta» for `inferred`, «dichiarata» for `stated`, «esterna» for
+  `external`); a word the table does not have is given back as it came,
+  and kept in English on its own side (`lang="en"`). English keeps the
+  engine's word, with no language said over it.
 - **The map is Svelte's SVG.** `d3-force` gives the forces and nothing else — no
   d3-selection, no d3-zoom, not its simulation — and the integrator of `tick()` is
   ours (`src/lib/layout/`): the layout runs to its end at once, no timer is
@@ -590,7 +602,7 @@ two files — the order, and the test that goes red on a stale copy, are under
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
-| `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `numberInWords` (a number in the figures of the language, exact: a field of the policy shows it, and reads it back), `setLang`, `followSystem` (the language follows the system again: the choice kept is forgotten), `keptLang` (the choice kept, or nothing), and the two languages (`lang.svelte.ts` holds the rune) |
+| `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `confidenceName` (how sure a note is — what the engine's word MEANS, in the language in use; `CONFIDENCES` are the three it knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `numberInWords` (a number in the figures of the language, exact: a field of the policy shows it, and reads it back), `setLang`, `followSystem` (the language follows the system again: the choice kept is forgotten), `keptLang` (the choice kept, or nothing), and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
 | `src/theme.svelte.ts` | the theme of the app, one rune: the choice — the system’s, `light` or `dark` — worn as `data-theme` on `<html>` and kept in `localStorage` (`setTheme`; `theme.current`) |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file), `Assistants.svelte` (what `connect --status` reads, in three groups — it only shows), `Grants.svelte` (the requests, the concessions, the tools; the four acts), `Devices.svelte` (the devices of the root, the sync of the cell), `Settings.svelte` (four parts — the policy, the reviewers, the models, the appearance —, each in `settings/`, its own file), `Updates.svelte` (what is installed and its changelog, what is out, why nothing is) |

@@ -7,7 +7,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from './en.json';
 import italian from './it.json';
-import { dayInWords, momentInWords, numberInWords, t, tCount, typeGroup, typeName } from './index';
+import {
+  CONFIDENCES,
+  confidenceName,
+  dayInWords,
+  momentInWords,
+  numberInWords,
+  t,
+  tCount,
+  typeGroup,
+  typeName,
+} from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
 import type { Key } from './index';
 import { followSystem, keptLang } from './lang.svelte';
@@ -55,6 +65,43 @@ describe('the strings of the app', () => {
     expect(typeName('fact.many')).toBe('fact.many');
     // hostile text stays the string it is
     expect(typeName('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  it('the confidence of a note is in two languages: English keeps the word of the engine, Italian says what it means', () => {
+    // the three words the engine spells, each with its name in both files — and nothing else is a confidence
+    expect(CONFIDENCES).toEqual(['stated', 'inferred', 'external']);
+    for (const word of CONFIDENCES) {
+      expect(Object.hasOwn(en, `confidence.${word}`), `en · confidence.${word}`).toBe(true);
+      expect(Object.hasOwn(italian, `confidence.${word}`), `it · confidence.${word}`).toBe(true);
+    }
+    expect(Object.keys(en).filter((key) => key.startsWith('confidence.'))).toEqual([
+      'confidence.external',
+      'confidence.inferred',
+      'confidence.stated',
+    ]);
+
+    // said by the person, deduced by an assistant, from a third party: the engine's own words, in English
+    expect(CONFIDENCES.map((word) => confidenceName(word))).toEqual(['stated', 'inferred', 'external']);
+
+    setLang('it');
+
+    // and in Italian what each of them MEANS — never «inferred» on a page that is not English
+    expect(CONFIDENCES.map((word) => confidenceName(word))).toEqual(['dichiarata', 'dedotta', 'esterna']);
+  });
+
+  it('a confidence the app does not know is given back as it came: a free string from the server, never looked up among what an object inherits', () => {
+    expect(confidenceName('guessed')).toBe('guessed');
+    expect(confidenceName('')).toBe('');
+    // the engine spells its words lowercase: another spelling is another word
+    expect(confidenceName('Stated')).toBe('Stated');
+    expect(confidenceName('stated.many')).toBe('stated.many');
+    // nothing is inherited: `constructor` is a word like any other
+    expect(confidenceName('constructor')).toBe('constructor');
+    expect(confidenceName('__proto__')).toBe('__proto__');
+    // hostile text stays the string it is — in both languages
+    setLang('it');
+    expect(confidenceName('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
+    expect(confidenceName('dedotta')).toBe('dedotta');
   });
 
   it('i18n_keys_match', () => {

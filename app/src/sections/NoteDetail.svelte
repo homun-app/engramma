@@ -4,7 +4,9 @@
       its text as it was written and whole: this is the page where ten
       thousand characters have their place —, and what it is: its type (in
       the words of the page, `typeName`: a type the app does not know is
-      printed as it came), how sure it is, who wrote it, when it was born
+      printed as it came), how sure it is (the confidence in the words of
+      the page, `confidenceName`: one the app does not know is the
+      engine's word, in English), who wrote it, when it was born
       and when it changed, from
       when it holds and until when. A note whose `valid_to` is behind today
       is faded — by colour, never by light — and says since when it no
@@ -47,7 +49,7 @@
   import { cellPath } from '../api/cell';
   import { paths } from '../api/paths';
   import type { components } from '../api/schema';
-  import { dayInWords, momentInWords, t, typeName, type Key } from '../i18n';
+  import { confidenceName, CONFIDENCES, dayInWords, momentInWords, t, typeName, type Key } from '../i18n';
   import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName, shortId } from '../lib/graph';
   import { Requests } from '../lib/requests';
@@ -241,7 +243,8 @@
         </div>
         <div>
           <dt>{t('note.confidence')}</dt>
-          <dd class="confidence" lang="en" dir="auto">{note.confidence}</dd>
+          <!-- how sure, in the words of the page. A word the app knows is the page's own: no language is said over it; one it does not know is the engine's, in English -->
+          <dd class="confidence" lang={CONFIDENCES.includes(note.confidence) ? undefined : 'en'} dir="auto">{confidenceName(note.confidence)}</dd>
         </div>
         <div>
           <dt>{t('note.source')}</dt>

@@ -11,8 +11,9 @@
 // and the focus goes to the title of the page.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import App from '../App.svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import App from '../App.svelte';
 import { api } from '../api/client';
 import { cellPath } from '../api/cell';
 import { paths } from '../api/paths';
@@ -516,8 +517,9 @@ describe('the page of a note', () => {
     const fact = (name: string): string => within(article()).getByText(name, { selector: 'dt' }).nextElementSibling?.textContent ?? '';
     expect(fact('Type')).toBe('Fact');
     expect(fact('Confidence')).toBe('stated');
-    // the confidence is a word of the engine's: said in English, on its own side
-    expect(within(article()).getByText('stated').closest('[lang="en"][dir="auto"]')).toBeTruthy();
+    // how sure: the confidence in the words of the page — the engine's own word, in English, and no language said over it
+    expect(within(article()).getByText('stated').closest('[dir="auto"]')).toBeTruthy();
+    expect(within(article()).getByText('stated').getAttribute('lang')).toBeNull();
     expect(fact('Source')).toBe('user');
     // a day stays a day; an instant is said in words too, and keeps the instant on the element
     expect(fact('Valid until')).toBe('November 15, 2026');
@@ -530,6 +532,46 @@ describe('the page of a note', () => {
     const text = within(article()).getByText(FEBRUARY.body, { selector: ':scope > .text' });
     expect(text.classList.contains('cut')).toBe(false);
     expect(within(article()).getByText('orione', { selector: 'li' }).getAttribute('dir')).toBe('auto');
+  });
+
+  it('how sure the note is follows the language — «Confidenza: dedotta» — and a confidence the app does not know is the engine’s word, in English', async () => {
+    /** The note that corrected the Orione note, with a confidence of its own. */
+    const sureOf = (confidence: string): NoteDetailOut => ({ ...CORRECTED, note: { ...CORRECTED.note, confidence } });
+    /** What the page says of how sure the note is: the name of the fact, and its value. */
+    const said = (): string[] => {
+      const shown = article().querySelector('dd.confidence');
+      return [shown?.previousElementSibling?.textContent ?? '', shown?.textContent ?? ''];
+    };
+    /** The value alone. */
+    const value = (): Element => article().querySelector('dd.confidence')!;
+
+    // deduced by an assistant: the engine's own word, in English — and no language said over it
+    comeIn();
+    stubServer(memory({}, [at(FEBRUARY.id), sureOf('inferred')]));
+    show(FEBRUARY.id);
+    await screen.findByText('Corrected by');
+    expect(said()).toEqual(['Confidence', 'inferred']);
+    // a word the app knows is the page's own: no language is said over it
+    expect(value().getAttribute('lang')).toBeNull();
+
+    // the same note, in Italian: the engine's word says what it means
+    setLang('it');
+    await tick();
+    expect(said()).toEqual(['Confidenza', 'dedotta']);
+    expect(value().getAttribute('lang')).toBeNull();
+    cleanup();
+    setLang('en');
+
+    // a free string from the server: as it came, in English — on its own side, whatever the language
+    stubServer(memory({}, [at(FEBRUARY.id), sureOf('guessed')]));
+    show(FEBRUARY.id);
+    await screen.findByText('Corrected by');
+    expect(said()).toEqual(['Confidence', 'guessed']);
+    expect(value().matches('[lang="en"][dir="auto"]')).toBe(true);
+    setLang('it');
+    await tick();
+    expect(said()).toEqual(['Confidenza', 'guessed']);
+    expect(value().matches('[lang="en"][dir="auto"]')).toBe(true);
   });
 
   it('hostile_text_is_text_in_the_note_page', async () => {
