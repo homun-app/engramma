@@ -314,7 +314,7 @@
   "settings.policy.kinds": "Tipi che il percorso automatico può accettare",
   "settings.policy.kinds.every": "Nessuno scelto: ogni tipo.",
   "settings.policy.maxAutoPerHour": "Decisioni automatiche al massimo in un’ora",
-  "settings.policy.maxAutoPerHour.wrong": "Un numero intero da 0 in su, solo cifre.",
+  "settings.policy.maxAutoPerHour.wrong": "Un numero intero da 0 a 4 294 967 295, solo cifre.",
   "settings.policy.minConfidence": "Confidenza minima del revisore",
   "settings.policy.minConfidence.wrong": "Un numero fra 0 e 1.",
   "settings.policy.refused": "Non è stato possibile salvare la politica.",

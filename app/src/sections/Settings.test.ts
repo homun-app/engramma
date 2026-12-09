@@ -264,7 +264,7 @@ describe('Settings', () => {
     // the page's words for a number that is no number are Italian too: a comma in a count is no decimal
     await waitFor(() => expect(times(server, POLICY_PATH(), 'GET')).toBe(2));
     await fireEvent.input(breaker, { target: { value: '2,5' } });
-    expect(within(policy).getByRole('alert').textContent).toBe('Un numero intero da 0 in su, solo cifre.');
+    expect(within(policy).getByRole('alert').textContent).toBe('Un numero intero da 0 a 4 294 967 295, solo cifre.');
     expect(save.disabled).toBe(true);
     expect(times(server, POLICY_PATH(), 'PUT')).toBe(1);
   });
@@ -286,7 +286,7 @@ describe('Settings', () => {
     // 2.5 in a field of whole numbers — what the bubble of a number input refused, in the language of the BROWSER
     await fireEvent.input(breaker, { target: { value: '2.5' } });
     const said = policy.getByRole('alert');
-    expect(said.textContent).toBe('A whole number from 0 up, in digits alone.');
+    expect(said.textContent).toBe('A whole number from 0 to 4 294 967 295, in digits alone.');
     // the field says it is invalid, and names the words — which stand under it
     expect(breaker.getAttribute('aria-invalid')).toBe('true');
     expect(breaker.getAttribute('aria-describedby')).toBe(said.id);

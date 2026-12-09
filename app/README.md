@@ -348,7 +348,8 @@ two files — the order, and the test that goes red on a stale copy, are under
   the BROWSER, and reads what it cannot read as an empty field. The page
   reads the text itself (`confidenceOf`, `autoPerHourOf` in `policy.ts`): a
   comma is the dot; the confidence is a number from 0 to 1, and the breaker
-  a whole number from 0 up, in digits alone — a dot or a comma in a count
+  a whole number from 0 to 4 294 967 295 — the engine's `u32` —, in digits
+  alone — a dot or a comma in a count
   may be a thousand, and a thousand is never saved as one. A number that is
   no number of its range is refused in the page's words, beside its field —
   never the browser's —, and the way stays closed: nothing is asked. A field

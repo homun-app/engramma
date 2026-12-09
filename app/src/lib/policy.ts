@@ -19,7 +19,11 @@
 // A COMMA IS THE DOT.
 //
 // The two ranges are the ENGINE's (`cell/policy.rs`): the confidence of
-// the reviewer is from 0 to 1; the breaker is a whole number from 0 up.
+// the reviewer is from 0 to 1; the breaker is a whole number from 0 to
+// 4 294 967 295 — a `u32`. Up to there a value is taken; past it the page
+// refuses it in its own words, before anything is sent: the server would
+// refuse it in its technical English — and past 2^53 − 1 the page could
+// not carry it exact: it would go up the wire as another number.
 // The breaker is read from DIGITS ALONE: a dot or a comma in a count is
 // a thousands separator in one language or the other (`1.000`, `1,000`),
 // and the page cannot tell it from a decimal — so it asks for digits,
@@ -118,22 +122,25 @@ export function confidenceOf(text: string | null): number | null | undefined {
   return value >= 0 && value <= 1 ? value : undefined;
 }
 
+/** The most automatic decisions an hour the ENGINE takes: its field is a `u32`. */
+const BREAKER_MOST = 4_294_967_295;
+
 /**
  * What the breaker holds: `null` when the field is empty, a whole number
- * from 0 up (the engine's range), or `undefined` when it holds something
- * else — `2.5`, `-1`, or a sign of decimals or of thousands: DIGITS
- * ALONE, for a dot or a comma in a count is a thousands separator in one
- * language or the other. And a count is taken only as the page can CARRY
- * it, exact: one too long for a number of the page would go up the wire
- * as another — as `null` past every number, and `null` takes the field
- * away.
+ * from 0 to 4 294 967 295 — the engine's range, a `u32` —, or `undefined`
+ * when it holds something else: `2.5`, `-1`, or a sign of decimals or of
+ * thousands — DIGITS ALONE, for a dot or a comma in a count is a thousands
+ * separator in one language or the other —, and a count PAST THE CEILING:
+ * refused in the page's words before anything is sent, for the server would
+ * refuse it in its own, and a count too long for a number of the page would
+ * go up the wire as another — never as `null`, which takes the field away.
  */
 export function autoPerHourOf(text: string | null): number | null | undefined {
   const held = typed(text);
   if (held === undefined) return null;
   if (!/^\+?\d+$/.test(held)) return undefined;
   const value = Number(held);
-  return Number.isSafeInteger(value) ? value : undefined;
+  return value <= BREAKER_MOST ? value : undefined;
 }
 
 /** What a choice holds: its word, `null` when left empty — or `undefined`, when it holds a word the document does not have. */

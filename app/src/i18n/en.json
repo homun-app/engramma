@@ -314,7 +314,7 @@
   "settings.policy.kinds": "Types the automatic path may accept",
   "settings.policy.kinds.every": "None chosen: every type.",
   "settings.policy.maxAutoPerHour": "Automatic decisions an hour at most",
-  "settings.policy.maxAutoPerHour.wrong": "A whole number from 0 up, in digits alone.",
+  "settings.policy.maxAutoPerHour.wrong": "A whole number from 0 to 4 294 967 295, in digits alone.",
   "settings.policy.minConfidence": "Minimum confidence of the reviewer",
   "settings.policy.minConfidence.wrong": "A number between 0 and 1.",
   "settings.policy.refused": "The policy could not be saved.",

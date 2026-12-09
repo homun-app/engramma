@@ -150,7 +150,7 @@ describe('the form of the policy', () => {
     }
   });
 
-  it('the confidence of the reviewer is a number from 0 to 1, both ends taken — a comma is the dot; the breaker a whole number from 0 up, in digits alone', () => {
+  it('the confidence of the reviewer is a number from 0 to 1, both ends taken — a comma is the dot; the breaker a whole number from 0 to 4 294 967 295, in digits alone', () => {
     // an empty field — nothing, or spaces alone — takes its field away
     for (const empty of [null, '', '  ']) {
       expect(confidenceOf(empty), String(empty)).toBeNull();
@@ -181,7 +181,12 @@ describe('the form of the policy', () => {
     expect(autoPerHourOf('+5')).toBe(5);
     expect(autoPerHourOf('020')).toBe(20);
     expect(autoPerHourOf(' 5 ')).toBe(5);
-    expect(autoPerHourOf(String(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
+    // the ceiling is the ENGINE's — a `u32`: its last value is taken, and the one after it is refused in the page's words, before anything is sent
+    expect(autoPerHourOf('4294967295')).toBe(4_294_967_295);
+    expect(autoPerHourOf('04294967295')).toBe(4_294_967_295);
+    for (const past of ['4294967296', '99999999999', String(Number.MAX_SAFE_INTEGER)]) {
+      expect(autoPerHourOf(past), past).toBeUndefined();
+    }
     // a sign of decimals or of thousands is refused: `2.5` is no whole number to the engine, and `1.000`, `1,000` may be a thousand
     for (const notWhole of ['2.5', '2,5', '20.0', '20,0', '-1', '1.000', '1,000', '1e3', 'many', 'Infinity', 'NaN']) {
       expect(autoPerHourOf(notWhole), notWhole).toBeUndefined();
@@ -198,9 +203,10 @@ describe('the form of the policy', () => {
     expect(bodyOf({ ...filled, min_confidence: 'high' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
     expect(bodyOf({ ...filled, max_auto_per_hour: 'many' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
     expect(bodyOf({ ...filled, min_confidence: 'Infinity' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
-    // a number out of the range of its field closes the way as well: the engine would refuse it
+    // a number out of the range of its field closes the way as well: the engine would refuse it — the breaker past the engine's `u32` too, in the page's words
     expect(bodyOf({ ...filled, min_confidence: '1.5' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
     expect(bodyOf({ ...filled, max_auto_per_hour: '2.5' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
+    expect(bodyOf({ ...filled, max_auto_per_hour: '4294967296' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
     // a word on every object is no word of the document
     expect(bodyOf({ ...filled, write: 'constructor' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
     expect(bodyOf({ ...filled, allow_supersede: 'sometimes' }, POLICY.policy)).toEqual({ body: {}, invalid: true });
