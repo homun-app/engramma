@@ -60,7 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **What the app changed after its first proof, that a person sees.**
   The page carries its icon (`/favicon.svg`, the mark of the design), so
   the first open no longer logs a `404`. The confidence of a note —
-  `stated`, `inferred`, `external` — is said in the language of the page.
+  `stated`, `inferred`, `external` — and its source — `user`, `cli` —
+  are said in the language of the page.
   No thread of the map is drawn through a name, nor through the count of
   a bridge: a label moves from a thread, or the thread is cut around it. A
   select is as wide as its longest word, and never past its field. The

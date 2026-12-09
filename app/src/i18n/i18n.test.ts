@@ -13,6 +13,8 @@ import {
   dayInWords,
   momentInWords,
   numberInWords,
+  SOURCES,
+  sourceName,
   t,
   tCount,
   typeGroup,
@@ -102,6 +104,45 @@ describe('the strings of the app', () => {
     setLang('it');
     expect(confidenceName('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
     expect(confidenceName('dedotta')).toBe('dedotta');
+  });
+
+  it('the source of a note is in two languages: English keeps the word of the engine, Italian says what it means', () => {
+    // the two words the engine names as kinds of author, each with its name in both files — and nothing else is a source
+    expect(SOURCES).toEqual(['user', 'cli']);
+    for (const word of SOURCES) {
+      expect(Object.hasOwn(en, `source.${word}`), `en · source.${word}`).toBe(true);
+      expect(Object.hasOwn(italian, `source.${word}`), `it · source.${word}`).toBe(true);
+    }
+    expect(Object.keys(en).filter((key) => key.startsWith('source.'))).toEqual(['source.cli', 'source.user']);
+
+    // a person at a keyboard, the terminal: the engine's own words, in English
+    expect(SOURCES.map((word) => sourceName(word))).toEqual(['user', 'cli']);
+
+    setLang('it');
+
+    // and in Italian what each of them MEANS — never «Fonte: user» on a page that is not English
+    expect(SOURCES.map((word) => sourceName(word))).toEqual(['persona', 'terminale']);
+  });
+
+  it('a source the app does not know is given back as it came: an identity is a name, and nothing is looked up among what an object inherits', () => {
+    // identities, each stamped by a surface: a label, a person at a surface, an import — a name is never translated
+    for (const identity of ['mcp:prova', 'user@app', 'user@cli', 'import:web', 'import:obsidian/appunti.md']) {
+      expect(sourceName(identity), identity).toBe(identity);
+    }
+    // a bare word the table does not have: another word
+    expect(sourceName('test')).toBe('test');
+    expect(sourceName('')).toBe('');
+    // the engine spells its words lowercase: another spelling is another word
+    expect(sourceName('User')).toBe('User');
+    expect(sourceName('user.app')).toBe('user.app');
+    // nothing is inherited: `constructor` is a word like any other
+    expect(sourceName('constructor')).toBe('constructor');
+    expect(sourceName('__proto__')).toBe('__proto__');
+    // hostile text stays the string it is — in both languages
+    setLang('it');
+    expect(sourceName('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
+    expect(sourceName('persona')).toBe('persona');
+    expect(sourceName('mcp:prova')).toBe('mcp:prova');
   });
 
   it('i18n_keys_match', () => {

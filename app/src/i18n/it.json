@@ -338,6 +338,8 @@
   "settings.theme.dark": "Scuro",
   "settings.theme.light": "Chiaro",
   "settings.theme.system": "Di sistema",
+  "source.cli": "terminale",
+  "source.user": "persona",
   "timeline.back": "Torna a oggi",
   "timeline.label": "Guarda la memoria com’era",
   "timeline.today": "Oggi",

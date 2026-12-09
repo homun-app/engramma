@@ -37,6 +37,13 @@
 // app does not know is given back as it came, and the page keeps it in
 // English, on its own side — the word is the engine's, not the page's.
 //
+// `sourceName` is a door of the kind, with a difference: who wrote a
+// note is a WORD only when the engine names a kind of author (`user`,
+// `cli`), and the page says what it MEANS («persona», «terminale»; the
+// eye read «Fonte: user» on the Italian page). Everything else the
+// field holds is an identity — `mcp:<label>`, `user@app`, `import:web`
+// —: a NAME, which no table translates, given back as it came.
+//
 // `dayInWords`, `momentInWords` and `numberInWords` write what the server
 // holds in the figures of the language in use; the number is EXACT — a
 // field of the policy shows it, and reads it back as the same number.
@@ -138,6 +145,37 @@ export function confidenceName(word: string): string {
   if (!CONFIDENCES.includes(word)) return word;
   const table: Record<string, string> = strings[lang.current];
   const key = `confidence.${word}`;
+  return Object.hasOwn(table, key) ? table[key]! : word;
+}
+
+/**
+ * Who wrote a note, in the words the engine spells a KIND of author:
+ * `user` — a person at a keyboard — and `cli` — the terminal. The
+ * engine names the two as its own, in the document of the API (who
+ * wrote a note: `user`, `cli`, `mcp:<label>`…); a person types them at
+ * `--source`, and no code of the engine stamps either. Everything else
+ * the field holds is an IDENTITY, stamped by a surface: a note an
+ * assistant proposed carries `mcp:<label>`, an imported one
+ * `import:<where>`. The word is the server's, and `source.<word>` what
+ * it means in the two languages; a page asks whether a word is one of
+ * these before it says a language over it.
+ *
+ * The source of a TOOL in the Grants — `manual`, `oauth`, `stdio`: HOW
+ * it was linked — is another vocabulary, and is not looked up here.
+ */
+export const SOURCES: readonly string[] = ['user', 'cli'];
+
+/**
+ * Who wrote a note, in the language in use — the MEANING of the
+ * engine's word («persona» in Italian for `user`, «terminale» for
+ * `cli`), read among the language's own keys, never among what an
+ * object inherits. English keeps the engine's word. Any other value is
+ * given back as it came: an identity is a name, not a word.
+ */
+export function sourceName(word: string): string {
+  if (!SOURCES.includes(word)) return word;
+  const table: Record<string, string> = strings[lang.current];
+  const key = `source.${word}`;
   return Object.hasOwn(table, key) ? table[key]! : word;
 }
 

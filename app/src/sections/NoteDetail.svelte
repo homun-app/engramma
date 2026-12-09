@@ -6,8 +6,10 @@
       the words of the page, `typeName`: a type the app does not know is
       printed as it came), how sure it is (the confidence in the words of
       the page, `confidenceName`: one the app does not know is the
-      engine's word, in English), who wrote it, when it was born
-      and when it changed, from
+      engine's word, in English), who wrote it (the source in the words
+      of the page, `sourceName`: `user` is a person, `cli` the terminal;
+      anything else is an identity, a name shown as it came), when it was
+      born and when it changed, from
       when it holds and until when. A note whose `valid_to` is behind today
       is faded — by colour, never by light — and says since when it no
       longer holds; a day is whole, as the engine holds it. A note in
@@ -49,7 +51,7 @@
   import { cellPath } from '../api/cell';
   import { paths } from '../api/paths';
   import type { components } from '../api/schema';
-  import { confidenceName, CONFIDENCES, dayInWords, momentInWords, t, typeName, type Key } from '../i18n';
+  import { confidenceName, CONFIDENCES, dayInWords, momentInWords, SOURCES, sourceName, t, typeName, type Key } from '../i18n';
   import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName, shortId } from '../lib/graph';
   import { Requests } from '../lib/requests';
@@ -248,7 +250,8 @@
         </div>
         <div>
           <dt>{t('note.source')}</dt>
-          <dd class="source" dir="auto">{note.source}</dd>
+          <!-- who wrote it, in the words of the page. A word the app knows is the page's own: no language is said over it; anything else — an identity is a name — is as it came, in English -->
+          <dd class="source" lang={SOURCES.includes(note.source) ? undefined : 'en'} dir="auto">{sourceName(note.source)}</dd>
         </div>
         {#if note.valid_from}
           <div>

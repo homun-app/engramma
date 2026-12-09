@@ -574,6 +574,65 @@ describe('the page of a note', () => {
     expect(value().matches('[lang="en"][dir="auto"]')).toBe(true);
   });
 
+  it('who wrote the note follows the language — «Fonte: persona» — and an identity, or a word the app does not know, is as it came, in English', async () => {
+    /** The note that corrected the Orione note, with a source of its own. */
+    const writtenBy = (source: string): NoteDetailOut => ({ ...CORRECTED, note: { ...CORRECTED.note, source } });
+    /** What the page says of who wrote the note: the name of the fact, and its value. */
+    const said = (): string[] => {
+      const shown = article().querySelector('dd.source');
+      return [shown?.previousElementSibling?.textContent ?? '', shown?.textContent ?? ''];
+    };
+    /** The value alone. */
+    const value = (): Element => article().querySelector('dd.source')!;
+    /** The note shown with a source of its own, read to its end. */
+    const shownWith = async (source: string): Promise<void> => {
+      stubServer(memory({}, [at(FEBRUARY.id), writtenBy(source)]));
+      show(FEBRUARY.id);
+      await screen.findByText('Corrected by');
+    };
+
+    // said by a person: the engine's own word, in English — and no language said over it
+    comeIn();
+    await shownWith('user');
+    expect(said()).toEqual(['Source', 'user']);
+    // a word the app knows is the page's own: no language is said over it
+    expect(value().getAttribute('lang')).toBeNull();
+
+    // the same note, in Italian: the engine's word says what it means
+    setLang('it');
+    await tick();
+    expect(said()).toEqual(['Fonte', 'persona']);
+    expect(value().getAttribute('lang')).toBeNull();
+    cleanup();
+    setLang('en');
+
+    // from the terminal: the other word the engine names
+    await shownWith('cli');
+    expect(said()).toEqual(['Source', 'cli']);
+    expect(value().getAttribute('lang')).toBeNull();
+    setLang('it');
+    await tick();
+    expect(said()).toEqual(['Fonte', 'terminale']);
+    cleanup();
+    setLang('en');
+
+    // an identity — a label, a name and not a word: as it came, on its own side, whatever the language
+    await shownWith('mcp:prova');
+    expect(said()).toEqual(['Source', 'mcp:prova']);
+    expect(value().matches('[lang="en"][dir="auto"]')).toBe(true);
+    setLang('it');
+    await tick();
+    expect(said()).toEqual(['Fonte', 'mcp:prova']);
+    expect(value().matches('[lang="en"][dir="auto"]')).toBe(true);
+    cleanup();
+    setLang('en');
+
+    // a bare word the table does not have: as it came too
+    await shownWith('test');
+    expect(said()).toEqual(['Source', 'test']);
+    expect(value().matches('[lang="en"][dir="auto"]')).toBe(true);
+  });
+
   it('hostile_text_is_text_in_the_note_page', async () => {
     comeIn();
     const hostile: NoteDetailOut = {

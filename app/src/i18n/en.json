@@ -338,6 +338,8 @@
   "settings.theme.dark": "Dark",
   "settings.theme.light": "Light",
   "settings.theme.system": "System",
+  "source.cli": "cli",
+  "source.user": "user",
   "timeline.back": "Back to today",
   "timeline.label": "See the memory as it was",
   "timeline.today": "Today",
