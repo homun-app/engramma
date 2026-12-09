@@ -274,9 +274,10 @@
   </div>
 </form>
 
-{#if read.failed}
-  <Failed title={t('notes.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
-{:else if notes.length > 0}
+<Failed title={t('notes.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
+
+<!-- under an alert nothing else is drawn: the notes held answered another address -->
+{#if read.failed === null && notes.length > 0}
   <!-- the notes before stay while a new answer is on its way: the list says it is busy, and is no list at all until something is in it -->
   <ul class="notes" aria-label={t('notes.list')} aria-busy={!read.answered}>
     {#each notes as note (note.id)}
@@ -294,7 +295,7 @@
       {/if}
     </div>
   {/if}
-{:else if read.answered}
+{:else if read.failed === null && read.answered}
   <!-- until the first answer, nothing is said to be empty -->
   <div class="empty">
     {#if filtered}

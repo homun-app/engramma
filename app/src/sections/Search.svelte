@@ -30,7 +30,9 @@
       again (`Read`, `Failed`) — the map's alone, or the list's alone under
       a map that was drawn. Every read follows a change of the address:
       what was shown before answered another address, and is dropped. When
-      an alert goes with the focus it held, the title of the page takes it.
+      an alert goes with the focus it held, the title of the page takes it
+      — save when the list's column leaves with its alert: nothing is said
+      then, and its place in the template says why.
       The page is handed the query of its address and reads nothing else of
       the bar. Every request carries the signal of this page (`Requests`),
       and the requests before are aborted when the address changes: a late
@@ -383,9 +385,10 @@
   {/if}
 </nav>
 
-{#if map.failed}
-  <Failed title={t('search.failed.title')} message={map.failed} again={map.again} onGone={() => title?.focus()} />
-{:else}
+<Failed title={t('search.failed.title')} message={map.failed} again={map.again} onGone={() => title?.focus()} />
+
+<!-- the map's alert takes the place of the stage -->
+{#if map.failed === null}
   <div class="stage" class:solo={!listed}>
     <div class="canvas">
       {#if drawn}
@@ -418,9 +421,9 @@
             {t('search.answer')}
           {/if}
         </h2>
-        {#if list.failed}
-          <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
-        {:else}
+        <!-- in its column, which is the page's: when the column goes with it — a retried read that lands with no notes, or the map's read failing and its alert taking the place of the stage — the alert says nothing, for an alert taken with a branch of the page's is gone before its effect runs (`Failed.svelte`) -->
+        <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
+        {#if list.failed === null}
           <ul aria-label={listName}>
             {#each notes as note (note.id)}
               <li><NoteCard {note} {now} /></li>

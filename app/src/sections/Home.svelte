@@ -293,9 +293,7 @@
 
 <h1 tabindex="-1" bind:this={title}>{t('home.title')}</h1>
 
-{#if failed}
-  <Failed title={t('home.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
-{/if}
+<Failed title={t('home.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
 
 <section class="hero">
   {#if empty}

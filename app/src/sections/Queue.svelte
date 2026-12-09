@@ -206,9 +206,7 @@
 
 <h1 tabindex="-1" bind:this={title}>{t(`nav.${section.id}`)}</h1>
 
-{#if read.failed}
-  <Failed title={t('queue.failed.title')} message={read.failed} again={read.again} onGone={keepThePlace} />
-{/if}
+<Failed title={t('queue.failed.title')} message={read.failed} again={read.again} onGone={keepThePlace} />
 {#if read.answered}
   <div class="said">
     <!-- the heading of the list: how many wait — or that nothing does. It takes the focus when a decision leaves no row to take it -->

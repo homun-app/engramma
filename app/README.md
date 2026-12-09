@@ -257,15 +257,27 @@ two files.
     back, for the write happened;
   - a read that **follows a change of the address** drops what was held — it
     answered another address — and shows the alert alone.
-  «Try again» asks the same reads at the same addresses. The alert says the
-  page when it goes with the focus it held — `onGone`, a required prop, so a
-  page cannot forget it —, when the answer lands and when the address changes
-  alike, and the page moves that focus to its heading (`<h1 tabindex="-1">`);
-  in the Queue, to the row that keeps the place. The alert does not ask the
-  document: it remembers the focus coming and going, for by the time Svelte
-  runs its teardown its nodes have left the document, and the focus that was
-  on them is nobody's. A 404 of a note is a state, not a failure; the refusal
-  of a write stays beside its form, whose way is pressed again.
+  «Try again» asks the same reads at the same addresses. The alert owns its
+  presence — `message` is null: there is no alert —, and a page writes
+  `<Failed message={read.failed} … />` directly in its template: the component
+  is always mounted and decides itself. It says the page when it goes with the
+  focus inside it — `onGone`, a required prop, so a page cannot forget it —,
+  when the answer lands and when the address changes alike, and the page moves
+  that focus to its heading (`<h1 tabindex="-1">`); in the Queue, to the row
+  that keeps the place. It asks the document in `$effect.pre`, which Svelte
+  runs before the alert's own block removes its nodes: the page is told while
+  the alert is still in the document, the focus leaves first and the alert goes
+  after, and nothing is kept of `focusin` / `focusout` — the same on every
+  engine, where a memory of events was not (in Chromium, a page that holds
+  the focus says `blur` and `focusout` on the focused element before taking
+  its node away, and a teardown runs when the nodes are gone). Two limits
+  are the page's. An alert taken with a branch of the PAGE's goes before
+  its effect runs and says nothing: an alert never stands under an `{#if}`
+  of the page's that can change while it is shown — the alert of the
+  Search's list is the one that cannot stand elsewhere, in its column. And
+  a page that goes is not told: its heading goes with it. A 404 of a note
+  is a state, not a failure; the refusal of a write stays beside its form,
+  whose way is pressed again.
 - **The lifecycle of a read is said once** (`src/lib/read.svelte.ts`): a `Read`
   holds what six pages spelled each its own way — `failed` (the server's words,
   or nothing), `answered` (whether a good answer is held), `shown` (whether
@@ -463,6 +475,6 @@ two files.
 | `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed; it says the page when it goes with the focus it held), `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed; it owns its presence, and says the page before it goes with the focus inside it), `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
 | `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

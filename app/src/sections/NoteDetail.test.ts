@@ -393,6 +393,28 @@ describe('the page of a note', () => {
     expect(document.activeElement).toBe(heading);
   });
 
+  it('«Try again» that is answered 404 lands the focus on the title too: a note that is not there takes the alert’s place', async () => {
+    comeIn();
+    let readings = 0;
+    stubServer([
+      // fails once, then the note is not there any more
+      [at(MARCH.id), () => (++readings === 1 ? refused(500, 'ENGINE', 'the engine could not read the note') : refusal('noNote'))],
+      ...memory(),
+    ]);
+    show(MARCH.id);
+    const said = await screen.findByRole('alert');
+
+    // the focus reaches the way out, and presses it
+    const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
+    again.focus();
+    await fireEvent.click(again);
+
+    // the alert goes with the note that is not there — a state, not a failure —: its words are shown, and the focus went to the title of the page
+    expect(await screen.findByRole('heading', { level: 2, name: 'There is no note here' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  });
+
   it('a_failed_re_read_after_a_write_keeps_the_rows_and_the_place', async () => {
     comeIn();
     let reads = 0;

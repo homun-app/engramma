@@ -266,9 +266,7 @@
   {done === null ? '' : t(done.outcome === 'purged' ? 'decisions.cancel.done.purged' : 'decisions.cancel.done.reverted')}
 </p>
 
-{#if read.failed}
-  <Failed title={t('decisions.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
-{/if}
+<Failed title={t('decisions.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
 {#if read.shown}
   {#if decisions.length > 0}
     <!-- the rows before stay while a new answer is on its way: the list says it is busy, and is no list at all until

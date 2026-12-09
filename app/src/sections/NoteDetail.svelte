@@ -210,6 +210,9 @@
 
 <h1 tabindex="-1" bind:this={title}>{t('nav.note')}</h1>
 
+<!-- directly in the page, never under the branch below: a 404 that answers «Try again» changes it, and an alert taken with a branch of the page's says nothing (`Failed.svelte`). A note that is not there has no alert: its read is answered -->
+<Failed title={t('note.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
+
 {#if missing}
   <section class="empty">
     <h2>{t('note.missing.title')}</h2>
@@ -217,9 +220,6 @@
     <a href="/notes" onclick={navigate}>{t('note.all')}</a>
   </section>
 {:else}
-  {#if read.failed}
-    <Failed title={t('note.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
-  {/if}
   {#if note && detail && read.shown}
     <article class="note" class:faded={ended !== null}>
       <h2 class="name" dir="auto">{noteName(note)}</h2>
