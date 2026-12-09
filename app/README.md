@@ -8,9 +8,11 @@ bakes `app/dist/` in when the folder is there at build time, and `engramma serve
 nothing that leaves the computer. A binary built without them says it has no interface.
 
 In this version the project holds the **frame** — the rail of sections, the
-connection, the session — and six pages: the Home, the Search with its map,
-the Queue, the Notes, the page of a note and the Decisions. The other
-sections are a placeholder page each: they arrive with the next tasks.
+connection, the session — and eleven pages: the Home, the Search with its
+map, the Queue, the Notes, the page of a note, the Decisions, the Assistants,
+the Grants, the Devices, the Settings and the Updates. Every section of the
+registry has its page; the sections that are not of this version have no
+entry.
 
 ## What it needs
 
@@ -94,11 +96,14 @@ Everything goes one way; nothing comes back.
   a time: «Load more» asks the page after from the cursor the server gave,
   with the same filters.
 - **What waits is told, not guessed** (`src/waiting.svelte.ts`): the Home and
-  the Queue read the proposals and say how many wait; the rail reads it and
-  puts the orange dot on the entry of the Queue — hidden from a reader —, and
-  gives the entry its name with the count («Queue, 3 proposals wait»). Nothing
-  is shown until a page read them, and the count is dropped with the session:
-  it does not outlive what it was read under.
+  the Queue read the proposals and say how many wait; the Grants say how many
+  requests wait; the Updates and the Home say whether a version is out. The
+  rail reads it and puts the orange dot on the entry — of the Queue, of the
+  Grants, of Updates — hidden from a reader, and gives the entry its name
+  with what waits («Queue, 3 proposals wait», «Grants, 1 request waits»,
+  «Updates, a version is out»). Nothing is shown until a page read it, and
+  all of it is dropped with the session: it does not outlive what it was
+  read under.
 - **The tab carries what a page has open** (`src/opened.svelte.ts`): the page of
   a note says the note's name, and the title of the tab becomes «Gaia lives in
   Milan · Note · engramma» — the name cut where it is long (`shortName`), and
@@ -151,9 +156,11 @@ Everything goes one way; nothing comes back.
 2. Its name, `nav.<id>`, in `src/i18n/en.json` **and** `src/i18n/it.json` — a
    section without a name does not compile.
 3. Its component: a `.svelte` that takes `{ section, params, query }: PageProps` (or
-   a part of them) in place of the `Placeholder` the registry points to now. A link
-   inside the page imports `navigate` from the router, and the Home reads a
-   section's capability from the registry: the two exceptions to «nothing comes
+   a part of them), brought with the section — every entry of the registry
+   points at a page of its own. A link inside the page imports `navigate`
+   from the router, and a page reads a section's capability from the registry
+   (the Home, to count only what the server serves; the Settings, to read a
+   part only when the server serves it): the two exceptions to «nothing comes
    back» above, and harmless ones — both are touched only inside a function,
    never while a module loads.
 
@@ -214,9 +221,25 @@ two files.
   the stylesheet of the build. No `eval`: ESLint forbids it, as it forbids the rest.
 - **The text of a note is hostile.** It enters the page as text, never as markup:
   no `{@html}`, no `innerHTML`, no `outerHTML`, no `insertAdjacentHTML` — ESLint
-  makes each of them an error. Every name from the memory carries `dir="auto"`,
+  makes each of them an error, and a third tripwire of `src/source.test.ts`
+  reads every file under `src` and finds the tag that hands markup to Svelte
+  in none. Every name from the memory carries `dir="auto"`,
   and a word of the memory is never looked up among what an object inherits: the
   page's own words are found with `Object.hasOwn`.
+- **Markdown is read, never handed over as markup** (`src/lib/markdown.ts`,
+  `src/components/Markdown.svelte`): the changelog of the installed version
+  goes through a reader that turns a string into TOKENS — blocks, and the
+  marks inside them —, and the component draws them as Svelte nodes. A tag,
+  an image, a table or a reference-style link in the source is text (an image
+  shows its alt, and is never fetched). A link shows its address beside it,
+  in code, and is an `<a>` only when the address is `https:` — never `http:`,
+  never `javascript:`, never a relative path (`openable`). The reader is pure,
+  deterministic and bounded: a line-based scanner with a stack, no expression
+  over the whole text, and two caps — lists nest at most `NESTED_AT_MOST`, a
+  link is read within `LINK_AT_MOST` characters of its bracket; it takes
+  under a millisecond on the changelog of today (50 KB, 900 lines). The
+  notes of a release are not Markdown at all: they came from the network,
+  and the page shows them as they are — text, `white-space: pre-wrap`.
 - **A write is the person's act, and asks first when it changes the story.** A
   decision on a proposal goes through the one helper (`Decisions.take`): the id is
   busy while the call is in flight — and a second decision on it is refused
@@ -235,6 +258,31 @@ two files.
   cancellation is **a preview first**: the first click sends `dry_run: true`,
   and the confirm is not in the page before the server answered a preview, nor
   after the form changed.
+- **On the grants, revoking costs one click and conceding costs two**
+  (`src/sections/Grants.svelte`). The four acts — restrict, revoke, approve,
+  deny — are written by the page, each with the signal of its row, one at a
+  time on a row, and the view is read again after either. They are signed by
+  **the device**, not `user@app`: the page never says they are the person's,
+  from the app. *Revoke* and *Deny* go at the first click, with the note
+  typed on the row when there is one. *Approve* asks first: the first click
+  shows what it grants — the actions, the cell, the expiry —, and the act
+  goes only from the confirmation. *Restrict* is a form on the row that
+  offers only the actions the concession holds, so the page can never ask
+  wider (the server would refuse it, with its words beside the row); its
+  way is closed while it changes nothing — no expiry and every action kept —,
+  and the form's own submission sends nothing then.
+- **The policy is saved a field at a time**
+  (`src/sections/settings/Policy.svelte`, `src/lib/policy.ts`): Save sends
+  only the fields that differ from the reading the form shows — the route
+  answers 400 to an empty body —, `null` for one left empty (it takes the
+  field away), the types as a set, a number as a number. The way is closed
+  while nothing changed, while the write is in flight, and while the form
+  holds a number that is no number or a choice that is no word of the
+  document. After a save the policy is read again and the form shows what
+  the engine reads now; a reading that comes for another reason — «Try
+  again» after another part of the page failed — leaves a form that holds
+  edits alone. The two number fields are bound as the browser binds a number
+  input: a number, and `null` when emptied.
 - **The shortcuts of the Queue are the page's, and the page names them.** `j`
   and `k` move the current item, `a` accepts it, `r` rejects it, `e` opens its
   text, Enter opens its note. They are silent while a field has the focus, under
@@ -245,13 +293,15 @@ two files.
   (`src/components/Failed.svelte`): one alert — `role="alert"`, the page's words,
   the server's in English — with the way out in it. Every read a page is built
   on offers it: the primary reads of the Home, the Search, the Queue, the Notes,
-  the page of a note and the Decisions, and the list of the Search when it fails
+  the page of a note, the Decisions, the Assistants, the Grants, the Devices
+  and the Updates, the three of the Settings — which share one alert —, and
+  the list of the Search when it fails
   alone under a map that was drawn. A read with a way of its own says why beside
   that way, which is pressed again: the next page of the Notes («Load more»).
   What the page holds stays under the alert, by three cases:
   - a **first** read that fails shows the alert alone — there is nothing to hold;
   - the **re-read after a write** that fails (a decision, a restore, a
-    cancellation) keeps the last good answer under the alert — the rows, the
+    cancellation, an act on the grants, a save of the policy) keeps the last good answer under the alert — the rows, the
     article — and the focus where it was: in the Queue the row keeps its place
     as after a good re-read; after a restore the status still says what came
     back, for the write happened;
@@ -288,7 +338,8 @@ two files.
   lands, and hands `read.fail` to `load` and `read.again` to the alert. A page
   with several alerts has several reads (the Search: the map's and the
   list's); several reads can share one alert (the Home: the first of their
-  failures is the one said, and «Try again» asks each again).
+  failures is the one said, and «Try again» asks each again; the Settings,
+  with its three: the policy, the reviewers, the models).
 - **A button is `.button`, or `.button-quiet`**, written once in `src/theme.css`
   — the primary is the ink of the brand and carries the page's colour, the quiet
   one carries the ink on the mockup's light; both with the focus ring. A page
@@ -314,7 +365,9 @@ two files.
   boolean, an operation, a preview or a run, by design — and the page clears it.
 - **Every visible string is in two places**, `src/i18n/en.json` and
   `src/i18n/it.json`, under the same key: a test compares them. The language is the
-  system's at the first start, then the one kept in `localStorage`. A count is
+  system's at the first start, then the one kept in `localStorage`; Aspetto
+  offers the system again (`followSystem` forgets the choice kept, and
+  `keptLang` says whether there is one). A count is
   two keys, `<key>.one` and `<key>.other`, and `tCount` picks one.
 - **The name of a type is the page's word** (`src/i18n/`): two helpers,
   `typeName` and `typeGroup` — the singular and the plural. Which names
@@ -417,8 +470,13 @@ two files.
 - **The theme is `light-dark()`**: each colour is written once in `src/theme.css`
   (`--blue: light-dark(#3a5bd9, #5574e8)`) and the browser picks by the
   `color-scheme` in force. On `:root` it is `light dark` — the system's preference
-  decides; the choice of Impostazioni will be the attribute `data-theme="light"` or
-  `"dark"` on `<html>`. `light-dark()` is baseline since 2024 (Chrome 123, Safari
+  decides; the choice of Impostazioni is the attribute `data-theme="light"` or
+  `"dark"` on `<html>`. The store `src/theme.svelte.ts` — the shape of the
+  language's — wears the choice as the page loads and keeps it in
+  `localStorage`; it holds the CHOICE (`system`, `light`, `dark`), never the
+  theme in use, which only a browser knows; «system» takes the attribute
+  away, and nothing in the script knows a colour. `light-dark()` is baseline
+  since 2024 (Chrome 123, Safari
   17.5, Firefox 120), which is why the source is written this way; the build
   downgrades it for older browsers (Lightning CSS, on Vite's default CSS target),
   so a browser older than that gets the page with its colours all the same. Of
@@ -457,13 +515,14 @@ two files.
 | `src/api/cell.ts` | `cellPath`: the paths of the memory, under the cell the server names |
 | `src/api/schema.d.ts` | the types of the API, written by `npm run api` |
 | `src/icons.ts` | the signs of the rail: the `d` of one inline SVG each |
-| `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, and the two languages (`lang.svelte.ts` holds the rune) |
+| `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `setLang`, `followSystem` (the language follows the system again: the choice kept is forgotten), `keptLang` (the choice kept, or nothing), and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
-| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout/` (the layout of the map, one subject a file: `index.ts` — `layout()`, a walk in bands one a depth, and `labelSpot`; `estimate.ts`, the width of a text; `shape.ts`, a node measured; `collide.ts`, the collision of the boxes; `settle.ts`, an integrator of ours for the forces of `d3-force`, run to its end at once; `frame.ts`, the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `fixtures.ts` (the fake answers of the tests) |
-| `src/waiting.svelte.ts` | what waits for the person, by section: the pages that read the proposals say how many, the rail reads it — and the session drops it with what it read |
+| `src/theme.svelte.ts` | the theme of the app, one rune: the choice — the system’s, `light` or `dark` — worn as `data-theme` on `<html>` and kept in `localStorage` (`setTheme`; `theme.current`) |
+| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file), `Assistants.svelte` (what `connect --status` reads, in three groups — it only shows), `Grants.svelte` (the requests, the concessions, the tools; the four acts), `Devices.svelte` (the devices of the root, the sync of the cell), `Settings.svelte` (four parts — the policy, the reviewers, the models, the appearance —, each in `settings/`, its own file), `Updates.svelte` (what is installed and its changelog, what is out, why nothing is) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout/` (the layout of the map, one subject a file: `index.ts` — `layout()`, a walk in bands one a depth, and `labelSpot`; `estimate.ts`, the width of a text; `shape.ts`, a node measured; `collide.ts`, the collision of the boxes; `settle.ts`, an integrator of ours for the forces of `d3-force`, run to its end at once; `frame.ts`, the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `markdown.ts` (the reader of Markdown: a string in, tokens out — never markup; `openable` says whether a link’s address may open), `policy.ts` (the form of the policy, and what its Save sends: only the fields that changed), `fixtures.ts` (the fake answers of the tests) |
+| `src/waiting.svelte.ts` | what waits for the person, by section — the proposals of the Queue, the requests of the Grants, the version that is out —: the pages that read them say it, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed; it owns its presence, and says the page before it goes with the focus inside it), `Placeholder`, `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed; it owns its presence, and says the page before it goes with the focus inside it), `Markdown` (the tokens of the reader, drawn as nodes), `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList` |
 | `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

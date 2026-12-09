@@ -11,6 +11,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import './i18n/lang.svelte'; // the page says its language as soon as it loads
 import './theme.css';
+import './theme.svelte'; // …and wears its theme
 import { session } from './session.svelte';
 
 const target = document.getElementById('app');

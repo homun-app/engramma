@@ -51,9 +51,10 @@ export function refused(status: number, code: string, message: string): Response
 }
 
 /**
- * The refusals the writes of the queue, of a restore and of the reverts
- * meet, each with its code — in the engine's own words, as `CellError`
- * writes them: what the page shows beside the thing it acted on.
+ * The refusals the writes meet — of the queue, of a restore, of the
+ * reverts, of the grants, of the policy —, each with its code, in the
+ * engine's own words as the server answers them: what the page shows
+ * beside the thing it acted on.
  */
 export const REFUSALS = {
   /** A proposal decided already — by someone else, or a moment before. */
@@ -101,6 +102,24 @@ export const REFUSALS = {
     status: 400,
     code: 'BAD_REQUEST',
     message: 'decisions are signed by who decides; to undo what `mcp:grok` proposed use proposed_by',
+  },
+  /** A restriction that would give what the concession does not hold: the registry never widens. */
+  wider: {
+    status: 400,
+    code: 'BAD_REQUEST',
+    message: 'restringing `tool:9a3f5c21` on `*` would give `write`: a restriction never widens',
+  },
+  /** A request closed already — answered, or denied, a moment before. */
+  closed: {
+    status: 400,
+    code: 'BAD_REQUEST',
+    message: `the request ${noteId(501)} is already closed`,
+  },
+  /** A policy the engine cannot read: `write: auto` with no reviewer to decide through — its words, and nothing moves. */
+  autoWithoutReviewer: {
+    status: 400,
+    code: 'BAD_REQUEST',
+    message: 'policy `write: auto` needs a `reviewer`',
   },
 } as const;
 
@@ -230,12 +249,16 @@ export function memory(of: Partial<Memory> = {}, ...first: Handler[]): Handler[]
     [cellPath(paths.notes), m.notes],
     [cellPath(paths.tags), m.tags],
     [cellPath(paths.decisions), m.decisions],
+    [cellPath(paths.policy), m.policy],
     // the first handler wins: in an empty memory both are the same note
     detail(m.story),
     detail(m.corrected),
     [apiPath(paths.updates), m.updates],
     [apiPath(paths.assistants), m.assistants],
     [apiPath(paths.devices), m.devices],
+    [apiPath(paths.grants), m.grants],
+    [apiPath(paths.reviewers), m.reviewers],
+    [apiPath(paths.models), m.models],
   ];
 }
 

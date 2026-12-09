@@ -87,12 +87,15 @@ class Session {
 
   /**
    * The session shows nothing any more: what it read is gone, and what
-   * waited with it — the count of the Queue was read under this session,
-   * and would lie under the next one until a page read again.
+   * waited with it — the counts of the Queue, of the requests and of the
+   * update were read under this session, and would lie under the next one
+   * until a page read again.
    */
   private forget(): void {
     this.capabilities = null;
     waiting.queue = null;
+    waiting.asks = null;
+    waiting.update = null;
   }
 
   /**

@@ -4,7 +4,9 @@
 // changes when `setLang` runs, with no reload. At the first start it is
 // the system's — Italian for a system in Italian, English for every
 // other — and from then on the choice the person kept in `localStorage`
-// (Impostazioni changes it).
+// (Impostazioni changes it). What is kept says whether the language was
+// chosen (`keptLang`); Aspetto offers the system again (`followSystem`),
+// and the choice kept is forgotten.
 
 /** The two languages of the app. */
 export type Lang = 'en' | 'it';
@@ -45,6 +47,23 @@ function announce(next: Lang): void {
 export function setLang(next: Lang): void {
   lang.current = next;
   announce(next);
+}
+
+/** The choice kept, when there is one. `null`: the language is the system's, and nothing was chosen. */
+export function keptLang(): Lang | null {
+  return kept();
+}
+
+/** Follow the system again: the strings follow, the page is told, and the choice kept is forgotten. */
+export function followSystem(): void {
+  const next = system();
+  lang.current = next;
+  try {
+    localStorage.removeItem(LANG_KEY);
+  } catch {
+    // nothing keeps it: there was no choice to forget
+  }
+  document.documentElement.lang = next;
 }
 
 // the page declares `en` (the gate of the English surfaces reads it);

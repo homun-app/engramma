@@ -125,11 +125,22 @@ export const paths = {
   decisions: '/api/v1/cells/{cell}/decisions',
   revertOne: '/api/v1/cells/{cell}/decisions/{op}/revert',
   revertMany: '/api/v1/cells/{cell}/decisions/revert',
+  // the cell's policy: read and written
+  policy: '/api/v1/cells/{cell}/policy',
   // the server's own
   capabilities: '/api/v1/capabilities',
   updates: '/api/v1/updates',
   assistants: '/api/v1/assistants',
   devices: '/api/v1/devices',
+  // the concessions: the view, and the four acts on a concession or a request
+  grants: '/api/v1/grants',
+  restrict: '/api/v1/grants/{id}/restrict',
+  revoke: '/api/v1/grants/{id}/revoke',
+  approve: '/api/v1/asks/{id}/approve',
+  deny: '/api/v1/asks/{id}/deny',
+  // the settings
+  reviewers: '/api/v1/reviewers',
+  models: '/api/v1/models',
 } satisfies Record<string, ApiPath>;
 
 /**

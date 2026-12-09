@@ -16,21 +16,27 @@
 // ids; the Search and the Notes the query of their address; a note its
 // `id`.
 //
-// Six pages are built: Home, Search, Queue, Notes, the page of a note and
-// Decisions. The other five are the same placeholder: they arrive one
-// line at a time, each with its component. Documents, Sharing,
-// Organization and Cluster have no entry: they are not of this version.
+// Every page of the first version is built — eleven: Home, Search, Queue,
+// Notes, the page of a note, Decisions, Assistants, Grants, Devices,
+// Settings and Updates. A page is its own component, in `sections/`: a
+// section to come brings the one it was built around, and points its line
+// at it. Documents, Sharing, Organization and Cluster have no entry: they
+// are not of this version.
 
 import type { Component } from 'svelte';
-import Placeholder from './components/Placeholder.svelte';
 import type { Query } from './lib/address';
 import type { IconName } from './icons';
+import Assistants from './sections/Assistants.svelte';
 import Decisions from './sections/Decisions.svelte';
+import Devices from './sections/Devices.svelte';
+import Grants from './sections/Grants.svelte';
 import Home from './sections/Home.svelte';
 import NoteDetail from './sections/NoteDetail.svelte';
 import Notes from './sections/Notes.svelte';
 import Queue from './sections/Queue.svelte';
 import Search from './sections/Search.svelte';
+import Settings from './sections/Settings.svelte';
+import Updates from './sections/Updates.svelte';
 export type SectionId =
   | 'home'
   | 'search'
@@ -74,11 +80,11 @@ export const sections: Section[] = [
   { id: 'notes', capability: 'memory', group: 'memory', icon: 'notes', route: '/notes', component: Notes },
   { id: 'note', capability: 'memory', group: 'memory', icon: 'note', route: '/notes/:id', component: NoteDetail, within: 'notes' },
   { id: 'decisions', capability: 'memory', group: 'memory', icon: 'decisions', route: '/decisions', component: Decisions },
-  { id: 'assistants', capability: 'grants', group: 'access', icon: 'assistants', route: '/assistants', component: Placeholder },
-  { id: 'grants', capability: 'grants', group: 'access', icon: 'grants', route: '/grants', component: Placeholder },
-  { id: 'devices', capability: 'devices', group: 'devices', icon: 'devices', route: '/devices', component: Placeholder },
-  { id: 'settings', capability: 'settings', group: 'system', icon: 'settings', route: '/settings', component: Placeholder },
-  { id: 'updates', capability: 'updates', group: 'system', icon: 'updates', route: '/updates', component: Placeholder },
+  { id: 'assistants', capability: 'grants', group: 'access', icon: 'assistants', route: '/assistants', component: Assistants },
+  { id: 'grants', capability: 'grants', group: 'access', icon: 'grants', route: '/grants', component: Grants },
+  { id: 'devices', capability: 'devices', group: 'devices', icon: 'devices', route: '/devices', component: Devices },
+  { id: 'settings', capability: 'settings', group: 'system', icon: 'settings', route: '/settings', component: Settings },
+  { id: 'updates', capability: 'updates', group: 'system', icon: 'updates', route: '/updates', component: Updates },
 ];
 
 /** Whether the page shown is of this section — its own route, or a route that is within it. The rail marks that entry as the one in view. */

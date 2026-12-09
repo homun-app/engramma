@@ -1,0 +1,172 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<!-- Impostazioni — the Settings: four parts under the title of the page,
+      each a section of its own component — the Policy (editable), the
+      Reviewers (read-only), the Embedding model (read-only in this
+      version), the Appearance (the language and the theme). A page that
+      had grown past one file, as Decisions did: the reads, the one alert
+      and the boxed sections stay here.
+      EACH PART IS READ ONLY WHEN THE SERVER SERVES THE PAGE: the
+      capability is the section's, as the registry says it — never a
+      string of this page's. A server that does not serve it gets the
+      part, its heading, and a sentence: nothing is asked.
+      The three reads are the policy (`GET`/`PUT …/policy`, under THE
+      cell), the reviewers and the models — outside the memory. Each
+      fails alone, and ONE alert says the first of them, as on the Home
+      (`Read`, `Failed`): a first read that fails shows the alert alone
+      over its part; the one that follows a save leaves what was held
+      under it; «Try again» asks each part again, the same addresses; and
+      when the alert goes with the focus inside it, the title of the page
+      takes it. Every request carries the signal of this page
+      (`Requests`). -->
+
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import Failed from '../components/Failed.svelte';
+  import { api } from '../api/client';
+  import { cellPath } from '../api/cell';
+  import { apiPath, paths } from '../api/paths';
+  import type { components } from '../api/schema';
+  import { t } from '../i18n';
+  import { Read } from '../lib/read.svelte';
+  import { Requests, load } from '../lib/requests';
+  import { session } from '../session.svelte';
+  import type { PageProps } from '../sections';
+  import Appearance from './settings/Appearance.svelte';
+  import Models from './settings/Models.svelte';
+  import Policy from './settings/Policy.svelte';
+  import Reviewers from './settings/Reviewers.svelte';
+
+  type Out = components['schemas'];
+
+  /** The page is handed where it is: its section says what the server has to serve for it. */
+  let { section }: { section: PageProps['section'] } = $props();
+
+  /** Whether the server serves what this page reads: the capability of the section, among the ones the server names. */
+  const served = $derived(session.capabilities?.sections.includes(section.capability) ?? false);
+
+  const requests = new Requests();
+  onDestroy(() => requests.abort());
+
+  let policy = $state<Out['PolicyShowOut'] | null>(null);
+  let reviewers = $state<Out['ReviewersOut'] | null>(null);
+  let models = $state<Out['ModelsOut'] | null>(null);
+  /** The three reads: each fails alone, and one alert says the first of them — in the order of the page. «Try again» asks each of them again (`lib/read.svelte.ts`). */
+  const reads = {
+    policy: new Read(() => void readPolicy()),
+    reviewers: new Read(() => void readReviewers()),
+    models: new Read(() => void readModels()),
+  };
+  /** What the one alert says: the words of the first read that failed, or nothing. */
+  const failed = $derived(reads.policy.failed ?? reads.reviewers.failed ?? reads.models.failed);
+  /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
+  let title = $state<HTMLHeadingElement>();
+  /** The heading of the policy: it takes the focus after a save, when the way that held it closes. */
+  let policyHeading = $state<HTMLHeadingElement>();
+
+  function readPolicy(): Promise<void> {
+    return load(
+      requests.begin('policy'),
+      (signal) => api.get(cellPath(paths.policy), { signal }),
+      (answer) => {
+        policy = answer;
+        reads.policy.land();
+      },
+      reads.policy.fail,
+    );
+  }
+
+  function readReviewers(): Promise<void> {
+    return load(
+      requests.begin('reviewers'),
+      (signal) => api.get(apiPath(paths.reviewers), { signal }),
+      (answer) => {
+        reviewers = answer;
+        reads.reviewers.land();
+      },
+      reads.reviewers.fail,
+    );
+  }
+
+  function readModels(): Promise<void> {
+    return load(
+      requests.begin('models'),
+      (signal) => api.get(apiPath(paths.models), { signal }),
+      (answer) => {
+        models = answer;
+        reads.models.land();
+      },
+      reads.models.fail,
+    );
+  }
+
+  /** «Try again»: the three parts are read again — the same addresses. */
+  function again(): void {
+    for (const read of Object.values(reads)) read.again();
+  }
+
+  onMount(() => {
+    // each part is read only when the server serves the page
+    if (!served) return;
+    void readPolicy();
+    void readReviewers();
+    void readModels();
+  });
+</script>
+
+<h1 tabindex="-1" bind:this={title}>{t('nav.settings')}</h1>
+
+<Failed title={t('settings.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
+
+<section class="part" aria-labelledby="settings-policy">
+  <!-- it takes the focus after a save, when the way that held it closes -->
+  <h2 id="settings-policy" tabindex="-1" bind:this={policyHeading}>{t('settings.policy')}</h2>
+  <Policy {served} {policy} answered={reads.policy.answered} onSaved={readPolicy} heading={policyHeading} />
+</section>
+
+<section class="part" aria-labelledby="settings-reviewers">
+  <h2 id="settings-reviewers">{t('settings.reviewers')}</h2>
+  <Reviewers {served} {reviewers} answered={reads.reviewers.answered} />
+</section>
+
+<section class="part" aria-labelledby="settings-models">
+  <h2 id="settings-models">{t('settings.models.title')}</h2>
+  <Models {served} {models} answered={reads.models.answered} />
+</section>
+
+<section class="part" aria-labelledby="settings-appearance">
+  <h2 id="settings-appearance">{t('settings.appearance')}</h2>
+  <Appearance />
+</section>
+
+<style>
+  /* a part: a boxed section under its heading — what its content looks like is the part's own */
+  .part {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    min-width: 0;
+  }
+  .part h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  /* what the parts share: a line of the page's own, quieter; a hint under a field */
+  .part :global(.muted),
+  .part :global(.hint) {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .part :global(.label) {
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+</style>

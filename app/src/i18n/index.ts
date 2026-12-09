@@ -33,7 +33,7 @@ import en from './en.json';
 import italian from './it.json';
 import { lang, type Lang } from './lang.svelte';
 
-export { lang, setLang, LANG_KEY } from './lang.svelte';
+export { followSystem, keptLang, lang, setLang, LANG_KEY } from './lang.svelte';
 
 /** Every string of the app: the same key in the two languages. */
 export type Key = keyof typeof en;

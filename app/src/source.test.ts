@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Two tripwires, each reading the sources as Vite hands them to a test.
+// Three tripwires, each reading the sources as Vite hands them to a test.
 // The one cell the server serves is read where the server says it — the
 // `cell` of the capabilities — and never written by hand: a test reads
 // every file under `src` and finds the address written by hand in none.
 // This file is the one that may hold it: it is the only place the string
-// is spelled, and it is not read. And the blocks every page shares are
+// is spelled, and it is not read. The blocks every page shares are
 // written once, in `theme.css`: a test reads the `<style>` of every
 // component and finds none of them there — a page uses the class, and
-// never copies the rule.
+// never copies the rule. And the text of the network is hostile: no file
+// under `src` hands any of it to Svelte as markup.
 
 import { expect, it } from 'vitest';
 
@@ -73,4 +74,16 @@ it('no_component_copies_the_shared_blocks', () => {
       }
     }
   }
+});
+
+/** The tag that hands markup to Svelte — spelled in two pieces, so this file, which reads every file, does not carry it. */
+const MARKUP = '{' + '@html';
+
+it('no file hands markup to Svelte: the text of the network enters the page as text', () => {
+  // the reading itself: the tag is found where it is, and not a longer word that holds its pieces
+  expect([MARKUP].filter((source) => source.includes(MARKUP))).toHaveLength(1);
+  expect('an {@code} block'.includes(MARKUP)).toBe(false);
+
+  const offenders = Object.entries(files).filter(([, source]) => source.includes(MARKUP)).map(([path]) => path);
+  expect(offenders).toEqual([]);
 });

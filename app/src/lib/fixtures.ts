@@ -3,12 +3,14 @@
 // The fake answers of the tests, typed as the document types them: a
 // memory of two thousand notes and three hundred tags, an empty one, an
 // update and none; proposals in every shape the queue has; a note with its
-// story and the one it corrected; the registry; and the hostile strings the
-// review asks about. Only
-// two people are in it, Claudio and Gaia, and the notes are written in
-// English: the Italian of the app lives in `it.json` alone. Nothing here
-// reaches the page the binary serves — the tests import it, the build
-// does not.
+// story and the one it corrected; the registry; the other sections of the
+// app — the assistants, the grants, the devices, the policy, the reviewers,
+// the models — with their clients, requests, concessions and tools; the
+// constructs of the changelog, and the hostile strings the review asks
+// about. Only two people are in it, Claudio and Gaia, and the notes are
+// written in English: the Italian of the app lives in `it.json` alone.
+// Nothing here reaches the page the binary serves — the tests import it,
+// the build does not.
 
 import type { components } from '../api/schema';
 
@@ -388,6 +390,245 @@ export const SHAPES: Out['ProposalsOut'] = {
   ],
 };
 
+// ---- the other sections of the app
+
+/**
+ * The clients of the page of Assistants, one of each group — connected to
+ * this memory, connected to another one, found and not connected — and
+ * what a row carries apart: an entry of before the identities (`gemini`),
+ * a binary that is gone (`vscode`), an entry that hides it (`claude-code`,
+ * in a project of its own), a file that cannot be read (`zcode`). A client
+ * that holds an entry says which root it points at; one without an entry
+ * says nothing.
+ */
+export const CLIENTS: Out['StatusRow'][] = [
+  {
+    id: 'cursor',
+    name: 'Cursor',
+    connected: true,
+    identity: 'mcp:cursor',
+    anonymous: false,
+    binary_exists: true,
+    entry: { command: '/home/gaia/.cargo/bin/engramma', args: ['mcp', '--cells', 'studio', '--actor', 'cursor'] },
+    file: '/home/gaia/.cursor/mcp.json',
+    via: 'file',
+    how: '~/.cursor/mcp.json',
+    grants: { studio: ['read', 'propose'] },
+    error: null,
+    also_in: [],
+    root: 'served',
+  },
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    connected: true,
+    identity: 'mcp:claude-code',
+    anonymous: false,
+    binary_exists: true,
+    entry: { command: '/home/gaia/.cargo/bin/engramma', args: ['mcp', '--cells', 'studio', '--actor', 'claude-code'] },
+    file: '/home/gaia/.claude.json',
+    via: 'cli',
+    how: 'via `claude mcp add`, user scope',
+    grants: { studio: ['read', 'propose'] },
+    error: null,
+    // a project of Gaia keeps a local scope: its entry wins, there
+    also_in: ['~/studio/site'],
+    root: 'served',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    connected: true,
+    identity: null,
+    // an entry of before 0.7.0: no `--actor`, and nothing of its own
+    anonymous: true,
+    binary_exists: true,
+    entry: { command: '/home/gaia/.cargo/bin/engramma', args: ['mcp', '--cells', 'studio'] },
+    file: '/home/gaia/.gemini/settings.json',
+    via: 'cli',
+    how: 'via `gemini mcp add`, user scope',
+    grants: null,
+    error: null,
+    also_in: [],
+    root: 'served',
+  },
+  {
+    id: 'vscode',
+    name: 'VS Code',
+    connected: true,
+    identity: 'mcp:vscode',
+    anonymous: false,
+    // the entry starts a binary that is not there any more
+    binary_exists: false,
+    entry: { command: '/gone/place/engramma', args: ['mcp', '--cells', 'studio', '--actor', 'vscode'] },
+    file: '/home/gaia/.config/Code/User/mcp.json',
+    via: 'cli',
+    how: 'via `code --add-mcp`',
+    grants: { studio: ['read'] },
+    error: null,
+    also_in: [],
+    root: 'served',
+  },
+  {
+    // connected — to another memory of the same computer
+    id: 'opencode',
+    name: 'OpenCode',
+    connected: true,
+    identity: 'mcp:opencode',
+    anonymous: false,
+    binary_exists: true,
+    entry: { command: '/home/gaia/.cargo/bin/engramma', args: ['mcp', '--root', '/home/gaia/.engramma-work', '--cells', 'default', '--actor', 'opencode'] },
+    file: '/home/gaia/.config/opencode/opencode.json',
+    via: 'cli',
+    how: 'via `opencode mcp add --global`',
+    grants: null,
+    error: null,
+    also_in: [],
+    root: 'another',
+  },
+  {
+    // found on the computer, with no entry
+    id: 'codex',
+    name: 'Codex',
+    connected: false,
+    identity: null,
+    anonymous: false,
+    binary_exists: null,
+    file: null,
+    via: 'cli',
+    how: 'via `codex mcp add`',
+    grants: null,
+    error: null,
+    also_in: [],
+    root: null,
+  },
+  {
+    // found, and its file is one connect cannot read
+    id: 'zcode',
+    name: 'Z Code',
+    connected: false,
+    identity: null,
+    anonymous: false,
+    binary_exists: null,
+    file: '/home/gaia/.zcode/cli/config.json',
+    via: 'file',
+    how: '~/.zcode/cli/config.json',
+    grants: null,
+    error: '~/.zcode/cli/config.json is not plain JSON: connect leaves it alone — a comment is enough',
+    also_in: [],
+    root: null,
+  },
+];
+
+/** A request that waits: Grok asks, for Claudio, to read and propose on the cell until the end of January. The instants are at midday, so the day is the same on every clock. */
+export const ASK: Out['AskOut'] = {
+  id: noteId(501),
+  subject: 'mcp:grok',
+  cell: 'studio',
+  actions: ['read', 'propose'],
+  until: '2027-01-31T12:00:00.000Z',
+  note: 'Claudio asked Grok to remember his trips',
+  at: '2026-12-08T12:00:00.000Z',
+  closed: null,
+};
+
+/**
+ * A concession in force: the tool of Cursor, bound to its actor, on every
+ * cell — a restriction took `write` away on the first of December, so it
+ * is cut in two tracts.
+ */
+export const GRANT_IN_FORCE: Out['GrantOut'] = {
+  id: noteId(510),
+  subject: 'tool:9a3f5c21',
+  actor: 'mcp:cursor',
+  cell: null,
+  actions: ['read', 'propose'],
+  in_force: true,
+  tracts: [
+    { from: '2026-11-02T12:00:00.000Z', until: '2026-12-01T12:00:00.000Z', actions: ['read', 'propose', 'write'], cells: '*' },
+    { from: '2026-12-01T12:00:00.000Z', until: null, actions: ['read', 'propose'], cells: '*' },
+  ],
+  answers: null,
+  note: 'linked by engramma connect',
+};
+
+/** A concession that ended with November: no tract is in force any more. */
+export const GRANT_ENDED: Out['GrantOut'] = {
+  id: noteId(511),
+  subject: 'homun:story',
+  actor: null,
+  cell: 'studio',
+  actions: [],
+  in_force: false,
+  tracts: [
+    { from: '2026-11-03T12:00:00.000Z', until: '2026-11-30T12:00:00.000Z', actions: ['read', 'write'], cells: { except: ['journal'] } },
+  ],
+  answers: null,
+  note: 'for the Orione import — Gaia gave it until the end of November',
+};
+
+/** The grants of the root: the free preset, a request, two concessions and a tool, as the three `grants … --json` print them. */
+export const GRANTS: Out['GrantsView'] = {
+  preset: 'libero',
+  queue: [ASK],
+  grants: [GRANT_IN_FORCE, GRANT_ENDED],
+  tools: [{ id: 'tool:9a3f5c21', label: 'cursor', actor: 'mcp:cursor', source: 'stdio', client: null, oauth_grant: null }],
+};
+
+/** The sync of the served cell, as `sync status --json` gives it: three operations past the frontier, events not sent yet. */
+export const SYNC: Out['SyncOut'] = { cell: 'studio', head: 4211, frontier: 4208, pending: 3, epoch: 2, unsent: 12, waiting: 0 };
+
+/** Two devices of the root, and the sync of the cell they share. */
+export const DEVICES: Out['DevicesOut'] = {
+  devices: [
+    { name: 'laptop', device: '0d0158be', transport: '936aa2f2' },
+    { name: 'phone', device: 'c4d5e6f7', transport: '1234abcd' },
+  ],
+  sync: SYNC,
+};
+
+/** The policy of the cell as the engine reads it — the defaults, for no document was ever written. */
+export const POLICY: Out['PolicyShowOut'] = {
+  cell: 'studio',
+  set: false,
+  policy: { write: 'off', reviewer: null, min_confidence: 0.8, kinds: [], allow_supersede: 'none', max_auto_per_hour: 20 },
+};
+
+/** The reviewers of the root: one of each kind. */
+export const REVIEWERS: Out['ReviewersOut'] = {
+  file: true,
+  reviewers: [
+    { name: 'local', kind: 'command' },
+    { name: 'cloud', kind: 'openai' },
+  ],
+};
+
+/** The two builtin models: the small one is on this computer and serves the cell; the big one was never downloaded. */
+export const MODELS: Out['ModelsOut'] = {
+  model_root: '/home/gaia/.cache/engramma/models',
+  models: [
+    {
+      id: 'granite-embedding-97m-multilingual-r2',
+      model_id: 'granite-embedding-97m-multilingual-r2@835ad140',
+      dim: 384,
+      max_tokens: 512,
+      bytes: 420_640_101,
+      downloaded: true,
+      state: 'ready',
+    },
+    {
+      id: 'granite-embedding-311m-multilingual-r2',
+      model_id: 'granite-embedding-311m-multilingual-r2@44399559',
+      dim: 768,
+      max_tokens: 512,
+      bytes: 1_277_802_118,
+      downloaded: false,
+      state: null,
+    },
+  ],
+  warnings: [],
+};
+
 /** What a memory answers on every path the pages read. */
 export interface Memory {
   overview: Out['OverviewOut'];
@@ -407,6 +648,12 @@ export interface Memory {
   updates: Out['UpdatesOut'];
   assistants: Out['AssistantsOut'];
   devices: Out['DevicesOut'];
+  /** The concessions, the requests and the tools. */
+  grants: Out['GrantsView'];
+  /** The policy of the cell. */
+  policy: Out['PolicyShowOut'];
+  reviewers: Out['ReviewersOut'];
+  models: Out['ModelsOut'];
 }
 
 /** The memory of two thousand notes and three hundred tags. */
@@ -544,6 +791,10 @@ export const BIG: Memory = {
     ],
     sync: null,
   },
+  grants: GRANTS,
+  policy: POLICY,
+  reviewers: REVIEWERS,
+  models: MODELS,
 };
 
 /** A memory just after `init`: nothing in it, and nothing to update. */
@@ -571,6 +822,10 @@ export const EMPTY: Memory = {
   updates: BIG.updates,
   assistants: { clients: [] },
   devices: { devices: [], sync: null },
+  grants: { preset: 'libero', queue: [], grants: [], tools: [] },
+  policy: POLICY,
+  reviewers: { file: false, reviewers: [] },
+  models: { ...MODELS, models: [], warnings: [] },
 };
 
 /** There is a version to move to. */
@@ -598,6 +853,86 @@ export const FAILED: Out['UpdatesOut'] = {
   state: 'failed',
   reason: 'the update check did not answer',
   command: 'engramma self update',
+};
+
+/**
+ * Three short excerpts of the constructs the changelog of the repository
+ * uses — its head, a list within a list, a fence — written around Claudio
+ * and Gaia: the real file stays out of the app, and these are what the
+ * reader of Markdown is held to. The last item holds several blocks: a
+ * paragraph, and a table — which the reader gives back as the text it is.
+ */
+export const CHANGELOG = [
+  '# Changelog',
+  '',
+  'All notable changes to this project will be documented in this file.',
+  '',
+  'The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).',
+  '',
+  '## [Unreleased]',
+  '',
+  '### Added',
+  '',
+  '- **`engramma serve` and `engramma app`: the local JSON API for',
+  '  the app.** `serve` listens on the loopback only, and Gaia opens the',
+  '  one cell `--cell` names.',
+  '- **A step of the graph says where it starts.** `engramma neighbors',
+  '  --json` carries `from` on every step.',
+  '',
+  '### Fixed',
+  '',
+  '- `revert --by mcp:<actor>` was silently accepted and undid nothing:',
+  '  decisions are signed by WHO DECIDES.',
+  '',
+  '## [0.7.0-beta.5] - 2026-12-06',
+  '',
+  'For the beta developers — **one command, and the assistants can',
+  'propose**.',
+  '',
+  '- **`engramma connect` reaches the assistants of Claudio and Gaia.**',
+  '  - Codex is found by its folder `~/.codex` too, not only by the',
+  '    `codex` CLI.',
+  '  - **Z Code**: `~/.zcode/cli/config.json`, under `mcp.servers`.',
+  '- An automatic review that cannot run says why:',
+  '  ``reviewer `local` is not configured``, a timeout — see',
+  '  *What Engramma sends over the network*.',
+  '',
+  '---',
+  '',
+  '```console',
+  '$ engramma connect --status',
+  '✓ Cursor   mcp:cursor · ~/.cursor/mcp.json',
+  '```',
+  '',
+  '- On the bench of Gaia, the time per note against 0.6.20:',
+  '',
+  '  | | 0.6.20 | 0.6.21 |',
+  '  |---|---:|---:|',
+  '  | new notes | +15% | +12% |',
+  '',
+  '  The load of the machine moves these figures by a few points.',
+].join('\n');
+
+/**
+ * The notes of the release, as their author wrote them: Markdown and a
+ * tag. They came from the network, and the page shows them as they are —
+ * text, never markup.
+ */
+export const NOTES = [
+  "What's new in 0.7.1:",
+  '',
+  '- **the map of the memory**, from the tags and the types',
+  '- <i>the sync of the devices</i>, told in Settings',
+  '- Claudio and Gaia read the changelog in the app',
+].join('\n');
+
+/** There is a version to move to, and the move changes the sync rules: every device updates together. Both changelogs are the fixtures' own. */
+export const SYNC_CHANGE: Out['UpdatesOut'] = {
+  installed: { version: '0.7.0', changelog: CHANGELOG },
+  latest: { version: '0.8.0', notes: NOTES, sync_rules_changed: true },
+  state: 'outdated',
+  command: 'engramma self update',
+  checked_at: 1765027200,
 };
 
 /**

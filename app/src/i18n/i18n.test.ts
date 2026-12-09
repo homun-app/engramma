@@ -10,6 +10,7 @@ import italian from './it.json';
 import { dayInWords, momentInWords, t, tCount, typeGroup, typeName } from './index';
 import { LANG_KEY, lang, setLang } from './lang.svelte';
 import type { Key } from './index';
+import { followSystem, keptLang } from './lang.svelte';
 
 /** The `{name}` holes of a string, each once, as it spells them. */
 const holes = (template: string): string[] => [...new Set(template.match(/\{(\w+)\}/g) ?? [])];
@@ -211,5 +212,32 @@ describe('the strings of the app', () => {
     vi.stubGlobal('navigator', { language: 'it-IT' });
     const kept = await import('./lang.svelte');
     expect(kept.lang.current).toBe('en');
+  });
+
+  it('the language follows the system again when the person asks: the choice kept is forgotten', () => {
+    // nothing kept: the language is the system's — and what is kept says which one was chosen
+    localStorage.removeItem(LANG_KEY);
+    expect(keptLang()).toBeNull();
+    setLang('it');
+    expect(keptLang()).toBe('it');
+
+    // the person asks for the system again (Impostazioni, Aspetto)
+    followSystem();
+
+    expect(lang.current).toBe('en');
+    expect(keptLang()).toBeNull();
+    expect(localStorage.getItem(LANG_KEY)).toBeNull();
+    expect(document.documentElement.lang).toBe('en');
+    expect(t('nav.queue')).toBe('Queue');
+  });
+
+  it('a storage that cannot be read still tells no choice: the system decides', () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('SecurityError');
+    });
+
+    expect(keptLang()).toBeNull();
+
+    getItem.mockRestore();
   });
 });

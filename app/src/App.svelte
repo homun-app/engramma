@@ -12,8 +12,11 @@
      An entry is in view — `aria-current="page"`, and the blue of the
      brand — when the page shown is its own, or a page within its
      section: a note is of Notes. The orange dot sits on the entry of the
-     Queue when proposals wait, and says nothing itself: the entry's NAME
-     says how many («Queue, 3 proposals wait») — the pages that read them
+     Queue when proposals wait, on the entry of the Grants when a request
+     waits, on the entry of Updates when a version is out — and says
+     nothing itself: the entry's NAME
+     says what waits («Queue, 3 proposals wait», «Grants, 1 request
+      waits», «Updates, a version is out») — the pages that read them
      tell it (`waiting`), the rail only listens. The title of the tab names
      the page — and, when a page has something open (`opened`: a note),
      that first, cut where it is long: «Gaia lives in Milan · Note».
@@ -63,15 +66,33 @@
 
   /** How many proposals wait, for the dot on the entry of the Queue: none until a page read them, and none shown then. */
   const queueWaits = $derived(waiting.queue !== null && waiting.queue > 0 ? waiting.queue : null);
+  /** How many requests wait, for the dot on the entry of the Grants: none until a page read them. */
+  const asksWaits = $derived(waiting.asks !== null && waiting.asks > 0 ? waiting.asks : null);
+  /** Whether a version is out, for the dot on the entry of Updates: not known until a page read the updates. */
+  const updateOut = $derived(waiting.update === true);
 
   /**
-   * What a reader hears for an entry: its name — and, on the Queue, how
-   * many wait. The dot is hidden from a reader; the count could live only
-   * in the entry's name.
+   * What a reader hears for an entry: its name — and, where something
+   * waits, what. The dot is hidden from a reader; the count could live
+   * only in the entry's name.
    */
   function called(section: Section): string {
-    if (section.id !== 'queue' || queueWaits === null) return t(`nav.${section.id}`);
-    return t('nav.queue.waiting', { name: t(`nav.${section.id}`), count: tCount(queueWaits, 'queue.count') });
+    const name = t(`nav.${section.id}`);
+    if (section.id === 'queue' && queueWaits !== null) {
+      return t('nav.queue.waiting', { name, count: tCount(queueWaits, 'queue.count') });
+    }
+    if (section.id === 'grants' && asksWaits !== null) {
+      return t('nav.grants.waiting', { name, count: tCount(asksWaits, 'grants.asks.count') });
+    }
+    if (section.id === 'updates' && updateOut) return t('nav.updates.waiting', { name });
+    return name;
+  }
+
+  /** Whether something waits on an entry: the orange dot sits on it. */
+  function waits(section: Section): boolean {
+    if (section.id === 'queue') return queueWaits !== null;
+    if (section.id === 'grants') return asksWaits !== null;
+    return section.id === 'updates' && updateOut;
   }
 
   /** How the page is named in the title of the tab: its section — and, when the page has something open, that first, cut where it is long. */
@@ -155,7 +176,7 @@
                   onblur={() => (quiet = null)}
                 >
                   <Icon name={section.icon} />
-                  {#if section.id === 'queue' && queueWaits !== null}
+                  {#if waits(section)}
                     <Badge />
                   {/if}
                 </a>

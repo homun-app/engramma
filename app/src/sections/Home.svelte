@@ -15,11 +15,12 @@
       of two senses, which knows nothing of a proposal: the page builds
       them from the answer, names the list around them, and hands the page's
       own helper to their buttons. How many wait is told to the rail
-      (`waiting`): its orange dot reads it. After a decision the page says
-      what was done, and how many wait — by a status that is in the page
-      before it has anything to say, once the list is read again —, and
-      the focus goes to the heading of the panel when the row that held
-      it left.
+      (`waiting`): its orange dot reads it — on the Queue; and whether a
+      version is out, on Updates, from the update the page reads. After a
+      decision the page says what was done, and how many wait — by a status
+      that is in the page before it has anything to say, once the list is
+      read again —, and the focus goes to the heading of the panel when the
+      row that held it left.
       A read the server fails says so with its words, and offers to try
       again (`Read`, `Failed`): the three primary reads share one alert —
       each fails alone, and the first of them is said —, and what the page
@@ -164,6 +165,8 @@
       (signal) => api.get(apiPath(paths.updates), { signal, unreachable: false }),
       (answer) => {
         update = answer;
+        // and the rail's dot knows whether a version is out
+        waiting.update = answer.state === 'outdated';
       },
       quiet,
     );
