@@ -28,7 +28,7 @@
   import { onDestroy } from 'svelte';
   import { t, tCount } from '../i18n';
   import { stillness } from '../lib/motion';
-  import { nameAlpha, pointAt, radiusOf, type GraphPoint, type NoteGraph } from '../lib/notegraph';
+  import { nameAlpha, placeNames, pointAt, radiusOf, rankOf, type GraphPoint, type Name, type NoteGraph } from '../lib/notegraph';
 
   type Body = GraphPoint & SimulationNodeDatum;
   type Tie = { source: Body; target: Body; dashed?: boolean };
@@ -38,9 +38,21 @@
     graph: NoteGraph;
     /** A point opened — by a click, or by Enter —: the page says where it goes. «+N» opens nothing. */
     onOpen: (point: GraphPoint) => void;
+    /** A point lit from outside — a card of the list under the pointer —, as if the pointer were on it. */
+    lit?: string | null;
+    /** The point under the pointer changed: the page may light what stands for it elsewhere. */
+    onHover?: (id: string | null) => void;
+    /** How much each point weighs, from 0 to 1 — the score of a hit —: it is drawn up to twice as large. */
+    weights?: ReadonlyMap<string, number>;
   }
 
-  let { graph, onOpen }: Props = $props();
+  let { graph, onOpen, lit = null, onHover, weights }: Props = $props();
+
+  /** The radius a point is drawn at: its own, grown by its weight. */
+  function rOf(point: GraphPoint): number {
+    const weight = Math.max(0, Math.min(1, weights?.get(point.id) ?? 0));
+    return radiusOf(point) * (1 + weight);
+  }
   /** The order of the keyboard: the largest points first, then by name. */
   const order = $derived(
     [...graph.points].sort((a, b) => b.degree - a.degree || a.name.localeCompare(b.name)).map((point) => point.id),
@@ -107,8 +119,13 @@
   const colourOf = (point: GraphPoint): string => (point.hue === 0 ? ink.muted! : ink[`hue${point.hue}`]!);
 
   /** Whose name and light a point has: itself lit, a neighbour of the one lit, another, or none lit. */
+  /** The point lit: under the pointer, in the focus, or lit from outside. */
+  function litBody(): Body | null {
+    return hover ?? bodies.find((body) => body.id === (reached ?? lit)) ?? null;
+  }
+
   function litOf(point: Body): 'self' | 'near' | 'other' | 'none' {
-    const lit = hover ?? bodies.find((body) => body.id === reached) ?? null;
+    const lit = litBody();
     if (lit === null) return 'none';
     if (lit === point) return 'self';
     return graph.near.get(lit.id)?.has(point.id) ? 'near' : 'other';
@@ -121,7 +138,7 @@
     const ratio = window.devicePixelRatio || 1;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
-    const lit = hover ?? bodies.find((body) => body.id === reached) ?? null;
+    const lit = litBody();
     const k = view.k;
 
     context.save();
@@ -143,7 +160,7 @@
     // the points: the lit one glows
     for (const body of bodies) {
       const state = litOf(body);
-      const r = radiusOf(body);
+      const r = rOf(body);
       context.globalAlpha = state === 'other' ? 0.14 : 1;
       context.fillStyle = body.faded ? ink.wash! : colourOf(body);
       context.strokeStyle = body.faded ? ink.muted! : ink.wash!;
@@ -184,19 +201,28 @@
     context.textAlign = 'center';
     context.textBaseline = 'top';
     context.lineJoin = 'round';
+    // which names are written: the most important first, none across another (`placeNames`)
+    const written: (Name & { body: Body; text: string; alpha: number })[] = [];
     for (const body of bodies) {
-      const alpha = nameAlpha(body.kind, k, litOf(body));
+      const state = litOf(body);
+      const alpha = nameAlpha(body.kind, k, state);
       if (alpha <= 0.02) continue;
       const x = view.x + (body.x ?? 0) * k;
-      const y = view.y + ((body.y ?? 0) + radiusOf(body)) * k + 4;
+      const y = view.y + ((body.y ?? 0) + rOf(body)) * k + 4;
       if (x < -120 || x > width + 120 || y < -20 || y > height + 20) continue;
-      const name = body.name.length > 30 ? `${body.name.slice(0, 29)}…` : body.name;
-      context.globalAlpha = alpha;
+      const text = body.name.length > 30 ? `${body.name.slice(0, 29)}…` : body.name;
+      written.push({ id: body.id, x, y, width: context.measureText(text).width, height: 14, rank: rankOf(body, state), body, text, alpha });
+    }
+    const kept = placeNames(written);
+    for (const name of written) {
+      if (!kept.has(name.id)) continue;
+      const body = name.body;
+      context.globalAlpha = name.alpha;
       context.lineWidth = 3;
       context.strokeStyle = ink.wash!;
-      context.strokeText(name, x, y);
+      context.strokeText(name.text, name.x, name.y);
       context.fillStyle = body.kind === 'tag' && body.hue !== 0 ? colourOf(body) : body.faded ? ink.muted! : ink.ink!;
-      context.fillText(name, x, y);
+      context.fillText(name.text, name.x, name.y);
     }
     context.globalAlpha = 1;
   }
@@ -211,7 +237,7 @@
     if (bodies.length === 0 || width === 0) return zoomIdentity.translate(width / 2, height / 2);
     let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const body of bodies) {
-      const r = radiusOf(body);
+      const r = rOf(body);
       x1 = Math.min(x1, (body.x ?? 0) - r);
       x2 = Math.max(x2, (body.x ?? 0) + r);
       y1 = Math.min(y1, (body.y ?? 0) - r);
@@ -232,7 +258,7 @@
 
   function bodyAt(x: number, y: number): Body | null {
     const [sx, sy] = sky(x, y);
-    return pointAt(bodies, sx, sy, view.k);
+    return pointAt(bodies, sx, sy, view.k, rOf);
   }
 
   function open(body: Body): void {
@@ -261,7 +287,7 @@
       .force('link', forceLink<Body, Tie>(ties).distance(42).strength(0.5))
       .force('x', forceX<Body>(0).strength(0.06))
       .force('y', forceY<Body>(0).strength(0.06))
-      .force('collide', forceCollide<Body>((body) => radiusOf(body) + 2))
+      .force('collide', forceCollide<Body>((body) => rOf(body) + 2))
       // until the person moves the view, it follows the graph as it opens: the whole of it, always in sight
       .on('tick', () => (moved ? paint() : goTo(fitted())));
     if (stillness()) {
@@ -271,6 +297,13 @@
       paint();
     }
     return () => simulation?.stop();
+  });
+
+  // a point lit from outside, or new weights: painted again
+  $effect(() => {
+    void lit;
+    void weights;
+    paint();
   });
 
   /** A small stable number for a name: where a point is born. */
@@ -387,6 +420,7 @@
     const body = bodyAt(event.offsetX, event.offsetY);
     if (body !== hover) {
       hover = body;
+      onHover?.(body?.id ?? null);
       paint();
     }
   }
@@ -462,6 +496,7 @@
       aria-hidden="true"
       onpointermove={pointed}
       onpointerleave={() => {
+        if (hover !== null) onHover?.(null);
         hover = null;
         paint();
       }}

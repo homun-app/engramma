@@ -177,15 +177,51 @@ export function pointAt<P extends { x?: number; y?: number; kind: GraphPoint['ki
   x: number,
   y: number,
   scale: number,
+  radius: (point: P) => number = radiusOf,
 ): P | null {
   let best: P | null = null;
   let distance = Infinity;
   for (const point of points) {
     const d = Math.sqrt(((point.x ?? 0) - x) ** 2 + ((point.y ?? 0) - y) ** 2);
-    if (d <= radiusOf(point) + 6 / scale && d < distance) {
+    if (d <= radius(point) + 6 / scale && d < distance) {
       best = point;
       distance = d;
     }
   }
   return best;
+}
+
+/** A name the map would write: where, how wide, and how much it matters — the lower the rank, the sooner it is written. */
+export interface Name {
+  id: string;
+  /** The middle of its top edge, on the screen. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rank: number;
+}
+
+/**
+ * The names that are written: the most important first, and a name that
+ * would cross one already written is left out — the way a map of a
+ * country writes its capitals before its villages. Zooming in parts them,
+ * and the left out come back.
+ */
+export function placeNames(names: readonly Name[], gap = 2): Set<string> {
+  const kept = new Set<string>();
+  const boxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  for (const name of [...names].sort((a, b) => a.rank - b.rank)) {
+    const box = { x1: name.x - name.width / 2 - gap, y1: name.y - gap, x2: name.x + name.width / 2 + gap, y2: name.y + name.height + gap };
+    if (boxes.some((other) => box.x1 < other.x2 && other.x1 < box.x2 && box.y1 < other.y2 && other.y1 < box.y2)) continue;
+    boxes.push(box);
+    kept.add(name.id);
+  }
+  return kept;
+}
+
+/** How much a name matters: the point lit, its neighbours, the centre, a tag or a hub, then the notes — the larger first. */
+export function rankOf(point: Pick<GraphPoint, 'kind' | 'degree' | 'centre'>, lit: 'self' | 'near' | 'other' | 'none'): number {
+  const tier = lit === 'self' ? 0 : lit === 'near' ? 1 : point.centre ? 2 : point.kind === 'note' ? 4 : 3;
+  return tier * 1000 - Math.min(999, point.degree);
 }

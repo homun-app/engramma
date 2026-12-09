@@ -427,6 +427,23 @@ describe('the Search', () => {
     view.unmount();
   });
 
+  it('a card under the pointer or in the focus is lit, the light its point takes on the map; it goes when they leave', async () => {
+    comeIn();
+    stubServer(memory());
+    render(Search, { query: { q: 'green tea' } });
+    const link = await screen.findByRole('link', { name: 'Gaia prefers green tea' });
+    const card = link.closest('li')!;
+    expect(card.classList.contains('lit')).toBe(false);
+    await fireEvent.pointerEnter(card);
+    expect(card.classList.contains('lit')).toBe(true);
+    await fireEvent.pointerLeave(card);
+    expect(card.classList.contains('lit')).toBe(false);
+    await fireEvent.focusIn(link);
+    expect(card.classList.contains('lit')).toBe(true);
+    await fireEvent.focusOut(link);
+    expect(card.classList.contains('lit')).toBe(false);
+  });
+
   it('search_without_a_question_is_the_islands', async () => {
     comeIn();
     const server = stubServer(memory());

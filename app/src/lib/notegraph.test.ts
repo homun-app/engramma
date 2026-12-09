@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest';
-import { fromGraph, hueOf, nameAlpha, noteGraph, pointAt, radiusOf } from './notegraph';
+import { fromGraph, hueOf, nameAlpha, noteGraph, placeNames, pointAt, radiusOf, rankOf } from './notegraph';
 import type { components } from '../api/schema';
 
 type NoteOut = components['schemas']['NoteOut'];
@@ -126,5 +126,29 @@ describe('the graph of the notes', () => {
     const typed = noteGraph([note('a', [])], { hub: { id: 'type:project', name: 'Projects' } });
     expect(typed.points[0]).toMatchObject({ id: 'type:project', kind: 'hub', name: 'Projects', centre: true, inert: true, degree: 1 });
     expect(typed.threads).toEqual([{ source: 'type:project', target: 'a' }]);
+  });
+
+  it('the names are written the most important first, and one that would cross a name written is left out', () => {
+    const at = (id: string, x: number, y: number, rank: number) => ({ id, x, y, width: 40, height: 14, rank });
+    // b crosses a, which matters more; c is far
+    expect([...placeNames([at('b', 10, 4, 3001), at('a', 0, 0, 2000), at('c', 200, 0, 4000)])].sort()).toEqual(['a', 'c']);
+    // apart, both are written
+    expect(placeNames([at('a', 0, 0, 1), at('b', 100, 0, 2)]).size).toBe(2);
+  });
+
+  it('the point lit and its neighbours come first, then the centre, the tags, the notes — the larger before', () => {
+    const note = { kind: 'note' as const, degree: 3 };
+    const tag = { kind: 'tag' as const, degree: 2 };
+    expect(rankOf(note, 'self')).toBeLessThan(rankOf(tag, 'near'));
+    expect(rankOf(tag, 'near')).toBeLessThan(rankOf({ ...tag, centre: true }, 'none'));
+    expect(rankOf({ ...tag, centre: true }, 'none')).toBeLessThan(rankOf(tag, 'none'));
+    expect(rankOf(tag, 'none')).toBeLessThan(rankOf(note, 'none'));
+    expect(rankOf({ kind: 'note', degree: 9 }, 'none')).toBeLessThan(rankOf({ kind: 'note', degree: 1 }, 'none'));
+  });
+
+  it('the point under the pointer is found by the radius the map draws, when the map draws it larger', () => {
+    const points = [{ id: 'a', kind: 'note' as const, degree: 1, x: 0, y: 0 }];
+    expect(pointAt(points, 15, 0, 1)).toBeNull();
+    expect(pointAt(points, 15, 0, 1, () => 10)?.id).toBe('a');
   });
 });

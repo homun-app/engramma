@@ -172,6 +172,22 @@
     return graph && fromGraph(graph);
   });
 
+  /**
+   * The note lit in both places at once: a card under the pointer lights
+   * its point, a point under the pointer lights its card — and brings it
+   * into view in the column, when the map was where it came from.
+   */
+  let pointed = $state<{ id: string; from: 'map' | 'list' } | null>(null);
+  /** The cards of the list, by note: the map brings the one it lights into view. */
+  let cardsOf = $state<HTMLUListElement>();
+  $effect(() => {
+    if (pointed?.from !== 'map') return;
+    const id = pointed.id;
+    const card = [...(cardsOf?.children ?? [])].find((item) => (item as HTMLElement).dataset.note === id);
+    // jsdom, where the tests run, has no scrolling
+    card?.scrollIntoView?.({ block: 'nearest' });
+  });
+
   /** A point of the living map opened: a note its page, a tag its island, an entity a focus. */
   function openPoint(point: GraphPoint): void {
     if (point.kind === 'note') openNote(point.id);
@@ -469,9 +485,19 @@
         <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
         <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
         {#if list.failed === null}
-          <ul aria-label={listName}>
+          <ul aria-label={listName} bind:this={cardsOf}>
             {#each notes as note (note.id)}
-              <li><NoteCard {note} {now} score={scores.get(note.id)} /></li>
+              <!-- the pointer and the focus on a card light its point on the map: for the eye — the card says all it says -->
+              <li
+                data-note={note.id}
+                class:lit={pointed?.id === note.id}
+                onpointerenter={() => (pointed = { id: note.id, from: 'list' })}
+                onpointerleave={() => (pointed = null)}
+                onfocusin={() => (pointed = { id: note.id, from: 'list' })}
+                onfocusout={() => (pointed = null)}
+              >
+                <NoteCard {note} {now} score={scores.get(note.id)} />
+              </li>
             {/each}
           </ul>
         {/if}
@@ -480,7 +506,13 @@
     <div class="canvas">
       {#if drawn && sky && sky.points.length > 0}
         <div class="living">
-          <NoteGraph graph={sky} onOpen={openPoint} />
+          <NoteGraph
+            graph={sky}
+            onOpen={openPoint}
+            lit={pointed?.from === 'list' ? pointed.id : null}
+            onHover={(id) => (pointed = id === null ? null : { id, from: 'map' })}
+            weights={scores}
+          />
         </div>
       {:else if drawn}
         <MemoryMap
@@ -643,5 +675,11 @@
     padding: 0;
     display: flex;
     flex-direction: column;
+  }
+  /* the card whose point the pointer is on, on the map: the same light as under the pointer here, and a bar of the accent */
+  .list li.lit {
+    border-radius: var(--radius);
+    background: var(--hover);
+    box-shadow: inset 2px 0 0 var(--blue);
   }
 </style>
