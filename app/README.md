@@ -483,30 +483,65 @@ two files — the order, and the test that goes red on a stale copy, are under
   Home caps its canvas there, and so does the Search when no list stands
   beside the map — the same graph has the same size on every page (the eye
   saw the islands drawn twice as large in the whole width of the Search).
-- **No name sits on a circle, or on another.** Every name is UNDER its shape
-  (an island's count on a second line; the centre's under the centre). Each
-  node keeps a BOX — as wide as the wider of its shape and its name, as tall
+- **No name sits on a circle, or on another.** Every name is OUTSIDE its
+  shape — under it, where the collision measured it (an island's count on a
+  second line; the centre's under the centre), or moved from a thread: the
+  bullet after this one. Each node keeps a BOX — as wide as the wider of its
+  shape and its name, as tall
   as both — and the collision is ours, in place of d3's `forceCollide`, which
   knows circles alone: the boxes are parted on the axis where the overlap is
   smaller, a few times a tick, and for good when the run is over — while the
-  box has room for them; past its cap, what could not be parted stays —;
-  the walls answer the box too, so a label never leaves the view. The width of a name is
-  ESTIMATED from its graphemes, never measured (a test has no metrics, and
-  the same graph must give the same positions in a test and in the page): the
-  advances of SF Pro semi-bold by class, read in the browser — `t` 0.40 em,
-  `b` and a digit 0.68, an uppercase letter 0.66–0.79, a wide script 1, a
-  combining mark 0 —, 1.08 over all, so the estimate is over the real width
-  in the common cases: a sans wider than the stack's own (DejaVu Sans Bold,
-  on many a Linux) may overrun a long name's box by a hair, which the pad and
-  the hair around every name absorb (`layout.test.ts` holds the words the eye
-  found under it). Two names on one line are eleven units apart: at a word's
-  width they read as one. Every word of the map is drawn over a halo of the wash
-  (`paint-order`): a thread may cross a name, and is interrupted around its
-  letters. The count a bridge carries is a body of the collision too — the
-  place it is written at follows the middle of its thread, and the nodes
-  keep off it (`labelSpot` finds the place: on the thread, or a hair beside
-  it when the thread is taken) — or it fell on an island's count, and «3»
-  on «3 note» read «33 note».
+  box has room for them; past its cap, what could not be parted stays —; the
+  walls answer the box too, so a label never leaves the view. UNDER the cap a
+  crowd that stays is JAMMED — the eye saw the circle of an island on the
+  count of another, on the islands of a small, dense memory. A pass undoes a
+  pair on the axis where the overlap is smaller, so a chain of boxes wedged
+  between the count of a bridge — which only follows its thread, and comes to
+  stand inside a box — and another chain or a wall is pushed back, at every
+  pass, as far as it moved, and nothing moves it sideways. `part` has two
+  rounds for that (`collide.ts`): passes that let every box slide on its other
+  axis too; then the nodes parted as if no count had reserved a place — a
+  count is written where no ink is when the layout writes it. A graph that
+  parts within the first passes never comes to them: its positions are what
+  they were. The width of a name is ESTIMATED from its graphemes, never
+  measured (a test has no metrics, and the same graph must give the same
+  positions in a test and in the page): the advances of SF Pro semi-bold by
+  class, read in the browser — `t` 0.40 em, `b` and a digit 0.68, an uppercase
+  letter 0.66–0.79, a wide script 1, a combining mark 0 —, 1.08 over all, so
+  the estimate is over the real width in the common cases: a sans wider than
+  the stack's own (DejaVu Sans Bold, on many a Linux) may overrun a long
+  name's box by a hair, which the pad and the hair around every name absorb
+  (`layout.test.ts` holds the words the eye found under it). Two names on one
+  line are eleven units apart: at a word's width they read as one. The count a
+  bridge carries is a body of the collision too — the place it is written at
+  follows the middle of its thread, and the nodes keep off it (`labelSpot`
+  finds the place: on the thread, or a hair beside it when the thread is
+  taken) — or it fell on an island's count, and «3» on «3 note» read «33
+  note». A count already written is ink to the ones after it: two bridges
+  never share a place. A thread of another bridge may still pass under a
+  count — the halo keeps the figure whole; the pass below is for the names
+  of the nodes.
+- **A thread never crosses a name** (`names.ts`). The collision parts the
+  nodes, but a thread — a segment from the centre of a node to the centre of
+  another — is no body, and one could pass under the name of a third node,
+  or under the name of its own (a node whose neighbour lay under its name).
+  After the boxes are parted and before the nodes are rounded, one
+  deterministic pass — the centre first, its name being the one the eye looks
+  for, then by id — counts the threads under each
+  label: a label none crosses stays; else the other places are tried in a
+  fixed order — above the shape; beside it on the right; on the left — and the
+  first CLEAN place is taken: inside the walls, on no shape but its own, on no
+  other label (those already placed, and those still under their shape), under
+  no thread. THE LIMIT is a node HEMMED IN, one with no clean place. It keeps
+  the place its threads cross the least — under its shape, when as many cross
+  each —, and no thread is drawn through its label: each is cut at the label's
+  box, two units around it, and taken up again where it leaves it (`gaps`;
+  `parts` hands the page what is left): the name sits in a gap of the thread.
+  On the largest graphs most crossed names are hemmed, a hub having a thread
+  on every side — on the walk of three depths of forty, 40 names moved and 98
+  of 120 threads are cut —; on the graphs a person reads every day few are — a
+  focus of eleven: six names moved, no thread cut. The halo of the wash stays
+  under every word (`paint-order`), for a thread that only comes close.
 - **An island by type is a rounded square, by tag a circle**: told apart by
   shape, never by colour alone (WCAG 1.4.1). Each of the seven types has a
   fill and a stroke in `src/theme.css` (`--type-fact`, `--type-fact-stroke`…),
@@ -607,7 +642,7 @@ two files — the order, and the test that goes red on a stale copy, are under
 | `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`) |
 | `src/theme.svelte.ts` | the theme of the app, one rune: the choice — the system’s, `light` or `dark` — worn as `data-theme` on `<html>` and kept in `localStorage` (`setTheme`; `theme.current`) |
 | `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file), `Assistants.svelte` (what `connect --status` reads, in three groups — it only shows), `Grants.svelte` (the requests, the concessions, the tools; the four acts), `Devices.svelte` (the devices of the root, the sync of the cell), `Settings.svelte` (four parts — the policy, the reviewers, the models, the appearance —, each in `settings/`, its own file), `Updates.svelte` (what is installed and its changelog, what is out, why nothing is) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout/` (the layout of the map, one subject a file: `index.ts` — `layout()`, a walk in bands one a depth, and `labelSpot`; `estimate.ts`, the width of a text; `shape.ts`, a node measured; `collide.ts`, the collision of the boxes; `settle.ts`, an integrator of ours for the forces of `d3-force`, run to its end at once; `frame.ts`, the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `markdown.ts` (the reader of Markdown: a string in, tokens out — never markup; `openable` says whether a link’s address may open), `policy.ts` (the form of the policy, and what its Save sends: only the fields that changed), `fixtures.ts` (the fake answers of the tests) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout/` (the layout of the map, one subject a file: `index.ts` — `layout()`, a walk in bands one a depth, and `labelSpot`; `estimate.ts`, the width of a text; `shape.ts`, a node measured; `collide.ts`, the collision of the boxes; `names.ts`, no thread through a name — a label moves, or the thread is cut around it; `settle.ts`, an integrator of ours for the forces of `d3-force`, run to its end at once; `frame.ts`, the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `markdown.ts` (the reader of Markdown: a string in, tokens out — never markup; `openable` says whether a link’s address may open), `policy.ts` (the form of the policy, and what its Save sends: only the fields that changed), `fixtures.ts` (the fake answers of the tests) |
 | `src/waiting.svelte.ts` | what waits for the person, by section — the proposals of the Queue, the requests of the Grants, the version that is out —: the pages that read them say it, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |

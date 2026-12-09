@@ -9,6 +9,8 @@
 //     it keeps;
 //   - `collide.ts` — the collision of the boxes: on the velocities while
 //     the forces run, for good after;
+//   - `names.ts` — no thread through a name: a label moves, or the thread
+//     is cut around it;
 //   - `settle.ts` — the integrator: what d3's `tick()` does, to the end;
 //   - `frame.ts` — the box the nodes are laid out in, and the view the
 //     page scales.
@@ -46,6 +48,13 @@
 // the run is over the boxes are parted for good, and a clamp stays as
 // the last resort alone.
 //
+// And then the NAMES are set against the threads (`names.ts`): the
+// collision parts the nodes, but a thread is no body, and one could pass
+// under a name. After the boxes are parted and before the nodes are
+// rounded, one pass moves a label whose place a thread crosses — above
+// the shape, or beside it — and cuts the threads that cross a label
+// which could not move: no thread is drawn through a name.
+//
 // The DOM is Svelte's: no d3-selection, no d3-zoom — this module knows
 // numbers alone, and no language: the words a node shows are the page's.
 
@@ -54,12 +63,10 @@ import type { Graph } from '../graph';
 import { collide, ghosts, inside, part } from './collide';
 import { textWidth } from './estimate';
 import { HEIGHT, STRETCH, WIDTH, edge, round, theBox, theView, type Band, type View } from './frame';
+import { clear, gaps, labelled, type Segment } from './names';
 import {
-  COUNT_BASE,
   COUNT_LINE,
   HAIR,
-  LABEL_GAP,
-  NAME_BASE,
   NAME_LINE,
   THREAD_BASE,
   THREAD_PX,
@@ -73,10 +80,12 @@ import { GOLDEN, held, settle, type AnyForce, type Held, type Thread } from './s
 // the door the callers go in by: what `Map.svelte` and the tests import from `lib/layout`, as they always did
 export { textWidth } from './estimate';
 export { HEIGHT, LEAST_VIEW, RATIO, STRETCH, WIDEST, WIDTH, type View } from './frame';
-export { CORNER, ISLAND_LEAST, ISLAND_MOST, THREAD_BASE, radius, type Box, type PlacedNode } from './shape';
+export { CORNER, ISLAND_LEAST, ISLAND_MOST, THREAD_BASE, radius, type Box, type PlacedNode, type Side } from './shape';
+export { CLIP, clear, gaps, labelled, parts, type Cleared, type Labelled, type Named, type Segment } from './names';
 
 /** How far from the middle the first band begins. */
 const FIRST_BAND = 80;
+
 
 /**
  * How much of a band its nodes may fill, boxes and all, and the space
@@ -105,6 +114,13 @@ export interface PlacedLink {
   faded?: boolean;
   /** What the link carries — the notes two islands share —, and where it is written. */
   label?: { text: string; x: number; y: number };
+  /**
+   * What is NOT drawn of the thread: the parts of it inside the labels
+   * that could not move, a margin around each (`names.ts`), in the order
+   * of the thread. The thread is whole in `x1…y2`; `parts` says what the
+   * page draws.
+   */
+  gaps?: Segment[];
 }
 
 export interface Layout {
@@ -204,6 +220,16 @@ const shared = (a: Box, b: Box): number =>
   Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
 
 /**
+ * What a link's count covers where it is written — its text, 11 units,
+ * from nine above its baseline to three under it: what the counts written
+ * after it keep off, as they keep off the ink of the nodes.
+ */
+const covers = (spot: { x: number; y: number }, text: string): Box => {
+  const half = textWidth(text, THREAD_PX) / 2 + 1;
+  return { x1: spot.x - half, y1: spot.y - 9, x2: spot.x + half, y2: spot.y + 3 };
+};
+
+/**
  * Where the label of a link is written (`x`, `y`: its baseline): on its
  * thread, at the first of `ALONG` where it is over no INK — the shapes
  * and the written names of the nodes (`ink`), not their whole boxes,
@@ -213,7 +239,9 @@ const shared = (a: Box, b: Box): number =>
  * note». A thread taken from end to end gets its count a hair BESIDE it,
  * on either side; and when every place is over something, the one over
  * the least: a link's label is not a node, and nobody parts the nodes
- * for it.
+ * for it. And a count already written is ink to the ones after it: two
+ * bridges whose threads cross had their counts on one place, and «1»
+ * over «1» read as one.
  */
 export function labelSpot(
   thread: { x1: number; y1: number; x2: number; y2: number },
@@ -237,7 +265,7 @@ export function labelSpot(
   for (const { share, side } of places) {
     const on = at(share);
     const spot = side === 0 ? on : { x: on.x + beside.x * side * off, y: on.y + beside.y * side * off };
-    const written: Box = { x1: spot.x - half, y1: spot.y - 9, x2: spot.x + half, y2: spot.y + 3 };
+    const written = covers(spot, text);
     const over = ink.reduce((sum, box) => sum + shared(written, box), 0);
     if (over === 0) return { x: round(spot.x), y: round(spot.y) };
     if (over < best.over) best = { spot, over };
@@ -316,13 +344,29 @@ export function layout(graph: Graph): Layout {
   }
   settle(heldNodes, forces, random);
   part(nodes, counts, box, random);
+  // the names against the threads: a label moves, or the threads are cut around it — before the nodes are rounded
+  const cleared = clear(
+    nodes.map(({ node, half, wide, caption }) => ({
+      id: node.id,
+      x: node.x ?? cx,
+      y: node.y ?? cy,
+      centre: node.depth === 0,
+      half,
+      wide,
+      lines: NAME_LINE + (caption === undefined ? 0 : COUNT_LINE),
+    })),
+    links.map(({ source, target }) => ({ x1: source.x ?? cx, y1: source.y ?? cy, x2: target.x ?? cx, y2: target.y ?? cy })),
+    box,
+  );
 
   const placed: PlacedNode[] = nodes.map((measured) => {
-    const { node, r, half, square, name, caption, wide, hw, up, down } = measured;
+    const { node, r, half, square, name, caption, hw, up, down, wide } = measured;
     // the last resort: held inside the box, with room for the name
     const x = round(Math.max(hw + edge(box.width), Math.min(box.width - hw - edge(box.width), node.x ?? cx)));
     const y = round(Math.max(up + edge(box.width), Math.min(box.height - down - edge(box.width), node.y ?? cy)));
     const lines = NAME_LINE + (caption === undefined ? 0 : COUNT_LINE);
+    // where the pass put the label, on the node as it is written — a decimal
+    const { side, label, nameX, nameY } = labelled({ half, wide, lines }, x, y, cleared.get(node.id)!.side);
     return {
       node,
       x,
@@ -331,11 +375,13 @@ export function layout(graph: Graph): Layout {
       half,
       square,
       name,
-      nameY: half + LABEL_GAP + NAME_BASE,
-      ...(caption === undefined ? {} : { caption, countY: half + LABEL_GAP + NAME_LINE + COUNT_BASE }),
-      // what it draws: the box it keeps, less the hair
+      side,
+      nameX,
+      nameY,
+      ...(caption === undefined ? {} : { caption, countY: nameY + COUNT_LINE }),
+      // the box the collision kept: the shape and the name under it, less the hair
       box: { x1: x - (hw - HAIR), y1: y - (up - HAIR), x2: x + (hw - HAIR), y2: y + (down - HAIR) },
-      label: { x1: x - wide, y1: y + half + LABEL_GAP, x2: x + wide, y2: y + half + LABEL_GAP + lines },
+      label,
     };
   });
   const spots = new Map(placed.map((spot) => [spot.node.id, spot]));
@@ -344,25 +390,30 @@ export function layout(graph: Graph): Layout {
     { x1: x - half - 1, y1: y - half - 1, x2: x + half + 1, y2: y + half + 1 },
     { x1: label.x1 - 1, y1: label.y1 - 1, x2: label.x2 + 1, y2: label.y2 + 1 },
   ]);
-  const threads = links.map(({ from, to, faded, label }) => {
+  const threads: PlacedLink[] = links.map(({ from, to, faded, label }) => {
     const source = spots.get(from)!;
     const target = spots.get(to)!;
     const line = { x1: source.x, y1: source.y, x2: target.x, y2: target.y };
-    return {
-      from,
-      to,
-      ...line,
-      ...(faded === undefined ? {} : { faded }),
-      ...(label === undefined ? {} : { label: { text: label, ...labelSpot(line, label, ink) } }),
-    };
+    if (label === undefined) return { from, to, ...line, ...(faded === undefined ? {} : { faded }) };
+    const count = { text: label, ...labelSpot(line, label, ink) };
+    // written: ink to the counts of the bridges after it
+    ink.push(covers(count, label));
+    return { from, to, ...line, ...(faded === undefined ? {} : { faded }), label: count };
   });
+  // the labels that could not move: no thread is drawn through them
+  const hemmed = placed.filter(({ node }) => cleared.get(node.id)!.hemmed).map(({ label }) => label);
+  for (const thread of threads) {
+    const cut = gaps(thread, hemmed);
+    // a position rounded to a decimal, as every position the page draws: the margin loses less than a tenth of a unit
+    if (cut.length > 0) thread.gaps = cut.map((gap) => ({ x1: round(gap.x1), y1: round(gap.y1), x2: round(gap.x2), y2: round(gap.y2) }));
+  }
 
-  // everything drawn: the boxes of the nodes, and the labels of the links where they are written
+  // everything drawn: the boxes of the nodes — a label moved out of its box included —, and the labels of the links where they are written
   const bounds: Box = {
-    x1: Math.min(...placed.map(({ box }) => box.x1)),
-    y1: Math.min(...placed.map(({ box }) => box.y1)),
-    x2: Math.max(...placed.map(({ box }) => box.x2)),
-    y2: Math.max(...placed.map(({ box }) => box.y2)),
+    x1: Math.min(...placed.map(({ box, label }) => Math.min(box.x1, label.x1))),
+    y1: Math.min(...placed.map(({ box, label }) => Math.min(box.y1, label.y1))),
+    x2: Math.max(...placed.map(({ box, label }) => Math.max(box.x2, label.x2))),
+    y2: Math.max(...placed.map(({ box, label }) => Math.max(box.y2, label.y2))),
   };
   for (const { label } of threads) {
     if (label === undefined) continue;

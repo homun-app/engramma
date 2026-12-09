@@ -7,12 +7,13 @@
 // its shape and its name, as tall as both.
 //
 // The measures are the layout's own, and the page draws by them
-// (`nameY`, `countY`): a name 12 units tall on a line of 14 under the
-// shape, the count of an island on a line of 13 under the name. The name
-// is cut to what the eye is given — shorter two steps out — before it is
-// measured, so the room it takes is the room of what is drawn. Its width
-// is `estimate.ts`'s. The radius of an island grows with its notes; a
-// node two steps out is the smaller. Nothing here moves a node.
+// (`nameX`, `nameY`, `countY`): a name 12 units tall on a line of 14 under
+// the shape — or where a thread made it move (`names.ts`): above the
+// shape, or beside it —, the count of an island on a line of 13 under the
+// name. The name is cut to what the eye is given — shorter two steps out
+// — before it is measured, so the room it takes is the room of what is
+// drawn. Its width is `estimate.ts`'s. The radius of an island grows with
+// its notes; a node two steps out is the smaller. Nothing here moves a node.
 
 import { islandOf, shortName, type GraphNode, type NodeKind } from '../graph';
 import { textWidth } from './estimate';
@@ -83,6 +84,9 @@ export interface Box {
   y2: number;
 }
 
+/** Where the label of a node is written: under its shape — where the collision measured it —, or moved from a thread (`names.ts`). */
+export type Side = 'below' | 'above' | 'right' | 'left';
+
 export interface PlacedNode {
   node: GraphNode;
   x: number;
@@ -95,19 +99,29 @@ export interface PlacedNode {
   square: boolean;
   /** The name as the eye reads it: its first graphemes and «…» when it is long — shorter two steps out. */
   name: string;
-  /** Where its name is written: the baseline, from the centre of the node — under the shape, never inside it. */
+  /** Where its label is: under the shape, or moved from a thread that crossed it — above the shape, or beside it. */
+  side: Side;
+  /**
+   * Where its name is written, from the centre of the node: the text is
+   * centred at `nameX`, its baseline `nameY` down. Under the shape, and
+   * above it, the name is on the axis of the node; beside it, it is
+   * centred between the shape and the edge of its box.
+   */
+  nameX: number;
   nameY: number;
   /** The count of an island, as the page worded it; nothing for the rest. */
   caption?: string;
   /** Where the count is written, under the name. */
   countY?: number;
   /**
-   * The box it keeps: as wide as the wider of its shape and its name, as
-   * tall as both. No two meet while the box has room for them; past its
-   * cap, what could not be parted stays (`part`).
+   * The box it KEEPS: as wide as the wider of its shape and its name, as
+   * tall as both — what the collision parted, the name under the shape.
+   * No two meet while the box has room for them; past its cap, what could
+   * not be parted stays (`part`). A name moved from a thread stands
+   * outside it: `label` is where the name is drawn, in the box or out.
    */
   box: Box;
-  /** The box of its name (and of its count): under the shape, never inside it. */
+  /** The box of its label (and of its count): outside its shape — under it, above it, or beside it —, never inside it. */
   label: Box;
 }
 

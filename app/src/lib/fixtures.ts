@@ -99,6 +99,83 @@ const ISLANDS: Out['IslandsOut'] = {
   ],
 };
 
+/**
+ * The islands of a SMALL memory, dense: the twenty-four tag islands the
+ * map draws — short names, accents among them («tè», «caffè»), counts from
+ * 1 to 7 —, the seven types beside it (two with a single note), and
+ * twenty-six bridges. It is the answer a root of test gave — thirty-odd
+ * notes of Claudio and Gaia, tags on two and three of a note —, the shape
+ * of the islands map an eye looked at in a browser and found labels
+ * touching: as the server lists them, the count descending, then the key
+ * ascending (`a < b` on a bridge). Nothing here is larger than the map
+ * draws.
+ */
+export const DENSE: Out['IslandsOut'] = {
+  by_type: [
+    { key: 'fact', count: 22 },
+    { key: 'place', count: 5 },
+    { key: 'event', count: 2 },
+    { key: 'person', count: 2 },
+    { key: 'project', count: 2 },
+    { key: 'note', count: 1 },
+    { key: 'preference', count: 1 },
+  ],
+  by_tag: [
+    { key: 'lavoro', count: 7 },
+    { key: 'orione', count: 6 },
+    { key: 'tè', count: 6 },
+    { key: 'claudio', count: 5 },
+    { key: 'gaia', count: 3 },
+    { key: 'green tea', count: 3 },
+    { key: 'programmazione', count: 3 },
+    { key: 'ricerca', count: 3 },
+    { key: 'studio', count: 3 },
+    { key: 'treni', count: 3 },
+    { key: 'lettura', count: 2 },
+    { key: 'pausa', count: 2 },
+    { key: 'persone', count: 2 },
+    { key: 'python', count: 2 },
+    { key: 'caffè', count: 1 },
+    { key: 'cucina', count: 1 },
+    { key: 'fotografia', count: 1 },
+    { key: 'libri', count: 1 },
+    { key: 'milano', count: 1 },
+    { key: 'musica', count: 1 },
+    { key: 'running', count: 1 },
+    { key: 'teatro', count: 1 },
+    { key: 'viaggi', count: 1 },
+    { key: 'weekend', count: 1 },
+  ],
+  bridges: [
+    { a: 'lavoro', b: 'orione', shared: 5 },
+    { a: 'green tea', b: 'tè', shared: 3 },
+    { a: 'claudio', b: 'treni', shared: 2 },
+    { a: 'pausa', b: 'tè', shared: 2 },
+    { a: 'caffè', b: 'claudio', shared: 1 },
+    { a: 'claudio', b: 'musica', shared: 1 },
+    { a: 'claudio', b: 'persone', shared: 1 },
+    { a: 'fotografia', b: 'gaia', shared: 1 },
+    { a: 'fotografia', b: 'weekend', shared: 1 },
+    { a: 'gaia', b: 'lettura', shared: 1 },
+    { a: 'gaia', b: 'persone', shared: 1 },
+    { a: 'gaia', b: 'treni', shared: 1 },
+    { a: 'gaia', b: 'weekend', shared: 1 },
+    { a: 'green tea', b: 'pausa', shared: 1 },
+    { a: 'lavoro', b: 'programmazione', shared: 1 },
+    { a: 'lavoro', b: 'python', shared: 1 },
+    { a: 'lavoro', b: 'ricerca', shared: 1 },
+    { a: 'lavoro', b: 'studio', shared: 1 },
+    { a: 'lettura', b: 'libri', shared: 1 },
+    { a: 'lettura', b: 'treni', shared: 1 },
+    { a: 'orione', b: 'programmazione', shared: 1 },
+    { a: 'orione', b: 'python', shared: 1 },
+    { a: 'orione', b: 'ricerca', shared: 1 },
+    { a: 'orione', b: 'studio', shared: 1 },
+    { a: 'programmazione', b: 'python', shared: 1 },
+    { a: 'programmazione', b: 'ricerca', shared: 1 },
+  ],
+};
+
 /** A focus with its neighbours two steps out, and seventeen left out at the first step. Each step says where it starts (`from`: the centre at the first depth; at the second an entity of the first depth, the note that declares it, or an entity the walk left out) and, when a note declares it, the note's `title` — as the server gives both together. */
 export const FOCUS: Out['NeighborsOut'] = {
   entity: 'Gaia',

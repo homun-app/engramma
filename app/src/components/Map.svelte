@@ -25,13 +25,17 @@
        colour alone — and each type has its colour from the theme, by a
        class: `data-type` carries the key of a type the app knows, and
        nothing else.
-       Every name is UNDER its shape, never inside it: a name of thirty
+       Every name is OUTSIDE its shape, never inside it: a name of thirty
        graphemes cannot fit a circle of twenty-six units, and the layout
        keeps the room the name takes — no name sits on a circle, or on
        another, while the box has room; past its cap, what could not be
-       parted stays (`lib/layout`). A thread may cross a name: every word
-       is drawn over a halo of the wash, so the thread is interrupted
-       around its letters.
+       parted stays (`lib/layout`). The name is under its shape, or the
+       layout moved it from a thread that crossed it — above the shape, or
+       beside it (`nameX`, `nameY`). And no thread is drawn through a
+       name: one that crosses a label which could not move is cut around
+       it, and the page draws the parts it is given (`parts`). The halo of
+       the wash stays under every word, for a thread that only comes
+       close.
        Colours come from the theme through classes; a position is
        an attribute, never a style: the CSP of `serve` allows none. What no
        longer holds is faded by colour, never by light: a text under an
@@ -41,7 +45,7 @@
 <script lang="ts">
   import { t, tCount, typeGroup, TYPES } from '../i18n';
   import { islandOf, islandsGraph, type Graph, type GraphNode, type IslandsOut } from '../lib/graph';
-  import { CORNER, layout, type PlacedNode } from '../lib/layout';
+  import { CORNER, layout, parts, type PlacedNode } from '../lib/layout';
 
   interface Props {
     /** What is drawn: the islands, or the graph the page built. */
@@ -182,15 +186,18 @@
   bind:this={svg}
 >
   {#each laid.links as link, at (`${link.from}|${link.to}|${at}`)}
-    <line
-      class="thread"
-      class:faded={link.faded}
-      x1={link.x1}
-      y1={link.y1}
-      x2={link.x2}
-      y2={link.y2}
-      aria-hidden="true"
-    />
+    <!-- the thread as the layout gives it: whole, or in parts around a name that could not move -->
+    {#each parts(link, link.gaps) as part, n (n)}
+      <line
+        class="thread"
+        class:faded={link.faded}
+        x1={part.x1}
+        y1={part.y1}
+        x2={part.x2}
+        y2={part.y2}
+        aria-hidden="true"
+      />
+    {/each}
     {#if link.label}
       <!-- what the link carries, where the layout found no node under it -->
       <text class="shared" x={link.label.x} y={link.label.y} aria-hidden="true">{link.label.text}</text>
@@ -206,10 +213,10 @@
       {:else}
         <circle r={spot.r} />
       {/if}
-      <!-- the name under the shape, never inside it; the count of an island under the name -->
-      <text class="name" y={spot.nameY}>{spot.name}</text>
+      <!-- the name outside its shape — under it, or moved from a thread: above it, beside it —; the count of an island under the name -->
+      <text class="name" x={spot.nameX} y={spot.nameY}>{spot.name}</text>
       {#if spot.caption !== undefined}
-        <text class="count" y={spot.countY}>{spot.caption}</text>
+        <text class="count" x={spot.nameX} y={spot.countY}>{spot.caption}</text>
       {/if}
     {/snippet}
     {#if operableNode(node)}

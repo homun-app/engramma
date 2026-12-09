@@ -5,7 +5,8 @@
 // it. Each node keeps a box — as wide as the wider of the two, as tall
 // as both (`shape.ts`) — and no two boxes meet while the box has room
 // for them: the labels never sit on a circle, never on one another. Past
-// the cap, what could not be parted stays (`part`).
+// the cap, what could not be parted stays (`part`); and under the cap a
+// crowd that stays is JAMMED, which `part` has two rounds for.
 //
 // Two moments. While the forces run (`collide`) the boxes are parted on
 // the velocities — where each node is heading —, a few times a tick, the
@@ -21,7 +22,11 @@
 // 43 to 44; on the long walk — every step a note of its own, titled — 16
 // of 59 to 61, the most of the graphs the fixtures hold. The early-out
 // is what keeps it there: over every pair, the walk's pass costs 11.6
-// and its layout 38 — and gives the same positions.
+// and its layout 38 — and gives the same positions. The rounds for a
+// jammed graph are paid by that graph alone: on the islands of a small,
+// dense memory — thirty-one nodes and twenty counts, the one graph of
+// the fixtures that jams — they add 0.9 ms to the 9 of its layout (the
+// same day, under `nice`).
 //
 // The count a bridge carries is a body too: a box that follows the
 // middle of its thread and that the nodes keep off, so the count is
@@ -32,7 +37,7 @@
 import type { SimulationNodeDatum } from 'd3-force';
 import { textWidth } from './estimate';
 import { edge } from './frame';
-import { THREAD_BASE, THREAD_PX, type Measured } from './shape';
+import { HAIR, THREAD_BASE, THREAD_PX, type Measured } from './shape';
 import { held, type AnyForce, type Held, type Thread } from './settle';
 
 /** What collides — a node measured, or the place a link's count is written at: its box, around a place the forces may hold. */
@@ -198,71 +203,134 @@ export function inside(node: Measured, box: { width: number; height: number }): 
  * its band is seen by nobody, a label on a label by everybody. A box the
  * cap made too small for what it holds is left with what could not be
  * parted.
+ *
+ * Two counts that meet are no crowd: neither is a force's to move, and a
+ * pass would find them where they were.
+ *
+ * THE JAMMED. Boxes can still meet after the passes, under the cap,
+ * where there is room. The eye saw it on the islands of a small, dense
+ * memory — the circle of an island on the count of another —, and more
+ * passes did nothing: three thousand leave the same pairs. A pass undoes
+ * a pair on the axis where the overlap is the SMALLER. A chain of boxes
+ * wedged between a count — which only follows its thread, and comes to
+ * stand inside a box — and another chain or a wall is pushed back on
+ * that axis at every pass, as far as it moved, and nothing ever moves it
+ * sideways. So, still jammed, two more rounds, each one passes that
+ * slide and plain passes after them:
+ *
+ *   - the passes SLIDE: every box takes a share of the overlap on its
+ *     other axis too, away from its neighbour — that overlap shrinks
+ *     pass after pass until it is the smaller one, and the push undoes
+ *     the pair;
+ *   - and the counts let go: the nodes are parted as if no count had
+ *     reserved a place. A count is written where no ink is when the
+ *     layout writes it (`labelSpot`), a hair along its thread or beside
+ *     it; a name wedged on a circle is the worse.
+ *
+ * A round that slid counts two boxes apart while they overlap by no more
+ * than the hair — they are apart on the page —, for boxes that slid sit
+ * pressed on every side, and a pass would move one by a hundredth of a
+ * unit into the next forever. A graph that parts within the first passes
+ * never comes to any of this: its positions are what they were.
  */
 export function part(nodes: Measured[], ghosts: Ghost[], box: { width: number; height: number }, random: () => number): void {
   const PASSES = 120;
-  const bodies: Body[] = [...nodes, ...ghosts];
-  const order = bodies.map((_, at) => at);
-  const placed = new Float64Array(bodies.length);
-  const widest = Math.max(...bodies.map(({ hw }) => hw));
-  /** The nodes by their place, left to right, as they are now. */
-  const lineUp = (): void => {
-    follow(ghosts, false);
-    bodies.forEach(({ node }, at) => (placed[at] = node.x ?? 0));
-    byX(placed, order);
-  };
+  /** The passes of a round that slides, at the most. */
+  const SLIDES = 40;
+  /** How much of the overlap on its other axis a sliding pass takes from a box. */
+  const SLIDE = 0.25;
   /**
-   * Whether two boxes meet: the smaller of their two overlaps is above
-   * zero when they meet on both axes.
+   * Part these bodies — pair by pair, until no two meets by more than
+   * `slack` or `passes` went — and say whether none does. `sliding`: each
+   * push comes with a share of the overlap on the other axis.
    */
-  const meets = (a: Body, b: Body): boolean =>
-    Math.min(
-      a.hw + b.hw - Math.abs((b.node.x ?? 0) - (a.node.x ?? 0)),
-      a.hh + b.hh - Math.abs((b.node.y ?? 0) + b.off - (a.node.y ?? 0) - a.off),
-    ) > 0;
-  /** Whether any two meet. */
-  const crowded = (): boolean => {
-    lineUp();
-    for (let at = 0; at < order.length; at++) {
-      const a = bodies[order[at]!]!;
-      for (let ahead = at + 1; ahead < order.length; ahead++) {
-        const b = bodies[order[ahead]!]!;
-        // within a pass nothing moves; the first too far right ends the row
-        if ((b.node.x ?? 0) - (a.node.x ?? 0) >= a.hw + widest) break;
-        if (meets(a, b)) return true;
-      }
-    }
-    return false;
-  };
-  for (let pass = 0; pass < PASSES && crowded(); pass++) {
-    lineUp();
-    for (let at = 0; at < order.length; at++) {
-      const a = bodies[order[at]!]!;
-      for (let ahead = at + 1; ahead < order.length; ahead++) {
-        const b = bodies[order[ahead]!]!;
-        const dx = (b.node.x ?? 0) - (a.node.x ?? 0);
-        // within the pass a node only moves away from the ones on either side, so the first too far right ends the row
-        if (dx >= a.hw + widest) break;
-        const overX = a.hw + b.hw - Math.abs(dx);
-        if (overX <= 0) continue;
-        const dy = (b.node.y ?? 0) + b.off - (a.node.y ?? 0) - a.off;
-        const overY = a.hh + b.hh - Math.abs(dy);
-        if (overY <= 0) continue;
-        const share = held(a.node) ? 0 : held(b.node) ? 1 : 0.5;
-        if (overX < overY) {
-          const way = dx < 0 ? -1 : dx > 0 ? 1 : random() < 0.5 ? -1 : 1;
-          a.node.x = (a.node.x ?? 0) - way * overX * share;
-          b.node.x = (b.node.x ?? 0) + way * overX * (1 - share);
-        } else {
-          const way = dy < 0 ? -1 : dy > 0 ? 1 : random() < 0.5 ? -1 : 1;
-          a.node.y = (a.node.y ?? 0) - way * overY * share;
-          b.node.y = (b.node.y ?? 0) + way * overY * (1 - share);
+  const untile = (taking: Body[], passes: number, sliding: boolean, slack: number): boolean => {
+    const order = taking.map((_, at) => at);
+    const placed = new Float64Array(taking.length);
+    const widest = Math.max(...taking.map(({ hw }) => hw));
+    /** The bodies by their place, left to right, as they are now. */
+    const lineUp = (): void => {
+      follow(ghosts, false);
+      taking.forEach(({ node }, at) => (placed[at] = node.x ?? 0));
+      byX(placed, order);
+    };
+    /**
+     * Whether two boxes meet by more than the slack: the smaller of their
+     * two overlaps. Two that are both held — two counts — do not meet
+     * here: nobody parts them.
+     */
+    const meets = (a: Body, b: Body): boolean =>
+      !(held(a.node) && held(b.node)) &&
+      Math.min(
+        a.hw + b.hw - Math.abs((b.node.x ?? 0) - (a.node.x ?? 0)),
+        a.hh + b.hh - Math.abs((b.node.y ?? 0) + b.off - (a.node.y ?? 0) - a.off),
+      ) >
+        slack;
+    /** Whether any two meet. */
+    const crowded = (): boolean => {
+      lineUp();
+      for (let at = 0; at < order.length; at++) {
+        const a = taking[order[at]!]!;
+        for (let ahead = at + 1; ahead < order.length; ahead++) {
+          const b = taking[order[ahead]!]!;
+          // within a pass nothing moves; the first too far right ends the row
+          if ((b.node.x ?? 0) - (a.node.x ?? 0) >= a.hw + widest) break;
+          if (meets(a, b)) return true;
         }
       }
+      return false;
+    };
+    /** The way of a push: away from the other box — a draw of the source of chance when the two are even. */
+    const way = (toward: number): number => (toward < 0 ? -1 : toward > 0 ? 1 : random() < 0.5 ? -1 : 1);
+    for (let pass = 0; pass < passes && crowded(); pass++) {
+      lineUp();
+      for (let at = 0; at < order.length; at++) {
+        const a = taking[order[at]!]!;
+        for (let ahead = at + 1; ahead < order.length; ahead++) {
+          const b = taking[order[ahead]!]!;
+          const dx = (b.node.x ?? 0) - (a.node.x ?? 0);
+          // within a pass a node only moves away from the ones on either side, so the first too far right ends the row
+          if (dx >= a.hw + widest) break;
+          const overX = a.hw + b.hw - Math.abs(dx);
+          if (overX <= slack || !meets(a, b)) continue;
+          const dy = (b.node.y ?? 0) + b.off - (a.node.y ?? 0) - a.off;
+          const overY = a.hh + b.hh - Math.abs(dy);
+          const share = held(a.node) ? 0 : held(b.node) ? 1 : 0.5;
+          if (overX < overY) {
+            const push = way(dx);
+            a.node.x = (a.node.x ?? 0) - push * overX * share;
+            b.node.x = (b.node.x ?? 0) + push * overX * (1 - share);
+            if (sliding) {
+              const slide = way(dy) * overY * SLIDE;
+              a.node.y = (a.node.y ?? 0) - slide * share;
+              b.node.y = (b.node.y ?? 0) + slide * (1 - share);
+            }
+          } else {
+            const push = way(dy);
+            a.node.y = (a.node.y ?? 0) - push * overY * share;
+            b.node.y = (b.node.y ?? 0) + push * overY * (1 - share);
+            if (sliding) {
+              const slide = way(dx) * overX * SLIDE;
+              a.node.x = (a.node.x ?? 0) - slide * share;
+              b.node.x = (b.node.x ?? 0) + slide * (1 - share);
+            }
+          }
+        }
+      }
+      // and inside the walls, where a push may have sent a node
+      for (const node of nodes) {
+        if (!held(node.node)) inside(node, box);
+      }
     }
-    // and inside the walls, where a push may have sent a node
-    for (const node of nodes) {
-      if (!held(node.node)) inside(node, box);
-    }
-  }
+    return !crowded();
+  };
+  const every = [...nodes, ...ghosts];
+  /** A round for boxes still jammed: passes that slide, and plain passes after them; the hair is room enough. */
+  const round = (taking: Body[]): boolean => {
+    untile(taking, SLIDES, true, HAIR);
+    return untile(taking, PASSES, false, HAIR);
+  };
+  if (untile(every, PASSES, false, 0)) return;
+  if (round(every)) return;
+  round(nodes);
 }

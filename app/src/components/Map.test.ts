@@ -58,12 +58,12 @@ describe('the map', () => {
       expect(named()).not.toContain(key);
     }
 
-    // a bridge only between two drawn islands: the four of the first tags, with their number
-    const threads = container.querySelectorAll('line');
+    // a bridge only between two drawn islands: the four of the first tags, with their number.
+    // A thread is one line, or the parts a name it could not cross leaves (the test after this one)
     const drawn = new Set(named());
-    expect(threads).toHaveLength(
-      BIG.islands.bridges.filter((bridge) => drawn.has(bridge.a) && drawn.has(bridge.b)).length,
-    );
+    const bridges = BIG.islands.bridges.filter((bridge) => drawn.has(bridge.a) && drawn.has(bridge.b));
+    expect(bridges).toHaveLength(4);
+    expect(container.querySelectorAll('line').length).toBeGreaterThanOrEqual(bridges.length);
     expect([...container.querySelectorAll('text.shared')].map((text) => text.textContent)).toEqual(
       expect.arrayContaining(['38', '21', '12', '9']),
     );
@@ -493,25 +493,36 @@ describe('the map', () => {
     expect(inItalian.querySelector('title')?.textContent).toBe('Progetti');
   });
 
-  it('every name is under its shape, never inside — and the centre’s under the centre', () => {
-    render(Map, {
-      mode: 'focus',
-      graph: neighborsGraph(FOCUS, undefined, NOW),
-      onOpen: vi.fn(),
-      onFocus: vi.fn(),
-    });
+  it('every name is outside its shape, never inside — under it, or moved from a thread: above it, beside it — and the centre’s the same', () => {
+    const graph = neighborsGraph(FOCUS, undefined, NOW);
+    render(Map, { mode: 'focus', graph, onOpen: vi.fn(), onFocus: vi.fn() });
+    const laid = layout(graph);
     expect(nodes().length).toBeGreaterThan(5);
-    for (const group of nodes()) {
+    // the walk the eye looked at, where threads fell under names: the layout moved some of them
+    expect(laid.nodes.some((spot) => spot.side !== 'below')).toBe(true);
+    for (const spot of laid.nodes) {
+      const group = nodes().find((node) => node.dataset.node === spot.node.id)!;
       const shape = group.querySelector('circle, rect')!;
       const name = group.querySelector('text.name')!;
       const bottom = shape.tagName === 'circle' ? Number(shape.getAttribute('r')) : Number(shape.getAttribute('height')) / 2;
-      // the name is written below the shape: its baseline a line's ascent under the edge
-      expect(Number(name.getAttribute('y')), group.dataset.node).toBeGreaterThan(bottom);
-      expect(Number(name.getAttribute('y')), group.dataset.node).toBeLessThan(bottom + 20);
-      // the centre carries the ink and its name too is outside
-      if (group.classList.contains('center')) expect(Number(name.getAttribute('y'))).toBeGreaterThan(22);
+      // the page draws what the layout says: where the name is written
+      expect(Number(name.getAttribute('x')), spot.node.id).toBe(spot.nameX);
+      expect(Number(name.getAttribute('y')), spot.node.id).toBe(spot.nameY);
+      // and that is outside the shape. Under it, a line's ascent below the edge; above it; beside it — the centre carries the ink, and its name too is outside
+      const x = spot.nameX;
+      const y = spot.nameY;
+      if (spot.side === 'below') {
+        expect(y, spot.node.id).toBeGreaterThan(bottom);
+        expect(y, spot.node.id).toBeLessThan(bottom + 20);
+        expect(x, spot.node.id).toBe(0);
+      } else if (spot.side === 'above') {
+        expect(y, spot.node.id).toBeLessThan(-bottom);
+        expect(x, spot.node.id).toBe(0);
+      } else {
+        expect(Math.abs(x), spot.node.id).toBeGreaterThan(bottom);
+      }
     }
-    // an island: its name and its count, two lines under it
+    // an island: its name and its count, two lines — the count under the name
     const opened = render(Map, {
       mode: 'focus',
       graph: notesGraph({ kind: 'tag', key: 'orione' }, BIG.notes, NOW),
@@ -522,6 +533,46 @@ describe('the map', () => {
     const lines = [...island!.querySelectorAll('text')].map((text) => Number(text.getAttribute('y')));
     expect(lines).toHaveLength(2);
     expect(lines[1]!).toBeGreaterThan(lines[0]!);
+  });
+
+  it('a thread is drawn on the line between the two nodes of its bridge — whole, or in parts, one after the other', () => {
+    const { container } = drawnIslands();
+    const drawn = new Set(named());
+    const bridges = BIG.islands.bridges.filter((bridge) => drawn.has(bridge.a) && drawn.has(bridge.b));
+    const lines = [...container.querySelectorAll<SVGLineElement>('line')].map((line) =>
+      ['x1', 'y1', 'x2', 'y2'].map((name) => Number(line.getAttribute(name))),
+    );
+    const place = (id: string): [number, number] => at(nodes().find((node) => node.dataset.node === id)!);
+    /** Where an end of a line stands on the thread from `from` to `to`: its share of it, and its distance off it. */
+    const along = (x: number, y: number, from: [number, number], to: [number, number]): { share: number; off: number } => {
+      const dx = to[0] - from[0];
+      const dy = to[1] - from[1];
+      const share = ((x - from[0]) * dx + (y - from[1]) * dy) / (dx * dx + dy * dy);
+      return { share, off: Math.abs((x - from[0]) * dy - (y - from[1]) * dx) / Math.hypot(dx, dy) };
+    };
+
+    // every line is part of a bridge's thread, inside it; the parts of a thread follow one another
+    let claimed = 0;
+    for (const { a, b } of bridges) {
+      const from = place(`tag:${a}`);
+      const to = place(`tag:${b}`);
+      const mine = lines
+        .map((line) => ({ line, first: along(line[0]!, line[1]!, from, to), last: along(line[2]!, line[3]!, from, to) }))
+        .filter(({ first, last }) => first.off < 0.2 && last.off < 0.2)
+        .sort((one, other) => one.first.share - other.first.share);
+      expect(mine.length, `${a} → ${b}`).toBeGreaterThanOrEqual(1);
+      let share = 0;
+      for (const { first, last } of mine) {
+        expect(first.share, `${a} → ${b}`).toBeGreaterThanOrEqual(share - 1e-6);
+        expect(last.share, `${a} → ${b}`).toBeGreaterThan(first.share);
+        expect(last.share, `${a} → ${b}`).toBeLessThanOrEqual(1);
+        share = last.share;
+      }
+      claimed += mine.length;
+    }
+    expect(claimed).toBe(lines.length);
+    // and on these islands the pass cut some threads: more lines than bridges
+    expect(lines.length).toBeGreaterThan(bridges.length);
   });
 
   it('the view is the one the layout answers: what is drawn and a margin, in the ratio of the page, never larger than the box', () => {
