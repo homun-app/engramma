@@ -387,3 +387,46 @@ jobs:
       - run: cargo fetch --locked
       # every property runs, seed fixed (env above): a red is a regression
       - run: cargo test --workspace --locked
+
+  # v0.7.2: Engramma on Windows is the Linux binary inside WSL. The binary
+  # is built as the release builds it (Ubuntu 22.04, its glibc), then run
+  # inside WSL on a Windows runner by scripts/wsl-smoke.sh. Non-blocking,
+  # weekly and on demand, as the other exotic jobs. setup-wsl asks for
+  # WSL2; where the runner cannot nest it, the run says the kernel it got.
+  wsl-build:
+    name: build the Linux binary for WSL (non-blocking)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.cold != true
+      - run: cargo build --release --locked -p engramma-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engramma-linux-x86_64
+          path: target/release/engramma
+          retention-days: 3
+
+  wsl:
+    name: smoke test inside WSL (non-blocking)
+    needs: wsl-build
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engramma-linux-x86_64
+          path: wsl-bin
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        with:
+          distribution: Ubuntu-22.04
+          additional-packages: curl
+      - name: run Engramma inside WSL
+        shell: wsl-bash {0}
+        run: bash scripts/wsl-smoke.sh wsl-bin/engramma

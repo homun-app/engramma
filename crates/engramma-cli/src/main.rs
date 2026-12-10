@@ -7,6 +7,7 @@ mod connect;
 mod grantscli;
 mod mailboxcli;
 mod output;
+mod platform;
 mod review;
 mod serve;
 mod synccli;
@@ -1098,6 +1099,18 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<(), CliError> {
+    // v0.7.2: a memory on a Windows drive under WSL works, badly — said
+    // on stderr by the commands that open it for long, and they go on
+    if matches!(
+        cli.command,
+        Command::Init
+            | Command::App { .. }
+            | Command::Serve { .. }
+            | Command::Review { .. }
+            | Command::Mcp { .. }
+    ) {
+        platform::warn_if_on_windows_drive(&root(cli));
+    }
     match &cli.command {
         Command::Init => {
             let r = init_root(cli)?;

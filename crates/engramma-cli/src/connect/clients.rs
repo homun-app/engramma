@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::detect::{Machine, tilde};
+use super::detect::{Machine, WindowsDir, tilde};
 use super::entry::{Entry, NAME, Wanted, shell_word};
 
 /// How a client is found on the computer.
@@ -33,6 +33,12 @@ pub enum Detect {
         folder: &'static str,
         program: &'static str,
     },
+    /// v0.7.2: an app on Windows, seen from WSL: its folder on the
+    /// Windows side.
+    Windows {
+        under: WindowsDir,
+        folder: &'static str,
+    },
 }
 
 impl Detect {
@@ -43,6 +49,16 @@ impl Detect {
             Detect::Folder(f) => format!("no ~/{f}"),
             Detect::FolderOrProgram { folder, program } => {
                 format!("no ~/{folder} and no `{program}` in the PATH")
+            }
+            Detect::Windows { under, folder } => {
+                let at = match under {
+                    WindowsDir::Profile => "%USERPROFILE%",
+                    WindowsDir::AppData => "%APPDATA%",
+                };
+                format!(
+                    "no {at}\\{} on the Windows side (connect sees Windows only from inside WSL)",
+                    folder.replace('/', "\\")
+                )
             }
         }
     }
@@ -103,8 +119,12 @@ pub struct Client {
     pub restart: bool,
 }
 
-/// The nine clients, in the order they are shown.
-pub const CLIENTS: [Client; 9] = [
+/// The clients, in the order they are shown: the nine of this computer,
+/// then — v0.7.2, from inside WSL — the apps installed on Windows, whose
+/// entry starts Engramma inside WSL. Those are written in their file by
+/// connect, never through their CLI for Windows; their identity is their
+/// own (`mcp:cursor-windows`), apart from a Cursor inside Linux.
+pub const CLIENTS: [Client; 14] = [
     Client {
         id: "claude-code",
         name: "Claude Code",
@@ -180,6 +200,56 @@ pub const CLIENTS: [Client; 9] = [
         writer: Writer::File,
         restart: true,
     },
+    Client {
+        id: "claude-desktop-windows",
+        name: "Claude Desktop (Windows)",
+        detect: Detect::Windows {
+            under: WindowsDir::AppData,
+            folder: "Claude",
+        },
+        writer: Writer::File,
+        restart: true,
+    },
+    Client {
+        id: "cursor-windows",
+        name: "Cursor (Windows)",
+        detect: Detect::Windows {
+            under: WindowsDir::Profile,
+            folder: ".cursor",
+        },
+        writer: Writer::File,
+        restart: false,
+    },
+    Client {
+        id: "vscode-windows",
+        name: "VS Code (Windows)",
+        detect: Detect::Windows {
+            under: WindowsDir::AppData,
+            folder: "Code",
+        },
+        writer: Writer::File,
+        restart: false,
+    },
+    Client {
+        id: "codex-windows",
+        name: "Codex / ChatGPT (Windows)",
+        detect: Detect::Windows {
+            under: WindowsDir::Profile,
+            folder: ".codex",
+        },
+        writer: Writer::File,
+        restart: true,
+    },
+    Client {
+        id: "gemini-windows",
+        name: "Gemini CLI (Windows)",
+        detect: Detect::Windows {
+            under: WindowsDir::Profile,
+            folder: ".gemini",
+        },
+        writer: Writer::File,
+        restart: false,
+    },
 ];
 
 const MCP_SERVERS: &[&str] = &["mcpServers"];
@@ -220,7 +290,7 @@ impl Client {
         match self.detect {
             Detect::Program(p) => Some(p),
             Detect::FolderOrProgram { program, .. } => Some(program),
-            Detect::Folder(_) => None,
+            Detect::Folder(_) | Detect::Windows { .. } => None,
         }
     }
 
@@ -274,6 +344,27 @@ impl Client {
                 path: m.under_home(".grok/config.toml"),
                 container: Container::Toml("mcp_servers"),
             }],
+            // v0.7.2: the apps on Windows, in their Windows folders
+            "claude-desktop-windows" => vec![json(
+                m.under_windows(WindowsDir::AppData, "Claude/claude_desktop_config.json"),
+                MCP_SERVERS,
+            )],
+            "cursor-windows" => vec![json(
+                m.under_windows(WindowsDir::Profile, ".cursor/mcp.json"),
+                MCP_SERVERS,
+            )],
+            "vscode-windows" => vec![json(
+                m.under_windows(WindowsDir::AppData, "Code/User/mcp.json"),
+                SERVERS,
+            )],
+            "codex-windows" => vec![Location {
+                path: m.under_windows(WindowsDir::Profile, ".codex/config.toml"),
+                container: Container::Toml("mcp_servers"),
+            }],
+            "gemini-windows" => vec![json(
+                m.under_windows(WindowsDir::Profile, ".gemini/settings.json"),
+                MCP_SERVERS,
+            )],
             "opencode" => OPENCODE_FILES
                 .iter()
                 .map(|f| {
@@ -367,7 +458,7 @@ impl Client {
     pub fn file_entry(&self, entry: &Entry) -> Value {
         match self.id {
             // Cursor's, VS Code's and Z Code's documents carry the type
-            "cursor" | "vscode" | "zcode" => json!({
+            "cursor" | "vscode" | "zcode" | "cursor-windows" | "vscode-windows" => json!({
                 "type": "stdio",
                 "command": entry.command,
                 "args": entry.args,
@@ -510,6 +601,7 @@ mod tests {
             config: Some(PathBuf::from("/h/.config")),
             copilot: Some(PathBuf::from("/h/.copilot")),
             path: Vec::new(),
+            windows: None,
         }
     }
 
@@ -519,11 +611,12 @@ mod tests {
             head: vec!["mcp".into()],
             cells: vec!["default".into()],
             propose: true,
+            distro: Some("Ubuntu".into()),
         }
     }
 
     #[test]
-    fn the_table_has_the_nine_in_the_order_they_are_shown() {
+    fn the_table_has_the_fourteen_in_the_order_they_are_shown() {
         let ids: Vec<&str> = CLIENTS.iter().map(|c| c.id).collect();
         assert_eq!(
             ids,
@@ -536,7 +629,12 @@ mod tests {
                 "gemini",
                 "opencode",
                 "zcode",
-                "grok"
+                "grok",
+                "claude-desktop-windows",
+                "cursor-windows",
+                "vscode-windows",
+                "codex-windows",
+                "gemini-windows"
             ]
         );
         assert!(
@@ -557,7 +655,7 @@ mod tests {
         for c in &CLIENTS {
             let entry = w.entry_for(c.id);
             assert_eq!(entry.actor(), Some(format!("mcp:{}", c.id)));
-            assert_eq!(entry.command, "/bin/engramma");
+            assert_eq!(entry.program(), "/bin/engramma");
             let _ = c.how(&m);
             if let Some(cmd) = c.command_by_hand(&w) {
                 assert!(cmd.contains("--actor") && cmd.contains(c.id), "{cmd}");
@@ -628,6 +726,7 @@ mod tests {
             config: None,
             copilot: None,
             path: vec![bin.clone()],
+            windows: None,
         };
         assert_eq!(
             Client::with_id("vscode").unwrap(/* t */).program(&m),
@@ -670,6 +769,53 @@ mod tests {
                 .container
                 .dotted(),
             "[mcp_servers]"
+        );
+    }
+
+    #[test]
+    fn the_apps_on_windows_hang_from_the_windows_side() {
+        let mut m = machine();
+        for c in CLIENTS.iter().filter(|c| c.id.ends_with("-windows")) {
+            assert!(c.locations(&m).iter().all(|l| l.path.is_none()), "{}", c.id);
+            assert!(!c.uses_cli(), "{}: written in the file", c.id);
+        }
+        m.windows = Some(crate::connect::detect::WindowsSide {
+            profile: PathBuf::from("/mnt/c/People/claudio"),
+            appdata: PathBuf::from("/mnt/c/People/claudio/AppData/Roaming"),
+        });
+        let at = |id: &str| Client::with_id(id).unwrap(/* t */).locations(&m)[0].path.clone().unwrap(/* t */);
+        assert_eq!(
+            at("claude-desktop-windows"),
+            PathBuf::from(
+                "/mnt/c/People/claudio/AppData/Roaming/Claude/claude_desktop_config.json"
+            )
+        );
+        assert_eq!(
+            at("cursor-windows"),
+            PathBuf::from("/mnt/c/People/claudio/.cursor/mcp.json")
+        );
+        assert_eq!(
+            at("vscode-windows"),
+            PathBuf::from("/mnt/c/People/claudio/AppData/Roaming/Code/User/mcp.json")
+        );
+        assert_eq!(
+            at("codex-windows"),
+            PathBuf::from("/mnt/c/People/claudio/.codex/config.toml")
+        );
+        assert_eq!(
+            at("gemini-windows"),
+            PathBuf::from("/mnt/c/People/claudio/.gemini/settings.json")
+        );
+        let w = wanted();
+        let cursor = Client::with_id("cursor-windows").unwrap(/* t */);
+        let doc = cursor.file_entry(&w.entry_for(cursor.id));
+        assert_eq!(doc["type"], "stdio");
+        assert_eq!(doc["command"], "wsl.exe");
+        assert_eq!(doc["args"][0], "-d");
+        assert!(
+            cursor.not_here().contains("%USERPROFILE%\\.cursor"),
+            "{}",
+            cursor.not_here()
         );
     }
 

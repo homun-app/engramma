@@ -156,6 +156,10 @@ impl Machine {
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("COPILOT_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
+            // v0.7.2: no Windows side, even when the suite runs inside WSL
+            .env("ENGRAMMA_WINDOWS_PROFILE", "")
+            .env_remove("ENGRAMMA_WINDOWS_APPDATA")
+            .env_remove("WSL_DISTRO_NAME")
             .stdin(Stdio::null());
         cmd
     }

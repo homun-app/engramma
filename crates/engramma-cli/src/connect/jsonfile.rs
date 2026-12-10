@@ -50,6 +50,49 @@ pub struct JsonFile {
     pub value: Value,
     indent: String,
     newline: bool,
+    shape: Shape,
+}
+
+/// v0.7.2: how a file ends its lines and whether it opens with a BOM — as
+/// an editor on Windows may write it. Written back the same: a file of
+/// `\r\n` lines does not come out with a mix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shape {
+    bom: bool,
+    crlf: bool,
+}
+
+const BOM: char = '\u{feff}';
+
+impl Shape {
+    /// The shape of a text, and the text without its BOM.
+    pub(crate) fn of(text: &str) -> (Self, &str) {
+        let (bom, rest) = match text.strip_prefix(BOM) {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        (
+            Self {
+                bom,
+                crlf: rest.contains("\r\n"),
+            },
+            rest,
+        )
+    }
+
+    /// A text written with `\n` lines, in this shape.
+    pub(crate) fn apply(self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 64);
+        if self.bom {
+            out.push(BOM);
+        }
+        if self.crlf {
+            out.push_str(&text.replace("\r\n", "\n").replace('\n', "\r\n"));
+        } else {
+            out.push_str(text);
+        }
+        out
+    }
 }
 
 /// The name of the kind of a JSON value, for the words.
@@ -74,16 +117,18 @@ impl JsonFile {
             Ok(bytes) => {
                 let text = String::from_utf8(bytes)
                     .map_err(|_| ReadError::NotJson("not UTF-8".to_string()))?;
+                let (shape, body) = Shape::of(&text);
                 let value =
-                    serde_json::from_str(&text).map_err(|e| ReadError::NotJson(e.to_string()))?;
-                let indent = indent_of(&text);
-                let newline = text.ends_with('\n');
+                    serde_json::from_str(body).map_err(|e| ReadError::NotJson(e.to_string()))?;
+                let indent = indent_of(body);
+                let newline = body.ends_with('\n');
                 Ok(Self {
                     path: path.to_path_buf(),
-                    original: Some(text),
+                    original: Some(text.clone()),
                     value,
                     indent,
                     newline,
+                    shape,
                 })
             }
         }
@@ -96,6 +141,7 @@ impl JsonFile {
             value: Value::Object(Map::new()),
             indent: "  ".to_string(),
             newline: true,
+            shape: Shape::default(),
         }
     }
 
@@ -188,7 +234,7 @@ impl JsonFile {
         if self.newline {
             text.push('\n');
         }
-        text
+        self.shape.apply(&text)
     }
 
     /// The copy: `<file>.bak`.

@@ -20,6 +20,90 @@ pub struct Machine {
     pub copilot: Option<PathBuf>,
     /// The directories of the `PATH`, in order.
     pub path: Vec<PathBuf>,
+    /// v0.7.2: inside WSL, the Windows side — where the apps installed on
+    /// Windows keep their configuration. `None` outside WSL, or when it
+    /// cannot be read.
+    pub windows: Option<WindowsSide>,
+}
+
+/// The folders of the Windows user, as WSL reaches them (`/mnt/c/…`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowsSide {
+    /// `%USERPROFILE%`: Cursor, Codex, Gemini CLI keep their folder here.
+    pub profile: PathBuf,
+    /// `%APPDATA%`: Claude Desktop and VS Code keep theirs here.
+    pub appdata: PathBuf,
+}
+
+impl WindowsSide {
+    /// `ENGRAMMA_WINDOWS_PROFILE` and `ENGRAMMA_WINDOWS_APPDATA` when both
+    /// are set (an unusual mount, and the proofs) — the first set and empty
+    /// says there is none; else, inside WSL, asked of Windows itself.
+    fn from_env() -> Option<Self> {
+        // set and empty: no Windows side, even inside WSL (the proofs)
+        if std::env::var_os("ENGRAMMA_WINDOWS_PROFILE").is_some_and(|p| p.is_empty()) {
+            return None;
+        }
+        let given = |name: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        };
+        if let (Some(profile), Some(appdata)) = (
+            given("ENGRAMMA_WINDOWS_PROFILE"),
+            given("ENGRAMMA_WINDOWS_APPDATA"),
+        ) {
+            return Some(Self { profile, appdata });
+        }
+        crate::platform::wsl()?;
+        Self::ask_windows()
+    }
+
+    /// `cmd.exe` says the two folders as Windows writes them; `wslpath`
+    /// turns each into the path WSL mounts it at (`/mnt/c` is the default,
+    /// `/etc/wsl.conf` may move it). Started from `/mnt/c`: from a Linux
+    /// folder cmd.exe warns that it cannot work in a UNC path.
+    fn ask_windows() -> Option<Self> {
+        let cmd = ["cmd.exe", "/mnt/c/Windows/System32/cmd.exe"]
+            .into_iter()
+            .find_map(|c| {
+                std::process::Command::new(c)
+                    .args(["/d", "/c", "echo %USERPROFILE%&echo %APPDATA%"])
+                    .current_dir("/mnt/c")
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+            })?;
+        let (profile, appdata) = windows_folders(&String::from_utf8_lossy(&cmd.stdout))?;
+        let linux = |windows: &str| -> Option<PathBuf> {
+            let out = std::process::Command::new("wslpath")
+                .args(["-u", windows])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())?;
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (!path.is_empty()).then(|| PathBuf::from(path))
+        };
+        Some(Self {
+            profile: linux(&profile)?,
+            appdata: linux(&appdata)?,
+        })
+    }
+}
+
+/// The two lines `cmd.exe` printed — `\r\n` ends them — as two Windows
+/// paths. A variable cmd.exe did not know comes back as written
+/// (`%APPDATA%`): then there is nothing to go by.
+fn windows_folders(out: &str) -> Option<(String, String)> {
+    let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+    let profile = lines.next()?.to_string();
+    let appdata = lines.next()?.to_string();
+    let real = |p: &str| p.len() > 2 && p.as_bytes()[1] == b':' && !p.contains('%');
+    (real(&profile) && real(&appdata)).then_some((profile, appdata))
 }
 
 impl Machine {
@@ -43,7 +127,23 @@ impl Machine {
             config,
             copilot,
             path,
+            windows: WindowsSide::from_env(),
         }
+    }
+
+    /// v0.7.2: a folder of the Windows side, when it is there.
+    pub fn windows_folder(&self, under: WindowsDir, relative: &str) -> Option<PathBuf> {
+        let p = self.under_windows(under, relative)?;
+        p.is_dir().then_some(p)
+    }
+
+    /// A path of the Windows side, whether it is there or not.
+    pub fn under_windows(&self, under: WindowsDir, relative: &str) -> Option<PathBuf> {
+        let side = self.windows.as_ref()?;
+        Some(match under {
+            WindowsDir::Profile => side.profile.join(relative),
+            WindowsDir::AppData => side.appdata.join(relative),
+        })
     }
 
     /// The executable `name` in the PATH: the first file one can run.
@@ -61,6 +161,13 @@ impl Machine {
     pub fn under_home(&self, relative: &str) -> Option<PathBuf> {
         self.home.as_ref().map(|h| h.join(relative))
     }
+}
+
+/// Which folder of the Windows user a path hangs from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsDir {
+    Profile,
+    AppData,
 }
 
 /// The first `name` in the directories that is a file one can run.
@@ -120,7 +227,23 @@ mod tests {
             config: Some(PathBuf::from("/home/you/.config")),
             copilot: Some(PathBuf::from("/home/you/.copilot")),
             path: Vec::new(),
+            windows: None,
         }
+    }
+
+    #[test]
+    fn the_windows_folders_are_the_two_lines_cmd_printed() {
+        assert_eq!(
+            windows_folders("C:\\Users\\Claudio\r\nC:\\Users\\Claudio\\AppData\\Roaming\r\n"),
+            Some((
+                "C:\\Users\\Claudio".to_string(),
+                "C:\\Users\\Claudio\\AppData\\Roaming".to_string()
+            ))
+        );
+        // a variable cmd.exe did not know is written back as it was
+        assert_eq!(windows_folders("C:\\Users\\Claudio\r\n%APPDATA%\r\n"), None);
+        assert_eq!(windows_folders("C:\\Users\\Claudio\r\n"), None);
+        assert_eq!(windows_folders(""), None);
     }
 
     #[test]

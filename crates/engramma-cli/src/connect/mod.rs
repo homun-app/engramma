@@ -26,6 +26,7 @@
 
 mod clients;
 mod detect;
+pub(crate) use detect::{absolute, executable_in};
 mod entry;
 mod identity;
 // v0.7.0.1: the root's own `config.json` is written the same way (`model
@@ -206,6 +207,8 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                 "Connect looks for: {}.",
                 CLIENTS
                     .iter()
+                    // the apps on Windows are looked for only from inside WSL
+                    .filter(|c| machine.windows.is_some() || !entry::on_windows(c.id))
                     .map(|c| c.name)
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -793,7 +796,7 @@ fn status_of(
         };
         let gone = entry
             .filter(|e| !e.binary_exists())
-            .map(|e| e.command.clone());
+            .map(|e| e.program().to_string());
         let (error, unreadable) = match &s.current {
             Current::Broken { why, .. } => (Some(why.clone()), true),
             _ => (None, false),
