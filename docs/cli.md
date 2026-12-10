@@ -134,8 +134,9 @@ notes appear only for `--as_of` questions they answer.
 ### `neighbors ENTITY [--depth N] [--rel R ...] [--include-quarantined]`
 Edges declared by quarantined or deleted notes are excluded (manual `link`
 edges always stay); `--include-quarantined` brings the quarantined ones back.
-JSON: `{entity, neighbors: [{depth, entity, rel, direction, note_id,
-valid_from, valid_to}]}`.
+JSON: `{entity, neighbors: [{depth, entity, from, rel, direction, note_id,
+valid_from, valid_to}]}` — `from` is the entity the step starts from (the one
+asked for at depth 1, named as the graph names it).
 
 ### `path A B [--include-quarantined]`
 Shortest graph path (≤ 4 steps), same edge visibility rules as `neighbors`.
@@ -472,8 +473,9 @@ both undoes both, and `--dry-run` says so.
 
 The cell's policy: who may propose, how far the machine may go.
 `set write=… reviewer=… min_confidence=… kinds=a,b
-allow_supersede=… max_auto_per_hour=…` — only from here, never from
-the web, never from MCP.
+allow_supersede=… max_auto_per_hour=…` — from a human surface only:
+here, or the Settings of the app (v0.7.1, signed `user@app`,
+[serve.md](serve.md)); never from MCP, never from a tool.
 
 ### `engramma review [--port N] [--open]`
 
@@ -892,10 +894,10 @@ this version changes the sync rules: update every device
 The second line only when the move changes the sync rules. Its rules:
 
 - **Only on stderr, and only if stderr is a terminal.**
-- **Never** in `mcp`, `sync serve`, `review`, `mailbox` or `self`, and never
-  with `--json`: in those **no request is made at all**. Without a terminal
-  neither: a script, a client or a server never finds Engramma on the
-  network behind their back.
+- **Never** in `mcp`, `sync serve`, `review`, `serve`, `app`, `mailbox` or
+  `self`, and never with `--json`: in those **no request is made at all**.
+  Without a terminal neither: a script, a client or a server never finds
+  Engramma on the network behind their back.
 - **A completed check a day.** The answer stays in
   `<root>/update-check.json` (`0600`), and the commands after it read the
   file; twenty-four hours later a check runs again. The next request carries
@@ -924,3 +926,110 @@ the file is stale.
 server of theirs on the loopback (`http://127.0.0.1:PORT/api/v3`). In the
 same proofs, axoupdater is told by its own `ENGRAMMA_CLI_INSTALLER_GHE_BASE_URL`
 (its variable for a GitHub Enterprise).
+
+## v0.7.1: serve and app
+
+### `engramma serve [--port N] [--listen ADDRESS]`
+
+The local JSON API for the app. It listens on the loopback only —
+`127.0.0.1`, or `::1` with `--listen ::1` — on any free port unless
+`--port` says one, and prints one line: the way in.
+
+```
+serve: http://127.0.0.1:43110/enter?token=<64 hex characters>
+```
+
+The cell is opened at the start — the one `--cell` names (`default`
+unless said): a root without it refuses to start, and nothing is bound.
+The API is described in [serve.md](serve.md) and, by the server itself,
+at `GET /api/v1/openapi.json` (OpenAPI 3.1, behind the session).
+
+That address is good **once**: opened, it becomes the cookie
+`engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent
+on to a clean address. A second time it is a 401 — `engramma app` prints
+a new one. Without the cookie nobody hears anything under `/api/v1/`, an
+unknown address included: a stranger gets a 401, never a map of the
+routes. A write — anything but `GET`, `HEAD` and `OPTIONS` — wants three
+things, or it is a 403: the request's own `Origin` (`http://` and the
+very `Host` it was sent to, `http://127.0.0.1:<port>`), the `csrf` of
+`GET /api/v1/session` repeated in `X-Engramma-CSRF`, and
+`Content-Type: application/json`. Every error has one shape:
+`{"error":{"code":<CODE>,"message":<English>}}`.
+
+**Loopback only.** `--listen` with anything but `127.0.0.1` or `::1` is a
+usage error (exit `2`), and nothing is bound:
+
+```
+engramma: --listen 0.0.0.0: serve listens on the loopback only (127.0.0.1 or ::1) — the memory stays on this computer
+```
+
+**One server for a root.** After the bind, `serve` writes
+`<root>/serve.json` (`~/.engramma/serve.json` by default), `0600` — the
+owner alone reads it, from the first byte written:
+
+```json
+{ "listen": "127.0.0.1", "port": 43110, "pid": 81234, "started_at": "2026-12-07T09:41:02.518204Z",
+  "mint_secret": "<64 hex characters>" }
+```
+
+The file is there when the line above is printed. It goes with the
+server on a clean stop — Ctrl-C or SIGTERM, exit `0`. The stop can wait
+for a request in flight; a **second** Ctrl-C (or SIGTERM) ends it there
+and then, exit `130` (`143`) — the file is already gone by then. One
+left behind by a server that was killed is no obstacle: a `listen` that
+is not `127.0.0.1` or `::1`, a `pid` that is gone, or a `port` that does
+not answer on that address, is ignored, and the next `serve` rewrites
+the file. While the server runs, a second `serve` on the same root ends
+at once (exit `1`) and says where the first is:
+
+```
+engramma: already serving this root at http://127.0.0.1:43110/ (pid 81234): stop it first, or reuse it with `engramma app`
+```
+
+### `engramma app [--port N] [--no-open]`
+
+The app. When `serve.json` names a server that is there — its process is
+alive and its port answers on the address the file names — `app` asks
+**that address** for a fresh way in: `POST /mint`, with the file's
+`mint_secret` as the bearer, and to no other address. It takes the answer
+only when it is a `200` whose url is an entry token written on that very
+address. Anything else (a pid the system reused, a port something else
+took) is no server to it, and `app` starts one of its own. Either way it
+prints one line on stdout:
+
+```
+app: http://127.0.0.1:43110/enter?token=<64 hex characters>
+```
+
+Then it depends. A server was running: `app` ends (exit `0`) and leaves
+it running — with the interface of the binary that started it (after
+`engramma self update`, stop it first: Ctrl-C on the terminal that
+started it, or `app` reuses the old one). None was: the server lives in
+`app`'s own process, and `app` ends when the server does (Ctrl-C, exit
+`0`). As `serve`, `app` serves the root `--root` names (`~/.engramma`
+unless said) and the one cell `--cell` names: a root without that cell
+refuses before any server starts (`run engramma init first?`).
+
+**`--port` is for a server of its own**: any free one unless given. On
+the reuse path the port is the running server's, whoever chose it. `app`
+listens on `127.0.0.1` and takes no `--listen`.
+
+**The interface of the app is inside the binary** when it was built
+after `npm run build` in `app/` — the release always is. Then `app` opens
+the browser at that address, and the server answers the app at every
+route outside the API, behind the session ([serve.md](serve.md)).
+**`--no-open` is the second way in**: the address is printed and no
+browser is opened — to paste into another browser of this computer. A
+binary built **without** the interface opens no browser — `--no-open`
+changes nothing — and says on stderr where the API is:
+
+```
+this build has no app interface: the API is at http://127.0.0.1:43110/api/v1
+```
+
+**The session ends with the server.** It is the server's memory, and
+nothing else ends it: a tab that is open when the server stops — Ctrl-C,
+the computer turned off — gets a `401` at its next request and shows
+*The session has expired*, with the command. Run `engramma app` again:
+a fresh way in is printed, and the browser opens at it — on a new
+address, when no server was left to reuse.

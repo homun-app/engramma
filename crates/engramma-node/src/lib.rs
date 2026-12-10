@@ -403,6 +403,10 @@ pub struct VersionView {
 pub struct NeighborView {
     pub depth: u8,
     pub entity: String,
+    /// v0.7.1: the entity the step starts from, in the namespace of
+    /// `entity` (a note's is `note:<id>`): the note asked for at the first
+    /// depth, an entity the depth before reached at the next ones.
+    pub from: String,
     pub rel: String,
     pub direction: String,
     pub note_id: Option<String>,
@@ -3739,6 +3743,7 @@ impl Task for NeighborsTask {
             .map(|n| NeighborView {
                 depth: n.depth,
                 entity: n.entity,
+                from: n.from,
                 rel: n.rel,
                 direction: n.direction,
                 note_id: n.note_id,

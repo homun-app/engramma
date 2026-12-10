@@ -172,6 +172,7 @@ mod tests {
                 tag: "v0.7.0-beta.3".into(),
                 prerelease: true,
                 sync_rules: Some(13),
+                notes: None,
                 installer: Some("https://x/i.sh".into()),
             }],
             etag: Some("W/\"abc\"".into()),
@@ -221,5 +222,39 @@ mod tests {
         assert_eq!(Cache::load(d.path()), cache(Some(5), None));
         // a root that is not there
         assert_eq!(Cache::load(&d.path().join("nowhere")), Cache::default());
+    }
+
+    /// v0.7.1: a file written before the releases carried their notes is
+    /// still the cache: a release without `notes` reads, with none.
+    #[test]
+    fn old_update_cache_still_reads() {
+        let d = dir();
+        let file = Cache::path(d.path());
+        std::fs::write(
+            &file,
+            r#"{"checked_at": 5, "etag": "W/\"abc\"", "releases": [
+                {"version": "0.7.0-beta.3", "tag": "v0.7.0-beta.3", "prerelease": true,
+                 "sync_rules": 13, "installer": "https://x/i.sh"}
+            ]}"#,
+        )
+        .unwrap(/* t */);
+        let read = Cache::load(d.path());
+        assert_eq!(read.checked_at, Some(5));
+        assert_eq!(read.etag.as_deref(), Some("W/\"abc\""));
+        assert_eq!(read.releases.len(), 1);
+        assert_eq!(read.releases[0].sync_rules, Some(13));
+        assert_eq!(
+            read.releases[0].notes, None,
+            "no notes in the file: none read"
+        );
+        // and one with them: they come back as they were written
+        std::fs::write(
+            &file,
+            r#"{"releases": [{"version": "0.7.1", "tag": "v0.7.1", "prerelease": false,
+                "notes": "What changed."}]}"#,
+        )
+        .unwrap(/* t */);
+        let read = Cache::load(d.path());
+        assert_eq!(read.releases[0].notes.as_deref(), Some("What changed."));
     }
 }

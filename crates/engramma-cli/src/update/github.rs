@@ -26,6 +26,11 @@ pub const API: &str = "https://api.github.com";
 pub const TEST_API: &str = "ENGRAMMA_UPDATE_API_URL";
 /// How many releases one page asks for.
 const PER_PAGE: usize = 10;
+/// v0.7.1: how much of a release's notes are kept. They travel with the
+/// release — into the file of the cache, which every command reads at its
+/// start, and into the app — and a body can be as long as its author
+/// liked.
+const NOTES_MAX: usize = 64 * 1024;
 
 /// What one request learned.
 #[derive(Debug, PartialEq, Eq)]
@@ -140,8 +145,8 @@ struct GhAsset {
 }
 
 /// The body of an answer as the list the update reads. A draft does not
-/// count, nor a tag that spells no version; the rest keeps its machine line
-/// and its installer.
+/// count, nor a tag that spells no version; the rest keeps its machine
+/// line, its notes and its installer.
 pub fn parse(text: &str) -> Result<Vec<Release>, Failure> {
     let list: Vec<GhRelease> = serde_json::from_str(text)
         .map_err(|e| Failure::Other(format!("the answer is not a list of releases: {e}")))?;
@@ -150,19 +155,41 @@ pub fn parse(text: &str) -> Result<Vec<Release>, Failure> {
         .filter(|r| !r.draft)
         .filter_map(|r| {
             let version = version_of_tag(&r.tag_name)?;
+            let GhRelease {
+                tag_name,
+                prerelease,
+                body,
+                assets,
+                ..
+            } = r;
             Some(Release {
                 version: version.to_string(),
-                tag: r.tag_name,
-                prerelease: r.prerelease,
-                sync_rules: r.body.as_deref().and_then(sync_rules_in),
-                installer: r
-                    .assets
+                tag: tag_name,
+                prerelease,
+                sync_rules: body.as_deref().and_then(sync_rules_in),
+                notes: notes_of(body),
+                installer: assets
                     .into_iter()
                     .find(|a| a.name == INSTALLER)
                     .map(|a| a.browser_download_url),
             })
         })
         .collect())
+}
+
+/// v0.7.1: the notes of a release from its body: `None` when the body is
+/// not there or holds nothing. Longer than [`NOTES_MAX`], they are cut
+/// there — on the boundary of a character: a cut one is not a string.
+fn notes_of(body: Option<String>) -> Option<String> {
+    let body = body.filter(|body| !body.trim().is_empty())?;
+    if body.len() <= NOTES_MAX {
+        return Some(body);
+    }
+    let mut end = NOTES_MAX;
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(body[..end].to_string())
 }
 
 #[cfg(test)]
@@ -233,5 +260,55 @@ mod tests {
             Err(Failure::Other(_))
         ));
         assert!(parse("[]").unwrap(/* t */).is_empty());
+    }
+
+    /// v0.7.1: the notes of a release — its `body` — travel with it: the
+    /// app shows them. An empty body, or none, is no notes.
+    #[test]
+    fn the_notes_of_a_release_survive_the_parse() {
+        let notes = "What changed.\n\nsync-rules: 999\n";
+        let text = format!(
+            r#"[{{ "tag_name": "v0.7.1", "body": {} }}]"#,
+            serde_json::json!(notes)
+        );
+        let list = parse(&text).unwrap(/* t */);
+        assert_eq!(list[0].notes.as_deref(), Some(notes));
+        // the machine line is read where it always was — the notes do not stand in its way
+        assert_eq!(list[0].sync_rules, Some(999));
+        for text in [
+            r#"[{"tag_name":"v0.7.1","body":""}]"#,
+            r#"[{"tag_name":"v0.7.1"}]"#,
+            r#"[{"tag_name":"v0.7.1","body":null}]"#,
+        ] {
+            assert_eq!(parse(text).unwrap(/* t */)[0].notes, None, "{text}");
+        }
+    }
+
+    /// v0.7.1: the notes are kept whole up to 64 KiB, and cut there — on
+    /// a boundary of a character, never in the middle of one.
+    #[test]
+    fn the_notes_are_cut_at_64_kib_and_never_inside_a_character() {
+        let notes_of = |body: &str| -> Option<String> {
+            let text = format!(
+                r#"[{{ "tag_name": "v0.7.1", "body": {} }}]"#,
+                serde_json::json!(body)
+            );
+            parse(&text).unwrap(/* t */)[0].notes.clone()
+        };
+        let kib64 = 64 * 1024;
+        // exactly 64 KiB: whole
+        let whole = "a".repeat(kib64);
+        assert_eq!(notes_of(&whole).as_deref(), Some(whole.as_str()));
+        // one byte more: the first 64 KiB
+        let cut = notes_of(&"a".repeat(kib64 + 1)).unwrap(/* t */);
+        assert_eq!(cut.len(), kib64);
+        assert!(cut.bytes().all(|b| b == b'a'));
+        // a two-byte character astride the cut (its bytes are 65535 and
+        // 65536): the notes end before it — the character is not split
+        let astride = format!("{}é{}", "a".repeat(kib64 - 1), "tail");
+        assert_eq!(notes_of(&astride), Some("a".repeat(kib64 - 1)));
+        // and one that ends exactly on the cut is whole
+        let two = format!("{}é", "a".repeat(kib64 - 2));
+        assert_eq!(notes_of(&two), Some(two.clone()));
     }
 }

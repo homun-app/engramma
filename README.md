@@ -46,8 +46,8 @@ came back.
 
 ## Status — a developer preview
 
-**Version `0.7.0-beta.5`.** A developer preview of the CLI and of the MCP
-server. The engine is stable enough to trust with real notes: the
+**Version `0.7.1-beta.1`.** A developer preview of the CLI, the MCP
+server and the app. The engine is stable enough to trust with real notes: the
 [data promise](#the-data-promise) is written down line by line, each line
 with the test that proves it.
 
@@ -64,7 +64,7 @@ Three steps; the third is optional, and recommended.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.5/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.1-beta.1/engramma-cli-installer.sh | sh
 ```
 
 **2. Connect your assistants** — it finds them, creates your memory in
@@ -96,7 +96,7 @@ keeping; you decide with `engramma proposals` or on the local page
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.0-beta.5/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.1-beta.1/engramma-cli-installer.sh | sh
 ```
 
 It downloads the archive for your platform, checks its sha256, and puts the
@@ -120,7 +120,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.7.1 is out (you have 0.7.0-beta.5) — run: engramma self update
+engramma 0.7.2 is out (you have 0.7.1-beta.1) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
@@ -128,13 +128,32 @@ place; `engramma self update --check` only says whether there is one. The
 check is one request a day to GitHub, and it can be turned off — see
 [what Engramma sends over the network](#what-engramma-sends-over-the-network).
 
+### The app
+
+**`engramma app` opens the app** — the interface of your memory, inside
+the binary: nothing to install, nothing downloaded, and it speaks only to
+the local API. Ten sections to see what the memory knows and to decide
+what it proposed: the Home with its map, the Search, the Queue, the
+Notes, the Decisions, the Assistants, the Grants, the Devices, the
+Settings and the Updates — in English and in Italian, light and dark.
+What it does not do yet — connecting an assistant, downloading the
+model, the cells — is done from the terminal: the first two with the
+command the page shows. How to open it and what it answers:
+[`docs/serve.md`](docs/serve.md#the-app). How it is built and how to work
+on it: [`app/README.md`](app/README.md).
+
 ### Build from source
 
-Requires Rust 1.95 (edition 2024):
+Requires Rust 1.95 (edition 2024). The app's interface is TypeScript and
+it goes inside the binary: Node 24 builds it, and `cargo build` bakes it
+in — that is the npm line below, to run before the build. Without it the
+binary builds all the same and the API is whole; `engramma app` says
+`this build has no app interface` instead of opening it:
 
 ```sh
 git clone https://github.com/homun-app/engramma.git
 cd engramma
+(cd app && npm ci && npm run build)   # the interface, for the binary to carry
 cargo build --release --locked -p engramma-cli
 # binary: target/release/engramma
 ```
@@ -406,6 +425,7 @@ The details, the limits, and the test behind each line:
 ## Documentation
 
 - [`docs/cli.md`](docs/cli.md) — the full command reference
+- [`docs/serve.md`](docs/serve.md) — the local JSON API of the app (`engramma serve`, `engramma app`)
 - [`docs/mcp.md`](docs/mcp.md) — the MCP server (stdio and HTTP)
 - [`docs/sync.md`](docs/sync.md) — end-to-end encrypted sync between devices
 - [`docs/node.md`](docs/node.md) — the Node.js binding
@@ -425,6 +445,8 @@ The details, the limits, and the test behind each line:
 - `crates/engramma-cli` — the `engramma` binary
 - `crates/engramma-mcp` — the MCP server
 - `crates/engramma-sync` — the end-to-end encrypted sync
+- `app/` — the interface of the app (Svelte 5, Vite, TypeScript), baked
+  into the `engramma` binary at build ([`app/README.md`](app/README.md))
 - `spec/` — the note format specification, with valid and invalid examples
   used as tests
 - `bench/` — the benchmark (`engramma-bench`, deterministic corpus)

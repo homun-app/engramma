@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-bench"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "engramma-core",
  "engramma-embed",
@@ -1557,7 +1557,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-cli"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "anyhow",
  "axoupdater",
@@ -1586,14 +1586,17 @@ dependencies = [
  "tokio-util",
  "toml",
  "toml_edit",
+ "tower",
  "ulid",
  "ureq",
+ "utoipa",
+ "utoipa-axum",
  "webpki-roots",
 ]
 
 [[package]]
 name = "engramma-core"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "base64ct",
  "blake3",
@@ -1618,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-embed"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "engramma-core",
  "mimalloc",
@@ -1635,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-mcp"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1661,7 +1664,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-node"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "engramma-core",
  "engramma-embed",
@@ -1678,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-sync"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "base64ct",
  "blake3",
@@ -1709,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "engramma-vault"
-version = "0.7.0-beta.5"
+version = "0.7.1-beta.1"
 dependencies = [
  "blake3",
  "engramma-core",
@@ -5544,9 +5547,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap 2.14.2",
@@ -6917,6 +6920,42 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "utoipa"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8765fe27aeff71012a3f90fa474cf1df863a7d0dd81ed25de4e63fff2544994f"
+dependencies = [
+ "indexmap 2.14.2",
+ "serde",
+ "serde_json",
+ "utoipa-gen",
+]
+
+[[package]]
+name = "utoipa-axum"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "865319162dc3d0032e1e40ed11bd49d5b78e8ef576740589fd6823e2e9977423"
+dependencies = [
+ "axum",
+ "pastey",
+ "tower-layer",
+ "tower-service",
+ "utoipa",
+]
+
+[[package]]
+name = "utoipa-gen"
+version = "6.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d935f1c83fdf8b88f09bbe050d0cea78ea4afee6d7b0317403228c1200b2c8ab"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
 
 [[package]]
 name = "uuid"

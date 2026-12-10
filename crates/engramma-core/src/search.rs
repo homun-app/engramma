@@ -1294,7 +1294,9 @@ impl Cell {
     /// restricted to some relations, over the in-memory graph index (v0.3:
     /// no SQL per level). Edges declared by quarantined or deleted notes are
     /// excluded unless `include_quarantined`; manual edges (no declaring
-    /// note) always stay. Returns nearest first.
+    /// note) always stay. Returns nearest first. Each step says where it
+    /// starts ([`Neighbor::from`]): the entity it leaves, named as the one
+    /// it reaches is.
     ///
     /// # Errors
     /// [`SearchError`] on SQL failures (building the index).
@@ -1336,6 +1338,9 @@ impl Cell {
                     let hop = Neighbor {
                         depth: d,
                         entity: gi.display_of(step.node).to_string(),
+                        // where the step starts: the entity walked now — at
+                        // the first depth, the one the walk started from
+                        from: gi.display_of(node).to_string(),
                         rel: step.rel.to_string(),
                         direction: if step.forward { "->" } else { "<-" }.into(),
                         note_id: step
@@ -1488,6 +1493,99 @@ impl Cell {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    /// v0.7.1: the islands of the app's home — the groups the LIVING notes
+    /// form, and the bridges between two of them. The notes are the ones
+    /// [`Cell::tags`] counts (no tombstone, nothing in quarantine, nothing
+    /// in the bin: the same living-notes text [`Cell::overview`] counts
+    /// by, kept beside it in `cell::overview`). `by_tag` lists the first `limit`
+    /// tags by number of living notes carrying the tag, `bridges` the
+    /// pairs of THOSE tags with a living note carrying both — so a pair
+    /// needs two listed tags (`limit` below two yields none, `limit` zero
+    /// lists no tag). Everywhere: the count descending, then the key
+    /// ascending. The read writes nothing.
+    ///
+    /// # Errors
+    /// [`SearchError`] on SQL failures.
+    pub fn islands(&self, limit: usize) -> Result<Islands, SearchError> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| SearchError::Db("cell mutex poisoned".into()))?;
+        let living = crate::cell::overview::living_notes("n");
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // the ranking of the tags, ONE text: `by_tag` reads it, and the
+        // bridges are asked only among the tags it lists
+        let ranked = format!(
+            "SELECT nt.tag, COUNT(*) AS c
+             FROM note_tags nt JOIN notes n ON n.id = nt.note_id
+             WHERE {living}
+             GROUP BY nt.tag ORDER BY c DESC, nt.tag ASC LIMIT ?1"
+        );
+        let mut by_type = Vec::new();
+        {
+            let mut stmt = inner.conn.prepare(&format!(
+                "SELECT n.type, COUNT(*) AS c FROM notes n
+                 WHERE {living}
+                 GROUP BY n.type ORDER BY c DESC, n.type ASC"
+            ))?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+            for row in rows {
+                let (key, count) = row?;
+                by_type.push(Island {
+                    key,
+                    count: u64::try_from(count).unwrap_or(0),
+                });
+            }
+        }
+        let mut by_tag = Vec::new();
+        {
+            let mut stmt = inner.conn.prepare(&ranked)?;
+            let rows = stmt.query_map([limit], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (key, count) = row?;
+                by_tag.push(Island {
+                    key,
+                    count: u64::try_from(count).unwrap_or(0),
+                });
+            }
+        }
+        // the bridges: what the living notes carry of the LISTED tags, and
+        // every pair of it on the same note (`a < b`: once). Less than two
+        // tags listed, no pair exists and nothing is asked.
+        let mut bridges = Vec::new();
+        if by_tag.len() > 1 {
+            let mut stmt = inner.conn.prepare(&format!(
+                "WITH listed AS ({ranked}),
+                 carries AS (
+                     SELECT nt.note_id, nt.tag
+                     FROM note_tags nt JOIN notes n ON n.id = nt.note_id
+                     WHERE {living} AND nt.tag IN (SELECT tag FROM listed)
+                 )
+                 SELECT a.tag, b.tag, COUNT(*)
+                 FROM carries a JOIN carries b ON b.note_id = a.note_id AND a.tag < b.tag
+                 GROUP BY a.tag, b.tag
+                 ORDER BY COUNT(*) DESC, a.tag ASC, b.tag ASC"
+            ))?;
+            let rows = stmt.query_map([limit], |r| {
+                Ok(Bridge {
+                    a: r.get::<_, String>(0)?,
+                    b: r.get::<_, String>(1)?,
+                    shared: u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                })
+            })?;
+            for row in rows {
+                bridges.push(row?);
+            }
+        }
+        Ok(Islands {
+            by_type,
+            by_tag,
+            bridges,
+        })
     }
 
     /// Entities by name prefix.
@@ -2777,13 +2875,18 @@ fn semantic_pipeline(
     Ok((hits, pushed_edges))
 }
 
-/// A neighbour in the graph.
+/// A neighbour in the graph: one step of a walk.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Neighbor {
     /// BFS depth.
     pub depth: u8,
     /// The other endpoint.
     pub entity: String,
+    /// The entity the step starts from, in the namespace of `entity`: the
+    /// display name of the graph (a note's is `note:<id>`). At the first
+    /// depth it is the entity the walk starts from; at the next ones, an
+    /// entity the depth before reached.
+    pub from: String,
     /// Relation name.
     pub rel: String,
     /// `->` or `<-` from the perspective of the walk.
@@ -2827,6 +2930,45 @@ pub struct EntityInfo {
     pub name: String,
     /// The note that is this entity, when present.
     pub note_id: Option<String>,
+}
+
+/// v0.7.1: what [`Cell::islands`] answers — the groups the LIVING notes
+/// form (the islands) and the notes two of them share (the bridges).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Islands {
+    /// One island per type of the living notes.
+    pub by_type: Vec<Island>,
+    /// The first `limit` tags by number of living notes carrying the tag
+    /// (the exact names of `note_tags`: parent and child are not folded
+    /// here — [`Cell::tags`] is the read that does); a tag no living note
+    /// carries never appears.
+    pub by_tag: Vec<Island>,
+    /// The bridges among the tags [`Self::by_tag`] lists, and only those:
+    /// the pairs with at least one living note carrying both.
+    pub bridges: Vec<Bridge>,
+}
+
+/// v0.7.1: one island — a type or a tag — and the living notes sitting in
+/// it. Everywhere the order is the count descending, then the key
+/// ascending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Island {
+    /// The type or the tag, as stored.
+    pub key: String,
+    /// The living notes of the group.
+    pub count: u64,
+}
+
+/// v0.7.1: a bridge between two of the tags [`Islands::by_tag`] lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bridge {
+    /// The first tag (`a < b`, bytewise: a pair is listed once).
+    pub a: String,
+    /// The second tag.
+    pub b: String,
+    /// The living notes carrying BOTH tags. The bridges are listed by this
+    /// number descending, then by `a`, then by `b`.
+    pub shared: u64,
 }
 
 // ---------------------------------------------------------------------------
@@ -3672,6 +3814,99 @@ mod tests {
         );
     }
 
+    /// v0.7.1: a step says where it starts. A graph of our own — Claudio
+    /// knows Gaia and wrote the sprint; Gaia works on Orione, and knows
+    /// Claudio back; the sprint works on Orione too — read two steps out of
+    /// Claudio: two parents reach Orione by one relation, and the step is
+    /// one, started from the first parent found.
+    #[test]
+    fn a_step_says_where_it_starts() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&dir.path().join("t.sqlite"), "t", "tester")
+            .unwrap(/* test-only */);
+        let claudio = note(
+            30,
+            "Claudio",
+            "## Relations\n- knows:: [[Gaia]]\n- wrote:: [[Sprint 12]]\n",
+            NoteType::Person,
+        );
+        let gaia = note(
+            31,
+            "Gaia",
+            "## Relations\n- works_on:: [[Orione]]\n- knows:: [[Claudio]]\n",
+            NoteType::Person,
+        );
+        let sprint = note(
+            32,
+            "Sprint 12",
+            "## Relations\n- works_on:: [[Orione]]\n",
+            NoteType::Project,
+        );
+        for person in [&claudio, &gaia, &sprint] {
+            cell.put_note(person, "t").unwrap(/* test-only */);
+        }
+        let ns = cell
+            .neighbors("Claudio", 2, &[], false)
+            .unwrap(/* test-only */);
+
+        // the first depth: every step starts from the entity the walk
+        // starts from, named as the graph names it
+        let first: Vec<&Neighbor> = ns.iter().filter(|n| n.depth == 1).collect();
+        assert!(!first.is_empty(), "{ns:?}");
+        assert!(
+            first.iter().all(|n| n.from == "Claudio"),
+            "the first depth starts from Claudio: {ns:?}"
+        );
+        let reached: Vec<&str> = first.iter().map(|n| n.entity.as_str()).collect();
+        assert!(reached.contains(&"Gaia"), "{ns:?}");
+
+        // the second depth: every step starts from an entity the first
+        // depth reached — Orione is reached from Gaia
+        let second: Vec<&Neighbor> = ns.iter().filter(|n| n.depth == 2).collect();
+        assert!(!second.is_empty(), "{ns:?}");
+        assert!(
+            second.iter().all(|n| reached.contains(&n.from.as_str())),
+            "the second depth starts from the first: {ns:?}"
+        );
+        // Gaia and the sprint both work on Orione: ONE step — the walk
+        // keeps the first parent found, and `from` says it
+        assert_eq!(
+            second.iter().filter(|n| n.entity == "Orione").count(),
+            1,
+            "{ns:?}"
+        );
+        let orione = second
+            .iter()
+            .find(|n| n.entity == "Orione")
+            .unwrap_or_else(|| panic!("Orione is two steps out: {ns:?}"));
+        assert_eq!(orione.from, "Gaia");
+        assert!(reached.contains(&"Sprint 12"), "{ns:?}");
+
+        // a step that comes back to the start reaches Claudio again, and
+        // names where it starts: Gaia, the entity between
+        let back = second
+            .iter()
+            .find(|n| n.entity == "Claudio")
+            .unwrap_or_else(|| panic!("Gaia knows Claudio back: the walk returns: {ns:?}"));
+        assert_eq!(back.from, "Gaia");
+        assert_ne!(back.from, back.entity);
+
+        // and the walk of a note starts from the note, in the namespace
+        // of the graph: `note:<id>`
+        let from_note = cell
+            .neighbors(&format!("note:{}", claudio.id), 1, &[], false)
+            .unwrap(/* test-only */);
+        assert!(
+            from_note
+                .iter()
+                .all(|n| n.from == format!("note:{}", claudio.id)),
+            "{from_note:?}"
+        );
+    }
+
     #[test]
     fn path_beyond_four_hops_is_none_without_scanning_everything() {
         let (_d, cell) = setup();
@@ -3743,6 +3978,258 @@ mod tests {
         let roma = titles.iter().position(|t| t.contains("Roma"));
         let milano = titles.iter().position(|t| t.contains("Milano"));
         assert!(roma.unwrap(/* test-only */) < milano.unwrap(/* test-only */));
+    }
+
+    /// v0.7.1: a cell of ours, empty — the islands are counted exactly.
+    fn empty_cell() -> (tempfile::TempDir, Cell) {
+        let dir =
+            tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
+        let cell = Cell::create_unjudged(&dir.path().join("t.sqlite"), "t", "tester")
+            .unwrap(/* test-only */);
+        (dir, cell)
+    }
+
+    fn keys(islands: &[Island]) -> Vec<&str> {
+        islands.iter().map(|i| i.key.as_str()).collect()
+    }
+
+    /// v0.7.1: the islands of the plan's example. A note carrying `orione`
+    /// and `rust`, one carrying `orione`, one carrying `ricette`: `orione`
+    /// is the first island (two notes), `rust` and `ricette` follow with
+    /// one each — the count, then the key — and the only bridge is
+    /// `orione–rust`, the one note that carries both.
+    #[test]
+    fn islands_bridge_tags_that_share_notes() {
+        let (_d, cell) = empty_cell();
+        let mut both = note(
+            10,
+            "Orione",
+            "Il progetto Orione è scritto in Rust.",
+            NoteType::Project,
+        );
+        both.tags = vec!["orione".into(), "rust".into()];
+        let mut sky = note(
+            11,
+            "La costellazione",
+            "Orione si vede d'inverno.",
+            NoteType::Fact,
+        );
+        sky.tags = vec!["orione".into()];
+        let mut food = note(12, "Cena", "Le ricette di Gaia.", NoteType::Fact);
+        food.tags = vec!["ricette".into()];
+        for n in [&both, &sky, &food] {
+            cell.put_note(n, "tester").unwrap(/* test-only */);
+        }
+
+        let islands = cell.islands(10).unwrap(/* test-only */);
+        let counted: BTreeMap<&str, u64> = islands
+            .by_tag
+            .iter()
+            .map(|i| (i.key.as_str(), i.count))
+            .collect();
+        assert_eq!(
+            counted,
+            BTreeMap::from([("orione", 2), ("rust", 1), ("ricette", 1)])
+        );
+        assert_eq!(keys(&islands.by_tag), ["orione", "ricette", "rust"]);
+        assert_eq!(
+            islands.bridges,
+            vec![Bridge {
+                a: "orione".to_string(),
+                b: "rust".to_string(),
+                shared: 1,
+            }]
+        );
+        // one island per type: the count, then the key
+        assert_eq!(
+            islands.by_type,
+            vec![
+                Island {
+                    key: "fact".to_string(),
+                    count: 2,
+                },
+                Island {
+                    key: "project".to_string(),
+                    count: 1,
+                },
+            ]
+        );
+    }
+
+    /// v0.7.1: the islands are made of LIVING notes only. A deleted note
+    /// and a note in quarantine carry tags and count in neither `by_type`
+    /// nor `by_tag` — `orione` counts ONE note, not the three that carry
+    /// it. `limit = 1` keeps the top tag alone, so no bridge can exist;
+    /// `limit = 0` lists no tag.
+    #[test]
+    fn islands_skip_the_bin() {
+        let (_d, cell) = empty_cell();
+        let mut alive = note(10, "Rust", "Claudio scrive in Rust.", NoteType::Fact);
+        alive.tags = vec!["rust".into(), "orione".into()];
+        let mut gone = note(11, "Vecchio", "Claudio scriveva in Rust.", NoteType::Note);
+        gone.tags = vec!["orione".into(), "cestino".into()];
+        let mut hidden = note(
+            12,
+            "Notizia web",
+            "Si dice che Orione sia un linguaggio.",
+            NoteType::Fact,
+        );
+        hidden.confidence = Confidence::External;
+        hidden.status = Status::Quarantined;
+        hidden.source = "import:web".into();
+        hidden.tags = vec!["orione".into(), "quarantena".into()];
+        for n in [&alive, &gone, &hidden] {
+            cell.put_note(n, "tester").unwrap(/* test-only */);
+        }
+        cell.delete_note(&gone.id, "tester").unwrap(/* test-only */);
+
+        let islands = cell.islands(10).unwrap(/* test-only */);
+        assert_eq!(
+            islands.by_type,
+            vec![Island {
+                key: "fact".to_string(),
+                count: 1,
+            }]
+        );
+        assert_eq!(
+            islands.by_tag,
+            vec![
+                Island {
+                    key: "orione".to_string(),
+                    count: 1,
+                },
+                Island {
+                    key: "rust".to_string(),
+                    count: 1,
+                },
+            ]
+        );
+        let listed = keys(&islands.by_tag);
+        assert!(
+            !listed.contains(&"cestino") && !listed.contains(&"quarantena"),
+            "a tag only a tombstone or a quarantined note carries is listed: {:?}",
+            islands.by_tag
+        );
+        assert_eq!(
+            islands.bridges,
+            vec![Bridge {
+                a: "orione".to_string(),
+                b: "rust".to_string(),
+                shared: 1,
+            }]
+        );
+
+        // the top tag alone: no pair is left to bridge
+        let one = cell.islands(1).unwrap(/* test-only */);
+        assert_eq!(
+            one.by_tag,
+            vec![Island {
+                key: "orione".to_string(),
+                count: 1,
+            }]
+        );
+        assert!(one.bridges.is_empty());
+        // no tag at all
+        let none = cell.islands(0).unwrap(/* test-only */);
+        assert!(none.by_tag.is_empty());
+        assert!(none.bridges.is_empty());
+        assert_eq!(
+            none.by_type, islands.by_type,
+            "the limit is the tags' alone"
+        );
+    }
+
+    /// v0.7.1: the bridges are the pairs of the LISTED tags — by their
+    /// shared notes, then by name — and the cut at `limit` falls by the
+    /// count, then by the key: with two tags listed, the pairs the third
+    /// would form are not asked.
+    #[test]
+    fn islands_order_the_bridges_and_cut_the_tags_at_the_limit() {
+        fn tagged(id: u16, tags: &[&str]) -> Note {
+            let mut n = note(id, "Appunto", "Il corpo dell'appunto.", NoteType::Fact);
+            n.tags = tags.iter().map(|t| t.to_string()).collect();
+            n
+        }
+        let (_d, cell) = empty_cell();
+        //            orione  ricette  rust  zuppa
+        let n1 = tagged(10, &["orione", "ricette", "rust"]);
+        let n2 = tagged(11, &["orione", "ricette"]);
+        let n3 = tagged(12, &["orione", "rust"]);
+        let n4 = tagged(13, &["zuppa"]);
+        for n in [&n1, &n2, &n3, &n4] {
+            cell.put_note(n, "tester").unwrap(/* test-only */);
+        }
+
+        // orione 3; ricette and rust 2 — the key breaks the tie —; zuppa 1
+        let all = cell.islands(10).unwrap(/* test-only */);
+        assert_eq!(
+            all.by_tag,
+            vec![
+                Island {
+                    key: "orione".to_string(),
+                    count: 3,
+                },
+                Island {
+                    key: "ricette".to_string(),
+                    count: 2,
+                },
+                Island {
+                    key: "rust".to_string(),
+                    count: 2,
+                },
+                Island {
+                    key: "zuppa".to_string(),
+                    count: 1,
+                },
+            ]
+        );
+        // two shared notes first (then by the second name), then the one
+        assert_eq!(
+            all.bridges,
+            vec![
+                Bridge {
+                    a: "orione".to_string(),
+                    b: "ricette".to_string(),
+                    shared: 2,
+                },
+                Bridge {
+                    a: "orione".to_string(),
+                    b: "rust".to_string(),
+                    shared: 2,
+                },
+                Bridge {
+                    a: "ricette".to_string(),
+                    b: "rust".to_string(),
+                    shared: 1,
+                },
+            ]
+        );
+        // the cut: rust is not listed, so its pairs are not bridges
+        let two = cell.islands(2).unwrap(/* test-only */);
+        assert_eq!(
+            two.by_tag,
+            vec![
+                Island {
+                    key: "orione".to_string(),
+                    count: 3,
+                },
+                Island {
+                    key: "ricette".to_string(),
+                    count: 2,
+                },
+            ]
+        );
+        assert_eq!(
+            two.bridges,
+            vec![Bridge {
+                a: "orione".to_string(),
+                b: "ricette".to_string(),
+                shared: 2,
+            }]
+        );
+        let one = cell.islands(1).unwrap(/* test-only */);
+        assert_eq!(keys(&one.by_tag), ["orione"]);
+        assert!(one.bridges.is_empty());
     }
 
     #[test]

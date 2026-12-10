@@ -94,6 +94,19 @@ impl Entry {
         None
     }
 
+    /// v0.7.1: the root this entry points at — the one its `--root`
+    /// names, else the default one, which the client's own environment
+    /// decides when it starts (`engramma mcp` given no root). Absolute
+    /// and clean, as connect writes a root ([`super::detect::absolute`]).
+    pub fn root(&self) -> PathBuf {
+        super::detect::absolute(
+            &self
+                .value_of("--root")
+                .map(PathBuf::from)
+                .unwrap_or_else(crate::default_root),
+        )
+    }
+
     /// Whether the program the entry names is still on the disk.
     pub fn binary_exists(&self) -> bool {
         Path::new(&self.command).exists()
@@ -222,6 +235,28 @@ mod tests {
         };
         assert_eq!(e.actor(), Some("mcp:cursor".to_string()));
         assert_eq!(e.command_line().len(), 8, "the command and seven arguments");
+    }
+
+    #[test]
+    fn an_entry_names_its_root_or_takes_the_default_one() {
+        let of = |args: &[&str]| Entry {
+            command: "/bin/engramma".into(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        };
+        // the root its `--root` names, written as connect writes one: absolute and clean
+        assert_eq!(
+            of(&["mcp", "--root", "/srv/./demo/root", "--actor=x"]).root(),
+            PathBuf::from("/srv/demo/root")
+        );
+        assert_eq!(
+            of(&["mcp", "--root=/srv/demo/root", "--actor=x"]).root(),
+            PathBuf::from("/srv/demo/root")
+        );
+        // no `--root`: the default one, wherever this process would start
+        assert_eq!(
+            of(&["mcp", "--actor=x"]).root(),
+            crate::connect::detect::absolute(&crate::default_root())
+        );
     }
 
     #[test]

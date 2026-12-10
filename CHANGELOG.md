@@ -6,6 +6,119 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.1-beta.1] - 2026-12-10
+
+For the beta developers — **the app**: `engramma app` opens your memory in
+the browser, served by the binary itself on the loopback, to see it as a
+map, search it, and decide what the assistants propose. The data format,
+the sync rules (`sync/13`), the MCP contract and the binding's API are
+those of 0.7.0-beta.5, plus the additions below: nothing to change on your
+side.
+
+### Added
+
+- **`engramma serve` and `engramma app`: the local JSON API for the app.**
+  `serve` listens on the loopback only and opens the one cell `--cell`
+  names; `app` prints a way in and reuses the server that runs, or starts
+  one. The way in is good once and becomes an HttpOnly cookie; every write
+  wants the request's own `Origin`, a CSRF token and a JSON body. The API
+  — the memory and its decisions, the grants, the devices, the assistants,
+  the policy, the reviewers, the models, the updates — is described by an
+  OpenAPI 3.1 document at `GET /api/v1/openapi.json`. See `docs/serve.md`.
+- **`superseded_by` on a note, and `cell` in the capabilities.** `GET
+  /api/v1/cells/{cell}/notes/{id}` answers the id of the note that
+  corrected the one asked for — `null` when nobody did, or when that
+  note is no longer a living one, quarantined or deleted — through the
+  engine's new read `Cell::superseded_by(id)`. And
+  `GET /api/v1/capabilities` names in `cell` the one cell the server
+  serves: the app reads it there, and never writes `default` by hand.
+- **The interface of the app is inside the `engramma` binary.** Built
+  from `app/` before the Rust build (`npm run build`; the release does
+  it in its own build setup), it is baked in by `build.rs` and served at
+  every route outside the API — behind the session, under the same CSP,
+  which does not move: the index is `no-store`, the hashed files
+  `immutable`, a file that is not there is a `404`. `engramma app` opens
+  the browser at the way in unless `--no-open`; a binary built without
+  the interface says so, as before.
+- **The app: see the memory and decide what it proposed.** The rail has
+  four main entries and three groups under them.
+  - **Home**: the memory drawn as a living graph of its notes and tags —
+    zoom, drag, and a point that opens its note —, the proposals that
+    wait, the memory in brief and the last memories.
+  - **Search**: a question on a day, its answers beside their map; a
+    result and its point light together, and a better score draws a
+    larger point. Without a question it draws the islands of the memory.
+  - **Decisions**: two tabs. *To decide* accepts, rejects, or accepts
+    with an edit what the assistants proposed; *Decided* is the history,
+    where one decision or many are cancelled, after a preview.
+  - **Memory**: the notes, filtered by tag, type, who wrote them (an
+    assistant by its name, or you) and day; a note tells its story,
+    says which decision accepted it, and brings a version back — never
+    one with the very words it has now.
+  - **Assistants**, **Grants**, **Devices**, **Settings** and
+    **Updates** read what `connect --status`, `grants`, `devices`, the
+    policy and the update check read. The Grants name who holds a
+    concession — «Claude Code», «every assistant of this computer» —
+    and approve, deny, restrict and revoke; the Settings change the
+    policy (signed `user@app`), the language and the theme; the Updates
+    tell what changed in the version installed.
+- **In English and in Italian, light and dark, with the keyboard.** The
+  language and the theme follow the system until the Settings choose
+  them. ⌘K or Ctrl+K goes to the Search. *To decide* takes `j` and `k`,
+  `a`, `r`, `e` and Enter, and names its shortcuts on the page; every
+  point of a map is a button behind the canvas, one stop of the keyboard,
+  the arrows going from one to the next. A read that fails says so and offers
+  «Try again»; when the answer lands, the focus goes to the heading of
+  the page.
+- **What the app does not do yet stays with the CLI**: connecting and
+  disconnecting an assistant (`engramma connect`,
+  `engramma disconnect <client>`), downloading and choosing the embedding
+  model (`engramma model pull <id>`, `engramma model use <id>`), creating
+  and dropping a cell (`engramma cell`). The Assistants and the Settings
+  show the command of the first two; the cells, the documents and the
+  sharing of a memory have no page in this version. What the first
+  version has is in `docs/serve.md`.
+- **What the app changed after its first proof, that a person sees.**
+  The page carries its icon (`/favicon.svg`, the mark of the design), so
+  the first open no longer logs a `404`. The confidence of a note —
+  `stated`, `inferred`, `external` — and its source — `user`, `cli` —
+  are said in the language of the page.
+  No thread of the map is drawn through a name, nor through the count of
+  a bridge: a label moves from a thread, or the thread is cut around it. A
+  select is as wide as its longest word, and never past its field. The
+  Updates keep one title, the changelog under it. The two numbers of the
+  policy are typed as text, with a comma in Italian — and the breaker
+  stops where the engine does.
+- **A step of the graph says where it starts, and the document types what
+  was a bare object.** `engramma neighbors --json`, `memory_neighbors`
+  and the Node binding carry `from` on every step — the entity the step
+  leaves, the one asked for at the first depth, named as the graph names
+  it — and `GET
+  /api/v1/cells/{cell}/neighbors` carries `from` and `title`, the title of
+  the note that declares the edge. `GET …/decisions` carries
+  `reverted_by`: the operation that cancelled a decision, `null` while it
+  stands, and `title`: the name of the note decided, so the app lists
+  what was decided and not its id. The devices, the sync of the served cell, the policy (read and
+  written), the models and the view of the grants — the concessions with
+  their tracts, the open requests, the tools — are typed in the OpenAPI
+  document, with the structs the CLI prints its own JSON through:
+  `devices list --json`, `sync status --json`, `policy show --json`,
+  `model list --json`, `grants list --json`, `grants queue --json` and
+  `grants tools --json` print the same bytes as before; `policy set
+  --json` prints its fields in the order of `policy show`. `GET
+  /api/v1/assistants` says with `root` which
+  entries point at the root served, and the Home counts as connected only
+  those: the entries of a computer can all point at another memory.
+
+### Security
+
+- `serde_json` 1.0.157 (in the lock; 1.0.154 before): deserializing a
+  `RawValue` from a map skipped JSON validation (RUSTSEC-2026-0649), and
+  parsing a `Value` from untrusted input could overflow the stack
+  (RUSTSEC-2026-0650).
+
+sync-rules: 13
+
 ## [0.7.0-beta.5] - 2026-12-06
 
 For the beta developers — **one command, and the assistants can propose**.

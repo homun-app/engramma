@@ -1,0 +1,463 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The two themes, from the same names, each colour written once:
+   `light-dark(light, dark)` picks by the `color-scheme` in force. On
+   :root that is `light dark` — the system's preference decides; the
+   choice of Impostazioni is the attribute `data-theme` on <html>, which
+   sets `color-scheme` and nothing else. `light-dark()` is baseline:
+   Chrome 123, Safari 17.5, Firefox 120.
+
+   The direction is a quiet tool (2026-12-09, the person chose it over
+   the first one): surfaces that differ by a step of grey, hairlines
+   instead of boxes, one desaturated indigo as the only accent, and the
+   map — a constellation — as the one bold thing. Fonts are the system's
+   (Inter where it is installed): the CSP of `serve` loads none.
+
+   Text on the page — computed (WCAG 2.x) on 2026-12-09:
+     --ink   light 17.3:1 on --bg, 17.9:1 on --surface; dark 16.7:1, 15.6:1
+     --muted light  6.0:1,  6.2:1;                       dark  7.2:1,  6.7:1
+     --link  light  5.9:1,  6.1:1;                       dark  8.8:1,  8.3:1
+   The accent is a fill: the white on it is 4.7:1. */
+
+:root {
+  color-scheme: light dark;
+
+  /* the accent: a fill, a selection, a ring of focus */
+  --blue: light-dark(#5e6ad2, #5e6ad2);
+  /* a link in text: the accent, lighter in dark where the fill is too deep for a word */
+  --link: light-dark(#4b55c8, #a3a9ff);
+  /* the accent as a wash: the selected row, the glow of the sky */
+  --accent-soft: light-dark(#eceefb, #1b1d33);
+  --ink: light-dark(#16171b, #eeeff1);
+  /* what no longer holds, said in words: 5.4:1 on --surface in light, 8.2:1 in dark */
+  --warn: light-dark(#9a5b00, #e3a34a);
+  /* what waits: the dot of the rail, the count of the queue */
+  --waiting: #7b81f5;
+
+  /* the page: three greys a step apart, and the hairline */
+  --bg: light-dark(#fbfbfc, #0e0f11);
+  --panel: light-dark(#f5f6f8, #131416);
+  --surface: light-dark(#ffffff, #16171a);
+  --hover: light-dark(#eef0f3, #1d1e22);
+  --line: light-dark(#e4e5ea, #25262b);
+  --muted: light-dark(#5d616b, #9a9ea8);
+  /* the quiet button's fill */
+  --paper-light: light-dark(#f0f1f4, #1d1e22);
+
+  /* the map: the sky it sits on (the wash), the thread between two
+    nodes, the tint of a tag island and the light of a star. The thread
+    is seen on the wash — light 3.26:1, dark 3.28:1, computed again in
+    `theme.test.ts` at every run (WCAG 1.4.11): thin, never faint by
+    opacity. The tag islands wear the thread's colour for their stroke:
+    the same figures */
+  --island: light-dark(#e3e6fb, #20233f);
+  --thread: light-dark(#7a83c9, #5d6394);
+  --wash: light-dark(#f4f5f9, #111216);
+  --star: light-dark(#3b40b8, #e8eaff);
+  /* the light of a tag: each tag its own, among six, chosen by its name —
+    the same tag the same colour on every page. Each is 4:1 at least on the
+    wash, in both themes (`theme.test.ts`); the name beside it carries what
+    the colour cannot (WCAG 1.4.1) */
+  --hue-1: light-dark(#4c52c9, #8b91ff);
+  --hue-2: light-dark(#23874f, #4cb782);
+  --hue-3: light-dark(#a4620f, #e3a34a);
+  --hue-4: light-dark(#1f7aa8, #5bb3e0);
+  --hue-5: light-dark(#8f43a8, #c77ddb);
+  --hue-6: light-dark(#b23a36, #ec7a75);
+
+  /* the seven types of a note, an island of the map each: a fill and a
+    stroke. A person is the accent, a project green, a preference orange,
+    a place purple, a fact teal, an event rose, a note the stone of no
+    hue. To a colour-blind eye the hues alone do not tell the seven apart:
+    the name under each island does, and the shape — a rounded square,
+    where a tag is a circle (WCAG 1.4.1). Every stroke is 3:1 at least on
+    the wash in both themes, every fill apart from the wash and from the
+    other six by the distance of OKLab — both computed in `theme.test.ts`
+    at every run. */
+  --type-fact: light-dark(#b4eaec, #023235);
+  --type-fact-stroke: light-dark(#02787d, #56b6bb);
+  --type-person: light-dark(#d4dcfd, #1b2b56);
+  --type-person-stroke: light-dark(#5e6ad2, #5e6ad2);
+  --type-place: light-dark(#f4e4ff, #3c254a);
+  --type-place-stroke: light-dark(#8141a4, #bd81e1);
+  --type-project: light-dark(#c8f4cc, #183c1f);
+  --type-project-stroke: light-dark(#298a41, #6dc17b);
+  --type-event: light-dark(#fedfe2, #4b1d24);
+  --type-event-stroke: light-dark(#ae2749, #e56c7f);
+  --type-preference: light-dark(#ffead9, #4b2e11);
+  --type-preference-stroke: light-dark(#b0660c, #f09b48);
+  --type-note: light-dark(#e8e2db, #413931);
+  --type-note-stroke: light-dark(#5b5d65, #c3bdb6);
+
+  /* the side: the panel of the theme, its entries in the muted ink */
+  --side-bg: var(--panel);
+  --side-fg: var(--muted);
+  --side-hover: var(--hover);
+  --side-line: var(--line);
+  --side-bright: var(--ink);
+  --on-blue: #ffffff;
+
+  --radius: 6px;
+  --radius-lg: 10px;
+}
+
+/* the choice of Impostazioni: the system's preference, or one of the two */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family:
+    'Inter Variable',
+    Inter,
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+}
+
+/* the title of a page: one size, from the mockup */
+h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* read, not seen: for a reader what the eye has elsewhere — the way to
+   skip the rail, a status that changes */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+/* the two buttons of the app, written once: a page uses `.button` or
+   `.button-quiet`, and never copies one. The CSP of `serve` allows no
+   style written from a page, and a component's style is scoped to it:
+   the global stylesheet is the one place a button can be shared from.
+   The primary is the accent with a white label (4.7:1); the quiet one
+   the surface with a hairline and the ink. Under the pointer the fill
+   leans toward the ink; a button that cannot be pressed keeps its box
+   and goes quiet — the muted ink on the surface, a pointer that says no. */
+.button,
+.button-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.button {
+  background: var(--blue);
+  color: var(--on-blue);
+}
+.button-quiet {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.button:hover {
+  background: color-mix(in srgb, var(--blue) 88%, #000000);
+}
+.button:active {
+  background: color-mix(in srgb, var(--blue) 78%, #000000);
+}
+.button-quiet:hover {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--line) 50%, var(--muted));
+}
+.button-quiet:active {
+  background: color-mix(in srgb, var(--hover) 80%, var(--ink));
+}
+.button:disabled,
+.button-quiet:disabled {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.button:focus-visible,
+.button-quiet:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* The blocks every page shares, written once — for the reason the buttons
+   are: the CSP of `serve` allows no style written from a page, and a
+   component's style is scoped to it, so the global stylesheet is the one
+   place a block can be shared from. A page uses the class and never
+   copies the rule: a test reads every `<style>` under `src` and finds
+   none of these names there. What varies by design stays each page's:
+   the boxed surfaces, the note with a bar, the lists, the links, the
+   focus rings. */
+
+/* a read that failed, said by an alert: the words of the page in
+   `--muted`, the server's in the ink of the page — English, whatever the
+   language. The refusal of a write is the same box with words alone
+   (`decisions/Bulk.svelte`): a paragraph, its text running on */
+.failed {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.failed span {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* the alert of a read that failed, with its way out (`Failed.svelte`): a
+   column — «Try again» stands under the words */
+.failed.again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* nothing to show: an empty memory, an empty answer, a note that is not
+   there. A column at the page's edge — its title, its words in `--muted`,
+   no wider than a line reads well, the way back a link — and the server's
+   words (`span`) in the ink of the page */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 28px 12px;
+}
+.empty h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.empty p {
+  margin: 0;
+  max-width: 64ch;
+  color: var(--muted);
+}
+.empty a {
+  color: var(--link);
+}
+.empty span {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* centred, as the empty memory of the Home is: the command to start in a
+   chip of its own */
+.empty.center {
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.empty.center p {
+  max-width: 48ch;
+}
+.empty.center code {
+  padding: 7px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 14px;
+}
+/* flush with the page, under a title of its own: no padding — the 404 of
+   the frame, whose heading is the page's */
+.empty.flush {
+  gap: 8px;
+  padding: 0;
+}
+
+/* every box that is typed in, and every select, has the one look — the
+   height of a button, so a box and its ways stand on one line. Under
+   `:where()` it weighs nothing: a component that draws its own box (the
+   search of the frame) wins without trying */
+:where(input[type='text'], input[type='search'], input[type='date'], input:not([type]), select) {
+  box-sizing: border-box;
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+:where(input[type='text'], input[type='search'], input[type='date'], input:not([type]), select):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--line) 55%, var(--muted));
+}
+:where(input[type='text'], input[type='search'], input[type='date'], input:not([type]), select):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+  border-color: var(--blue);
+}
+:where(input[type='text'], input[type='search'], input:not([type]))::placeholder {
+  color: var(--muted);
+}
+:where(input, select):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* a field of a filter: its name above, the box under it. A box that is
+   typed in has the one width; a day's is the browser's own */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.field label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+/* a select is as wide as its LONGEST word: it sizes to its widest option,
+   and is never past its field. A cap in pixels cut the value it showed
+   mid-word — «Proponi — ogni proposta aspe» —, in both languages */
+.field select {
+  width: max-content;
+  max-width: 100%;
+}
+.field input[type='search'],
+.field input[type='text'] {
+  width: 220px;
+}
+
+/* the form of the filters: their fields in a row, on a boxed surface */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+/* the row of the ways: the buttons of a question, of a row */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* a chip: a tag, a type, the kind of a row */
+.chip {
+  margin: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+/* the tabs of a page that has two — the Queue and the Decisions, the two
+   pages of the Decisions (`components/DecisionsTabs.svelte`): a segmented
+   control, discreet. Its segments are LINKS — two addresses, two steps of
+   the history —, never `role="tab"`: a tab is a panel of the page one is
+   on. The one in view (`aria-current="page"`) sits on the surface, in the
+   ink of the page, inside a hairline; the others wait in the muted ink —
+   5.7:1 on the panel in light, 6.9:1 in dark. As wide as its words, on the
+   left of the page; the ring of its focus is drawn inside, where nothing
+   cuts it */
+.tabs {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.tabs ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 2px;
+}
+.tabs a {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tabs a:hover {
+  color: var(--ink);
+}
+.tabs a[aria-current='page'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.tabs a:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+/* a key of the keyboard, said beside the action it does */
+kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  box-sizing: border-box;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 500 11px/1.3 inherit;
+  font-family: inherit;
+  text-align: center;
+}

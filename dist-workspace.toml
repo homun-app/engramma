@@ -42,6 +42,12 @@ install-path = "CARGO_HOME"
 # artifacts to the run, without publishing anything: the proof of the
 # three targets rides the release PR itself
 pr-run-mode = "upload"
+# v0.7.1: the steps that build the interface of the app (`app/`) before
+# the release build — build.rs of engramma-cli bakes `app/dist/` into the
+# binary, so the release carries the interface. The path is relative to
+# `.github/workflows/`; `dist generate` renders the steps of that file
+# into release.yml (never edited by hand). A list of GitHub steps.
+github-build-setup = "../build-setup.yml"
 
 # The arm64 Linux target builds on the NATIVE arm runner, not in cross.
 # Both Linux targets build on Ubuntu 22.04: the binary needs the glibc

@@ -429,6 +429,14 @@ const READS_THE_NOTES: &[&str] = &[
     "proposals",
     "consolidation_candidates",
     "resolve_visible_note_id",
+    // v0.7.1: the two reads of the app's home — they speak notes (counts
+    // and groups), so the bin's copy must be in neither
+    "overview",
+    "islands",
+    // v0.7.1: the link from an old note to the one that corrected it —
+    // a read by id that speaks two notes (the asked one and its
+    // correction): the bin's copy is neither
+    "superseded_by",
 ];
 
 /// The contract: the copy of a deleted note appears NOWHERE. Each check
@@ -474,6 +482,32 @@ fn the_bin_copy_appears_in_no_public_read() {
     // nothing, and its own preview says so
     walked.push("purge_preview");
     b.purge_preview(&copy).unwrap(/* t */);
+
+    // v0.7.1, superseded_by: the read BY ID answers of the bin's copy as
+    // `get` does — NoteNotFound, the word for a note that is not there.
+    // The original (a tombstone nobody corrected) and the alive note are
+    // asked, and answer that nothing corrected them. Said as it is: here
+    // the copy is no CANDIDATE — it closes nothing — so this walk proves
+    // the asked side of the rule alone; the named side (a correction in
+    // quarantine or deleted is never the answer) is
+    // `superseded_by_never_names_a_deleted_note`'s and
+    // `superseded_by_never_names_a_quarantined_note`'s, in the cell's
+    // tests; the bin's copy speaks the same text, never exercised
+    walked.push("superseded_by");
+    match b.superseded_by(&copy) {
+        Err(engramma_core::CellError::NoteNotFound(_)) => {}
+        other => panic!("superseded_by(copy) must be NoteNotFound; got {other:?}"),
+    }
+    assert_eq!(
+        b.superseded_by(&original).unwrap(/* t */),
+        None,
+        "a tombstone nobody corrected is asked and answered"
+    );
+    assert_eq!(
+        b.superseded_by(&alive).unwrap(/* t */),
+        None,
+        "the alive note was corrected by nobody"
+    );
 
     // search, both views: the copy's token answers nothing
     walked.push("search");
@@ -572,6 +606,65 @@ fn the_bin_copy_appears_in_no_public_read() {
     assert!(
         control.iter().any(|h| h.note.id == alive),
         "control: the alive note answers the timeline"
+    );
+
+    // v0.7.1, overview: the counts are the LIVING notes' — the bin's copy
+    // is in none of them. The stage holds no quarantined note, so the
+    // living notes are exactly `note_ids()` here: one number, two reads
+    walked.push("overview");
+    let since = OffsetDateTime::now_utc() - time::Duration::days(7);
+    let home = b.overview(since).unwrap(/* t */);
+    assert_eq!(
+        home.notes_total, 1,
+        "the alive control note is the one living note"
+    );
+    assert_eq!(
+        usize::try_from(home.notes_total).unwrap(/* t */),
+        b.note_ids().unwrap(/* t */).len(),
+        "overview counts the bin's copy (notes_total against note_ids)"
+    );
+    assert_eq!(
+        home.notes_by_type.values().sum::<u64>(),
+        home.notes_total,
+        "the sum by type is the total"
+    );
+    // and the queue is the listing's: a row the listing hides is not counted
+    let listed = b
+        .proposals(&engramma_core::ProposalsFilter::default())
+        .unwrap(/* t */);
+    let in_queue = listed.iter().filter(|p| p.state.in_queue()).count();
+    assert_eq!(
+        usize::try_from(home.proposals_pending).unwrap(/* t */),
+        in_queue,
+        "overview counts a proposal the listing does not show"
+    );
+
+    // v0.7.1, islands: the tags only the copy carries (`spicchio`, set by
+    // the losing patch; `conflitto`, the derivation's) are no island at
+    // any limit, and no bridge stands on them; the types count the living
+    // notes only
+    walked.push("islands");
+    for limit in [0, 1, 3, 50] {
+        let map = b.islands(limit).unwrap(/* t */);
+        assert!(
+            map.by_tag
+                .iter()
+                .all(|i| i.key != "spicchio" && i.key != "conflitto"),
+            "islands lists a tag only the bin's copy carries (limit {limit}): {:?}",
+            map.by_tag
+        );
+        assert!(
+            map.bridges.iter().all(|x| {
+                x.a != "spicchio" && x.b != "spicchio" && x.a != "conflitto" && x.b != "conflitto"
+            }),
+            "a bridge stands on a tag only the bin's copy carries (limit {limit})"
+        );
+    }
+    let map = b.islands(10).unwrap(/* t */);
+    assert_eq!(
+        map.by_type.iter().map(|i| i.count).sum::<u64>(),
+        home.notes_total,
+        "islands counts the bin's copy among the types"
     );
 
     // conflicts: the listing is empty (v0.6.7's own rule, kept)
@@ -728,6 +821,18 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
     walked.push("purge_preview");
     b.purge_preview(&copy).unwrap(/* t */);
 
+    // v0.7.1, superseded_by: the taken copy is the user's note — asked
+    // like any note, it answers: nothing corrected it. So say the
+    // tombstone and the alive note
+    walked.push("superseded_by");
+    assert_eq!(
+        b.superseded_by(&copy).unwrap(/* t */),
+        None,
+        "superseded_by answers the taken copy: it is the user's note"
+    );
+    assert_eq!(b.superseded_by(&original).unwrap(/* t */), None);
+    assert_eq!(b.superseded_by(&alive).unwrap(/* t */), None);
+
     // search, both views: the copy's token answers
     walked.push("search");
     let mut wide = Query::text("occhiello turchino").k(10);
@@ -797,6 +902,33 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
     // the call itself (the original's title is not Namorio)
     walked.push("entities");
     b.entities("Namorio").unwrap(/* t */);
+
+    // v0.7.1, overview: the taken copy IS a living note — it counts, as
+    // `note_ids()` lists it (no quarantined note in this stage either)
+    walked.push("overview");
+    let since = OffsetDateTime::now_utc() - time::Duration::days(7);
+    let home = b.overview(since).unwrap(/* t */);
+    assert_eq!(home.notes_total, 2, "the alive note AND the taken copy");
+    assert_eq!(
+        usize::try_from(home.notes_total).unwrap(/* t */),
+        b.note_ids().unwrap(/* t */).len(),
+        "overview hides the taken copy (the user's note)"
+    );
+
+    // v0.7.1, islands: the copy carries the user's tag — it is an island,
+    // and the types count the copy too
+    walked.push("islands");
+    let map = b.islands(10).unwrap(/* t */);
+    assert!(
+        map.by_tag.iter().any(|i| i.key == "mio" && i.count == 1),
+        "islands does not count the taken copy's tag: {:?}",
+        map.by_tag
+    );
+    assert_eq!(
+        map.by_type.iter().map(|i| i.count).sum::<u64>(),
+        home.notes_total,
+        "islands leaves the taken copy out of the types"
+    );
 
     // timeline: the entity's story has the copy's chapter again
     walked.push("timeline");
@@ -878,6 +1010,123 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
         "the contract forgot to walk: {missing:?} — walk them or take \
          them out of READS_THE_NOTES (and say why in the REPORT)"
     );
+}
+
+/// v0.7.1: the queue [`Cell::overview`] counts is the queue the listing
+/// shows — the DERIVED row of a conflict copy included. An AGENT's losing
+/// write is born in quarantine and rides the queue, derived, with no
+/// operation of its own (v0.6.4, D2): the count sees it, under the
+/// assistant's name. When the original then goes to the bin, the count
+/// and the listing agree again — at zero.
+///
+/// Declared, so that the test does not claim more than it shows: on this
+/// road the derivation takes the copy's rows away with the lapide (the
+/// queue row included), so nothing is left for the listing's hiding rule
+/// (v0.6.7, G2: a pending `conflitto` row under a lapide) to hide. The
+/// clause `overview` mirrors that rule with is the same SQL text, and is
+/// not told from a count without it by this test.
+#[test]
+fn the_queue_count_sees_the_derived_row_of_a_copy() {
+    use std::collections::BTreeMap;
+
+    let init = shared_init("coda");
+    let (a, wa) = cell_with("a");
+    let (b, wb) = cell_with("b");
+    a.ingest_op(&init).unwrap(/* t */);
+    b.ingest_op(&init).unwrap(/* t */);
+    let note = base_note(7, "alpha\nbeta\ngamma");
+    let id = note.id;
+    wa.store(K + 1, Ordering::SeqCst);
+    a.put_note(&note, "homun:user").unwrap(/* t */);
+    let put: Vec<engramma_core::cell::ops::Op> = a
+        .ops()
+        .unwrap(/* t */)
+        .into_iter()
+        .filter(|o| o.kind.as_str() == "put_note")
+        .collect();
+    b.ingest_op(&put[0]).unwrap(/* t */);
+    // the human writes first (older), the agent after: the human still
+    // wins, and the agent's body becomes a copy in quarantine — in the queue
+    wa.store(K + 2, Ordering::SeqCst);
+    a.patch_note(
+        &id,
+        &NotePatch {
+            body: Some("la mano umana, più vecchia".into()),
+            ..Default::default()
+        },
+        "homun:user",
+    )
+    .unwrap(/* t */);
+    wb.store(K + 9, Ordering::SeqCst);
+    b.patch_note(
+        &id,
+        &NotePatch {
+            body: Some("il bot, più nuovo".into()),
+            ..Default::default()
+        },
+        "homun:bot-7",
+    )
+    .unwrap(/* t */);
+    for op in &union(&a, &b) {
+        a.ingest_op(op).unwrap(/* t */);
+        b.ingest_op(op).unwrap(/* t */);
+    }
+    let copy = Ulid::from_string(&open_copies(&a, &id)[0].0).unwrap(/* t */);
+
+    let since = OffsetDateTime::now_utc() - time::Duration::days(7);
+    let listed_queue = |cell: &Cell| -> usize {
+        cell.proposals(&engramma_core::ProposalsFilter::default())
+            .unwrap(/* t */)
+            .iter()
+            .filter(|p| p.state.in_queue())
+            .count()
+    };
+    for cell in [&a, &b] {
+        let listed = cell
+            .proposals(&engramma_core::ProposalsFilter::default())
+            .unwrap(/* t */);
+        assert!(
+            listed.iter().any(|p| p.id == copy && p.state.in_queue()),
+            "control: the agent's copy rides the queue"
+        );
+        let home = cell.overview(since).unwrap(/* t */);
+        assert_eq!(home.proposals_pending, 1);
+        assert_eq!(
+            home.proposals_by_actor,
+            BTreeMap::from([("homun:bot-7".to_string(), 1)]),
+            "the queue row is the agent's"
+        );
+        assert_eq!(
+            usize::try_from(home.proposals_pending).unwrap(/* t */),
+            listed_queue(cell)
+        );
+        assert_eq!(
+            home.notes_total, 1,
+            "the original alone: the copy is in quarantine"
+        );
+    }
+
+    // the bin: the original goes, and with it the copy's queue row
+    wa.store(K + 20, Ordering::SeqCst);
+    a.delete_note(&id, "homun:user").unwrap(/* t */);
+    for op in &union(&a, &b) {
+        a.ingest_op(op).unwrap(/* t */);
+        b.ingest_op(op).unwrap(/* t */);
+    }
+    for cell in [&a, &b] {
+        assert_eq!(
+            listed_queue(cell),
+            0,
+            "control: the listing shows no row of the copy under the lapide"
+        );
+        let home = cell.overview(since).unwrap(/* t */);
+        assert_eq!(
+            home.proposals_pending, 0,
+            "the count and the listing disagree under the lapide"
+        );
+        assert!(home.proposals_by_actor.is_empty());
+        assert_eq!(home.notes_total, 0);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1036,6 +1285,9 @@ const WRITES: &[&str] = &[
 /// The files that hold `impl Cell` blocks.
 const IMPL_FILES: &[&str] = &[
     "crates/engramma-core/src/cell/mod.rs",
+    // v0.7.1: `overview` lives in its own module — without this line the
+    // gate does not see it
+    "crates/engramma-core/src/cell/overview.rs",
     "crates/engramma-core/src/cell/policy.rs",
     "crates/engramma-core/src/cell/proposals.rs",
     "crates/engramma-core/src/search.rs",

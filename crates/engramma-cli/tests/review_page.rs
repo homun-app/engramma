@@ -55,14 +55,11 @@ impl Drop for Server {
     }
 }
 
-/// The no-redirect agent every raw assertion shares.
+/// The no-redirect agent every raw assertion shares: the suites' loopback
+/// agent (`common::loopback_agent`), straight to the server and never
+/// for good.
 fn still() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .max_redirects(0)
-        // 4xx/5xx arrive as plain responses: every guard has its own test
-        .http_status_as_error(false)
-        .build()
-        .new_agent()
+    common::loopback_agent()
 }
 
 fn start() -> Server {
@@ -153,13 +150,10 @@ impl Server {
     }
 
     /// A client that already entered: the cookie travels on every request
-    /// by hand (no reliance on the client library's cookie behavior).
+    /// by hand (no reliance on the client library's cookie behavior). Its
+    /// agent is the suites' loopback agent, as `still`.
     fn client(&self) -> Client {
-        let agent = ureq::Agent::config_builder()
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
+        let agent = common::loopback_agent();
         let r = agent
             .get(&format!("http://127.0.0.1:{}/enter?token={}", self.port, self.token))
             .call()
@@ -276,6 +270,21 @@ fn the_session_token_is_compared_in_constant_time() {
     assert!(
         src.matches("same_secret(").count() >= 3,
         "the constant-time helper exists and both paths use it"
+    );
+    // v0.7.1-a: the token a form sent back is a presented secret too — the
+    // CSRF comparison goes through the helper as well, never through a
+    // plain equality
+    assert!(
+        !src.contains("form_csrf != Some(") && !src.contains("form_csrf == Some("),
+        "no plain equality on the CSRF token of a form"
+    );
+    assert!(
+        src.contains("same_secret(sent, &csrf_of("),
+        "the CSRF token of a form is compared through the constant-time helper"
+    );
+    assert!(
+        src.matches("same_secret(").count() >= 4,
+        "the constant-time helper exists and every path uses it, the CSRF one included"
     );
     // and the behavior is unchanged: the wrong token still does not enter
     let s = start();

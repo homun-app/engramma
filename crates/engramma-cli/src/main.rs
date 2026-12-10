@@ -8,6 +8,7 @@ mod grantscli;
 mod mailboxcli;
 mod output;
 mod review;
+mod serve;
 mod synccli;
 mod update;
 
@@ -342,6 +343,26 @@ enum Command {
         /// Open the browser at the printed address
         #[arg(long)]
         open: bool,
+    },
+    /// The local JSON API for the app, on the loopback only (Ctrl-C to
+    /// stop) (v0.7.1)
+    Serve {
+        /// Port (default: any free one)
+        #[arg(long)]
+        port: Option<u16>,
+        /// The loopback address to listen on (default: 127.0.0.1; only
+        /// 127.0.0.1 or ::1)
+        #[arg(long)]
+        listen: Option<std::net::IpAddr>,
+    },
+    /// The app: reuse a running serve, else start one (v0.7.1)
+    App {
+        /// Port (default: any free one)
+        #[arg(long)]
+        port: Option<u16>,
+        /// Do not open the browser at the printed address
+        #[arg(long)]
+        no_open: bool,
     },
     /// Restore a version
     Restore { id: String, version: i64 },
@@ -840,9 +861,18 @@ enum CellAction {
 }
 
 pub(crate) fn root(cli: &Cli) -> PathBuf {
-    cli.root
-        .clone()
-        .or_else(|| std::env::var("ENGRAMMA_ROOT").ok().map(PathBuf::from))
+    cli.root.clone().unwrap_or_else(default_root)
+}
+
+/// The root nobody named with `--root`: the one `ENGRAMMA_ROOT` names,
+/// else `~/.engramma`, else `.engramma` of the current folder — what
+/// `engramma mcp` starts from when it is given no root. v0.7.1: the root
+/// a client's entry points at when its arguments name none, as the
+/// assistants route reads it, in the environment of the server.
+pub(crate) fn default_root() -> PathBuf {
+    std::env::var("ENGRAMMA_ROOT")
+        .ok()
+        .map(PathBuf::from)
         .or_else(home_root)
         .unwrap_or_else(|| PathBuf::from(".engramma"))
 }
@@ -1495,8 +1525,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     .iter()
                     .map(|n| {
                         serde_json::json!({
-                            "depth": n.depth, "entity": n.entity, "rel": n.rel,
-                            "direction": n.direction, "note_id": n.note_id,
+                            "depth": n.depth, "entity": n.entity, "from": n.from,
+                            "rel": n.rel, "direction": n.direction, "note_id": n.note_id,
                             "valid_from": n.valid_from, "valid_to": n.valid_to,
                         })
                     })
@@ -2060,6 +2090,43 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 .map_err(|e| CliError::internal(format!("tokio: {e}")))?;
             rt.block_on(review::run(cell, *port, *open))
                 .map_err(|e| CliError::internal(format!("review: {e}")))
+        }
+        Command::Serve { port, listen } => {
+            let listen = serve::loopback_only(*listen).map_err(CliError::usage)?;
+            let r = root(cli);
+            // one server for a root: said before anything is bound
+            if let Some(first) = serve::discovery::live(&r) {
+                return Err(CliError::already_serving(serve::command::already_serving(
+                    &first,
+                )));
+            }
+            // v0.7.1: the cell the memory routes serve, opened as `review`
+            // opens it — after the refusal above: a second server says so
+            // before touching the cell
+            let cell = open_cell(cli)?;
+            let cell_name = cli.cell.clone();
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| CliError::internal(format!("tokio: {e}")))?;
+            rt.block_on(serve::command::run(
+                serve::command::Opts {
+                    root: &r,
+                    listen,
+                    port: *port,
+                    cell,
+                    cell_name,
+                },
+                |s| println!("serve: {}", s.entry),
+            ))
+            .map_err(|e| CliError::internal(format!("serve: {e}")))
+        }
+        Command::App { port, no_open } => {
+            // v0.7.1: the cell BEFORE the runtime (`app` builds its own);
+            // a root without it refuses here, before any server starts
+            let cell = open_cell(cli)?;
+            serve::command::app(&root(cli), *port, *no_open, cell, cli.cell.clone())
+                .map_err(|e| CliError::internal(format!("app: {e}")))
         }
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
@@ -3010,60 +3077,15 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
     let model_root = engramma_embed::spec::model_root();
     match action {
         ModelAction::List => {
-            // builtin specs + user folders, with the cell's state when known
-            let mut specs = engramma_embed::spec::ModelSpec::builtin_models();
-            // user folders (e.g. EmbeddingGemma, licence Gemma: never bundled)
-            if let Ok(entries) = std::fs::read_dir(&model_root) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if specs.iter().any(|s| s.id == name) {
-                        continue;
-                    }
-                    let dir = entry.path();
-                    let candidates = [
-                        dir.join("manifest.json"),
-                        dir.join(
-                            std::fs::read_dir(&dir)
-                                .ok()
-                                .and_then(|mut it| {
-                                    it.next()
-                                        .and_then(|e| e.ok())
-                                        .map(|e| e.path().join("manifest.json"))
-                                })
-                                .unwrap_or_else(|| dir.join("manifest.json")),
-                        ),
-                    ];
-                    if candidates.iter().any(|p| p.is_file()) {
-                        match engramma_embed::spec::resolve(&model_root, &name) {
-                            Ok((spec, _)) => specs.push(spec),
-                            Err(e) => eprintln!("engramma: {name}: {e}"),
-                        }
-                    }
-                }
-            }
             let states = open_cell(cli)
                 .ok()
                 .and_then(|cell| cell.models().ok())
                 .unwrap_or_default();
-            let mut lines: Vec<serde_json::Value> = Vec::new();
-            for spec in &specs {
-                let present = spec
-                    .files
-                    .iter()
-                    .all(|f| spec.file_path(&model_root, f).is_file());
-                let state = states
-                    .iter()
-                    .find(|m| m.model == spec.model_id())
-                    .map(|m| m.state.as_str().to_string());
-                lines.push(serde_json::json!({
-                    "id": spec.id,
-                    "model_id": spec.model_id(),
-                    "dim": spec.dim,
-                    "max_tokens": spec.max_tokens,
-                    "bytes": spec.files.iter().map(|f| f.bytes).sum::<u64>(),
-                    "downloaded": present,
-                    "state": state,
-                }));
+            // v0.7.1: the same rows the app's models route answers — and
+            // the same problems, said here where they always were
+            let (lines, problems) = model_rows(&model_root, &states);
+            for problem in &problems {
+                eprintln!("{problem}");
             }
             if cli.json {
                 print_json(
@@ -3072,16 +3094,13 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
             } else {
                 println!("models in {}", model_root.display());
                 for l in &lines {
-                    let state = l["state"]
-                        .as_str()
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| "—".into());
+                    let state = l.state.as_deref().unwrap_or("—");
                     println!(
                         "{}  {} dim, {} MB, {}, state: {}",
-                        l["id"].as_str().unwrap_or("?"),
-                        l["dim"],
-                        l["bytes"].as_u64().unwrap_or(0) / 1_000_000,
-                        if l["downloaded"].as_bool().unwrap_or(false) {
+                        l.id,
+                        l.dim,
+                        l.bytes / 1_000_000,
+                        if l.downloaded {
                             "downloaded"
                         } else {
                             "to download"
@@ -4018,6 +4037,218 @@ fn resolve_decision_op(cell: &Cell, input: &str) -> Result<Ulid, CliError> {
     }
 }
 
+/// The six fields of a cell's policy, as `policy set` names them — here
+/// and in the app's write of the policy (v0.7.1), from one list.
+pub(crate) const POLICY_FIELDS: [&str; 6] = [
+    "write",
+    "reviewer",
+    "min_confidence",
+    "kinds",
+    "allow_supersede",
+    "max_auto_per_hour",
+];
+
+// The engine's `WritePolicy` in a type of the CLI's and the API's own: the
+// engine stays free to change.
+/// Who may propose: `off`, no proposal enters; `propose`, every proposal
+/// lands in the queue; `confirm`, the client is asked when it can be, and
+/// else the queue; `auto`, the configured reviewer decides, inside the
+/// limits of the policy.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WriteOut {
+    /// The cell accepts no proposals.
+    Off,
+    /// Every proposal lands in the queue.
+    Propose,
+    /// The client is asked through an elicitation form, when it can; else the queue.
+    Confirm,
+    /// The configured reviewer decides, inside the policy's limits.
+    Auto,
+}
+
+impl From<&engramma_core::cell::policy::WritePolicy> for WriteOut {
+    fn from(write: &engramma_core::cell::policy::WritePolicy) -> Self {
+        use engramma_core::cell::policy::WritePolicy;
+        match write {
+            WritePolicy::Off => Self::Off,
+            WritePolicy::Propose => Self::Propose,
+            WritePolicy::Confirm => Self::Confirm,
+            WritePolicy::Auto => Self::Auto,
+        }
+    }
+}
+
+// The engine's `AllowSupersede` in a type of the CLI's and the API's own.
+/// Which notes an automatic supersede may close: `none`, the person
+/// decides every correction; `inferred`, only the notes that are not
+/// `stated` by a person; `any`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AllowSupersedeOut {
+    /// No note: the person decides every correction — `none` on the wire.
+    #[serde(rename = "none")]
+    No,
+    /// Only notes that are not `stated` by a person.
+    Inferred,
+    /// Any.
+    Any,
+}
+
+impl From<&engramma_core::cell::policy::AllowSupersede> for AllowSupersedeOut {
+    fn from(allow: &engramma_core::cell::policy::AllowSupersede) -> Self {
+        use engramma_core::cell::policy::AllowSupersede;
+        match allow {
+            AllowSupersede::None => Self::No,
+            AllowSupersede::Inferred => Self::Inferred,
+            AllowSupersede::Any => Self::Any,
+        }
+    }
+}
+
+// The engine's reading and a stored document are one struct, so a field
+// is `Option<Option<T>>`: `None` is a field the document does not have,
+// `Some(None)` one it holds as `null`. The engine's reading holds all six,
+// with no reviewer as `null`; a document written a field at a time
+// (`policy set`, the PUT) holds only the fields it was given, and prints
+// only those — so the bytes of `policy show --json` are kept, and the
+// answer of the PUT carries no key the document does not hold. The order
+// of the keys is the order of the fields.
+/// The policy document: its six fields, each optional and nullable as the
+/// document holds it. The engine's reading holds all six, and `reviewer`
+/// is `null` when there is none; a document written a field at a time
+/// holds only the fields it was given.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub(crate) struct PolicyDoc {
+    /// Who may propose, and how far the machine may go on its own.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held"
+    )]
+    #[schema(value_type = Option<WriteOut>)]
+    pub write: Option<Option<WriteOut>>,
+    /// The name of the reviewer `write: auto` decides through; `null`
+    /// when there is none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held"
+    )]
+    pub reviewer: Option<Option<String>>,
+    /// The reviewer's declared confidence under which a proposal goes to
+    /// the person.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held"
+    )]
+    pub min_confidence: Option<Option<f64>>,
+    /// The note kinds the automatic path may accept; every kind when the
+    /// list is empty.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held"
+    )]
+    pub kinds: Option<Option<Vec<String>>>,
+    /// Which notes an automatic supersede may close.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held"
+    )]
+    #[schema(value_type = Option<AllowSupersedeOut>)]
+    pub allow_supersede: Option<Option<AllowSupersedeOut>>,
+    /// THE BREAKER: past this many automatic decisions in an hour, every
+    /// proposal goes to the person.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held"
+    )]
+    pub max_auto_per_hour: Option<Option<u32>>,
+}
+
+/// How a field the document may not hold reads back: absent is `None`,
+/// `null` is `Some(None)` — serde alone would read the two as one. Of the
+/// policy document and of the body of the app's PUT (`serve::api`).
+pub(crate) fn held<'d, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'d>,
+    D: serde::Deserializer<'d>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+/// v0.7.1: the policy as `policy show --json` writes it — the six fields,
+/// all of them there, read from the engine's own type. The API answers
+/// the same document.
+pub(crate) fn policy_json(policy: &engramma_core::cell::policy::Policy) -> PolicyDoc {
+    PolicyDoc {
+        write: Some(Some(WriteOut::from(&policy.write))),
+        reviewer: Some(policy.reviewer.clone()),
+        min_confidence: Some(Some(policy.min_confidence)),
+        kinds: Some(Some(
+            policy
+                .kinds
+                .iter()
+                .map(|k| k.as_str().to_string())
+                .collect(),
+        )),
+        allow_supersede: Some(Some(AllowSupersedeOut::from(&policy.allow_supersede))),
+        max_auto_per_hour: Some(Some(policy.max_auto_per_hour)),
+    }
+}
+
+/// v0.7.1: the document the cell holds, typed — what `policy set --json`
+/// writes and what the app's `PUT …/policy` answers. Nothing can fail on
+/// a document of the cell: the engine refused, before storing it, what it
+/// could not read back.
+///
+/// # Errors
+///
+/// [`CliError::internal`] when the document does not read as the six
+/// fields — a document that is not the engine's.
+pub(crate) fn policy_doc(doc: &serde_json::Value) -> Result<PolicyDoc, CliError> {
+    serde_json::from_value(doc.clone())
+        .map_err(|e| CliError::internal(format!("the policy document could not be read: {e}")))
+}
+
+/// v0.7.0.2: an automatic review by a reviewer that is not there fails
+/// every time, and the proposals land on the human: said when the policy
+/// is set, not found out later. A warning, not a refusal — the file may
+/// come after the policy. v0.7.1: one function for the CLI (which prints
+/// it on stderr) and for the app (which carries it in `warnings`), so the
+/// two cannot drift.
+pub(crate) fn policy_warning(
+    root: &Path,
+    policy: &engramma_core::cell::policy::Policy,
+) -> Option<String> {
+    let file = root.join("reviewers.yaml");
+    match (&policy.write, &policy.reviewer) {
+        (engramma_core::cell::policy::WritePolicy::Auto, Some(name)) => {
+            match engramma_core::review::Reviewers::load(root) {
+                Ok(rs) if rs.get(name).is_some() => None,
+                Ok(_) => Some(format!(
+                    "no reviewer `{name}` in {}: until it is there, every proposal \
+                     waits for you (`proposals review` retries them)",
+                    file.display()
+                )),
+                Err(e) => Some(format!(
+                    "{} cannot be read ({e}): until it can, every proposal waits for you",
+                    file.display()
+                )),
+            }
+        }
+        _ => None,
+    }
+}
+
 fn run_policy(cli: &Cli, action: &PolicyAction) -> Result<(), CliError> {
     let cell = open_cell(cli)?;
     match action {
@@ -4027,14 +4258,7 @@ fn run_policy(cli: &Cli, action: &PolicyAction) -> Result<(), CliError> {
                 print_json(&serde_json::json!({
                     "cell": cli.cell,
                     "set": cell.policy().map_err(CliError::from)?.is_some(),
-                    "policy": {
-                        "write": policy.write.as_str(),
-                        "reviewer": policy.reviewer,
-                        "min_confidence": policy.min_confidence,
-                        "kinds": policy.kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
-                        "allow_supersede": policy.allow_supersede.as_str(),
-                        "max_auto_per_hour": policy.max_auto_per_hour,
-                    }
+                    "policy": policy_json(&policy),
                 }));
             } else {
                 println!("write: {}", policy.write.as_str());
@@ -4080,30 +4304,13 @@ fn run_policy(cli: &Cli, action: &PolicyAction) -> Result<(), CliError> {
             // refuse to store what the engine could not read back
             let parsed =
                 engramma_core::cell::policy::Policy::parse(&doc).map_err(CliError::from)?;
-            // v0.7.0.2: an automatic review by a reviewer that is not there
-            // fails every time, and the proposals land on the human: said
-            // now, not found out later. A warning, not a refusal — the file
-            // may come after the policy.
-            let missing = match (&parsed.write, &parsed.reviewer) {
-                (engramma_core::cell::policy::WritePolicy::Auto, Some(name)) => {
-                    match engramma_core::review::Reviewers::load(&root(cli)) {
-                        Ok(rs) if rs.get(name).is_some() => None,
-                        Ok(_) => Some(format!(
-                            "no reviewer `{name}` in {}: until it is there, every proposal \
-                             waits for you (`proposals review` retries them)",
-                            root(cli).join("reviewers.yaml").display()
-                        )),
-                        Err(e) => Some(format!(
-                            "{} cannot be read ({e}): until it can, every proposal waits for you",
-                            root(cli).join("reviewers.yaml").display()
-                        )),
-                    }
-                }
-                _ => None,
-            };
-            cell.set_policy(doc.clone(), USER_AT_CLI)?;
+            // v0.7.1: and what `--json` prints is the typed document, the
+            // one the app's PUT answers — read before anything is written
+            let typed = policy_doc(&doc)?;
+            let missing = policy_warning(&root(cli), &parsed);
+            cell.set_policy(doc, USER_AT_CLI)?;
             if cli.json {
-                print_json(&doc);
+                print_json(&serde_json::json!(typed));
             } else {
                 println!("policy updated");
             }
@@ -4134,8 +4341,8 @@ fn parse_policy_value(key: &str, raw: &str) -> Result<serde_json::Value, CliErro
                 .collect(),
         )),
         other => Err(CliError::usage(format!(
-            "`{other}` is not a policy field (write, reviewer, min_confidence, kinds, \
-             allow_supersede, max_auto_per_hour)"
+            "`{other}` is not a policy field ({})",
+            POLICY_FIELDS.join(", ")
         ))),
     }
 }
@@ -4287,6 +4494,186 @@ fn line_diff(old: &str, new: &str) -> Vec<String> {
 // v0.6: devices, sync, mailbox
 // ---------------------------------------------------------------------------
 
+// v0.7.1: the rows of `devices list`, `sync status`, `policy show` and
+// `model list` are typed (`DeviceOut`, `SyncOut`, `PolicyDoc`, `ModelOut`),
+// and the API answers the same structs: the terminal and the app cannot
+// drift. The bytes the four commands printed are kept — a test holds each
+// against the output of the day before the structs came.
+
+/// v0.7.1: one device of the root's list, as `devices list --json` prints
+/// it — the name, the short id of the device, the short id of its
+/// transport. The API's devices route answers the same rows.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct DeviceOut {
+    /// The name its owner chose.
+    pub name: String,
+    /// The first eight characters of the device's id.
+    pub device: String,
+    /// The first eight characters of the id of its transport.
+    pub transport: String,
+}
+
+/// v0.7.1: the devices of a root as `devices list --json` prints them.
+/// The API's devices route answers the same rows.
+///
+/// # Errors
+///
+/// [`CliError::internal`] when the list cannot be read.
+pub(crate) fn device_rows(root: &Path) -> Result<Vec<DeviceOut>, CliError> {
+    use engramma_sync::registry::DeviceRegistry;
+    let registry = DeviceRegistry::open(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let members = registry
+        .live_members()
+        .map_err(|e| CliError::internal(e.to_string()))?;
+    Ok(members
+        .iter()
+        .map(|m| DeviceOut {
+            name: m.name.clone(),
+            device: short_id(&m.device),
+            transport: short_id(&m.transport),
+        })
+        .collect())
+}
+
+/// v0.7.1: one shared cell as `sync status --json` prints it — the head,
+/// the stable frontier, what is pending, the epoch, and what still holds
+/// (the events that cannot leave, the objects that wait). The API's
+/// devices route answers the same row for the cell it serves.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct SyncOut {
+    /// The cell's name.
+    pub cell: String,
+    /// The last operation the cell holds: its sequence number.
+    pub head: i64,
+    /// The deepest operation every live device has confirmed holding.
+    pub frontier: i64,
+    /// The operations past the frontier, still to reach every device;
+    /// never below zero.
+    pub pending: i64,
+    /// The newest key this device holds for the cell.
+    pub epoch: u64,
+    /// The events of this cell the root still holds, until a pass sends them.
+    pub unsent: usize,
+    /// The objects of this cell waiting for an operation not arrived yet.
+    pub waiting: usize,
+}
+
+/// v0.7.1: the row of one shared cell, as `sync status --json` prints
+/// it — the head, the stable frontier, what is pending, the epoch, and
+/// what still holds (the events that cannot leave, the objects that wait).
+/// The API's devices route answers the same row for the cell it serves. A
+/// cell whose name cannot be read is named by nothing, as the command
+/// always printed it.
+pub(crate) fn sync_cell_row(
+    root: &Path,
+    shared: &engramma_sync::sharedcell::SharedCell,
+    unsent: &[engramma_sync::sharedcell::UnsentEvent],
+    waiting: &[(String, engramma_core::Waiting)],
+) -> SyncOut {
+    use engramma_sync::protocol::SyncedCell as _;
+    let head = shared.head_seq();
+    let frontier = shared.cell().stable_frontier().unwrap_or(0);
+    let epoch = shared.current_epoch().unwrap_or(0);
+    let name = engramma_sync::serve::cell_name(root, shared.sync_id()).unwrap_or_default();
+    SyncOut {
+        cell: name.clone(),
+        head,
+        frontier,
+        pending: (head - frontier).max(0),
+        epoch,
+        unsent: unsent.iter().filter(|(cell, ..)| *cell == name).count(),
+        waiting: waiting.iter().filter(|(cell, ..)| *cell == name).count(),
+    }
+}
+
+/// v0.7.1: one embedding model as `model list --json` prints it. The
+/// API's models route answers the same rows.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct ModelOut {
+    /// The short name of the model.
+    pub id: String,
+    /// The full identifier every vector is stamped with: `<id>@<revision>`.
+    pub model_id: String,
+    /// The dimension of its vectors.
+    pub dim: usize,
+    /// The longest text it reads, in tokens.
+    pub max_tokens: usize,
+    /// The size of its files, in bytes.
+    pub bytes: u64,
+    /// Whether every file is on this computer.
+    pub downloaded: bool,
+    /// The state the cell gives the model, as `model list` spells it;
+    /// `null` when the cell knows nothing of it.
+    pub state: Option<String>,
+}
+
+/// v0.7.1: the rows of `model list` — the builtin models and the folders
+/// of the model root that carry a manifest, each with the state the cell
+/// gives it — and, apart, what is wrong with a folder that cannot be
+/// read, one sentence each (`engramma: <name>: <why>`): the CLI prints
+/// them on stderr, the API carries them in its answer. A read says its
+/// problems; it does not print.
+pub(crate) fn model_rows(
+    model_root: &Path,
+    states: &[engramma_core::ModelRow],
+) -> (Vec<ModelOut>, Vec<String>) {
+    // builtin specs + user folders, with the cell's state when known
+    let mut specs = engramma_embed::spec::ModelSpec::builtin_models();
+    let mut problems = Vec::new();
+    // user folders (e.g. EmbeddingGemma, licence Gemma: never bundled)
+    if let Ok(entries) = std::fs::read_dir(model_root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if specs.iter().any(|s| s.id == name) {
+                continue;
+            }
+            let dir = entry.path();
+            let candidates = [
+                dir.join("manifest.json"),
+                dir.join(
+                    std::fs::read_dir(&dir)
+                        .ok()
+                        .and_then(|mut it| {
+                            it.next()
+                                .and_then(|e| e.ok())
+                                .map(|e| e.path().join("manifest.json"))
+                        })
+                        .unwrap_or_else(|| dir.join("manifest.json")),
+                ),
+            ];
+            if candidates.iter().any(|p| p.is_file()) {
+                match engramma_embed::spec::resolve(model_root, &name) {
+                    Ok((spec, _)) => specs.push(spec),
+                    Err(e) => problems.push(format!("engramma: {name}: {e}")),
+                }
+            }
+        }
+    }
+    let rows = specs
+        .iter()
+        .map(|spec| {
+            let present = spec
+                .files
+                .iter()
+                .all(|f| spec.file_path(model_root, f).is_file());
+            let state = states
+                .iter()
+                .find(|m| m.model == spec.model_id())
+                .map(|m| m.state.as_str().to_string());
+            ModelOut {
+                id: spec.id.clone(),
+                model_id: spec.model_id(),
+                dim: spec.dim,
+                max_tokens: spec.max_tokens,
+                bytes: spec.files.iter().map(|f| f.bytes).sum::<u64>(),
+                downloaded: present,
+                state,
+            }
+        })
+        .collect();
+    (rows, problems)
+}
+
 fn devices_run(cli: &Cli, action: &DevicesAction) -> Result<(), CliError> {
     use engramma_sync::device::DeviceKey;
     use engramma_sync::registry::DeviceRegistry;
@@ -4327,29 +4714,13 @@ fn devices_run(cli: &Cli, action: &DevicesAction) -> Result<(), CliError> {
             relay,
         } => synccli::devices_join(&r, cli.json, ticket_or_code, name, relay_flag(relay)),
         DevicesAction::List => {
-            let reg = DeviceRegistry::open(&r).map_err(|e| CliError::internal(e.to_string()))?;
-            let members = reg
-                .live_members()
-                .map_err(|e| CliError::internal(e.to_string()))?;
+            // v0.7.1: the same rows the app's devices route answers
+            let rows = device_rows(&r)?;
             if cli.json {
-                let v: Vec<serde_json::Value> = members
-                    .iter()
-                    .map(|m| {
-                        serde_json::json!({
-                            "name": m.name, "device": short_id(&m.device),
-                            "transport": short_id(&m.transport),
-                        })
-                    })
-                    .collect();
-                print_json(&serde_json::json!({ "devices": v }));
+                print_json(&serde_json::json!({ "devices": rows }));
             } else {
-                for m in &members {
-                    println!(
-                        "{}  {}  {}",
-                        m.name,
-                        short_id(&m.device),
-                        short_id(&m.transport)
-                    );
+                for row in &rows {
+                    println!("{}  {}  {}", row.name, row.device, row.transport);
                 }
             }
             Ok(())
@@ -4427,25 +4798,10 @@ fn sync_run(cli: &Cli, action: &SyncAction) -> Result<(), CliError> {
                 })
                 .collect();
             if cli.json {
-                let rows: Vec<serde_json::Value> = cells
+                // v0.7.1: each row is the app's too (`sync_cell_row`)
+                let rows: Vec<SyncOut> = cells
                     .iter()
-                    .map(|c| {
-                        let head = engramma_sync::protocol::SyncedCell::head_seq(c);
-                        let frontier = c.cell().stable_frontier().unwrap_or(0);
-                        let epoch = c.current_epoch().unwrap_or(0);
-                        let name =
-                            engramma_sync::serve::cell_name(&r, c.sync_id()).unwrap_or_default();
-                        serde_json::json!({
-                            "cell": name,
-                            "head": head, "frontier": frontier,
-                            "pending": (head - frontier).max(0),
-                            "epoch": epoch,
-                            "unsent": unsent.iter()
-                                .filter(|(cell, ..)| *cell == name).count(),
-                            "waiting": waiting.iter()
-                                .filter(|(cell, ..)| *cell == name).count(),
-                        })
-                    })
+                    .map(|c| sync_cell_row(&r, c, &unsent, &waiting))
                     .collect();
                 let mut v = serde_json::json!({ "devices": devices, "cells": rows });
                 if !waiting.is_empty() {
@@ -4617,5 +4973,144 @@ mod tests {
         );
         assert!(parse_fusion("convex-0.9").is_err());
         assert!(parse_fusion("bm25").is_err());
+    }
+
+    /// v0.7.1: the rows of `devices list`, `sync status`, `policy show`
+    /// and `model list` are structs now — the API answers the same — and
+    /// they print what the hand-written JSON printed: the same keys, in
+    /// the same order, byte for byte. The literals are what the four
+    /// commands printed the day before the structs came.
+    #[test]
+    fn the_typed_rows_print_the_json_they_always_did() {
+        /// What `print_json` writes: the value, pretty, and the line's end.
+        fn printed(value: &impl serde::Serialize) -> String {
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(value).unwrap(/* test-only */)
+            )
+        }
+        let device = DeviceOut {
+            name: "laptop".into(),
+            device: "0d0158be".into(),
+            transport: "936aa2f2".into(),
+        };
+        assert_eq!(
+            printed(&serde_json::json!({ "devices": [device] })),
+            "{\n  \"devices\": [\n    {\n      \"name\": \"laptop\",\n      \"device\": \"0d0158be\",\n      \
+             \"transport\": \"936aa2f2\"\n    }\n  ]\n}\n",
+            "`devices list --json`"
+        );
+        let sync = SyncOut {
+            cell: "default".into(),
+            head: 2,
+            frontier: 0,
+            pending: 2,
+            epoch: 0,
+            unsent: 0,
+            waiting: 0,
+        };
+        assert_eq!(
+            printed(&serde_json::json!({ "devices": 1, "cells": [sync] })),
+            "{\n  \"devices\": 1,\n  \"cells\": [\n    {\n      \"cell\": \"default\",\n      \"head\": 2,\n      \
+             \"frontier\": 0,\n      \"pending\": 2,\n      \"epoch\": 0,\n      \"unsent\": 0,\n      \
+             \"waiting\": 0\n    }\n  ]\n}\n",
+            "`sync status --json`"
+        );
+        let policy = policy_json(&engramma_core::cell::policy::Policy::default());
+        assert_eq!(
+            printed(&serde_json::json!({ "cell": "default", "set": false, "policy": policy })),
+            "{\n  \"cell\": \"default\",\n  \"set\": false,\n  \"policy\": {\n    \"write\": \"off\",\n    \
+             \"reviewer\": null,\n    \"min_confidence\": 0.8,\n    \"kinds\": [],\n    \
+             \"allow_supersede\": \"none\",\n    \"max_auto_per_hour\": 20\n  }\n}\n",
+            "`policy show --json`"
+        );
+        let model = ModelOut {
+            id: "granite-embedding-97m-multilingual-r2".into(),
+            model_id: "granite-embedding-97m-multilingual-r2@835ad140".into(),
+            dim: 384,
+            max_tokens: 512,
+            bytes: 420_640_101,
+            downloaded: false,
+            state: None,
+        };
+        assert_eq!(
+            printed(&serde_json::json!({ "model_root": "/models", "models": [model] })),
+            "{\n  \"model_root\": \"/models\",\n  \"models\": [\n    {\n      \
+             \"id\": \"granite-embedding-97m-multilingual-r2\",\n      \"model_id\": \
+             \"granite-embedding-97m-multilingual-r2@835ad140\",\n      \"dim\": 384,\n      \
+             \"max_tokens\": 512,\n      \"bytes\": 420640101,\n      \"downloaded\": false,\n      \
+             \"state\": null\n    }\n  ]\n}\n",
+            "`model list --json`"
+        );
+    }
+
+    /// A field of the policy is absent or `null` as the document holds
+    /// it, and the two are not one: the engine's reading prints the
+    /// reviewer as `null` when there is none, a document written a field
+    /// at a time prints only the fields it holds — and both read back as
+    /// they were written.
+    #[test]
+    fn a_policy_field_is_absent_or_null_as_the_document_holds_it() {
+        use engramma_core::cell::policy::Policy;
+        let doc: PolicyDoc = serde_json::from_value(serde_json::json!({
+            "write": "propose", "reviewer": null, "min_confidence": 0.9,
+            "kinds": ["fact"], "allow_supersede": "any", "max_auto_per_hour": 5,
+        }))
+        .unwrap(/* test-only */);
+        assert_eq!(doc.write, Some(Some(WriteOut::Propose)));
+        assert_eq!(
+            doc.reviewer,
+            Some(None),
+            "`null` is held, and is not absent"
+        );
+        assert_eq!(doc.min_confidence, Some(Some(0.9)));
+        assert_eq!(doc.kinds, Some(Some(vec!["fact".to_string()])));
+        assert_eq!(doc.allow_supersede, Some(Some(AllowSupersedeOut::Any)));
+        assert_eq!(doc.max_auto_per_hour, Some(Some(5)));
+
+        // written back as read, in the order of the fields — whatever
+        // order the document held them in
+        let written = serde_json::to_value(&doc).unwrap(/* test-only */);
+        let order: Vec<&str> = written
+            .as_object()
+            .unwrap(/* test-only */)
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(order, POLICY_FIELDS.to_vec(), "{written}");
+        let stored: PolicyDoc = serde_json::from_value(serde_json::json!({
+            "kinds": ["fact"], "write": "auto", "reviewer": "bravo",
+        }))
+        .unwrap(/* test-only */);
+        assert_eq!(
+            serde_json::to_value(&stored).unwrap(/* test-only */),
+            serde_json::json!({ "write": "auto", "reviewer": "bravo", "kinds": ["fact"] })
+        );
+        // a document that holds no reviewer prints none: nothing held is
+        // nothing written
+        assert_eq!(
+            serde_json::to_value(PolicyDoc::default()).unwrap(/* test-only */),
+            serde_json::json!({})
+        );
+
+        // the engine's reading: all six, and no reviewer as `null`
+        let read = policy_json(&Policy::default());
+        assert_eq!(read.reviewer, Some(None));
+        assert_eq!(read.write, Some(Some(WriteOut::Off)));
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(/* test-only */),
+            serde_json::json!({
+                "write": "off", "reviewer": null, "min_confidence": 0.8, "kinds": [],
+                "allow_supersede": "none", "max_auto_per_hour": 20,
+            })
+        );
+
+        // what is not the engine's spelling does not read back — and the
+        // engine refuses it before it is ever stored
+        assert!(
+            serde_json::from_value::<PolicyDoc>(serde_json::json!({ "write": "maybe" })).is_err(),
+            "a word that is no policy"
+        );
+        assert!(policy_doc(&serde_json::json!("off")).is_err(), "no object");
     }
 }

@@ -240,6 +240,56 @@ pub fn link_claude(root: &std::path::Path) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// v0.7.1: the loopback agent of the suites
+// ---------------------------------------------------------------------------
+
+/// The one loopback agent of the suites — a fresh one per call, for a
+/// server of ours on `127.0.0.1`. Four settings, each there for a reason:
+///
+/// - **no proxy** — a proxy named by the environment (`HTTP_PROXY`,
+///   `ALL_PROXY`…) would otherwise be handed what these requests carry:
+///   the token of an entry address, a session cookie, a bearer;
+/// - **a 10 s limit on the whole request** — a server that takes a
+///   request and never answers it must fail the suite, not hang it;
+/// - **no redirect followed** — the binaries answer 3xx on purpose (the
+///   way in is a 303), and a redirect followed silently would hide the
+///   very thing under test;
+/// - **no status turned into an error** — they answer 4xx on purpose too:
+///   every guard has its own test, and reads the refusal as it comes.
+pub fn loopback_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .new_agent()
+}
+
+// ---------------------------------------------------------------------------
+// v0.7.1: the interface of the app, inside the binary — or not
+// ---------------------------------------------------------------------------
+
+/// v0.7.1: whether THIS binary carries the interface of the app. It is the
+/// truth `engramma app` and the server branch on (`serve::ui::available()`,
+/// which a binary exports nothing of): the build script bakes
+/// `ENGRAMMA_APP_UI` — `1` or `0` — from the same table of files it baked
+/// into the binary, and the integration tests of the package read it. A
+/// binary built without `app/dist/` carries none (`cargo build` alone);
+/// one built after `npm run build` in `app/` carries it — as the release
+/// does. The value is always there: anything else means the build script's
+/// env does not reach the tests, and the suites say so rather than assume.
+pub fn carries_the_interface() -> bool {
+    match option_env!("ENGRAMMA_APP_UI") {
+        Some("1") => true,
+        Some("0") => false,
+        other => {
+            panic!("ENGRAMMA_APP_UI is {other:?}: the build script's env does not reach this test")
+        }
+    }
+}
+
 #[cfg(test)]
 mod sweep_gate {
     /// v0.6.13 (M4): the sweeper rides at the start of the suite —

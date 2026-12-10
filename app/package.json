@@ -1,0 +1,46 @@
+{
+  "name": "engramma-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The interface of Engramma: one page that speaks only to the local API of engramma serve.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": "24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "lint": "npm run check && eslint . --max-warnings 0",
+    "openapi": "node scripts/openapi.mjs",
+    "api": "openapi-typescript openapi.json -o src/api/schema.d.ts"
+  },
+  "dependencies": {
+    "d3-drag": "3.0.1",
+    "d3-force": "3.0.1",
+    "d3-selection": "3.0.1",
+    "d3-zoom": "3.0.1",
+    "svelte": "5.60.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@testing-library/svelte": "5.4.2",
+    "@types/d3-drag": "3.0.7",
+    "@types/d3-force": "3.0.10",
+    "@types/d3-selection": "3.0.14",
+    "@types/d3-zoom": "3.0.9",
+    "eslint": "10.16.0",
+    "eslint-plugin-svelte": "3.24.1",
+    "globals": "17.15.0",
+    "jsdom": "31.0.1",
+    "openapi-typescript": "7.13.0",
+    "svelte-check": "4.7.9",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

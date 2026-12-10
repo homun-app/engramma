@@ -1,0 +1,430 @@
+# `engramma serve` — the local JSON API of the app (v0.7.1-a)
+
+`engramma serve` is the local JSON API that the app of Engramma talks
+to. It listens on the **loopback only** — `127.0.0.1`, or `::1` with
+`--listen ::1` — and it is for **the person**: every request carries the
+person's session, and the nine routes that write are the person's alone.
+The memory never leaves the computer.
+
+The API is described by an OpenAPI 3.1 document, served by the server
+itself: `GET /api/v1/openapi.json` (behind the session, like everything
+else: it describes a private memory). The document is not written by
+hand — it is built from the same declaration that registers the routes,
+so it cannot tell of a route the router does not have. This page says
+what the document cannot: how to start the server, how one comes in, and
+where the limits of this phase are.
+
+## Start it
+
+```console
+$ engramma serve
+serve: http://127.0.0.1:43110/enter?token=<64 hex characters>
+```
+
+- `engramma serve [--port N] [--listen ADDRESS] [--root <dir>] [--cell <name>]`
+  — `--port` is any free one unless given; `--listen` takes `127.0.0.1`
+  (the default) or `::1`, and nothing else (exit `2`, nothing bound).
+- **The cell is opened at the start**: the one `--cell` names (`default`
+  unless said), as `engramma review` opens it. A root without that cell
+  refuses to start — nothing is bound, and the error says `run engramma
+  init first?`.
+- One line on stdout: the **way in**, an entry URL. Nothing else while it
+  serves.
+- **One server for a data root.** A second `engramma serve` on the same
+  root ends at once (exit `1`) and says where the first one is.
+- **Stop** with Ctrl-C or `SIGTERM`: exit `0`, and `serve.json` goes with
+  it. The stop waits for a request in flight; a **second** Ctrl-C (or
+  `SIGTERM`) ends it there and then — exit `130` (`143`) — with nothing
+  left behind.
+
+In this phase there is **no always-on service**: `serve` lives as long
+as the terminal that started it (or as `engramma app`, below). A service
+installed and kept running is a later phase.
+
+## The person's session
+
+**The way in is good once.** The entry URL that `serve` prints — and the
+one `engramma app` prints — carries a token of 256 random bits. Opened
+once, `GET /enter?token=…` spends it and answers `303` to `/` with the
+session cookie set:
+
+```
+Set-Cookie: engramma_app_43110=<256 bits, hex>; HttpOnly; SameSite=Strict; Path=/
+```
+
+The cookie's **name carries the port**, so two servers — or a leftover
+cookie — never share a session. A second use of the same token is `401`:
+`engramma app` prints a new one.
+
+**Without the cookie, nothing.** Every `/api/…` request is `401
+UNAUTHORIZED`, an unknown path included: a stranger never learns which
+routes exist, nor that a cell is missing. The only two addresses that
+are not behind the session are `/enter` (the token is the key) and
+`/mint` (the bearer is the key).
+
+**A write carries three things, or it is `403 FORBIDDEN`.** A write is
+any method but `GET`, `HEAD` and `OPTIONS`:
+
+| What | Value |
+|---|---|
+| `Origin` | `http://` and the request's **own** `Host` — `http://127.0.0.1:43110` if that is where it was sent |
+| `X-Engramma-CSRF` | the `csrf` of `GET /api/v1/session` — a token of this session, 32 hex characters |
+| `Content-Type` | `application/json` |
+
+A key of the body that is not one of the body's own is `400 BAD_REQUEST`,
+on every write, and nothing is read or written.
+
+**A foreign `Host` is refused** on every route, reads included: `403`,
+before anything runs. Only the loopback name the server was reached on
+counts (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`). This is
+the door against DNS rebinding.
+
+**Every answer is closed**: a CSP that allows nothing but the app's own
+scripts, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+`Content-Type: application/json`, and `Cache-Control: no-store` wherever
+a session can travel. The interface of the app is closed the same way,
+with the content type of each of its files.
+
+**Who acts.** The person's decisions on the cell — deciding a proposal,
+restoring a note, cancelling one decision, changing the policy — are
+signed `user@app`, the person's hand, in the app. Two things are signed
+otherwise: the bulk revert, `user@bulk-revert` (below), and the acts on
+the grants, by the device (below too). `GET /api/v1/session` says the
+actor in `actor`.
+
+## One shape for every error
+
+```json
+{ "error": { "code": "NOT_FOUND", "message": "no such cell" } }
+```
+
+No route answers an error in any other shape — a guard, an unknown
+path, a parameter, the engine.
+
+| Status | Code | When |
+|---|---|---|
+| `400` | `BAD_REQUEST` | the request itself is wrong: a parameter, a body, a word that names no decision |
+| `401` | `UNAUTHORIZED` | no live session; the message says where the way in comes from |
+| `403` | `FORBIDDEN` | a write without its guards; a foreign `Host` |
+| `403` | `NOT_GRANTED` | the engine's own: nobody may — the judge refused the write |
+| `404` | `NOT_FOUND` | no such route; another cell; a note, a proposal, a decision, a concession or a request that is not there |
+| `405` | `NOT_FOUND` | a route that exists, called with a method it does not take (`no such route for this method`) |
+| `409` | `CONFLICT` | the memory's rules refuse it — decided already, reverted already, a later operation in the way |
+| `409` | `STALE_TARGET` | the correction's target was closed by a later one |
+| `409` | `NOTE_PURGED` | the note was purged: that id never comes back |
+| `409` | `PROPOSAL_REJECTED` | the proposal was refused: a write does not bring it back |
+| `500` | `ENGINE` | the server could not answer — the engine, a file, a judge; never dressed as a refusal |
+
+The engine's words travel in every `message`, in English.
+
+## `serve.json`
+
+After the bind — and before the banner — `serve` writes
+`<root>/serve.json` (`~/.engramma/serve.json` by default):
+
+```json
+{ "listen": "127.0.0.1", "port": 43110, "pid": 81234, "started_at": "2026-12-07T09:41:02.518204Z",
+  "mint_secret": "<64 hex characters>" }
+```
+
+- **Private from birth**: `0600` from the first byte — a temporary file
+  created under that mode, then renamed over the old one. It holds the
+  mint secret.
+- **Gone on a clean stop**, by the process that wrote it.
+- **A stale file blocks nothing.** A server that was killed leaves the
+  file behind; it is believed only when its `listen` is one of the two
+  loopbacks, its `pid` is alive and its port answers on that address.
+  Anything else is ignored, and the next `serve` rewrites it.
+
+## `engramma app` and `POST /mint`
+
+```console
+$ engramma app [--port N] [--no-open]
+app: http://127.0.0.1:43110/enter?token=<64 hex characters>
+```
+
+`app` reuses the server that runs — `serve.json` names it — or starts
+one of its own. To reuse, it asks **that address and no other** for a
+fresh way in:
+
+```http
+POST /mint
+Authorization: Bearer <the mint_secret of serve.json>
+```
+
+`200 { "url": "<entry URL, good once>" }`, or `401` for any other
+bearer. No session and no CSRF token are involved: nothing here is a
+cookie, and a browser attaches no bearer of its own. `app` takes the
+answer only when it is a `200` whose url is an entry token written on
+that very address.
+
+**The interface of the app is inside the binary.** It is built from
+`app/` first (`npm run build` in that folder; the release does it before
+the Rust build) and `build.rs` bakes `app/dist/` into `engramma`. The
+server answers it at every route outside the API, behind the session:
+[the app](#the-app), below.
+
+A binary built **without** the interface (`cargo build` with no
+`app/dist/`) carries none: `app` opens no browser — `--no-open` changes
+nothing — and says on stderr where the API is:
+
+```
+this build has no app interface: the API is at http://127.0.0.1:43110/api/v1
+```
+
+## The app
+
+The interface of the first version: **ten sections** — the Home, the
+Search with its map, the Queue, the Notes, the Decisions, the Assistants,
+the Grants, the Devices, the Settings and the Updates — in English and in
+Italian, light and dark. It speaks to this API and to nothing else. Its
+sources are in `app/` (Svelte 5, Vite, TypeScript); how it is built, how
+to develop it and the rules its code keeps are in
+[`app/README.md`](../app/README.md).
+
+**Open it with `engramma app`.** The command starts the server — or
+reuses the one that runs on the same root — prints the way in and opens
+the browser at it: the token is spent, the cookie is set, the Home is
+there. `engramma app --no-open` is the second way in: the address is
+printed and nothing is opened, to paste into another browser of this
+computer (the server is on the loopback: no other computer reaches it).
+While the server runs, every `engramma app` is one more way in — a second
+tab, another browser.
+
+**A session lives as long as the server.** Nothing times it out. It ends
+when the server ends — Ctrl-C on `engramma app`, a stop of `serve`, the
+computer turned off — and a tab left open says so at its next request:
+*The session has expired*, with the command to run. `engramma app` again
+prints a fresh way in and opens it.
+
+**What the server answers outside the API.** `GET` and `HEAD` only, and
+the person first: without the session, each of the four below is the
+`401` of the gate — the index, a file of the build and a file that is not
+there alike — so a stranger learns nothing of the interface. In session:
+
+| The path asks for | The answer | `Cache-Control` |
+|---|---|---|
+| a route of the app — `/`, `/search`, `/queue`, `/notes`, `/notes/<id>`, `/decisions`, `/assistants`, `/grants`, `/devices`, `/settings`, `/updates` | the index, `text/html`: the page's own router reads the address, so a bookmark and a reload land on the page | `no-store` |
+| a file of the build at its root, by its own name — `/index.html`, `/favicon.svg` | the file, with the MIME type of its extension (`text/html`, `image/svg+xml`) | `no-store` |
+| a hashed file of the build — `/assets/index-<hash>.js`, `/assets/index-<hash>.css` | the file, with the MIME type of its extension | `public, max-age=31536000, immutable` |
+| anything else — `/favicon.ico`, `/assets/nope.js` | `404 NOT_FOUND`, `no such route`, in the one shape | nothing travels |
+
+A route never has a dot in its last stretch: `/notes/01ABC` is the page
+of a note, `/notes/01ABC.js` is a file that is not there. A hashed file
+is kept for good because its name changes with its content; the index
+never is — by a route or by its own name —, because a new build is a new
+page. Another method on a route of the app is `405`. **The build carries
+its icon**, `/favicon.svg`: the mark of the design, from `app/public/`,
+which the page declares (`<link rel="icon" type="image/svg+xml">`). A
+browser reads the declaration: the Chrome of this machine asks for that
+file — and for nothing else at the first open —, answered `200` as
+`image/svg+xml` behind the session like the page, and the console of the
+first open is empty. A browser that asked for `/favicon.ico` by its own
+would get the `404` of the last row: no build writes that file.
+
+**The CSP does not move.** The fence closes the files of the app as it
+closes every answer, with the API's own policy:
+
+```
+default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'
+```
+
+No `unsafe-inline`, no `unsafe-eval`, no external resource — and no
+`font-src`: a font falls back on `default-src 'none'`, so the page uses
+the system's. The interface is built to fit it: one external script, one
+external stylesheet, no inline script, no `<style>`, no `style=`
+attribute, and the text of a note enters the page as text, never as
+markup. A test of the binary holds the built page to it
+(`crates/engramma-cli/tests/app_ui.rs`).
+
+**What the first version has, and what it has not.** The Home shows the
+memory from far — the map by type and by tag —, the first proposals that
+wait, the memory in brief and the card of an update. The Search answers a
+question, on a day, and walks the graph around an entity; the list beside
+the map is the way to the notes. The Queue decides — accept, reject, edit
+and accept —; the Notes filter, and show the story of a note with the way
+to bring a version back; the Decisions cancel one decision, or many after
+a preview. The Assistants only show what `connect --status` reads. The
+Grants show the requests that wait and the concessions, and approve, deny,
+restrict and revoke. The Devices show the devices of the root and how the
+cell stands in the sync. The Settings change the policy — signed
+`user@app` —, the language and the theme, and read the reviewers and the
+models. The Updates show the changelog of the version installed and the
+release that is out. **What it has not stays with the CLI.** Connecting
+and disconnecting an assistant (`engramma connect`,
+`engramma disconnect <client>`) and downloading and choosing the
+embedding model (`engramma model pull <id>`, `engramma model use <id>`):
+the Assistants and the Settings only read, and show the command to run.
+Creating and dropping a cell (`engramma cell`) has no page either. The
+documents and the sharing of a memory with other people are **not in this
+version** — no page, and no command of `docs/cli.md` makes or shares them
+today: `engramma vault` is a Markdown view of the notes, `engramma sync`
+is between the devices of one person.
+
+## The routes, and who each is for
+
+Under `/api/v1`, every operation carries a **class**, the tag of the
+operation in the document:
+
+- **`person`** — only the person writes: deciding, restoring, cancelling
+  decisions, the concessions and their requests, the policy. No tool ever
+  calls these. Signed `user@app`: the decision, the restore, the single
+  revert, the policy; by the device: the four acts of the grants;
+  `user@bulk-revert`: the bulk revert.
+- **`person-or-tool`** — a read. Today it sits behind the person's
+  session like everything else; **from v0.7.1-b the tools share these
+  routes**, each request signed with the key of its own grant (RFC
+  9421). The class of the tools arrives with v0.7.1-b: until then, a
+  request without the person's session is `401`.
+
+| Method | Path | Class | What it answers |
+|---|---|---|---|
+| GET | `/enter?token=…` | — | the way in, once: `303`, the cookie |
+| POST | `/mint` | — | a fresh entry, for the bearer of `serve.json` |
+| GET | `/api/v1/session` | person-or-tool | the CSRF token of the session, and `actor` |
+| GET | `/api/v1/capabilities` | person-or-tool | the version, the sections of the app, the device, the cell served |
+| GET | `/api/v1/openapi.json` | person-or-tool | the OpenAPI 3.1 document of this API |
+| GET | `/api/v1/cells/{cell}/overview?since=` | person-or-tool | the numbers of the home, by day from `since` |
+| GET | `/api/v1/cells/{cell}/islands?limit=` | person-or-tool | the groups the living notes form, and their bridges |
+| GET | `/api/v1/cells/{cell}/proposals` | person-or-tool | the queue: what waits for a decision |
+| GET | `/api/v1/cells/{cell}/notes?q&tag&type&actor&since&until&limit&cursor` | person-or-tool | a page of the notes, and the cursor of the next |
+| GET | `/api/v1/cells/{cell}/notes/{id}` | person-or-tool | a note by its id, with the versions before, and the note that corrected it (`superseded_by`) |
+| POST | `/api/v1/cells/{cell}/notes/{id}/restore` | **person** | a previous version becomes the note again (`{version}`) |
+| GET | `/api/v1/cells/{cell}/search?q&at&limit` | person-or-tool | the notes that answer a text — as the memory stood `at`, when given |
+| GET | `/api/v1/cells/{cell}/neighbors?entity&depth` | person-or-tool | the walk around an entity, one to three steps out — each step says where it starts and which note declares it |
+| GET | `/api/v1/cells/{cell}/timeline?entity` | person-or-tool | the notes about an entity, in the order of their validity |
+| GET | `/api/v1/cells/{cell}/tags?prefix` | person-or-tool | the tags with the notes that carry them |
+| POST | `/api/v1/cells/{cell}/proposals/{id}/decision` | **person** | decide a proposal: `accept`, `edit` (with a `text`) or `reject` |
+| GET | `/api/v1/cells/{cell}/decisions?since&until&actor` | person-or-tool | the registry of the decisions — each says whether it still stands, and which operation cancelled it |
+| POST | `/api/v1/cells/{cell}/decisions/revert` | **person** | many decisions at once, or the preview (`dry_run`) |
+| POST | `/api/v1/cells/{cell}/decisions/{op}/revert` | **person** | one decision cancelled — the proposal returns to the queue |
+| GET | `/api/v1/grants` | person-or-tool | the concessions with their expiry, the open requests, the tools |
+| POST | `/api/v1/grants/{id}/restrict` | **person** | narrow a concession — never wider |
+| POST | `/api/v1/grants/{id}/revoke` | **person** | end a concession |
+| POST | `/api/v1/asks/{id}/approve` | **person** | grant exactly what a request asked |
+| POST | `/api/v1/asks/{id}/deny` | **person** | say no to a request |
+| GET | `/api/v1/devices` | person-or-tool | the devices of the root, and how the served cell stands in the sync |
+| GET | `/api/v1/assistants` | person-or-tool | the assistants on this computer, as `connect --status` reads them — and which of their entries point at the root served |
+| GET | `/api/v1/cells/{cell}/policy` | person-or-tool | the policy of the cell, as `policy show --json` |
+| PUT | `/api/v1/cells/{cell}/policy` | **person** | change the policy of the cell, a field at a time |
+| GET | `/api/v1/reviewers` | person-or-tool | the reviewers by name and kind — nothing else of them |
+| GET | `/api/v1/models` | person-or-tool | the embedding models and the state the cell gives each, as `model list --json` |
+| GET | `/api/v1/updates` | person-or-tool | what is installed, and the release that is out |
+
+The nine **person** routes are exactly the writes. Every path parameter
+`{cell}` is the cell this server serves.
+
+## What some answers hold
+
+The document types every answer; this says, in words, what a few of them
+hold that a table cannot.
+
+**`GET /api/v1/cells/{cell}/neighbors`** — `steps`, one step of the walk
+each:
+
+| Field | What |
+|---|---|
+| `depth` | `1` for the entity's own neighbours, `2` one step further, `3` the last |
+| `entity` | the entity the step reaches |
+| `from` | the entity the step starts from, in the namespace of `entity` (a note's is `note:<id>`): the entity asked for at the first depth — named as the graph names it, the display name, where the case of the query's may differ —, an entity the depth before reached at the next ones |
+| `rel`, `direction` | the relation, and `->` or `<-` from the walk's point of view |
+| `note_id` | the note that declares the edge; `null` for a manual edge |
+| `title` | the title of that note; `null` when there is no note, when it has no title, or when it is gone |
+| `valid_from`, `valid_to` | the validity of the edge |
+
+An edge is drawn from `from` to `entity` at any depth, and a node the
+page knows no note of is named by `title`.
+
+**`GET /api/v1/cells/{cell}/decisions`** — each decision holds `op_id`,
+`proposal`, `target`, `decision`, `actor`, `decided_at`, `reason`,
+`review` and `state`, `reverted_by`: the operation that cancelled it,
+`null` while it stands, and `title`: the name of the note decided — its
+title, else the first line of its text —, `null` when the note is no
+longer there.
+
+**The typed shapes.** What the document typed as a bare object is a row
+now, the same struct the CLI prints its JSON through:
+
+- `GET /api/v1/devices`: `devices` is a list of `{ name, device,
+  transport }`, as `devices list --json`; `sync` is `{ cell, head,
+  frontier, pending, epoch, unsent, waiting }` — the row `sync status
+  --json` gives for the cell served — or `null` when the cell is not
+  shared.
+- `GET /api/v1/cells/{cell}/policy` and `PUT
+  /api/v1/cells/{cell}/policy`: `policy` is the six fields of the policy
+  — `write` (`off`, `propose`, `confirm` or `auto`), `reviewer`,
+  `min_confidence`, `kinds`, `allow_supersede` (`none`, `inferred` or
+  `any`), `max_auto_per_hour` — each optional and nullable. The GET
+  answers the engine's reading: all six are there, and `reviewer` is
+  `null` when there is none. The PUT takes the same six in its body, each
+  optional, and `null` takes the field away; it answers the document as
+  it stands — the fields it holds, and only those, as `policy set --json`
+  prints them. An unknown field and an empty body are still `400`, with
+  the CLI's own words.
+- `GET /api/v1/models`: `models` is a list of `{ id, model_id, dim,
+  max_tokens, bytes, downloaded, state }`, as `model list --json`.
+- `GET /api/v1/grants`: `grants` is the concessions by id — `{ id,
+  subject, actor, cell, actions, in_force, tracts, answers, note }`, each
+  tract `{ from, until, actions, cells }`, where `cells` is `*` for every
+  cell, a cell's name for one, or `{ "except": [...] }` for every cell
+  but these; `queue` is the open requests — `{ id, subject, cell,
+  actions, until, note, at, closed }`, `closed` being `null` while one
+  waits; `tools` is the tools linked — `{ id, label, actor, source,
+  client, oauth_grant }`. As `grants list --json`, `grants queue --json`
+  and `grants tools --json` print them. A subject and an action are the
+  registry's own words, strings: `tool:<id>`, `host:*` or a label;
+  `read`, `propose`, `write`, `delete`.
+
+What stays any JSON, because it is free by nature: the `entry` of an
+assistant (whatever the client's file holds), and the `review` of a
+proposal and of a decision.
+
+**`GET /api/v1/assistants`** says which entries point at the root served.
+A client that holds an entry carries `root`: `served` when the entry
+points at the root this server serves, `another` when it points
+elsewhere. An entry points at the root its `--root` names, else at the
+default one — so, on a computer whose entries all name another memory,
+the app counts none of them as connected to this one.
+`connect --status --json` never carries `root`: the terminal knows its
+own root.
+
+## The policy changes from a human surface only
+
+`PUT /api/v1/cells/{cell}/policy` is the one way the policy changes from
+the app. Each field of the body goes on top of the document, as
+`engramma policy set` does; `null` takes a field away. The operation is
+written on the cell, signed `user@app`. The policy is never changed
+from MCP, never from a tool, never from a remote page (DESIGN § 8.5).
+
+## The limits of this phase
+
+- **One cell per server.** `serve` opens the one cell `--cell` names;
+  any other name in a path is `404`, `no such cell`. A stranger hears of
+  no cell at all.
+- **No signature of the tools yet.** The requests of the tools (RFC
+  9421) arrive with v0.7.1-b. Today every request without the person's
+  session is `401`, the `person-or-tool` reads included.
+- **No always-on service.** See *Start it*.
+- **The search of the present does not list a faded fact.** A
+  superseded note is not among the hits of `search` now: it is read by
+  id (`GET …/notes/{id}`, marked by its `status`), or found again with
+  `at`. The note read by id carries the link to the one that corrected
+  it — `superseded_by`, the engine's `Cell::superseded_by(id)`: the
+  newest living correction when more than one stands, and `null` when
+  the note that did is no longer a living one — quarantined or deleted.
+- **The bulk revert is signed `user@bulk-revert`.** For real,
+  `POST …/decisions/revert` undoes many decisions in one operation and
+  the engine fixes that actor; the single revert, `POST
+  …/decisions/{op}/revert`, is signed `user@app`, as the decision and
+  the restore are. With `dry_run` nothing moves, and the report says
+  what would happen.
+- **The acts of the grants carry no actor today.** A restriction, a
+  revocation, a grant and a denial are signed by the **device** (`by`
+  in the answer): the terminal or the app is only where the person
+  asked. The phase of the grants per actor will record who acts —
+  `actor` inside the signed bytes.
+- **`GET …/notes` reads the notes one by one.** The engine has no bulk
+  listing: the route walks the ids and reads each note until the page
+  is full and one more passes the filters. Linear in the notes of the
+  cell when few pass the filters; fine for a personal memory, and worth
+  an engine read the day it is not.

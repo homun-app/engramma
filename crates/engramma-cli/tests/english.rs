@@ -5,8 +5,10 @@
 //! its definition of done. ONE session walks every surface that prints
 //! words: the human output of each subcommand, the errors with their exit
 //! codes, the prose of `--json`, the review page, the MCP server (stdio
-//! and HTTP), the OAuth pages. Nothing is translated here: the test is RED
-//! on `a5a61f2` by design and turns green when F2 is done.
+//! and HTTP), the OAuth pages — and, since v0.7.1, what `serve` and `app`
+//! say, with everything the server answers (`serve_and_app`). Nothing is
+//! translated here: the test is RED on `a5a61f2` by design and turns
+//! green when F2 is done.
 //!
 //! What counts as Italian is a list of markers, each a word (or a root) the
 //! English language does not have. The list is minimal, and it covers every
@@ -29,7 +31,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-use engramma_core::cell::proposals::{ProposalInput, ProposalMode, ProposeContext};
+use engramma_core::cell::proposals::{
+    DecisionAction, DecisionInput, ProposalInput, ProposalMode, ProposeContext,
+};
 use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::{Cell, Confidence, NotePatch, Status};
 
@@ -1262,13 +1266,10 @@ fn free_port() -> u16 {
 }
 
 /// The agent that follows no redirect and turns no status into an error:
-/// every answer is read as it comes.
+/// every answer is read as it comes. It is the suites' loopback agent
+/// (`common::loopback_agent`).
 fn still() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .new_agent()
+    common::loopback_agent()
 }
 
 /// An answer as the gate reads it: the status, the Location if any, the body.
@@ -1284,6 +1285,19 @@ fn reply(mut r: ureq::http::Response<ureq::Body>) -> Reply {
     (r.status().as_u16(), location, body)
 }
 
+/// The way in of `serve`, once: the status, and the whole `Set-Cookie`
+/// the answer sets — a fresh secret there, never the token of the address.
+fn let_in(agent: &ureq::Agent, url: &str) -> (u16, String) {
+    let r = agent.get(url).call().unwrap(/* t */);
+    let set = r
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    (r.status().as_u16(), set)
+}
+
 fn get(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)]) -> Reply {
     let mut req = agent.get(url);
     for (name, value) in headers {
@@ -1294,6 +1308,15 @@ fn get(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)]) -> Reply {
 
 fn post(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &str) -> Reply {
     let mut req = agent.post(url);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
+    }
+    reply(req.send(body.as_bytes()).unwrap(/* t */))
+}
+
+/// v0.7.1: a PUT with a body of its own — the policy is written this way.
+fn put_body(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+    let mut req = agent.put(url);
     for (name, value) in headers {
         req = req.header(*name, *value);
     }
@@ -2261,6 +2284,698 @@ fn cli_update(gate: &mut Gate, root: &Path) {
     );
 }
 
+// ---------------------------------------------------------------------------
+// serve and app (v0.7.1)
+// ---------------------------------------------------------------------------
+
+/// How long a command of this walk that is meant to end has to end.
+const ENDS: Duration = Duration::from_secs(10);
+
+/// One command of the CLI on the session's root, under a HOME of the
+/// gate's: the hand of the session, for a command at a time — so the gate
+/// itself stays free, in between, for what the server answers. Unlike
+/// `cli`, it ends or it is killed: while the first server is healthy a
+/// second `serve` refuses and `app` reuses it, but if that server died or
+/// is wedged each becomes a server itself and never ends — and the gate
+/// must fail then, with what the child said, not hang on it.
+fn with_home(
+    gate: &mut Gate,
+    root: &Path,
+    home: &str,
+    surface: &str,
+    args: &[&str],
+    code: i32,
+) -> Output {
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--root").arg(root).args(args).env("HOME", home);
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap(/* t */);
+    // both pipes are read on threads of their own: a full one must never
+    // hold the child back, and they are only joined once it is gone
+    let read = |pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut pipe = pipe;
+            let mut taken = Vec::new();
+            let _ = pipe.read_to_end(&mut taken);
+            taken
+        })
+    };
+    let out = read(Box::new(child.stdout.take().unwrap(/* t */)));
+    let err = read(Box::new(child.stderr.take().unwrap(/* t */)));
+    let until = std::time::Instant::now() + ENDS;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap(/* t */) {
+            break Some(status);
+        }
+        if std::time::Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stdout = out.join().unwrap(/* t */);
+    let stderr = err.join().unwrap(/* t */);
+    let status = status.unwrap_or_else(|| {
+        panic!(
+            "`{surface}` did not end within {ENDS:?}, and was killed: a server is healthy \
+             only while the one before it is\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr),
+        )
+    });
+    let out = Output {
+        status,
+        stdout,
+        stderr,
+    };
+    let mut s = Session { root, gate };
+    s.read(surface, &out, code);
+    out
+}
+
+/// v0.7.1: `engramma serve` and `engramma app` — what the two say, and
+/// what the server answers: the way in and its refusals, the API behind
+/// it with the guards of a write, the fence, the mint, the memory and
+/// its decisions — and, in `other_sections`, the rest of the app. The
+/// root is the session's, read after `cli_devices`: its device list
+/// names this device, so `capabilities` says that name and not the
+/// computer's own. Every child gets the HOME of `connect`, a folder of
+/// the gate's.
+fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
+    let home = dir.join("nobody").join("home");
+    std::fs::create_dir_all(&home).unwrap(/* t */);
+    let home = home.to_str().unwrap(/* t */).to_string();
+
+    // through the CLI: the loopback only — nothing is bound
+    let refused = with_home(
+        gate,
+        root,
+        &home,
+        "serve --listen 0.0.0.0",
+        &["serve", "--listen", "0.0.0.0"],
+        2,
+    );
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("loopback"), "the usage error: {said}");
+    assert!(refused.stdout.is_empty(), "nothing was bound: {said}");
+
+    // the server: the way in on the first line of stdout, its stderr in a
+    // file that the stop reads
+    // v0.7.1: the other sections of the app — grants, devices, assistants,
+    // settings, updates — are read on the same server (`other_sections`).
+    // Their fixtures: a
+    // client on the computer (an entry whose binary is gone), and a
+    // `reviewers.yaml` with both kinds of reviewer. The updates are read
+    // with the check off: this server never finds the network (never
+    // GitHub from a proof), and its answer says why there is no `latest`.
+    let cursor = Path::new(&home).join(".cursor");
+    std::fs::create_dir_all(&cursor).unwrap(/* t */);
+    std::fs::write(
+        cursor.join("mcp.json"),
+        r#"{"mcpServers":{"engramma":{"command":"/gone/place/engramma","args":["mcp","--cells","default"]}}}"#,
+    )
+    .unwrap(/* t */);
+    std::fs::write(
+        root.join("reviewers.yaml"),
+        "reviewers:\n  gate:\n    command:\n      argv: [\"/bin/true\"]\n  cloud:\n    openai:\n      \
+         base_url: http://127.0.0.1:9/v1\n      model: a-model\n      api_key_env: ENGRAMMA_GATE_KEY\n",
+    )
+    .unwrap(/* t */);
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--root")
+        .arg(root)
+        .args(["serve"])
+        .env("HOME", &home)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1");
+    // v0.7.1: a decision whose content was purged — the registry forgot it
+    // with the note; by its whole id the engine still answers
+    let purged = propose(
+        root,
+        "Alan Turing worked at Bletchley Park.",
+        ProposalMode::New,
+        None,
+        None,
+    );
+    let purged_op = {
+        let cell = open(root);
+        let op = cell
+            .decide(
+                &ulid(&purged),
+                &DecisionInput {
+                    action: DecisionAction::Accept { edited: None },
+                    reason: None,
+                    review: None,
+                },
+                "cli",
+            )
+            .unwrap(/* t */);
+        cell.purge(&ulid(&purged), "a test", "cli").unwrap(/* t */);
+        op
+    };
+    let server = Server::spawn(&mut cmd, dir, "serve", false);
+    let banner = server.line();
+    gate.text("serve · stdout (the banner)", &banner);
+    let at = banner
+        .find("http://")
+        .expect(/* t */ "the address on the banner");
+    let address = &banner[at + "http://".len()..];
+    let (origin, rest) = address.split_once('/').unwrap_or((address, ""));
+    let token = rest.split("token=").nth(1).unwrap_or_default().to_string();
+    assert!(
+        rest.starts_with("enter?token=") && token.len() == 64,
+        "the way in: {banner}"
+    );
+    let port: u16 = origin
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_default();
+    let base = format!("http://{origin}");
+    let agent = still();
+
+    // through the CLI, the server running: one server for a root, and
+    // `app` finding it
+    let second = with_home(gate, root, &home, "serve (a second one)", &["serve"], 1);
+    let refusal = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        refusal.contains(&format!("already serving this root at {base}/")),
+        "{refusal}"
+    );
+    let app = with_home(
+        gate,
+        root,
+        &home,
+        "app --no-open (a server is running)",
+        &["app", "--no-open"],
+        0,
+    );
+    let printed = String::from_utf8_lossy(&app.stdout);
+    let said = String::from_utf8_lossy(&app.stderr);
+    let entry = format!("app: {base}/enter?token=");
+    assert!(
+        printed.trim().starts_with(&entry),
+        "the way in `app` prints: {printed}"
+    );
+    // v0.7.1: a binary built WITH the interface says nothing on stderr —
+    // `--no-open` keeps the browser closed; one built without it says
+    // where the API is. The truth is the one `app` itself branches on
+    if common::carries_the_interface() {
+        assert!(
+            said.trim().is_empty(),
+            "with the interface, `app` says nothing on stderr: {said}"
+        );
+    } else {
+        assert_eq!(
+            said.trim(),
+            format!("this build has no app interface: the API is at {base}/api/v1"),
+            "what `app` says on stderr"
+        );
+    }
+    // and that way in is a real one: the status, and the cookie under its
+    // own name — never nothing, which the gate would pass over unseen
+    let (status, set) = let_in(&agent, printed.trim().strip_prefix("app: ").unwrap(/* t */));
+    assert_eq!(status, 303, "the way in `app` prints: {set}");
+    assert!(
+        set.starts_with(&format!("engramma_app_{port}=")),
+        "the cookie of the way in `app` prints: {set}"
+    );
+    gate.text("app · the way in it prints (Set-Cookie)", &set);
+
+    // the way in of the banner: refused without a token, and with a wrong one
+    let (status, _, body) = get(&agent, &format!("{base}/enter"), &[]);
+    assert_eq!(status, 401, "no token: {body}");
+    gate.text("serve · the entry without a token", &body);
+    let wrong = format!("{base}/enter?token={}", "0".repeat(64));
+    let (status, _, body) = get(&agent, &wrong, &[]);
+    assert_eq!(status, 401, "a wrong token: {body}");
+    gate.text("serve · the entry with a wrong token", &body);
+
+    // …and good once: the first time it becomes the cookie, a secret of its own
+    let (status, set) = let_in(&agent, &banner[at..]);
+    assert_eq!(status, 303, "the address of the banner: {set}");
+    gate.text("serve · the entry, the first time (Set-Cookie)", &set);
+    let name = format!("engramma_app_{port}=");
+    let secret = set
+        .strip_prefix(&name)
+        .and_then(|rest| rest.split(';').next())
+        .expect(/* t */ "the cookie of a session");
+    let cookie = format!("{name}{secret}");
+    // the second time it is spent
+    let (status, _, body) = get(&agent, &banner[at..], &[]);
+    assert_eq!(status, 401, "a token already used: {body}");
+    gate.text("serve · the entry, a second time", &body);
+
+    // the API: nothing without the cookie, everything with it
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/capabilities"), &[]);
+    assert_eq!(status, 401, "no cookie: {body}");
+    gate.text("serve · capabilities without the cookie", &body);
+    let with_cookie = [("Cookie", cookie.as_str())];
+    // v0.7.1: the interface of the app, when the binary carries it — the
+    // page the way in leads to, and a route of it, read through the gate:
+    // it declares lang="en", and what a browser shows of it is English
+    if common::carries_the_interface() {
+        for path in ["/", "/queue"] {
+            let (status, _, body) = get(&agent, &format!("{base}{path}"), &with_cookie);
+            assert_eq!(status, 200, "the interface at {path}: {body}");
+            gate.html(&format!("serve · the app at {path}"), &body);
+        }
+    }
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/capabilities"), &with_cookie);
+    assert_eq!(status, 200, "{body}");
+    gate.text("serve · capabilities", &body);
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/session"), &with_cookie);
+    assert_eq!(status, 200, "{body}");
+    gate.text("serve · the session", &body);
+    // what every write of this session repeats
+    let csrf: String = serde_json::from_str::<serde_json::Value>(&body).unwrap(/* t */)["csrf"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+
+    // a write, four ways: each guard of the person in turn. One way it is
+    // refused: what it carries, and the guard that says no
+    struct Refused<'a> {
+        how: &'a str,
+        headers: Vec<(&'a str, &'a str)>,
+        guard: &'a str,
+    }
+    let own = format!("http://{origin}");
+    let json = ("Content-Type", "application/json");
+    let decision =
+        format!("{base}/api/v1/cells/default/proposals/01AAAAAAAAAAAAAAAAAAAAAAAA/decision");
+    let refused = [
+        Refused {
+            how: "without Origin",
+            headers: vec![("Cookie", &cookie), ("X-Engramma-CSRF", &csrf), json],
+            guard: "Missing or foreign Origin",
+        },
+        Refused {
+            how: "with a foreign Origin",
+            headers: vec![
+                ("Cookie", &cookie),
+                ("Origin", "https://evil.example"),
+                ("X-Engramma-CSRF", &csrf),
+                json,
+            ],
+            guard: "Missing or foreign Origin",
+        },
+        Refused {
+            how: "without the CSRF header",
+            headers: vec![("Cookie", &cookie), ("Origin", &own), json],
+            guard: "Invalid CSRF token",
+        },
+        Refused {
+            how: "not as JSON",
+            headers: vec![
+                ("Cookie", &cookie),
+                ("Origin", &own),
+                ("X-Engramma-CSRF", &csrf),
+                ("Content-Type", "text/plain"),
+            ],
+            guard: "A write takes a JSON body",
+        },
+    ];
+    for case in &refused {
+        let (status, _, body) = post(&agent, &decision, &case.headers, "{}");
+        assert_eq!(status, 403, "a write, {}: {body}", case.how);
+        assert!(body.contains(case.guard), "a write, {}: {body}", case.how);
+        gate.text(&format!("serve · a write, {}", case.how), &body);
+    }
+
+    // under the API: a path that is not there, and a write on a route
+    // that takes reads only
+    let (status, _, body) = get(&agent, &format!("{base}/api/v1/nope"), &with_cookie);
+    assert_eq!(status, 404, "{body}");
+    gate.text("serve · a path of the API that is not there", &body);
+    let (status, _, body) = post(
+        &agent,
+        &format!("{base}/api/v1/session"),
+        &[
+            ("Cookie", &cookie),
+            ("Origin", &own),
+            ("X-Engramma-CSRF", &csrf),
+            json,
+        ],
+        "{}",
+    );
+    assert_eq!(status, 405, "{body}");
+    gate.text("serve · a write on a route that takes reads", &body);
+
+    // the fence: a lying Host is answered before anything runs
+    let (status, body) = raw(
+        port,
+        &format!(
+            "GET /api/v1/capabilities HTTP/1.1\r\nHost: evil.example:{port}\r\n\
+             Connection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(status, 403, "{body}");
+    gate.text("serve · a lying Host", &body);
+
+    // the mint: nothing without the bearer, or with a wrong one…
+    let mint = format!("{base}/mint");
+    let (status, _, body) = post(&agent, &mint, &[], "");
+    assert_eq!(status, 401, "no bearer: {body}");
+    gate.text("serve · the mint without the bearer", &body);
+    let (status, _, body) = post(
+        &agent,
+        &mint,
+        &[("Authorization", &format!("Bearer {}", "0".repeat(64)))],
+        "",
+    );
+    assert_eq!(status, 401, "a wrong bearer: {body}");
+    gate.text("serve · the mint with a wrong bearer", &body);
+
+    // …and a fresh way in with the secret of the file
+    let file = std::fs::read(root.join("serve.json")).unwrap(/* t */);
+    let bearer: String =
+        serde_json::from_slice::<serde_json::Value>(&file).unwrap(/* t */)
+        ["mint_secret"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+    let (status, _, body) = post(
+        &agent,
+        &mint,
+        &[("Authorization", &format!("Bearer {bearer}"))],
+        "",
+    );
+    assert_eq!(status, 200, "{body}");
+    gate.text("serve · the mint", &body);
+
+    // v0.7.1: the memory and its decisions — the routes under the cell
+    // this server serves, each read once and each refusal once. A fresh
+    // proposal is decided here: taken, then refused a second time.
+    let queued = propose(
+        root,
+        "Claudio skis in the Dolomites.",
+        ProposalMode::New,
+        None,
+        Some("the user asked on the phone"),
+    );
+    let memory = format!("{base}/api/v1/cells/default");
+    let read = |gate: &mut Gate, what: &str, path: &str, status: u16| {
+        let (got, _, body) = get(&agent, &format!("{memory}{path}"), &with_cookie);
+        assert_eq!(got, status, "serve · {what}: {body}");
+        gate.text(&format!("serve · {what}"), &body);
+    };
+    for (what, path, status) in [
+        ("the overview", "/overview", 200),
+        ("the islands", "/islands", 200),
+        ("the proposals", "/proposals", 200),
+        ("the notes", "/notes?limit=2", 200),
+        ("a search", "/search?q=compiler", 200),
+        ("a search the engine cannot use", "/search?q=%21%21%21", 400),
+        ("the neighbors", "/neighbors?entity=Ada&depth=2", 200),
+        (
+            "the neighbors, too deep",
+            "/neighbors?entity=Ada&depth=9",
+            400,
+        ),
+        ("the timeline", "/timeline?entity=Ada", 200),
+        ("the tags", "/tags", 200),
+        ("the decisions", "/decisions", 200),
+        (
+            "the decisions, a date that is not one",
+            "/decisions?since=soon",
+            400,
+        ),
+    ] {
+        read(gate, what, path, status);
+    }
+    let (status, _, body) = get(&agent, &format!("{memory}/notes/{queued}"), &with_cookie);
+    assert_eq!(status, 200, "serve · a note: {body}");
+    gate.text("serve · a note", &body);
+    let (status, _, body) = get(
+        &agent,
+        &format!("{base}/api/v1/cells/ricette/proposals"),
+        &with_cookie,
+    );
+    assert_eq!(status, 404, "serve · another cell: {body}");
+    gate.text("serve · another cell", &body);
+
+    // a decision: a body cut in the middle, then taken, then refused twice
+    let decide = format!("{memory}/proposals/{queued}/decision");
+    let write: [(&str, &str); 4] = [
+        ("Cookie", &cookie),
+        ("Origin", &own),
+        ("X-Engramma-CSRF", &csrf),
+        json,
+    ];
+    let (status, _, body) = post(&agent, &decide, &write, "{\"decision\": ");
+    assert_eq!(status, 400, "serve · a malformed body: {body}");
+    gate.text("serve · a malformed body", &body);
+    let (status, _, body) = post(
+        &agent,
+        &decide,
+        &write,
+        "{\"decision\":\"accept\",\"reason\":\"the person said so\"}",
+    );
+    assert_eq!(status, 200, "serve · a decision, taken: {body}");
+    gate.text("serve · a decision, taken", &body);
+    let (status, _, body) = post(&agent, &decide, &write, "{\"decision\":\"reject\"}");
+    assert_eq!(status, 409, "serve · a decision, refused twice: {body}");
+    gate.text("serve · a decision, refused twice", &body);
+    // a well-formed id that was never proposed: no such proposal
+    let never = format!("{memory}/proposals/01AAAAAAAAAAAAAAAAAAAAAAAA/decision");
+    let (status, _, body) = post(&agent, &never, &write, "{\"decision\":\"accept\"}");
+    assert_eq!(status, 404, "serve · a proposal that never existed: {body}");
+    gate.text("serve · a proposal that never existed", &body);
+    // …and a decision that never existed, by its whole id: no such decision
+    let never_a_decision = format!("{memory}/decisions/01AAAAAAAAAAAAAAAAAAAAAAAA/revert");
+    let (status, _, body) = post(
+        &agent,
+        &never_a_decision,
+        &write,
+        "{\"reason\":\"a change of mind\"}",
+    );
+    assert_eq!(status, 404, "serve · a decision that never existed: {body}");
+    gate.text("serve · a decision that never existed", &body);
+    read(gate, "the decisions, after", "/decisions", 200);
+    read(gate, "the proposals, after", "/proposals", 200);
+    // a decision whose content was purged: by its whole id the engine
+    // still answers `purged` — the registry forgot it, the engine did not
+    let (status, _, body) = post(
+        &agent,
+        &format!("{memory}/decisions/{purged_op}/revert"),
+        &write,
+        "{\"reason\":\"a change of mind\"}",
+    );
+    assert_eq!(status, 200, "serve · a revert of a purged decision: {body}");
+    gate.text("serve · a revert of a purged decision", &body);
+
+    // v0.7.1: the other sections of the app, on this server
+    other_sections(gate, root, &home, &base, &agent, &cookie, &csrf);
+
+    // what the server itself said on stderr, read at its clean stop — a
+    // clean one: the file that said it is there goes with it
+    drop(agent);
+    server.stop(gate, "serve · stderr");
+    assert!(
+        !root.join("serve.json").exists(),
+        "the file goes with the server on a clean stop"
+    );
+
+    // `app` with no server there: it starts one of its own — the same two
+    // lines — and ends with it
+    let mut cmd = Command::new(BIN);
+    cmd.arg("--root")
+        .arg(root)
+        .args(["app", "--no-open"])
+        .env("HOME", &home);
+    let app = Server::spawn(&mut cmd, dir, "app", false);
+    let err = app.err.clone();
+    let printed = app.line();
+    gate.text("app · stdout (the way in)", &printed);
+    assert!(
+        printed.starts_with("app: http://127.0.0.1:"),
+        "the way in: {printed}"
+    );
+    app.stop(gate, "app · stderr");
+    let said = std::fs::read_to_string(&err).unwrap_or_default();
+    // as above: nothing with the interface inside the binary, where the
+    // API is without it
+    if common::carries_the_interface() {
+        assert!(
+            said.trim().is_empty(),
+            "with the interface, `app` says nothing on stderr: {said}"
+        );
+    } else {
+        assert!(
+            said.trim()
+                .starts_with("this build has no app interface: the API is at http://127.0.0.1:"),
+            "what `app` says on stderr: {said}"
+        );
+    }
+}
+
+/// v0.7.1: the other sections of the app, on the server that
+/// `serve_and_app` has up — grants, devices, assistants, reviewers,
+/// models, the policy, the updates — each answer read through the gate,
+/// and the writes taken once: a request answered, then refused a second
+/// time; a concession that never existed; the policy written, and a
+/// field it does not have. `cookie` and `csrf` are the session's: what
+/// every read and every write of it repeats.
+fn other_sections(
+    gate: &mut Gate,
+    root: &Path,
+    home: &str,
+    base: &str,
+    agent: &ureq::Agent,
+    cookie: &str,
+    csrf: &str,
+) {
+    let with_cookie = [("Cookie", cookie)];
+    let json = ("Content-Type", "application/json");
+    let write: [(&str, &str); 4] = [
+        ("Cookie", cookie),
+        ("Origin", base),
+        ("X-Engramma-CSRF", csrf),
+        json,
+    ];
+
+    // through the CLI, on this root, a request of a tool — the app
+    // answers it
+    let asked = with_home(
+        gate,
+        root,
+        home,
+        "grants request (for the app to answer)",
+        &[
+            "grants",
+            "request",
+            "--tool",
+            "claude",
+            "--on",
+            "default",
+            "--actions",
+            "write",
+            "--json",
+        ],
+        0,
+    );
+    let ask: String = serde_json::from_slice::<serde_json::Value>(&asked.stdout)
+        .unwrap(/* t */)["id"]
+        .as_str()
+        .unwrap(/* t */)
+        .to_string();
+    let access = format!("{base}/api/v1");
+    let read = |gate: &mut Gate, what: &str, path: &str| {
+        let (got, _, body) = get(agent, &format!("{access}{path}"), &with_cookie);
+        assert_eq!(got, 200, "serve · {what}: {body}");
+        gate.text(&format!("serve · {what}"), &body);
+    };
+    for (what, path) in [
+        ("the grants", "/grants"),
+        ("the devices", "/devices"),
+        ("the assistants", "/assistants"),
+        ("the reviewers", "/reviewers"),
+        ("the models", "/models"),
+        ("the policy", "/cells/default/policy"),
+    ] {
+        read(gate, what, path);
+    }
+    // v0.7.1: the OpenAPI document — its description is the API's own
+    // words, read once
+    let (status, _, body) = get(agent, &format!("{access}/openapi.json"), &with_cookie);
+    assert_eq!(status, 200, "serve · the OpenAPI document: {body}");
+    let document: serde_json::Value = serde_json::from_str(&body).unwrap(/* t */);
+    let description = document["info"]["description"].as_str().unwrap_or_default();
+    assert!(!description.is_empty(), "the description of the API");
+    gate.text("serve · the OpenAPI document", description);
+    // the teeth of two of them: a reviewer's key variable is nowhere in the
+    // answer, and a client of the computer is in the assistants
+    let (_, _, body) = get(agent, &format!("{access}/reviewers"), &with_cookie);
+    assert!(
+        !body.contains("ENGRAMMA_GATE_KEY") && body.contains("\"cloud\""),
+        "{body}"
+    );
+    let (_, _, body) = get(agent, &format!("{access}/assistants"), &with_cookie);
+    assert!(
+        body.contains("\"cursor\"") && body.contains("binary_exists\":false"),
+        "{body}"
+    );
+
+    // a request answered: taken, then refused a second time
+    let approve = format!("{access}/asks/{ask}/approve");
+    let (status, _, body) = post(
+        agent,
+        &approve,
+        &write,
+        "{\"note\":\"the person said yes\"}",
+    );
+    assert_eq!(status, 200, "serve · a request, approved: {body}");
+    gate.text("serve · a request, approved", &body);
+    let (status, _, body) = post(agent, &approve, &write, "{}");
+    assert_eq!(status, 400, "serve · a request, approved twice: {body}");
+    gate.text("serve · a request, approved twice", &body);
+    // a concession that never existed
+    let never_a_concession = format!("{access}/grants/01AAAAAAAAAAAAAAAAAAAAAAAA/revoke");
+    let (status, _, body) = post(agent, &never_a_concession, &write, "{}");
+    assert_eq!(
+        status, 404,
+        "serve · a concession that never existed: {body}"
+    );
+    gate.text("serve · a concession that never existed", &body);
+
+    // the policy, written: the document, with the warning of the reviewer
+    // that `reviewers.yaml` has not
+    let (status, _, body) = put_body(
+        agent,
+        &format!("{access}/cells/default/policy"),
+        &write,
+        "{\"write\":\"auto\",\"reviewer\":\"bravo\"}",
+    );
+    assert_eq!(status, 200, "serve · the policy, written: {body}");
+    assert!(
+        body.contains("bravo") && body.contains("reviewers.yaml"),
+        "{body}"
+    );
+    gate.text("serve · the policy, written", &body);
+    // and a field the policy does not have
+    let (status, _, body) = put_body(
+        agent,
+        &format!("{access}/cells/default/policy"),
+        &write,
+        "{\"colour\":\"blue\"}",
+    );
+    assert_eq!(
+        status, 400,
+        "serve · the policy, a field it has not: {body}"
+    );
+    gate.text("serve · the policy, a field it has not", &body);
+
+    // the updates, the check off: the state, and the reason — the words
+    // the app shows for a `latest` that is not there. The changelog of
+    // the version installed is the repository's own history — its older
+    // sections are in Italian — so the gate reads the route's words
+    // without its body, and its first line, which is the route's promise
+    let (status, _, body) = get(agent, &format!("{access}/updates"), &with_cookie);
+    assert_eq!(status, 200, "serve · the updates: {body}");
+    let updates: serde_json::Value = serde_json::from_str(&body).unwrap(/* t */);
+    assert_eq!(updates["state"], "off", "{updates}");
+    assert_eq!(updates["latest"], serde_json::Value::Null, "{updates}");
+    assert_eq!(
+        updates["reason"], "ENGRAMMA_NO_UPDATE_CHECK is set",
+        "why there is no `latest`: {updates}"
+    );
+    let changelog = updates["installed"]["changelog"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        changelog.starts_with("# Changelog\n"),
+        "the changelog of the repository, whole: {changelog:?}"
+    );
+    let mut words = updates.clone();
+    words["installed"]["changelog"] = serde_json::Value::String("# Changelog".into());
+    gate.text("serve · the updates", &words.to_string());
+}
+
 #[test]
 fn everything_a_user_or_a_client_reads_is_english() {
     let dir = common::test_dir();
@@ -2271,5 +2986,6 @@ fn everything_a_user_or_a_client_reads_is_english() {
     mcp_http(&mut gate, dir.path(), &root);
     cli_devices(&mut gate, &root);
     cli_update(&mut gate, &root);
+    serve_and_app(&mut gate, dir.path(), &root);
     gate.finish();
 }

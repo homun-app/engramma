@@ -204,17 +204,24 @@ fn actions_of_words(words: &[String]) -> Result<Vec<Action>, CliError> {
     Ok(out)
 }
 
-/// `--until`: `YYYY-MM-DD` (the end of that day, UTC), `+30d`, `+12h`,
-/// `never`.
-fn parse_until(s: &str) -> Result<Option<u64>, CliError> {
+/// The milliseconds of now, as the registry reads a set — the one clock
+/// of this module and of the API's grants.
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// `--until`, and the `until` of a restriction over the API:
+/// `YYYY-MM-DD` (the end of that day, UTC), `+30d`, `+12h`, `never` —
+/// `None` for `never`, and for nothing.
+pub(crate) fn parse_until(s: &str) -> Result<Option<u64>, CliError> {
     let s = s.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("never") {
         return Ok(None);
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now = now_ms();
     if let Some(rel) = s.strip_prefix('+') {
         let (n, unit) = rel.split_at(rel.len().saturating_sub(1));
         let n: u64 = n
@@ -339,57 +346,204 @@ fn subject_json(s: &Subject, set: &Set) -> (String, Option<String>) {
     }
 }
 
-fn grant_json(g: &engramma_core::grants::Grant, set: &Set, now: u64) -> Value {
+/// v0.7.1: one concession as `grants list --json` prints it, and as the
+/// app reads it (`GET /api/v1/grants`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct GrantOut {
+    /// The concession's id: a ULID.
+    pub id: String,
+    /// Who holds it, as the registry writes a subject: `tool:<id>`,
+    /// `host:*`, or the label of a host actor.
+    pub subject: String,
+    /// The actor the tool signs with (`mcp:<label>`), for a tool's
+    /// concession whose tool is bound; `null` otherwise.
+    pub actor: Option<String>,
+    /// The cell it is on; `null` for every cell.
+    pub cell: Option<String>,
+    /// The actions in force now, as the CLI names them (`read`, `propose`,
+    /// `write`, `delete`); empty when none is.
+    pub actions: Vec<String>,
+    /// Whether a tract is in force now.
+    pub in_force: bool,
+    /// The tracts the restrictions cut it into, from the first: none when
+    /// the concession was ended before it began.
+    pub tracts: Vec<TractOut>,
+    /// The request it answers, when it does.
+    pub answers: Option<String>,
+    /// The note of its `concedi`.
+    pub note: String,
+}
+
+/// v0.7.1: one tract of a concession — in force from `from` until
+/// `until`, with its actions, on its cells.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct TractOut {
+    /// From when: RFC 3339, at the millisecond.
+    pub from: String,
+    /// Until when; `null` for ever.
+    pub until: Option<String>,
+    /// The actions of the tract, as the CLI names them.
+    pub actions: Vec<String>,
+    /// The cells it covers.
+    pub cells: TractCells,
+}
+
+/// The word of the list for every cell.
+const EVERY_CELL: &str = "*";
+
+// v0.7.1: the cells a tract covers, as the list prints them: `*` for
+// every cell; a cell's name for one; `{ "except": [...] }` for every cell
+// but these. Two shapes on the wire, so an untagged enum — and under
+// `untagged` serde prints a unit variant as `null`, where the document
+// types it an object: `Named` carries a word instead. The word of the
+// list for every cell and a cell's name are one variant, so the document
+// says `string` once: a `oneOf` is «exactly one», and two branches of
+// `string` would refuse every string.
+/// The cells a tract covers: `*` for every cell, a cell's name for one,
+/// or every cell but these (`{ "except": [...] }`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+pub(crate) enum TractCells {
+    /// One cell by its name — or every cell, by the word of the list (`*`).
+    #[schema(example = "*")]
+    Named(String),
+    /// Every cell but these.
+    AllExcept {
+        /// The cells it does not cover.
+        except: Vec<String>,
+    },
+}
+
+/// v0.7.1: how a request was closed — `granted`, by a concession that
+/// answers it; `denied`, by a refusal. Nothing while it waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ClosedOut {
+    /// A concession answers it.
+    Granted,
+    /// A refusal closed it.
+    Denied,
+}
+
+/// v0.7.1: one request as `grants queue --json` prints it, and as the app
+/// reads it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct AskOut {
+    /// The request's id: a ULID.
+    pub id: String,
+    /// Who asks, as the registry writes a subject.
+    pub subject: String,
+    /// The cell it is on.
+    pub cell: String,
+    /// What it asks, as the CLI names the actions.
+    pub actions: Vec<String>,
+    /// Until when it asks it; `null` for ever.
+    pub until: Option<String>,
+    /// Why.
+    pub note: String,
+    /// When it was asked: RFC 3339, at the millisecond.
+    pub at: String,
+    /// How it was closed; `null` while it waits.
+    pub closed: Option<ClosedOut>,
+}
+
+/// v0.7.1: one tool linked to the root as `grants tools --json` prints it,
+/// and as the app reads it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct ToolOut {
+    /// The tool's id: `tool:<hex>`.
+    pub id: String,
+    /// The label it was linked under.
+    pub label: String,
+    /// The actor it signs with (`mcp:<label>`), when it is bound;
+    /// `null` otherwise.
+    pub actor: Option<String>,
+    /// How it was linked: `manual`, `oauth`, `stdio`.
+    pub source: String,
+    /// The OAuth client it was approved for, when it was.
+    pub client: Option<String>,
+    /// The OAuth grant it came from, when it did.
+    pub oauth_grant: Option<String>,
+}
+
+/// v0.7.1: the actions in the words of the user.
+fn words_of(actions: &[Action]) -> Vec<String> {
+    actions
+        .iter()
+        .map(|a| word_of_action(*a).to_string())
+        .collect()
+}
+
+/// v0.7.1: a concession as a row of the view — what `grants list --json`
+/// writes and what the app reads.
+fn grant_row(g: &engramma_core::grants::Grant, set: &Set, now: u64) -> GrantOut {
     let (subject, actor) = subject_json(&g.subject, set);
-    json!({
-        "id": g.id,
-        "subject": subject,
-        "actor": actor,
-        "cell": g.cell,
-        "actions": g.actions_at(now, g.cell.as_deref()).map(|a| a.iter().map(|x| word_of_action(*x)).collect::<Vec<_>>()).unwrap_or_default(),
-        "in_force": g.is_in_force_at(now, g.cell.as_deref()),
-        "tracts": g.segments.iter().map(|s| json!({
-            "from": iso(s.start),
-            "until": s.end.map(iso),
-            "actions": s.actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>(),
-            "cells": match &s.scope {
-                Scope::All => json!("*"),
-                Scope::AllExcept(except) => json!({ "except": except }),
-                Scope::Only(c) => json!(c),
-            },
-        })).collect::<Vec<_>>(),
-        "answers": g.answers,
-        "note": g.note,
-    })
+    GrantOut {
+        id: g.id.clone(),
+        subject,
+        actor,
+        cell: g.cell.clone(),
+        actions: words_of(g.actions_at(now, g.cell.as_deref()).unwrap_or_default()),
+        in_force: g.is_in_force_at(now, g.cell.as_deref()),
+        tracts: g
+            .segments
+            .iter()
+            .map(|s| TractOut {
+                from: iso(s.start),
+                until: s.end.map(iso),
+                actions: words_of(&s.actions),
+                cells: match &s.scope {
+                    Scope::All => TractCells::Named(EVERY_CELL.into()),
+                    Scope::AllExcept(except) => TractCells::AllExcept {
+                        except: except.iter().cloned().collect(),
+                    },
+                    Scope::Only(c) => TractCells::Named(c.clone()),
+                },
+            })
+            .collect(),
+        answers: g.answers.clone(),
+        note: g.note.clone(),
+    }
 }
 
-fn ask_json(q: &engramma_core::grants::Ask, set: &Set) -> Value {
+/// v0.7.1: a request as a row of the queue — what `grants queue --json`
+/// writes, and what the app reads.
+fn ask_row(q: &engramma_core::grants::Ask, set: &Set) -> AskOut {
     let (subject, _) = subject_json(&q.subject, set);
-    json!({
-        "id": q.id,
-        "subject": subject,
-        "cell": q.cell,
-        "actions": q.actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>(),
-        "until": q.until_ms.map(iso),
-        "note": q.note,
-        "at": iso(q.at_ms),
-        "closed": match q.closed {
-            None => Value::Null,
-            Some(true) => json!("granted"),
-            Some(false) => json!("denied"),
-        },
-    })
+    AskOut {
+        id: q.id.clone(),
+        subject,
+        cell: q.cell.clone(),
+        actions: words_of(&q.actions),
+        until: q.until_ms.map(iso),
+        note: q.note.clone(),
+        at: iso(q.at_ms),
+        closed: q.closed.map(|granted| {
+            if granted {
+                ClosedOut::Granted
+            } else {
+                ClosedOut::Denied
+            }
+        }),
+    }
 }
 
-fn tool_json(t: &ToolRow, set: &Set) -> Value {
-    json!({
-        "id": t.id,
-        "label": t.label,
-        "actor": set.bindings.iter().rev().find(|b| b.tool == t.id).map(|b| b.actor.clone()),
-        "source": t.source,
-        "client": t.client,
-        "oauth_grant": t.oauth_grant,
-    })
+/// v0.7.1: a tool as a row of the list — what `grants tools --json`
+/// writes, and what the app reads.
+fn tool_row(t: &ToolRow, set: &Set) -> ToolOut {
+    ToolOut {
+        id: t.id.clone(),
+        label: t.label.clone(),
+        actor: set
+            .bindings
+            .iter()
+            .rev()
+            .find(|b| b.tool == t.id)
+            .map(|b| b.actor.clone()),
+        source: t.source.clone(),
+        client: t.client.clone(),
+        oauth_grant: t.oauth_grant.clone(),
+    }
 }
 
 /// `engramma grants …`
@@ -401,16 +555,8 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
     let root = crate::root(cli);
     let key = DeviceKey::load_or_create(&root).map_err(|e| CliError::internal(e.to_string()))?;
     let grants = open_root_grants(&root, &key)?;
-    let set = grants
-        .registry
-        .lock()
-        .map_err(|_| CliError::internal("grants lock poisoned"))?
-        .set()
-        .map_err(CliError::from_registry)?;
-    let now: u64 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let set = set_of(&grants)?;
+    let now = now_ms();
     let json_out = cli.json;
     match action {
         A::List { on, subject } => {
@@ -421,22 +567,23 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             } else {
                 None
             };
-            let mut rows: Vec<Value> = set
+            // v0.7.1: the view is the app's too (`GET /api/v1/grants`):
+            // the filters of the CLI act on its rows
+            let view = grants_view(&root, now)?;
+            let rows: Vec<GrantOut> = view
                 .grants
-                .iter()
-                .filter(|g| {
+                .into_iter()
+                .filter(|r| {
                     cell.as_ref()
-                        .is_none_or(|c| g.cell.as_deref().is_none_or(|gc| gc == c))
+                        .is_none_or(|c| r.cell.as_deref().is_none_or(|gc| gc == c))
                 })
-                .filter(|g| subject.as_ref().is_none_or(|s| s == &g.subject))
-                .map(|g| grant_json(g, &set, now))
+                .filter(|r| subject.as_ref().is_none_or(|s| r.subject == s.wire()))
                 .collect();
-            rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             if json_out {
                 crate::print_json(&json!({
-                    "preset": if set.is_libero_at(now) { "libero" } else { "gestisci" },
+                    "preset": view.preset,
                     "grants": rows,
-                    "queue": set.asks.iter().filter(|q| q.closed.is_none()).map(|q| ask_json(q, &set)).collect::<Vec<_>>(),
+                    "queue": view.queue,
                 }));
             } else {
                 println!(
@@ -450,50 +597,28 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
                 if rows.is_empty() {
                     println!("no concessions");
                 }
-                for r in rows {
-                    let until = r["until"]
-                        .as_str()
-                        .map(|u| format!(" until {u}"))
-                        .unwrap_or_default();
+                for r in &rows {
+                    // no end on the line: the row carries none (its tracts
+                    // do), and the line never said it
                     println!(
-                        "{} {} {} on {}{} [{}]{}",
-                        if r["in_force"].as_bool().unwrap_or(false) {
-                            "*"
-                        } else {
-                            "-"
-                        },
-                        plain(&r["id"]),
-                        plain(&r["subject"]),
-                        r["cell"].as_str().unwrap_or("*"),
-                        until,
-                        r["actions"]
-                            .as_array()
-                            .map(|a| a
-                                .iter()
-                                .filter_map(|x| x.as_str())
-                                .collect::<Vec<_>>()
-                                .join(","))
-                            .unwrap_or_default(),
-                        if r["in_force"].as_bool().unwrap_or(false) {
-                            ""
-                        } else {
-                            " (not in force)"
-                        },
+                        "{} {} {} on {} [{}]{}",
+                        if r.in_force { "*" } else { "-" },
+                        r.id,
+                        r.subject,
+                        r.cell.as_deref().unwrap_or("*"),
+                        r.actions.join(","),
+                        if r.in_force { "" } else { " (not in force)" },
                     );
                 }
-                let open: Vec<_> = set.asks.iter().filter(|q| q.closed.is_none()).collect();
+                let open = &view.queue;
                 if !open.is_empty() {
                     println!("open requests:");
                     for q in open {
                         println!(
                             "  {} {} wants {} on {}",
                             q.id,
-                            subject_json(&q.subject, &set).0,
-                            q.actions
-                                .iter()
-                                .map(|a| word_of_action(*a))
-                                .collect::<Vec<_>>()
-                                .join(","),
+                            q.subject,
+                            q.actions.join(","),
                             q.cell
                         );
                     }
@@ -502,25 +627,20 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             Ok(())
         }
         A::Tools => {
-            let tools = grants
-                .registry
-                .lock()
-                .map_err(|_| CliError::internal("grants lock poisoned"))?
-                .tools()
-                .map_err(CliError::from_registry)?;
-            let rows: Vec<Value> = tools.iter().map(|t| tool_json(t, &set)).collect();
+            // v0.7.1: the same reading the app's `GET /api/v1/grants` answers
+            let rows = grants_view(&root, now)?.tools;
             if json_out {
                 crate::print_json(&json!({ "tools": rows }));
             } else if rows.is_empty() {
                 println!("no tools linked");
             } else {
-                for t in rows {
+                for t in &rows {
                     println!(
                         "{} {} {} ({})",
-                        plain(&t["id"]),
-                        plain(&t["label"]),
-                        t["actor"].as_str().unwrap_or("-"),
-                        plain(&t["source"])
+                        t.id,
+                        t.label,
+                        t.actor.as_deref().unwrap_or("-"),
+                        t.source
                     );
                 }
             }
@@ -575,26 +695,9 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             until,
             note,
         } => {
-            let g = find_grant(&set, grant)?;
-            let actions = if actions.is_empty() {
-                vec![]
-            } else {
-                actions_of_words(actions)?
-            };
-            let until_ms = parse_until(until.as_deref().unwrap_or("never"))?;
-            let (subject, cell) = (g.subject.wire(), g.cell.clone());
-            let act = append(
-                &grants,
-                ActBody::Restringi {
-                    subject,
-                    cell,
-                    grant: Some(g.id.clone()),
-                    actions,
-                    until_ms,
-                    note: note.clone().unwrap_or_default(),
-                },
-            )?;
-            report_act(&act, &set, json_out, "restricted")
+            // v0.7.1: the act is the app's too (`POST /grants/{id}/restrict`)
+            let value = restrict(&root, grant, actions, until.as_deref(), note.as_deref())?;
+            report(&value, json_out)
         }
         A::Revoke {
             target,
@@ -607,38 +710,30 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             let id = target.as_deref().map(str::trim).filter(|id| {
                 ulid::Ulid::from_string(id).is_ok() && set.grants.iter().any(|g| g.id == *id)
             });
-            let act = if let Some(id) = id {
-                let g = find_grant(&set, id)?;
-                append(
-                    &grants,
-                    ActBody::Revoca {
-                        subject: g.subject.wire(),
-                        cell: g.cell.clone(),
-                        grant: Some(g.id.clone()),
-                        note: note.clone().unwrap_or_default(),
-                    },
-                )?
-            } else {
-                if let Some(unknown) = target.as_deref()
-                    && ulid::Ulid::from_string(unknown.trim()).is_ok()
-                {
-                    // a well-formed id that is not in the set: not found
-                    return Err(CliError::not_found(format!(
-                        "no concession `{}` in this root (see `engramma grants list`)",
-                        unknown.trim()
-                    )));
-                }
-                let subject = subject_of(subject, &set)?;
-                append(
-                    &grants,
-                    ActBody::Revoca {
-                        subject: subject.wire(),
-                        cell,
-                        grant: None,
-                        note: note.clone().unwrap_or_default(),
-                    },
-                )?
-            };
+            // v0.7.1: by its id the act is the app's too (`POST /grants/{id}/revoke`)
+            if let Some(id) = id {
+                let value = revoke(&root, id, note.as_deref())?;
+                return report(&value, json_out);
+            }
+            if let Some(unknown) = target.as_deref()
+                && ulid::Ulid::from_string(unknown.trim()).is_ok()
+            {
+                // a well-formed id that is not in the set: not found
+                return Err(CliError::not_found(format!(
+                    "no concession `{}` in this root (see `engramma grants list`)",
+                    unknown.trim()
+                )));
+            }
+            let subject = subject_of(subject, &set)?;
+            let act = append(
+                &grants,
+                ActBody::Revoca {
+                    subject: subject.wire(),
+                    cell,
+                    grant: None,
+                    note: note.clone().unwrap_or_default(),
+                },
+            )?;
             report_act(&act, &set, json_out, "revoked")
         }
         A::Request {
@@ -666,11 +761,11 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
             report_act(&act, &set, json_out, "requested")
         }
         A::Queue => {
-            let rows: Vec<Value> = set
+            let rows: Vec<AskOut> = set
                 .asks
                 .iter()
                 .filter(|q| q.closed.is_none())
-                .map(|q| ask_json(q, &set))
+                .map(|q| ask_row(q, &set))
                 .collect();
             if json_out {
                 crate::print_json(&json!({ "queue": rows }));
@@ -678,69 +773,36 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
                 println!("no open requests");
             } else {
                 for q in rows {
+                    let note = if q.note.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", q.note)
+                    };
                     println!(
                         "{} {} wants {} on {}{}",
-                        plain(&q["id"]),
-                        plain(&q["subject"]),
-                        q["actions"]
-                            .as_array()
-                            .map(|a| a
-                                .iter()
-                                .filter_map(|x| x.as_str())
-                                .collect::<Vec<_>>()
-                                .join(","))
-                            .unwrap_or_default(),
-                        plain(&q["cell"]),
-                        q["note"]
-                            .as_str()
-                            .filter(|n| !n.is_empty())
-                            .map(|n| format!(": {n}"))
-                            .unwrap_or_default()
+                        q.id,
+                        q.subject,
+                        q.actions.join(","),
+                        q.cell,
+                        note
                     );
                 }
             }
             Ok(())
         }
         A::Deny { request, note } => {
-            let q = find_ask(&set, request)?;
-            let act = append(
-                &grants,
-                ActBody::Nega {
-                    grant: q.id.clone(),
-                    note: note.clone().unwrap_or_default(),
-                },
-            )?;
-            report_act(&act, &set, json_out, "denied")
+            // v0.7.1: the act is the app's too (`POST /asks/{id}/deny`)
+            let value = deny_ask(&root, request, note.as_deref())?;
+            report(&value, json_out)
         }
         A::Answer {
             request,
             until,
             note,
         } => {
-            let q = find_ask(&set, request)?;
-            if q.closed.is_some() {
-                return Err(CliError::usage(format!(
-                    "the request {} is already closed",
-                    q.id
-                )));
-            }
-            let until_ms = match parse_until(until.as_deref().unwrap_or("never"))? {
-                Some(u) => Some(u),
-                None => q.until_ms,
-            };
-            let act = append(
-                &grants,
-                ActBody::Concedi {
-                    subject: q.subject.wire(),
-                    cell: Some(q.cell.clone()),
-                    actions: q.actions.clone(),
-                    until_ms,
-                    seen: vec![],
-                    answers: Some(q.id.clone()),
-                    note: note.clone().unwrap_or_default(),
-                },
-            )?;
-            report_act(&act, &set, json_out, "granted")
+            // v0.7.1: the act is the app's too (`POST /asks/{id}/approve`)
+            let value = approve_ask(&root, request, until.as_deref(), note.as_deref())?;
+            report(&value, json_out)
         }
         A::Explain {
             actor,
@@ -826,6 +888,269 @@ fn append(grants: &RootGrants, body: ActBody) -> Result<Act, CliError> {
     Ok(act)
 }
 
+// ---------------------------------------------------------------------------
+// v0.7.1: what does the work, for the CLI and for the app alike
+// ---------------------------------------------------------------------------
+
+/// The registry of a root behind its lock: a lock a thread died holding
+/// is an internal error.
+fn locked(grants: &RootGrants) -> Result<std::sync::MutexGuard<'_, GrantRegistry>, CliError> {
+    grants
+        .registry
+        .lock()
+        .map_err(|_| CliError::internal("grants lock poisoned"))
+}
+
+/// The set of the registry, read under its lock and let go at once — no
+/// lock is held while an act is written.
+fn set_of(grants: &RootGrants) -> Result<Set, CliError> {
+    locked(grants)?.set().map_err(CliError::from_registry)
+}
+
+/// The grants of a root as a look shows them — `grants list --json` and
+/// `GET /api/v1/grants`: the typed rows of today, in one place for the
+/// two — and the schema of that answer in the OpenAPI document (v0.7.1).
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct GrantsView {
+    /// `libero` or `gestisci`: the preset the set is in.
+    pub preset: &'static str,
+    /// The concessions, by id — each as `grants list --json` writes it.
+    pub grants: Vec<GrantOut>,
+    /// The open requests, each as `grants queue --json` writes it.
+    pub queue: Vec<AskOut>,
+    /// The tools linked to the root, each as `grants tools --json` writes it.
+    pub tools: Vec<ToolOut>,
+}
+
+/// v0.7.1: the view of the grants of a root at `now` (ms) — the reading
+/// of `grants list`, of `grants tools` and of the app's grants page.
+///
+/// # Errors
+///
+/// As [`open_root_grants`], and when the registry cannot be read.
+pub(crate) fn grants_view(root: &Path, now: u64) -> Result<GrantsView, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let (set, tools) = {
+        let registry = locked(&grants)?;
+        (
+            registry.set().map_err(CliError::from_registry)?,
+            registry.tools().map_err(CliError::from_registry)?,
+        )
+    };
+    let preset = if set.is_libero_at(now) {
+        "libero"
+    } else {
+        "gestisci"
+    };
+    let mut rows: Vec<GrantOut> = set.grants.iter().map(|g| grant_row(g, &set, now)).collect();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(GrantsView {
+        preset,
+        grants: rows,
+        queue: set
+            .asks
+            .iter()
+            .filter(|q| q.closed.is_none())
+            .map(|q| ask_row(q, &set))
+            .collect(),
+        tools: tools.iter().map(|t| tool_row(t, &set)).collect(),
+    })
+}
+
+/// v0.7.1: an act as JSON — its own facts, as `--json` prints them and as
+/// the API answers them: `{ id, kind, subject, cell, actions, until_ms,
+/// at, by }`. The subject is read off `set` (the actor a tool is bound
+/// to), as the list reads it.
+pub(crate) fn act_json(act: &Act, set: &Set) -> Value {
+    let subject = act.body.subject().map(|s| {
+        subject_json(
+            &Subject::parse(s).unwrap_or(Subject::Host(s.to_string())),
+            set,
+        )
+        .0
+    });
+    json!({
+        "id": act.id,
+        "kind": act.body.kind().as_str(),
+        "subject": subject,
+        "cell": act.body.cell(),
+        "actions": match &act.body {
+            ActBody::Concedi { actions, .. } | ActBody::Restringi { actions, .. } | ActBody::Richiedi { actions, .. } => {
+                actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        },
+        "until_ms": match &act.body {
+            ActBody::Concedi { until_ms, .. } | ActBody::Restringi { until_ms, .. } | ActBody::Richiedi { until_ms, .. } => *until_ms,
+            _ => None,
+        },
+        "at": iso(act.ms()),
+        "by": act.by,
+    })
+}
+
+/// The act with the word of what was done leading — the object the CLI
+/// prints with `--json`, and the API's answer to a write.
+fn done(act: &Act, set: &Set, what: &str) -> Value {
+    let facts = act_json(act, set);
+    let Value::Object(facts) = facts else {
+        return facts;
+    };
+    let mut out = serde_json::Map::new();
+    out.insert("done".into(), json!(what));
+    out.extend(facts);
+    Value::Object(out)
+}
+
+/// What the CLI says of an act that was written: with `--json` the act
+/// whole, else one line.
+fn report(value: &Value, json_out: bool) -> Result<(), CliError> {
+    if json_out {
+        crate::print_json(value);
+    } else {
+        println!(
+            "{}: act {} ({}) at {}",
+            plain(&value["done"]),
+            plain(&value["id"]),
+            plain(&value["kind"]),
+            plain(&value["at"])
+        );
+    }
+    Ok(())
+}
+
+/// v0.7.1: narrow a concession by its id, as `grants restrict` does and as
+/// the app asks: `actions` empty moves the expiry alone; `until` is the
+/// CLI's word for it (`YYYY-MM-DD`, `+30d`, `+12h`, `never`). Never wider:
+/// what the concession does not hold is refused, before anything is
+/// written. Back comes the act as JSON, `done: "restricted"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the concession is not there (3), a word is not an action
+/// or a date (2), the registry refuses or cannot be written.
+pub(crate) fn restrict(
+    root: &Path,
+    grant: &str,
+    actions: &[String],
+    until: Option<&str>,
+    note: Option<&str>,
+) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let g = find_grant(&set, grant)?;
+    let actions = if actions.is_empty() {
+        vec![]
+    } else {
+        actions_of_words(actions)?
+    };
+    let until_ms = parse_until(until.unwrap_or("never"))?;
+    let act = append(
+        &grants,
+        ActBody::Restringi {
+            subject: g.subject.wire(),
+            cell: g.cell.clone(),
+            grant: Some(g.id.clone()),
+            actions,
+            until_ms,
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "restricted"))
+}
+
+/// v0.7.1: end a concession by its id — the by-id way of `grants revoke`,
+/// and the app's. Back comes the act as JSON, `done: "revoked"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the concession is not there (3); the registry refuses or
+/// cannot be written.
+pub(crate) fn revoke(root: &Path, grant: &str, note: Option<&str>) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let g = find_grant(&set, grant)?;
+    let act = append(
+        &grants,
+        ActBody::Revoca {
+            subject: g.subject.wire(),
+            cell: g.cell.clone(),
+            grant: Some(g.id.clone()),
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "revoked"))
+}
+
+/// v0.7.1: grant what a request asked, as `grants answer` does — the
+/// request closes. `until` left out is the request's own end: exactly
+/// what was asked. A request already closed is refused. Back comes the
+/// act as JSON, `done: "granted"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the request is not there (3) or is closed (2); a date
+/// that is not one (2); the registry refuses or cannot be written.
+pub(crate) fn approve_ask(
+    root: &Path,
+    ask: &str,
+    until: Option<&str>,
+    note: Option<&str>,
+) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let q = find_ask(&set, ask)?;
+    if q.closed.is_some() {
+        return Err(CliError::usage(format!(
+            "the request {} is already closed",
+            q.id
+        )));
+    }
+    let until_ms = match parse_until(until.unwrap_or("never"))? {
+        Some(u) => Some(u),
+        None => q.until_ms,
+    };
+    let act = append(
+        &grants,
+        ActBody::Concedi {
+            subject: q.subject.wire(),
+            cell: Some(q.cell.clone()),
+            actions: q.actions.clone(),
+            until_ms,
+            seen: vec![],
+            answers: Some(q.id.clone()),
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "granted"))
+}
+
+/// v0.7.1: say no to a request, as `grants deny` does — the queue closes
+/// it. Back comes the act as JSON, `done: "denied"`.
+///
+/// # Errors
+///
+/// [`CliError`]: the request is not there (3); the registry refuses or
+/// cannot be written.
+pub(crate) fn deny_ask(root: &Path, ask: &str, note: Option<&str>) -> Result<Value, CliError> {
+    let key = DeviceKey::load_or_create(root).map_err(|e| CliError::internal(e.to_string()))?;
+    let grants = open_root_grants(root, &key)?;
+    let set = set_of(&grants)?;
+    let q = find_ask(&set, ask)?;
+    let act = append(
+        &grants,
+        ActBody::Nega {
+            grant: q.id.clone(),
+            note: note.unwrap_or_default().to_string(),
+        },
+    )?;
+    Ok(done(&act, &set, "denied"))
+}
+
 /// v0.7.0: a label that starts with `user:` and is not a person — the
 /// gate of the surfaces refuses it with the three forms of the human class
 /// (`user`, `<something>:user`, `user@<something>`); to the judge it is an
@@ -864,42 +1189,7 @@ fn find_ask(set: &Set, id: &str) -> Result<engramma_core::grants::Ask, CliError>
 }
 
 fn report_act(act: &Act, set: &Set, json_out: bool, what: &str) -> Result<(), CliError> {
-    let subject = act.body.subject().map(|s| {
-        subject_json(
-            &Subject::parse(s).unwrap_or(Subject::Host(s.to_string())),
-            set,
-        )
-        .0
-    });
-    if json_out {
-        crate::print_json(&json!({
-            "done": what,
-            "id": act.id,
-            "kind": act.body.kind().as_str(),
-            "subject": subject,
-            "cell": act.body.cell(),
-            "actions": match &act.body {
-                ActBody::Concedi { actions, .. } | ActBody::Restringi { actions, .. } | ActBody::Richiedi { actions, .. } => {
-                    actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>()
-                }
-                _ => Vec::new(),
-            },
-            "until_ms": match &act.body {
-                ActBody::Concedi { until_ms, .. } | ActBody::Restringi { until_ms, .. } | ActBody::Richiedi { until_ms, .. } => *until_ms,
-                _ => None,
-            },
-            "at": iso(act.ms()),
-            "by": act.by,
-        }));
-    } else {
-        println!(
-            "{what}: act {} ({}) at {}",
-            act.id,
-            act.body.kind().as_str(),
-            iso(act.ms())
-        );
-    }
-    Ok(())
+    report(&done(act, set, what), json_out)
 }
 
 /// v0.7.0 (DESIGN § 8.7): the cells the CLI opens are judged from then on.
@@ -937,6 +1227,331 @@ mod tests {
             updated_at: now,
             extensions: vec![],
         }
+    }
+
+    // ---- v0.7.1: the typed rows of the grants view ----
+
+    /// What `print_json` writes: the value, pretty, and the line's end.
+    fn printed(value: &impl serde::Serialize) -> String {
+        format!("{}\n", serde_json::to_string_pretty(value).unwrap(/* t */))
+    }
+
+    /// The concession as `grants list --json` wrote it the day before the
+    /// rows were typed — its `json!`, verbatim: the oracle of `grant_row`.
+    fn grant_json_before(g: &engramma_core::grants::Grant, set: &Set, now: u64) -> Value {
+        let (subject, actor) = subject_json(&g.subject, set);
+        json!({
+            "id": g.id,
+            "subject": subject,
+            "actor": actor,
+            "cell": g.cell,
+            "actions": g.actions_at(now, g.cell.as_deref()).map(|a| a.iter().map(|x| word_of_action(*x)).collect::<Vec<_>>()).unwrap_or_default(),
+            "in_force": g.is_in_force_at(now, g.cell.as_deref()),
+            "tracts": g.segments.iter().map(|s| json!({
+                "from": iso(s.start),
+                "until": s.end.map(iso),
+                "actions": s.actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>(),
+                "cells": match &s.scope {
+                    Scope::All => json!("*"),
+                    Scope::AllExcept(except) => json!({ "except": except }),
+                    Scope::Only(c) => json!(c),
+                },
+            })).collect::<Vec<_>>(),
+            "answers": g.answers,
+            "note": g.note,
+        })
+    }
+
+    /// The request as `grants queue --json` wrote it — its `json!`, verbatim.
+    fn ask_json_before(q: &engramma_core::grants::Ask, set: &Set) -> Value {
+        let (subject, _) = subject_json(&q.subject, set);
+        json!({
+            "id": q.id,
+            "subject": subject,
+            "cell": q.cell,
+            "actions": q.actions.iter().map(|a| word_of_action(*a)).collect::<Vec<_>>(),
+            "until": q.until_ms.map(iso),
+            "note": q.note,
+            "at": iso(q.at_ms),
+            "closed": match q.closed {
+                None => Value::Null,
+                Some(true) => json!("granted"),
+                Some(false) => json!("denied"),
+            },
+        })
+    }
+
+    /// The tool as `grants tools --json` wrote it — its `json!`, verbatim.
+    fn tool_json_before(t: &ToolRow, set: &Set) -> Value {
+        json!({
+            "id": t.id,
+            "label": t.label,
+            "actor": set.bindings.iter().rev().find(|b| b.tool == t.id).map(|b| b.actor.clone()),
+            "source": t.source,
+            "client": t.client,
+            "oauth_grant": t.oauth_grant,
+        })
+    }
+
+    /// v0.7.1: the three rows of the grants view are structs now, and each
+    /// prints what its `json!` printed — the same keys, in the same order,
+    /// byte for byte: every way a tract names its cells, a concession in
+    /// force and one nothing built any more, a request that waits and the
+    /// two ways one closes, a tool bound and one that is not.
+    ///
+    /// This is a MIGRATION guard, not furniture: the `*_json_before` below
+    /// are the implementation of the day before, verbatim. The day a row
+    /// changes on purpose, this goes with it — its `json!` is replaced by
+    /// the literal of that day (the instants are fixed, so literals are
+    /// exact), or the test is dropped; it is never edited in lockstep with
+    /// the row, which would compare the implementation with its copy.
+    #[test]
+    fn the_grants_rows_print_the_json_they_always_did() {
+        use engramma_core::grants::{Binding, Grant, Segment};
+        use std::collections::BTreeSet;
+
+        let set = Set {
+            bindings: vec![Binding {
+                tool: "tool:aa11".into(),
+                actor: "mcp:claude".into(),
+                label: "claude".into(),
+                start: 0,
+            }],
+            ..Set::default()
+        };
+        let hour = 3_600_000_u64;
+        let (start, cut, end) = (
+            1_700_000_000_000_u64,
+            1_700_000_000_000 + 24 * hour,
+            1_700_000_000_000 + 48 * hour,
+        );
+        // an hour in: the first tract of each concession is the one in force
+        let now = start + hour;
+        let tract = |start: u64, end: Option<u64>, actions: &[Action], scope: Scope| Segment {
+            start,
+            end,
+            actions: actions.to_vec(),
+            scope,
+        };
+        // every host actor, on every cell, then on one, then on every cell
+        // but two
+        let everywhere = Grant {
+            id: "01M96HRA5HXVPK04EKHPX9ZKP1".into(),
+            subject: Subject::HostAll,
+            cell: None,
+            segments: vec![
+                tract(
+                    start,
+                    Some(cut),
+                    &[
+                        Action::Leggi,
+                        Action::Proponi,
+                        Action::Scrivi,
+                        Action::Cancella,
+                    ],
+                    Scope::All,
+                ),
+                tract(
+                    cut,
+                    Some(end),
+                    &[Action::Leggi],
+                    Scope::Only("default".into()),
+                ),
+                tract(
+                    end,
+                    None,
+                    &[Action::Scrivi],
+                    Scope::AllExcept(BTreeSet::from([
+                        "default".to_string(),
+                        "lavoro".to_string(),
+                    ])),
+                ),
+            ],
+            answers: None,
+            note: "the preset".into(),
+            until_ms: None,
+        };
+        // a tool's, on a cell, for a while: it answers a request
+        let on_cell = Grant {
+            id: "01M96HRA5HXVPK04EKHPX9ZKP2".into(),
+            subject: Subject::Tool("aa11".into()),
+            cell: Some("default".into()),
+            segments: vec![tract(
+                start,
+                Some(cut),
+                &[Action::Leggi, Action::Scrivi],
+                Scope::Only("default".into()),
+            )],
+            answers: Some("01M96HRA5HXVPK04EKHPX9ZKP5".into()),
+            note: "for the weekly import".into(),
+            until_ms: Some(cut),
+        };
+        // revoked before it began: no tract, nothing in force
+        let nothing = Grant {
+            id: "01M96HRA5HXVPK04EKHPX9ZKP3".into(),
+            subject: Subject::Host("homun:story".into()),
+            cell: Some("lavoro".into()),
+            segments: vec![],
+            answers: None,
+            note: String::new(),
+            until_ms: None,
+        };
+        for (grant, said) in [
+            (&everywhere, "everywhere"),
+            (&on_cell, "on a cell"),
+            (&nothing, "nothing left"),
+        ] {
+            assert_eq!(
+                printed(&grant_row(grant, &set, now)),
+                printed(&grant_json_before(grant, &set, now)),
+                "a concession, {said}: byte for byte"
+            );
+        }
+        // and by hand, so the eye sees the three ways a tract names its cells
+        let row = serde_json::to_value(grant_row(&everywhere, &set, now)).unwrap(/* t */);
+        assert_eq!(row["tracts"][0]["cells"], json!("*"), "every cell: {row}");
+        assert_eq!(row["tracts"][1]["cells"], json!("default"), "{row}");
+        assert_eq!(
+            row["tracts"][2]["cells"],
+            json!({ "except": ["default", "lavoro"] }),
+            "every cell but these: {row}"
+        );
+        assert_eq!(
+            (
+                row["actions"].clone(),
+                row["in_force"].clone(),
+                row["actor"].clone()
+            ),
+            (
+                json!(["read", "propose", "write", "delete"]),
+                json!(true),
+                Value::Null
+            ),
+            "in force an hour in, on every cell: {row}"
+        );
+        let row = serde_json::to_value(grant_row(&on_cell, &set, now)).unwrap(/* t */);
+        assert_eq!(
+            (
+                row["actions"].clone(),
+                row["in_force"].clone(),
+                row["actor"].clone(),
+                row["answers"].clone()
+            ),
+            (
+                json!(["read", "write"]),
+                json!(true),
+                json!("mcp:claude"),
+                json!("01M96HRA5HXVPK04EKHPX9ZKP5")
+            ),
+            "the tool's concession, bound to its actor, answering a request: {row}"
+        );
+        let gone = serde_json::to_value(grant_row(&nothing, &set, now)).unwrap(/* t */);
+        assert_eq!(
+            (
+                gone["actions"].clone(),
+                gone["in_force"].clone(),
+                gone["tracts"].clone()
+            ),
+            (json!([]), json!(false), json!([])),
+            "{gone}"
+        );
+
+        // a request that waits, one a concession closed, one a refusal did
+        let asked = engramma_core::grants::Ask {
+            id: "01M96HRA5HXVPK04EKHPX9ZKP5".into(),
+            subject: Subject::Tool("aa11".into()),
+            cell: "default".into(),
+            actions: vec![Action::Cancella],
+            until_ms: Some(cut),
+            note: "the spring cleaning".into(),
+            at_ms: start,
+            closed: None,
+        };
+        let denied = engramma_core::grants::Ask {
+            id: "01M96HRA5HXVPK04EKHPX9ZKP6".into(),
+            subject: Subject::Host("homun:story".into()),
+            cell: "lavoro".into(),
+            actions: vec![Action::Scrivi, Action::Leggi],
+            until_ms: None,
+            note: String::new(),
+            at_ms: start,
+            closed: Some(false),
+        };
+        let granted = engramma_core::grants::Ask {
+            closed: Some(true),
+            ..denied.clone()
+        };
+        for (request, said) in [
+            (&asked, "waiting"),
+            (&granted, "granted"),
+            (&denied, "denied"),
+        ] {
+            assert_eq!(
+                printed(&ask_row(request, &set)),
+                printed(&ask_json_before(request, &set)),
+                "a request, {said}: byte for byte"
+            );
+        }
+        let row = serde_json::to_value(ask_row(&denied, &set)).unwrap(/* t */);
+        assert_eq!(
+            (row["closed"].clone(), row["until"].clone()),
+            (json!("denied"), Value::Null),
+            "{row}"
+        );
+
+        // a tool bound to an actor, and one nobody bound
+        let bound = ToolRow {
+            id: "tool:aa11".into(),
+            label: "claude".into(),
+            source: "manual".into(),
+            client: None,
+            oauth_grant: None,
+            created_hlc: String::new(),
+        };
+        let unbound = ToolRow {
+            id: "tool:bb22".into(),
+            label: "codex".into(),
+            source: "oauth".into(),
+            client: Some("cli_01M96".into()),
+            oauth_grant: Some("01M96HRA5HXVPK04EKHPX9ZKP7".into()),
+            created_hlc: String::new(),
+        };
+        for (tool, said) in [(&bound, "bound"), (&unbound, "unbound")] {
+            assert_eq!(
+                printed(&tool_row(tool, &set)),
+                printed(&tool_json_before(tool, &set)),
+                "a tool, {said}: byte for byte"
+            );
+        }
+        let row = serde_json::to_value(tool_row(&unbound, &set)).unwrap(/* t */);
+        assert_eq!(
+            (
+                row["actor"].clone(),
+                row["source"].clone(),
+                row["client"].clone()
+            ),
+            (Value::Null, json!("oauth"), json!("cli_01M96")),
+            "{row}"
+        );
+
+        // and the view whole: its four keys, in their order, as the three
+        // commands print them — `grants list --json` writes three of them
+        let view = GrantsView {
+            preset: "libero",
+            grants: vec![grant_row(&everywhere, &set, now)],
+            queue: vec![ask_row(&asked, &set)],
+            tools: vec![tool_row(&bound, &set)],
+        };
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(/* t */)
+                .as_object()
+                .unwrap(/* t */)
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["preset", "grants", "queue", "tools"],
+            "the view keeps its keys"
+        );
     }
 
     #[test]

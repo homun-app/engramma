@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The icon of the app: the mark of docs/assets/engramma-lockup-light.svg — the symbol alone, not the word. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 92 92">
+  <path d="M50 12C74 10 90 28 88 52C86 76 70 90 48 88C26 86 10 72 12 50C14 28 28 14 50 12Z" fill="#3a5bd9" />
+  <path d="M33 50Q39.5 58 46 50M54 50Q60.5 58 67 50" stroke="#f4f1ee" stroke-width="5" fill="none" stroke-linecap="round" />
+</svg>

@@ -45,7 +45,9 @@ use serde_json::json;
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
 use clients::{CLIENTS, Client, Container};
-use detect::{Machine, tilde};
+// v0.7.1: the app's assistants route reads the computer through the same machine
+pub(crate) use detect::Machine;
+use detect::tilde;
 use entry::{Entry, NAME, Wanted, shell_word};
 use plan::{Action, Current, Failure, Seen};
 use report::{NotDone, Outcome, Report, Row, shadow_lines};
@@ -668,19 +670,125 @@ fn ask(prompt: &str, default: bool) -> Result<bool, AskError> {
         .map_err(ask_error)
 }
 
-/// `engramma connect --status`: what is connected, with which identity,
-/// whether the entry still points at a binary, what the tool holds.
-fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Result<(), CliError> {
-    let root = crate::root(cli);
-    let version = env!("CARGO_PKG_VERSION");
-    let mut rows = Vec::new();
-    let mut lines = Vec::new();
+/// v0.7.1: one client as `connect --status --json` tells of it — and as
+/// the app reads it (`GET /assistants`): the same thirteen fields, from
+/// the same reading, and from the app's route alone a fourteenth, `root`.
+/// The schema of that answer is in the OpenAPI document.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct StatusRow {
+    /// The client's id (`cursor`).
+    pub id: &'static str,
+    /// Its name (`Cursor`).
+    pub name: &'static str,
+    /// Whether an `engramma` entry is there.
+    pub connected: bool,
+    /// The identity the entry signs with (`mcp:<label>`): `None` for an
+    /// entry of before the identities, or without one.
+    pub identity: Option<String>,
+    /// An entry of before 0.7.0: it carries no `--actor`.
+    pub anonymous: bool,
+    /// Whether the binary the entry starts is there; `None` without an
+    /// entry.
+    pub binary_exists: Option<bool>,
+    /// The entry as the client holds it.
+    pub entry: Option<serde_json::Value>,
+    /// The file the entry is in.
+    pub file: Option<String>,
+    /// `cli` or `file`: how connect writes this client.
+    pub via: &'static str,
+    /// In words: where the entry is, or which CLI writes it.
+    pub how: String,
+    /// What the tool holds on each cell; `None` when there is no registry
+    /// to ask, and for an entry without an identity.
+    pub grants: Option<identity::Holds>,
+    /// Why the file cannot be read, when it cannot.
+    pub error: Option<String>,
+    /// Where else an entry of this client hides.
+    pub also_in: Vec<String>,
+    /// v0.7.1: whether the root the entry points at is the one the server
+    /// asked serves — `served` — or another one, `another`. The app's
+    /// route alone fills it, and only for a client that holds an entry:
+    /// `connect --status --json` never carries it (the terminal knows its
+    /// own root), nor does a row without an entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<EntryRoot>,
+}
+
+/// v0.7.1: whether the root an entry points at is the one `serve` serves.
+/// It is how the app tells the assistants of THIS memory from those of
+/// another root on the same computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EntryRoot {
+    /// The root the server serves: the assistant speaks to this memory.
+    Served,
+    /// Another root: the assistant speaks to another memory.
+    Another,
+}
+
+/// v0.7.1: whether the root `entry` points at is `served`, the root of
+/// the server asked ([`Entry::root`]). The rule of the app's assistants:
+/// an entry is of a root through its `--root`, and without one through
+/// the default root; the two are compared as connect writes a root —
+/// absolute, clean — and canonicalised when both are there, so that a
+/// root reached through a symlink (`/var` is `/private/var` on macOS) is
+/// the root it is. A path that is not there is compared as it is written,
+/// and nothing fails.
+pub(crate) fn points_at(entry: &Entry, served: &Path) -> EntryRoot {
+    let (named, served) = (entry.root(), detect::absolute(served));
+    let same = match (
+        std::fs::canonicalize(&named),
+        std::fs::canonicalize(&served),
+    ) {
+        (Ok(named), Ok(served)) => named == served,
+        _ => named == served,
+    };
+    if same {
+        EntryRoot::Served
+    } else {
+        EntryRoot::Another
+    }
+}
+
+/// v0.7.1: the rows of `connect --status --json` for every client on this
+/// computer — the reading the app's assistants route answers — each with
+/// `root`: whether the client's entry points at `root`, the root the
+/// server asked serves. It reads: no CLI runs, no root is born.
+///
+/// # Errors
+///
+/// [`CliError`] when the registry of the root cannot be read.
+pub(crate) fn status_rows(
+    m: &Machine,
+    root: &Path,
+    cells: &[String],
+) -> Result<Vec<StatusRow>, CliError> {
+    let seen: Vec<Seen> = CLIENTS.iter().filter_map(|c| plan::see(c, m)).collect();
+    Ok(status_of(&seen, m, root, cells, Some(root))?
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect())
+}
+
+/// v0.7.1: the status of the clients `connect` found — for each, its row
+/// and the lines the terminal says of it — from one reading. `served` is
+/// the root of the server asked: given, every row that holds an entry
+/// says whether the entry points at it; the terminal passes `None`, and
+/// its rows say nothing of roots.
+fn status_of(
+    seen: &[Seen],
+    m: &Machine,
+    root: &Path,
+    cells: &[String],
+    served: Option<&Path>,
+) -> Result<Vec<(StatusRow, Vec<String>)>, CliError> {
+    let mut out = Vec::new();
     for s in seen {
         let entry = s.current.entry();
         let actor = entry.and_then(|e| e.actor());
         let anonymous = entry.is_some() && actor.is_none();
         let holds = match &actor {
-            Some(actor) => identity::read_holds(&root, actor, &wanted.cells)?,
+            Some(actor) => identity::read_holds(root, actor, cells)?,
             None => None,
         };
         let gone = entry
@@ -695,21 +803,24 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
         } else {
             "file"
         };
-        rows.push(json!({
-            "id": s.client.id,
-            "name": s.client.name,
-            "connected": s.current.is_there(),
-            "identity": actor,
-            "anonymous": anonymous,
-            "binary_exists": entry.map(|e| e.binary_exists()),
-            "entry": entry.map(Entry::to_json),
-            "file": s.current.at().map(|p| p.display().to_string()),
-            "via": via,
-            "how": s.how(m),
-            "grants": holds,
-            "error": error,
-            "also_in": s.shadows,
-        }));
+        let row = StatusRow {
+            id: s.client.id,
+            name: s.client.name,
+            connected: s.current.is_there(),
+            identity: actor.clone(),
+            anonymous,
+            binary_exists: entry.map(Entry::binary_exists),
+            entry: entry.map(Entry::to_json),
+            file: s.current.at().map(|p| p.display().to_string()),
+            via,
+            how: s.how(m),
+            grants: holds.clone(),
+            error: error.clone(),
+            also_in: s.shadows.clone(),
+            // the root of the entry against the root served: the app's
+            // question, and only the app's route asks it
+            root: served.and_then(|served| entry.map(|entry| points_at(entry, served))),
+        };
         let name = s.client.padded();
         let mark = if unreadable || gone.is_some() {
             "✗"
@@ -741,7 +852,7 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
         } else {
             words.push("not connected".to_string());
         }
-        lines.push(format!("{mark} {name}{}", words.join(" · ")));
+        let mut lines = vec![format!("{mark} {name}{}", words.join(" · "))];
         lines.extend(shadow_lines(
             s.client.name,
             &s.shadows,
@@ -750,6 +861,24 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
                 s.client.program_name().unwrap_or("claude")
             ),
         ));
+        out.push((row, lines));
+    }
+    Ok(out)
+}
+
+/// `engramma connect --status`: what is connected, with which identity,
+/// whether the entry still points at a binary, what the tool holds.
+fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Result<(), CliError> {
+    let root = crate::root(cli);
+    let version = env!("CARGO_PKG_VERSION");
+    // v0.7.1: the rows are the app's too — one reading for the two; the
+    // terminal says nothing of the root an entry points at
+    let told = status_of(seen, m, &root, &wanted.cells, None)?;
+    let mut lines = Vec::new();
+    let mut rows = Vec::with_capacity(told.len());
+    for (row, said) in &told {
+        rows.push(serde_json::to_value(row).map_err(|e| CliError::internal(e.to_string()))?);
+        lines.extend(said.iter().cloned());
     }
     // v0.7.0.1: the version — from the file of the update check when a check
     // completed within the day, asked now otherwise (update.rs). It never
@@ -904,5 +1033,79 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
                 "{client} was not disconnected (the line above says why)"
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An entry that names a root, or names none.
+    fn entry(root: Option<&str>) -> Entry {
+        let mut args = vec!["mcp".to_string()];
+        if let Some(root) = root {
+            args.extend(["--root".to_string(), root.to_string()]);
+        }
+        Entry {
+            command: "/bin/engramma".into(),
+            args,
+        }
+    }
+
+    /// v0.7.1: an entry is of the root served when the root it names is
+    /// that root — the same folder under another name (a symlink) is the
+    /// same root; a root that is not there is compared as it is written;
+    /// and an entry that names no root points at the default one.
+    #[test]
+    fn an_entry_points_at_the_root_served_or_at_another() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let said = |path: &Path| path.to_str().unwrap(/* t */).to_string();
+        let served = dir.path().join("root");
+        std::fs::create_dir_all(&served).unwrap(/* t */);
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&served, &alias).unwrap(/* t */);
+
+        assert_eq!(
+            points_at(&entry(Some(&said(&served))), &served),
+            EntryRoot::Served
+        );
+        // the same folder through a symlink, on either side
+        assert_eq!(
+            points_at(&entry(Some(&said(&alias))), &served),
+            EntryRoot::Served
+        );
+        assert_eq!(
+            points_at(&entry(Some(&said(&served))), &alias),
+            EntryRoot::Served
+        );
+        // a root written with a `.` in it is the root it names
+        let dotted = format!("{}/./root", dir.path().display());
+        assert_eq!(points_at(&entry(Some(&dotted)), &served), EntryRoot::Served);
+        // another root, there or gone
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap(/* t */);
+        assert_eq!(
+            points_at(&entry(Some(&said(&other))), &served),
+            EntryRoot::Another
+        );
+        let gone = dir.path().join("gone");
+        assert_eq!(
+            points_at(&entry(Some(&said(&gone))), &served),
+            EntryRoot::Another
+        );
+        // a root that is not there on either side is compared as written:
+        // the same words are the same root
+        assert_eq!(
+            points_at(&entry(Some(&said(&gone))), &gone),
+            EntryRoot::Served
+        );
+
+        // an entry that names no root points at the default one
+        let default = crate::default_root();
+        assert_eq!(entry(None).root(), default);
+        assert_eq!(points_at(&entry(None), &default), EntryRoot::Served);
     }
 }

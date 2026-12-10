@@ -1,0 +1,185 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<!-- The Embedding model, READ-ONLY in this version: where the models are
+      kept, each one as `model list --json` says of it — its id, the full
+      identifier every vector is stamped with, its dimensions, its size,
+      whether it is on this computer, and the state the served cell gives
+      it —, and the commands of the CLI to download one and to use it. The
+      «download and use» of the design stays with the terminal: the page
+      offers the command, and writes nothing. What the API does not
+      answer, the page does not invent: how many notes carry the vector
+      of a model — the engine says it in the report of `verify` alone.
+      The warnings of a folder of the model root that cannot be read are
+      said, in the server's words. A part of Impostazioni
+      (`sections/Settings.svelte`), which reads the models and hands them
+      here. The ids and the paths are the machine's: they are text. -->
+
+<script lang="ts">
+  import type { components } from '../../api/schema';
+  import { lang, t, tCount } from '../../i18n';
+
+  type Out = components['schemas'];
+
+  interface Props {
+    /** Whether the server serves this part: it is read, and drawn, only then. */
+    served: boolean;
+    /** The models — null until an answer is held. */
+    models: Out['ModelsOut'] | null;
+    /** Whether a good answer is held: the part is drawn then, and stays under an alert. */
+    answered: boolean;
+  }
+
+  let { served, models, answered }: Props = $props();
+
+  /** The size of a model in words — megabytes, or gigabytes from a thousand million —, in the figures of the language. */
+  function sizeInWords(bytes: number): string {
+    const figures = (value: number): string => value.toLocaleString(lang.current, { maximumFractionDigits: 2 });
+    return bytes >= 1_000_000_000
+      ? t('settings.models.size.gb', { n: figures(bytes / 1_000_000_000) })
+      : t('settings.models.size.mb', { n: figures(bytes / 1_000_000) });
+  }
+</script>
+
+{#if !served}
+  <p class="muted">{t('settings.notServed')}</p>
+{:else if answered && models}
+  <p class="muted">{t('settings.models.readOnly')}</p>
+  <p class="where"><span>{t('settings.models.root')}</span> <code dir="auto">{models.model_root}</code></p>
+
+  {#if models.warnings.length > 0}
+    <div class="warnings">
+      <p class="label">{t('settings.models.warnings')}</p>
+      <!-- the server's words, as they are: English, whatever the language of the page -->
+      <ul lang="en">
+        {#each models.warnings as warning, at (at)}
+          <li dir="auto">{warning}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
+  {#if models.models.length === 0}
+    <p>{t('settings.models.none')}</p>
+  {:else}
+    <ul class="models">
+      {#each models.models as model (model.id)}
+        <li>
+          <p class="who"><b dir="auto">{model.id}</b></p>
+          <dl class="facts">
+            <div>
+              <dt>{t('settings.models.identifier')}</dt>
+              <dd><code dir="auto">{model.model_id}</code></dd>
+            </div>
+            <div>
+              <dt>{t('settings.models.vectors')}</dt>
+              <dd dir="auto">{tCount(model.dim, 'settings.models.dimensions')}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.models.bytes')}</dt>
+              <dd dir="auto">{sizeInWords(model.bytes)}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.models.onThisComputer')}</dt>
+              <dd>{model.downloaded ? t('settings.models.downloaded') : t('settings.models.notDownloaded')}</dd>
+            </div>
+            <div>
+              <dt>{t('settings.models.state')}</dt>
+              <dd>
+                {#if model.state}<span lang="en" dir="auto">{model.state}</span>{:else}{t('settings.models.state.none')}{/if}
+              </dd>
+            </div>
+          </dl>
+          <!-- the CLI's own commands: to download it, when it is not there; to use it -->
+          <p class="commands">
+            {#if !model.downloaded}
+              <span><span class="label">{t('settings.models.pull')}</span> <code>engramma model pull {model.id}</code></span>
+            {/if}
+            <span><span class="label">{t('settings.models.use')}</span> <code>engramma model use {model.id}</code></span>
+          </p>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/if}
+
+<style>
+  .where {
+    margin: 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .warnings p {
+    margin: 0 0 2px;
+  }
+  .warnings ul {
+    margin: 0;
+    padding: 0 0 0 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 100%;
+    color: var(--ink);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .models {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .models li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--paper-light);
+    min-width: 0;
+  }
+  .who {
+    margin: 0;
+    font-size: 13.5px;
+    overflow-wrap: anywhere;
+  }
+  .facts {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+  }
+  .facts div {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .facts dt {
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .facts dd {
+    margin: 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  /* the commands to copy: the page's words, then each command in code */
+  .commands {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    font-size: 13px;
+  }
+  .commands code {
+    padding: 2px 8px;
+    border-radius: 7px;
+    background: var(--surface);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+</style>

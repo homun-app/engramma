@@ -1,0 +1,4663 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Engramma — the local API of the app",
+    "description": "The local JSON API of `engramma serve`, for the app. It listens on the loopback only — `http://127.0.0.1:<port>`, or `http://[::1]:<port>` — and this document is served from there: nothing leaves the computer.\n\n**The way in.** `engramma app` prints an entry URL, `GET /enter?token=<64 hex characters>`, good ONCE: opened, it becomes the session cookie `engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent on to a clean address. `POST /mint`, with the `mint_secret` of `serve.json` as the bearer, hands `engramma app` a fresh one. Without the cookie every `/api/…` request is 401 `UNAUTHORIZED`, an unknown path included: nobody hears of this memory before being in.\n\n**A write** — anything but `GET`, `HEAD` and `OPTIONS` — carries three things, or it is 403 `FORBIDDEN`: the request's own `Origin` (`http://` and the very `Host` it was sent to), the `csrf` of `GET /api/v1/session` repeated in the header `X-Engramma-CSRF`, and `Content-Type: application/json`. Every body refuses a key that is not one of its own: 400 `BAD_REQUEST`, and nothing is read or written. A `Host` that is not this server's own loopback address is 403 on every route, a read included. A route that exists, called with a method it does not take, is 405 with the code `NOT_FOUND`.\n\n**One shape for every error:** `{\"error\":{\"code\":<CODE>,\"message\":<English>}}`. The codes: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `ENGINE` (the server could not answer) — and the engine's own on the writes: `NOTE_PURGED`, `STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`. The message says what, in English.\n\n**Who a route is for** is the tag of its operation. `person`: only the person — deciding a proposal, restoring a note, cancelling decisions, the concessions and their requests, the policy of the cell — never asked of a tool. Who signs: the decision, the restore, the single revert and the policy are signed `user@app`; the four acts of the grants are signed by the device; the bulk revert is signed `user@bulk-revert`. `person-or-tool`: a read. Today it is behind the person's session like everything under `/api/v1`; from v0.7.1-b the tools share these routes, each request with the signature of its own key (RFC 9421). `session`: the way in and the mint, outside the API and behind no session of the person's.\n\n**Ids** are ULIDs, **dates** RFC 3339 in UTC, a **day** `YYYY-MM-DD`. The cell of every path under `/api/v1/cells/{cell}` is the one this server serves (`--cell`): any other name is 404. One server, one cell, one data root.",
+    "version": "0.7.1-beta.1"
+  },
+  "paths": {
+    "/api/v1/asks/{id}/approve": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Grant exactly what a request asked",
+        "description": "Its actions and its own end — no other expiry is taken; the request closes. The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"granted\"`.",
+        "operationId": "approve_ask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request's id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "An object, and nothing else: a sequence, a string or a number is 400.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The act's JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is closed already; a body that is not of this one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/asks/{id}/deny": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Say no to a request",
+        "description": "The request closes, and nothing is granted. The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"denied\"`.",
+        "operationId": "deny_ask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request's id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "An object, and nothing else: a sequence, a string or a number is 400.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The act's JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body that is not of this one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistants": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The assistants on this computer, as `connect --status` reads them",
+        "description": "One row per client: who is connected, with which identity, who is found and not connected, and the command to copy. A client that holds an entry carries `root` too: `served` when the entry points at the root this server serves, `another` when it points elsewhere — an entry points at the root its `--root` names, else at the default one. It reads: no file of a client is written, no CLI of theirs runs.",
+        "operationId": "assistants",
+        "responses": {
+          "200": {
+            "description": "The clients.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/capabilities": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "What this server serves",
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "description": "The version of the binary, the sections of the app it answers for, the device it is called, and the one cell it serves.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/decisions": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The decisions of the registry",
+        "description": "The oldest first: who decided what, and whether the decision still stands. `state` says whether it does, and a cancelled one names in `reverted_by` the operation that cancelled it.",
+        "operationId": "decisions",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Decided from that day on: `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Decided up to that day: `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Only the decisions of this actor.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The registry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A `since` or an `until` that is not a day.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/decisions/revert": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Many decisions undone at once — or, with `dry_run`, the report of what would be",
+        "description": "Every decision of an actor, of a proposer's proposals, in a range of days. For real, the reverts are signed `user@bulk-revert` — the engine fixes that actor; the preview moves nothing.",
+        "operationId": "revert_decisions",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the bulk revert did — or, with `dry_run`, what it would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevertReportOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No filter at all (`by`, `proposed_by`, `since` or `until`: at least one); a `by` that names an assistant — it proposes and never decides; a day that is not one; a body that is not of this one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/decisions/{op}/revert": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "One decision is cancelled — the proposal returns to the queue",
+        "description": "The person's act, signed `user@app`. Unless the content was purged: then the registry says so (`purged`) and nothing comes back.",
+        "operationId": "revert_decision",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "op",
+            "in": "path",
+            "description": "The decision's id: its whole ULID, or its unique last characters (the eight the app shows).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the revert did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevertedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body that is not of this one; an id that is not a ULID; last characters that name more than one decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, or no such decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The decision was reverted already, or a later operation stands in the way.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/islands": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The islands: the groups the living notes form",
+        "description": "By type and by tag, with the notes that two of the listed tags share.",
+        "operationId": "islands",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many tags are listed — and so bridged. 30 when absent, 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The islands of the home.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IslandsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A `limit` that is not a whole number from 0 to 200.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/neighbors": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The neighbours of an entity",
+        "description": "One to three steps out, nearest first. Each step says where it starts (`from`, the entity asked for at the first depth — named as the graph names it, the display name, where the case of the query's may differ —, an entity the depth before reached at the next ones) and, when a note declares the edge, the note's `title` — `null` when there is no note, when it has no title, or when it is gone. A depth that lists more than forty steps is cut there, and `more` says how many were left out.",
+        "operationId": "neighbors",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "description": "The entity the walk starts from.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "description": "How many steps out. 1 when absent, 3 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 3,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The walk around the entity: each step from the entity it leaves to the one it reaches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeighborsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `entity`, or a `depth` that is not a whole number from 1 to 3.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/notes": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "A page of the notes",
+        "description": "The notes that pass the filters, at most `limit`, in the order of their ids; `next_cursor` is the last id of the page, to ask for the one after with. The list is the home's: a note in quarantine stays out (`/proposals` lists it), a superseded note stays, faded. The engine has no bulk listing: the notes are read one by one until the page is full.",
+        "operationId": "notes",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "A text in the title or in the body, whatever the case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "An exact tag.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "An exact type of note: `fact`, `person`…",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Who wrote it: the note's `source`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Born from that day on: `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Born up to that day: `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many notes a page holds. 50 when absent, 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The last id of the page before: the next page starts after it. A whole ULID.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the notes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter that is not what it takes: a `limit` out of its range, a day that is not one, a `cursor` that is not a ULID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/notes/{id}": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "A note by its id, with its story",
+        "description": "The versions before the one the note has now — what a restore can bring back — the oldest first. `superseded_by` is the id of the note that corrected this one: null when nobody did, and when the note that did is no longer a living one — quarantined or deleted.",
+        "operationId": "note",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The note's id: the whole ULID, or a prefix or a suffix of at least four characters (the eight the app shows).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The note and its story.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteDetailOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, or no such note: an id that is not one, one that names nothing, one that names too many things.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/notes/{id}/restore": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "A previous version becomes the note again",
+        "description": "The person's act, signed `user@app`. The content comes back; the state does not move: a note in quarantine stays there.",
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The note's id: the whole ULID, or a prefix or a suffix of at least four characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The id of the note restored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoredOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body that is not of this one: a key that is not one of its own, a version that is not a number.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, no such note, or no such version of it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`NOTE_PURGED`: the note was purged, and that id never comes back.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/overview": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The numbers of the home",
+        "description": "The living notes by type and in all, the proposals that wait — by actor, and one count per day from `since` to today.",
+        "operationId": "overview",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Where the count starts: a day (`YYYY-MM-DD`) or an RFC 3339 datetime in UTC. Thirty days back when absent; more than 366 days back is refused.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The numbers of the home.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A `since` that is not a day or an instant, or more than 366 days back.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/policy": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The policy of the cell, as `policy show --json`",
+        "description": "Whether a document is set, and the six fields as the engine reads them — the defaults when nothing was ever set.",
+        "operationId": "policy_show",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyShowOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Change the policy of the cell",
+        "description": "The person's act, signed `user@app` — and the only way the policy changes from the app: never from MCP, never from a tool, never from a remote page. Each field of the body goes on top of the document, as `policy set` does; `null` takes a field away. What the engine cannot read is refused, 400 with its words, and nothing moves. The answer is the document as it stands now: the fields it holds, and only those.",
+        "operationId": "policy_put",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "An object of policy fields: at least one of `write`, `reviewer`, `min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour` — the list `policy set` takes. A field the policy does not have is 400, with the CLI's own words.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyPutBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The document as it stands now, with a warning for a reviewer `reviewers.yaml` has not.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyPutOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body with nothing in it; a field the policy does not have; a value the engine cannot read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/proposals": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The queue: what waits for a decision",
+        "description": "Each proposal with the reason its automatic review failed and, for a correction, the text it would replace.",
+        "operationId": "proposals",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The queue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/proposals/{id}/decision": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "The person decides a proposal",
+        "description": "`accept`, `edit` — accepted with the text the person fixed — or `reject`. The engine applies the decision in the operation that records it, signed `user@app`.",
+        "operationId": "decide",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The proposal's id: a whole ULID.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The decision is taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecidedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body that is not of this one: no `decision`, a word that is not one of the three, an `edit` without a text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, or no such proposal: an id that is not a ULID is no proposal too.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The proposal is no longer in the queue (decided already: revert that first), or its target was closed by a later correction (`STALE_TARGET`), or it was refused (`PROPOSAL_REJECTED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/search": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The notes that answer a text",
+        "description": "A superseded note is not among the hits of the present: it is read by id, or found again with `at`.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The text to look for.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "description": "An RFC 3339 instant: the memory as it stood then.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many hits at most. 20 when absent, 100 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The hits, the best first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `q`; a `limit` out of its range; an `at` that is not an instant; a text the engine cannot use.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/tags": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The tags with the notes that carry them",
+        "operationId": "tags",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "description": "Only the tags under this prefix, its children included. All when absent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tags.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/timeline": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The notes about an entity, in the order of their validity",
+        "description": "The story of a change: the fact that held, then the one that took its place.",
+        "operationId": "timeline",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "description": "The entity the notes are about.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The timeline of the entity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `entity`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The devices of the root, and how the served cell stands in the sync",
+        "description": "The devices as `devices list --json` lists them: each with its `name`, the short id of the `device` and of its `transport`. `sync` is the row `sync status --json` gives for the cell this server serves, `null` when it is not shared. Nothing is born of the read: a root without a device list has no devices.",
+        "operationId": "devices",
+        "responses": {
+          "200": {
+            "description": "The devices, and the sync.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/grants": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The concessions with their expiry, the open requests and the tools linked",
+        "description": "The view of `grants list` and of `grants tools`: `{ preset, grants, queue, tools }`, each row as the CLI writes it with `--json`. On a root of before the v0.7.0 the registry is born on this read.",
+        "operationId": "grants",
+        "responses": {
+          "200": {
+            "description": "The grants of the root.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/grants/{id}/restrict": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Narrow a concession — never wider",
+        "description": "An action the concession does not hold is refused with the registry's words, and nothing is written. The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"restricted\"`.",
+        "operationId": "restrict",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The concession's id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "An object, and nothing else: a sequence, a string or a number is 400.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestrictBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The act's JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body that is not of this one; a restriction that names neither actions nor an expiry; an action the concession does not hold, or a word that names none; an `until` that is not a date; a restriction that would widen.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such concession.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/grants/{id}/revoke": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "End a concession",
+        "description": "The act is signed by this device: it carries no actor. The answer is the act's JSON, `done: \"revoked\"`.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The concession's id.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "An object, and nothing else: a sequence, a string or a number is 400.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The act's JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A body that is not of this one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such concession.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The embedding models and the state the served cell gives each",
+        "description": "As `model list --json`, with the folders of the model root that cannot be read named in `warnings` instead of printed.",
+        "operationId": "models",
+        "responses": {
+          "200": {
+            "description": "The models.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The OpenAPI 3.1 document of this API",
+        "description": "Every route with its parameters, its bodies and its answers. The tag of each operation is the class of its route: `person`, `person-or-tool` — or `session`, for the way in and the mint.",
+        "operationId": "openapi",
+        "responses": {
+          "200": {
+            "description": "The document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reviewers": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "The reviewers the root configures, by name and kind",
+        "description": "Only the name and the kind of each reviewer (`command` or `openai`) — never the rest of the definition: no variable that holds a key, no arguments, no address.",
+        "operationId": "reviewers",
+        "responses": {
+          "200": {
+            "description": "The reviewers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewersOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A `reviewers.yaml` the engine cannot read: its words.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "What every write of this session repeats, and who acts",
+        "operationId": "session",
+        "responses": {
+          "200": {
+            "description": "The CSRF token of the session, and `actor`: what the person's own acts are signed with. The grants' acts are signed by the device; the bulk revert is signed `user@bulk-revert`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/updates": {
+      "get": {
+        "tags": [
+          "person-or-tool"
+        ],
+        "summary": "What is installed, and the release that is out",
+        "description": "The changelog of the version installed, and the notes of the release that is out — learned as every command learns it, so this read may ask the releases API of GitHub, at most once a day; never when the check is off. `state` says which: `outdated`, `current`, `off` or `failed`.",
+        "operationId": "updates",
+        "responses": {
+          "200": {
+            "description": "Both changelogs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/enter": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "The way in: an entry token becomes the session cookie",
+        "operationId": "enter",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "description": "The way in `engramma app` printed: 64 hex characters, good once.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "The token is spent. The browser is sent on to `/` with the session cookie set: `engramma_app_<port>`, HttpOnly, SameSite=Strict.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Where the browser goes: `/`."
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The session cookie, under the name of the port."
+              }
+            }
+          },
+          "401": {
+            "description": "No token, one that is not a token, or one already used: run `engramma app` again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mint": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "A fresh entry for the app, for the bearer of serve.json",
+        "description": "No CSRF token is asked: nothing here is a cookie. A browser attaches no\nbearer of its own, and a script of another origin stops at the preflight\nthis server never answers.",
+        "operationId": "mint",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`Bearer <mint_secret>`: the `mint_secret` of `serve.json`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An entry nobody has used yet, on the address the server bound.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MintedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No bearer, or one that is not the secret of the file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActOut": {
+        "type": "object",
+        "description": "What the four acts answer: the JSON the CLI prints for an act with\n`--json`, `done` first (`grantscli::act_json`). For the document\nonly — the answer is the CLI's own value, never one of this type: the\nkeys are the ones every act carries, and those of its kind. The fields\nare read by the derive, never by code.",
+        "required": [
+          "done",
+          "id",
+          "kind",
+          "actions",
+          "at",
+          "by"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The actions it names: empty for the kinds that name none.",
+            "example": [
+              "read"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "description": "When the act was written: RFC 3339, in UTC."
+          },
+          "by": {
+            "type": "string",
+            "description": "The device that signed it — the signing comes from the device; the\nact carries no actor."
+          },
+          "cell": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cell it is on, when it names one."
+          },
+          "done": {
+            "type": "string",
+            "description": "What was done: `restricted`, `revoked`, `granted` or `denied`.",
+            "example": "restricted"
+          },
+          "id": {
+            "type": "string",
+            "description": "The id of the act: a ULID.",
+            "example": "01M96HRA5HXVPK04EKHPX9ZKP4"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Its kind: `restringi`, `revoca`, `concedi` or `nega`."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who the act is about, as `grants list` names it and as `act_json`\nwrites it: `tool:<id>`, `host:*` or a label — or nothing, when the\nact names no one. A string, never an object."
+          },
+          "until_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the concession ends: milliseconds of the Unix epoch. `null`\nwhen it does not, and for the kinds that name no end.",
+            "example": null,
+            "minimum": 0
+          }
+        }
+      },
+      "AllowSupersedeOut": {
+        "type": "string",
+        "description": "Which notes an automatic supersede may close: `none`, the person\ndecides every correction; `inferred`, only the notes that are not\n`stated` by a person; `any`.",
+        "enum": [
+          "none",
+          "inferred",
+          "any"
+        ]
+      },
+      "ApiErrorOut": {
+        "type": "object",
+        "description": "v0.7.1: the envelope of every refusal as the document tells it — the\n`body` of every refusal, a 4xx or a 5xx, of every operation (`/enter`'s\n303 is neither: the way in, which has no body): ONE property, `error`,\nholding the one shape ([`ErrorOut`]). The wire answers\n`{\"error\":{\"code\":…,\"message\":…}}`, and so does the document:\n`every_refusal_of_the_document_is_the_shape_of_a_real_one` holds the\ntwo together. For the document only; the fields are read by the\nderive, never by code.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorOut",
+            "description": "The one shape of every error."
+          }
+        }
+      },
+      "AskOut": {
+        "type": "object",
+        "description": "v0.7.1: one request as `grants queue --json` prints it, and as the app\nreads it.",
+        "required": [
+          "id",
+          "subject",
+          "cell",
+          "actions",
+          "note",
+          "at"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it asks, as the CLI names the actions."
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was asked: RFC 3339, at the millisecond."
+          },
+          "cell": {
+            "type": "string",
+            "description": "The cell it is on."
+          },
+          "closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClosedOut",
+                "description": "How it was closed; `null` while it waits."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The request's id: a ULID."
+          },
+          "note": {
+            "type": "string",
+            "description": "Why."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Who asks, as the registry writes a subject."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when it asks it; `null` for ever."
+          }
+        }
+      },
+      "AssistantsOut": {
+        "type": "object",
+        "description": "What `GET /assistants` answers.",
+        "required": [
+          "clients"
+        ],
+        "properties": {
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusRow"
+            },
+            "description": "One row per client on this computer, as `connect --status --json`\nwrites it: who is connected, with which identity, who is found and\nnot connected, and the command to copy — and `root`, which this\nroute alone adds: whether the entry points at the root this server\nserves."
+          }
+        }
+      },
+      "BTreeMap": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "propertyNames": {
+          "type": "string"
+        }
+      },
+      "BridgeOut": {
+        "type": "object",
+        "description": "The notes two of the listed tags share.",
+        "required": [
+          "a",
+          "b",
+          "shared"
+        ],
+        "properties": {
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "BulkBody": {
+        "type": "object",
+        "description": "`{ by?, proposed_by?, since?, until?, dry_run }`: the filter of a bulk\nrevert, and whether to run it.",
+        "required": [
+          "dry_run"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The decisions of this actor — who DECIDES, never who proposes: an\nassistant proposes and never decides."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Required, on purpose: a bulk revert never runs by a body that\nforgot to say so — the preview comes first. `true`: nothing\nmoves, and the report says what WOULD happen."
+          },
+          "proposed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The decisions on the proposals of this proposer (an assistant)."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Decided from that day on: `YYYY-MM-DD`."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Decided up to that day: `YYYY-MM-DD`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CapabilitiesOut": {
+        "type": "object",
+        "description": "What `GET /capabilities` answers.",
+        "required": [
+          "version",
+          "sections",
+          "connection",
+          "cell"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string",
+            "description": "The one cell this server serves: the one `--cell` named. It is\nthe `{cell}` of every path under `/api/v1/cells/…` — the app\nreads it here and never writes `default` by its own hand."
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ConnectionOut",
+            "description": "The connection the app came through."
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The sections of the app this server answers for."
+          },
+          "version": {
+            "type": "string",
+            "description": "The version of the binary."
+          }
+        }
+      },
+      "ClosedOut": {
+        "type": "string",
+        "description": "v0.7.1: how a request was closed — `granted`, by a concession that\nanswers it; `denied`, by a refusal. Nothing while it waits.",
+        "enum": [
+          "granted",
+          "denied"
+        ]
+      },
+      "ConnectionOut": {
+        "type": "object",
+        "description": "The connection: local, always, in this phase.",
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`local`: the app talks to this computer, on the loopback."
+          },
+          "label": {
+            "type": "string",
+            "description": "What this computer is called — the name of the device in the\nroot's device list, else the computer's own name."
+          }
+        }
+      },
+      "DayOut": {
+        "type": "object",
+        "description": "One day of the queue.",
+        "required": [
+          "date",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The proposals born that day.",
+            "minimum": 0
+          },
+          "date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`.",
+            "example": "2026-12-07"
+          }
+        }
+      },
+      "DecidedOut": {
+        "type": "object",
+        "description": "What a decision answered.",
+        "required": [
+          "op",
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "`accepted` or `rejected`."
+          },
+          "op": {
+            "type": "string",
+            "description": "The id of the decision's operation: what a revert takes."
+          }
+        }
+      },
+      "DecisionBody": {
+        "type": "object",
+        "description": "`{ \"decision\": \"accept\" | \"edit\" | \"reject\", \"text\"?, \"reason\"? }`.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "What the person decided: `accept`, `edit` or `reject`.",
+            "example": "accept"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, for the story of the decision."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `edit`: the text the note will carry — the body, fixed while\naccepting. With any other decision it is not read."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DecisionOut": {
+        "type": "object",
+        "description": "A decision of the registry.",
+        "required": [
+          "op_id",
+          "proposal",
+          "decision",
+          "actor",
+          "decided_at",
+          "state"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "description": "Who decided: `user@app` from the app, `user@cli` from the terminal,\n`reviewer:<name>` for an automatic decision."
+          },
+          "decided_at": {
+            "type": "string",
+            "description": "When: RFC 3339, in UTC."
+          },
+          "decision": {
+            "type": "string",
+            "description": "`accept` or `reject`, as the registry says it.",
+            "example": "accept"
+          },
+          "op_id": {
+            "type": "string",
+            "description": "The decision's operation: what a revert takes — a ULID."
+          },
+          "proposal": {
+            "type": "string",
+            "description": "The proposal it decided: a ULID."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason of the decision, when one was given."
+          },
+          "reverted_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "v0.7.1: the operation that cancelled the decision, when one did —\na ULID, as the registry keeps it; `null` while the decision stands."
+          },
+          "review": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What the automatic review said, when one decided."
+          },
+          "state": {
+            "type": "string",
+            "description": "`active`, or `reverted` once a revert cancelled it."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note the decided proposal would have replaced, when it was a\ncorrection."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "v0.7.1: the name of the note decided — its title, else the first\nline of its text —, so a list says what was decided and not only\nits id; `null` when the note is no longer there to read."
+          }
+        }
+      },
+      "DecisionsOut": {
+        "type": "object",
+        "description": "The registry.",
+        "required": [
+          "decisions"
+        ],
+        "properties": {
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DecisionOut"
+            }
+          }
+        }
+      },
+      "DeviceOut": {
+        "type": "object",
+        "description": "v0.7.1: one device of the root's list, as `devices list --json` prints\nit — the name, the short id of the device, the short id of its\ntransport. The API's devices route answers the same rows.",
+        "required": [
+          "name",
+          "device",
+          "transport"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "The first eight characters of the device's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name its owner chose."
+          },
+          "transport": {
+            "type": "string",
+            "description": "The first eight characters of the id of its transport."
+          }
+        }
+      },
+      "DevicesOut": {
+        "type": "object",
+        "description": "What `GET /devices` answers.",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceOut"
+            },
+            "description": "As `devices list --json` lists them: the name, the device, its\ntransport."
+          },
+          "sync": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyncOut",
+                "description": "The row `sync status --json` gives for the cell this server\nserves; `None` when the cell is not shared."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "EntryRoot": {
+        "type": "string",
+        "description": "v0.7.1: whether the root an entry points at is the one `serve` serves.\nIt is how the app tells the assistants of THIS memory from those of\nanother root on the same computer.",
+        "enum": [
+          "served",
+          "another"
+        ]
+      },
+      "ErrorOut": {
+        "type": "object",
+        "description": "v0.7.1: the one shape as the OpenAPI document tells it — the INSIDE\nof the envelope: what the wire answers under `error`. An operation's\nanswer is [`ApiErrorOut`], which holds this. For the document only:\nno value of this type is ever written. [`ApiError`] writes the same\ntwo keys under `error`, and `the_document_s_error_is_the_one_shape`\nholds the two together. The fields are read by the derive, never by\ncode.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`,\n`ENGINE` — and the engine's own where it has one: `NOTE_PURGED`,\n`STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`.",
+            "example": "NOT_FOUND"
+          },
+          "message": {
+            "type": "string",
+            "description": "For the person, in English.",
+            "example": "no such route"
+          }
+        }
+      },
+      "GrantOut": {
+        "type": "object",
+        "description": "v0.7.1: one concession as `grants list --json` prints it, and as the\napp reads it (`GET /api/v1/grants`).",
+        "required": [
+          "id",
+          "subject",
+          "actions",
+          "in_force",
+          "tracts",
+          "note"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The actions in force now, as the CLI names them (`read`, `propose`,\n`write`, `delete`); empty when none is."
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The actor the tool signs with (`mcp:<label>`), for a tool's\nconcession whose tool is bound; `null` otherwise."
+          },
+          "answers": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The request it answers, when it does."
+          },
+          "cell": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cell it is on; `null` for every cell."
+          },
+          "id": {
+            "type": "string",
+            "description": "The concession's id: a ULID."
+          },
+          "in_force": {
+            "type": "boolean",
+            "description": "Whether a tract is in force now."
+          },
+          "note": {
+            "type": "string",
+            "description": "The note of its `concedi`."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Who holds it, as the registry writes a subject: `tool:<id>`,\n`host:*`, or the label of a host actor."
+          },
+          "tracts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TractOut"
+            },
+            "description": "The tracts the restrictions cut it into, from the first: none when\nthe concession was ended before it began."
+          }
+        }
+      },
+      "GrantsView": {
+        "type": "object",
+        "description": "The grants of a root as a look shows them — `grants list --json` and\n`GET /api/v1/grants`: the typed rows of today, in one place for the\ntwo — and the schema of that answer in the OpenAPI document (v0.7.1).",
+        "required": [
+          "preset",
+          "grants",
+          "queue",
+          "tools"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantOut"
+            },
+            "description": "The concessions, by id — each as `grants list --json` writes it."
+          },
+          "preset": {
+            "type": "string",
+            "description": "`libero` or `gestisci`: the preset the set is in."
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskOut"
+            },
+            "description": "The open requests, each as `grants queue --json` writes it."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolOut"
+            },
+            "description": "The tools linked to the root, each as `grants tools --json` writes it."
+          }
+        }
+      },
+      "GroupOut": {
+        "type": "object",
+        "description": "One island — a type or a tag — and the living notes sitting in it.",
+        "required": [
+          "key",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          }
+        }
+      },
+      "HitOut": {
+        "type": "object",
+        "description": "A result of a search: its score and the note.",
+        "required": [
+          "score",
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "$ref": "#/components/schemas/NoteOut"
+          },
+          "score": {
+            "type": "number",
+            "format": "double",
+            "description": "Normalised for display: the best hit is `1.0`.",
+            "example": 1
+          }
+        }
+      },
+      "Installed": {
+        "type": "object",
+        "description": "What is installed.",
+        "required": [
+          "version",
+          "changelog"
+        ],
+        "properties": {
+          "changelog": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "IslandsOut": {
+        "type": "object",
+        "description": "The islands of the home.",
+        "required": [
+          "by_type",
+          "by_tag",
+          "bridges"
+        ],
+        "properties": {
+          "bridges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BridgeOut"
+            }
+          },
+          "by_tag": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupOut"
+            }
+          },
+          "by_type": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupOut"
+            }
+          }
+        }
+      },
+      "Latest": {
+        "type": "object",
+        "description": "What is out.",
+        "required": [
+          "version",
+          "sync_rules_changed"
+        ],
+        "properties": {
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The notes of the release, as its author wrote them."
+          },
+          "sync_rules_changed": {
+            "type": "boolean",
+            "description": "The move changes the sync rules: every device updates."
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "MintedOut": {
+        "type": "object",
+        "description": "What `POST /mint` answers: the way in, good once.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "`{base}/enter?token=<64 hex characters>`: an entry nobody has used\nyet, on the address the server bound.",
+            "example": "http://127.0.0.1:43110/enter?token=<64 hex characters>"
+          }
+        }
+      },
+      "ModelOut": {
+        "type": "object",
+        "description": "v0.7.1: one embedding model as `model list --json` prints it. The\nAPI's models route answers the same rows.",
+        "required": [
+          "id",
+          "model_id",
+          "dim",
+          "max_tokens",
+          "bytes",
+          "downloaded"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The size of its files, in bytes.",
+            "minimum": 0
+          },
+          "dim": {
+            "type": "integer",
+            "description": "The dimension of its vectors.",
+            "minimum": 0
+          },
+          "downloaded": {
+            "type": "boolean",
+            "description": "Whether every file is on this computer."
+          },
+          "id": {
+            "type": "string",
+            "description": "The short name of the model."
+          },
+          "max_tokens": {
+            "type": "integer",
+            "description": "The longest text it reads, in tokens.",
+            "minimum": 0
+          },
+          "model_id": {
+            "type": "string",
+            "description": "The full identifier every vector is stamped with: `<id>@<revision>`."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The state the cell gives the model, as `model list` spells it;\n`null` when the cell knows nothing of it."
+          }
+        }
+      },
+      "ModelsOut": {
+        "type": "object",
+        "description": "What `GET /models` answers.",
+        "required": [
+          "model_root",
+          "models",
+          "warnings"
+        ],
+        "properties": {
+          "model_root": {
+            "type": "string",
+            "description": "Where the models are kept on this computer."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelOut"
+            },
+            "description": "As `model list --json`: the models this binary knows, each with\nthe state the served cell gives it — `null` when the cell knows\nnothing of the model."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A folder of the model root that cannot be read, one sentence each:\nthe line `model list` prints on stderr (`engramma: <name>: <why>`).\nEmpty when all is well. A read says its problems; it does not print."
+          }
+        }
+      },
+      "NeighborOut": {
+        "type": "object",
+        "description": "One step of a walk in the graph: a neighbour of the entity.",
+        "required": [
+          "depth",
+          "entity",
+          "from",
+          "rel",
+          "direction"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the entity's own neighbours, 2 one step further.",
+            "minimum": 0
+          },
+          "direction": {
+            "type": "string",
+            "description": "`->` or `<-`, from the walk's point of view."
+          },
+          "entity": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "description": "v0.7.1: the entity the step starts from, in the namespace of\n`entity` (a note's is `note:<id>`): the entity asked for at the\nfirst depth — named as the graph names it, the display name, where\nthe case of the query's may differ —, an entity the depth before\nreached at the next ones."
+          },
+          "note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note that declares the edge, when one does."
+          },
+          "rel": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "v0.7.1: the title of the note that declares the edge. `null` when\nthe step has no `note_id`, when the note has no title, or when the\nnote is gone."
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "NeighborsOut": {
+        "type": "object",
+        "description": "The walk around an entity.",
+        "required": [
+          "entity",
+          "depth",
+          "steps"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "entity": {
+            "type": "string"
+          },
+          "more": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OmittedOut"
+            },
+            "description": "What each cut depth left out — absent when nothing was cut."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeighborOut"
+            }
+          }
+        }
+      },
+      "NoteBody": {
+        "type": "object",
+        "description": "`{ \"note\"? }`: why, for the audit. No other key is read: an unknown\none is 400 ([`RestrictBody`] says why it matters).",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, for the audit."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NoteDetailOut": {
+        "type": "object",
+        "description": "A note with its story: the versions before the one it has now — what\na restore can bring back — the oldest first; and the note that\ncorrected it.",
+        "required": [
+          "note",
+          "history"
+        ],
+        "properties": {
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionOut"
+            }
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteOut"
+          },
+          "superseded_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the note that corrected this one: a ULID. `null` when\nnobody did, and when the note that did is no longer a living one,\nquarantined or deleted."
+          }
+        }
+      },
+      "NoteOut": {
+        "type": "object",
+        "description": "A note as the API gives it: the KEYS of the engine's own note JSON\n(`Note::to_json`), under the same names — and each of them always\nthere, `null` or empty where the note has nothing: the app reads one\nshape from every note.",
+        "required": [
+          "id",
+          "type",
+          "body",
+          "tags",
+          "source",
+          "confidence",
+          "status",
+          "supersedes",
+          "created_at",
+          "updated_at",
+          "x"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "string",
+            "description": "`stated`, `inferred`, `external`…"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When the note was born: RFC 3339, in UTC.",
+            "example": "2026-12-07T09:41:02Z"
+          },
+          "id": {
+            "type": "string",
+            "description": "The note's id: a ULID.",
+            "example": "01M96HRA5HXVPK04EKHPX9ZKP4"
+          },
+          "lang": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note's language, when it has one."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "Who wrote it (`user`, `cli`, `mcp:<label>`…): the note's `actor`\nin the filters of the list."
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `superseded`, `quarantined`, `deleted`.",
+            "example": "active"
+          },
+          "supersedes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The notes this one corrected, when it is a correction."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "`fact`, `person`, `note`…",
+            "example": "fact"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When it last changed: RFC 3339, in UTC.",
+            "example": "2026-12-07T09:41:02Z"
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "From when the note holds: a day (`YYYY-MM-DD`) or an RFC 3339\ndatetime in UTC; `null` when always.",
+            "example": "2026-09-01"
+          },
+          "valid_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when it held; `null` while it does.",
+            "example": null
+          },
+          "x": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {}
+              ]
+            },
+            "description": "The `x-*` extensions, as the engine writes them: pairs, in the\norder of the note."
+          }
+        }
+      },
+      "NotesOut": {
+        "type": "object",
+        "description": "A page of the notes; `next_cursor` is `null` on the last one.",
+        "required": [
+          "notes"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteOut"
+            }
+          }
+        }
+      },
+      "OmittedOut": {
+        "type": "object",
+        "description": "The steps a depth left out.",
+        "required": [
+          "depth",
+          "omitted"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "omitted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "OverviewOut": {
+        "type": "object",
+        "description": "The numbers of the home.",
+        "required": [
+          "notes_by_type",
+          "notes_total",
+          "notes_since",
+          "proposals_pending",
+          "proposals_by_actor",
+          "proposals_per_day"
+        ],
+        "properties": {
+          "notes_by_type": {
+            "type": "object",
+            "description": "The living notes by type.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "notes_since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those born since `since`.",
+            "minimum": 0
+          },
+          "notes_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All the living notes.",
+            "minimum": 0
+          },
+          "proposals_by_actor": {
+            "type": "object",
+            "description": "The pending proposals by who proposed them.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "proposals_pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The proposals that wait for a decision.",
+            "minimum": 0
+          },
+          "proposals_per_day": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayOut"
+            },
+            "description": "One element per day from `since` to today, UTC days, ascending."
+          }
+        }
+      },
+      "PolicyDoc": {
+        "type": "object",
+        "description": "The policy document: its six fields, each optional and nullable as the\ndocument holds it. The engine's reading holds all six, and `reviewer`\nis `null` when there is none; a document written a field at a time\nholds only the fields it was given.",
+        "properties": {
+          "allow_supersede": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AllowSupersedeOut",
+                "description": "Which notes an automatic supersede may close."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kinds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The note kinds the automatic path may accept; every kind when the\nlist is empty."
+          },
+          "max_auto_per_hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "THE BREAKER: past this many automatic decisions in an hour, every\nproposal goes to the person.",
+            "minimum": 0
+          },
+          "min_confidence": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The reviewer's declared confidence under which a proposal goes to\nthe person."
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the reviewer `write: auto` decides through; `null`\nwhen there is none."
+          },
+          "write": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WriteOut",
+                "description": "Who may propose, and how far the machine may go on its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PolicyPutBody": {
+        "type": "object",
+        "description": "The body of `PUT /cells/{cell}/policy`: the six fields of the policy.\nEach is optional, and each may be `null`: `null` takes the field away.",
+        "properties": {
+          "allow_supersede": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AllowSupersedeOut",
+                "description": "Which notes an automatic supersede may close."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kinds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The note kinds the automatic path may accept; every kind when the\nlist is empty."
+          },
+          "max_auto_per_hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "THE BREAKER: past this many automatic decisions in an hour, every\nproposal goes to the person.",
+            "minimum": 0
+          },
+          "min_confidence": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The reviewer's declared confidence under which a proposal goes to\nthe person."
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the reviewer `write: auto` decides through."
+          },
+          "write": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WriteOut",
+                "description": "Who may propose, and how far the machine may go on its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PolicyPutOut": {
+        "type": "object",
+        "description": "What `PUT /cells/{cell}/policy` answers.",
+        "required": [
+          "policy",
+          "warnings"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/PolicyDoc",
+            "description": "The document as it stands now: the fields it holds, and only\nthose — `policy set --json` prints the same."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Empty, or the CLI's sentence on a reviewer `reviewers.yaml` has not."
+          }
+        }
+      },
+      "PolicyShowOut": {
+        "type": "object",
+        "description": "What `GET /cells/{cell}/policy` answers.",
+        "required": [
+          "cell",
+          "set",
+          "policy"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string",
+            "description": "The cell this document is for: the one the server serves."
+          },
+          "policy": {
+            "$ref": "#/components/schemas/PolicyDoc",
+            "description": "The six fields as the engine reads them: `write`, `reviewer`,\n`min_confidence`, `kinds`, `allow_supersede`, `max_auto_per_hour`.\nAll of them are there, and `reviewer` is `null` when there is none."
+          },
+          "set": {
+            "type": "boolean",
+            "description": "Whether a document was ever written: `false` until then, and the\nfields are the defaults."
+          }
+        }
+      },
+      "ProposalOut": {
+        "type": "object",
+        "description": "A proposal of the queue, as the app reads it to decide.",
+        "required": [
+          "id",
+          "mode",
+          "proposer",
+          "state",
+          "proposed_at",
+          "auto_failed",
+          "note"
+        ],
+        "properties": {
+          "auto_failed": {
+            "type": "boolean",
+            "description": "An automatic review was tried, and failed: the proposal is the\nperson's to decide."
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client it came through, when it said so."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was decided: RFC 3339, in UTC."
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who decided it, when it was decided: `user@app` from the app,\n`user@cli` from the terminal, `reviewer:<name>` for an automatic\ndecision."
+          },
+          "decision_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason of the decision, when the person gave one."
+          },
+          "id": {
+            "type": "string",
+            "description": "The proposal's id: a ULID — the id of its note too."
+          },
+          "mode": {
+            "type": "string",
+            "description": "`new` or `supersede`."
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteOut"
+          },
+          "proposed_at": {
+            "type": "string",
+            "description": "When it was proposed: RFC 3339, in UTC."
+          },
+          "proposer": {
+            "type": "string",
+            "description": "Who proposed it (`mcp:<label>`)."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the assistant proposed it."
+          },
+          "review": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The verdict of the automatic review, when one ran."
+          },
+          "review_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, in the engine's words — read from the proposal's\nown operation, where the engine keeps it."
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending`, `accepted`, `rejected`, `reverted`… as the queue says it.",
+            "example": "pending"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note a correction would replace, when it is one."
+          },
+          "target_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That note's body as it stands now — what the person compares the\ncorrection with. `None` for a new fact, and when the target is\ngone (purged)."
+          }
+        }
+      },
+      "ProposalsOut": {
+        "type": "object",
+        "description": "The queue.",
+        "required": [
+          "proposals"
+        ],
+        "properties": {
+          "proposals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposalOut"
+            }
+          }
+        }
+      },
+      "RestoreBody": {
+        "type": "object",
+        "description": "`{ \"version\": n }`: the body of a restore.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version to bring back: one of the `history` of the note.",
+            "example": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "RestoredOut": {
+        "type": "object",
+        "description": "The id of the note restored.",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "string"
+          }
+        }
+      },
+      "RestrictBody": {
+        "type": "object",
+        "description": "`{ \"actions\"?, \"until\"?, \"note\"? }`: a restriction, in the words the\nCLI takes — `actions` the English names (`read`, `propose`…); `until`\na date, a duration (`+30d`, `+12h`) or `never`. A key that is not\none of these three is no body of this route: 400, like every body of\nthe API — and here it would change meaning (`actons` for `actions`\nwould read as \"no actions\").",
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The actions the concession keeps, in the words the CLI takes\n(`read`, `propose`…). Empty: the expiry alone moves."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, for the audit."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it ends: a date, a duration (`+30d`, `+12h`) or `never`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevertBody": {
+        "type": "object",
+        "description": "`{ \"reason\": \"…\" }`: the body of one revert.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why: kept with the revert, for the story.",
+            "example": "a change of mind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevertReportOut": {
+        "type": "object",
+        "description": "What a bulk revert did — or, with `dry_run`, what it would do.",
+        "required": [
+          "reverted",
+          "conflicts",
+          "purged",
+          "dry_run"
+        ],
+        "properties": {
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The decisions a later operation stood in the way of, each named."
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "purged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reverted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RevertedOut": {
+        "type": "object",
+        "description": "What a revert did.",
+        "required": [
+          "outcome",
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "The decision cancelled: a ULID.",
+            "example": "01M96HRA5HXVPK04EKHPX9ZKP4"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`reverted`: the proposal is back in the queue. `purged`: the\ndecision is cancelled in the registry, and the content does not\ncome back."
+          },
+          "proposal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The proposal back in the queue — absent when the content was\npurged."
+          }
+        }
+      },
+      "ReviewerOut": {
+        "type": "object",
+        "description": "One reviewer, as the app lists it: a name and a kind — and nothing\nelse of its definition.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`command` or `openai`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ReviewersOut": {
+        "type": "object",
+        "description": "What `GET /reviewers` answers.",
+        "required": [
+          "file",
+          "reviewers"
+        ],
+        "properties": {
+          "file": {
+            "type": "boolean",
+            "description": "Whether `reviewers.yaml` is there."
+          },
+          "reviewers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewerOut"
+            }
+          }
+        }
+      },
+      "SearchOut": {
+        "type": "object",
+        "description": "The answer of a search.",
+        "required": [
+          "query",
+          "hits"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The instant the memory was asked at, when one was given."
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HitOut"
+            }
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "SessionOut": {
+        "type": "object",
+        "description": "What `GET /session` answers.",
+        "required": [
+          "csrf",
+          "actor"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "description": "The actor the person's own acts are signed with: the person's hand,\nin the app — the decision, the restore, the single revert, the policy.\nThe grants' acts are signed by the device; the bulk revert is signed\n`user@bulk-revert`.",
+            "example": "user@app"
+          },
+          "csrf": {
+            "type": "string",
+            "description": "The CSRF token of this session: 32 hex characters, what every\nwrite of it repeats in `X-Engramma-CSRF`.",
+            "example": "7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4"
+          }
+        }
+      },
+      "StatusRow": {
+        "type": "object",
+        "description": "v0.7.1: one client as `connect --status --json` tells of it — and as\nthe app reads it (`GET /assistants`): the same thirteen fields, from\nthe same reading, and from the app's route alone a fourteenth, `root`.\nThe schema of that answer is in the OpenAPI document.",
+        "required": [
+          "id",
+          "name",
+          "connected",
+          "anonymous",
+          "via",
+          "how",
+          "also_in"
+        ],
+        "properties": {
+          "also_in": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where else an entry of this client hides."
+          },
+          "anonymous": {
+            "type": "boolean",
+            "description": "An entry of before 0.7.0: it carries no `--actor`."
+          },
+          "binary_exists": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the binary the entry starts is there; `None` without an\nentry."
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "Whether an `engramma` entry is there."
+          },
+          "entry": {
+            "description": "The entry as the client holds it."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the file cannot be read, when it cannot."
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file the entry is in."
+          },
+          "grants": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BTreeMap",
+                "description": "What the tool holds on each cell; `None` when there is no registry\nto ask, and for an entry without an identity."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "how": {
+            "type": "string",
+            "description": "In words: where the entry is, or which CLI writes it."
+          },
+          "id": {
+            "type": "string",
+            "description": "The client's id (`cursor`)."
+          },
+          "identity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The identity the entry signs with (`mcp:<label>`): `None` for an\nentry of before the identities, or without one."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name (`Cursor`)."
+          },
+          "root": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntryRoot",
+                "description": "v0.7.1: whether the root the entry points at is the one the server\nasked serves — `served` — or another one, `another`. The app's\nroute alone fills it, and only for a client that holds an entry:\n`connect --status --json` never carries it (the terminal knows its\nown root), nor does a row without an entry."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "via": {
+            "type": "string",
+            "description": "`cli` or `file`: how connect writes this client."
+          }
+        }
+      },
+      "SyncOut": {
+        "type": "object",
+        "description": "v0.7.1: one shared cell as `sync status --json` prints it — the head,\nthe stable frontier, what is pending, the epoch, and what still holds\n(the events that cannot leave, the objects that wait). The API's\ndevices route answers the same row for the cell it serves.",
+        "required": [
+          "cell",
+          "head",
+          "frontier",
+          "pending",
+          "epoch",
+          "unsent",
+          "waiting"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string",
+            "description": "The cell's name."
+          },
+          "epoch": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest key this device holds for the cell.",
+            "minimum": 0
+          },
+          "frontier": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The deepest operation every live device has confirmed holding."
+          },
+          "head": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last operation the cell holds: its sequence number."
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The operations past the frontier, still to reach every device;\nnever below zero."
+          },
+          "unsent": {
+            "type": "integer",
+            "description": "The events of this cell the root still holds, until a pass sends them.",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "description": "The objects of this cell waiting for an operation not arrived yet.",
+            "minimum": 0
+          }
+        }
+      },
+      "TagOut": {
+        "type": "object",
+        "description": "A tag with the notes that carry it.",
+        "required": [
+          "name",
+          "note_count"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "note_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TagsOut": {
+        "type": "object",
+        "description": "The tags.",
+        "required": [
+          "tags"
+        ],
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagOut"
+            }
+          }
+        }
+      },
+      "TimelineOut": {
+        "type": "object",
+        "description": "The timeline of an entity.",
+        "required": [
+          "entity",
+          "notes"
+        ],
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteOut"
+            }
+          }
+        }
+      },
+      "ToolOut": {
+        "type": "object",
+        "description": "v0.7.1: one tool linked to the root as `grants tools --json` prints it,\nand as the app reads it.",
+        "required": [
+          "id",
+          "label",
+          "source"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The actor it signs with (`mcp:<label>`), when it is bound;\n`null` otherwise."
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OAuth client it was approved for, when it was."
+          },
+          "id": {
+            "type": "string",
+            "description": "The tool's id: `tool:<hex>`."
+          },
+          "label": {
+            "type": "string",
+            "description": "The label it was linked under."
+          },
+          "oauth_grant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OAuth grant it came from, when it did."
+          },
+          "source": {
+            "type": "string",
+            "description": "How it was linked: `manual`, `oauth`, `stdio`."
+          }
+        }
+      },
+      "TractCells": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "One cell by its name — or every cell, by the word of the list (`*`).",
+            "example": "*"
+          },
+          {
+            "type": "object",
+            "description": "Every cell but these.",
+            "required": [
+              "except"
+            ],
+            "properties": {
+              "except": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The cells it does not cover."
+              }
+            }
+          }
+        ],
+        "description": "The cells a tract covers: `*` for every cell, a cell's name for one,\nor every cell but these (`{ \"except\": [...] }`)."
+      },
+      "TractOut": {
+        "type": "object",
+        "description": "v0.7.1: one tract of a concession — in force from `from` until\n`until`, with its actions, on its cells.",
+        "required": [
+          "from",
+          "actions",
+          "cells"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The actions of the tract, as the CLI names them."
+          },
+          "cells": {
+            "$ref": "#/components/schemas/TractCells",
+            "description": "The cells it covers."
+          },
+          "from": {
+            "type": "string",
+            "description": "From when: RFC 3339, at the millisecond."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when; `null` for ever."
+          }
+        }
+      },
+      "UpdatesOut": {
+        "type": "object",
+        "description": "What `GET /updates` answers.",
+        "required": [
+          "installed",
+          "state",
+          "command"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the answer was learned: seconds of the Unix epoch.",
+            "minimum": 0
+          },
+          "command": {
+            "type": "string",
+            "description": "What the person runs to move."
+          },
+          "installed": {
+            "$ref": "#/components/schemas/Installed"
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Latest",
+                "description": "`None`: nothing is out — or nothing was learned, or the check is off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is no `latest` to show, when there is none: the check is\noff — by the environment, by the root's config — or nothing was\nlearned. The words `connect --status --json` carries; `None` when\nsomething was learned."
+          },
+          "state": {
+            "type": "string",
+            "description": "`outdated`, `current`, `off` or `failed`, as `connect --status`\nspells them."
+          }
+        }
+      },
+      "VersionOut": {
+        "type": "object",
+        "description": "One version of a note's story.",
+        "required": [
+          "version",
+          "op_id",
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "$ref": "#/components/schemas/NoteOut"
+          },
+          "op_id": {
+            "type": "string",
+            "description": "The operation that wrote it: a ULID."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version: from 1, one more per change."
+          }
+        }
+      },
+      "WriteOut": {
+        "type": "string",
+        "description": "Who may propose: `off`, no proposal enters; `propose`, every proposal\nlands in the queue; `confirm`, the client is asked when it can be, and\nelse the queue; `auto`, the configured reviewer decides, inside the\nlimits of the policy.",
+        "enum": [
+          "off",
+          "propose",
+          "confirm",
+          "auto"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "person",
+      "description": "Only the person: the nine writes — never asked of a tool. Signed `user@app`: the decision, the restore, the single revert, the policy. Signed by the device: the four acts of the grants. Signed `user@bulk-revert`: the bulk revert."
+    },
+    {
+      "name": "person-or-tool",
+      "description": "A read. Behind the person's session today; from v0.7.1-b the tools share these routes, each with its own signature."
+    },
+    {
+      "name": "session",
+      "description": "The way in and the mint: outside `/api/v1`, behind no session of the person's — the token, or the bearer of `serve.json`, is the key."
+    }
+  ]
+}

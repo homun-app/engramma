@@ -20,13 +20,10 @@ use serde_json::Value;
 // ---------------------------------------------------------------------------
 
 /// The no-redirect agent: every guard has its own test, and a redirect
-/// followed silently would hide the very thing under test.
+/// followed silently would hide the very thing under test. It is the
+/// suites' loopback agent (`common::loopback_agent`).
 fn still() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .new_agent()
+    common::loopback_agent()
 }
 
 fn body(r: &mut ureq::http::Response<ureq::Body>) -> String {
