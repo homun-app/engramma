@@ -187,7 +187,10 @@ Everything goes one way; nothing comes back.
   carries the other as a tab (`src/components/NotesTabs.svelte`) — links in a
   `<nav>` of their own, never `role="tab"`: they are two addresses, not two
   panels of one page. A page that is within a section has no entry of the rail,
-  as a route with a parameter has none.
+  as a route with a parameter has none. The entry of the Search carries its key
+  — `aria-keyshortcuts`, and a `<kbd aria-hidden>` for the eye —: ⌘K, or Ctrl+K
+  off a Mac, leads there from anywhere with the box in the focus. There is no
+  other box to jump from.
 - **The label of an entry closes at the click**: the entry survives the
   navigation, and a label that stayed would cover the text of the page that
   came. The label takes no pointer (`pointer-events: none`: the hover ends at

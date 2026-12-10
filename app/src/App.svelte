@@ -11,7 +11,12 @@
      speaks to, named for what it is: its name on the network — a
      person's name, often — only at the pointer.
      An entry is in view — `aria-current="page"` — when the page shown is
-     its own, or a page within its section: a note is of Notes. The
+     its own, or a page within its section: a note is of Notes, and so
+      are the Decisions. The entry of the Search says its key (⌘K, or
+      Ctrl+K off a Mac): the way there from anywhere, the box in the
+      focus — for the eye in a key cap a reader does not hear, for a
+      reader in `aria-keyshortcuts`. There is no other box to jump from:
+      the entry is the way. The
      title of the tab names the page — and, when a page has something
      open (`opened`: a note), that first, cut where it is long.
      While the session loads only the skeleton is drawn; when it has
@@ -101,15 +106,18 @@
 
   /** On a Mac the key is Command; elsewhere Control. */
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  /** The key of the search, as a reader is told it (`aria-keyshortcuts`) and as the eye reads it on the entry. */
+  const shortcut = mac ? 'Meta+K' : 'Control+K';
+  const keys = mac ? '⌘K' : 'Ctrl K';
 
-  /** To the search, its box in the focus: from the box of the side, and from ⌘K / Ctrl+K anywhere. */
+  /** To the search, its box in the focus, from ⌘K / Ctrl+K anywhere: the way every tool of its kind has it. */
   async function toSearch(): Promise<void> {
     if (router.path !== '/search') router.go('/search');
     await tick();
     document.querySelector<HTMLInputElement>('#main input[type="search"]')?.focus();
   }
 
-  /** ⌘K — Ctrl+K off a Mac —: the search, from anywhere, the way every tool of its kind has it. */
+  /** ⌘K — Ctrl+K off a Mac —: the search, from anywhere. */
   function jumped(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.altKey || event.shiftKey) return;
     if (!(mac ? event.metaKey : event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
@@ -166,13 +174,6 @@
         <Mark />
         <span class="word" aria-hidden="true">Engramma</span>
       </a>
-      {#if session.state !== 'loading'}
-        <button type="button" class="jump" aria-label={t('app.jump.label')} aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'} onclick={() => void toSearch()}>
-          <Icon name="search" />
-          <span class="name">{t('app.jump')}</span>
-          <kbd aria-hidden="true">{mac ? '⌘K' : 'Ctrl K'}</kbd>
-        </button>
-      {/if}
       {#if session.state === 'loading'}
         <div class="ghost" aria-hidden="true"></div>
         <div class="ghost" aria-hidden="true"></div>
@@ -189,11 +190,15 @@
                   href={section.route}
                   aria-label={called(section)}
                   aria-current={inView(route?.section ?? null, section) ? 'page' : undefined}
+                  aria-keyshortcuts={section.id === 'search' ? shortcut : undefined}
                   onclick={navigate}
                 >
                   <Icon name={section.icon} />
                   <span class="name">{t(`nav.${section.id}`)}</span>
-                  {#if countOf(section) !== null}
+                  {#if section.id === 'search'}
+                    <!-- the key of the search, for the eye alone: a reader has it from the attribute -->
+                    <kbd aria-hidden="true">{keys}</kbd>
+                  {:else if countOf(section) !== null}
                     <span class="count" aria-hidden="true">{countOf(section)}</span>
                   {:else if waits(section)}
                     <Badge />
@@ -295,30 +300,6 @@
     background: var(--surface);
     color: var(--link);
     border: 1px solid var(--line);
-  }
-  /* the way to the search: a box of the side, its key said in it */
-  .jump {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0 2px 16px;
-    height: 30px;
-    padding: 0 8px 0 10px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg);
-    color: var(--muted);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  .jump:hover {
-    border-color: color-mix(in srgb, var(--line) 50%, var(--muted));
-    color: var(--ink);
-  }
-  .jump:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 1px;
   }
   .heading {
     margin: 0;
@@ -475,11 +456,8 @@
       margin: 0 -16px 4px;
       padding: 0 16px;
     }
-    .jump {
-      justify-content: center;
-      padding: 0;
-    }
-    .jump kbd {
+    /* the key of the search goes with the words: the entry keeps its sign */
+    .entry kbd {
       display: none;
     }
   }

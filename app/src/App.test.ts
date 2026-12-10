@@ -273,7 +273,7 @@ describe('the frame', () => {
     expect(screen.getByRole('link', { name: 'Coda' }).textContent?.trim()).toBe('Coda');
   });
 
-  it('the search is a key away from anywhere, and a box of the side', async () => {
+  it('the search is a key away from anywhere', async () => {
     served(ALL);
     render(App);
 
@@ -288,12 +288,55 @@ describe('the frame', () => {
     await fireEvent.keyDown(window, { key: 'k' });
     expect(window.location.pathname).toBe('/');
 
-    // the box of the side, named with its key
-    const jump = screen.getByRole('button', { name: 'Search the memory (Command K or Control K)' });
-    expect(jump.getAttribute('aria-keyshortcuts')).toBe('Control+K');
-    await fireEvent.click(jump);
+    // and from any page: the Queue's
+    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     await tick();
     expect(window.location.pathname).toBe('/search');
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+  });
+
+  it('on a Mac the key is ⌘K, as a Mac spells it', async () => {
+    // the frame reads the platform when it is drawn
+    vi.stubGlobal('navigator', { platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)' });
+    served(ALL);
+    render(App);
+
+    const search = within(rail()).getByRole('link', { name: 'Search' });
+    expect(search.getAttribute('aria-keyshortcuts')).toBe('Meta+K');
+    expect(search.querySelector('kbd')?.textContent).toBe('⌘K');
+
+    await fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    await tick();
+    expect(window.location.pathname).toBe('/search');
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+  });
+
+  it('the box of the side is gone: the way to the search is the entry of the rail, which says its key', () => {
+    served(ALL);
+    render(App);
+
+    // no button under the mark: the entry was already there
+    expect(screen.queryByRole('button', { name: 'Search the memory (Command K or Control K)' })).toBeNull();
+    expect(document.querySelector('.jump')).toBeNull();
+    expect(within(rail()).queryByRole('button')).toBeNull();
+
+    // the entry of the Search is a link, as every entry, and carries the key: for a reader by its attribute, for the eye by a key cap
+    // that says nothing — the name of the entry stays its own
+    const search = within(rail()).getByRole('link', { name: 'Search' });
+    expect(search.getAttribute('href')).toBe('/search');
+    expect(search.getAttribute('aria-keyshortcuts')).toBe('Control+K');
+    const key = search.querySelector('kbd');
+    expect(key?.getAttribute('aria-hidden')).toBe('true');
+    expect(key?.textContent).toBe('Ctrl K');
+    expect(key?.closest('a')).toBe(search);
+
+    // and no other entry carries a key: the shortcut is the Search's
+    for (const name of ['Home', 'Queue', 'Notes', 'Assistants', 'Settings']) {
+      const entry = within(rail()).getByRole('link', { name });
+      expect(entry.getAttribute('aria-keyshortcuts'), name).toBeNull();
+      expect(entry.querySelector('kbd'), name).toBeNull();
+    }
   });
 
   it('an entry moves the page, and the one in view is said', async () => {

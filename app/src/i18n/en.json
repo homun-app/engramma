@@ -1,8 +1,6 @@
 {
   "action.cancel": "Cancel",
   "again": "Try again",
-  "app.jump": "Search the memory…",
-  "app.jump.label": "Search the memory (Command K or Control K)",
   "app.loading": "Loading…",
   "app.name": "engramma",
   "app.skip": "Skip to the content",
