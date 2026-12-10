@@ -77,40 +77,56 @@ networkingMode=mirrored
 
 ## 5. The assistants
 
-**Inside WSL** — Claude Code, Codex, Gemini CLI, OpenCode run there —
-`engramma connect` finds and connects them as on Linux.
+```sh
+engramma connect
+```
 
-**Installed on Windows** — Claude Desktop, Cursor, VS Code, the ChatGPT
-app — `connect` does not reach them yet. Add the entry by hand: the
-assistant starts Engramma inside WSL through `wsl.exe`. For Cursor, in
-`%UserProfile%\.cursor\mcp.json`:
+Inside WSL, `connect` finds two kinds of assistant:
+
+- **the ones inside WSL** — Claude Code, Codex, Gemini CLI, OpenCode run
+  there — connected as on Linux;
+- **the apps installed on Windows** — Claude Desktop, Cursor, VS Code,
+  Codex / the ChatGPT app, Gemini CLI — shown as `Cursor (Windows)` and
+  so on. connect asks Windows where your profile is (`cmd.exe`, then
+  `wslpath`), finds each app by its folder there, and writes its entry in
+  its file, with a copy beside it (`.bak`). A file an editor on Windows
+  wrote with `\r\n` lines or a BOM keeps them.
+
+The entry of an app on Windows starts Engramma inside WSL:
 
 ```json
-{
-  "mcpServers": {
-    "engramma": {
-      "command": "wsl.exe",
-      "args": [
-        "-d", "Ubuntu",
-        "--exec", "/home/claudio/.cargo/bin/engramma",
-        "mcp", "--cells", "default", "--write", "default", "--actor", "cursor"
-      ]
-    }
-  }
+"engramma": {
+  "type": "stdio",
+  "command": "wsl.exe",
+  "args": [
+    "-d", "Ubuntu",
+    "--exec", "/home/claudio/.cargo/bin/engramma",
+    "mcp", "--cells", "default", "--write", "default", "--actor", "cursor-windows"
+  ]
 }
 ```
 
-- `-d` names your distribution: `wsl -l` in PowerShell lists them;
-- the path after `--exec` is where the installer put Engramma: `which
-  engramma` inside WSL prints it;
+- `-d` names the distribution connect ran in;
 - `--exec` runs Engramma without a shell in between, so nothing but
   JSON-RPC goes over the line;
-- `--actor` is the assistant's identity: one per assistant, as
-  `engramma connect` would give it. Then grant it what it may do
-  (`engramma grants`), as for any assistant.
+- `--actor cursor-windows` is its identity: its own, apart from a Cursor
+  inside WSL. Grant it what it may do (`engramma grants`) as any other.
 
-Claude Desktop reads `%APPDATA%\Claude\claude_desktop_config.json`, with
-the same `mcpServers` shape; restart it after the change.
+Restart Claude Desktop and the ChatGPT app after connecting: they read
+their configuration when they start.
+
+When connect cannot see the Windows side — `cmd.exe` is not reachable
+(`appendWindowsPath=false` in `/etc/wsl.conf`), or the profile is on an
+unusual mount — name the two folders, as WSL sees them:
+
+```sh
+ENGRAMMA_WINDOWS_PROFILE=/mnt/c/Users/<you> \
+ENGRAMMA_WINDOWS_APPDATA=/mnt/c/Users/<you>/AppData/Roaming \
+engramma connect
+```
+
+Another app on Windows connects by hand, with the entry above in its
+configuration file.
 
 ## Native Windows
 

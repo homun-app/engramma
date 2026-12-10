@@ -14,8 +14,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   memory on a Windows drive (`/mnt/c`) works but is said on stderr by
   `init`, `app`, `serve`, `review` and `mcp`: the file locks are not
   reliable there. `docs/windows.md` says how to install, where to keep the
-  memory, and how to connect the assistants installed on Windows by hand.
-  A weekly CI job runs the release-built binary inside WSL.
+  memory, and how to connect the assistants. A weekly CI job runs the
+  release-built binary inside WSL.
+- **`engramma connect` inside WSL reaches the apps installed on Windows**:
+  Claude Desktop, Cursor, VS Code, Codex / the ChatGPT app and Gemini CLI,
+  found in the Windows profile (asked of `cmd.exe`, or named by
+  `ENGRAMMA_WINDOWS_PROFILE` and `ENGRAMMA_WINDOWS_APPDATA`). Their entry
+  starts Engramma inside WSL — `wsl.exe -d <distro> --exec <binary> mcp …`
+  — with an identity of its own (`mcp:cursor-windows`). A configuration
+  file with `\r\n` lines or a BOM keeps them, for every client.
 
 ### Fixed
 

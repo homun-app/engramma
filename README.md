@@ -185,6 +185,8 @@ that are there — and, on a terminal, asks which to connect. It writes each
 client's configuration with the client's own CLI when there is one, or in
 its file with a backup beside it (`.bak`), touching nothing else in it.
 When there is no data root yet, it creates it, as `engramma init` would.
+Inside WSL it also reaches the apps installed on Windows, whose entry
+starts Engramma inside WSL ([docs/windows.md](docs/windows.md)).
 
 A real run, without a terminal (`--yes` answers the question):
 
