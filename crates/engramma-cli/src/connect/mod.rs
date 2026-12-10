@@ -26,6 +26,7 @@
 
 mod clients;
 mod detect;
+pub(crate) use detect::{absolute, executable_in};
 mod entry;
 mod identity;
 // v0.7.0.1: the root's own `config.json` is written the same way (`model

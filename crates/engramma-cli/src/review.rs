@@ -983,8 +983,9 @@ pub async fn run(cell: Cell, port: Option<u16>, open: bool) -> std::io::Result<(
     let url = format!("http://127.0.0.1:{}/enter?token={token}", bound.port());
     println!("review: {url}");
     if open {
-        // best effort: the address is already on stdout
-        let _ = std::process::Command::new("open").arg(&url).spawn();
+        // best effort: the address is already on stdout — and on Linux
+        // there is no `open` (v0.7.2: the same opener as `app`)
+        crate::platform::open_browser(&url);
     }
     let review = Arc::new(Review {
         cell,

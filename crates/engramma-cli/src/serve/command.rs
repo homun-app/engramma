@@ -7,7 +7,6 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
@@ -178,36 +177,8 @@ fn announce_app(serving: &Serving, no_open: bool) {
         return;
     }
     if !no_open {
-        open_browser(&serving.entry);
+        crate::platform::open_browser(&serving.entry);
     }
-}
-
-/// Open the browser at an address — `open` on macOS, `xdg-open` elsewhere
-/// — started and left alone: best effort, as `review::run` does (the
-/// address is already on stdout), with a thread that waits for the opener
-/// so it leaves no zombie behind. No test reaches it: every test of `app`
-/// passes `--no-open` — a browser opening on the machine that runs the
-/// suite would prove nothing.
-fn open_browser(url: &str) {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let Ok(mut child) = Process::new(opener)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return;
-    };
-    let _ = std::thread::Builder::new()
-        .name("app-opener".into())
-        .spawn(move || {
-            let _ = child.wait();
-        });
 }
 
 // ---------------------------------------------------------------------------
