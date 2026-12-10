@@ -107,9 +107,22 @@ impl Entry {
         )
     }
 
+    /// The program the entry runs: its command — or, for an app on
+    /// Windows that starts Engramma inside WSL (`wsl.exe … --exec <bin>
+    /// …`), the Linux binary after `--exec`.
+    pub fn program(&self) -> &str {
+        if is_wsl_exe(&self.command)
+            && let Some(i) = self.args.iter().position(|a| a == "--exec")
+            && let Some(bin) = self.args.get(i + 1)
+        {
+            return bin;
+        }
+        &self.command
+    }
+
     /// Whether the program the entry names is still on the disk.
     pub fn binary_exists(&self) -> bool {
-        Path::new(&self.command).exists()
+        Path::new(self.program()).exists()
     }
 
     /// For a person: the command line as one would type it. Only to show —
@@ -121,6 +134,17 @@ impl Entry {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// `wsl.exe`, as a Windows app names it: bare, or with its folder.
+fn is_wsl_exe(command: &str) -> bool {
+    let name = command.rsplit(['\\', '/']).next().unwrap_or(command);
+    name.eq_ignore_ascii_case("wsl.exe") || name.eq_ignore_ascii_case("wsl")
+}
+
+/// The id of an app installed on Windows, seen from WSL.
+pub fn on_windows(client: &str) -> bool {
+    client.ends_with("-windows")
 }
 
 /// One argument as a shell would take it: quoted when it carries a space
@@ -154,6 +178,10 @@ pub struct Wanted {
     pub cells: Vec<String>,
     /// Whether they may propose on them (`--write`): never `write`.
     pub propose: bool,
+    /// v0.7.2: the WSL distribution this runs in — an app on Windows
+    /// starts Engramma in it (`wsl.exe -d <distro>`). `None`: the default
+    /// distribution.
+    pub distro: Option<String>,
 }
 
 impl Wanted {
@@ -173,6 +201,9 @@ impl Wanted {
             head,
             cells: cells.to_vec(),
             propose,
+            distro: std::env::var("WSL_DISTRO_NAME")
+                .ok()
+                .filter(|d| !d.trim().is_empty()),
         })
     }
 
@@ -185,6 +216,20 @@ impl Wanted {
             args.extend(["--write".to_string(), cells]);
         }
         args.extend(["--actor".to_string(), client.to_string()]);
+        if on_windows(client) {
+            // an app on Windows starts Engramma inside WSL: `--exec`, no
+            // shell in between — nothing but JSON-RPC on the line
+            let mut wsl = Vec::new();
+            if let Some(d) = &self.distro {
+                wsl.extend(["-d".to_string(), d.clone()]);
+            }
+            wsl.extend(["--exec".to_string(), self.bin.display().to_string()]);
+            wsl.extend(args);
+            return Entry {
+                command: "wsl.exe".to_string(),
+                args: wsl,
+            };
+        }
         Entry {
             command: self.bin.display().to_string(),
             args,
@@ -257,6 +302,60 @@ mod tests {
             of(&["mcp", "--actor=x"]).root(),
             crate::connect::detect::absolute(&crate::default_root())
         );
+    }
+
+    #[test]
+    fn an_app_on_windows_starts_engramma_inside_wsl() {
+        let w = Wanted {
+            bin: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            head: vec!["mcp".into()],
+            cells: vec!["default".into()],
+            propose: true,
+            distro: Some("Ubuntu".into()),
+        };
+        let e = w.entry_for("cursor-windows");
+        assert_eq!(e.command, "wsl.exe");
+        assert_eq!(
+            e.args,
+            [
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "/home/claudio/.cargo/bin/engramma",
+                "mcp",
+                "--cells",
+                "default",
+                "--write",
+                "default",
+                "--actor",
+                "cursor-windows"
+            ]
+        );
+        assert_eq!(e.actor(), Some("mcp:cursor-windows".to_string()));
+        assert_eq!(e.program(), "/home/claudio/.cargo/bin/engramma");
+        // the default distribution: no -d
+        let e = Wanted {
+            distro: None,
+            ..w.clone()
+        }
+        .entry_for("cursor-windows");
+        assert_eq!(e.args[0], "--exec");
+        // an app inside WSL runs the binary itself
+        assert_eq!(
+            w.entry_for("cursor").command,
+            "/home/claudio/.cargo/bin/engramma"
+        );
+        // a wsl.exe named with its folder, and one without --exec
+        let full = Entry {
+            command: "C:\\Windows\\System32\\wsl.exe".into(),
+            args: vec!["--exec".into(), "/bin/engramma".into(), "mcp".into()],
+        };
+        assert_eq!(full.program(), "/bin/engramma");
+        let shell = Entry {
+            command: "wsl.exe".into(),
+            args: vec!["engramma".into(), "mcp".into()],
+        };
+        assert_eq!(shell.program(), "wsl.exe");
     }
 
     #[test]

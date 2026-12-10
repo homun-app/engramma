@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use super::entry::Entry;
-use super::jsonfile::{mode_of, real_target, sibling, sync_dir, write_whole};
+use super::jsonfile::{Shape, mode_of, real_target, sibling, sync_dir, write_whole};
 
 /// A TOML file as read, and the document to write back.
 pub struct TomlFile {
@@ -22,6 +22,7 @@ pub struct TomlFile {
     /// The text as it was; `None` when the file was not there.
     pub original: Option<String>,
     doc: DocumentMut,
+    shape: Shape,
 }
 
 impl TomlFile {
@@ -33,16 +34,18 @@ impl TomlFile {
             Err(e) => return Err(format!("cannot be read: {e}")),
             Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| "is not UTF-8".to_string())?),
         };
+        let (shape, body) = text.as_deref().map(Shape::of).unwrap_or_default();
         let doc = match &text {
-            Some(t) => t
+            Some(_) => body
                 .parse::<DocumentMut>()
                 .map_err(|e| format!("is not valid TOML ({})", e.to_string().trim()))?,
             None => DocumentMut::new(),
         };
         Ok(Self {
             path: path.to_path_buf(),
-            original: text,
+            original: text.clone(),
             doc,
+            shape,
         })
     }
 
@@ -90,7 +93,7 @@ impl TomlFile {
 
     /// The text to write.
     pub fn render(&self) -> String {
-        self.doc.to_string()
+        self.shape.apply(&self.doc.to_string())
     }
 
     /// Whether the file was there when read.
@@ -208,6 +211,21 @@ mod tests {
         assert_eq!(f.write().unwrap(/* t */), None, "no copy of nothing");
         let after = std::fs::read_to_string(&path).unwrap(/* t */);
         assert!(after.starts_with("[mcp_servers.engramma]\n"), "{after}");
+    }
+
+    #[test]
+    fn a_file_written_on_windows_keeps_its_bom_and_its_lines() {
+        let d = dir();
+        let path = d.path().join("config.toml");
+        std::fs::write(&path, "\u{feff}model = \"o4\"\r\n\r\n[mcp_servers.other]\r\ncommand = \"x\"\r\n").unwrap(/* t */);
+        let mut doc = TomlFile::load(&path).unwrap(/* t */);
+        doc.set("mcp_servers", "engramma", &entry("codex-windows")).unwrap(/* t */);
+        doc.write().unwrap(/* t */);
+        let text = std::fs::read_to_string(&path).unwrap(/* t */);
+        assert!(text.starts_with('\u{feff}'), "{text:?}");
+        assert!(!text.replace("\r\n", "").contains('\n'), "{text:?}");
+        assert!(text.contains("[mcp_servers.engramma]\r\n"), "{text:?}");
+        assert!(text.contains("model = \"o4\"\r\n"), "{text:?}");
     }
 
     #[test]

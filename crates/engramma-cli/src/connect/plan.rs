@@ -145,6 +145,7 @@ pub fn see(client: &'static Client, m: &Machine) -> Option<Seen> {
         Detect::Program(_) => program.is_some(),
         Detect::Folder(folder) => m.folder(folder).is_some(),
         Detect::FolderOrProgram { folder, .. } => program.is_some() || m.folder(folder).is_some(),
+        Detect::Windows { under, folder } => m.windows_folder(under, folder).is_some(),
     };
     if !there {
         return None;
