@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.2-beta.1] - 2026-12-10
+
+For the beta developers — **Windows, inside WSL2**: the Linux binary runs
+in the Linux that Windows ships, opens the app in the Windows browser, and
+connects the assistants installed on Windows. Native Windows is still not
+shipped. The data format, the sync rules (`sync/13`), the MCP contract and
+the binding's API are those of 0.7.1-beta.1: nothing to change on your
+side.
+
 ### Added
 
 - **Windows, inside WSL2.** The Linux binary runs inside WSL2, and now
@@ -28,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `engramma review --open` ran `open` on Linux too, where there is none:
   it uses the same opener as `engramma app`.
+
+sync-rules: 13
 
 ## [0.7.1-beta.1] - 2026-12-10
 
