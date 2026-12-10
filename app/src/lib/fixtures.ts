@@ -337,6 +337,7 @@ export const DECISIONS: Out['DecisionsOut'] = {
       review: null,
       state: 'active',
       reverted_by: null,
+      title: 'Gaia prefers green tea',
     },
     {
       op_id: noteId(302),

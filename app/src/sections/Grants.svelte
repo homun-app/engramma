@@ -45,6 +45,7 @@
       (`Requests`). -->
 
 <script lang="ts">
+  import { holderOf, subjectInBrief, titled } from '../lib/holder';
   import { onDestroy, onMount, tick } from 'svelte';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
@@ -334,8 +335,15 @@
       <ul class="rows" aria-labelledby="grants-asks" bind:this={asksList}>
         {#each view.queue as ask (ask.id)}
           {@const held = busy.includes(ask.id)}
+          {@const holder = holderOf(ask.subject, view.tools)}
           <li class="row" tabindex="-1" bind:this={rows[ask.id]} aria-busy={held}>
-            <p class="who"><span class="label">{t('grants.ask.who')}</span> <b dir="auto">{ask.subject}</b></p>
+            <p class="who">
+              <span class="sr-only">{t('grants.ask.who')}</span>
+              <b dir="auto">{holder.kind === 'everyone' ? t('grants.holder.everyone') : holder.name}</b>
+              {#if holder.kind === 'everyone' || holder.name !== ask.subject}
+                <code class="subject" dir="auto" title={ask.subject}>{subjectInBrief(ask.subject)}</code>
+              {/if}
+            </p>
             <dl class="facts">
               <div>
                 <dt>{t('grants.ask.cell')}</dt>
@@ -436,8 +444,15 @@
       <ul class="rows" aria-labelledby="grants-concessions" bind:this={grantsList}>
         {#each view.grants as grant (grant.id)}
           {@const held = busy.includes(grant.id)}
+          {@const holder = holderOf(grant.subject, view.tools)}
           <li class="row" tabindex="-1" bind:this={rows[grant.id]} aria-busy={held}>
-            <p class="who"><span class="label">{t('grants.grant.subject')}</span> <b dir="auto">{grant.subject}</b></p>
+            <p class="who">
+              <span class="sr-only">{t('grants.grant.subject')}</span>
+              <b dir="auto">{holder.kind === 'everyone' ? t('grants.holder.everyone') : holder.name}</b>
+              {#if holder.kind === 'everyone' || holder.name !== grant.subject}
+                <code class="subject" dir="auto" title={grant.subject}>{subjectInBrief(grant.subject)}</code>
+              {/if}
+            </p>
             <dl class="facts">
               <div>
                 <dt>{t('grants.grant.actor')}</dt>
@@ -486,17 +501,6 @@
             {#if Object.hasOwn(refused, grant.id)}
               <p class="refused" role="alert" lang="en">{refused[grant.id]}</p>
             {/if}
-            <div class="note field">
-              <label class="sr-only" for="grants-note-{grant.id}">{t('grants.note')}</label>
-              <input
-                id="grants-note-{grant.id}"
-                type="text"
-                bind:value={notes[grant.id]}
-                placeholder={t('grants.note')}
-                autocomplete="off"
-                disabled={held}
-              />
-            </div>
             {#if restricting === grant.id}
               <!-- the question of a restriction: a form NAMED by what it asks. Escape, on every box, on the date and on either way, leaves it -->
               {@const leaving = (event: KeyboardEvent): void => escape(event, () => leave(grant))}
@@ -520,6 +524,19 @@
                   <label for="grants-until-{grant.id}">{t('grants.restrict.until')}</label>
                   <input id="grants-until-{grant.id}" type="date" bind:value={untils[grant.id]} onkeydown={leaving} />
                 </div>
+                <!-- the note goes with the restriction too -->
+                <div class="note field">
+                  <label class="sr-only" for="grants-note-{grant.id}">{t('grants.note')}</label>
+                  <input
+                    id="grants-note-{grant.id}"
+                    type="text"
+                    bind:value={notes[grant.id]}
+                    placeholder={t('grants.note')}
+                    autocomplete="off"
+                    disabled={held}
+                    onkeydown={leaving}
+                  />
+                </div>
                 <div class="acts">
                   <!-- the way is closed while the restriction changes nothing -->
                   <button
@@ -535,7 +552,19 @@
                 </div>
               </form>
             {:else}
-              <div class="acts">
+              <!-- the note of an act and its two ways, on one line: the note goes with whichever is pressed -->
+              <div class="acts with-note">
+                <div class="note field">
+                  <label class="sr-only" for="grants-note-{grant.id}">{t('grants.note')}</label>
+                  <input
+                    id="grants-note-{grant.id}"
+                    type="text"
+                    bind:value={notes[grant.id]}
+                    placeholder={t('grants.note')}
+                    autocomplete="off"
+                    disabled={held}
+                  />
+                </div>
                 <button
                   type="button"
                   class="button-quiet"
@@ -570,7 +599,11 @@
       <ul class="rows" aria-labelledby="grants-tools">
         {#each view.tools as tool (tool.id)}
           <li class="row">
-            <p class="who"><span class="label">{t('grants.tool.label')}</span> <b dir="auto">{tool.label}</b></p>
+            <p class="who">
+              <span class="sr-only">{t('grants.tool.label')}</span>
+              <b dir="auto">{titled(tool.label) || tool.label}</b>
+              <code class="subject" dir="auto" title={tool.id}>{subjectInBrief(tool.id)}</code>
+            </p>
             <dl class="facts">
               <div>
                 <dt>{t('grants.tool.actor')}</dt>
@@ -614,12 +647,13 @@
   .part {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 10px;
+    margin-top: 12px;
   }
   .part h2 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 650;
+    font-size: 13px;
+    font-weight: 600;
   }
   .rows {
     list-style: none;
@@ -627,23 +661,37 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
   }
   .row {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 5px;
-    padding: 10px 12px;
-    border-radius: 10px;
+    gap: 10px;
+    padding: 14px 16px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     border: 1px solid var(--line);
     min-width: 0;
   }
+  /* who holds it: the name, and the subject of the registry beside it, small */
   .who {
     margin: 0;
-    font-size: 13.5px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    font-size: 14px;
     overflow-wrap: anywhere;
+  }
+  .who b {
+    font-weight: 600;
+  }
+  .who .subject {
+    padding: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 11.5px;
   }
   .label {
     color: var(--muted);
@@ -653,7 +701,7 @@
     margin: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 18px;
+    gap: 6px 28px;
   }
   .facts div {
     display: flex;
@@ -693,8 +741,10 @@
     font-size: 12.5px;
     overflow-wrap: anywhere;
   }
-  .row > .tracts {
-    margin-top: -1px;
+  /* the name of the tracts sits flush, its list under it */
+  p.tracts {
+    padding-left: 0;
+    margin-bottom: -6px;
   }
   .refused {
     margin: 0;
@@ -703,9 +753,13 @@
     font-size: 12.5px;
     overflow-wrap: anywhere;
   }
-  /* the optional note of a row: no wider than its words */
+  /* the optional note of a row, before its ways: no wider than its words */
+  .with-note {
+    align-items: center;
+    width: 100%;
+  }
   .note input {
-    width: 260px;
+    width: 240px;
     max-width: 100%;
   }
   /* a question on the row — what an approval grants, what a restriction keeps —, and its ways */

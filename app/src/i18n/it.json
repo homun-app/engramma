@@ -106,6 +106,7 @@
   "grants.ask.at": "Chiesta",
   "grants.ask.cell": "Cella",
   "grants.ask.until": "Fino al",
+  "grants.holder.everyone": "Ogni assistente di questo computer",
   "grants.ask.who": "Chi chiede",
   "grants.asks.count.one": "{n} richiesta aspetta",
   "grants.asks.count.other": "{n} richieste aspettano",

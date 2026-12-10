@@ -1303,6 +1303,11 @@ fn accept_from_the_app_signs_user_at_app() {
     assert_eq!(rows[0]["decision"], "accept", "{listed}");
     assert_eq!(rows[0]["state"], "active", "{listed}");
     assert_eq!(rows[0]["reason"], "the person said so", "{listed}");
+    // v0.7.1: the note decided is named — a note with no title by the first line of its text
+    assert_eq!(
+        rows[0]["title"], "Claudio skis in the Dolomites.",
+        "{listed}"
+    );
 
     // and the cell itself says the same
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));

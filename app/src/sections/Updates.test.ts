@@ -19,7 +19,7 @@ import App from '../App.svelte';
 import { ApiError } from '../api/client';
 import { apiPath, paths } from '../api/paths';
 import { setLang } from '../i18n';
-import { FAILED, NOTES, OFF, SYNC_CHANGE, UPDATE } from '../lib/fixtures';
+import { CHANGELOG, FAILED, NOTES, OFF, SYNC_CHANGE, UPDATE } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { session } from '../session.svelte';
 import { comeIn, memory, refused, stubServer } from '../test/server';
@@ -43,36 +43,46 @@ describe('Updates', () => {
     setLang('en');
   });
 
-  it('the changelog of the installed version is drawn as text and structure — a document of its own, in English, its levels under the part’s title', async () => {
+  it('what changed in the installed version is drawn as text and structure — its own section of the changelog, a document of its own, in English, under the part’s title', async () => {
     comeIn();
-    stubServer(memory({ updates: SYNC_CHANGE }));
+    stubServer(memory({ updates: { ...SYNC_CHANGE, installed: { version: '0.7.0-beta.5', changelog: CHANGELOG } } }));
     router.go('/updates');
     render(App);
     const installed = within(await screen.findByRole('region', { name: 'What is installed' }));
 
-    // the version, and its changelog: the reader of Markdown draws what the file holds
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Updates');
-    expect(installed.getByText('0.7.0').tagName).toBe('B');
+    expect(installed.getByText('0.7.0-beta.5').tagName).toBe('B');
     // the changelog is an article of its own, named by the page — its title says what it is: no heading of the page's comes before it
     const changelog = installed.getByRole('article', { name: 'Its changelog' });
     expect(changelog.getAttribute('lang')).toBe('en');
     expect(installed.queryByRole('heading', { name: 'Its changelog' })).toBeNull();
-    // ONE heading of the first level in the page: the title. The document's title is UNDER it — a third level under the part's second, its versions a fourth: the outline nests in the page's
+    // ONE heading of the first level in the page: the title — the file's own title, its preamble and the other versions are not told
     expect(screen.getAllByRole('heading', { level: 1 }).map((heading) => heading.textContent)).toEqual(['Updates']);
-    expect(screen.getByRole('heading', { level: 1 }).compareDocumentPosition(changelog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(changelog).queryByRole('heading', { level: 1 })).toBeNull();
-    expect(within(changelog).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Changelog']);
-    expect(within(changelog).getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent)).toEqual([
-      '[Unreleased]',
-      '[0.7.0-beta.5] - 2026-12-06',
-    ]);
-    expect(within(changelog).getAllByRole('list')).toHaveLength(5);
-    expect(within(changelog).getByRole('link', { name: 'Keep a Changelog' }).getAttribute('rel')).toBe('noopener noreferrer');
+    expect(changelog.textContent).not.toContain('Changelog');
+    expect(changelog.textContent).not.toContain('All notable changes');
+    expect(changelog.textContent).not.toContain('[Unreleased]');
+    expect(changelog.textContent).not.toContain('revert --by');
+    // the version's own section, drawn by the reader of Markdown
+    expect(within(changelog).getAllByRole('list').length).toBeGreaterThan(1);
     expect(within(changelog).getByText('| | 0.6.20 | 0.6.21 | |---|---:|---:| | new notes | +15% | +12% |').tagName).toBe('P');
     expect(changelog.querySelector('pre code')?.textContent).toContain('$ engramma connect --status');
     expect(changelog.querySelector('hr')).toBeTruthy();
     // the text is all there: Claudio and Gaia, as the changelog writes them
     expect(changelog.textContent).toContain('reaches the assistants of Claudio and Gaia');
+  });
+
+  it('a build between releases tells what is not released yet: the version has no section, the first one is told — its levels under the part’s title', async () => {
+    comeIn();
+    stubServer(memory({ updates: SYNC_CHANGE }));
+    router.go('/updates');
+    render(App);
+    const installed = within(await screen.findByRole('region', { name: 'What is installed' }));
+    const changelog = installed.getByRole('article', { name: 'Its changelog' });
+    expect(within(changelog).queryByRole('heading', { level: 1 })).toBeNull();
+    expect(within(changelog).queryByRole('heading', { level: 2 })).toBeNull();
+    expect(within(changelog).getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Added', 'Fixed']);
+    expect(changelog.textContent).toContain('revert --by');
+    expect(changelog.textContent).not.toContain('reaches the assistants of Claudio and Gaia');
   });
 
   it('release_notes_are_plain_text', async () => {

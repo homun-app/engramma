@@ -175,7 +175,7 @@ code {
   justify-content: center;
   gap: 6px;
   box-sizing: border-box;
-  min-height: 30px;
+  min-height: 32px;
   padding: 5px 12px;
   border: 1px solid transparent;
   border-radius: var(--radius);
@@ -308,29 +308,50 @@ code {
   padding: 0;
 }
 
-/* a field of a filter: its name above, the box under it. A box that is
-   typed in has the one width; a day's is the browser's own */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.field label {
-  color: var(--muted);
-  font-size: 12px;
-}
-.field select,
-.field input {
+/* every box that is typed in, and every select, has the one look — the
+   height of a button, so a box and its ways stand on one line. Under
+   `:where()` it weighs nothing: a component that draws its own box (the
+   search of the frame) wins without trying */
+:where(input[type='text'], input[type='search'], input[type='date'], input:not([type]), select) {
   box-sizing: border-box;
+  height: 32px;
   min-width: 0;
-  padding: 5px 9px;
+  padding: 0 10px;
   border-radius: var(--radius);
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
+}
+:where(input[type='text'], input[type='search'], input[type='date'], input:not([type]), select):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--line) 55%, var(--muted));
+}
+:where(input[type='text'], input[type='search'], input[type='date'], input:not([type]), select):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+  border-color: var(--blue);
+}
+:where(input[type='text'], input[type='search'], input:not([type]))::placeholder {
+  color: var(--muted);
+}
+:where(input, select):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* a field of a filter: its name above, the box under it. A box that is
+   typed in has the one width; a day's is the browser's own */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.field label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
 }
 /* a select is as wide as its LONGEST word: it sizes to its widest option,
    and is never past its field. A cap in pixels cut the value it showed
@@ -343,22 +364,14 @@ code {
 .field input[type='text'] {
   width: 220px;
 }
-.field input::placeholder {
-  color: var(--muted);
-}
-.field select:focus-visible,
-.field input:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 1px;
-}
 
 /* the form of the filters: their fields in a row, on a boxed surface */
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px 14px;
-  padding: 10px 12px;
+  gap: 12px 16px;
+  padding: 12px 14px;
   border-radius: var(--radius-lg);
   background: var(--panel);
   border: 1px solid var(--line);

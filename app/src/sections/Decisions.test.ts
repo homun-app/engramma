@@ -96,9 +96,9 @@ describe('Decisions', () => {
     expect(within(mine!).getByText('Gaia said so')).toBeTruthy();
     expect(within(mine!).getByRole('button', { name: 'Cancel this decision' })).toBeTruthy();
     expect(within(mine!).queryByText('Cancelled')).toBeNull();
-    // the ids are the notes': links to them, named by the last eight characters — told apart even born together
-    expect(within(mine!).getByRole('link', { name: short(104) }).getAttribute('href')).toBe(`/notes/${noteId(104)}`);
-    expect(within(mine!).getByText('proposal')).toBeTruthy();
+    // the note decided is named by its title, a link to it; a note the server could not name is its id, the last eight characters
+    expect(within(mine!).getByRole('link', { name: 'Gaia prefers green tea' }).getAttribute('href')).toBe(`/notes/${noteId(104)}`);
+    expect(within(terminal!).getByRole('link', { name: `proposal ${short(105)}` }).getAttribute('href')).toBe(`/notes/${noteId(105)}`);
     expect(within(mine!).queryByText(/in place of/)).toBeNull();
     // from the terminal: rejected, then cancelled — it stands no more, and cannot be cancelled again
     expect(within(terminal!).getByText('user@cli', { selector: '.actor' })).toBeTruthy();

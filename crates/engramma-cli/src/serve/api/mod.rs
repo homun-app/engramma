@@ -671,6 +671,28 @@ pub(super) struct DecisionOut {
     /// v0.7.1: the operation that cancelled the decision, when one did —
     /// a ULID, as the registry keeps it; `null` while the decision stands.
     pub reverted_by: Option<String>,
+    /// v0.7.1: the name of the note decided — its title, else the first
+    /// line of its text —, so a list says what was decided and not only
+    /// its id; `null` when the note is no longer there to read.
+    pub title: Option<String>,
+}
+
+impl DecisionOut {
+    /// The decision, with the name of the note it decided.
+    pub(super) fn named(row: &DecisionRow, note: Option<&engramma_core::format::Note>) -> Self {
+        let mut out = Self::from(row);
+        out.title = note.map(|note| match note.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => title.to_string(),
+            _ => note
+                .body
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+        });
+        out
+    }
 }
 
 impl From<&DecisionRow> for DecisionOut {
@@ -689,6 +711,7 @@ impl From<&DecisionRow> for DecisionOut {
                 engramma_core::cell::proposals::DecisionState::Reverted => "reverted",
             },
             reverted_by: row.reverted_by.map(|op| op.to_string()),
+            title: None,
         }
     }
 }

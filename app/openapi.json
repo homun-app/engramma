@@ -2999,6 +2999,13 @@
               "null"
             ],
             "description": "The note the decided proposal would have replaced, when it was a\ncorrection."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "v0.7.1: the name of the note decided — its title, else the first\nline of its text —, so a list says what was decided and not only\nits id; `null` when the note is no longer there to read."
           }
         }
       },

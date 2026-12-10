@@ -76,7 +76,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   /api/v1/cells/{cell}/neighbors` carries `from` and `title`, the title of
   the note that declares the edge. `GET …/decisions` carries
   `reverted_by`: the operation that cancelled a decision, `null` while it
-  stands. The devices, the sync of the served cell, the policy (read and
+  stands, and `title`: the name of the note decided, so the app lists
+  what was decided and not its id. The devices, the sync of the served cell, the policy (read and
   written), the models and the view of the grants — the concessions with
   their tracts, the open requests, the tools — are typed in the OpenAPI
   document, with the structs the CLI prints its own JSON through:

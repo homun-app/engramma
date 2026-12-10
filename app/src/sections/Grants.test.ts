@@ -70,7 +70,7 @@ function preset(): HTMLElement {
 
 /** A row of a list, by whom it is about. */
 function row(of: HTMLElement, who: string): HTMLElement {
-  return within(of).getByText(who, { selector: 'b' }).closest('li') as HTMLElement;
+  return within(of).getByText(who, { selector: 'b, .subject' }).closest('li') as HTMLElement;
 }
 
 /** The one status of the page: the one that tells what an act did. */
@@ -623,7 +623,8 @@ describe('Grants', () => {
 
     // a tool: its label, the actor it is bound to, its source
     const tool = within(screen.getByRole('list', { name: 'The tools' })).getByRole('listitem');
-    expect(within(tool).getByText('cursor', { selector: 'b' })).toBeTruthy();
+    expect(within(tool).getByText('Cursor', { selector: 'b' })).toBeTruthy();
+    expect(within(tool).getByText('tool:9a3f5c21', { selector: '.subject' })).toBeTruthy();
     expect(within(tool).getByText('mcp:cursor').closest('code')).toBeTruthy();
     expect(within(tool).getByText('stdio').closest('[lang="en"]')).toBeTruthy();
 

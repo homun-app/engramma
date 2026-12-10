@@ -280,18 +280,22 @@
           tabindex="-1"
           bind:this={rows[decision.op_id]}
         >
+          <!-- what was decided: the note, by its name — the id only when the note is no longer there to name it — and the verdict beside it -->
           <p class="what">
-            <b>
+            <a class="title" href={noteAddress(decision.proposal)} onclick={navigate} dir="auto"
+              >{decision.title || `${t('decisions.proposal')} ${shortId(decision.proposal)}`}</a
+            >
+            <span class="verdict" class:rejected={decision.decision === 'reject'}>
               {#if word}{t(word)}
               {:else}<span lang="en" dir="auto">{decision.decision}</span>{/if}
-            </b>
-            <span class="label">{t('decisions.proposal')}</span>
-            <a href={noteAddress(decision.proposal)} onclick={navigate}>{shortId(decision.proposal)}</a>
-            {#if decision.target}
-              <span class="label">{t('decisions.target')}</span>
-              <a href={noteAddress(decision.target)} onclick={navigate}>{shortId(decision.target)}</a>
-            {/if}
+            </span>
           </p>
+          {#if decision.target}
+            <p class="corrects">
+              {t('decisions.target')}
+              <a href={noteAddress(decision.target)} onclick={navigate}>{shortId(decision.target)}</a>
+            </p>
+          {/if}
           <dl class="facts">
             <div>
               <dt>{t('decisions.actor')}</dt>
@@ -393,9 +397,9 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 6px;
-    padding: 10px 12px;
-    border-radius: 10px;
+    gap: 10px;
+    padding: 14px 16px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     border: 1px solid var(--line);
   }
@@ -405,14 +409,50 @@
   }
   .what {
     margin: 0;
-    font-size: 13.5px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    font-size: 14px;
     overflow-wrap: anywhere;
+  }
+  .what .title {
+    color: var(--ink);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .what .title:hover {
+    color: var(--link);
+    text-decoration: underline;
+  }
+  /* the verdict: a chip, the accent for a yes, the muted ink for a no */
+  .verdict {
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
+    background: var(--accent-soft);
+    color: var(--link);
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+  .verdict.rejected {
+    border-color: var(--line);
+    background: transparent;
+    color: var(--muted);
+  }
+  .corrects {
+    margin: -4px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .corrects a {
+    color: var(--link);
   }
   .facts {
     margin: 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 18px;
+    gap: 6px 28px;
   }
   .facts div {
     display: flex;
@@ -437,10 +477,6 @@
     color: var(--muted);
     font-size: 12.5px;
   }
-  /* a link in text is `--link`: the blue of the brand is a fill */
-  .what a {
-    color: var(--link);
-  }
   /* what the server did of a cancellation: a line that speaks, and is nothing before */
   .done {
     margin: 0;
@@ -460,21 +496,10 @@
     color: var(--muted);
     font-size: 12.5px;
   }
+  /* the box of the reason: the one look of a box (theme.css), as wide as a reason */
   .ask input {
-    box-sizing: border-box;
     width: 100%;
     max-width: 420px;
-    padding: 7px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    color: var(--ink);
-    font: inherit;
-    font-size: 13px;
-  }
-  .ask input:focus-visible {
-    outline: 2px solid var(--blue);
-    outline-offset: 1px;
   }
   .refused {
     margin: 0;

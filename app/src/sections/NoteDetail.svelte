@@ -85,6 +85,26 @@
   let missing = $state<string | null>(null);
   /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
+  /**
+   * The versions worth bringing back. A proposal accepted leaves a version
+   * with the very words the note has — the note as it waited in the queue
+   * —, and on a note that holds, «restore» on it would only put it back in
+   * quarantine: it is not shown, and a note with only that has no story to
+   * tell. On a note corrected or ended, the same words are what brings it
+   * back to life, and the version stays.
+   */
+  const past = $derived(detail ? detail.history.filter((version) => !(holds(detail!) && sameWords(version.note, detail!.note))) : []);
+
+  /** Whether a note holds now: living, and nobody corrected it. */
+  function holds(of: Out['NoteDetailOut']): boolean {
+    return of.note.status === 'active' && !of.note.valid_to && !of.superseded_by;
+  }
+
+  /** Whether two texts of a note say the same: title, body and tags. */
+  function sameWords(a: Out['NoteOut'], b: Out['NoteOut']): boolean {
+    return a.body === b.body && (a.title ?? '') === (b.title ?? '') && a.tags.join('\u0000') === b.tags.join('\u0000');
+  }
+
   /** The version whose restore is asked about, if any. */
   let asking = $state<number | null>(null);
   /** Whether a restore is being written. */
@@ -299,14 +319,14 @@
         </p>
       {/if}
 
-      {#if detail.history.length > 0}
+      {#if past.length > 0}
         <section class="story" aria-labelledby="note-story">
           <!-- the heading takes the focus after a restore: it stays through the loading that follows one -->
           <h2 id="note-story" tabindex="-1" bind:this={story}>{t('note.story')}</h2>
           <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
           <p class="restored" role="status">{restored !== null ? t('note.restore.done', { n: restored }) : ''}</p>
           <ol class="versions">
-            {#each detail.history as version (version.version)}
+            {#each past as version (version.version)}
               <li class="version">
                 <h3>{t('note.version', { n: version.version })}</h3>
                 {#if version.note.title}

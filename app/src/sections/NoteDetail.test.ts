@@ -57,6 +57,21 @@ describe('the page of a note', () => {
     setLang('en');
   });
 
+  it('a proposal accepted has no story: its one version is the note as it waited, with the same words — nothing to bring back', async () => {
+    comeIn();
+    const accepted: NoteDetailOut = {
+      note: MARCH,
+      history: [{ version: 1, op_id: noteId(51), note: { ...MARCH, status: 'quarantined' } }],
+      superseded_by: null,
+    };
+    stubServer([[at(MARCH.id), accepted], ...memory()]);
+    show(MARCH.id);
+    await waitFor(() => expect(article()).not.toBeNull());
+    expect(within(article()).getAllByText(MARCH.body).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('heading', { name: 'The versions before' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore this version' })).toBeNull();
+  });
+
   it('a_note_shows_its_story_and_the_link_to_the_new_one', async () => {
     comeIn();
     const server = stubServer([[restore(FEBRUARY.id), { ok: FEBRUARY.id }], ...memory()]);

@@ -247,10 +247,17 @@ async fn decisions(
         until: query::day(&query, "until", true)?,
         state: None,
     };
-    let decisions = engine(&state.cell, move |cell| cell.decisions(&filter)).await?;
-    ok(&DecisionsOut {
-        decisions: decisions.iter().map(DecisionOut::from).collect(),
+    // each with the name of the note it decided, read in the same turn of the engine: a note no longer there has none
+    let decisions = engine(&state.cell, move |cell| {
+        let rows = cell.decisions(&filter)?;
+        Ok::<_, CellError>(
+            rows.iter()
+                .map(|row| DecisionOut::named(row, cell.get(&row.proposal).ok().as_ref()))
+                .collect::<Vec<_>>(),
+        )
     })
+    .await?;
+    ok(&DecisionsOut { decisions })
 }
 
 /// The registry.

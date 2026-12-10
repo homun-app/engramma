@@ -337,8 +337,10 @@ page knows no note of is named by `title`.
 
 **`GET /api/v1/cells/{cell}/decisions`** — each decision holds `op_id`,
 `proposal`, `target`, `decision`, `actor`, `decided_at`, `reason`,
-`review` and `state`, and `reverted_by`: the operation that cancelled it,
-`null` while it stands.
+`review` and `state`, `reverted_by`: the operation that cancelled it,
+`null` while it stands, and `title`: the name of the note decided — its
+title, else the first line of its text —, `null` when the note is no
+longer there.
 
 **The typed shapes.** What the document typed as a bare object is a row
 now, the same struct the CLI prints its JSON through:

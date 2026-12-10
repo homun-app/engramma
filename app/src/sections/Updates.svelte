@@ -25,6 +25,7 @@
   import { onDestroy, onMount } from 'svelte';
   import Failed from '../components/Failed.svelte';
   import Markdown from '../components/Markdown.svelte';
+  import { changesOf } from '../lib/changelog';
   import { api } from '../api/client';
   import { apiPath, paths } from '../api/paths';
   import type { components } from '../api/schema';
@@ -86,7 +87,7 @@
          Named by the page — the document's title says what it is, no heading of the page's repeats it —, and drawn
          UNDER the title of this part: its `#` is a third level, so the page keeps its one `h1` -->
     <article class="changelog" aria-label={t('updates.changelog')} lang="en">
-      <Markdown source={update.installed.changelog} level={3} />
+      <Markdown source={changesOf(update.installed.changelog, update.installed.version)} level={3} />
     </article>
   </section>
 
@@ -123,17 +124,18 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 6px;
-    padding: 12px 14px;
-    border-radius: 12px;
+    gap: 10px;
+    padding: 16px 18px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     border: 1px solid var(--line);
     min-width: 0;
   }
   .part h2 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 650;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
   }
   .part h3 {
     margin: 6px 0 0;
@@ -141,14 +143,24 @@
     font-weight: 650;
   }
   .version {
-    margin: 0;
-    font-size: 15px;
+    margin: -6px 0 0;
+    font-size: 18px;
     overflow-wrap: anywhere;
   }
-  /* the changelog: no wider than a line reads well — the block scrolls on its own, never the page */
+  /* what changed in the version installed: no wider than a line reads well, no taller than a screen — the block scrolls on its own, never the page */
   .changelog {
-    max-width: 100%;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 760px;
     min-width: 0;
+    max-height: 460px;
+    overflow-y: auto;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    font-size: 13px;
+    line-height: 1.55;
   }
   /* the move changes the sync rules: what waits is orange, and the words are the page's */
   .warning {

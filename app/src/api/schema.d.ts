@@ -838,6 +838,12 @@ export interface components {
              *     correction.
              */
             target?: string | null;
+            /**
+             * @description v0.7.1: the name of the note decided — its title, else the first
+             *     line of its text —, so a list says what was decided and not only
+             *     its id; `null` when the note is no longer there to read.
+             */
+            title?: string | null;
         };
         /** @description The registry. */
         DecisionsOut: {
