@@ -34,20 +34,27 @@ grep -q "Gaia's tea" "$work/search.out"
 
 "$bin" --root "$root" serve >"$work/serve.out" 2>"$work/serve.err" &
 server=$!
-url=
+entry=
 for _ in $(seq 1 50); do
-	url=$(grep -o 'http://127\.0\.0\.1:[0-9]*' "$work/serve.out" || true)
-	[ -n "$url" ] && break
+	entry=$(grep -o 'http://127\.0\.0\.1:[0-9]*/enter?token=[0-9a-f]*' "$work/serve.out" || true)
+	[ -n "$entry" ] && break
 	sleep 0.2
 done
-if [ -z "$url" ]; then
+if [ -z "$entry" ]; then
 	cat "$work/serve.err" >&2
-	echo "FAIL: serve printed no address" >&2
+	echo "FAIL: serve printed no way in" >&2
 	exit 1
 fi
-code=$(curl -s -o /dev/null -w '%{http_code}' "$url/")
-echo "serve answered $code at $url"
-case "$code" in 2* | 3* | 401) ;; *) echo "FAIL: serve did not answer" >&2 && exit 1 ;; esac
+# the way in gives the session; the API answers behind it (a binary built
+# without the app has no page at /, the API it always has)
+origin=${entry%%/enter*}
+curl -s -o /dev/null -c "$work/jar" "$entry"
+code=$(curl -s -o "$work/openapi.json" -w '%{http_code}' -b "$work/jar" "$origin/api/v1/openapi.json")
+echo "serve answered $code at $origin/api/v1/openapi.json"
+if [ "$code" != 200 ] || ! grep -q '"openapi"' "$work/openapi.json"; then
+	echo "FAIL: the API did not answer behind the session" >&2
+	exit 1
+fi
 kill "$server"
 wait "$server" 2>/dev/null || true
 server=
