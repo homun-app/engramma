@@ -12,7 +12,9 @@
 // the list; a read that fails says why, and a next page that fails says
 // it beside its way. A failed read offers «Try again»: the same address,
 // and the focus goes to the title of the page. The page is one page of
-// its own: no tabs on it — the Decisions are with the Queue.
+// its own: no tabs on it — the Decisions are with the Queue. Its entry in
+// the rail, and its title, are «Memory»: the notes are what the memory
+// holds, and a single one is still «Note».
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -61,9 +63,9 @@ describe('the Notes', () => {
     expect(document.querySelector('.tabs')).toBeNull();
     expect(within(page).queryByRole('link', { name: 'Decided' })).toBeNull();
     expect(within(page).queryByRole('link', { name: 'Decisions' })).toBeNull();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Notes');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Memory');
     // and the title of the tab names the page
-    await waitFor(() => expect(document.title).toBe('Notes · engramma'));
+    await waitFor(() => expect(document.title).toBe('Memory · engramma'));
   });
 
   it('the_filters_live_in_the_address', async () => {
@@ -461,7 +463,7 @@ describe('the Notes', () => {
     // nothing was born from any of it
     expect(document.querySelector('img')).toBeNull();
     expect(container.querySelector('[onerror], [src]')).toBeNull();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Notes');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Memory');
     expect(listed()).toHaveLength(2);
   });
 

@@ -53,6 +53,7 @@ export type SectionId =
   | 'settings'
   | 'updates';
 
+/** The parts of the menu. The first, `memory` — the capability every page of it is served under —, is that of the main entries: it stands in the rail with no heading of its own (`hasHeading`). */
 export type Group = 'memory' | 'access' | 'devices' | 'system';
 
 /** What the frame hands a page: where it is — its section, the parameters of its route, the query of its address. */
@@ -104,6 +105,16 @@ export function visibleSections(capabilities: { sections: string[] } | null): Se
 /** The groups of these sections, each once, in the order of the registry. */
 export function groupsOf(list: Section[]): Group[] {
   return [...new Set(list.map((section) => section.group))];
+}
+
+/**
+ * Whether the rail heads a group in words. The main entries stand under
+ * the mark of the brand with no heading of their own. They are a group
+ * for a reader all the same: the list is named by `nav.group.<group>`,
+ * as every list is.
+ */
+export function hasHeading(group: Group): boolean {
+  return group !== 'memory';
 }
 
 /**

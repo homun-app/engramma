@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import en from './i18n/en.json';
 import italian from './i18n/it.json';
-import { groupsOf, inTheMenu, inView, sections, takesParameters, visibleSections } from './sections';
+import { groupsOf, hasHeading, inTheMenu, inView, sections, takesParameters, visibleSections } from './sections';
 
 const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
 
@@ -84,6 +84,19 @@ describe('the registry of the sections', () => {
     expect(inView(of('queue'), of('decisions'))).toBe(false);
     // and no page is of none
     expect(inView(null, of('notes'))).toBe(false);
+  });
+
+  it('the rail heads every group but the first: the main entries stand under the mark, and are a group all the same', () => {
+    expect(hasHeading('memory')).toBe(false);
+    // the others keep their heading — in words, in both languages
+    expect((['access', 'devices', 'system'] as const).every(hasHeading)).toBe(true);
+    for (const group of ['access', 'devices', 'system'] as const) {
+      expect(en[`nav.group.${group}`], `en · ${group}`).toBeTruthy();
+      expect(italian[`nav.group.${group}`], `it · ${group}`).toBeTruthy();
+    }
+    // and the first is named too — for a reader, who has no heading to read: its list says its name
+    expect(en['nav.group.memory']).not.toBe(en['nav.notes']);
+    expect(italian['nav.group.memory']).not.toBe(italian['nav.notes']);
   });
 
   it('the rail lists the destinations: a page within a section, as one behind a parameter, is reached from it', () => {

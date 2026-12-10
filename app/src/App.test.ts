@@ -216,13 +216,13 @@ describe('the frame', () => {
     served(['memory']);
     const memory = render(App);
 
-    expect(named(within(rail()).getAllByRole('list'), 'aria-label')).toEqual(['Memory']);
+    expect(named(within(rail()).getAllByRole('list'), 'aria-label')).toEqual(['Main entries']);
     expect(named(within(rail()).getAllByRole('link'), 'aria-label')).toEqual([
       'engramma',
       'Home',
       'Search',
       'Decisions',
-      'Notes',
+      'Memory',
     ]);
     // the registry of the Decisions is the second tab of their entry: no entry of its own — nor is the Queue an entry under that name: this is its entry
     expect(within(rail()).queryByRole('link', { name: 'Decided' })).toBeNull();
@@ -235,7 +235,7 @@ describe('the frame', () => {
 
     const nav = rail();
     expect(named(within(nav).getAllByRole('list'), 'aria-label')).toEqual([
-      'Memory',
+      'Main entries',
       'Access',
       'Devices',
       'System',
@@ -245,7 +245,7 @@ describe('the frame', () => {
       'Home',
       'Search',
       'Decisions',
-      'Notes',
+      'Memory',
       'Assistants',
       'Grants',
       'Devices',
@@ -267,12 +267,65 @@ describe('the frame', () => {
     expect(decisions.textContent?.trim()).toBe('Decisions');
     expect(decisions.getAttribute('href')).toBe('/queue');
     // the groups are headed in words too, hidden from a reader: the list says its name already
-    expect(within(rail()).getByText('Memory').getAttribute('aria-hidden')).toBe('true');
+    expect(within(rail()).getByText('Access').getAttribute('aria-hidden')).toBe('true');
     // in Italian too, with no reload
     setLang('it');
     flushSync();
     expect(screen.queryByRole('link', { name: 'Decisions' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Decisioni' }).textContent?.trim()).toBe('Decisioni');
+  });
+
+  it('the main entries stand under the mark with no heading — Home, Search, Decisions, Memory —, and are a group for a reader all the same', () => {
+    served(ALL);
+    render(App);
+    const nav = rail();
+
+    // nothing between the mark and the first entry: the list of the main entries comes right after the brand
+    expect(nav.querySelector('.brand')?.nextElementSibling?.tagName).toBe('UL');
+    expect(within(nav).queryByText('Main entries')).toBeNull();
+    // the word of the entry is written once: no heading over it repeats it
+    expect(within(nav).getAllByText('Memory')).toHaveLength(1);
+    const main = within(nav).getByRole('list', { name: 'Main entries' });
+    expect(within(main).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/', '/search', '/queue', '/notes']);
+
+    // the other groups keep their heading — in words for the eye, hidden from a reader: the list says its name
+    const headings = within(nav).getAllByText(/^(Access|Devices|System)$/, { selector: '.heading' });
+    expect(named(headings, 'aria-hidden')).toEqual(['true', 'true', 'true']);
+
+    // in Italian too, with no reload: the group keeps its name for a reader, and its order
+    setLang('it');
+    flushSync();
+    expect(within(main).getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Home', 'Ricerca', 'Decisioni', 'Memoria']);
+    expect(within(nav).getByRole('list', { name: 'Voci principali' })).toBe(main);
+    expect(within(nav).queryByText('Memoria', { selector: '.heading' })).toBeNull();
+  });
+
+  it('«Memory» is the entry of the notes — «Notes» is an entry no more —, and one note is «Note» still', async () => {
+    served(ALL);
+    render(App);
+    const nav = rail();
+    expect(within(nav).getByRole('link', { name: 'Memory' }).getAttribute('href')).toBe('/notes');
+    expect(within(nav).queryByRole('link', { name: 'Notes' })).toBeNull();
+
+    // the page of the list is titled as its entry is
+    router.go('/notes');
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Memory'));
+    await waitFor(() => expect(document.title).toBe('Memory · engramma'));
+
+    // in Italian, with no reload
+    setLang('it');
+    await tick();
+    expect(within(nav).getByRole('link', { name: 'Memoria' }).textContent?.trim()).toBe('Memoria');
+    expect(within(nav).queryByRole('link', { name: 'Note' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Memoria');
+    await waitFor(() => expect(document.title).toBe('Memoria · engramma'));
+
+    // the page of ONE note keeps its own name, in the title of the page and in that of the tab
+    router.go('/notes/01M96HRA5HXVPK04EKHPX9ZKP4');
+    flushSync();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nota');
+    expect(document.title).toBe('Nota · engramma');
+    expect(within(nav).getByRole('link', { name: 'Memoria' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('the search is a key away from anywhere', async () => {
@@ -334,7 +387,7 @@ describe('the frame', () => {
     expect(key?.closest('a')).toBe(search);
 
     // and no other entry carries a key: the shortcut is the Search's
-    for (const name of ['Home', 'Decisions', 'Notes', 'Assistants', 'Settings']) {
+    for (const name of ['Home', 'Decisions', 'Memory', 'Assistants', 'Settings']) {
       const entry = within(rail()).getByRole('link', { name });
       expect(entry.getAttribute('aria-keyshortcuts'), name).toBeNull();
       expect(entry.querySelector('kbd'), name).toBeNull();
@@ -504,10 +557,10 @@ describe('the frame', () => {
     // leaving the note: the section alone, as for every page
     router.go('/notes');
     flushSync();
-    expect(document.title).toBe('Notes · engramma');
+    expect(document.title).toBe('Memory · engramma');
   });
 
-  it('the rail knows where the person is: a note is of Notes, and the Decisions — the registry — are of their entry, whose page is the Queue', () => {
+  it('the rail knows where the person is: a note is of the Memory, and the Decisions — the registry — are of their entry, whose page is the Queue', () => {
     served(ALL);
     render(App);
     /** The addresses of the entries in view — `aria-current="page"`. */
@@ -519,11 +572,11 @@ describe('the frame', () => {
 
     expect(inView()).toEqual(['/']);
 
-    // inside a note: the entry of Notes is the one in view, and only it
+    // inside a note: the entry of the Memory is the one in view, and only it
     router.go('/notes/01M96HRA5HXVPK04EKHPX9ZKP4');
     flushSync();
     expect(inView()).toEqual(['/notes']);
-    expect(screen.getByRole('link', { name: 'Notes' }).classList.contains('on')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Memory' }).classList.contains('on')).toBe(true);
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Note');
 
     router.go('/notes');
@@ -550,7 +603,7 @@ describe('the frame', () => {
     flushSync();
     expect(inView()).toEqual(['/']);
     expect(screen.getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Memory' }).getAttribute('aria-current')).toBeNull();
   });
 
   it('a note is reached by its id', () => {

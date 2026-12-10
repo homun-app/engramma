@@ -2,8 +2,10 @@
 
 <!-- The frame of every screen: a side panel — the mark and the word of
      the brand on top, the way home, then one entry per section the
-     server serves, named in words under the heading of its group — and
-     the page beside it. Where proposals or requests wait, their count
+     server serves, named in words: the main entries — Home, Search,
+     Decisions, Memory — stand under the mark with no heading of their
+     own, and the other groups under the heading of theirs — and the
+     page beside it. Where proposals or requests wait, their count
      stands after the name; where a version is out, a dot. The count and
      the dot say nothing themselves: the entry's NAME says what waits
      («Decisions, 3 proposals wait») — the pages that read them tell it
@@ -11,15 +13,15 @@
      speaks to, named for what it is: its name on the network — a
      person's name, often — only at the pointer.
      An entry is in view — `aria-current="page"` — when the page shown is
-     its own, or a page within its section: a note is of Notes, and the
-     Decisions — the registry of what was decided — are of the entry of
-     the Decisions, whose own page is the Queue. The entry of the Search
-     says its key (⌘K, or Ctrl+K off a Mac): the way there from anywhere,
-     the box in the focus — for the eye in a key cap a reader does not
-     hear, for a reader in `aria-keyshortcuts`. There is no other box to
-     jump from: the entry is the way. The title of the tab names the page
-     — and, when a page has something open (`opened`: a note), that first,
-     cut where it is long.
+     its own, or a page within its section: a note is of the Memory — the
+     Notes —, and the Decisions — the registry of what was decided — are of
+     the entry of the Decisions, whose own page is the Queue. The entry of
+     the Search says its key (⌘K, or Ctrl+K off a Mac): the way there from
+     anywhere, the box in the focus — for the eye in a key cap a reader
+     does not hear, for a reader in `aria-keyshortcuts`. There is no other
+     box to jump from: the entry is the way. The title of the tab names the
+     page — and, when a page has something open (`opened`: a note), that
+     first, cut where it is long.
      While the session loads only the skeleton is drawn; when it has
      expired the way in takes the place of everything; when the server
      does not answer, that page does; an address that is no page says
@@ -39,7 +41,7 @@
   import { shortName } from './lib/graph';
   import { tick } from 'svelte';
   import { navigate, router, type Route } from './router.svelte';
-  import { groupsOf, inTheMenu, inView, visibleSections, type Section } from './sections';
+  import { groupsOf, hasHeading, inTheMenu, inView, visibleSections, type Section } from './sections';
   import { opened } from './opened.svelte';
   import { session } from './session.svelte';
   import { waiting } from './waiting.svelte';
@@ -181,8 +183,11 @@
         <div class="ghost" aria-hidden="true"></div>
       {:else}
         {#each menu as { group, entries } (group)}
-          <p class="heading" aria-hidden="true">{t(`nav.group.${group}`)}</p>
-          <ul class="group" aria-label={t(`nav.group.${group}`)}>
+          {#if hasHeading(group)}
+            <p class="heading" aria-hidden="true">{t(`nav.group.${group}`)}</p>
+          {/if}
+          <!-- a group with no heading — the main entries — stands a breath lower under the mark; every list is named for a reader -->
+          <ul class="group" class:lead={!hasHeading(group)} aria-label={t(`nav.group.${group}`)}>
             {#each entries as section (section.id)}
               <li>
                 <a
@@ -316,6 +321,10 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
+  }
+  /* the main entries stand under the mark with no heading between them: a breath more, where the heading was */
+  .group.lead {
+    margin-top: 6px;
   }
   .entry {
     position: relative;
