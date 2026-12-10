@@ -1,7 +1,7 @@
 {
   "action.cancel": "Annulla",
   "again": "Riprova",
-  "app.jump": "Cerca o salta a…",
+  "app.jump": "Cerca nella memoria…",
   "app.jump.label": "Cerca nella memoria (Comando K o Control K)",
   "app.loading": "Carico…",
   "app.name": "engramma",
@@ -298,7 +298,7 @@
   "search.list.failed": "Non è stato possibile leggere le note.",
   "search.notes": "Note su",
   "search.nothing": "Non risponde nulla.",
-  "search.placeholder": "Cerca nella memoria… «dove lavora Claudio?»",
+  "search.placeholder": "Cerca nella memoria…",
   "search.score": "Quanto è vicina alla domanda",
   "search.title": "Ricerca",
   "settings.appearance": "Aspetto",

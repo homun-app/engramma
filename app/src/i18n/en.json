@@ -1,7 +1,7 @@
 {
   "action.cancel": "Cancel",
   "again": "Try again",
-  "app.jump": "Search or jump to…",
+  "app.jump": "Search the memory…",
   "app.jump.label": "Search the memory (Command K or Control K)",
   "app.loading": "Loading…",
   "app.name": "engramma",
@@ -298,7 +298,7 @@
   "search.list.failed": "The notes could not be read.",
   "search.notes": "Notes about",
   "search.nothing": "Nothing answers.",
-  "search.placeholder": "Search the memory… “where does Claudio work?”",
+  "search.placeholder": "Search the memory…",
   "search.score": "How near to the question",
   "search.title": "Search",
   "settings.appearance": "Appearance",
