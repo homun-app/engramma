@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Windows, inside WSL2.** The Linux binary runs inside WSL2, and now
+  knows it: `engramma app` (and `review --open`) opens the **Windows**
+  browser — `wslview`, else `explorer.exe` — and says so on stderr. A
+  memory on a Windows drive (`/mnt/c`) works but is said on stderr by
+  `init`, `app`, `serve`, `review` and `mcp`: the file locks are not
+  reliable there. `docs/windows.md` says how to install, where to keep the
+  memory, and how to connect the assistants installed on Windows by hand.
+  A weekly CI job runs the release-built binary inside WSL.
+
+### Fixed
+
+- `engramma review --open` ran `open` on Linux too, where there is none:
+  it uses the same opener as `engramma app`.
+
 ## [0.7.1-beta.1] - 2026-12-10
 
 For the beta developers — **the app**: `engramma app` opens your memory in

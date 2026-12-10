@@ -166,7 +166,8 @@ cargo build --release --locked -p engramma-cli
 | Linux arm64 (glibc) | **shipped** — built on a native arm runner; test suite in CI; exercised in Docker |
 | Linux x86_64 (glibc) | **shipped** — test suite in CI; exercised in Docker |
 | macOS Intel | not shipped — its CI job is exploratory (non-blocking) |
-| Windows | not shipped — the engine does not compile there yet (Unix-only APIs in the sync and MCP layers) |
+| Windows (WSL2) | **runs the Linux binary inside WSL2** — smoke test in CI inside WSL (weekly, non-blocking); the app and the assistants tried by hand; see [docs/windows.md](docs/windows.md) |
+| Windows (native) | not shipped — the engine does not compile there yet (Unix-only APIs in the sync and MCP layers) |
 
 The Linux binaries need **glibc ≥ 2.35** (Ubuntu 22.04+, Debian 12+,
 Fedora 36+). RHEL 9 and its rebuilds ship 2.34: build from source there.
