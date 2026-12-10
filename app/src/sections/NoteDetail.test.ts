@@ -538,14 +538,14 @@ describe('the page of a note', () => {
     stubServer([[at(MARCH.id), quarantined], ...memory()]);
     const first = show(MARCH.id);
 
-    expect(await screen.findByText('In the Queue: not decided yet')).toBeTruthy();
+    expect(await screen.findByText('To decide: not decided yet')).toBeTruthy();
     expect(screen.queryByText('Deleted')).toBeNull();
     first.unmount();
 
     stubServer([[at(MARCH.id), { ...quarantined, note: { ...quarantined.note, status: 'deleted' } }], ...memory()]);
     show(MARCH.id);
     expect(await screen.findByText('Deleted')).toBeTruthy();
-    expect(screen.queryByText('In the Queue: not decided yet')).toBeNull();
+    expect(screen.queryByText('To decide: not decided yet')).toBeNull();
   });
 
   it('a status the page does not know is shown as the engine spells it — and a word every object has is no status of the page', async () => {

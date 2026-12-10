@@ -577,7 +577,7 @@ describe('the Queue', () => {
     show();
 
     const said = await screen.findByRole('alert');
-    expect(said.textContent).toContain('The queue could not be read.');
+    expect(said.textContent).toContain('The proposals to decide could not be read.');
     expect(within(said).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'The proposals waiting' })).toBeNull();
     expect(waiting.queue).toBeNull();
@@ -590,7 +590,7 @@ describe('the Queue', () => {
 
     // the alert alone: the page's words, the server's in English —, and the way out in it. Nothing else is said
     const said = await screen.findByRole('alert');
-    expect(said.textContent).toContain('The queue could not be read.');
+    expect(said.textContent).toContain('The proposals to decide could not be read.');
     expect(within(said).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
     const again = within(said).getByRole('button', { name: 'Try again' });
     expect(again.getAttribute('type')).toBe('button');
@@ -655,7 +655,7 @@ describe('the Queue', () => {
 
     // the decision is written; the reading that follows fails: said by the alert — over the rows, which stay —, and the focus stays where it was
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('The queue could not be read.');
+    expect(alert.textContent).toContain('The proposals to decide could not be read.');
     expect(within(alert).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
     expect(within(alert).getByRole('button', { name: 'Try again' })).toBeTruthy();
     expect(rows()).toHaveLength(3);
@@ -693,7 +693,7 @@ describe('the Queue', () => {
     // refused, and the reading that follows fails: two alerts — the server's beside the row, the page's over the list —; the rows stay, and the focus on the button
     const again = await screen.findByRole('button', { name: 'Try again' });
     const alert = again.closest('[role="alert"]') as HTMLElement;
-    expect(alert.textContent).toContain('The queue could not be read.');
+    expect(alert.textContent).toContain('The proposals to decide could not be read.');
     expect(within(rows()[0]!).getByRole('alert').textContent).toBe(REFUSALS.decided.message);
     expect(rows()).toHaveLength(3);
     expect(document.activeElement).toBe(accept);

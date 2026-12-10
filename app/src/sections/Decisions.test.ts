@@ -282,7 +282,7 @@ describe('Decisions', () => {
     await fireEvent.click(within(row).getByRole('button', { name: 'Cancel it' }));
 
     // what the server did is said: the same element whose text changed
-    await waitFor(() => expect(status.textContent).toBe('The decision is cancelled: its proposal is back in the Queue.'));
+    await waitFor(() => expect(status.textContent).toBe('The decision is cancelled: its proposal is back in To decide.'));
     expect(told()).toBe(status);
     // the row stays — cancelled now — and takes the focus: the way that had it is gone with the question
     await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
@@ -346,7 +346,7 @@ describe('Decisions', () => {
     await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel this decision' }));
     await fireEvent.input(within(rows()[0]!).getByRole('textbox', { name: 'The reason' }), { target: { value: 'a change of mind' } });
     await fireEvent.click(within(rows()[0]!).getByRole('button', { name: 'Cancel it' }));
-    await waitFor(() => expect(told().textContent).toBe('The decision is cancelled: its proposal is back in the Queue.'));
+    await waitFor(() => expect(told().textContent).toBe('The decision is cancelled: its proposal is back in To decide.'));
 
     // the filters change: the registry is asked again — with the filter in its address —, and what was said of the cancellation before goes
     await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-12-04' } });
@@ -736,7 +736,7 @@ describe('Decisions', () => {
     expect(times(server, REGISTRY())).toBe(2);
     // …and the cancellation is said all the same: the question closes, and its row — which stays — takes the focus, as on success
     await waitFor(() => expect(within(row).queryByRole('textbox')).toBeNull());
-    expect(status.textContent).toBe('The decision is cancelled: its proposal is back in the Queue.');
+    expect(status.textContent).toBe('The decision is cancelled: its proposal is back in To decide.');
     await waitFor(() => expect(document.activeElement).toBe(row));
 
     // «Try again»: the registry lands as the server has it now — cancelled, and by which operation —; the alert goes

@@ -21,7 +21,7 @@ describe('the alert of a failed read', () => {
   it('says what could not be read and why — the server’s words in English —, and offers to try again', async () => {
     const again = vi.fn();
     const { container } = render(Failed, {
-      title: 'The queue could not be read.',
+      title: 'The proposals to decide could not be read.',
       message: 'the engine could not read the queue',
       again,
       onGone: () => undefined,
@@ -31,7 +31,7 @@ describe('the alert of a failed read', () => {
     const alert = screen.getByRole('alert');
     expect(container.firstElementChild).toBe(alert);
     expect(alert.classList.contains('failed')).toBe(true);
-    expect(within(alert).getByText('The queue could not be read.')).toBeTruthy();
+    expect(within(alert).getByText('The proposals to decide could not be read.')).toBeTruthy();
     expect(within(alert).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
 
     // one way out, under the words: it calls the page, and nothing else
@@ -45,7 +45,7 @@ describe('the alert of a failed read', () => {
     // the words are handed on as they are — the page's in its own language, the server's in English —; the button's are the app's: in Italian, with no reload, the same element
     setLang('it');
     flushSync();
-    expect(within(alert).getByText('The queue could not be read.')).toBeTruthy();
+    expect(within(alert).getByText('The proposals to decide could not be read.')).toBeTruthy();
     expect(within(alert).getByRole('button', { name: 'Riprova' })).toBe(button);
     expect(within(alert).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
   });
@@ -53,7 +53,7 @@ describe('the alert of a failed read', () => {
   it('a focus that went elsewhere is not the alert’s when it goes — not even when what took it has left', async () => {
     const onGone = vi.fn();
     const view = render(Failed, {
-      title: 'The queue could not be read.',
+      title: 'The proposals to decide could not be read.',
       message: 'the engine could not read the queue',
       again: () => undefined,
       onGone,
@@ -68,13 +68,13 @@ describe('the alert of a failed read', () => {
     expect(document.activeElement).toBe(document.body);
 
     // the alert goes: it does not hold the focus, and says nothing — a focus the page lost is the page's
-    await view.rerender({ title: 'The queue could not be read.', message: null, again: () => undefined, onGone });
+    await view.rerender({ title: 'The proposals to decide could not be read.', message: null, again: () => undefined, onGone });
     expect(onGone).not.toHaveBeenCalled();
   });
 
   it('says the page when it goes with the focus inside it — and says nothing when the focus is elsewhere', async () => {
     const onGone = vi.fn();
-    const words = { title: 'The queue could not be read.', message: 'the engine could not read the queue' };
+    const words = { title: 'The proposals to decide could not be read.', message: 'the engine could not read the queue' };
     const show = (): ReturnType<typeof render> => render(Failed, { ...words, again: () => undefined, onGone });
 
     // nothing has the focus when it goes: nothing is said
@@ -102,7 +102,7 @@ describe('the alert of a failed read', () => {
   it('says the page while the alert is still in the document: the focus is on its button at the call', async () => {
     /** What the page sees at the call: the alert is in the document, and it is what holds the focus. */
     const seen: { connected: boolean; focusInside: boolean }[] = [];
-    const words = { title: 'The queue could not be read.', message: 'the engine could not read the queue' };
+    const words = { title: 'The proposals to decide could not be read.', message: 'the engine could not read the queue' };
     const alert = (): HTMLElement => screen.getByRole('alert');
     const view = render(Failed, {
       ...words,
@@ -121,7 +121,7 @@ describe('the alert of a failed read', () => {
 
   it('says nothing when the focus is elsewhere: on a button of the page, or on nobody', async () => {
     const onGone = vi.fn();
-    const words = { title: 'The queue could not be read.', message: 'the engine could not read the queue' };
+    const words = { title: 'The proposals to decide could not be read.', message: 'the engine could not read the queue' };
     const show = (): ReturnType<typeof render> => render(Failed, { ...words, again: () => undefined, onGone });
 
     // the focus is on a button of the page — a row's —, outside the alert: its going says nothing, and the focus stays there
@@ -142,7 +142,7 @@ describe('the alert of a failed read', () => {
 
   it('says nothing when the words change and the alert stays: the focus stays on «Try again»', async () => {
     const onGone = vi.fn();
-    const words = { title: 'The queue could not be read.', again: () => undefined, onGone };
+    const words = { title: 'The proposals to decide could not be read.', again: () => undefined, onGone };
     const view = render(Failed, { ...words, message: 'the engine could not read the queue' });
     const button = within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' });
     button.focus();
@@ -158,7 +158,7 @@ describe('the alert of a failed read', () => {
   it('says nothing when the page goes with it: the alert tells of its own going, never of the page’s', () => {
     const onGone = vi.fn();
     const view = render(Failed, {
-      title: 'The queue could not be read.',
+      title: 'The proposals to decide could not be read.',
       message: 'the engine could not read the queue',
       again: () => undefined,
       onGone,
