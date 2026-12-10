@@ -158,12 +158,19 @@ Everything goes one way; nothing comes back.
   `/decisions?actor=…&since=…&until=…`), written in place through
   `router.go(…, { replace: true })`: Back leaves the page, it does not walk
   through every filter. A filter left empty is never asked. On the Notes
-  every filter is **chosen**: the assistant from a select — «Any assistant»,
-  then the assistants connected, read where the page of Assistants reads them
+  every filter is **chosen**: who wrote it, from a select — «Anyone», then
+  the assistants connected, read where the page of Assistants reads them
   (`GET /assistants`: their name is the label, their identity the value, which
-  is the `source` of the notes they proposed); an actor the address names that
-  nobody carries stays a choice, so an old link keeps its filter, and when the
-  read fails the select keeps «Any assistant» and the page works the same. On
+  is the `source` of the notes they proposed), then the person — «You» is
+  `user`, and «You, from the terminal» is `cli`: the two words the engine
+  gives a kind of author, which a note carries as its `source` and the
+  server compares `actor` with (`NotesFilter::keeps`, in
+  `crates/engramma-cli/src/serve/api/memory.rs`). `user@app` and
+  `user@cli` are not offered: they are who DECIDES, in the registry. A
+  writer the address names that the select does not offer stays a choice,
+  so an old link keeps its filter, and when the read of the assistants
+  fails the select keeps «Anyone» and the person — who is no call's to
+  read —, and the page works the same. On
   the Decisions the actor is typed, shown as the address wrote it and asked
   trimmed. The notes come a page at a time: «Load more» asks the page after
   from the cursor the server gave, with the same filters.
@@ -185,10 +192,9 @@ Everything goes one way; nothing comes back.
   (`aria-current="page"`) when the page shown is its own or a page within
   its section — `within` in the registry: a note is of the Memory (the
   `notes` section: its entry is «Memory», and one note is «Note»). The
-  Decisions
-  are two pages behind **one entry**: the Queue — «To decide», what waits —,
-  and the registry of what was decided — «Decisions» is the entry, the
-  registry is within it. Each page carries the other as a tab
+  Decisions are two pages behind **one entry**: the Queue — «To decide»,
+  what waits —, and the registry of what was decided — «Decisions» is the
+  entry, the registry is within it. Each page carries the other as a tab
   (`src/components/DecisionsTabs.svelte`) — links in a `<nav>` of their own,
   never `role="tab"`: they are two addresses, not two panels of one page. A
   page that is within a section has no entry of the rail, as a route with a
@@ -479,7 +485,7 @@ two files — the order, and the test that goes red on a stale copy, are under
   the page `TYPING_MS` after the last one, Enter moves it at once and forgets
   the pause, and a page that goes ends it (`stop()`). What a move means is the
   page's: the Decisions replace the address, the Search's box replaces it on a
-  pause and pushes a step on Enter. (The Notes do not type: their assistant is
+  pause and pushes a step on Enter. (The Notes do not type: who wrote it is
   a select.)
 - **A write has one shape** (`src/lib/write.ts`): `write(request, method, path,
   body)` answers the document's answer, the server's refusal in its words, or
@@ -500,7 +506,8 @@ two files — the order, and the test that goes red on a stale copy, are under
 - **A word of the engine is said in the words of the page, through ONE
   table each** — the vocabulary a page shows: the types (`typeName` and
   `typeGroup`), the statuses (`STATUS`, on the page of a note), the
-  decisions (`DECISION`, on the Decisions), the confidence
+  decisions (`DECISION`, on the Decisions; `DECIDED`, on the page of a
+  note — the line of the decision that decided it), the confidence
   (`confidenceName`, with the words it knows in `CONFIDENCES`), the
   source (`sourceName`, with the words it knows in `SOURCES`). The
   engine's word is never printed as it is on a page that is not English:
@@ -514,7 +521,10 @@ two files — the order, and the test that goes red on a stale copy, are under
   whose field holds more than words: `user` and `cli` name a KIND of
   author — a person at a keyboard, the terminal —, and everything else
   is an identity (`mcp:<label>`, `user@app`, `import:web`): a name,
-  shown as it came.
+  shown as it came. The select of who wrote a note offers the same two
+  words, under words of its own — «You», «You, from the terminal» —:
+  they are what the server compares `actor` with, and the identity of an
+  assistant (`mcp:<label>`) is never one of them.
 - **The map is Svelte's SVG.** `d3-force` gives the forces and nothing else — no
   d3-selection, no d3-zoom, not its simulation — and the integrator of `tick()` is
   ours (`src/lib/layout/`): the layout runs to its end at once, no timer is

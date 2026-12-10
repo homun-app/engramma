@@ -622,7 +622,7 @@ describe('the page of a note', () => {
     again.focus();
     await fireEvent.click(again);
 
-    // the same address, once more, and nothing else — the registry is no part of «Try again»: the note is; the answer lands: the alert goes, the note is there
+    // the same address, once more, and nothing else: the note is asked again, the registry is not. The answer lands: the alert goes, the note is there
     expect(await screen.findByRole('heading', { level: 2, name: 'The versions before' })).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(server.asked).toEqual([at(MARCH.id), REGISTRY(), at(MARCH.id)]);

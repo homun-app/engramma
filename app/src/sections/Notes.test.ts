@@ -4,17 +4,18 @@
 // the address, and only the frame hands the page what the address says —
 // and through the one fake server: a filter chosen is written in place,
 // never pushed, and the notes are asked with it; an empty filter is never
-// asked; the assistant is chosen among the assistants connected, read
-// where the page of Assistants reads them — and when they cannot be read
-// the choice stays with «All»; «Load more» asks the page after from the
-// last id of the page before, with the same filters; an empty memory and
-// an empty answer each say so; the hostile text of the review is text in
-// the list; a read that fails says why, and a next page that fails says
-// it beside its way. A failed read offers «Try again»: the same address,
-// and the focus goes to the title of the page. The page is one page of
-// its own: no tabs on it — the Decisions are with the Queue. Its entry in
-// the rail, and its title, are «Memory»: the notes are what the memory
-// holds, and a single one is still «Note».
+// asked; who wrote it is chosen — «Anyone», then the assistants connected,
+// read where the page of Assistants reads them, then the person, «You» and
+// «You, from the terminal» —, and when the assistants cannot be read the
+// choice stays with «Anyone» and the person; «Load more» asks the page
+// after from the last id of the page before, with the same filters; an
+// empty memory and an empty answer each say so; the hostile text of the
+// review is text in the list; a read that fails says why, and a next page
+// that fails says it beside its way. A failed read offers «Try again»: the
+// same address, and the focus goes to the title of the page. The page is
+// one page of its own: no tabs on it — the Decisions are with the Queue.
+// Its entry in the rail, and its title, are «Memory»: the notes are what
+// the memory holds, and a single one is still «Note».
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -39,6 +40,22 @@ function asked(server: ReturnType<typeof stubServer>): string[] {
 function listed(): (string | null)[] {
   return within(screen.getByRole('list', { name: 'The notes' })).getAllByRole('link').map((link) => link.textContent);
 }
+
+/** The select of who wrote a note. */
+function writer(): HTMLSelectElement {
+  return screen.getByRole('combobox', { name: 'Written by' }) as HTMLSelectElement;
+}
+
+/** What a select says: the word of each of its options, and its value. */
+function saidOf(select: HTMLSelectElement): (string | null)[][] {
+  return [...select.options].map((option) => [option.textContent, option.value]);
+}
+
+/** The person, after the assistants: the two words the engine gives a kind of author, which a note carries as its source. */
+const YOU: (string | null)[][] = [
+  ['You', 'user'],
+  ['You, from the terminal', 'cli'],
+];
 
 describe('the Notes', () => {
   afterEach(() => {
@@ -102,8 +119,8 @@ describe('the Notes', () => {
     expect(window.location.search).toBe('?tag=orione');
     await fireEvent.change(type, { target: { value: 'fact' } });
     expect(window.location.search).toBe('?tag=orione&type=fact');
-    // the assistant is chosen: the value asked is the identity, as the address writes it
-    await fireEvent.change(screen.getByRole('combobox', { name: 'Assistant' }), { target: { value: 'mcp:claude-code' } });
+    // who wrote it is chosen — an assistant: the value asked is its identity, as the address writes it
+    await fireEvent.change(writer(), { target: { value: 'mcp:claude-code' } });
     expect(window.location.search).toBe('?tag=orione&type=fact&actor=mcp%3Aclaude-code');
     await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
     await fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-11-30' } });
@@ -131,7 +148,7 @@ describe('the Notes', () => {
     expect(await screen.findByRole('combobox', { name: 'Tag' })).toBeTruthy();
     expect((screen.getByRole('combobox', { name: 'Tag' }) as HTMLSelectElement).value).toBe('tea');
     expect((screen.getByRole('combobox', { name: 'Type' }) as HTMLSelectElement).value).toBe('person');
-    expect((screen.getByRole('combobox', { name: 'Assistant' }) as HTMLSelectElement).value).toBe('mcp:cursor');
+    expect(writer().value).toBe('mcp:cursor');
     expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-10-01');
     expect((screen.getByLabelText('Until') as HTMLInputElement).value).toBe('2026-10-31');
     await waitFor(() =>
@@ -141,26 +158,102 @@ describe('the Notes', () => {
     );
   });
 
-  it('the assistant is chosen among the assistants connected: «All» first, then each by its name', async () => {
+  it('who wrote it is chosen: «Anyone» first, then each assistant by its name, then the person', async () => {
     comeIn();
     const server = stubServer(memory({ assistants: { clients: CLIENTS } }));
     router.go('/notes');
     render(App);
 
-    // «All» — no filter —, then the assistants the server lists: the connected ones, each with its name;
-    // the value is the identity, which is the `source` of the notes it proposed
-    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    // «Anyone» — no filter —, then the assistants the server lists: the connected ones, each with its name —
+    // the value is the identity, which is the `source` of the notes it proposed —, and then the person
+    await screen.findByRole('combobox', { name: 'Written by' });
     await waitFor(() =>
-      expect([...actor.options].map((option) => [option.textContent, option.value])).toEqual([
-        ['Any assistant', ''],
+      expect(saidOf(writer())).toEqual([
+        ['Anyone', ''],
         ['Cursor', 'mcp:cursor'],
         ['Claude Code', 'mcp:claude-code'],
         ['VS Code', 'mcp:vscode'],
         ['OpenCode', 'mcp:opencode'],
+        ...YOU,
       ]),
     );
     // read where the page of the Assistants reads them
     expect(server.asked).toContain(apiPath(paths.assistants));
+  });
+
+  it('«You» is the person and «You, from the terminal» the terminal: `user` and `cli`, the values the server compares with the source of a note', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go('/notes');
+    render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+
+    // chosen: the address carries the word of the engine, and the notes are asked with it
+    await fireEvent.change(writer(), { target: { value: 'user' } });
+    expect(window.location.search).toBe('?actor=user');
+    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'user' })));
+    expect(writer().selectedOptions[0]?.textContent).toBe('You');
+
+    await fireEvent.change(writer(), { target: { value: 'cli' } });
+    expect(window.location.search).toBe('?actor=cli');
+    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'cli' })));
+    expect(writer().selectedOptions[0]?.textContent).toBe('You, from the terminal');
+  });
+
+  it('the address names the person: the select says «You», or «You, from the terminal» — with no assistant to read, as with them', async () => {
+    comeIn();
+    // the assistants cannot be read: the person is no call's to read
+    stubServer([[apiPath(paths.assistants), refused(500, 'ENGINE', 'the assistants could not be read')], ...memory()]);
+    router.go('/notes?actor=user');
+    const first = render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+    expect(writer().value).toBe('user');
+    expect(writer().selectedOptions[0]?.textContent).toBe('You');
+    expect(saidOf(writer())).toEqual([['Anyone', ''], ...YOU]);
+    first.unmount();
+
+    router.go('/notes?actor=cli');
+    render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+    expect(writer().value).toBe('cli');
+    expect(writer().selectedOptions[0]?.textContent).toBe('You, from the terminal');
+  });
+
+  it('who decides is no writer: `user@app` and `user@cli` are offered by nobody — and an address that names one keeps it, as an old link', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go('/notes');
+    render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+
+    // among the choices there is no actor of the registry: «You» is `user`, the word a note carries
+    await waitFor(() => expect(saidOf(writer()).map(([, value]) => value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code', 'user', 'cli']));
+    expect(saidOf(writer()).some(([, value]) => value === 'user@app' || value === 'user@cli')).toBe(false);
+
+    // an address that carries one — a link of when the field was typed — keeps its filter, named as it came
+    router.go('/notes?actor=user%40app');
+    await waitFor(() => expect(writer().value).toBe('user@app'));
+    expect(writer().selectedOptions[0]?.textContent).toBe('user@app');
+    expect(saidOf(writer()).map(([, value]) => value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code', 'user', 'cli', 'user@app']);
+    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'user@app' })));
+  });
+
+  it('in Italian the select speaks Italian, with no reload', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/notes');
+    render(App);
+    await waitFor(() => expect(writer().options).toHaveLength(5));
+
+    setLang('it');
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Written by' })).toBeNull());
+    expect(saidOf((await screen.findByRole('combobox', { name: 'Scritta da' })) as HTMLSelectElement)).toEqual([
+      ['Tutti', ''],
+      ['Cursor', 'mcp:cursor'],
+      ['Claude Code', 'mcp:claude-code'],
+      ['Tu', 'user'],
+      ['Tu, dal terminale', 'cli'],
+    ]);
   });
 
   it('an identity is offered once though two clients carry it, and an entry with no identity offers nothing', async () => {
@@ -183,13 +276,7 @@ describe('the Notes', () => {
     router.go('/notes');
     render(App);
 
-    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
-    await waitFor(() =>
-      expect([...actor.options].map((option) => [option.textContent, option.value])).toEqual([
-        ['Any assistant', ''],
-        ['Claude Desktop', 'mcp:claude-code'],
-      ]),
-    );
+    await waitFor(() => expect(saidOf(writer())).toEqual([['Anyone', ''], ['Claude Desktop', 'mcp:claude-code'], ...YOU]));
   });
 
   it('the assistant the address names is the one chosen, and the notes are asked with it', async () => {
@@ -198,7 +285,7 @@ describe('the Notes', () => {
     router.go('/notes?actor=mcp%3Aclaude-code');
     render(App);
 
-    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    const actor = (await screen.findByRole('combobox', { name: 'Written by' })) as HTMLSelectElement;
     expect(actor.value).toBe('mcp:claude-code');
     // named by its identity until the assistants answer, then by its name
     await waitFor(() => expect(actor.selectedOptions[0]?.textContent).toBe('Claude Code'));
@@ -211,40 +298,37 @@ describe('the Notes', () => {
     router.go('/notes?actor=%20mcp%3Acursor%20');
     render(App);
 
-    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
-    await waitFor(() => expect(actor.selectedOptions[0]?.textContent).toBe('Cursor'));
-    // no choice is born of the spaces: the two the server lists, and «All»
-    expect([...actor.options].map((option) => option.value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code']);
+    await waitFor(() => expect(writer().selectedOptions[0]?.textContent).toBe('Cursor'));
+    // no choice is born of the spaces: the two the server lists, «Anyone», and the person
+    expect(saidOf(writer()).map(([, value]) => value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code', 'user', 'cli']);
     await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'mcp:cursor' })));
   });
 
-  it('an assistant the address names that none carries is a choice all the same: an old link keeps its filter', async () => {
+  it('a writer the address names that nobody offers is a choice all the same: an old link keeps its filter', async () => {
     comeIn();
     const server = stubServer(memory());
     router.go('/notes?actor=mcp%3Aold-bot');
     render(App);
 
-    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
-    expect(actor.value).toBe('mcp:old-bot');
-    // after the assistants the server lists, named as it came
+    await waitFor(() => expect(writer().value).toBe('mcp:old-bot'));
+    // after the others — the assistants, the person —, named as it came
     await waitFor(() =>
-      expect([...actor.options].map((option) => option.value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code', 'mcp:old-bot']),
+      expect(saidOf(writer()).map(([, value]) => value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code', 'user', 'cli', 'mcp:old-bot']),
     );
-    expect(actor.selectedOptions[0]?.textContent).toBe('mcp:old-bot');
+    expect(writer().selectedOptions[0]?.textContent).toBe('mcp:old-bot');
     await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'mcp:old-bot' })));
   });
 
-  it('when the assistants cannot be read the select stays with «All», and the page works the same', async () => {
+  it('when the assistants cannot be read the select stays with «Anyone» and the person, and the page works the same', async () => {
     comeIn();
     stubServer([[apiPath(paths.assistants), refused(500, 'ENGINE', 'the assistants could not be read')], ...memory()]);
     router.go('/notes');
     const first = render(App);
     await screen.findByRole('list', { name: 'The notes' });
 
-    // nothing to choose among, and nothing said of it: the assistants are a secondary read
-    const actor = screen.getByRole('combobox', { name: 'Assistant' }) as HTMLSelectElement;
-    expect(actor.options).toHaveLength(1);
-    expect(actor.value).toBe('');
+    // no assistant to choose among, and nothing said of it: the assistants are a secondary read. The person is still there
+    expect(saidOf(writer())).toEqual([['Anyone', ''], ...YOU]);
+    expect(writer().value).toBe('');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(listed()).toHaveLength(4);
     // and the other filters move as ever
@@ -255,9 +339,9 @@ describe('the Notes', () => {
     // an address that names an assistant keeps it all the same
     router.go('/notes?actor=mcp%3Aold-bot');
     render(App);
-    const kept = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    const kept = (await screen.findByRole('combobox', { name: 'Written by' })) as HTMLSelectElement;
     expect(kept.value).toBe('mcp:old-bot');
-    expect([...kept.options].map((option) => option.value)).toEqual(['', 'mcp:old-bot']);
+    expect(saidOf(kept).map(([, value]) => value)).toEqual(['', 'user', 'cli', 'mcp:old-bot']);
   });
 
   it('a silence of the server on the assistants is the page’s business: the session stands, and nothing is shown of it', async () => {
@@ -280,8 +364,7 @@ describe('the Notes', () => {
 
     expect(session.state).toBe('ready');
     expect(screen.queryByRole('alert')).toBeNull();
-    const actor = screen.getByRole('combobox', { name: 'Assistant' }) as HTMLSelectElement;
-    expect(actor.options).toHaveLength(1);
+    expect(saidOf(writer())).toEqual([['Anyone', ''], ...YOU]);
     expect(listed()).toHaveLength(4);
   });
 
@@ -545,7 +628,7 @@ describe('the Notes', () => {
     expect(listed()).toHaveLength(4);
 
     // the filter changes: the read that follows answers another address — when it fails, the notes before are dropped, and the alert stands alone
-    await fireEvent.change(screen.getByRole('combobox', { name: 'Assistant' }), { target: { value: 'mcp:cursor' } });
+    await fireEvent.change(writer(), { target: { value: 'mcp:cursor' } });
     expect(window.location.search).toBe('?actor=mcp%3Acursor');
     const said = await screen.findByRole('alert');
     expect(said.textContent).toContain('The notes could not be read.');
@@ -574,7 +657,7 @@ describe('the Notes', () => {
 
     // the focus is on the way out — as it stays after Back — when a filter changes the address
     within(said).getByRole('button', { name: 'Try again' }).focus();
-    await fireEvent.change(screen.getByRole('combobox', { name: 'Assistant' }), { target: { value: 'mcp:cursor' } });
+    await fireEvent.change(writer(), { target: { value: 'mcp:cursor' } });
 
     // the new address is asked and answered: the alert is gone, and the focus that was inside the one before went to the title, not to the body
     expect(await screen.findByRole('list', { name: 'The notes' })).toBeTruthy();

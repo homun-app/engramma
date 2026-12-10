@@ -2,22 +2,22 @@
 
 <!-- The Notes: the memory as a list, with the filters of the design — the
       tag (chosen among the tags the memory has), the type (among those it
-      holds), the assistant that wrote a note, and a period, two days.
+      holds), who wrote a note, and a period, two days.
       The filters live in the address
       (`/notes?tag=…&type=…&actor=…&since=…&until=…`), and only the router
       writes it: a filter chosen is written in place — Back leaves the
       Notes, it does not walk through every filter —, and the page reads
       what the address says: an address that says it all shows its filters
       and asks its notes. A filter left empty is never asked.
-      The assistant is chosen, as the tag and the type are — nobody types
-      `mcp:claude-code`: a select, with «Any assistant» and then the
+      Who wrote it is chosen, as the tag and the type are — nobody types
+      `mcp:claude-code`: a select, «Written by» — «Anyone», then the
       assistants connected, read where the page of Assistants reads them
       (`GET …/assistants`), each by its name and worth its identity — the
       `source` of the notes it proposed, which is what the server compares
-      `actor` with. An assistant the address names that none carries is a
-      choice all the same, named as it came: an old link keeps its filter.
-      «You» is not offered: `user@app` and `user@cli` are who DECIDES — the
-      actors of the Decisions —, and no note carries either as its source.
+      `actor` with —, and then the person: «You», whose notes carry `user`,
+      and «You, from the terminal», `cli`. A writer the address names that
+      the select does not offer is a choice all the same, named as it
+      came: an old link keeps its filter.
       The notes come a page at a time: «Load more» asks the page after from
       the cursor the server gave — the last id of the page before — with
       the same filters, and the notes before stay. A note the page after
@@ -28,7 +28,8 @@
       at every filter.
       The tags, the types and the assistants are secondary calls: when
       they fail, the filters stay, with nothing to choose among — and the
-      assistant's select with «Any assistant» alone. A read that fails says so
+      writer's select with «Anyone», «You» and «You, from the terminal»:
+      the person is no call's to read. A read that fails says so
       with the server's words, and offers to try again (`Read`,
       `Failed`): the notes of the address before are dropped — they
       answered another question —, and when the alert goes with the focus
@@ -47,7 +48,7 @@
   import { cellPath } from '../api/cell';
   import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
-  import { t, typeName } from '../i18n';
+  import { t, typeName, type Key } from '../i18n';
   import { address } from '../lib/address';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
@@ -77,6 +78,23 @@
     return chosen;
   }
 
+  /**
+   * The person, among the writers — after the assistants: the two words
+   * the engine gives a KIND of author (`SOURCES`, in `i18n`), each with
+   * the word of the page. A note a person wrote carries one as its
+   * `source` — `--source user` at the CLI, a person at a keyboard;
+   * `--source cli`, the terminal —, and the server compares `actor` with
+   * that: these are values it answers.
+   * Not `user@app` and `user@cli`: those are who DECIDES — the actors of
+   * the registry, the hand the person signs with —, and no note carries
+   * either. The identity of an assistant is `mcp:<label>`: never one of
+   * these two words.
+   */
+  const YOU: readonly { source: string; word: Key }[] = [
+    { source: 'user', word: 'notes.actor.you' },
+    { source: 'cli', word: 'notes.actor.you.terminal' },
+  ];
+
   let { query }: { query: PageProps['query'] } = $props();
 
   /** The filters as the address wrote them: the fields show exactly this. */
@@ -87,7 +105,7 @@
     since: query.since ?? '',
     until: query.until ?? '',
   });
-  /** A filter as it is asked: a blank is none, and is not asked. A chosen one — the tag, the type, a day — is taken as the address says it (the server refuses a day that is no day, and its words are shown); the assistant alone is trimmed, an address being able to carry spaces around it. */
+  /** A filter as it is asked: a blank is none, and is not asked. A chosen one — the tag, the type, a day — is taken as the address says it (the server refuses a day that is no day, and its words are shown); the writer alone is trimmed, an address being able to carry spaces around it. */
   const askedFor = $derived({
     tag: filters.tag || undefined,
     type: filters.type || undefined,
@@ -130,12 +148,10 @@
   const typeChoices = $derived(
     askedFor.type !== undefined && !types.includes(askedFor.type) ? [...types, askedFor.type] : types,
   );
-  /** An assistant the address names is a choice all the same, until the server lists it — named as it came. */
-  const actorChoices = $derived(
-    askedFor.actor !== undefined && !assistants.some((one) => one.identity === askedFor.actor)
-      ? [...assistants, { name: askedFor.actor, identity: askedFor.actor }]
-      : assistants,
-  );
+  /** Every value the select of the writer offers: the assistants connected, and the person. */
+  const offered = $derived([...assistants.map((one) => one.identity), ...YOU.map((one) => one.source)]);
+  /** A writer the address names that the select does not offer is a choice all the same — named as it came. */
+  const unnamed = $derived(askedFor.actor !== undefined && !offered.includes(askedFor.actor) ? askedFor.actor : null);
 
   /** The notes the page asks for: the filters, and the page after `cursor` when there is one. */
   function asked(cursor?: string) {
@@ -281,10 +297,18 @@
     <label for="notes-actor">{t('notes.actor')}</label>
     <select id="notes-actor" value={askedFor.actor ?? ''} onchange={(event) => set({ actor: event.currentTarget.value })}>
       <option value="">{t('notes.actor.any')}</option>
-      <!-- the value is the identity a note carries as its source; the word shown is the assistant's name — or the identity itself, when the address names one nobody carries -->
-      {#each actorChoices as assistant (assistant.identity)}
+      <!-- the value is the identity a note carries as its source; the word shown is the assistant's name -->
+      {#each assistants as assistant (assistant.identity)}
         <option value={assistant.identity} dir="auto">{assistant.name}</option>
       {/each}
+      <!-- then the person: the value is the word the engine gives a kind of author, which a note carries as its source -->
+      {#each YOU as one (one.source)}
+        <option value={one.source}>{t(one.word)}</option>
+      {/each}
+      {#if unnamed !== null}
+        <!-- a writer the address names that nobody offers: named as it came, after the others -->
+        <option value={unnamed} dir="auto">{unnamed}</option>
+      {/if}
     </select>
   </div>
   <div class="field">

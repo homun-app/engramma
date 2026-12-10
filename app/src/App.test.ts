@@ -268,10 +268,11 @@ describe('the frame', () => {
     expect(decisions.getAttribute('href')).toBe('/queue');
     // the groups are headed in words too, hidden from a reader: the list says its name already
     expect(within(rail()).getByText('Access').getAttribute('aria-hidden')).toBe('true');
-    // in Italian too, with no reload
+    // in Italian too, with no reload: «Decisions» is there, and the entry once called «Queue» is not
     setLang('it');
     flushSync();
     expect(screen.queryByRole('link', { name: 'Decisions' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Coda' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Decisioni' }).textContent?.trim()).toBe('Decisioni');
   });
 
