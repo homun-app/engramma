@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.1-beta.1] - 2026-12-10
+
+For the beta developers — **the app**: `engramma app` opens your memory in
+the browser, served by the binary itself on the loopback, to see it as a
+map, search it, and decide what the assistants propose. The data format,
+the sync rules (`sync/13`), the MCP contract and the binding's API are
+those of 0.7.0-beta.5, plus the additions below: nothing to change on your
+side.
+
 ### Added
 
 - **`engramma serve` and `engramma app`: the local JSON API for the app.**
@@ -31,22 +40,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `immutable`, a file that is not there is a `404`. `engramma app` opens
   the browser at the way in unless `--no-open`; a binary built without
   the interface says so, as before.
-- **The app: ten sections to see the memory and decide what it
-  proposed.** `engramma app` opens the Home — the map of the memory by
-  type and by tag, the first proposals that wait, the memory in brief —;
-  the Search answers a question on a day and walks the graph around an
-  entity; the Queue accepts, rejects, or accepts with an edit; the Notes
-  filter and tell the story of a note, with the way to bring a version
-  back; the Decisions cancel one decision or many, after a preview. The
-  Assistants, the Grants, the Devices and the Updates read what
-  `connect --status`, `grants`, `devices` and the update check read, and
-  the Grants approve, deny, restrict and revoke. The Settings change the
-  policy (signed `user@app`), the language and the theme.
+- **The app: see the memory and decide what it proposed.** The rail has
+  four main entries and three groups under them.
+  - **Home**: the memory drawn as a living graph of its notes and tags —
+    zoom, drag, and a point that opens its note —, the proposals that
+    wait, the memory in brief and the last memories.
+  - **Search**: a question on a day, its answers beside their map; a
+    result and its point light together, and a better score draws a
+    larger point. Without a question it draws the islands of the memory.
+  - **Decisions**: two tabs. *To decide* accepts, rejects, or accepts
+    with an edit what the assistants proposed; *Decided* is the history,
+    where one decision or many are cancelled, after a preview.
+  - **Memory**: the notes, filtered by tag, type, who wrote them (an
+    assistant by its name, or you) and day; a note tells its story,
+    says which decision accepted it, and brings a version back — never
+    one with the very words it has now.
+  - **Assistants**, **Grants**, **Devices**, **Settings** and
+    **Updates** read what `connect --status`, `grants`, `devices`, the
+    policy and the update check read. The Grants name who holds a
+    concession — «Claude Code», «every assistant of this computer» —
+    and approve, deny, restrict and revoke; the Settings change the
+    policy (signed `user@app`), the language and the theme; the Updates
+    tell what changed in the version installed.
 - **In English and in Italian, light and dark, with the keyboard.** The
   language and the theme follow the system until the Settings choose
-  them. The Queue takes `j` and `k`, `a`, `r`, `e` and Enter, and names
-  its shortcuts on the page; the map is one stop of the keyboard, the
-  arrows going to the nearest node. A read that fails says so and offers
+  them. ⌘K or Ctrl+K goes to the Search. *To decide* takes `j` and `k`,
+  `a`, `r`, `e` and Enter, and names its shortcuts on the page; every
+  point of a map is a button behind the canvas, one stop of the keyboard,
+  the arrows going from one to the next. A read that fails says so and offers
   «Try again»; when the answer lands, the focus goes to the heading of
   the page.
 - **What the app does not do yet stays with the CLI**: connecting and
@@ -95,6 +116,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `RawValue` from a map skipped JSON validation (RUSTSEC-2026-0649), and
   parsing a `Value` from untrusted input could overflow the stack
   (RUSTSEC-2026-0650).
+
+sync-rules: 13
 
 ## [0.7.0-beta.5] - 2026-12-06
 
