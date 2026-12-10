@@ -29,10 +29,16 @@
       alert says when it goes with the focus inside it, and the place is
       kept then too: the row that keeps it, else the title of the page.
       An empty queue says so, and names no key: there is nothing to act
-      on. -->
+      on.
+      Under the title stand the tabs of the Decisions
+      (`components/DecisionsTabs.svelte`): this page is the first of the
+      two — «To decide» —, and the registry of what was decided is the
+      second. The page is handed where it is — its section says which tab
+      is in view —, and reads nothing else of the frame. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import DecisionsTabs from '../components/DecisionsTabs.svelte';
   import Failed from '../components/Failed.svelte';
   import QueueList from '../components/QueueList.svelte';
   import { api } from '../api/client';
@@ -51,7 +57,7 @@
 
   type Out = components['schemas'];
 
-  /** The page is handed where it is: its section names it, and nothing else of it is needed. */
+  /** The page is handed where it is: its section says which tab of the Decisions is in view, and nothing else of it is needed. */
   let { section }: { section: PageProps['section'] } = $props();
 
   const requests = new Requests();
@@ -219,7 +225,9 @@
   }
 </script>
 
-<h1 tabindex="-1" bind:this={title}>{t(`nav.${section.id}`)}</h1>
+<h1 tabindex="-1" bind:this={title}>{t('queue.title')}</h1>
+
+<DecisionsTabs {section} />
 
 <Failed title={t('queue.failed.title')} message={read.failed} again={read.again} onGone={keepThePlace} />
 {#if read.answered}

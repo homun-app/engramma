@@ -7,8 +7,11 @@
 // to bring it back, which asks first and sends the version; a refusal is
 // the server's message beside the version, and the way comes back; a note
 // that is not there is a state, not an empty page; the hostile text of the
-// review is text. A read that fails offers «Try again»: the same address,
-// and the focus goes to the title of the page.
+// review is text. The decision that decided the note is a line under the
+// facts — by whom, when, and whether it still stands —, read from the
+// whole registry: none, or a registry that cannot be read, draws nothing.
+// A read that fails offers «Try again»: the same address, and the focus
+// goes to the title of the page.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,19 +21,34 @@ import { api } from '../api/client';
 import { cellPath } from '../api/cell';
 import { paths } from '../api/paths';
 import type { components } from '../api/schema';
-import { setLang } from '../i18n';
-import { CORRECTED, FEBRUARY, HOSTILE, MARCH, noteId, STORY } from '../lib/fixtures';
+import { momentInWords, setLang } from '../i18n';
+import { CORRECTED, DECISIONS, FEBRUARY, HOSTILE, MARCH, noteId, STORY } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { session } from '../session.svelte';
 import { comeIn, memory, refused, REFUSALS, refusal, stubServer } from '../test/server';
 import NoteDetail from './NoteDetail.svelte';
 
 type NoteDetailOut = components['schemas']['NoteDetailOut'];
+type DecisionOut = components['schemas']['DecisionOut'];
 
 const at = (id: string): string => cellPath(paths.note, { id });
 const restore = (id: string): string => cellPath(paths.restore, { id });
+/** The registry of the decisions: the page of a note reads it whole, to find the one that decided the note. */
+const REGISTRY = (): string => cellPath(paths.decisions);
 /** The eight characters of an id the app shows: the LAST eight, as the engine names a note — the first are the same for every id born in one 256 ms. */
 const SHORT = 'HPX00005';
+/** When the decision of the fixtures was taken, in the words of the language in use — as the page says it. */
+const WHEN = (): string => momentInWords(DECISIONS.decisions[0]!.decided_at);
+
+/** A decision that decided the Orione note — accepted by the person from the app, standing — unless said otherwise. */
+function onTheNote(more: Partial<DecisionOut> = {}): DecisionOut {
+  return { ...DECISIONS.decisions[0]!, op_id: noteId(310), proposal: MARCH.id, ...more };
+}
+
+/** The line of the decision that decided the note, under the facts — or nothing, while the page draws none. */
+function line(): HTMLElement | null {
+  return document.querySelector('article.note .decided');
+}
 
 /** The page of a note, handed where it is as the frame hands it: its id. */
 function show(id: string): ReturnType<typeof render> {
@@ -195,6 +213,211 @@ describe('the page of a note', () => {
     const corrected = screen.getByRole('link', { name: 'HPX00006' });
     expect(corrected.getAttribute('href')).toBe(`/notes/${FEBRUARY.id}`);
     expect(screen.getByText('It corrected')).toBeTruthy();
+  });
+
+  it('a note that was decided says by whom and when, under the facts, with the way to the decision', async () => {
+    comeIn();
+    // the registry has a decision on another note too: the line speaks of this note's alone
+    const server = stubServer(memory({ decisions: { decisions: [DECISIONS.decisions[1]!, onTheNote()] } }));
+    show(MARCH.id);
+    await waitFor(() => expect(line()).not.toBeNull());
+
+    // accepted, by whom, when — in the words of the page —, and the way to the registry
+    expect(line()!.textContent).toBe(`Accepted by user@app on ${WHEN()} See the decision`);
+    // who decided is a name from the memory: as it came, with its own direction
+    const actor = within(line()!).getByText('user@app');
+    expect(actor.getAttribute('dir')).toBe('auto');
+    expect(within(line()!).getByRole('link', { name: 'See the decision' }).getAttribute('href')).toBe('/decisions');
+    // under the facts: the line follows them in the article
+    expect(article().querySelector('.facts + .decided')).toBe(line());
+    // a decision that stands is said in the ink of the page: it does not fade
+    expect(line()!.classList.contains('cancelled')).toBe(false);
+
+    // the registry is read whole — no filter of the server asks for the decisions of one note —, and once for this note
+    expect(server.asked).toContain(REGISTRY());
+    expect(times(server, REGISTRY())).toBe(1);
+  });
+
+  it('a decision that was rejected, or cancelled, says so — and one cancelled fades, as what no longer holds does', async () => {
+    comeIn();
+    // rejected from the terminal, then cancelled: it stands no more
+    stubServer(
+      memory({
+        decisions: {
+          decisions: [onTheNote({ decision: 'reject', actor: 'user@cli', state: 'reverted', reverted_by: noteId(401) })],
+        },
+      }),
+    );
+    const cancelled = show(MARCH.id);
+    await waitFor(() => expect(line()).not.toBeNull());
+    expect(line()!.textContent).toBe(`Rejected by user@cli on ${WHEN()} — cancelled See the decision`);
+    expect(line()!.classList.contains('cancelled')).toBe(true);
+    cancelled.unmount();
+
+    // rejected, and standing: nothing is said of a cancellation, and the line does not fade
+    stubServer(memory({ decisions: { decisions: [onTheNote({ decision: 'reject' })] } }));
+    show(MARCH.id);
+    await waitFor(() => expect(line()).not.toBeNull());
+    expect(line()!.textContent).toBe(`Rejected by user@app on ${WHEN()} See the decision`);
+    expect(line()!.classList.contains('cancelled')).toBe(false);
+  });
+
+  it('of several decisions on the note, the one that stands is the one said', async () => {
+    comeIn();
+    stubServer(
+      memory({
+        decisions: {
+          // rejected, then cancelled, then accepted: the acceptance says where the note stands
+          decisions: [
+            onTheNote({ op_id: noteId(311), decision: 'reject', state: 'reverted', reverted_by: noteId(401) }),
+            onTheNote({ op_id: noteId(312), decided_at: '2026-12-06T12:00:00Z' }),
+          ],
+        },
+      }),
+    );
+    show(MARCH.id);
+    await waitFor(() => expect(line()).not.toBeNull());
+
+    expect(line()!.textContent).toBe(`Accepted by user@app on ${momentInWords('2026-12-06T12:00:00Z')} See the decision`);
+    expect(line()!.classList.contains('cancelled')).toBe(false);
+  });
+
+  it('a word of the engine the page does not know is a decision all the same: said so, in the page’s words', async () => {
+    comeIn();
+    // a word that is on every object: looked up carelessly, it would be taken for a decision of the page
+    stubServer(memory({ decisions: { decisions: [onTheNote({ decision: 'constructor' })] } }));
+    show(MARCH.id);
+    await waitFor(() => expect(line()).not.toBeNull());
+
+    expect(line()!.textContent).toBe(`Decided by user@app on ${WHEN()} See the decision`);
+  });
+
+  it('a note nobody decided has no line — the registry is read all the same', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    show(MARCH.id);
+    await screen.findByRole('heading', { level: 2, name: 'The versions before' });
+
+    // the registry answered — the fixtures decide other notes —, and nothing is drawn
+    await waitFor(() => expect(times(server, REGISTRY())).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(line()).toBeNull();
+    expect(within(article()).queryByRole('link', { name: 'See the decision' })).toBeNull();
+  });
+
+  it('when the registry cannot be read the line is not there, and the page works the same', async () => {
+    comeIn();
+    const server = stubServer([
+      [REGISTRY(), refused(500, 'ENGINE', 'the registry could not be read')],
+      [restore(MARCH.id), { ok: MARCH.id }],
+      ...memory(),
+    ]);
+    // a write needs the csrf: the way in is read first, as the app does before any page
+    await api.start();
+    show(MARCH.id);
+    await screen.findByRole('heading', { level: 2, name: 'The versions before' });
+    await waitFor(() => expect(times(server, REGISTRY())).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // nothing is said of it — no alert —, no line is drawn, and the note is whole
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(line()).toBeNull();
+    expect(screen.getAllByText(/^Version \d+$/)).toHaveLength(2);
+
+    // and the page works: a restore goes, as on any note
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Restore this version' })[0]!);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText('Version 1 is back.')).toBeTruthy();
+    expect(line()).toBeNull();
+  });
+
+  it('a silence of the server on the registry is the page’s business: the session stands, and nothing is shown of it', async () => {
+    comeIn();
+    const server = stubServer([
+      [
+        REGISTRY(),
+        async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      ],
+      ...memory(),
+    ]);
+    show(MARCH.id);
+    await screen.findByRole('heading', { level: 2, name: 'The versions before' });
+    await waitFor(() => expect(times(server, REGISTRY())).toBe(1));
+    // the silence was heard by now — and it is not the session's
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(session.state).toBe('ready');
+    expect(session.error).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(line()).toBeNull();
+  });
+
+  it('another note at the same page reads the registry again: the line is the one of the note shown', async () => {
+    comeIn();
+    const server = stubServer(
+      memory({
+        decisions: {
+          // both the Orione notes were decided: February from the terminal, March from the app
+          decisions: [onTheNote(), onTheNote({ op_id: noteId(311), proposal: FEBRUARY.id, actor: 'user@cli' })],
+        },
+      }),
+    );
+    router.go(`/notes/${FEBRUARY.id}`);
+    render(App);
+    await screen.findByText('Corrected by');
+    await waitFor(() => expect(line()?.textContent).toContain('Accepted by user@cli'));
+
+    // the way to the note that corrected it is a step inside the same page — and the line follows the note
+    await fireEvent.click(screen.getByRole('link', { name: SHORT }));
+    expect(window.location.pathname).toBe(`/notes/${MARCH.id}`);
+    await waitFor(() => expect(line()?.textContent).toBe(`Accepted by user@app on ${WHEN()} See the decision`));
+    // the registry is read again for the other note — it may have moved under the page
+    await waitFor(() => expect(times(server, REGISTRY())).toBe(2));
+  });
+
+  it('the way to the decision leads to the registry', async () => {
+    comeIn();
+    stubServer(memory({ decisions: { decisions: [onTheNote()] } }));
+    router.go(`/notes/${MARCH.id}`);
+    render(App);
+    await waitFor(() => expect(line()).not.toBeNull());
+
+    await fireEvent.click(within(line()!).getByRole('link', { name: 'See the decision' }));
+    expect(window.location.pathname).toBe('/decisions');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decided');
+  });
+
+  it('a hostile actor is text in the line, and nothing is born from it', async () => {
+    comeIn();
+    stubServer(memory({ decisions: { decisions: [onTheNote({ actor: HOSTILE.tag })] } }));
+    const { container } = show(MARCH.id);
+    await waitFor(() => expect(line()).not.toBeNull());
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => '');
+
+    const actor = within(line()!).getByText(HOSTILE.tag);
+    expect(actor.textContent).toBe(HOSTILE.tag);
+    expect(actor.getAttribute('dir')).toBe('auto');
+    expect(within(line()!).getByRole('link', { name: 'See the decision' }).getAttribute('href')).toBe('/decisions');
+    // nothing executes, no element is born from any of it
+    expect(alert).not.toHaveBeenCalled();
+    expect(container.querySelector('img, [onerror], [src]')).toBeNull();
+
+    alert.mockRestore();
+  });
+
+  it('in Italian the line speaks Italian, with no reload', async () => {
+    comeIn();
+    stubServer(memory({ decisions: { decisions: [onTheNote()] } }));
+    show(MARCH.id);
+    await waitFor(() => expect(line()).not.toBeNull());
+
+    setLang('it');
+    await tick();
+
+    expect(line()!.textContent).toBe(`Accettata da user@app il ${WHEN()} Vedi la decisione`);
+    expect(within(line()!).getByRole('link', { name: 'Vedi la decisione' }).getAttribute('href')).toBe('/decisions');
   });
 
   it('another note at the same page is read again: the id decides', async () => {
@@ -399,10 +622,10 @@ describe('the page of a note', () => {
     again.focus();
     await fireEvent.click(again);
 
-    // the same address, once more, and nothing else; the answer lands: the alert goes, the note is there
+    // the same address, once more, and nothing else — the registry is no part of «Try again»: the note is; the answer lands: the alert goes, the note is there
     expect(await screen.findByRole('heading', { level: 2, name: 'The versions before' })).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(server.asked).toEqual([at(MARCH.id), at(MARCH.id)]);
+    expect(server.asked).toEqual([at(MARCH.id), REGISTRY(), at(MARCH.id)]);
     // and the focus went to the title of the page
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.getAttribute('tabindex')).toBe('-1');

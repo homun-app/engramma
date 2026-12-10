@@ -66,8 +66,8 @@ describe('the registry of the sections', () => {
   it('a page reached from a section is within it: the rail marks that entry while the person is on it', () => {
     const of = (id: string) => sections.find((section) => section.id === id)!;
     expect(of('note').within).toBe('notes');
-    // the Decisions are a page of the Notes too: the second of its two tabs
-    expect(of('decisions').within).toBe('notes');
+    // the Decisions — the registry — are the second tab of the entry whose first page is the Queue
+    expect(of('decisions').within).toBe('queue');
 
     // a note is of Notes — and of nothing else
     expect(inView(of('note'), of('notes'))).toBe(true);
@@ -76,10 +76,12 @@ describe('the registry of the sections', () => {
     // a section is its own page
     expect(inView(of('notes'), of('notes'))).toBe(true);
     expect(inView(of('notes'), of('decisions'))).toBe(false);
-    // the Decisions are of Notes — the Notes are not of the Decisions
-    expect(inView(of('decisions'), of('notes'))).toBe(true);
+    // the Decisions are of the Queue — their entry, and a page of its own; the Queue is not of the Decisions
+    expect(inView(of('decisions'), of('queue'))).toBe(true);
     expect(inView(of('decisions'), of('decisions'))).toBe(true);
-    expect(inView(of('decisions'), of('queue'))).toBe(false);
+    expect(inView(of('decisions'), of('notes'))).toBe(false);
+    expect(inView(of('queue'), of('queue'))).toBe(true);
+    expect(inView(of('queue'), of('decisions'))).toBe(false);
     // and no page is of none
     expect(inView(null, of('notes'))).toBe(false);
   });
@@ -88,7 +90,7 @@ describe('the registry of the sections', () => {
     expect(takesParameters('/notes')).toBe(false);
     expect(takesParameters('/notes/:id')).toBe(true);
     const destinations = sections.filter(inTheMenu).map((section) => section.id);
-    // neither a note nor the Decisions: the entry of the Notes is the way to both
+    // neither a note nor the registry of the Decisions: the entry of the Notes is the way to the first, and the entry of the Decisions — the Queue — to the second
     expect(destinations).toEqual([
       'home',
       'search',

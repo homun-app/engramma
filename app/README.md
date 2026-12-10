@@ -170,9 +170,10 @@ Everything goes one way; nothing comes back.
 - **What waits is told, not guessed** (`src/waiting.svelte.ts`): the Home and
   the Queue read the proposals and say how many wait; the Grants say how many
   requests wait; the Updates and the Home say whether a version is out. The
-  rail reads it and puts the orange dot on the entry — of the Queue, of the
-  Grants, of Updates — hidden from a reader, and gives the entry its name
-  with what waits («Queue, 3 proposals wait», «Grants, 1 request waits»,
+  rail reads it and puts the orange dot on the entry — of the Decisions (whose
+  page is the Queue), of the Grants, of Updates — hidden from a reader, and
+  gives the entry its name
+  with what waits («Decisions, 3 proposals wait», «Grants, 1 request waits»,
   «Updates, a version is out»). Nothing is shown until a page read it, and
   all of it is dropped with the session: it does not outlive what it was
   read under.
@@ -182,12 +183,14 @@ Everything goes one way; nothing comes back.
   the section alone on leaving.
 - **The rail knows where the person is**: an entry is in view
   (`aria-current="page"`) when the page shown is its own or a page within
-  its section — `within` in the registry: a note is of Notes. The Decisions are
-  within the Notes too: the rail has **one entry for the two**, and each page
-  carries the other as a tab (`src/components/NotesTabs.svelte`) — links in a
-  `<nav>` of their own, never `role="tab"`: they are two addresses, not two
-  panels of one page. A page that is within a section has no entry of the rail,
-  as a route with a parameter has none. The entry of the Search carries its key
+  its section — `within` in the registry: a note is of Notes. The Decisions
+  are two pages behind **one entry**: the Queue — «To decide», what waits —,
+  and the registry of what was decided — «Decisions» is the entry, the
+  registry is within it. Each page carries the other as a tab
+  (`src/components/DecisionsTabs.svelte`) — links in a `<nav>` of their own,
+  never `role="tab"`: they are two addresses, not two panels of one page. A
+  page that is within a section has no entry of the rail, as a route with a
+  parameter has none. The entry of the Search carries its key
   — `aria-keyshortcuts`, and a `<kbd aria-hidden>` for the eye —: ⌘K, or Ctrl+K
   off a Mac, leads there from anywhere with the box in the focus. There is no
   other box to jump from.
@@ -229,8 +232,9 @@ Everything goes one way; nothing comes back.
 
 1. A line in the registry: `{ id, capability, group, icon, route, component }`. The
    rail shows it when the server serves its `capability`; a route with a parameter
-   (`/notes/:id`), or a page that is within another (`/decisions`, a tab of the
-   Notes), is a page reached from a section, not an entry of the rail —
+   (`/notes/:id`), or a page that is within another (`/decisions`, the second tab
+   of the Decisions — the Queue is their entry, and the first), is a page reached
+   from a section, not an entry of the rail —
    `within` says of which section it is, so the rail marks that entry. And a
    route never ends in a dotted segment: the server would answer a 404, not the
    index — see the rules below.
@@ -437,6 +441,16 @@ two files — the order, and the test that goes red on a stale copy, are under
   list's); several reads can share one alert (the Home: the first of their
   failures is the one said, and «Try again» asks each again; the Settings,
   with its three: the policy, the reviewers, the models).
+- **The decision that decided a note is read from the whole registry**
+  (`src/lib/registry.ts`). `GET …/decisions` filters by actor and by days,
+  never by one proposal, so the page of a note reads it whole and looks for
+  the decision whose `proposal` is the note — a secondary read, which fails
+  alone: no alert, no line, and the page whole. Of several decisions on a
+  note one that stands is said before one cancelled, and the newest before
+  the older: a proposal stands decided until its decision is cancelled. The
+  line says who, when, and «cancelled» when it no longer stands — who
+  decided is a name from the memory, with `dir="auto"` —, and leads to the
+  registry; the id is compared whole, as the page read it from the note.
 - **A button is `.button`, or `.button-quiet`**, written once in `src/theme.css`
   — the primary is the ink of the brand and carries the page's colour, the quiet
   one carries the ink on the mockup's light; both with the focus ring. A page
@@ -448,7 +462,7 @@ two files — the order, and the test that goes red on a stale copy, are under
   the Home's, `.flush` the frame's own 404), `.field` (a field of a filter),
   `.filters` (their form), `.acts` (the row of the ways), `.chip` (a tag, a
   type, the kind of a row), `.tabs` (the segmented control of a page's tabs —
-  `NotesTabs`, links). A component's `<style>` names none of them — a test reads every one
+  `DecisionsTabs`, links). A component's `<style>` names none of them — a test reads every one
   under `src` (`src/source.test.ts`). What varies by design stays each page's.
   A SELECT of a field is as wide as its longest word (`width: max-content`),
   never past its field (`max-width: 100%`): a select sizes to its widest
@@ -701,11 +715,11 @@ two files — the order, and the test that goes red on a stale copy, are under
 | `src/i18n/` | `t`, `tCount` (a count, in its plural), `typeName` (the name of a type of note, the singular — the type of one note) and `typeGroup` (its plural, the name of a group; `TYPES` are the seven the app knows), `confidenceName` (how sure a note is — what the engine's word MEANS, in the language in use; `CONFIDENCES` are the three it knows), `sourceName` (who wrote a note — `user` is a person, `cli` the terminal, in the language in use; `SOURCES` are the two it knows; anything else is an identity, a name that comes back as it came), `dayInWords` (a day in words), `momentInWords` (a moment in words — a day stays a day), `numberInWords` (a number in the figures of the language, exact: a field of the policy shows it, and reads it back), `setLang`, `followSystem` (the language follows the system again: the choice kept is forgotten), `keptLang` (the choice kept, or nothing), and the two languages (`lang.svelte.ts` holds the rune) |
 | `src/theme.css` | the variables of the theme (the colours of the map included: the thread, the seven types), `.sr-only`, the two buttons, and the blocks every page shares (`.failed`, `.empty`, `.field`, `.filters`, `.acts`, `.chip`, `.tabs`) |
 | `src/theme.svelte.ts` | the theme of the app, one rune: the choice — the system’s, `light` or `dark` — worn as `data-theme` on `<html>` and kept in `localStorage` (`setTheme`; `theme.current`) |
-| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` (the shortcuts), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the way to bring a version back), `Decisions.svelte` (the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file), `Assistants.svelte` (what `connect --status` reads, in three groups — it only shows), `Grants.svelte` (the requests, the concessions, the tools; the four acts), `Devices.svelte` (the devices of the root, the sync of the cell), `Settings.svelte` (four parts — the policy, the reviewers, the models, the appearance —, each in `settings/`, its own file), `Updates.svelte` (what is installed and its changelog, what is out, why nothing is) |
-| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout/` (the layout of the map, one subject a file: `index.ts` — `layout()`, a walk in bands one a depth, and `labelSpot`; `estimate.ts`, the width of a text; `shape.ts`, a node measured; `collide.ts`, the collision of the boxes; `names.ts`, no thread through a name — a label moves, or the thread is cut around it; `settle.ts`, an integrator of ours for the forces of `d3-force`, run to its end at once; `frame.ts`, the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `markdown.ts` (the reader of Markdown: a string in, tokens out — never markup; `openable` says whether a link’s address may open), `policy.ts` (the form of the policy, and what its Save sends: only the fields that changed), `fixtures.ts` (the fake answers of the tests) |
+| `src/sections/` | the pages: `Home.svelte`, `Search.svelte` (one page, four ways — the address decides), `Queue.svelte` («To decide»: the shortcuts; the first tab of the Decisions), `Notes.svelte` (the filters in the address, a page at a time), `NoteDetail.svelte` (the note, its story, the decision that decided it, the way to bring a version back), `Decisions.svelte` («Decided»: the registry, one cancellation; the bulk one in `decisions/Bulk.svelte`, where the page had grown past one file), `Assistants.svelte` (what `connect --status` reads, in three groups — it only shows), `Grants.svelte` (the requests, the concessions, the tools; the four acts), `Devices.svelte` (the devices of the root, the sync of the cell), `Settings.svelte` (four parts — the policy, the reviewers, the models, the appearance —, each in `settings/`, its own file), `Updates.svelte` (what is installed and its changelog, what is out, why nothing is) |
+| `src/lib/` | what the pages stand on, with no DOM: `graph.ts` (the shape the map draws; `shortId`; `shortName`, a name cut by graphemes where a reader must not hear it whole), `layout/` (the layout of the map, one subject a file: `index.ts` — `layout()`, a walk in bands one a depth, and `labelSpot`; `estimate.ts`, the width of a text; `shape.ts`, a node measured; `collide.ts`, the collision of the boxes; `names.ts`, no thread through a name — a label moves, or the thread is cut around it; `settle.ts`, an integrator of ours for the forces of `d3-force`, run to its end at once; `frame.ts`, the box that grows and the view that fits), `address.ts` (the query of an address, read and written; the address of a note's page), `read.svelte.ts` (the lifecycle of a read, said once: failed, answered, shown; begin, land, fail, again), `requests.ts` (the signals of a page), `registry.ts` (the registry of the decisions read for one note: the decision that decided it — the newest, and one that stands before one cancelled), `decide.svelte.ts` (the one helper of a decision: accept, reject, edit), `queue.ts` (the row of a queue: what a page builds for `QueueList`, and the actions it hands it), `typing.ts` (the pause of a text filter), `write.ts` (the one shape of a write), `markdown.ts` (the reader of Markdown: a string in, tokens out — never markup; `openable` says whether a link’s address may open), `policy.ts` (the form of the policy, and what its Save sends: only the fields that changed), `fixtures.ts` (the fake answers of the tests) |
 | `src/waiting.svelte.ts` | what waits for the person, by section — the proposals of the Queue, the requests of the Grants, the version that is out —: the pages that read them say it, the rail reads it — and the session drops it with what it read |
 | `src/opened.svelte.ts` | what a page has open, by its name (a note): the frame reads it for the title of the tab |
 | `src/test/server.ts` | the one fake server of the tests |
-| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed; it owns its presence, and says the page before it goes with the focus inside it), `Markdown` (the tokens of the reader, drawn as nodes), `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList`, `NotesTabs` (the two pages of the Notes as a segmented control — links, styled by the global `.tabs`) |
+| `src/components/` | the shared pieces: `Badge`, `Mark`, `Icon`, `Expired`, `Unreachable`, `Failed` (the alert of a read that failed; it owns its presence, and says the page before it goes with the focus inside it), `Markdown` (the tokens of the reader, drawn as nodes), `Map`, `SearchBox`, `Timeline`, `NoteCard`, `QueueList`, `DecisionsTabs` (the two pages of the Decisions — to decide, and decided — as a segmented control: links, styled by the global `.tabs`) |
 | `src/test/setup.ts` | what every test file gets: a `fetch` that refuses before each test (no network, by construction), the unmount after each test, no fake left |
 | `scripts/openapi.mjs` | the copy of the OpenAPI document |

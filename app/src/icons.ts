@@ -8,7 +8,6 @@
 export const icons = {
   home: 'M3.5 11.5 12 4l8.5 7.5M5.5 10v10.5h13V10',
   search: 'M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.8 15.8 20.5 20.5',
-  queue: 'M4 6.5h16M4 12h16M4 17.5h10',
   notes: 'M6 3.5h8l4 4v13H6zM14 3.5v4h4',
   note: 'M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12.5h6M9 16.5h6',
   decisions: 'M4.5 4.5h15v15h-15zM8 12.5l3 3 5.5-6',

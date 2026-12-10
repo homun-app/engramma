@@ -10,13 +10,17 @@
 // of the review is text. An empty queue says so, and the page feeds the
 // orange dot of the rail. A read that fails offers «Try again»: the same
 // address, and the place is kept — the row at the same place, else the
-// title of the page.
+// title of the page. Through the frame: the Queue is the first tab of the
+// Decisions — the registry is the second —, links, and the one in view is
+// said.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../App.svelte';
 import { api } from '../api/client';
 import { cellPath } from '../api/cell';
 import { paths } from '../api/paths';
+import { setLang } from '../i18n';
 import { BIG, EMPTY, HOSTILE, noteId, SHAPES } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { sections } from '../sections';
@@ -37,6 +41,18 @@ function show(): ReturnType<typeof render> {
 /** The rows of the queue. */
 function rows(): HTMLElement[] {
   return within(screen.getByRole('list', { name: 'The proposals waiting' })).getAllByRole('listitem');
+}
+
+/** The tabs of the Decisions — «To decide», this page, and «Decided» —: a navigation of its own, beside the rail's. */
+function tabs(): HTMLElement {
+  return screen.getByRole('navigation', { name: 'To decide or decided' });
+}
+
+/** What the tabs say: the name of each, its address, and whether it is the one in view. */
+function saidOf(tabs: HTMLElement): (string | null)[][] {
+  return within(tabs)
+    .getAllByRole('link')
+    .map((link) => [link.textContent, link.getAttribute('href'), link.getAttribute('aria-current')]);
 }
 
 /** A button of a row, by its name. */
@@ -73,6 +89,57 @@ describe('the Queue', () => {
     session.error = null;
     waiting.queue = null;
     router.go('/');
+    setLang('en');
+  });
+
+  it('the Queue is the first tab of the Decisions: links, and the one in view is said', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/queue');
+    render(App);
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+
+    // a navigation of its own, named: two links, each to its page — and no tab of a reader, which is a panel of the page one is on
+    expect(within(tabs()).queryByRole('tab')).toBeNull();
+    expect(saidOf(tabs())).toEqual([
+      ['To decide', '/queue', 'page'],
+      ['Decided', '/decisions', null],
+    ]);
+    // the page is titled as its tab is; the tab of the browser names the entry of the rail
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('To decide');
+    expect(document.title).toBe('Decisions · engramma');
+
+    // the tab of the Decisions: a step in the history, and the page that follows keeps its own title
+    await fireEvent.click(within(tabs()).getByRole('link', { name: 'Decided' }));
+    expect(window.location.pathname).toBe('/decisions');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decided');
+    expect(saidOf(tabs())).toEqual([
+      ['To decide', '/queue', null],
+      ['Decided', '/decisions', 'page'],
+    ]);
+    await waitFor(() => expect(document.title).toBe('Decided · engramma'));
+
+    // Back: the Queue again, and its tab is the one in view
+    window.history.back();
+    await waitFor(() => expect(window.location.pathname).toBe('/queue'));
+    expect(saidOf(tabs())).toEqual([
+      ['To decide', '/queue', 'page'],
+      ['Decided', '/decisions', null],
+    ]);
+  });
+
+  it('in Italian the tabs speak Italian, with no reload — and the title of the page with them', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/queue');
+    render(App);
+    await screen.findByRole('list', { name: 'The proposals waiting' });
+
+    setLang('it');
+    const control = await screen.findByRole('navigation', { name: 'Da decidere o decise' });
+    expect(saidOf(control).map(([name]) => name)).toEqual(['Da decidere', 'Decise']);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Da decidere');
+    expect(document.title).toBe('Decisioni · engramma');
   });
 
   it('queue_item_shows_who_why_and_confidence', async () => {
@@ -272,7 +339,7 @@ describe('the Queue', () => {
     for (const link of container.querySelectorAll('[href]')) {
       expect(link.getAttribute('href')?.startsWith('/')).toBe(true);
     }
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Queue');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('To decide');
     expect(rows()).toHaveLength(2);
     alert.mockRestore();
   });
@@ -496,7 +563,8 @@ describe('the Queue', () => {
     show();
 
     expect(await screen.findByText('Nothing waits for a decision')).toBeTruthy();
-    expect(screen.queryByRole('list')).toBeNull();
+    // no list of proposals — the tabs of the Decisions are the one list the page has
+    expect(screen.queryByRole('list', { name: 'The proposals waiting' })).toBeNull();
     // no keys to name, when there is nothing to act on
     expect(screen.queryByText(/Keys:/)).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
@@ -511,7 +579,7 @@ describe('the Queue', () => {
     const said = await screen.findByRole('alert');
     expect(said.textContent).toContain('The queue could not be read.');
     expect(within(said).getByText('the engine could not read the queue').closest('[lang="en"]')).toBeTruthy();
-    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'The proposals waiting' })).toBeNull();
     expect(waiting.queue).toBeNull();
   });
 
@@ -527,7 +595,7 @@ describe('the Queue', () => {
     const again = within(said).getByRole('button', { name: 'Try again' });
     expect(again.getAttribute('type')).toBe('button');
     expect(screen.getAllByRole('alert')).toEqual([said]);
-    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'The proposals waiting' })).toBeNull();
     expect(screen.queryByText('Nothing waits for a decision')).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
   });

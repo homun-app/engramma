@@ -82,26 +82,29 @@ describe('Decisions', () => {
     router.go('/');
   });
 
-  it('the Decisions are a tab of the Notes: the control is on their page, and the rail keeps one entry for the two', async () => {
+  it('the Decisions are the second tab of their entry: the Queue is the first, and the rail keeps one entry for the two', async () => {
     comeIn();
     stubServer(memory());
     router.go('/decisions');
     render(App);
     await screen.findByRole('list', { name: 'The decisions' });
 
-    // the control is the Notes' — the same two links —, with the other tab in view
-    const tabs = screen.getByRole('navigation', { name: 'Notes and decisions' });
-    expect(within(tabs).getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBeNull();
-    expect(within(tabs).getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBe('page');
-    // and the rail has no entry of the Decisions: the one in view is the Notes'
+    // the control is the Decisions' — «To decide» and «Decided» —, with this page in view; and no tab of a reader, which is a panel of the page one is on
+    const tabs = screen.getByRole('navigation', { name: 'To decide or decided' });
+    expect(within(tabs).queryByRole('tab')).toBeNull();
+    expect(within(tabs).getByRole('link', { name: 'To decide' }).getAttribute('aria-current')).toBeNull();
+    expect(within(tabs).getByRole('link', { name: 'Decided' }).getAttribute('aria-current')).toBe('page');
+    // and the rail has one entry for the two — «Decisions», in view here — and none of their own: neither «Decided» nor «Queue»
     const rail = screen.getByRole('navigation', { name: 'Sections' });
-    expect(within(rail).queryByRole('link', { name: 'Decisions' })).toBeNull();
-    expect(within(rail).getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBe('page');
+    expect(within(rail).queryByRole('link', { name: 'Decided' })).toBeNull();
+    expect(within(rail).queryByRole('link', { name: 'Queue' })).toBeNull();
+    expect(within(rail).getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decided');
 
-    // the tab of the Notes leads to them
-    await fireEvent.click(within(tabs).getByRole('link', { name: 'Notes' }));
-    expect(window.location.pathname).toBe('/notes');
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Notes');
+    // the first tab leads to the Queue — its own page, titled «To decide»
+    await fireEvent.click(within(tabs).getByRole('link', { name: 'To decide' }));
+    expect(window.location.pathname).toBe('/queue');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('To decide');
   });
 
   it('the registry says who decided, when, what and why — and whether it still stands', async () => {
@@ -631,7 +634,7 @@ describe('Decisions', () => {
     expect(alert).not.toHaveBeenCalled();
     expect(document.querySelector('img')).toBeNull();
     expect(container.querySelector('[onerror], [src]')).toBeNull();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decisions');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decided');
     alert.mockRestore();
   });
 

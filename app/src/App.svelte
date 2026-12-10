@@ -6,19 +6,20 @@
      the page beside it. Where proposals or requests wait, their count
      stands after the name; where a version is out, a dot. The count and
      the dot say nothing themselves: the entry's NAME says what waits
-     («Queue, 3 proposals wait») — the pages that read them tell it
+     («Decisions, 3 proposals wait») — the pages that read them tell it
      (`waiting`), the side only listens. At the foot, the device the page
      speaks to, named for what it is: its name on the network — a
      person's name, often — only at the pointer.
      An entry is in view — `aria-current="page"` — when the page shown is
-     its own, or a page within its section: a note is of Notes, and so
-      are the Decisions. The entry of the Search says its key (⌘K, or
-      Ctrl+K off a Mac): the way there from anywhere, the box in the
-      focus — for the eye in a key cap a reader does not hear, for a
-      reader in `aria-keyshortcuts`. There is no other box to jump from:
-      the entry is the way. The
-     title of the tab names the page — and, when a page has something
-     open (`opened`: a note), that first, cut where it is long.
+     its own, or a page within its section: a note is of Notes, and the
+     Decisions — the registry of what was decided — are of the entry of
+     the Decisions, whose own page is the Queue. The entry of the Search
+     says its key (⌘K, or Ctrl+K off a Mac): the way there from anywhere,
+     the box in the focus — for the eye in a key cap a reader does not
+     hear, for a reader in `aria-keyshortcuts`. There is no other box to
+     jump from: the entry is the way. The title of the tab names the page
+     — and, when a page has something open (`opened`: a note), that first,
+     cut where it is long.
      While the session loads only the skeleton is drawn; when it has
      expired the way in takes the place of everything; when the server
      does not answer, that page does; an address that is no page says
@@ -60,7 +61,7 @@
   /** The page of the route: in the template a capital letter is a component. */
   const Page = $derived(route?.section.component);
 
-  /** How many proposals wait, for the dot on the entry of the Queue: none until a page read them, and none shown then. */
+  /** How many proposals wait, for the count on the entry of the Decisions — whose own page is the Queue: none until a page read them, and none shown then. */
   const queueWaits = $derived(waiting.queue !== null && waiting.queue > 0 ? waiting.queue : null);
   /** How many requests wait, for the dot on the entry of the Grants: none until a page read them. */
   const asksWaits = $derived(waiting.asks !== null && waiting.asks > 0 ? waiting.asks : null);

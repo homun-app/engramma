@@ -11,8 +11,8 @@
 // an empty answer each say so; the hostile text of the review is text in
 // the list; a read that fails says why, and a next page that fails says
 // it beside its way. A failed read offers «Try again»: the same address,
-// and the focus goes to the title of the page. The page and the Decisions
-// are two tabs: links, and the one in view is said.
+// and the focus goes to the title of the page. The page is one page of
+// its own: no tabs on it — the Decisions are with the Queue.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -38,18 +38,6 @@ function listed(): (string | null)[] {
   return within(screen.getByRole('list', { name: 'The notes' })).getAllByRole('link').map((link) => link.textContent);
 }
 
-/** The tabs of the page — the Notes and the Decisions —: a navigation of its own, beside the rail's. */
-function tabs(): HTMLElement {
-  return screen.getByRole('navigation', { name: 'Notes and decisions' });
-}
-
-/** What the tabs say: the name of each, its address, and whether it is the one in view. */
-function saidOf(tabs: HTMLElement): (string | null)[][] {
-  return within(tabs)
-    .getAllByRole('link')
-    .map((link) => [link.textContent, link.getAttribute('href'), link.getAttribute('aria-current')]);
-}
-
 describe('the Notes', () => {
   afterEach(() => {
     cleanup();
@@ -60,49 +48,22 @@ describe('the Notes', () => {
     setLang('en');
   });
 
-  it('the Notes and the Decisions are two tabs: links, and the one in view is said', async () => {
+  it('the Notes are a page of their own: no tabs — the Decisions are with the Queue, not here', async () => {
     comeIn();
     stubServer(memory());
     router.go('/notes');
     render(App);
     await screen.findByRole('list', { name: 'The notes' });
 
-    // a navigation of its own, named: two links, each to its page — and no tab of a reader, which is a panel of the page one is on
-    expect(within(tabs()).queryByRole('tab')).toBeNull();
-    expect(saidOf(tabs())).toEqual([
-      ['Notes', '/notes', 'page'],
-      ['Decisions', '/decisions', null],
-    ]);
-
-    // the tab of the Decisions: a step in the history, and the page that follows keeps its own title
-    await fireEvent.click(within(tabs()).getByRole('link', { name: 'Decisions' }));
-    expect(window.location.pathname).toBe('/decisions');
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decisions');
-    expect(saidOf(tabs())).toEqual([
-      ['Notes', '/notes', null],
-      ['Decisions', '/decisions', 'page'],
-    ]);
-    await waitFor(() => expect(document.title).toBe('Decisions · engramma'));
-
-    // Back: the Notes again, and their tab is the one in view
-    window.history.back();
-    await waitFor(() => expect(window.location.pathname).toBe('/notes'));
-    expect(saidOf(tabs())).toEqual([
-      ['Notes', '/notes', 'page'],
-      ['Decisions', '/decisions', null],
-    ]);
-  });
-
-  it('in Italian the tabs speak Italian, with no reload', async () => {
-    comeIn();
-    stubServer(memory());
-    router.go('/notes');
-    render(App);
-    await screen.findByRole('list', { name: 'The notes' });
-
-    setLang('it');
-    const control = await screen.findByRole('navigation', { name: 'Note e decisioni' });
-    expect(saidOf(control).map(([name]) => name)).toEqual(['Note', 'Decisioni']);
+    // the only navigation on the page is the rail's: under the title come the filters, and no control leads to the Decisions
+    const page = document.querySelector('#main') as HTMLElement;
+    expect(within(page).queryByRole('navigation')).toBeNull();
+    expect(document.querySelector('.tabs')).toBeNull();
+    expect(within(page).queryByRole('link', { name: 'Decided' })).toBeNull();
+    expect(within(page).queryByRole('link', { name: 'Decisions' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Notes');
+    // and the title of the tab names the page
+    await waitFor(() => expect(document.title).toBe('Notes · engramma'));
   });
 
   it('the_filters_live_in_the_address', async () => {

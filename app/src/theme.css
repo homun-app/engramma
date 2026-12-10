@@ -398,15 +398,15 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* the tabs of a page that has two — the Notes and the Decisions
-   (`components/NotesTabs.svelte`): a segmented control, discreet. Its
-   segments are LINKS — two addresses, two steps of the history —, never
-   `role="tab"`: a tab is a panel of the page one is on. The one in view
-   (`aria-current="page"`) sits on the surface, in the ink of the page,
-   inside a hairline; the others wait in the muted ink — 5.7:1 on the
-   panel in light, 6.9:1 in dark. As wide as its words, on the left of
-   the page; the ring of its focus is drawn inside, where nothing cuts
-   it */
+/* the tabs of a page that has two — the Queue and the Decisions, the two
+   pages of the Decisions (`components/DecisionsTabs.svelte`): a segmented
+   control, discreet. Its segments are LINKS — two addresses, two steps of
+   the history —, never `role="tab"`: a tab is a panel of the page one is
+   on. The one in view (`aria-current="page"`) sits on the surface, in the
+   ink of the page, inside a hairline; the others wait in the muted ink —
+   5.7:1 on the panel in light, 6.9:1 in dark. As wide as its words, on the
+   left of the page; the ring of its focus is drawn inside, where nothing
+   cuts it */
 .tabs {
   align-self: flex-start;
   max-width: 100%;

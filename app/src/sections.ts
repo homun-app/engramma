@@ -7,9 +7,10 @@
 // the server says it serves its `capability`. A page reached from a
 // section is no destination: a route with a parameter (`/notes/:id`), or
 // a page that is within another (`/decisions`, the second tab of the
-// Notes). The rail has no entry for either, but `within` says of which
-// section each is, so the rail knows where the person is — and marks the
-// entry of that section while the person is on the page.
+// Decisions — the entry of the Decisions is the Queue, their first).
+// The rail has no entry for either, but `within` says of which section
+// each is, so the rail knows where the person is — and marks the entry of
+// that section while the person is on the page.
 //
 // The modules look at each other one way: the registry imports its
 // pages, the router imports the registry, and a page is handed where it
@@ -71,17 +72,17 @@ export interface Section {
   route: string;
   /** The page the frame draws for the route. It takes `PageProps`; it may use a part of them. */
   component: Component<PageProps>;
-  /** A page reached from a section — a note is of Notes, the Decisions are a tab of theirs: the rail has no entry of its own for it, and marks the entry of that section while the person is on it. */
+  /** A page reached from a section — a note is of Notes, and the Decisions are the second tab of the entry whose first page is the Queue: the rail has no entry of its own for it, and marks the entry of that section while the person is on it. */
   within?: SectionId;
 }
 
 export const sections: Section[] = [
   { id: 'home', capability: 'memory', group: 'memory', icon: 'home', route: '/', component: Home },
   { id: 'search', capability: 'memory', group: 'memory', icon: 'search', route: '/search', component: Search },
-  { id: 'queue', capability: 'memory', group: 'memory', icon: 'queue', route: '/queue', component: Queue },
+  { id: 'queue', capability: 'memory', group: 'memory', icon: 'decisions', route: '/queue', component: Queue },
   { id: 'notes', capability: 'memory', group: 'memory', icon: 'notes', route: '/notes', component: Notes },
   { id: 'note', capability: 'memory', group: 'memory', icon: 'note', route: '/notes/:id', component: NoteDetail, within: 'notes' },
-  { id: 'decisions', capability: 'memory', group: 'memory', icon: 'decisions', route: '/decisions', component: Decisions, within: 'notes' },
+  { id: 'decisions', capability: 'memory', group: 'memory', icon: 'decisions', route: '/decisions', component: Decisions, within: 'queue' },
   { id: 'assistants', capability: 'grants', group: 'access', icon: 'assistants', route: '/assistants', component: Assistants },
   { id: 'grants', capability: 'grants', group: 'access', icon: 'grants', route: '/grants', component: Grants },
   { id: 'devices', capability: 'devices', group: 'devices', icon: 'devices', route: '/devices', component: Devices },

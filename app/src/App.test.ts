@@ -106,7 +106,7 @@ describe('the frame', () => {
   it('when the session expires the focus lands on the heading that says so', async () => {
     served(ALL);
     render(App);
-    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    await fireEvent.click(screen.getByRole('link', { name: 'Decisions' }));
 
     session.expire();
     await tick();
@@ -119,7 +119,7 @@ describe('the frame', () => {
   it('a_server_that_is_not_there_is_shown', async () => {
     served(ALL);
     render(App);
-    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    await fireEvent.click(screen.getByRole('link', { name: 'Decisions' }));
     vi.stubGlobal('fetch', notThere());
 
     await session.load();
@@ -156,9 +156,9 @@ describe('the frame', () => {
 
     // …and is back where they were: the router did not move
     expect(window.location.pathname).toBe('/queue');
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Queue');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('To decide');
     expect(screen.queryByText('The server is not answering')).toBeNull();
-    expect(document.title).toBe('Queue · engramma');
+    expect(document.title).toBe('Decisions · engramma');
     expect(session.error).toBeNull();
     // the frame that is back is new: the focus went with the screen, and lands on the main
     expect(document.activeElement).toBe(document.getElementById('main'));
@@ -221,11 +221,13 @@ describe('the frame', () => {
       'engramma',
       'Home',
       'Search',
-      'Queue',
+      'Decisions',
       'Notes',
     ]);
-    // the Decisions are a page of the Notes: no entry of their own
-    expect(within(rail()).queryByRole('link', { name: 'Decisions' })).toBeNull();
+    // the registry of the Decisions is the second tab of their entry: no entry of its own — nor is the Queue an entry under that name: this is its entry
+    expect(within(rail()).queryByRole('link', { name: 'Decided' })).toBeNull();
+    expect(within(rail()).queryByRole('link', { name: 'Queue' })).toBeNull();
+    expect(within(rail()).getByRole('link', { name: 'Decisions' }).getAttribute('href')).toBe('/queue');
     memory.unmount();
 
     served(ALL);
@@ -242,7 +244,7 @@ describe('the frame', () => {
       'engramma',
       'Home',
       'Search',
-      'Queue',
+      'Decisions',
       'Notes',
       'Assistants',
       'Grants',
@@ -261,16 +263,16 @@ describe('the frame', () => {
     served(ALL);
     render(App);
 
-    const queue = screen.getByRole('link', { name: 'Queue' });
-    expect(queue.textContent?.trim()).toBe('Queue');
-    expect(queue.getAttribute('href')).toBe('/queue');
+    const decisions = screen.getByRole('link', { name: 'Decisions' });
+    expect(decisions.textContent?.trim()).toBe('Decisions');
+    expect(decisions.getAttribute('href')).toBe('/queue');
     // the groups are headed in words too, hidden from a reader: the list says its name already
     expect(within(rail()).getByText('Memory').getAttribute('aria-hidden')).toBe('true');
     // in Italian too, with no reload
     setLang('it');
     flushSync();
-    expect(screen.queryByRole('link', { name: 'Queue' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Coda' }).textContent?.trim()).toBe('Coda');
+    expect(screen.queryByRole('link', { name: 'Decisions' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Decisioni' }).textContent?.trim()).toBe('Decisioni');
   });
 
   it('the search is a key away from anywhere', async () => {
@@ -289,7 +291,7 @@ describe('the frame', () => {
     expect(window.location.pathname).toBe('/');
 
     // and from any page: the Queue's
-    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    await fireEvent.click(screen.getByRole('link', { name: 'Decisions' }));
     await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     await tick();
     expect(window.location.pathname).toBe('/search');
@@ -332,7 +334,7 @@ describe('the frame', () => {
     expect(key?.closest('a')).toBe(search);
 
     // and no other entry carries a key: the shortcut is the Search's
-    for (const name of ['Home', 'Queue', 'Notes', 'Assistants', 'Settings']) {
+    for (const name of ['Home', 'Decisions', 'Notes', 'Assistants', 'Settings']) {
       const entry = within(rail()).getByRole('link', { name });
       expect(entry.getAttribute('aria-keyshortcuts'), name).toBeNull();
       expect(entry.querySelector('kbd'), name).toBeNull();
@@ -343,17 +345,17 @@ describe('the frame', () => {
     served(ALL);
     render(App);
 
-    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    await fireEvent.click(screen.getByRole('link', { name: 'Decisions' }));
 
     expect(window.location.pathname).toBe('/queue');
-    expect(screen.getByRole('link', { name: 'Queue' }).getAttribute('aria-current')).toBe('page');
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Queue');
+    expect(screen.getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('To decide');
   });
 
   it('the mark is the way home', async () => {
     served(ALL);
     render(App);
-    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
+    await fireEvent.click(screen.getByRole('link', { name: 'Decisions' }));
 
     const home = within(rail()).getByRole('link', { name: 'engramma' });
     expect(home.getAttribute('href')).toBe('/');
@@ -378,12 +380,12 @@ describe('the frame', () => {
     await tick();
     expect(document.title).toBe('Home · engramma');
 
-    await fireEvent.click(screen.getByRole('link', { name: 'Queue' }));
-    expect(document.title).toBe('Queue · engramma');
+    await fireEvent.click(screen.getByRole('link', { name: 'Decisions' }));
+    expect(document.title).toBe('Decisions · engramma');
 
     setLang('it');
     await tick();
-    expect(document.title).toBe('Coda · engramma');
+    expect(document.title).toBe('Decisioni · engramma');
 
     session.state = 'expired';
     await tick();
@@ -424,15 +426,15 @@ describe('the frame', () => {
     /** The dot: a span hidden from a reader, on an entry — its sign is hidden too, and is an svg. */
     const dot = (entry: HTMLElement): Element | null => entry.querySelector('span[aria-hidden="true"]');
 
-    const queue = screen.getByRole('link', { name: 'Queue' });
+    const queue = screen.getByRole('link', { name: 'Decisions' });
     expect(dot(queue)).toBeNull();
 
-    // three wait: the dot is on the entry of the Queue — and the entry's NAME says how many, in its plural
+    // three wait: the dot is on the entry of the Decisions — and the entry's NAME says how many, in its plural
     waiting.queue = 3;
     await tick();
-    expect(screen.getByRole('link', { name: 'Queue, 3 proposals wait' })).toBe(queue);
+    expect(screen.getByRole('link', { name: 'Decisions, 3 proposals wait' })).toBe(queue);
     expect(dot(queue)).not.toBeNull();
-    expect(screen.queryByRole('link', { name: 'Queue' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Decisions' })).toBeNull();
     // the dot itself says nothing to a reader: the name carries the count
     expect(within(queue).queryByRole('img')).toBeNull();
     // and nowhere else
@@ -441,7 +443,7 @@ describe('the frame', () => {
     // one, in its singular
     waiting.queue = 1;
     await tick();
-    expect(screen.getByRole('link', { name: 'Queue, 1 proposal waits' })).toBe(queue);
+    expect(screen.getByRole('link', { name: 'Decisions, 1 proposal waits' })).toBe(queue);
 
     // the count is written after the name, for the eye
     expect(dot(queue)?.textContent).toBe('1');
@@ -449,7 +451,7 @@ describe('the frame', () => {
     // in Italian too, with no reload
     setLang('it');
     flushSync();
-    expect(screen.getByRole('link', { name: 'Coda, 1 proposta aspetta' })).toBe(queue);
+    expect(screen.getByRole('link', { name: 'Decisioni, 1 proposta aspetta' })).toBe(queue);
     setLang('en');
     flushSync();
 
@@ -457,7 +459,7 @@ describe('the frame', () => {
     waiting.queue = 0;
     await tick();
     expect(dot(queue)).toBeNull();
-    expect(screen.getByRole('link', { name: 'Queue' })).toBe(queue);
+    expect(screen.getByRole('link', { name: 'Decisions' })).toBe(queue);
   });
 
   it('the count of the waiting does not outlive the session: it is dropped with what the session read', async () => {
@@ -465,18 +467,18 @@ describe('the frame', () => {
     render(App);
     waiting.queue = 3;
     await tick();
-    expect(screen.getByRole('link', { name: 'Queue, 3 proposals wait' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Decisions, 3 proposals wait' })).toBeTruthy();
 
     // the server falls silent: nothing it said is shown any more, the count included
     session.fail(new ApiError('TIMEOUT', 'the server did not answer within 15 seconds', 0));
     await tick();
     expect(waiting.queue).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Queue, 3 proposals wait' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Decisions, 3 proposals wait' })).toBeNull();
 
     // back in: nothing is said to wait until a page reads again — a count of before would lie
     served(ALL);
     await tick();
-    expect(screen.getByRole('link', { name: 'Queue' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Decisions' })).toBeTruthy();
 
     // and a session that ends drops it the same
     waiting.queue = 2;
@@ -505,7 +507,7 @@ describe('the frame', () => {
     expect(document.title).toBe('Notes · engramma');
   });
 
-  it('the rail knows where the person is inside Notes: a note is of Notes, and so are the Decisions', () => {
+  it('the rail knows where the person is: a note is of Notes, and the Decisions — the registry — are of their entry, whose page is the Queue', () => {
     served(ALL);
     render(App);
     /** The addresses of the entries in view — `aria-current="page"`. */
@@ -528,17 +530,26 @@ describe('the frame', () => {
     flushSync();
     expect(inView()).toEqual(['/notes']);
 
-    // the Decisions: a page within the Notes — their entry is the one in view, and no other
-    router.go('/decisions');
-    flushSync();
-    expect(inView()).toEqual(['/notes']);
-    expect(within(rail()).queryByRole('link', { name: 'Decisions' })).toBeNull();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decisions');
-
-    // elsewhere, the entry of Notes is no more in view than the others
+    // the Queue: its own page, under the entry of the Decisions — titled «To decide» there
     router.go('/queue');
     flushSync();
     expect(inView()).toEqual(['/queue']);
+    expect(screen.getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('To decide');
+
+    // the registry: a page within the Decisions — their entry is the one in view, and the page has no entry of its own
+    router.go('/decisions');
+    flushSync();
+    expect(inView()).toEqual(['/queue']);
+    expect(within(rail()).queryByRole('link', { name: 'Decided' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decided');
+
+    // elsewhere, that entry is no more in view than the others
+    router.go('/');
+    flushSync();
+    expect(inView()).toEqual(['/']);
+    expect(screen.getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBeNull();
     expect(screen.getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBeNull();
   });
 

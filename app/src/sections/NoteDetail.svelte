@@ -15,6 +15,14 @@
       longer holds; a day is whole, as the engine holds it. A note in
       quarantine, or deleted, says its status: the API opens it by id all
       the same.
+      A note that began as a proposal was decided by someone: under the
+      facts a line says by whom and when — accepted, or rejected —, and
+      «cancelled» when the decision no longer stands, with the way to the
+      registry (`GET …/decisions`, read whole: the server has no way to
+      ask for the decisions of one note, and `lib/registry.ts` finds the
+      one on this note). A secondary read: when it fails, or the registry
+      has nothing on the note, the line is not there, and the page is
+      whole.
       The note that corrected it is a link, when there is one
       (`superseded_by`: a living note only), and so is each note it
       corrected (`supersedes`): named by the eight characters of its id,
@@ -54,7 +62,8 @@
   import { confidenceName, CONFIDENCES, dayInWords, momentInWords, SOURCES, sourceName, t, typeName, type Key } from '../i18n';
   import { noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName, shortId } from '../lib/graph';
-  import { Requests } from '../lib/requests';
+  import { decisionOn } from '../lib/registry';
+  import { Requests, load } from '../lib/requests';
   import { Read } from '../lib/read.svelte';
   import { write } from '../lib/write';
   import { navigate } from '../router.svelte';
@@ -70,6 +79,9 @@
     quarantined: 'note.status.quarantined',
     deleted: 'note.status.deleted',
   };
+
+  /** How the line of the decision that decided the note begins, by the engine's word; one the page does not know is a decision all the same, and is said so. */
+  const DECIDED: Record<string, Key> = { accept: 'note.decision.accepted', reject: 'note.decision.rejected' };
 
   let { params }: { params: PageProps['params'] } = $props();
 
@@ -137,6 +149,11 @@
     note !== null && note.status !== 'active' && Object.hasOwn(STATUS, note.status) ? STATUS[note.status]! : null,
   );
 
+  /** The registry of the decisions, read for the one that decided this note. A secondary read: nothing is said of it when it fails (`readRegistry`). */
+  let registry = $state<Out['DecisionOut'][]>([]);
+  /** The decision that decided this note, when the registry has one: said under the facts (`lib/registry.ts`). */
+  const decided = $derived(detail === null ? null : decisionOn(detail.note.id, registry));
+
   /**
    * Read the note: its story, and the note that corrected it. A 404 is a
    * state of its own — there is no such note, and the read is answered
@@ -164,6 +181,28 @@
         read.land();
       } else read.fail(error.message);
     }
+  }
+
+  /** A secondary call that fails says nothing: its part is taken away, never the page. */
+  const quiet = (): void => undefined;
+
+  /**
+   * Read the registry, for the decision that decided this note. The
+   * server filters it by actor and by days, never by one proposal — `GET
+   * …/decisions` answers it whole, the oldest first —, so it is read
+   * whole, and the one on this note is looked for in it. Its silence is
+   * the page's own business: the line is not drawn, and nothing else
+   * moves.
+   */
+  function readRegistry(): Promise<void> {
+    return load(
+      requests.begin('registry'),
+      (signal) => api.get(cellPath(paths.decisions), { signal, unreachable: false }),
+      (answer) => {
+        registry = answer.decisions;
+      },
+      quiet,
+    );
   }
 
   /** Ask whether to bring a version back: the focus goes to the way out first. */
@@ -223,6 +262,8 @@
     read.begin();
     missing = null;
     void readNote();
+    // and the registry, whole, for the decision that decided this one
+    void readRegistry();
     return () => requests.abort();
   });
 
@@ -294,6 +335,15 @@
           <dd><time datetime={note.updated_at}>{momentInWords(note.updated_at)}</time></dd>
         </div>
       </dl>
+
+      {#if decided !== null}
+        {@const word = Object.hasOwn(DECIDED, decided.decision) ? DECIDED[decided.decision]! : 'note.decision.decided'}
+        <!-- the decision that decided this note, under the facts: who, when, and whether it still stands — and the way to the registry. Who decided is a name from the memory: its own direction. A decision cancelled follows after a dash, which its string begins with: a block of Svelte trims the space before it -->
+        <p class="decided" class:cancelled={decided.state === 'reverted'}>
+          <span>{t(word)} <span class="actor" dir="auto">{decided.actor}</span> {t('note.decision.on', { when: momentInWords(decided.decided_at) })}{#if decided.state === 'reverted'}{t('note.decision.cancelled')}{/if}</span>
+          <a href="/decisions" onclick={navigate}>{t('note.decision.see')}</a>
+        </p>
+      {/if}
 
       {#if note.tags.length > 0}
         <ul class="tags">
@@ -461,6 +511,21 @@
     margin: 0;
     font-size: 13px;
     overflow-wrap: anywhere;
+  }
+
+  /* the decision that decided this note: a line under the facts, and its way to the registry beside it — a link of the note (`.note a`), on its own line when the page is narrow. A decision cancelled no longer holds: its words fade by colour, as a note that no longer holds does; the link keeps the ink of a link */
+  .decided {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+    color: var(--ink);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .decided.cancelled {
+    color: var(--muted);
   }
 
   .tags {

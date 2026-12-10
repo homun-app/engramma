@@ -241,7 +241,7 @@ describe('the strings of the app', () => {
     setLang('it');
 
     expect(lang.current).toBe('it');
-    expect(t('nav.queue')).toBe('Coda');
+    expect(t('nav.queue')).toBe('Decisioni');
     expect(t('nav.updates.waiting', { name: 'Aggiornamenti' })).toBe('Aggiornamenti, una versione è fuori');
     expect(document.documentElement.lang).toBe('it');
     expect(localStorage.getItem(LANG_KEY)).toBe('it');
@@ -328,7 +328,7 @@ describe('the strings of the app', () => {
     expect(keptLang()).toBeNull();
     expect(localStorage.getItem(LANG_KEY)).toBeNull();
     expect(document.documentElement.lang).toBe('en');
-    expect(t('nav.queue')).toBe('Queue');
+    expect(t('nav.queue')).toBe('Decisions');
   });
 
   it('a storage that cannot be read still tells no choice: the system decides', () => {
