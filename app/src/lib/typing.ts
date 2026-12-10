@@ -4,9 +4,9 @@
 // moment after the LAST letter — the history is not flooded, and the list
 // does not flicker. Enter does not wait, and forgets the pause: what is
 // asked is the text on the box, now. A page that goes ends its pause
-// (`stop`): nothing runs after it. The Search, the Notes and the
-// Decisions type through this; what a pause means is theirs — the address
-// written in place, or pushed as a step.
+// (`stop`): nothing runs after it. The Search and the Decisions type
+// through this; what a pause means is theirs — the address written in
+// place, or pushed as a step.
 
 /** How long after the last letter the page moves. */
 export const TYPING_MS = 250;

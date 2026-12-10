@@ -157,10 +157,16 @@ Everything goes one way; nothing comes back.
   (`/notes?tag=…&type=…&actor=…&since=…&until=…`,
   `/decisions?actor=…&since=…&until=…`), written in place through
   `router.go(…, { replace: true })`: Back leaves the page, it does not walk
-  through every filter. A filter left empty is never asked; a text filter is
-  shown as the address wrote it and asked trimmed. The notes come a page at
-  a time: «Load more» asks the page after from the cursor the server gave,
-  with the same filters.
+  through every filter. A filter left empty is never asked. On the Notes
+  every filter is **chosen**: the assistant from a select — «Any assistant»,
+  then the assistants connected, read where the page of Assistants reads them
+  (`GET /assistants`: their name is the label, their identity the value, which
+  is the `source` of the notes they proposed); an actor the address names that
+  nobody carries stays a choice, so an old link keeps its filter, and when the
+  read fails the select keeps «Any assistant» and the page works the same. On
+  the Decisions the actor is typed, shown as the address wrote it and asked
+  trimmed. The notes come a page at a time: «Load more» asks the page after
+  from the cursor the server gave, with the same filters.
 - **What waits is told, not guessed** (`src/waiting.svelte.ts`): the Home and
   the Queue read the proposals and say how many wait; the Grants say how many
   requests wait; the Updates and the Home say whether a version is out. The
@@ -447,8 +453,9 @@ two files — the order, and the test that goes red on a stale copy, are under
 - **A text filter has the pause** (`src/lib/typing.ts`): a letter typed moves
   the page `TYPING_MS` after the last one, Enter moves it at once and forgets
   the pause, and a page that goes ends it (`stop()`). What a move means is the
-  page's: the Notes and the Decisions replace the address, the Search's box
-  replaces it on a pause and pushes a step on Enter.
+  page's: the Decisions replace the address, the Search's box replaces it on a
+  pause and pushes a step on Enter. (The Notes do not type: their assistant is
+  a select.)
 - **A write has one shape** (`src/lib/write.ts`): `write(request, method, path,
   body)` answers the document's answer, the server's refusal in its words, or
   `null` when the request no longer counts — aborted before or after the call:

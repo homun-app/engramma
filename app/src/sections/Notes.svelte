@@ -5,12 +5,19 @@
       holds), the assistant that wrote a note, and a period, two days.
       The filters live in the address
       (`/notes?tag=…&type=…&actor=…&since=…&until=…`), and only the router
-      writes it: a filter chosen or typed is written in place — Back leaves
-      the Notes, it does not walk through every filter —, and the page
-      reads what the address says: an address that says it all shows its
-      filters and asks its notes. A filter left empty is never asked. The
-      assistant is asked a moment after the last letter (`Typing`), as
-      the Search's box is; Enter asks at once.
+      writes it: a filter chosen is written in place — Back leaves the
+      Notes, it does not walk through every filter —, and the page reads
+      what the address says: an address that says it all shows its filters
+      and asks its notes. A filter left empty is never asked.
+      The assistant is chosen, as the tag and the type are — nobody types
+      `mcp:claude-code`: a select, with «Any assistant» and then the
+      assistants connected, read where the page of Assistants reads them
+      (`GET …/assistants`), each by its name and worth its identity — the
+      `source` of the notes it proposed, which is what the server compares
+      `actor` with. An assistant the address names that none carries is a
+      choice all the same, named as it came: an old link keeps its filter.
+      «You» is not offered: `user@app` and `user@cli` are who DECIDES — the
+      actors of the Decisions —, and no note carries either as its source.
       The notes come a page at a time: «Load more» asks the page after from
       the cursor the server gave — the last id of the page before — with
       the same filters, and the notes before stay. A note the page after
@@ -19,8 +26,9 @@
       rows by the id. Another address starts the list again; while its
       answer is on its way, the list before stays: the page does not empty
       at every filter.
-      The tags and the types are secondary calls: when they fail, the
-      filters stay, with nothing to choose among. A read that fails says so
+      The tags, the types and the assistants are secondary calls: when
+      they fail, the filters stay, with nothing to choose among — and the
+      assistant's select with «Any assistant» alone. A read that fails says so
       with the server's words, and offers to try again (`Read`,
       `Failed`): the notes of the address before are dropped — they
       answered another question —, and when the alert goes with the focus
@@ -42,7 +50,7 @@
   import NotesTabs from '../components/NotesTabs.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
-  import { paths, withQuery } from '../api/paths';
+  import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { t, typeName } from '../i18n';
   import { address } from '../lib/address';
@@ -50,13 +58,33 @@
   import { Requests, load } from '../lib/requests';
   import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
-  import { Typing } from '../lib/typing';
 
   type Out = components['schemas'];
 
+  /** An assistant to choose among: its name, and the identity it signs with — the `source` of a note it proposed. */
+  interface Writer {
+    name: string;
+    identity: string;
+  }
+
+  /**
+   * The assistants a note is filtered by: those connected, each once —
+   * two clients can carry one identity —, in the order the server lists
+   * them. One found and not connected, and one with an entry of before
+   * the identities, has no identity to ask for, and chooses nothing.
+   */
+  function writers(clients: Out['StatusRow'][]): Writer[] {
+    const chosen: Writer[] = [];
+    for (const { name, identity, connected } of clients) {
+      if (!connected || !identity || chosen.some((one) => one.identity === identity)) continue;
+      chosen.push({ name, identity });
+    }
+    return chosen;
+  }
+
   let { section, query }: { section: PageProps['section']; query: PageProps['query'] } = $props();
 
-  /** The filters as the address wrote them: the fields show exactly this — a space typed stays in the field. */
+  /** The filters as the address wrote them: the fields show exactly this. */
   const filters = $derived({
     tag: query.tag ?? '',
     type: query.type ?? '',
@@ -64,7 +92,7 @@
     since: query.since ?? '',
     until: query.until ?? '',
   });
-  /** A filter as it is asked: a blank is none, and is not asked. A text one is trimmed; a chosen one — the tag, the type — is taken as the address says it, and so are the days: the server refuses a day that is no day, and its words are shown. */
+  /** A filter as it is asked: a blank is none, and is not asked. A chosen one — the tag, the type, a day — is taken as the address says it (the server refuses a day that is no day, and its words are shown); the assistant alone is trimmed, an address being able to carry spaces around it. */
   const askedFor = $derived({
     tag: filters.tag || undefined,
     type: filters.type || undefined,
@@ -92,13 +120,12 @@
   let unlisted = $state<string | null>(null);
   /** Whether the page after is on its way. */
   let loading = $state(false);
-  /** The tags to choose among, and the types the memory holds: secondary calls, that fail alone. */
+  /** The tags to choose among, the types the memory holds, and the assistants connected: secondary calls, that fail alone. */
   let tags = $state<string[]>([]);
   let types = $state<string[]>([]);
+  let assistants = $state<Writer[]>([]);
   /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
-  /** The pause of the assistant filter: the address is written in place a moment after the last letter. */
-  const typing = new Typing((written) => set({ actor: written }));
 
   /** The day viewed: today — this page looks at no other. */
   const now = Date.now();
@@ -107,6 +134,12 @@
   const tagChoices = $derived(askedFor.tag !== undefined && !tags.includes(askedFor.tag) ? [...tags, askedFor.tag] : tags);
   const typeChoices = $derived(
     askedFor.type !== undefined && !types.includes(askedFor.type) ? [...types, askedFor.type] : types,
+  );
+  /** An assistant the address names is a choice all the same, until the server lists it — named as it came. */
+  const actorChoices = $derived(
+    askedFor.actor !== undefined && !assistants.some((one) => one.identity === askedFor.actor)
+      ? [...assistants, { name: askedFor.actor, identity: askedFor.actor }]
+      : assistants,
   );
 
   /** The notes the page asks for: the filters, and the page after `cursor` when there is one. */
@@ -158,7 +191,7 @@
     });
   }
 
-  /** A text filter as the address keeps it: as it was written when it says something, not at all when it is blank. */
+  /** A filter as the address keeps it: as the address wrote it when it says something, not at all when it is blank. */
   const kept = (value: string): string | undefined => (value.trim() ? value : undefined);
 
   /** Write the filters in the address, in place: the page then reads them. */
@@ -176,11 +209,9 @@
     );
   }
 
-  /** Enter in the filters: the assistant as it stands, now. */
-  function enter(event: SubmitEvent & { currentTarget: HTMLFormElement }): void {
+  /** The form of the filters is never sent: every filter in it is chosen, and a choice moves the page at once. */
+  function notSent(event: SubmitEvent): void {
     event.preventDefault();
-    const field = event.currentTarget.elements.namedItem('actor');
-    if (field instanceof HTMLInputElement) typing.enter(field.value);
   }
 
   // the address decides what is asked: the filters are read in `asked()`, inside this effect, and are what it tracks.
@@ -214,10 +245,17 @@
       },
       quiet,
     );
+    void load(
+      requests.begin('assistants'),
+      (signal) => api.get(apiPath(paths.assistants), { signal, unreachable: false }),
+      (answer) => {
+        assistants = writers(answer.clients);
+      },
+      quiet,
+    );
   });
 
   onDestroy(() => {
-    typing.stop();
     requests.abort();
   });
 </script>
@@ -226,7 +264,7 @@
 
 <NotesTabs {section} />
 
-<form class="filters" aria-label={t('notes.filters')} onsubmit={enter}>
+<form class="filters" aria-label={t('notes.filters')} onsubmit={notSent}>
   <div class="field">
     <label for="notes-tag">{t('notes.tag')}</label>
     <select id="notes-tag" value={filters.tag} onchange={(event) => set({ tag: event.currentTarget.value })}>
@@ -248,16 +286,13 @@
   </div>
   <div class="field">
     <label for="notes-actor">{t('notes.actor')}</label>
-    <input
-      id="notes-actor"
-      name="actor"
-      type="search"
-      value={filters.actor}
-      placeholder={t('notes.actor.placeholder')}
-      autocomplete="off"
-      oninput={(event) => typing.type(event.currentTarget.value)}
-      onchange={(event) => typing.enter(event.currentTarget.value)}
-    />
+    <select id="notes-actor" value={askedFor.actor ?? ''} onchange={(event) => set({ actor: event.currentTarget.value })}>
+      <option value="">{t('notes.actor.any')}</option>
+      <!-- the value is the identity a note carries as its source; the word shown is the assistant's name — or the identity itself, when the address names one nobody carries -->
+      {#each actorChoices as assistant (assistant.identity)}
+        <option value={assistant.identity} dir="auto">{assistant.name}</option>
+      {/each}
+    </select>
   </div>
   <div class="field">
     <label for="notes-since">{t('filter.since')}</label>

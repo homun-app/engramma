@@ -251,7 +251,7 @@
   "note.validUntil": "Vale fino al",
   "note.version": "Versione {n}",
   "notes.actor": "Assistente",
-  "notes.actor.placeholder": "chi l’ha scritta, come mcp:…",
+  "notes.actor.any": "Qualsiasi assistente",
   "notes.empty.body": "Quando un assistente propone una nota e tu l’accetti, compare qui.",
   "notes.empty.title": "Non c’è ancora nessuna nota nella memoria",
   "notes.failed.title": "Non è stato possibile leggere le note.",

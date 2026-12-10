@@ -4,21 +4,23 @@
 // the address, and only the frame hands the page what the address says —
 // and through the one fake server: a filter chosen is written in place,
 // never pushed, and the notes are asked with it; an empty filter is never
-// asked; «Load more» asks the page after from the last id of the page
-// before, with the same filters; an empty memory and an empty answer each
-// say so; the hostile text of the review is text in the list; a read that
-// fails says why, and a next page that fails says it beside its way. A
-// failed read offers «Try again»: the same address, and the focus goes to
-// the title of the page. The page and the Decisions are two tabs: links,
-// and the one in view is said.
+// asked; the assistant is chosen among the assistants connected, read
+// where the page of Assistants reads them — and when they cannot be read
+// the choice stays with «All»; «Load more» asks the page after from the
+// last id of the page before, with the same filters; an empty memory and
+// an empty answer each say so; the hostile text of the review is text in
+// the list; a read that fails says why, and a next page that fails says
+// it beside its way. A failed read offers «Try again»: the same address,
+// and the focus goes to the title of the page. The page and the Decisions
+// are two tabs: links, and the one in view is said.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import App from '../App.svelte';
 import { cellPath } from '../api/cell';
-import { paths, withQuery, type TypedPath } from '../api/paths';
+import { apiPath, paths, withQuery, type TypedPath } from '../api/paths';
 import { setLang } from '../i18n';
-import { BIG, HOSTILE, MARCH, noteId } from '../lib/fixtures';
+import { BIG, CLIENTS, HOSTILE, MARCH, noteId } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { session } from '../session.svelte';
 import { comeIn, memory, refused, stubServer } from '../test/server';
@@ -137,62 +139,187 @@ describe('the Notes', () => {
     expect(window.location.search).toBe('?tag=orione');
     await fireEvent.change(type, { target: { value: 'fact' } });
     expect(window.location.search).toBe('?tag=orione&type=fact');
-    const actor = screen.getByRole('searchbox', { name: 'Assistant' });
-    await fireEvent.input(actor, { target: { value: 'user' } });
-    await fireEvent.submit(actor.closest('form')!);
-    expect(window.location.search).toBe('?tag=orione&type=fact&actor=user');
+    // the assistant is chosen: the value asked is the identity, as the address writes it
+    await fireEvent.change(screen.getByRole('combobox', { name: 'Assistant' }), { target: { value: 'mcp:claude-code' } });
+    expect(window.location.search).toBe('?tag=orione&type=fact&actor=mcp%3Aclaude-code');
     await fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
     await fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-11-30' } });
-    expect(window.location.search).toBe('?tag=orione&type=fact&actor=user&since=2026-11-01&until=2026-11-30');
+    expect(window.location.search).toBe('?tag=orione&type=fact&actor=mcp%3Aclaude-code&since=2026-11-01&until=2026-11-30');
     await waitFor(() =>
       expect(asked(server).at(-1)).toBe(
-        withQuery(NOTES(), { tag: 'orione', type: 'fact', actor: 'user', since: '2026-11-01', until: '2026-11-30' }),
+        withQuery(NOTES(), { tag: 'orione', type: 'fact', actor: 'mcp:claude-code', since: '2026-11-01', until: '2026-11-30' }),
       ),
     );
     expect(window.history.length).toBe(entries);
 
     // a filter left is never asked: not as an empty value, not at all
     await fireEvent.change(tag, { target: { value: '' } });
-    expect(window.location.search).toBe('?type=fact&actor=user&since=2026-11-01&until=2026-11-30');
-    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { type: 'fact', actor: 'user', since: '2026-11-01', until: '2026-11-30' })));
+    expect(window.location.search).toBe('?type=fact&actor=mcp%3Aclaude-code&since=2026-11-01&until=2026-11-30');
+    await waitFor(() =>
+      expect(asked(server).at(-1)).toBe(
+        withQuery(NOTES(), { type: 'fact', actor: 'mcp:claude-code', since: '2026-11-01', until: '2026-11-30' }),
+      ),
+    );
     expect(window.history.length).toBe(entries);
     expect(asked(server).some((address) => /=(&|$)/.test(address))).toBe(false);
 
     // an address that says it all: the fields show it, and the notes are asked with it
-    router.go('/notes?tag=tea&type=person&actor=cli&since=2026-10-01&until=2026-10-31');
+    router.go('/notes?tag=tea&type=person&actor=mcp%3Acursor&since=2026-10-01&until=2026-10-31');
     expect(await screen.findByRole('combobox', { name: 'Tag' })).toBeTruthy();
     expect((screen.getByRole('combobox', { name: 'Tag' }) as HTMLSelectElement).value).toBe('tea');
     expect((screen.getByRole('combobox', { name: 'Type' }) as HTMLSelectElement).value).toBe('person');
-    expect((screen.getByRole('searchbox', { name: 'Assistant' }) as HTMLInputElement).value).toBe('cli');
+    expect((screen.getByRole('combobox', { name: 'Assistant' }) as HTMLSelectElement).value).toBe('mcp:cursor');
     expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-10-01');
     expect((screen.getByLabelText('Until') as HTMLInputElement).value).toBe('2026-10-31');
     await waitFor(() =>
       expect(asked(server).at(-1)).toBe(
-        withQuery(NOTES(), { tag: 'tea', type: 'person', actor: 'cli', since: '2026-10-01', until: '2026-10-31' }),
+        withQuery(NOTES(), { tag: 'tea', type: 'person', actor: 'mcp:cursor', since: '2026-10-01', until: '2026-10-31' }),
       ),
     );
   });
 
-  it('the assistant is asked trimmed, and shown as it was typed: a space stays in the field, and a blank is no filter', async () => {
+  it('the assistant is chosen among the assistants connected: «All» first, then each by its name', async () => {
+    comeIn();
+    const server = stubServer(memory({ assistants: { clients: CLIENTS } }));
+    router.go('/notes');
+    render(App);
+
+    // «All» — no filter —, then the assistants the server lists: the connected ones, each with its name;
+    // the value is the identity, which is the `source` of the notes it proposed
+    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    await waitFor(() =>
+      expect([...actor.options].map((option) => [option.textContent, option.value])).toEqual([
+        ['Any assistant', ''],
+        ['Cursor', 'mcp:cursor'],
+        ['Claude Code', 'mcp:claude-code'],
+        ['VS Code', 'mcp:vscode'],
+        ['OpenCode', 'mcp:opencode'],
+      ]),
+    );
+    // read where the page of the Assistants reads them
+    expect(server.asked).toContain(apiPath(paths.assistants));
+  });
+
+  it('an identity is offered once though two clients carry it, and an entry with no identity offers nothing', async () => {
+    comeIn();
+    stubServer(
+      memory({
+        assistants: {
+          clients: [
+            // two clients, one identity
+            { ...CLIENTS[1]!, id: 'claude-desktop', name: 'Claude Desktop' },
+            CLIENTS[1]!,
+            // connected, but an entry of before the identities: nothing to filter by
+            CLIENTS[2]!,
+            // found on the computer, with no entry
+            CLIENTS[5]!,
+          ],
+        },
+      }),
+    );
+    router.go('/notes');
+    render(App);
+
+    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    await waitFor(() =>
+      expect([...actor.options].map((option) => [option.textContent, option.value])).toEqual([
+        ['Any assistant', ''],
+        ['Claude Desktop', 'mcp:claude-code'],
+      ]),
+    );
+  });
+
+  it('the assistant the address names is the one chosen, and the notes are asked with it', async () => {
     comeIn();
     const server = stubServer(memory());
+    router.go('/notes?actor=mcp%3Aclaude-code');
+    render(App);
+
+    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    expect(actor.value).toBe('mcp:claude-code');
+    // named by its identity until the assistants answer, then by its name
+    await waitFor(() => expect(actor.selectedOptions[0]?.textContent).toBe('Claude Code'));
+    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'mcp:claude-code' })));
+  });
+
+  it('an assistant the address carries between spaces is chosen by its name, and asked without them', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go('/notes?actor=%20mcp%3Acursor%20');
+    render(App);
+
+    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    await waitFor(() => expect(actor.selectedOptions[0]?.textContent).toBe('Cursor'));
+    // no choice is born of the spaces: the two the server lists, and «All»
+    expect([...actor.options].map((option) => option.value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code']);
+    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'mcp:cursor' })));
+  });
+
+  it('an assistant the address names that none carries is a choice all the same: an old link keeps its filter', async () => {
+    comeIn();
+    const server = stubServer(memory());
+    router.go('/notes?actor=mcp%3Aold-bot');
+    render(App);
+
+    const actor = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    expect(actor.value).toBe('mcp:old-bot');
+    // after the assistants the server lists, named as it came
+    await waitFor(() =>
+      expect([...actor.options].map((option) => option.value)).toEqual(['', 'mcp:cursor', 'mcp:claude-code', 'mcp:old-bot']),
+    );
+    expect(actor.selectedOptions[0]?.textContent).toBe('mcp:old-bot');
+    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'mcp:old-bot' })));
+  });
+
+  it('when the assistants cannot be read the select stays with «All», and the page works the same', async () => {
+    comeIn();
+    stubServer([[apiPath(paths.assistants), refused(500, 'ENGINE', 'the assistants could not be read')], ...memory()]);
+    router.go('/notes');
+    const first = render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+
+    // nothing to choose among, and nothing said of it: the assistants are a secondary read
+    const actor = screen.getByRole('combobox', { name: 'Assistant' }) as HTMLSelectElement;
+    expect(actor.options).toHaveLength(1);
+    expect(actor.value).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(listed()).toHaveLength(4);
+    // and the other filters move as ever
+    await fireEvent.change(screen.getByRole('combobox', { name: 'Tag' }), { target: { value: 'tea' } });
+    expect(window.location.search).toBe('?tag=tea');
+    first.unmount();
+
+    // an address that names an assistant keeps it all the same
+    router.go('/notes?actor=mcp%3Aold-bot');
+    render(App);
+    const kept = (await screen.findByRole('combobox', { name: 'Assistant' })) as HTMLSelectElement;
+    expect(kept.value).toBe('mcp:old-bot');
+    expect([...kept.options].map((option) => option.value)).toEqual(['', 'mcp:old-bot']);
+  });
+
+  it('a silence of the server on the assistants is the page’s business: the session stands, and nothing is shown of it', async () => {
+    comeIn();
+    const server = stubServer([
+      [
+        apiPath(paths.assistants),
+        async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      ],
+      ...memory(),
+    ]);
     router.go('/notes');
     render(App);
     await screen.findByRole('list', { name: 'The notes' });
+    expect(server.asked).toContain(apiPath(paths.assistants));
+    // the silence was heard by now — and it is not the session's
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
-    const actor = screen.getByRole('searchbox', { name: 'Assistant' }) as HTMLInputElement;
-    await fireEvent.input(actor, { target: { value: ' user ' } });
-    await fireEvent.submit(actor.closest('form')!);
-    // the address keeps what was written; the engine is asked without the spaces
-    expect(window.location.search).toBe('?actor=+user+');
-    expect(actor.value).toBe(' user ');
-    await waitFor(() => expect(asked(server).at(-1)).toBe(withQuery(NOTES(), { actor: 'user' })));
-
-    // a blank: no filter at all — never asked as a value
-    await fireEvent.input(actor, { target: { value: '   ' } });
-    await fireEvent.submit(actor.closest('form')!);
-    await waitFor(() => expect(window.location.search).toBe(''));
-    await waitFor(() => expect(asked(server).at(-1)).toBe(NOTES()));
+    expect(session.state).toBe('ready');
+    expect(screen.queryByRole('alert')).toBeNull();
+    const actor = screen.getByRole('combobox', { name: 'Assistant' }) as HTMLSelectElement;
+    expect(actor.options).toHaveLength(1);
+    expect(listed()).toHaveLength(4);
   });
 
   it('a tag the memory does not list is shown as chosen all the same, when the address names it', async () => {
@@ -446,7 +573,7 @@ describe('the Notes', () => {
     comeIn();
     let readings = 0;
     const server = stubServer([
-      [withQuery(NOTES(), { actor: 'Gaia' }), () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes could not be read') : { notes: [], next_cursor: null })],
+      [withQuery(NOTES(), { actor: 'mcp:cursor' }), () => (++readings === 1 ? refused(500, 'ENGINE', 'the notes could not be read') : { notes: [], next_cursor: null })],
       ...memory(),
     ]);
     router.go('/notes');
@@ -455,10 +582,8 @@ describe('the Notes', () => {
     expect(listed()).toHaveLength(4);
 
     // the filter changes: the read that follows answers another address — when it fails, the notes before are dropped, and the alert stands alone
-    const actor = screen.getByRole('searchbox', { name: 'Assistant' });
-    await fireEvent.input(actor, { target: { value: 'Gaia' } });
-    await fireEvent.submit(actor.closest('form')!);
-    expect(window.location.search).toBe('?actor=Gaia');
+    await fireEvent.change(screen.getByRole('combobox', { name: 'Assistant' }), { target: { value: 'mcp:cursor' } });
+    expect(window.location.search).toBe('?actor=mcp%3Acursor');
     const said = await screen.findByRole('alert');
     expect(said.textContent).toContain('The notes could not be read.');
     expect(screen.queryByRole('list', { name: 'The notes' })).toBeNull();
@@ -469,7 +594,7 @@ describe('the Notes', () => {
     await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('No note answers these filters')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'Gaia' }), withQuery(NOTES(), { actor: 'Gaia' })]);
+    expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'mcp:cursor' }), withQuery(NOTES(), { actor: 'mcp:cursor' })]);
   });
 
   it('an alert that goes for a change of the address gives the focus inside it to the title: every departure is told', async () => {
@@ -486,13 +611,11 @@ describe('the Notes', () => {
 
     // the focus is on the way out — as it stays after Back — when a filter changes the address
     within(said).getByRole('button', { name: 'Try again' }).focus();
-    const actor = screen.getByRole('searchbox', { name: 'Assistant' });
-    await fireEvent.input(actor, { target: { value: 'Gaia' } });
-    await fireEvent.submit(actor.closest('form')!);
+    await fireEvent.change(screen.getByRole('combobox', { name: 'Assistant' }), { target: { value: 'mcp:cursor' } });
 
     // the new address is asked and answered: the alert is gone, and the focus that was inside the one before went to the title, not to the body
     expect(await screen.findByRole('list', { name: 'The notes' })).toBeTruthy();
-    expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'Gaia' })]);
+    expect(asked(server)).toEqual([NOTES(), withQuery(NOTES(), { actor: 'mcp:cursor' })]);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
   });

@@ -251,7 +251,7 @@
   "note.validUntil": "Valid until",
   "note.version": "Version {n}",
   "notes.actor": "Assistant",
-  "notes.actor.placeholder": "who wrote it, as mcp:…",
+  "notes.actor.any": "Any assistant",
   "notes.empty.body": "When an assistant proposes a note and you accept it, it is listed here.",
   "notes.empty.title": "There is no note in the memory yet",
   "notes.failed.title": "The notes could not be read.",
