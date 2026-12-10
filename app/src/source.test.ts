@@ -38,7 +38,7 @@ it('the_app_never_writes_the_cell_by_hand', () => {
 });
 
 /** The blocks every page shares, written once in `theme.css`: no `<style>` of a component names them. */
-const SHARED = ['.failed', '.empty', '.field', '.acts', '.filters', '.chip'];
+const SHARED = ['.failed', '.empty', '.field', '.acts', '.filters', '.chip', '.tabs'];
 
 /** Every component, as text. */
 const components = import.meta.glob('./**/*.svelte', {

@@ -2,20 +2,22 @@
 
 // The Notes as a person meets them, through the frame — the filters live in
 // the address, and only the frame hands the page what the address says —
-// and through the one fake server: a filter chosen or typed is written in
-// place, never pushed, and the notes are asked with it; an empty filter is
-// never asked; «Load more» asks the page after from the last id of the page
+// and through the one fake server: a filter chosen is written in place,
+// never pushed, and the notes are asked with it; an empty filter is never
+// asked; «Load more» asks the page after from the last id of the page
 // before, with the same filters; an empty memory and an empty answer each
 // say so; the hostile text of the review is text in the list; a read that
 // fails says why, and a next page that fails says it beside its way. A
 // failed read offers «Try again»: the same address, and the focus goes to
-// the title of the page.
+// the title of the page. The page and the Decisions are two tabs: links,
+// and the one in view is said.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import App from '../App.svelte';
 import { cellPath } from '../api/cell';
 import { paths, withQuery, type TypedPath } from '../api/paths';
+import { setLang } from '../i18n';
 import { BIG, HOSTILE, MARCH, noteId } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { session } from '../session.svelte';
@@ -34,6 +36,18 @@ function listed(): (string | null)[] {
   return within(screen.getByRole('list', { name: 'The notes' })).getAllByRole('link').map((link) => link.textContent);
 }
 
+/** The tabs of the page — the Notes and the Decisions —: a navigation of its own, beside the rail's. */
+function tabs(): HTMLElement {
+  return screen.getByRole('navigation', { name: 'Notes and decisions' });
+}
+
+/** What the tabs say: the name of each, its address, and whether it is the one in view. */
+function saidOf(tabs: HTMLElement): (string | null)[][] {
+  return within(tabs)
+    .getAllByRole('link')
+    .map((link) => [link.textContent, link.getAttribute('href'), link.getAttribute('aria-current')]);
+}
+
 describe('the Notes', () => {
   afterEach(() => {
     cleanup();
@@ -41,6 +55,52 @@ describe('the Notes', () => {
     session.capabilities = null;
     session.error = null;
     router.go('/');
+    setLang('en');
+  });
+
+  it('the Notes and the Decisions are two tabs: links, and the one in view is said', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/notes');
+    render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+
+    // a navigation of its own, named: two links, each to its page — and no tab of a reader, which is a panel of the page one is on
+    expect(within(tabs()).queryByRole('tab')).toBeNull();
+    expect(saidOf(tabs())).toEqual([
+      ['Notes', '/notes', 'page'],
+      ['Decisions', '/decisions', null],
+    ]);
+
+    // the tab of the Decisions: a step in the history, and the page that follows keeps its own title
+    await fireEvent.click(within(tabs()).getByRole('link', { name: 'Decisions' }));
+    expect(window.location.pathname).toBe('/decisions');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decisions');
+    expect(saidOf(tabs())).toEqual([
+      ['Notes', '/notes', null],
+      ['Decisions', '/decisions', 'page'],
+    ]);
+    await waitFor(() => expect(document.title).toBe('Decisions · engramma'));
+
+    // Back: the Notes again, and their tab is the one in view
+    window.history.back();
+    await waitFor(() => expect(window.location.pathname).toBe('/notes'));
+    expect(saidOf(tabs())).toEqual([
+      ['Notes', '/notes', 'page'],
+      ['Decisions', '/decisions', null],
+    ]);
+  });
+
+  it('in Italian the tabs speak Italian, with no reload', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/notes');
+    render(App);
+    await screen.findByRole('list', { name: 'The notes' });
+
+    setLang('it');
+    const control = await screen.findByRole('navigation', { name: 'Note e decisioni' });
+    expect(saidOf(control).map(([name]) => name)).toEqual(['Note', 'Decisioni']);
   });
 
   it('the_filters_live_in_the_address', async () => {

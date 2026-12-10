@@ -4,10 +4,12 @@
 // entry is a page of the app — `id` names it (`nav.<id>` in the strings),
 // `group` is the part of the menu it sits in, `route` is its address,
 // `component` is what the frame draws — and the rail shows it only when
-// the server says it serves its `capability`. A route with a parameter
-// (`/notes/:id`) is a page reached from a section, not a destination: the
-// rail has no entry for it, but `within` says of which section it is, so
-// the rail knows where the person is.
+// the server says it serves its `capability`. A page reached from a
+// section is no destination: a route with a parameter (`/notes/:id`), or
+// a page that is within another (`/decisions`, the second tab of the
+// Notes). The rail has no entry for either, but `within` says of which
+// section each is, so the rail knows where the person is — and marks the
+// entry of that section while the person is on the page.
 //
 // The modules look at each other one way: the registry imports its
 // pages, the router imports the registry, and a page is handed where it
@@ -69,7 +71,7 @@ export interface Section {
   route: string;
   /** The page the frame draws for the route. It takes `PageProps`; it may use a part of them. */
   component: Component<PageProps>;
-  /** A page reached from a section — a note is of Notes: the rail marks that entry while the person is on it. */
+  /** A page reached from a section — a note is of Notes, the Decisions are a tab of theirs: the rail has no entry of its own for it, and marks the entry of that section while the person is on it. */
   within?: SectionId;
 }
 
@@ -79,7 +81,7 @@ export const sections: Section[] = [
   { id: 'queue', capability: 'memory', group: 'memory', icon: 'queue', route: '/queue', component: Queue },
   { id: 'notes', capability: 'memory', group: 'memory', icon: 'notes', route: '/notes', component: Notes },
   { id: 'note', capability: 'memory', group: 'memory', icon: 'note', route: '/notes/:id', component: NoteDetail, within: 'notes' },
-  { id: 'decisions', capability: 'memory', group: 'memory', icon: 'decisions', route: '/decisions', component: Decisions },
+  { id: 'decisions', capability: 'memory', group: 'memory', icon: 'decisions', route: '/decisions', component: Decisions, within: 'notes' },
   { id: 'assistants', capability: 'grants', group: 'access', icon: 'assistants', route: '/assistants', component: Assistants },
   { id: 'grants', capability: 'grants', group: 'access', icon: 'grants', route: '/grants', component: Grants },
   { id: 'devices', capability: 'devices', group: 'devices', icon: 'devices', route: '/devices', component: Devices },
@@ -111,7 +113,12 @@ export function takesParameters(route: string): boolean {
   return route.split('/').some((segment) => segment.startsWith(':'));
 }
 
-/** Whether a section is a destination of the rail. */
+/**
+ * Whether a section is a destination of the rail: a page of its own, at
+ * a plain address. One reached from a section is no entry — a route that
+ * takes a parameter, or a page that is within another: the entry is the
+ * section it is of, which stays in view while the person is on it.
+ */
 export function inTheMenu(section: Section): boolean {
-  return !takesParameters(section.route);
+  return section.within === undefined && !takesParameters(section.route);
 }

@@ -27,14 +27,19 @@
       inside it, the title of the page takes it. A next page that fails says
       it beside its way; an empty memory and an empty answer each say so.
       A row is the way to its note.
-      The page is handed the query of its address and reads nothing else of
-      the bar. Every request carries the signal of this page (`Requests`),
+      Under the title stand the tabs of the page — the Notes and the
+      Decisions, two pages behind one entry of the rail
+      (`components/NotesTabs.svelte`).
+      The page is handed where it is — its section says which tab is in
+      view — and the query of its address, and reads nothing else of the
+      bar. Every request carries the signal of this page (`Requests`),
       and a newer one supersedes the older. -->
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import Failed from '../components/Failed.svelte';
   import NoteCard from '../components/NoteCard.svelte';
+  import NotesTabs from '../components/NotesTabs.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
@@ -49,7 +54,7 @@
 
   type Out = components['schemas'];
 
-  let { query }: { query: PageProps['query'] } = $props();
+  let { section, query }: { section: PageProps['section']; query: PageProps['query'] } = $props();
 
   /** The filters as the address wrote them: the fields show exactly this — a space typed stays in the field. */
   const filters = $derived({
@@ -218,6 +223,8 @@
 </script>
 
 <h1 tabindex="-1" bind:this={title}>{t('nav.notes')}</h1>
+
+<NotesTabs {section} />
 
 <form class="filters" aria-label={t('notes.filters')} onsubmit={enter}>
   <div class="field">

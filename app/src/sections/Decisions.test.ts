@@ -82,6 +82,28 @@ describe('Decisions', () => {
     router.go('/');
   });
 
+  it('the Decisions are a tab of the Notes: the control is on their page, and the rail keeps one entry for the two', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/decisions');
+    render(App);
+    await screen.findByRole('list', { name: 'The decisions' });
+
+    // the control is the Notes' — the same two links —, with the other tab in view
+    const tabs = screen.getByRole('navigation', { name: 'Notes and decisions' });
+    expect(within(tabs).getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBeNull();
+    expect(within(tabs).getByRole('link', { name: 'Decisions' }).getAttribute('aria-current')).toBe('page');
+    // and the rail has no entry of the Decisions: the one in view is the Notes'
+    const rail = screen.getByRole('navigation', { name: 'Sections' });
+    expect(within(rail).queryByRole('link', { name: 'Decisions' })).toBeNull();
+    expect(within(rail).getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBe('page');
+
+    // the tab of the Notes leads to them
+    await fireEvent.click(within(tabs).getByRole('link', { name: 'Notes' }));
+    expect(window.location.pathname).toBe('/notes');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Notes');
+  });
+
   it('the registry says who decided, when, what and why — and whether it still stands', async () => {
     comeIn();
     stubServer(memory());

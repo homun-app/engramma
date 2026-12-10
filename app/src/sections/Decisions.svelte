@@ -32,11 +32,17 @@
       ends well, the registry is read again.
       The text of a reason is hostile: it enters as text, never as markup.
       Every name from the memory carries `dir="auto"`.
+      Under the title stand the tabs of the page — the Notes and the
+      Decisions, two pages behind one entry of the rail
+      (`components/NotesTabs.svelte`): this page is within the Notes.
+      The page is handed where it is — its section says which tab is in
+      view — and the query of its address.
       Every request carries the signal of this page (`Requests`). -->
 
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import Failed from '../components/Failed.svelte';
+  import NotesTabs from '../components/NotesTabs.svelte';
   import { api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
@@ -62,7 +68,7 @@
     return Object.hasOwn(DECISION, decision) ? DECISION[decision]! : null;
   }
 
-  let { query }: { query: PageProps['query'] } = $props();
+  let { section, query }: { section: PageProps['section']; query: PageProps['query'] } = $props();
 
   /** The filters as the address wrote them: the fields show exactly this — a space typed stays in the field. */
   const filters = $derived({ actor: query.actor ?? '', since: query.since ?? '', until: query.until ?? '' });
@@ -224,6 +230,8 @@
 </script>
 
 <h1 tabindex="-1" bind:this={title}>{t('nav.decisions')}</h1>
+
+<NotesTabs {section} />
 
 <form class="filters" aria-label={t('decisions.filters')} onsubmit={enter}>
   <div class="field">

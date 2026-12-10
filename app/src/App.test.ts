@@ -223,8 +223,9 @@ describe('the frame', () => {
       'Search',
       'Queue',
       'Notes',
-      'Decisions',
     ]);
+    // the Decisions are a page of the Notes: no entry of their own
+    expect(within(rail()).queryByRole('link', { name: 'Decisions' })).toBeNull();
     memory.unmount();
 
     served(ALL);
@@ -243,7 +244,6 @@ describe('the frame', () => {
       'Search',
       'Queue',
       'Notes',
-      'Decisions',
       'Assistants',
       'Grants',
       'Devices',
@@ -462,7 +462,7 @@ describe('the frame', () => {
     expect(document.title).toBe('Notes · engramma');
   });
 
-  it('the rail knows where the person is inside Notes: a note is of Notes', () => {
+  it('the rail knows where the person is inside Notes: a note is of Notes, and so are the Decisions', () => {
     served(ALL);
     render(App);
     /** The addresses of the entries in view — `aria-current="page"`. */
@@ -484,6 +484,13 @@ describe('the frame', () => {
     router.go('/notes');
     flushSync();
     expect(inView()).toEqual(['/notes']);
+
+    // the Decisions: a page within the Notes — their entry is the one in view, and no other
+    router.go('/decisions');
+    flushSync();
+    expect(inView()).toEqual(['/notes']);
+    expect(within(rail()).queryByRole('link', { name: 'Decisions' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Decisions');
 
     // elsewhere, the entry of Notes is no more in view than the others
     router.go('/queue');

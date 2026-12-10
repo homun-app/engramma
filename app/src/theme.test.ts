@@ -155,3 +155,10 @@ it('a select is as wide as its longest word, and never past its field: no value 
   expect(select).toMatch(/\bmax-width:\s*100%/);
   expect(select).not.toMatch(/\dpx/);
 });
+
+it('a tab shows where the focus is: a ring of the accent, drawn inside the control', () => {
+  // the segmented control has a hairline of its own: the ring is drawn inside it, where nothing cuts it
+  const focus = declared(css, '.tabs a:focus-visible');
+  expect(focus).toMatch(/\boutline:\s*2px solid var\(--blue\)/);
+  expect(focus).toMatch(/\boutline-offset:\s*-2px/);
+});
