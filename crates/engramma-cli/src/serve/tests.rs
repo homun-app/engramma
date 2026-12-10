@@ -1775,6 +1775,7 @@ async fn a_decision_says_which_operation_reverted_it() {
             "review",
             "state",
             "reverted_by",
+            "title",
         ],
         "{cancelled}"
     );
