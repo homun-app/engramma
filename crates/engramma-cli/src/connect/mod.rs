@@ -21,6 +21,12 @@
 //! 5. **the summary** — what was done, how, where the copy is, what the
 //!    assistants may do, and whether an app wants a restart.
 //!
+//! Claude Code has more than an entry: two hooks, in `~/.claude/settings.json`,
+//! that keep Engramma in front of its own memory (`hooks.rs`). They are
+//! written right after its entry — never without it, never with
+//! `--no-hooks` — in the same surgical way, and asked for on their own
+//! when the entry is already the one of today.
+//!
 //! `connect --status` reads and says; `disconnect <client>` takes the entry
 //! away and revokes what the tool holds.
 
@@ -28,6 +34,7 @@ mod clients;
 mod detect;
 pub(crate) use detect::{absolute, executable_in};
 mod entry;
+mod hooks;
 mod identity;
 // v0.7.0.1: the root's own `config.json` is written the same way (`model
 // use`, main.rs)
@@ -41,7 +48,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use dialoguer::{Confirm, MultiSelect, theme::ColorfulTheme};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
@@ -51,7 +58,7 @@ pub(crate) use detect::Machine;
 use detect::tilde;
 use entry::{Entry, NAME, Wanted, shell_word};
 use plan::{Action, Current, Failure, Seen};
-use report::{NotDone, Outcome, Report, Row, shadow_lines};
+use report::{Hooks, NotDone, Outcome, Report, Row, shadow_lines};
 
 /// The flags of `connect`.
 pub struct ConnectArgs<'a> {
@@ -61,6 +68,8 @@ pub struct ConnectArgs<'a> {
     pub cells: &'a [String],
     /// No `--write` in the entry: the assistants only read.
     pub no_propose: bool,
+    /// Only the entry: no hooks in the assistants that have them.
+    pub no_hooks: bool,
     /// No question.
     pub yes: bool,
     /// Show what would be done; write nothing.
@@ -249,7 +258,9 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     let root_flag = cli.root.as_ref().map(|r| r.display().to_string());
     // a root connect creates is opened to proposals: nobody chose a policy
     let will_open = root_missing && wanted.propose;
-    let mut report = planned_report(&root, &machine, &wanted, &seen, &chosen, a.dry_run);
+    let mut report = planned_report(
+        &root, &machine, &wanted, &seen, &chosen, a.dry_run, a.no_hooks,
+    );
     report.closed = closed.clone();
     report.will_open = will_open;
     report.root_flag = root_flag.clone();
@@ -285,7 +296,8 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
             match ask_list(&seen, &wanted) {
                 Ok(Some(picked)) => {
                     chosen = picked;
-                    report = planned_report(&root, &machine, &wanted, &seen, &chosen, false);
+                    report =
+                        planned_report(&root, &machine, &wanted, &seen, &chosen, false, a.no_hooks);
                     report.closed = closed.clone();
                     report.will_open = will_open;
                     report.root_flag = root_flag.clone();
@@ -302,12 +314,28 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
             }
         }
         if chosen.is_empty() {
-            // everything is as it should be
+            // everything is as it should be — save, maybe, the hooks of an
+            // entry that is already there: they are asked for on their own
+            if let Some(file) = report.hooks_to_write() {
+                for line in report.hooks_lines(&machine) {
+                    println!("{line}");
+                }
+                let name = Client::with_id(hooks::CLIENT).map_or(hooks::CLIENT, |c| c.name);
+                if !ask(
+                    &format!("Write the hooks of {name} in {}?", tilde(&file, &machine)),
+                    true,
+                )? {
+                    report.leave_the_hooks();
+                }
+            }
         } else {
             for line in report.memory_lines() {
                 println!("{line}");
             }
             for line in report.replace_lines() {
+                println!("{line}");
+            }
+            for line in report.hooks_lines(&machine) {
                 println!("{line}");
             }
             let n = chosen.len();
@@ -336,6 +364,17 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                     declined.insert(i);
                 }
             }
+        }
+    }
+    // an entry that is not written takes no hooks with it
+    for (i, row) in report.rows.iter_mut().enumerate() {
+        let selected = chosen.contains(&i) && !declined.contains(&i);
+        let up_to_date = seen[i].action(&wanted) == Action::UpToDate;
+        if !selected && !up_to_date && row.hooks.is_some() {
+            row.hooks = Some(Hooks::Off {
+                file: None,
+                backup: None,
+            });
         }
     }
     // a root that was there: its policy is the person's, asked in a
@@ -426,6 +465,53 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         report.rows[i].outcome = outcome;
         report.rows[i].identity = identities[i].clone();
     }
+    // 4b. the hooks of Claude Code: after its entry, and only with it
+    for row in &mut report.rows {
+        let Some(hooks) = row.hooks.take() else {
+            continue;
+        };
+        let entry_ok = matches!(row.outcome, Outcome::Done(_) | Outcome::UpToDate);
+        // the entry did not go: the hooks neither come nor go without it
+        if !entry_ok {
+            row.hooks = Some(Hooks::Off {
+                file: None,
+                backup: None,
+            });
+            continue;
+        }
+        row.hooks = Some(match hooks {
+            // `--no-hooks` is also the way to take them away: none is left
+            Hooks::Off { .. } => match hooks::remove(&machine) {
+                Ok(Some(removed)) => Hooks::Off {
+                    file: Some(removed.file),
+                    backup: removed.backup,
+                },
+                Ok(None) => Hooks::Off {
+                    file: None,
+                    backup: None,
+                },
+                Err(f) => Hooks::NotDone {
+                    why: format!("they stay: {}", f.why),
+                    by_hand: f.by_hand,
+                },
+            },
+            // asked for, and not answered no: written
+            Hooks::Planned { .. } => match hooks::write(&machine, &wanted) {
+                Ok(written) if written.changed => Hooks::Done {
+                    file: written.file,
+                    backup: written.backup,
+                },
+                Ok(written) => Hooks::UpToDate { file: written.file },
+                Err(f) => Hooks::NotDone {
+                    why: f.why,
+                    by_hand: f.by_hand,
+                },
+            },
+            // already the ones of today, left alone on a no, or not
+            // written for a reason the plan already said
+            other => other,
+        });
+    }
     report.created_root = created_root;
     report.will_open = false;
     report.closed = closed.into_iter().filter(|c| !opened.contains(c)).collect();
@@ -464,12 +550,14 @@ fn planned_report(
     seen: &[Seen],
     chosen: &[usize],
     dry_run: bool,
+    no_hooks: bool,
 ) -> Report {
     let rows = seen
         .iter()
         .enumerate()
         .map(|(i, s)| {
             let action = s.action(wanted);
+            let hooks = hooks_plan(m, wanted, s, no_hooks);
             let selected = chosen.contains(&i) && action != Action::UpToDate;
             let outcome = if !selected {
                 if action == Action::UpToDate {
@@ -502,10 +590,13 @@ fn planned_report(
                 how: s.how(m),
                 shadows: s.shadows.clone(),
                 preview: if dry_run {
-                    preview(s, m, wanted)
+                    let mut lines = preview(s, m, wanted);
+                    lines.extend(hooks_preview(m, wanted, &hooks));
+                    lines
                 } else {
                     Vec::new()
                 },
+                hooks,
             }
         })
         .collect();
@@ -522,6 +613,57 @@ fn planned_report(
         root_flag: None,
         rows,
     }
+}
+
+/// What connect does with the hooks of Claude Code for a client: only
+/// that client has any, never with `--no-hooks`, and only when its entry
+/// is written — or already is the one of today. `None` for every other
+/// client.
+fn hooks_plan(m: &Machine, wanted: &Wanted, s: &Seen, no_hooks: bool) -> Option<Hooks> {
+    if s.client.id != hooks::CLIENT {
+        return None;
+    }
+    if no_hooks {
+        return Some(Hooks::Off {
+            file: None,
+            backup: None,
+        });
+    }
+    if !matches!(
+        s.action(wanted),
+        Action::Connect | Action::Replace | Action::UpToDate
+    ) {
+        // the entry will not be written: the hooks do not come without it
+        return Some(Hooks::Off {
+            file: None,
+            backup: None,
+        });
+    }
+    Some(match hooks::ready(m, wanted) {
+        Ok(ready) if ready.changed => Hooks::Planned { file: ready.file },
+        Ok(ready) => Hooks::UpToDate { file: ready.file },
+        Err(f) => Hooks::NotDone {
+            why: f.why,
+            by_hand: f.by_hand,
+        },
+    })
+}
+
+/// What a dry run would do with the hooks of Claude Code: the file it
+/// would write, and the diff that would land in it.
+fn hooks_preview(m: &Machine, wanted: &Wanted, hooks: &Option<Hooks>) -> Vec<String> {
+    let Some(Hooks::Planned { file }) = hooks else {
+        return Vec::new();
+    };
+    let Ok(Some((before, after))) = hooks::preview(m, wanted) else {
+        return Vec::new();
+    };
+    let shown = tilde(file, m);
+    let mut out = vec![format!("  would write: {shown}")];
+    for line in plan::unified(&before, &after, &shown).lines() {
+        out.push(format!("  {line}"));
+    }
+    out
 }
 
 /// What a dry run would do for a client: the command, or the diff.
@@ -855,6 +997,11 @@ fn status_of(
         } else {
             words.push("not connected".to_string());
         }
+        // Claude Code alone has hooks of Engramma's in its settings: said
+        // connected or not — they may be there without the entry
+        if s.client.id == hooks::CLIENT {
+            words.push(hooks::said(m));
+        }
         let mut lines = vec![format!("{mark} {name}{}", words.join(" · "))];
         lines.extend(shadow_lines(
             s.client.name,
@@ -909,7 +1056,7 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
         ));
     }
     if cli.json {
-        crate::print_json(&json!({
+        let mut said = json!({
             "version": version,
             "binary": wanted.bin.display().to_string(),
             "root": root.display().to_string(),
@@ -917,7 +1064,13 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
             "update": update.json(),
             "policy": policy,
             "clients": rows,
-        }));
+        });
+        // the hooks of Claude Code: under their own key, and only where
+        // Claude Code is — the row is the app's, and does not change
+        if told.iter().any(|(row, _)| row.id == hooks::CLIENT) {
+            said["hooks"] = hooks::json(m);
+        }
+        crate::print_json(&said);
         return Ok(());
     }
     let update_line = match &update.state {
@@ -960,6 +1113,9 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
     };
     let root = crate::root(cli);
     let removed = plan::remove(&seen, &machine);
+    // the hooks of Claude Code go with its entry — and only those of
+    // Engramma's; a client that has none says nothing of them
+    let hooks_gone = (c.id == hooks::CLIENT).then(|| hooks::remove(&machine));
     // the concessions die all the same: an entry that stays must not work
     let revoked = if root.join("grants.db").exists() {
         let grants = open_grants(&root)?;
@@ -973,6 +1129,42 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
         None => "nothing to revoke",
     };
     let actor = format!("mcp:{client}");
+    // what became of the hooks: a word for the line, more for the JSON,
+    // and a line of their own when they stay
+    let hooks_told = hooks_gone.as_ref().map(|gone| match gone {
+        Ok(Some(r)) => HooksGone::Removed(r.clone()),
+        Ok(None) => HooksGone::Absent,
+        Err(f) => HooksGone::Stayed(f.clone()),
+    });
+    let hooks_stay = matches!(hooks_told, Some(HooksGone::Stayed(_)));
+    let hooks_said = |said: &mut Value| {
+        if let Some(gone) = &hooks_told {
+            gone.said(said);
+        }
+    };
+    let hooks_line = |line: &mut String| {
+        if let Some(HooksGone::Removed(r)) = &hooks_told {
+            line.push_str(&format!(
+                " · hooks removed from {}",
+                tilde(&r.file, &machine)
+            ));
+            if let Some(b) = &r.backup {
+                line.push_str(&format!(" (backup: {})", tilde(b, &machine)));
+            }
+        } else if let Some(HooksGone::Absent) = &hooks_told {
+            line.push_str(" · no hooks found");
+        }
+    };
+    let hooks_stay_lines = || -> Vec<String> {
+        match &hooks_told {
+            Some(HooksGone::Stayed(f)) => {
+                let mut out = vec![format!("   ✗ hooks stay: {}", f.why)];
+                out.extend(f.by_hand.iter().map(|by_hand| format!("   {by_hand}")));
+                out
+            }
+            _ => Vec::new(),
+        }
+    };
     match &removed {
         Ok(Some(r)) => {
             let how = if r.how.starts_with("via `") {
@@ -982,7 +1174,7 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
             };
             let line = format!("disconnected: {client} — {how}");
             if cli.json {
-                crate::print_json(&json!({
+                let mut said = json!({
                     "client": client,
                     "entry": "removed",
                     "how": r.how,
@@ -990,39 +1182,64 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
                     "backup": r.backup.as_ref().map(|b| b.display().to_string()),
                     "grants": grants_word,
                     "error": serde_json::Value::Null,
-                }));
+                });
+                hooks_said(&mut said);
+                crate::print_json(&said);
             } else {
                 let mut line = line;
                 if let Some(b) = &r.backup {
                     line.push_str(&format!(" (backup: {})", tilde(b, &machine)));
                 }
+                hooks_line(&mut line);
                 println!("{line} · concessions of {actor} {grants_word}");
+                for line in hooks_stay_lines() {
+                    println!("{line}");
+                }
+            }
+            if hooks_stay {
+                return Err(CliError::internal(format!(
+                    "{client} was not disconnected whole: its hooks stay (the lines above say why)"
+                )));
             }
             Ok(())
         }
         Ok(None) => {
             if cli.json {
-                crate::print_json(&json!({
+                let mut said = json!({
                     "client": client,
                     "entry": "absent",
                     "grants": grants_word,
-                }));
+                });
+                hooks_said(&mut said);
+                crate::print_json(&said);
             } else {
-                println!(
+                let mut line = format!(
                     "disconnected: {client} — no entry found · concessions of {actor} {grants_word}"
                 );
+                hooks_line(&mut line);
+                println!("{line}");
+                for line in hooks_stay_lines() {
+                    println!("{line}");
+                }
+            }
+            if hooks_stay {
+                return Err(CliError::internal(format!(
+                    "{client} was not disconnected whole: its hooks stay (the lines above say why)"
+                )));
             }
             Ok(())
         }
         Err(f) => {
             if cli.json {
-                crate::print_json(&json!({
+                let mut said = json!({
                     "client": client,
                     "entry": "failed",
                     "grants": grants_word,
                     "error": f.why,
                     "by_hand": f.by_hand,
-                }));
+                });
+                hooks_said(&mut said);
+                crate::print_json(&said);
             } else {
                 println!(
                     "✗ {client} — not disconnected: {} · concessions of {actor} {grants_word}",
@@ -1031,11 +1248,48 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
                 if let Some(by_hand) = &f.by_hand {
                     println!("   {by_hand}");
                 }
+                for line in hooks_stay_lines() {
+                    println!("{line}");
+                }
             }
             Err(CliError::internal(format!(
                 "{client} was not disconnected (the line above says why)"
             )))
         }
+    }
+}
+
+/// What became of the hooks of Claude Code in a `disconnect`.
+enum HooksGone {
+    /// Taken away: where, and the copy.
+    Removed(hooks::Removed),
+    /// There were none.
+    Absent,
+    /// They stay — the file is not one connect can rewrite.
+    Stayed(Failure),
+}
+
+impl HooksGone {
+    /// The word of the JSON, and the rest: only for the client whose
+    /// hooks they are, so the JSON of every other client is the one of
+    /// always.
+    fn said(&self, said: &mut Value) {
+        let (word, file, backup, error, by_hand) = match self {
+            HooksGone::Removed(r) => (
+                "removed",
+                Some(r.file.display().to_string()),
+                r.backup.as_ref().map(|b| b.display().to_string()),
+                None,
+                None,
+            ),
+            HooksGone::Absent => ("absent", None, None, None, None),
+            HooksGone::Stayed(f) => ("failed", None, None, Some(f.why.clone()), f.by_hand.clone()),
+        };
+        said["hooks"] = json!(word);
+        said["hooks_file"] = json!(file);
+        said["hooks_backup"] = json!(backup);
+        said["hooks_error"] = json!(error);
+        said["hooks_by_hand"] = json!(by_hand);
     }
 }
 

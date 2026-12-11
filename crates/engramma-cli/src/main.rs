@@ -97,6 +97,10 @@ enum Command {
         /// The assistants only read: no proposals
         #[arg(long)]
         no_propose: bool,
+        /// Only the entries: no hooks in the assistants that have them
+        /// (Claude Code)
+        #[arg(long)]
+        no_hooks: bool,
         /// Skip the questions (for scripts)
         #[arg(long)]
         yes: bool,
@@ -104,7 +108,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
         /// Say what is connected, change nothing
-        #[arg(long, conflicts_with_all = ["yes", "dry_run", "no_propose"])]
+        #[arg(long, conflicts_with_all = ["yes", "dry_run", "no_propose", "no_hooks"])]
         status: bool,
     },
     /// Remove a client's entry and revoke what its tool holds (v0.7.0.1)
@@ -1141,6 +1145,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             client,
             cells,
             no_propose,
+            no_hooks,
             yes,
             dry_run,
             status,
@@ -1150,6 +1155,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 client,
                 cells,
                 no_propose: *no_propose,
+                no_hooks: *no_hooks,
                 yes: *yes,
                 dry_run: *dry_run,
                 status: *status,

@@ -619,6 +619,17 @@ fn connect_asks_before_replacing_a_different_entry() {
         let (status, shown) = tty.finish();
         assert!(status.success(), "{status}: {shown:?}");
         assert!(shown.contains("✓ Claude Code"), "{shown:?}");
+        // the hooks of Claude Code ride with the answer: said before the
+        // question, written after it — Claude Code is connected in both
+        // rounds; what the answer declines is Cursor's replacement
+        assert!(
+            shown.contains("hooks: SessionStart, UserPromptSubmit to write in"),
+            "{shown:?}"
+        );
+        assert!(
+            m.home.join(".claude").join("settings.json").exists(),
+            "the hooks are written with the entry: {shown:?}"
+        );
         if replaced {
             assert_eq!(
                 read_json(&file)["mcpServers"]["engramma"]["command"],
