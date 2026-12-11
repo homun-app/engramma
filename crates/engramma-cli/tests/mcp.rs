@@ -162,6 +162,18 @@ fn mcp_stdio_roundtrip_and_isolation() {
             .is_some_and(|n| n == "engramma"),
         "{init}"
     );
+    // read-only: the instructions say nothing of proposing, not even where
+    // a «remember» goes — that is for the servers that accept proposals
+    let instructions = init["result"]["instructions"].as_str().unwrap_or_default();
+    assert!(
+        instructions.starts_with("Read-only access"),
+        "{instructions}"
+    );
+    assert!(
+        !instructions.contains("When you propose a memory")
+            && !instructions.contains("asks you to remember something"),
+        "{instructions}"
+    );
     mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
 
     // tools/list: exactly the five read-only tools
@@ -690,6 +702,13 @@ fn a_proposal_lands_in_the_queue_and_a_duplicate_is_refused() {
     assert!(instructions.contains("NEVER propose"), "{instructions}");
     assert!(
         instructions.contains("mcp:claude-desktop"),
+        "{instructions}"
+    );
+    // and where a «remember» goes: the same the hook of Claude Code says
+    assert!(
+        instructions.contains(
+            "When the user asks you to remember something, propose it here, not to a memory of your own."
+        ),
         "{instructions}"
     );
 
