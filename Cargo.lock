@@ -1569,6 +1569,7 @@ dependencies = [
  "blake3",
  "clap",
  "cliclack",
+ "console",
  "engramma-core",
  "engramma-embed",
  "engramma-mcp",

@@ -163,8 +163,32 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     }
 
     // 5. the summary
+    let (title, lines) = summary_step(&report, hooks_on, model_ready);
+    ui::step(&title, &lines);
+    ui::outro("Try: engramma app");
+
+    Ok(())
+}
+
+/// The step that ends `setup`: the title and the lines under it. With no
+/// assistant, it says what to install instead of «Connected 0».
+fn summary_step(
+    report: &connect::Report,
+    hooks_on: bool,
+    model_ready: bool,
+) -> (String, Vec<String>) {
     let (connected, replaced, up, _) = report.counts();
     let n = connected + replaced + up;
+    if n == 0 {
+        return (
+            "No assistants found".to_string(),
+            vec![
+                "Install one, then run engramma setup again — or connect another by hand: \
+                 engramma mcp --help"
+                    .to_string(),
+            ],
+        );
+    }
     let hooks = if hooks_on { "on" } else { "off" };
     let model = if model_ready {
         "ready"
@@ -176,10 +200,7 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     if let Some(restart) = report.restart_line() {
         lines.push(restart);
     }
-    ui::step(&title, &lines);
-    ui::outro("Try: engramma app");
-
-    Ok(())
+    (title, lines)
 }
 
 /// The `default` cell, as `setup` works on it (whatever `--cell` says).
@@ -215,5 +236,41 @@ fn ask_error(e: ui::AskError) -> CliError {
         ui::AskError::NoTerminal => no_terminal(),
         ui::AskError::Interrupted => CliError::usage("nothing was written: interrupted"),
         ui::AskError::Other(e) => CliError::internal(format!("the terminal: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summary_step;
+    use crate::connect::Report;
+    use std::path::PathBuf;
+
+    fn empty_report() -> Report {
+        Report {
+            root: PathBuf::from("/h/.engramma"),
+            created_root: false,
+            binary: PathBuf::from("/bin/engramma"),
+            cells: vec!["default".into()],
+            propose: true,
+            dry_run: false,
+            closed: Vec::new(),
+            opened: Vec::new(),
+            will_open: false,
+            root_flag: None,
+            rows: Vec::new(),
+        }
+    }
+
+    /// With no assistant found, the summary says what to install instead of
+    /// «Connected 0 · hooks off · model …».
+    #[test]
+    fn with_no_assistant_the_summary_says_what_to_install() {
+        let (title, lines) = summary_step(&empty_report(), false, false);
+        assert_eq!(title, "No assistants found");
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].contains("Install one, then run engramma setup again"),
+            "{lines:?}"
+        );
     }
 }

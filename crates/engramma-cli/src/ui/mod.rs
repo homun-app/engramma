@@ -13,6 +13,13 @@
 
 use std::io::ErrorKind;
 
+use console::{Emoji, Term, style};
+
+/// The bar of the steps and warnings (`│`, `|` without colours).
+fn bar() -> console::StyledObject<Emoji<'static, 'static>> {
+    style(Emoji("│", "|")).bright().black()
+}
+
 /// What went wrong with a question.
 #[derive(Debug)]
 pub enum AskError {
@@ -56,23 +63,30 @@ pub fn intro(title: &str) {
 }
 
 /// A step that is done: the title, and the lines that explain it under it.
+/// A step without lines prints no empty bar.
 pub fn step(title: &str, lines: &[String]) {
-    let mut text = title.to_string();
+    let mut text = format!("{}  {title}\n", style(Emoji("◇", "o")).green());
     for line in lines {
-        text.push('\n');
-        text.push_str(line);
+        text.push_str(&format!("{}  {line}\n", bar()));
     }
-    let _ = cliclack::log::step(text);
+    if !lines.is_empty() {
+        // the connecting bar, before the step that follows
+        text.push_str(&format!("{}\n", bar()));
+    }
+    let _ = Term::stderr().write_str(&text);
 }
 
-/// A warning: the title, and the lines that explain it under it.
+/// A warning: the title, and the lines that explain it under it. A warning
+/// without lines prints no empty bar.
 pub fn warning(title: &str, lines: &[String]) {
-    let mut text = title.to_string();
+    let mut text = format!("{}  {title}\n", style(Emoji("▲", "!")).yellow());
     for line in lines {
-        text.push('\n');
-        text.push_str(line);
+        text.push_str(&format!("{}  {line}\n", bar()));
     }
-    let _ = cliclack::log::warning(text);
+    if !lines.is_empty() {
+        text.push_str(&format!("{}\n", bar()));
+    }
+    let _ = Term::stderr().write_str(&text);
 }
 
 /// The footer of a prompt sequence: `└  <line>`.
