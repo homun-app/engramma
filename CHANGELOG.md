@@ -19,6 +19,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   takes the defaults, `--no-model` skips the model. The prompts and steps
   go through the `ui` module (the cliclack style of the `create-*`
   scaffolds), as `connect` now does too.
+- **`engramma self uninstall`: a clean way out.** First the plan, then one
+  confirmation; with `--yes` no question. It refuses while the app or the
+  sync holds the memory, disconnects every assistant (whatever root its
+  entry points at) and takes the hooks away, removes the search model, asks
+  about the memory — which `--yes` alone never deletes, and which on a yes
+  is shown first (one line a cell: notes, proposals waiting, last write; the
+  size; the other devices), offered an export, and guarded by typing
+  `delete` — and, last, removes the binary and its receipt (without a
+  receipt, or with another binary's, the binary stays and the words say
+  how to take it). `engramma update` and `engramma uninstall` are hidden
+  aliases of the `self` forms.
 
 ## [0.7.3-beta.1] - 2026-12-11
 

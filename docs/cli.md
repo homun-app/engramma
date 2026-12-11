@@ -1051,6 +1051,36 @@ Without a terminal and without `--yes`, `setup` prints the steps it would
 do and exits as `connect` does. Interrupted (Esc or Ctrl-C), it says what
 is done and `Run engramma setup to continue.`
 
+## v0.7.4: self uninstall
+
+### `engramma self uninstall [--yes] [--delete-memory] [--keep-model]`
+
+Takes Engramma away, cleanly. First the plan, then one confirmation; with
+`--yes` no question. Then, in order:
+
+1. **The app or the sync**, running on the memory's root: said, and the
+   command exits without touching anything.
+2. **Every assistant** that `connect --status` sees connected is
+   disconnected, whatever root its entry points at, and the hooks of Claude
+   Code go with it. A client that cannot be disconnected is said, and the
+   rest go on.
+3. **The search model** (`ENGRAMMA_MODEL_DIR`, else `~/.cache/engramma/models`):
+   asked, yes by default; with `--yes` it is removed, unless `--keep-model`.
+4. **The memory** — one root alone: that of `--root`/`ENGRAMMA_ROOT`, or the
+   default. `--yes` without `--delete-memory` **never** deletes it. In a
+   terminal it asks `Delete your memory too?`; on a yes it shows what this
+   deletes (one line a cell: the notes, the proposals waiting, the last
+   write; the size; the other devices it syncs with), offers an export, and
+   asks to type `delete`. Entries that pointed at other roots leave them
+   untouched, named as `not touched`.
+5. **The binary and its receipt**, last. Without a receipt (exit 3) or with
+   another binary's (exit 2) the binary stays — the rest is done, and the
+   words say how to take it (`cargo uninstall engramma-cli`).
+
+`engramma update` and `engramma uninstall` are hidden aliases of
+`engramma self update` and `engramma self uninstall`; the plan and the
+messages always name the `self` form.
+
 ## v0.7.1: serve and app
 
 ### `engramma serve [--port N] [--listen ADDRESS]`
