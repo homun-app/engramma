@@ -12,6 +12,7 @@ mod platform;
 mod review;
 mod serve;
 mod synccli;
+mod ui;
 mod update;
 
 // v0.4.4 (P1) → v0.4.5 (P2): the executable picks the allocator, and it

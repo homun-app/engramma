@@ -34,12 +34,15 @@ serde.workspace = true
 # editor, no password, no fuzzy matcher). `console`, its terminal, honours
 # NO_COLOR, CLICOLOR=0, TERM=dumb and a redirected output by itself, and
 # reads the keys from stdin when it is a terminal: no /dev/tty, no raw mode
-# on the controlling terminal. Four crates enter the lock: dialoguer,
-# console, shell-words and encode_unicode (the last for Windows alone);
-# libc and unicode-width were there. (inquire 0.9 honours NO_COLOR too, but
-# brings crossterm or console plus bitflags, dyn-clone,
-# unicode-segmentation, and its raw mode wants /dev/tty.)
+# on the controlling terminal. (v0.7.4 (P1): connect moves to cliclack in
+# the tappa after this one, and dialoguer goes with it.)
 dialoguer = { version = "0.12", default-features = false }
+# v0.7.4 (P1): the prompts and the steps of `connect`, `setup` and
+# `self uninstall` — the clack style of the create-* scaffolds (cliclack).
+# `console`, its terminal, honours NO_COLOR, CLICOLOR=0, TERM=dumb and a
+# redirected output by itself, and reads the keys from stdin when it is a
+# terminal: no /dev/tty, no raw mode on the controlling terminal.
+cliclack = "0.5"
 # v0.7.0.1: `connect` READS Codex's config.toml. Already in the lock
 # (iroh-relay); parse and serde only.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }

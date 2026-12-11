@@ -52,6 +52,7 @@ use serde_json::{Value, json};
 
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
+use crate::ui::AskError;
 use clients::{CLIENTS, Client, Container};
 // v0.7.1: the app's assistants route reads the computer through the same machine
 pub(crate) use detect::Machine;
@@ -738,16 +739,6 @@ fn no_terminal() -> CliError {
         "no terminal to ask on, so nothing was written: run again with --yes to connect them \
          all, or choose with --client a,b",
     )
-}
-
-/// What went wrong with a question.
-enum AskError {
-    /// The list cannot be drawn where it should.
-    NoTerminal,
-    /// A Ctrl-C: a no.
-    Interrupted,
-    /// Anything else.
-    Other(String),
 }
 
 impl From<AskError> for CliError {
