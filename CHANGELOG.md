@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`engramma setup`: the first run, guided.** One command that takes you
+  from the install to a working memory: it creates the data root (as
+  `engramma init` does) and opens it to proposals, connects your assistants
+  with the `connect` engine and its list, offers the two hooks of Claude
+  Code, and downloads and selects the search model
+  (`granite-embedding-97m-multilingual-r2`, pinned revision, sha256-verified)
+  when the cell has none. Each step is complete in itself — interrupted, what
+  is done stays, and a re-run says in one line what is in place. `--yes`
+  takes the defaults, `--no-model` skips the model. The prompts and steps
+  go through the `ui` module (the cliclack style of the `create-*`
+  scaffolds), as `connect` now does too.
+- **`engramma self uninstall`: a clean way out.** First the plan, then one
+  confirmation; with `--yes` no question. It refuses while the app or the
+  sync holds the memory, disconnects every assistant (whatever root its
+  entry points at) and takes the hooks away, removes the search model, asks
+  about the memory — which `--yes` alone never deletes, and which on a yes
+  is shown first (one line a cell: notes, proposals waiting, last write; the
+  size; the other devices), offered an export, and guarded by typing
+  `delete` — and, last, removes the binary and its receipt (without a
+  receipt, or with another binary's, the binary stays and the words say
+  how to take it). `engramma update` and `engramma uninstall` are hidden
+  aliases of the `self` forms.
+
 ## [0.7.3-beta.1] - 2026-12-11
 
 For the beta developers — **Claude Code remembers in Engramma**: `engramma

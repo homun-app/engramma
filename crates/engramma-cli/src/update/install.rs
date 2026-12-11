@@ -169,7 +169,7 @@ impl Said {
 
 /// The updater as this binary wants it: the package of the receipt, and a
 /// client of Engramma's.
-fn updater() -> Result<AxoUpdater, CliError> {
+pub(crate) fn updater() -> Result<AxoUpdater, CliError> {
     let mut updater = AxoUpdater::new_for(APP);
     updater.set_client(client()?);
     Ok(updater)

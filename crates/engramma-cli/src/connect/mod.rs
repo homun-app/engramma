@@ -34,7 +34,7 @@ mod clients;
 mod detect;
 pub(crate) use detect::{absolute, executable_in};
 mod entry;
-mod hooks;
+pub(crate) mod hooks;
 mod identity;
 // v0.7.0.1: the root's own `config.json` is written the same way (`model
 // use`, main.rs)
@@ -44,21 +44,24 @@ mod report;
 mod tomlfile;
 
 use std::collections::BTreeSet;
-use std::io::ErrorKind;
 use std::path::Path;
 
-use dialoguer::{Confirm, MultiSelect, theme::ColorfulTheme};
 use serde_json::{Value, json};
 
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
+use crate::ui::{self, AskError};
 use clients::{CLIENTS, Client, Container};
 // v0.7.1: the app's assistants route reads the computer through the same machine
 pub(crate) use detect::Machine;
-use detect::tilde;
-use entry::{Entry, NAME, Wanted, shell_word};
-use plan::{Action, Current, Failure, Seen};
-use report::{Hooks, NotDone, Outcome, Report, Row, shadow_lines};
+pub(crate) use detect::{stdin_is_a_terminal, tilde};
+use entry::{Entry, NAME, shell_word};
+// the engine of `setup` (and the hooks step) read these
+pub(crate) use entry::Wanted;
+pub(crate) use plan::Seen;
+use plan::{Action, Current, Failure};
+pub(crate) use report::Report;
+use report::{Hooks, NotDone, Outcome, Row, shadow_lines};
 
 /// The flags of `connect`.
 pub struct ConnectArgs<'a> {
@@ -133,7 +136,7 @@ fn write_of(root: &Path, cell: &str) -> Option<String> {
 /// Open a cell to proposals: its policy, with `write: propose` on top —
 /// the operation `engramma policy set write=propose` writes, signed
 /// `user@cli`, the rest of the policy kept.
-fn open_to_proposals(root: &Path, cell: &str) -> Result<(), CliError> {
+pub(crate) fn open_to_proposals(root: &Path, cell: &str) -> Result<(), CliError> {
     let path = root.join("cells").join(format!("{cell}.sqlite"));
     let cell = crate::open_cell_armed(&path)?;
     let mut doc = cell
@@ -244,34 +247,17 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         )));
     }
     let interactive = !cli.json && !a.yes && !a.dry_run && detect::stdin_is_a_terminal();
-    let mut chosen: Vec<usize> = (0..seen.len())
-        .filter(|&i| seen[i].action(&wanted) != Action::UpToDate)
-        .collect();
-    let mut declined = BTreeSet::new();
-    // the cells that refuse proposals are said in every run: the policy is
-    // the person's, and connect never changes it
-    let closed = if wanted.propose {
-        closed_cells(&root, &wanted.cells)
-    } else {
-        Vec::new()
-    };
-    let root_flag = cli.root.as_ref().map(|r| r.display().to_string());
-    // a root connect creates is opened to proposals: nobody chose a policy
-    let will_open = root_missing && wanted.propose;
-    let mut report = planned_report(
-        &root, &machine, &wanted, &seen, &chosen, a.dry_run, a.no_hooks,
-    );
-    report.closed = closed.clone();
-    report.will_open = will_open;
-    report.root_flag = root_flag.clone();
+
+    // the plan, for the dry run, the no-terminal run and the memory step
+    let plan = plan_report(cli, &wanted, &machine, &seen, a.dry_run, a.no_hooks, false);
     if a.dry_run {
         if cli.json {
-            crate::print_json(&report.json());
+            crate::print_json(&plan.report.json());
         } else {
-            for line in report.plan_lines(&machine) {
+            for line in plan.report.plan_lines(&machine) {
                 println!("{line}");
             }
-            for row in &report.rows {
+            for row in &plan.report.rows {
                 for line in &row.preview {
                     println!("{line}");
                 }
@@ -283,21 +269,232 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     if !a.yes && !interactive {
         // no terminal to ask on (or --json): the plan, and nothing written
         if cli.json {
-            crate::print_json(&report.json());
+            crate::print_json(&plan.report.json());
         } else {
-            for line in report.plan_lines(&machine) {
+            for line in plan.report.plan_lines(&machine) {
                 println!("{line}");
             }
         }
         return Err(no_terminal());
     }
+
+    // the memory, before the list
     if interactive {
-        if named.is_empty() && !chosen.is_empty() {
-            match ask_list(&seen, &wanted) {
+        memory_step(&machine, &plan.report, plan.root_missing);
+    }
+
+    let Assistants {
+        report,
+        created_root,
+    } = assistants(
+        cli,
+        &wanted,
+        &machine,
+        &seen,
+        &named,
+        a.no_hooks,
+        interactive,
+        false,
+    )?;
+
+    // 5. the summary
+    if cli.json {
+        crate::print_json(&report.json());
+    } else if interactive {
+        // the cliclack summary: a line a client, who to restart (the memory
+        // and the list were said before the write)
+        if !report.opened.is_empty() {
+            ui::step(
+                "Proposals on",
+                &["every proposal waits for you".to_string()],
+            );
+        } else if report.propose && !report.closed.is_empty() {
+            ui::warning(
+                &report::refuses_line(report.root_flag.as_deref(), &report.closed),
+                &[],
+            );
+        }
+        ui::step(&report.summary_title(), &report.summary_lines(&machine));
+        if let Some(restart) = report.restart_line() {
+            ui::outro(&restart);
+        }
+    } else {
+        // `--yes`: the flat lines of today, byte for byte
+        if created_root {
+            println!(
+                "The data root {} was not there: created it as `engramma init` does.",
+                tilde(&root, &machine)
+            );
+        }
+        for line in report.flat_summary_lines(&machine) {
+            println!("{line}");
+        }
+    }
+    let (_, _, _, not) = report.counts();
+    if not > 0 {
+        let asked = report.rows.iter().filter(|r| r.selected).count();
+        return Err(CliError::internal(format!(
+            "{not} of {asked} not connected (the lines above say why)"
+        )));
+    }
+    Ok(())
+}
+
+/// The plan before anything is asked or written: the report, and the state
+/// the engine and the summaries work from.
+struct Plan {
+    report: Report,
+    chosen: Vec<usize>,
+    closed: Vec<String>,
+    root_missing: bool,
+    root_flag: Option<String>,
+}
+
+fn plan_report(
+    cli: &crate::Cli,
+    wanted: &Wanted,
+    machine: &Machine,
+    seen: &[Seen],
+    dry_run: bool,
+    no_hooks: bool,
+    defer_hooks: bool,
+) -> Plan {
+    let root = crate::root(cli);
+    let root_missing = !root.is_dir();
+    let chosen: Vec<usize> = (0..seen.len())
+        .filter(|&i| seen[i].action(wanted) != Action::UpToDate)
+        .collect();
+    // the cells that refuse proposals are said in every run: the policy is
+    // the person's, and connect never changes it
+    let closed = if wanted.propose {
+        closed_cells(&root, &wanted.cells)
+    } else {
+        Vec::new()
+    };
+    let root_flag = cli.root.as_ref().map(|r| r.display().to_string());
+    // a root connect creates is opened to proposals: nobody chose a policy
+    let will_open = root_missing && wanted.propose;
+    let mut report = planned_report(
+        &root,
+        machine,
+        wanted,
+        seen,
+        &chosen,
+        dry_run,
+        no_hooks,
+        defer_hooks,
+    );
+    report.closed = closed.clone();
+    report.will_open = will_open;
+    report.root_flag = root_flag.clone();
+    Plan {
+        report,
+        chosen,
+        closed,
+        root_missing,
+        root_flag,
+    }
+}
+
+/// The memory step `connect` shows before the list: the title and the
+/// permission lines.
+fn memory_step(machine: &Machine, report: &Report, root_missing: bool) {
+    let title = if root_missing {
+        format!("Your memory · {}  (new)", tilde(&report.root, machine))
+    } else {
+        format!("Your memory · {}", tilde(&report.root, machine))
+    };
+    let mut lines = if root_missing {
+        vec![
+            "Notes live here, on this computer.".to_string(),
+            "Assistants read them and propose new ones; you decide what stays.".to_string(),
+        ]
+    } else {
+        Vec::new()
+    };
+    lines.extend(report.memory_help().into_iter().skip(1));
+    ui::step(&title, &lines);
+}
+
+/// The clients found on this computer, as `connect` and `setup` read them.
+pub(crate) fn detect_clients(machine: &Machine) -> Vec<Seen> {
+    CLIENTS
+        .iter()
+        .filter_map(|c| plan::see(c, machine))
+        .collect()
+}
+
+/// Every client id, in the order of the table — for `self uninstall`, which
+/// disconnects them all.
+pub(crate) fn client_ids() -> Vec<&'static str> {
+    CLIENTS.iter().map(|c| c.id).collect()
+}
+
+/// The roots the connected entries point at, other than `root` — for
+/// `self uninstall`'s «not touched» lines.
+pub(crate) fn other_roots(machine: &Machine, root: &Path) -> Vec<String> {
+    let mut roots: Vec<String> = detect_clients(machine)
+        .iter()
+        .filter_map(|s| s.current.entry())
+        .map(|e| e.root())
+        .filter(|r| *r != detect::absolute(root))
+        .map(|r| r.display().to_string())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+/// What the shared engine brings back: the report, and whether the root was
+/// born in this run.
+pub(crate) struct Assistants {
+    pub report: Report,
+    pub created_root: bool,
+}
+
+/// The engine `connect` and `setup` drive: plan, ask (in a terminal) or
+/// take `--yes`, write the entries and verify them. It does not say the
+/// memory nor the summary — the callers differ there. `defer_hooks` leaves
+/// the hooks of Claude Code to the caller (`setup` asks on its own).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assistants(
+    cli: &crate::Cli,
+    wanted: &Wanted,
+    machine: &Machine,
+    seen: &[Seen],
+    named: &[String],
+    no_hooks: bool,
+    interactive: bool,
+    defer_hooks: bool,
+) -> Result<Assistants, CliError> {
+    let Plan {
+        mut report,
+        mut chosen,
+        closed,
+        root_missing,
+        root_flag,
+    } = plan_report(cli, wanted, machine, seen, false, no_hooks, defer_hooks);
+    let root = crate::root(cli);
+    let will_open = root_missing && wanted.propose;
+    let mut declined = BTreeSet::new();
+
+    if interactive {
+        // the assistants: the already-connected step, then the list.
+        // Submitting the list is the confirmation.
+        if named.is_empty() {
+            match ask_list(seen, wanted) {
                 Ok(Some(picked)) => {
                     chosen = picked;
-                    report =
-                        planned_report(&root, &machine, &wanted, &seen, &chosen, false, a.no_hooks);
+                    report = planned_report(
+                        &root,
+                        machine,
+                        wanted,
+                        seen,
+                        &chosen,
+                        false,
+                        no_hooks,
+                        defer_hooks,
+                    );
                     report.closed = closed.clone();
                     report.will_open = will_open;
                     report.root_flag = root_flag.clone();
@@ -305,7 +502,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                 Ok(None) => return Err(CliError::usage("nothing was written: you left the list")),
                 Err(AskError::NoTerminal) => {
                     // stdin is a terminal, stderr is not: the list cannot be drawn
-                    for line in report.plan_lines(&machine) {
+                    for line in report.plan_lines(machine) {
                         println!("{line}");
                     }
                     return Err(no_terminal());
@@ -313,55 +510,40 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                 Err(e) => return Err(e.into()),
             }
         }
+        // the questions that ask a different thing than the list: the
+        // hooks of an entry that is already there, a replacement
         if chosen.is_empty() {
-            // everything is as it should be — save, maybe, the hooks of an
-            // entry that is already there: they are asked for on their own
-            if let Some(file) = report.hooks_to_write() {
-                for line in report.hooks_lines(&machine) {
-                    println!("{line}");
-                }
+            if !defer_hooks && let Some(file) = report.hooks_to_write() {
                 let name = Client::with_id(hooks::CLIENT).map_or(hooks::CLIENT, |c| c.name);
+                let help = report.hooks_lines(machine);
                 if !ask(
-                    &format!("Write the hooks of {name} in {}?", tilde(&file, &machine)),
+                    &format!("Write the hooks of {name} in {}?", tilde(&file, machine)),
+                    &help,
                     true,
                 )? {
                     report.leave_the_hooks();
                 }
             }
         } else {
-            for line in report.memory_lines() {
-                println!("{line}");
-            }
-            for line in report.replace_lines() {
-                println!("{line}");
-            }
-            for line in report.hooks_lines(&machine) {
-                println!("{line}");
-            }
-            let n = chosen.len();
-            let r = chosen
-                .iter()
-                .filter(|&&i| seen[i].action(&wanted) == Action::Replace)
-                .count();
-            let prompt = if r > 0 {
-                format!(
-                    "Connect {n}? ({r} replace{s} an entry that is there)",
-                    s = if r == 1 { "s" } else { "" }
-                )
-            } else {
-                format!("Connect {n}?")
-            };
-            if !ask(&prompt, true)? {
-                return Err(CliError::usage("nothing was written: you declined"));
-            }
             for &i in &chosen {
-                if seen[i].action(&wanted) == Action::Replace
-                    && !ask(
+                if seen[i].action(wanted) == Action::Replace {
+                    let help = vec![
+                        format!(
+                            "now: {}",
+                            seen[i]
+                                .current
+                                .show()
+                                .unwrap_or_else(|| "(something else under the name)".to_string())
+                        ),
+                        format!("new: {}", wanted.entry_for(seen[i].client.id).show()),
+                    ];
+                    if !ask(
                         &format!("Replace the `{NAME}` entry of {}?", seen[i].client.name),
+                        &help,
                         false,
-                    )?
-                {
-                    declined.insert(i);
+                    )? {
+                        declined.insert(i);
+                    }
                 }
             }
         }
@@ -369,7 +551,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     // an entry that is not written takes no hooks with it
     for (i, row) in report.rows.iter_mut().enumerate() {
         let selected = chosen.contains(&i) && !declined.contains(&i);
-        let up_to_date = seen[i].action(&wanted) == Action::UpToDate;
+        let up_to_date = seen[i].action(wanted) == Action::UpToDate;
         if !selected && !up_to_date && row.hooks.is_some() {
             row.hooks = Some(Hooks::Off {
                 file: None,
@@ -382,15 +564,21 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     let writing_any = chosen.iter().any(|&i| !declined.contains(&i));
     let mut open_asked = false;
     if interactive && !root_missing && writing_any && !closed.is_empty() {
-        println!(
-            "The assistants may propose, and {} takes no proposal yet (policy write: off): \
-             every proposal waits for you once it is open.",
-            closed.join(", ")
-        );
-        open_asked = ask(&format!("Open {} to proposals?", closed.join(", ")), true)?;
+        let help = vec![
+            format!(
+                "{} takes no proposal yet (policy write: off).",
+                closed.join(", ")
+            ),
+            "every proposal waits for you once it is open.".to_string(),
+        ];
+        open_asked = ask(
+            &format!("Open {} to proposals?", closed.join(", ")),
+            &help,
+            true,
+        )?;
     }
 
-    // 3. the root, now that something is written
+    // the root, now that something is written
     let writing = chosen.iter().any(|&i| !declined.contains(&i));
     let created_root = if root_missing && writing {
         crate::init_root(cli)?;
@@ -420,7 +608,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
             // holds nothing is linked again (it was disconnected)
             let actor = s.current.entry().and_then(|e| e.actor());
             if asked {
-                identities[i] = Some(identity::ensure(&grants, s.client.id, &wanted)?);
+                identities[i] = Some(identity::ensure(&grants, s.client.id, wanted)?);
             } else if let Some(actor) = actor {
                 identities[i] = Some(identity::Identity {
                     actor: actor.clone(),
@@ -431,9 +619,9 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         }
     }
 
-    // 4. the entries
+    // the entries
     for (i, s) in seen.iter().enumerate() {
-        let action = s.action(&wanted);
+        let action = s.action(wanted);
         let selected = chosen.contains(&i) && !declined.contains(&i);
         let outcome = if action == Action::UpToDate {
             Outcome::UpToDate
@@ -449,10 +637,10 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                     Current::Broken { why, .. } => why.clone(),
                     _ => String::new(),
                 },
-                by_hand: Some(s.client.paste_by_hand(&machine, &wanted, None)),
+                by_hand: Some(s.client.paste_by_hand(machine, wanted, None)),
             }
         } else {
-            match plan::write(s, &machine, &wanted) {
+            match plan::write(s, machine, wanted) {
                 Ok(w) => Outcome::Done(w),
                 Err(Failure { why, by_hand }) => Outcome::NotDone {
                     kind: NotDone::Failed,
@@ -465,7 +653,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         report.rows[i].outcome = outcome;
         report.rows[i].identity = identities[i].clone();
     }
-    // 4b. the hooks of Claude Code: after its entry, and only with it
+    // the hooks of Claude Code: after its entry, and only with it
     for row in &mut report.rows {
         let Some(hooks) = row.hooks.take() else {
             continue;
@@ -481,7 +669,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         }
         row.hooks = Some(match hooks {
             // `--no-hooks` is also the way to take them away: none is left
-            Hooks::Off { .. } => match hooks::remove(&machine) {
+            Hooks::Off { .. } => match hooks::remove(machine) {
                 Ok(Some(removed)) => Hooks::Off {
                     file: Some(removed.file),
                     backup: removed.backup,
@@ -496,7 +684,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                 },
             },
             // asked for, and not answered no: written
-            Hooks::Planned { .. } => match hooks::write(&machine, &wanted) {
+            Hooks::Planned { .. } => match hooks::write(machine, wanted) {
                 Ok(written) if written.changed => Hooks::Done {
                     file: written.file,
                     backup: written.backup,
@@ -518,31 +706,14 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     report.opened = opened;
     report.root_flag = root_flag;
 
-    // 5. the summary
-    if cli.json {
-        crate::print_json(&report.json());
-    } else {
-        if created_root {
-            println!(
-                "The data root {} was not there: created it as `engramma init` does.",
-                tilde(&root, &machine)
-            );
-        }
-        for line in report.summary_lines(&machine) {
-            println!("{line}");
-        }
-    }
-    let (_, _, _, not) = report.counts();
-    if not > 0 {
-        let asked = report.rows.iter().filter(|r| r.selected).count();
-        return Err(CliError::internal(format!(
-            "{not} of {asked} not connected (the lines above say why)"
-        )));
-    }
-    Ok(())
+    Ok(Assistants {
+        report,
+        created_root,
+    })
 }
 
 /// The report before anything is written: the plan.
+#[allow(clippy::too_many_arguments)]
 fn planned_report(
     root: &Path,
     m: &Machine,
@@ -551,13 +722,14 @@ fn planned_report(
     chosen: &[usize],
     dry_run: bool,
     no_hooks: bool,
+    defer_hooks: bool,
 ) -> Report {
     let rows = seen
         .iter()
         .enumerate()
         .map(|(i, s)| {
             let action = s.action(wanted);
-            let hooks = hooks_plan(m, wanted, s, no_hooks);
+            let hooks = hooks_plan(m, wanted, s, no_hooks, defer_hooks);
             let selected = chosen.contains(&i) && action != Action::UpToDate;
             let outcome = if !selected {
                 if action == Action::UpToDate {
@@ -617,10 +789,20 @@ fn planned_report(
 
 /// What connect does with the hooks of Claude Code for a client: only
 /// that client has any, never with `--no-hooks`, and only when its entry
-/// is written — or already is the one of today. `None` for every other
-/// client.
-fn hooks_plan(m: &Machine, wanted: &Wanted, s: &Seen, no_hooks: bool) -> Option<Hooks> {
+/// is written — or already is the one of today. `defer_hooks` leaves them
+/// to the caller (`setup` asks on its own). `None` for every other client.
+fn hooks_plan(
+    m: &Machine,
+    wanted: &Wanted,
+    s: &Seen,
+    no_hooks: bool,
+    defer_hooks: bool,
+) -> Option<Hooks> {
     if s.client.id != hooks::CLIENT {
+        return None;
+    }
+    if defer_hooks {
+        // the caller handles the hooks of Claude Code on its own step
         return None;
     }
     if no_hooks {
@@ -740,16 +922,6 @@ fn no_terminal() -> CliError {
     )
 }
 
-/// What went wrong with a question.
-enum AskError {
-    /// The list cannot be drawn where it should.
-    NoTerminal,
-    /// A Ctrl-C: a no.
-    Interrupted,
-    /// Anything else.
-    Other(String),
-}
-
 impl From<AskError> for CliError {
     fn from(e: AskError) -> Self {
         match e {
@@ -760,59 +932,58 @@ impl From<AskError> for CliError {
     }
 }
 
-fn ask_error(e: dialoguer::Error) -> AskError {
-    match e {
-        dialoguer::Error::IO(e) if e.kind() == ErrorKind::NotConnected => AskError::NoTerminal,
-        dialoguer::Error::IO(e) if e.kind() == ErrorKind::Interrupted => AskError::Interrupted,
-        other => AskError::Other(other.to_string()),
+/// The list to tick and the assistants already in place, split: the
+/// already-connected ones sit in a step before the list, never in it.
+fn choices(seen: &[Seen], wanted: &Wanted) -> (Vec<ui::Choice>, Vec<String>) {
+    let mut to_pick = Vec::new();
+    let mut already = Vec::new();
+    for s in seen {
+        match s.action(wanted) {
+            Action::UpToDate => already.push(s.client.name.to_string()),
+            action => {
+                let hint = match action {
+                    Action::Refuse => Some("its file is not plain JSON".to_string()),
+                    _ if s.client.restart => Some("restart it after".to_string()),
+                    _ => None,
+                };
+                to_pick.push(ui::Choice {
+                    label: s.client.name.to_string(),
+                    hint,
+                    picked: true,
+                });
+            }
+        }
+    }
+    (to_pick, already)
+}
+
+/// The assistants: the already-connected step, then the list to tick.
+/// `Ok(None)`: the person left the list. The indices are into `seen`.
+fn ask_list(seen: &[Seen], wanted: &Wanted) -> Result<Option<Vec<usize>>, AskError> {
+    let (items, already) = choices(seen, wanted);
+    if !already.is_empty() {
+        ui::step("Already connected", &[already.join(", ")]);
+    }
+    if items.is_empty() {
+        // everything is in place: nothing to tick
+        return Ok(Some(Vec::new()));
+    }
+    let pickable: Vec<usize> = (0..seen.len())
+        .filter(|&i| seen[i].action(wanted) != Action::UpToDate)
+        .collect();
+    match ui::multiselect("Which assistants should use your memory?", &items)? {
+        Some(picked) => Ok(Some(picked.into_iter().map(|p| pickable[p]).collect())),
+        None => Ok(None),
     }
 }
 
-/// The list to tick: the assistants found, the ones already connected
-/// left out. `Ok(None)`: the person left it.
-fn ask_list(seen: &[Seen], wanted: &Wanted) -> Result<Option<Vec<usize>>, AskError> {
-    let n = seen.len();
-    let items: Vec<String> = seen
-        .iter()
-        .map(|s| {
-            let mut label = s.client.padded();
-            label.push_str(match s.action(wanted) {
-                Action::Connect => "connect",
-                Action::Replace => "replace an entry that is there",
-                Action::UpToDate => "already connected · up to date",
-                Action::Refuse => "its file is not plain JSON: connect will say what to paste",
-            });
-            if s.client.restart {
-                label.push_str("  (restart it after)");
-            }
-            label
-        })
-        .collect();
-    let defaults: Vec<bool> = seen
-        .iter()
-        .map(|s| s.action(wanted) != Action::UpToDate)
-        .collect();
-    MultiSelect::with_theme(&ColorfulTheme::default())
-        .with_prompt(format!(
-            "Found {n} assistant{} on this computer",
-            if n == 1 { "" } else { "s" }
-        ))
-        .items(&items)
-        .defaults(&defaults)
-        .interact_opt()
-        .map_err(ask_error)
-}
-
-/// One question, with a default. A Ctrl-C is a no; leaving it (Esc) too.
-fn ask(prompt: &str, default: bool) -> Result<bool, AskError> {
-    let theme = ColorfulTheme::default();
-    Confirm::with_theme(&theme)
-        .with_prompt(prompt)
-        .default(default)
-        .report(false)
-        .interact_opt()
-        .map(|answer| answer.unwrap_or(false))
-        .map_err(ask_error)
+/// One question, with a default, and the lines that explain it under the
+/// prompt. Esc and Ctrl-C are a no.
+fn ask(prompt: &str, help: &[String], default: bool) -> Result<bool, AskError> {
+    match ui::confirm(prompt, help, default)? {
+        Some(answer) => Ok(answer),
+        None => Ok(false),
+    }
 }
 
 /// v0.7.1: one client as `connect --status --json` tells of it — and as
@@ -1364,5 +1535,52 @@ mod tests {
         let default = crate::default_root();
         assert_eq!(entry(None).root(), default);
         assert_eq!(points_at(&entry(None), &default), EntryRoot::Served);
+    }
+
+    /// The choices split the list to tick from the already-connected: three
+    /// clients, one of them in place, come back as two choices and one name.
+    #[test]
+    fn choices_split_the_list_from_the_already_connected() {
+        let w = Wanted {
+            bin: std::path::PathBuf::from("/bin/engramma"),
+            head: vec!["mcp".into()],
+            cells: vec!["default".into()],
+            propose: true,
+            distro: None,
+        };
+        let in_place = |id: &'static str| Current::Found {
+            entry: Some(w.entry_for(id)),
+            raw: json!({}),
+            at: std::path::PathBuf::from("/tmp/entry.json"),
+            container: Container::Json(&["mcpServers"]),
+        };
+        let seen = vec![
+            Seen {
+                client: Client::with_id("claude-code").unwrap(),
+                program: None,
+                current: Current::Missing,
+                shadows: Vec::new(),
+            },
+            Seen {
+                client: Client::with_id("cursor").unwrap(),
+                program: None,
+                current: Current::Missing,
+                shadows: Vec::new(),
+            },
+            Seen {
+                client: Client::with_id("zcode").unwrap(),
+                program: None,
+                current: in_place("zcode"),
+                shadows: Vec::new(),
+            },
+        ];
+        let (to_pick, already) = choices(&seen, &w);
+        assert_eq!(already, ["Z Code"], "already connected, on its own");
+        let labels: Vec<&str> = to_pick.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Claude Code", "Cursor"]);
+        assert!(
+            to_pick.iter().all(|c| c.picked),
+            "what is to do starts checked"
+        );
     }
 }

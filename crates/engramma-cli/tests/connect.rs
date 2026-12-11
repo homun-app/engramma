@@ -594,22 +594,18 @@ fn connect_asks_before_replacing_a_different_entry() {
             .env("NO_COLOR", "1");
         let mut tty = pty::Pty::spawn(&mut cmd);
         let shown = tty.wait_for(
-            "Found 2 assistants on this computer",
+            "Which assistants should use your memory?",
             Duration::from_secs(30),
         );
         assert!(
-            shown.contains("Found 2 assistants on this computer"),
+            shown.contains("Which assistants should use your memory?"),
             "{shown:?}"
         );
         assert!(!pty::has_color(&shown), "NO_COLOR is honoured");
-        // the list is up, the two pre-checked: Enter accepts it — typed
-        // when the CLI reads keys, which is when it is asked
+        // the list is up, the two pre-checked: Enter accepts it — the
+        // confirmation, since the list no longer has a question after it
         tty.wait_for_a_key_read(Duration::from_secs(30));
         tty.send(b"\r");
-        let shown = tty.wait_for("Connect 2?", Duration::from_secs(30));
-        assert!(!pty::has_color(&shown), "NO_COLOR is honoured");
-        tty.wait_for_a_key_read(Duration::from_secs(30));
-        tty.send(b"y");
         let shown = tty.wait_for(
             "Replace the `engramma` entry of Cursor?",
             Duration::from_secs(30),
@@ -623,11 +619,11 @@ fn connect_asks_before_replacing_a_different_entry() {
         let (status, shown) = tty.finish();
         assert!(status.success(), "{status}: {shown:?}");
         assert!(shown.contains("✓ Claude Code"), "{shown:?}");
-        // the hooks of Claude Code ride with the answer: said before the
-        // question, written after it — Claude Code is connected in both
-        // rounds; what the answer declines is Cursor's replacement
+        // the hooks of Claude Code ride with the entry, written right after
+        // the list — Claude Code is connected in both rounds; what the
+        // answer declines is Cursor's replacement
         assert!(
-            shown.contains("hooks: SessionStart, UserPromptSubmit to write in"),
+            shown.contains("hooks: SessionStart, UserPromptSubmit written in"),
             "{shown:?}"
         );
         assert!(
@@ -932,14 +928,11 @@ fn connect_asks_before_opening_a_closed_cell() {
             .env("NO_COLOR", "1");
         let mut tty = pty::Pty::spawn(&mut cmd);
         tty.wait_for(
-            "Found 1 assistant on this computer",
+            "Which assistants should use your memory?",
             Duration::from_secs(30),
         );
         tty.wait_for_a_key_read(Duration::from_secs(30));
         tty.send(b"\r");
-        tty.wait_for("Connect 1?", Duration::from_secs(30));
-        tty.wait_for_a_key_read(Duration::from_secs(30));
-        tty.send(b"y");
         let shown = tty.wait_for("Open default to proposals?", Duration::from_secs(30));
         assert!(shown.contains("every proposal waits for you"), "{shown:?}");
         tty.wait_for_a_key_read(Duration::from_secs(30));
@@ -949,7 +942,7 @@ fn connect_asks_before_opening_a_closed_cell() {
         let write = m.json(&["policy", "show"])["policy"]["write"].clone();
         if opened {
             assert_eq!(write, "propose");
-            assert!(shown.contains("default takes proposals"), "{shown:?}");
+            assert!(shown.contains("Proposals on"), "{shown:?}");
         } else {
             assert_eq!(write, "off");
             assert!(shown.contains("default refuses proposals"), "{shown:?}");

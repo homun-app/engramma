@@ -37,6 +37,7 @@ pub mod cache;
 pub mod github;
 mod install;
 pub mod releases;
+pub mod uninstall;
 
 use std::io::IsTerminal as _;
 use std::os::unix::process::CommandExt as _;
@@ -137,6 +138,8 @@ fn carries(cli: &Cli) -> bool {
                 | Command::App { .. }
                 | Command::Mailbox { .. }
                 | Command::Self_ { .. }
+                | Command::Update { .. }
+                | Command::Uninstall { .. }
                 | Command::Sync {
                     action: SyncAction::Serve { .. },
                 }

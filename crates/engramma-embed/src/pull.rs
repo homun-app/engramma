@@ -241,6 +241,30 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_file_is_downloaded_again() {
+        let payload = "the whole model";
+        let sha = crate::verify::sha256_reader(payload.as_bytes()).unwrap(/* test-only */);
+        let server = FakeServer::start(|req| {
+            assert!(req.path.starts_with("/test/repo/resolve/"), "{}", req.path);
+            (200, payload.to_string())
+        });
+        let tmp =
+            tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test-only */);
+        let spec = spec_with(sha);
+        // a download interrupted halfway: the first three bytes alone
+        let target = spec.file_path(tmp.path(), &spec.files[0]);
+        std::fs::create_dir_all(target.parent().unwrap(/* test-only */)).unwrap(/* test-only */);
+        std::fs::write(&target, "the").unwrap(/* test-only */);
+        let report = pull(tmp.path(), &spec, Some(&server.url()), Duration::from_secs(5))
+            .unwrap(/* test-only */);
+        assert_eq!(report.downloaded, vec!["tokenizer.json".to_string()]);
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(/* test-only */),
+            payload
+        );
+    }
+
+    #[test]
     fn wrong_sha256_leaves_no_residue() {
         let server = FakeServer::start(|_| (200, "totally not the model".to_string()));
         let tmp =
