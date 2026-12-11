@@ -96,47 +96,68 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     }
 
     // 4. the model, when the cell has no Ready one and it is not skipped
-    let mut model_word = "not downloaded".to_string();
+    let mut model_ready = false;
     if !a.no_model {
         let cell = default_cell(cli)?;
-        let ready = cell
-            .models()
-            .ok()
-            .map(|ms| {
-                ms.iter()
-                    .any(|m| m.state == engramma_core::ModelState::Ready)
-            })
-            .unwrap_or(false);
-        if ready {
-            model_word = "ready".to_string();
+        let states = cell.models().ok().unwrap_or_default();
+        if states
+            .iter()
+            .any(|m| m.state == engramma_core::ModelState::Ready)
+        {
+            model_ready = true;
         } else {
-            let spec = engramma_embed::spec::ModelSpec::granite_97m();
-            let bytes: u64 = spec.files.iter().map(|f| f.bytes).sum();
-            let mb = (bytes as f64 / 1_000_000.0).round() as u64;
-            let yes = if interactive {
-                confirm(
-                    &format!("Download the search model? (~{mb} MB, once)"),
-                    &["Without it search matches words only; with it, meaning too.".to_string()],
-                    true,
-                )?
-            } else {
-                true
-            };
-            if yes {
-                let model_root = engramma_embed::spec::model_root();
-                let total: u64 = spec.files.iter().map(|f| f.bytes).sum();
-                let mut progress = ui::progress(total, "Downloading the search model");
-                engramma_embed::pull::pull_progress(
-                    &model_root,
-                    &spec,
-                    crate::model_base().as_deref(),
-                    std::time::Duration::from_secs(600),
-                    &mut |done, _| progress.set(done),
-                )
-                .map_err(|e| CliError::internal(e.to_string()))?;
-                progress.finish("search model downloaded");
-                crate::use_model(cli, &cell, &spec.id)?;
-                model_word = "downloaded".to_string();
+            let building = states
+                .iter()
+                .any(|m| m.state == engramma_core::ModelState::Building);
+            let mut have_model = building;
+            if !building {
+                // no model at all: offer the download
+                let spec = engramma_embed::spec::ModelSpec::granite_97m();
+                let bytes: u64 = spec.files.iter().map(|f| f.bytes).sum();
+                let mb = (bytes as f64 / 1_000_000.0).round() as u64;
+                let yes = if interactive {
+                    confirm(
+                        &format!("Download the search model? (~{mb} MB, once)"),
+                        &[
+                            "Without it search matches words only; with it, meaning too."
+                                .to_string(),
+                        ],
+                        true,
+                    )?
+                } else {
+                    true
+                };
+                if yes {
+                    let model_root = engramma_embed::spec::model_root();
+                    let total: u64 = spec.files.iter().map(|f| f.bytes).sum();
+                    let mut progress = ui::progress(total, "Downloading the search model");
+                    engramma_embed::pull::pull_progress(
+                        &model_root,
+                        &spec,
+                        crate::model_base().as_deref(),
+                        std::time::Duration::from_secs(600),
+                        &mut |done, _| progress.set(done),
+                    )
+                    .map_err(|e| CliError::internal(e.to_string()))?;
+                    progress.finish("search model downloaded");
+                    crate::use_model(cli, &cell, &spec.id)?;
+                    have_model = true;
+                }
+            }
+            // bring the building model to Ready: embed the pending notes, so
+            // the search by meaning works without a separate `engramma embed`
+            if have_model {
+                let total = cell.note_ids().map(|ids| ids.len()).unwrap_or(0);
+                if total > 0 {
+                    let mut progress = ui::progress(total as u64, "Indexing notes");
+                    crate::embed_cell(cli, &cell, false, &mut |done, _| {
+                        progress.set(done as u64);
+                    })?;
+                    progress.finish("indexed");
+                } else {
+                    crate::embed_cell(cli, &cell, false, &mut |_, _| {})?;
+                }
+                model_ready = true;
             }
         }
     }
@@ -145,9 +166,12 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     let (connected, replaced, up, _) = report.counts();
     let n = connected + replaced + up;
     let hooks = if hooks_on { "on" } else { "off" };
-    let mut lines = vec![format!(
-        "Connected {n} · hooks {hooks} · model {model_word}"
-    )];
+    let model = if model_ready {
+        "ready"
+    } else {
+        "not downloaded"
+    };
+    let mut lines = vec![format!("Connected {n} · hooks {hooks} · model {model}")];
     if let Some(restart) = report.restart_line() {
         lines.push(restart);
     }
