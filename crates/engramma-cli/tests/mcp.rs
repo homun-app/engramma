@@ -704,10 +704,11 @@ fn a_proposal_lands_in_the_queue_and_a_duplicate_is_refused() {
         instructions.contains("mcp:claude-desktop"),
         "{instructions}"
     );
-    // and where a «remember» goes: the same the hook of Claude Code says
+    // and where a «remember» goes: the same the hook of Claude Code says,
+    // a bullet like the others — it begins lowercase
     assert!(
         instructions.contains(
-            "When the user asks you to remember something, propose it here, not to a memory of your own."
+            "- when the user asks you to remember something, propose it here, not to a memory of your own.\n"
         ),
         "{instructions}"
     );
