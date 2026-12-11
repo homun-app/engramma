@@ -5,6 +5,7 @@
 
 mod connect;
 mod grantscli;
+mod hook;
 mod mailboxcli;
 mod output;
 mod platform;
@@ -96,6 +97,10 @@ enum Command {
         /// The assistants only read: no proposals
         #[arg(long)]
         no_propose: bool,
+        /// Only the entries: no hooks in the assistants that have them
+        /// (Claude Code)
+        #[arg(long)]
+        no_hooks: bool,
         /// Skip the questions (for scripts)
         #[arg(long)]
         yes: bool,
@@ -103,13 +108,26 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
         /// Say what is connected, change nothing
-        #[arg(long, conflicts_with_all = ["yes", "dry_run", "no_propose"])]
+        #[arg(long, conflicts_with_all = ["yes", "dry_run", "no_propose", "no_hooks"])]
         status: bool,
     },
     /// Remove a client's entry and revoke what its tool holds (v0.7.0.1)
     Disconnect {
         /// The client, by id
         client: String,
+    },
+    /// Called by the hooks an assistant runs: a program reads it (hidden).
+    /// The client and the event are optional so that clap never refuses
+    /// the command: on `UserPromptSubmit` an exit 2 blocks the prompt.
+    #[command(hide = true)]
+    Hook {
+        /// The assistant: `claude-code`
+        client: Option<String>,
+        /// The event: `session-start` or `user-prompt-submit`
+        event: Option<String>,
+        /// The cells to index (comma-separated; the `default` cell)
+        #[arg(long, value_delimiter = ',', default_value = "default")]
+        cells: Vec<String>,
     },
     /// Update engramma itself with the release installer (v0.7.0.1)
     Self_ {
@@ -1127,6 +1145,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             client,
             cells,
             no_propose,
+            no_hooks,
             yes,
             dry_run,
             status,
@@ -1136,12 +1155,21 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 client,
                 cells,
                 no_propose: *no_propose,
+                no_hooks: *no_hooks,
                 yes: *yes,
                 dry_run: *dry_run,
                 status: *status,
             },
         ),
         Command::Disconnect { client } => connect::disconnect(cli, client),
+        Command::Hook {
+            client,
+            event,
+            cells,
+        } => {
+            hook::run(cli, client.as_deref(), event.as_deref(), cells);
+            Ok(())
+        }
         Command::Self_ { action } => match action {
             SelfAction::Update { check } => update::self_update(cli, *check),
         },

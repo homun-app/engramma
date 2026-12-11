@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Claude Code: the hooks.** `engramma connect` gives Claude Code two
+  hooks in `~/.claude/settings.json`, right after its entry and pointing
+  at the same memory, that keep Engramma in front of Claude's own file
+  memory. `SessionStart` puts in the context the rule (a fact to remember
+  goes to Engramma with `memory_propose`, never to the file memory) and an
+  index of the active notes — the notes of the project first, then the
+  most recent; 40 lines, 2000 characters; only the cells `mcp:claude-code`
+  may read. `UserPromptSubmit` adds a conditional reminder when a message
+  asks to remember, in it, en, fr, de, es and pt; the words of a session of
+  code (*save this file*, *don't forget the tests*, *note that this
+  fails*) add nothing. Both run `engramma hook claude-code <event>`, a
+  command a program reads (hidden): it never blocks Claude Code and never
+  writes — 23–25 ms on 2000 notes. `--no-hooks` connects the entry alone
+  and takes the hooks away, `disconnect` removes them, `connect --status`
+  says whether they are there; the hooks of the other plugins are never
+  touched. The `instructions` of an MCP server that accepts proposals say
+  where a «remember» goes. Docs: `docs/cli.md`, `docs/mcp.md`.
+
 ## [0.7.2-beta.1] - 2026-12-10
 
 For the beta developers — **Windows, inside WSL2**: the Linux binary runs

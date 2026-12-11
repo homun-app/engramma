@@ -124,8 +124,9 @@ fn config_says_no(text: Option<&str>) -> bool {
 /// MCP client over stdio or HTTP, a script with `--json`), the ones that do
 /// not end — `serve` and `app`, since a server never starts a check behind
 /// anybody's back, then `sync serve` and the mailbox — the review page, the
-/// update itself — and `connect --status`, which asks about the version in
-/// its own words.
+/// update itself — `connect --status`, which asks about the version in its
+/// own words, and the hooks of the assistants, which a program runs at the
+/// start of every session.
 fn carries(cli: &Cli) -> bool {
     !cli.json
         && !matches!(
@@ -140,6 +141,7 @@ fn carries(cli: &Cli) -> bool {
                     action: SyncAction::Serve { .. },
                 }
                 | Command::Connect { status: true, .. }
+                | Command::Hook { .. }
         )
 }
 
@@ -487,6 +489,24 @@ mod tests {
         assert!(carries(&cli(Command::Get {
             id: "01AAAAAAAAAAAAAAAAAAAAAAAA".into(),
         })));
+    }
+
+    /// A hook is read by a program — at the start of every session of an
+    /// assistant, before every prompt: never a byte is asked for behind its
+    /// back, and nothing is printed that is not the answer.
+    #[test]
+    fn a_hook_never_carries_the_notice() {
+        let cli = Command::Hook {
+            client: Some("claude-code".into()),
+            event: Some("session-start".into()),
+            cells: vec!["default".into()],
+        };
+        assert!(!carries(&Cli {
+            root: None,
+            cell: "default".into(),
+            json: false,
+            command: cli,
+        }));
     }
 
     #[test]

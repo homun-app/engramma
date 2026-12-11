@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::clients::Client;
 use super::detect::{Machine, tilde};
 use super::entry::{Entry, NAME, shell_word};
+use super::hooks;
 use super::identity::Identity;
 use super::plan::{Action, Written};
 
@@ -75,6 +76,55 @@ impl Outcome {
     }
 }
 
+/// The hooks of Claude Code in `~/.claude/settings.json` — what connect
+/// did with them, or would. Only that client has any.
+#[derive(Clone, Debug)]
+pub enum Hooks {
+    /// Would be written in this run: the entry is, or they are not the
+    /// ones of today.
+    Planned { file: PathBuf },
+    /// Already the ones connect writes today: nothing to do.
+    UpToDate { file: PathBuf },
+    /// Not written, and why — with the way by hand.
+    NotDone {
+        why: String,
+        by_hand: Option<String>,
+    },
+    /// Written: where, and the copy when the file was there.
+    Done {
+        file: PathBuf,
+        backup: Option<PathBuf>,
+    },
+    /// Their own question was answered no: the file stays as it is.
+    LeftAlone,
+    /// None is left — `--no-hooks`: where they were taken from, when some
+    /// were. Nothing is asked of them either when the entry is not
+    /// written: the hooks do not come without it.
+    Off {
+        file: Option<PathBuf>,
+        backup: Option<PathBuf>,
+    },
+}
+
+impl Hooks {
+    /// The word of the JSON.
+    fn result(&self) -> &'static str {
+        match self {
+            Hooks::Planned { .. } => "planned",
+            Hooks::UpToDate { .. } => "up-to-date",
+            Hooks::NotDone { .. } => "failed",
+            Hooks::Done { .. } => "written",
+            Hooks::LeftAlone => "left-alone",
+            Hooks::Off { .. } => "off",
+        }
+    }
+
+    /// Whether they would be written in this run.
+    pub fn to_write(&self) -> bool {
+        matches!(self, Hooks::Planned { .. })
+    }
+}
+
 /// One client of the report.
 pub struct Row {
     pub client: &'static Client,
@@ -102,6 +152,8 @@ pub struct Row {
     /// A dry run's own lines: the command that would run, the diff that
     /// would land.
     pub preview: Vec<String>,
+    /// The hooks of Claude Code; `None` for every other client.
+    pub hooks: Option<Hooks>,
 }
 
 impl Row {
@@ -112,6 +164,58 @@ impl Row {
             Action::Replace => "replace",
             Action::UpToDate => "up-to-date",
             Action::Refuse => "refuse",
+        }
+    }
+
+    /// The lines of the hooks of Claude Code, under its own: in the plan
+    /// (`plan`), or in the summary after the run.
+    fn hooks_lines(&self, m: &Machine, plan: bool) -> Vec<String> {
+        let Some(hooks) = &self.hooks else {
+            return Vec::new();
+        };
+        let events: Vec<&str> = hooks::EVENTS.iter().map(|event| event.name).collect();
+        match hooks {
+            Hooks::Planned { file } => vec![format!(
+                "    hooks: {} to write in {} — in force from the next session of {}",
+                events.join(", "),
+                tilde(file, m),
+                self.client.name
+            )],
+            Hooks::Done { file, backup } if !plan => vec![format!(
+                "  hooks: {} written in {}{} — in force from the next session of {}",
+                events.join(", "),
+                tilde(file, m),
+                backup
+                    .as_ref()
+                    .map(|b| format!(" (backup: {})", tilde(b, m)))
+                    .unwrap_or_default(),
+                self.client.name
+            )],
+            Hooks::NotDone { why, by_hand } if !plan => {
+                let mut out = vec![format!("  ✗ hooks not written: {why}")];
+                out.extend(
+                    by_hand
+                        .iter()
+                        .flat_map(|by_hand| by_hand.lines())
+                        .map(|line| format!("    {line}")),
+                );
+                out
+            }
+            Hooks::LeftAlone if !plan => vec!["  hooks left as they were".to_string()],
+            Hooks::Off {
+                file: Some(file),
+                backup,
+            } if !plan => vec![format!(
+                "  hooks removed from {}{} (`--no-hooks`: none is left)",
+                tilde(file, m),
+                backup
+                    .as_ref()
+                    .map(|b| format!(" (backup: {})", tilde(b, m)))
+                    .unwrap_or_default()
+            )],
+            // nothing to say: the hooks are as they should be, were not
+            // asked for, or are only planned — and the plan said it
+            _ => Vec::new(),
         }
     }
 }
@@ -226,6 +330,7 @@ impl Report {
                     }
                 }
             }
+            out.extend(row.hooks_lines(m, true));
         }
         out.extend(self.memory_lines());
         out
@@ -259,6 +364,35 @@ impl Report {
         ));
         out.extend(self.closed_lines());
         out
+    }
+
+    /// The hooks connect would write — said before the question that
+    /// covers them, like the memory and the replacements.
+    pub fn hooks_lines(&self, m: &Machine) -> Vec<String> {
+        self.rows
+            .iter()
+            .filter(|row| row.hooks.as_ref().is_some_and(Hooks::to_write))
+            .flat_map(|row| row.hooks_lines(m, true).into_iter())
+            .map(|line| line.trim_start().to_string())
+            .collect()
+    }
+
+    /// The hooks connect would write: none, or the ones of a client.
+    pub fn hooks_to_write(&self) -> Option<PathBuf> {
+        self.rows.iter().find_map(|row| match &row.hooks {
+            Some(Hooks::Planned { file }) => Some(file.clone()),
+            _ => None,
+        })
+    }
+
+    /// The hooks were asked for on their own and the answer was no: they
+    /// stay as they are.
+    pub fn leave_the_hooks(&mut self) {
+        for row in &mut self.rows {
+            if row.hooks.as_ref().is_some_and(Hooks::to_write) {
+                row.hooks = Some(Hooks::LeftAlone);
+            }
+        }
     }
 
     /// The entries connect would replace, old → new — before the question
@@ -385,6 +519,7 @@ impl Report {
                     }
                 }
             }
+            out.extend(row.hooks_lines(m, false));
             // the entries of this client that hide elsewhere, and win there
             if !row.shadows.is_empty() {
                 out.extend(shadow_lines(
@@ -458,7 +593,7 @@ impl Report {
                     Outcome::NotDone { why, by_hand, .. } => (Some(why.clone()), by_hand.clone()),
                     _ => (None, None),
                 };
-                json!({
+                let mut value = json!({
                     "id": row.client.id,
                     "name": row.client.name,
                     "selected": row.selected,
@@ -479,7 +614,38 @@ impl Report {
                     "restart": row.client.restart,
                     "error": error,
                     "by_hand": by_hand,
-                })
+                });
+                // the hooks of Claude Code: said for it alone, so the JSON
+                // of every other client is the one of always
+                if let Some(hooks) = &row.hooks {
+                    let shown = |file: &PathBuf| file.display().to_string();
+                    let (file, backup, error, by_hand) = match hooks {
+                        Hooks::Planned { file } | Hooks::UpToDate { file } => {
+                            (Some(shown(file)), None, None, None)
+                        }
+                        Hooks::Done { file, backup } => {
+                            (Some(shown(file)), backup.as_ref().map(shown), None, None)
+                        }
+                        Hooks::NotDone { why, by_hand } => {
+                            (None, None, Some(why.clone()), by_hand.clone())
+                        }
+                        Hooks::LeftAlone => (None, None, None, None),
+                        Hooks::Off { file, backup } => (
+                            file.as_ref().map(shown),
+                            backup.as_ref().map(shown),
+                            None,
+                            None,
+                        ),
+                    };
+                    value["hooks"] = json!({
+                        "result": hooks.result(),
+                        "file": file,
+                        "backup": backup,
+                        "error": error,
+                        "by_hand": by_hand,
+                    });
+                }
+                value
             })
             .collect();
         let policy: serde_json::Map<String, Value> = self
