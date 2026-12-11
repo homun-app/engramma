@@ -279,32 +279,80 @@ fn local_relay() -> String {
         .expect(/* loopback */ "the local relay's url")
 }
 
-/// The BINARY VARIANT that trusts the local relay's self-signed
-/// certificate (feature `test-relay`, never default): the production
-/// binary must not carry it, and this build lives in its own target dir.
-/// Built here, incrementally, once per machine.
-fn test_relay_bin() -> std::path::PathBuf {
-    // OUTSIDE the repo: the Linux round mounts the source read-only, and
-    // a target dir inside it cannot even be created there
-    let target = std::env::temp_dir().join("engramma-cli-relay");
-    let status = Command::new(env!("CARGO"))
-        .arg("build")
-        .arg("-p")
-        .arg("engramma-cli")
-        .arg("--bin")
-        .arg("engramma")
-        .arg("--features")
-        .arg("test-relay")
-        .arg("--offline")
+/// One nested build of the `engramma` binary, for the tests that need a
+/// feature set the outer `cargo test` cannot give (`CARGO_BIN_EXE_engramma`
+/// is built with the dev-dependencies' features unified in: not the
+/// production binary, and without `test-relay`).
+///
+/// Both variants share ONE target dir, `CARGO_TARGET_TMPDIR` (cargo's own
+/// scratch for integration tests, `<target>/tmp`): never `$TMPDIR`, which
+/// macOS empties file by file — it took `bindgen.rs` of `libsqlite3-sys`
+/// out from under a cache cargo still believed fresh — and which held two
+/// full dirs of their own (2–5 GB each, 187 MB left on the disk on
+/// 2026-12-11). The two feature sets share every crate that does not
+/// depend on `test-utils`; no debug info and no incremental state, which
+/// nobody reads in a binary only run and `strings`-ed. The uplifted
+/// `debug/engramma` is the same path for both, so each build is copied
+/// out to its own name under a lock: no ordering between the tests can
+/// make one judge the other's binary (the Linux round of v0.6.7).
+fn nested_bin(features: Option<&str>) -> std::path::PathBuf {
+    // built once per test process, one build at a time: the variants
+    // already copied out, by name
+    static BUILT: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut built_here = BUILT.lock().unwrap_or_else(|p| p.into_inner());
+    let variant = features.unwrap_or("plain");
+    let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("engramma-cli-nested");
+    let named = target.join(format!("engramma-{variant}"));
+    if built_here.contains(&named) {
+        return named;
+    }
+    let build = || {
+        let mut cmd = Command::new(env!("CARGO"));
+        cmd.args([
+            "build",
+            "-p",
+            "engramma-cli",
+            "--bin",
+            "engramma",
+            "--offline",
+        ])
         .arg("--target-dir")
         .arg(&target)
-        .status()
-        .expect(/* cargo */ "cargo build");
-    assert!(
-        status.success(),
-        "la build del binario test-relay è fallita"
-    );
-    target.join("debug").join("engramma")
+        .env("CARGO_PROFILE_DEV_DEBUG", "false")
+        .env("CARGO_INCREMENTAL", "0");
+        if let Some(f) = features {
+            cmd.arg("--features").arg(f);
+        }
+        cmd.status().expect(/* cargo */ "cargo build")
+    };
+    let mut status = build();
+    if !status.success() && target.exists() {
+        // a cache left half-written (a full disk, a killed run) fails
+        // forever: start it again once from nothing before giving up
+        eprintln!(
+            "build annidata fallita: rifaccio {} da zero",
+            target.display()
+        );
+        let _ = std::fs::remove_dir_all(&target);
+        status = build();
+    }
+    assert!(status.success(), "la build del binario {variant} è fallita");
+    let built = target.join("debug").join("engramma");
+    // a copy to a fresh file, then a rename: overwriting in place the
+    // binary another test's child is running gets that child killed on
+    // macOS (its code signature no longer matches the pages)
+    let fresh = target.join(format!("engramma-{variant}.{}", std::process::id()));
+    std::fs::copy(&built, &fresh).expect(/* just built */ "copy the binary");
+    std::fs::rename(&fresh, &named).expect(/* same dir */ "rename the binary");
+    built_here.push(named.clone());
+    named
+}
+
+/// The BINARY VARIANT that trusts the local relay's self-signed
+/// certificate (feature `test-relay`, never default): the production
+/// binary must not carry it. Built incrementally, once per machine.
+fn test_relay_bin() -> std::path::PathBuf {
+    nested_bin(Some("test-relay"))
 }
 
 /// Spawn the variant with stdin fed, watch stdout until a balanced JSON
@@ -550,34 +598,32 @@ fn no_relay_does_not_wait() {
 
 /// The production binary does NOT carry the test-relay feature: the
 /// reviewer's verification stays true after this change. The plain
-/// variant builds in its OWN target dir — reading the `test-relay` one
-/// (as this test did when it ran after the ticket tests) judged the
+/// variant is copied out to a name of its own — reading the `test-relay`
+/// one (as this test did when it ran after the ticket tests) judged the
 /// FEATURE binary and failed on ordering alone (found by the Linux
 /// round of v0.6.7: same container, same volume, green on v0.6.6 only
 /// because the order had been kinder).
+///
+/// The bytes are read here, not through `strings`: the name lives in the
+/// symbol table (`CaTlsConfig::insecure_skip_verify`), and Apple's
+/// `strings` reads a Mach-O by its sections — even with `-a` it never saw
+/// the name, so on macOS this test passed on the feature binary too. The
+/// positive control below keeps the check from going blind again.
 #[test]
 fn the_production_binary_has_no_test_utils() {
-    let target = std::env::temp_dir().join("engramma-cli-plain");
-    let status = Command::new(env!("CARGO"))
-        .arg("build")
-        .arg("-p")
-        .arg("engramma-cli")
-        .arg("--bin")
-        .arg("engramma")
-        .arg("--offline")
-        .arg("--target-dir")
-        .arg(&target)
-        .status()
-        .expect(/* cargo */ "cargo build");
-    assert!(status.success(), "la build del binario plain è fallita");
-    let plain = target.join("debug").join("engramma");
-    let out = Command::new("strings")
-        .arg(&plain)
-        .output()
-        .expect(/* strings */ "strings");
-    let text = String::from_utf8_lossy(&out.stdout);
+    const NEEDLE: &[u8] = b"insecure_skip_verify";
+    let carries = |bin: &std::path::Path| {
+        std::fs::read(bin)
+            .expect(/* just built */ "read the binary")
+            .windows(NEEDLE.len())
+            .any(|w| w == NEEDLE)
+    };
     assert!(
-        !text.contains("insecure_skip_verify"),
+        carries(&test_relay_bin()),
+        "il controllo è cieco: nemmeno il binario test-relay porta il nome"
+    );
+    assert!(
+        !carries(&nested_bin(None)),
         "il binario di produzione non deve fidarsi dei certificati autofirmati"
     );
 }
