@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.4-beta.1] - 2026-12-11
+
+For the beta developers — **a guided first run, and a clean way out**:
+`engramma setup` takes you from the install to a working memory, with the
+assistants connected and search by meaning on; `engramma self uninstall`
+takes everything away, and deletes your memory only on an explicit,
+informed choice. The short install on homun.app now ends in `setup`. The
+data format, the sync rules (`sync/13`), the MCP tools and the binding's
+API are those of 0.7.3-beta.1.
+
 ### Added
 
 - **`engramma setup`: the first run, guided.** One command that takes you
@@ -19,17 +29,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   takes the defaults, `--no-model` skips the model. The prompts and steps
   go through the `ui` module (the cliclack style of the `create-*`
   scaffolds), as `connect` now does too.
-- **`engramma self uninstall`: a clean way out.** First the plan, then one
-  confirmation; with `--yes` no question. It refuses while the app or the
+- **`engramma self uninstall`: a clean way out.** Every question first —
+  the plan, the model, the memory — and nothing is touched until the last
+  answer: Esc or Ctrl-C at any of them stops it all. With `--yes` no
+  question. It refuses while the app or the
   sync holds the memory, disconnects every assistant (whatever root its
   entry points at) and takes the hooks away, removes the search model, asks
   about the memory — which `--yes` alone never deletes, and which on a yes
   is shown first (one line a cell: notes, proposals waiting, last write; the
-  size; the other devices), offered an export, and guarded by typing
-  `delete` — and, last, removes the binary and its receipt (without a
+  size; the other devices), offered an export that runs before any other
+  act (into `~/engramma-export`, never over an earlier one), and guarded by
+  typing `delete` — and, last, removes the binary and its receipt (without a
   receipt, or with another binary's, the binary stays and the words say
   how to take it). `engramma update` and `engramma uninstall` are hidden
   aliases of the `self` forms.
+
+sync-rules: 13
 
 ## [0.7.3-beta.1] - 2026-12-11
 

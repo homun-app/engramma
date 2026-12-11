@@ -35,7 +35,7 @@ fn installed(m: &Machine) -> (PathBuf, PathBuf) {
             "provider": {"source": "cargo-dist", "version": "0.34.0"},
             "source": {"app_name": "engramma-cli", "name": "engramma", "owner": "homun-app",
                        "release_type": "github"},
-            "version": "0.7.3-beta.1",
+            "version": "0.7.4-beta.1",
             "modify_path": false,
         }))
         .unwrap(/* t */),
