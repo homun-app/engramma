@@ -316,7 +316,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         }
         ui::step(&report.summary_title(), &report.summary_lines(&machine));
         if let Some(restart) = report.restart_line() {
-            ui::outro(&[restart]);
+            ui::outro(&restart);
         }
     } else {
         // `--yes`: the flat lines of today, byte for byte

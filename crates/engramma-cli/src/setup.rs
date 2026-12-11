@@ -60,7 +60,7 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
             Ok(done) => done.report,
             Err(e) if e.message.contains("left the list") => {
                 // the person left the list: what is done stays, here is the way on
-                ui::outro(&["Run engramma setup to continue.".to_string()]);
+                ui::outro("Run engramma setup to continue.");
                 return Err(e);
             }
             Err(e) => return Err(e),
@@ -171,12 +171,13 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     } else {
         "not downloaded"
     };
-    let mut lines = vec![format!("Connected {n} · hooks {hooks} · model {model}")];
+    let title = format!("Connected {n} · hooks {hooks} · model {model}");
+    let mut lines = Vec::new();
     if let Some(restart) = report.restart_line() {
         lines.push(restart);
     }
-    lines.push("Try: engramma app".to_string());
-    ui::outro(&lines);
+    ui::step(&title, &lines);
+    ui::outro("Try: engramma app");
 
     Ok(())
 }
@@ -201,7 +202,7 @@ fn confirm(prompt: &str, help: &[String], default: bool) -> Result<bool, CliErro
     match ui::confirm(prompt, help, default) {
         Ok(Some(answer)) => Ok(answer),
         Ok(None) => {
-            ui::outro(&["Run engramma setup to continue.".to_string()]);
+            ui::outro("Run engramma setup to continue.");
             Err(CliError::usage(""))
         }
         Err(e) => Err(ask_error(e)),

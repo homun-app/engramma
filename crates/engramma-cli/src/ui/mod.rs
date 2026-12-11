@@ -75,11 +75,10 @@ pub fn warning(title: &str, lines: &[String]) {
     let _ = cliclack::log::warning(text);
 }
 
-/// The footer of a prompt sequence: `└  <lines>`.
-pub fn outro(lines: &[String]) {
-    let text = lines.join("\n");
-    if !text.is_empty() {
-        let _ = cliclack::outro(text);
+/// The footer of a prompt sequence: `└  <line>`.
+pub fn outro(line: &str) {
+    if !line.is_empty() {
+        let _ = cliclack::outro(line);
     }
 }
 
