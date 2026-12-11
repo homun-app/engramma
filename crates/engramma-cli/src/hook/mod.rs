@@ -8,7 +8,9 @@
 //!   the most recent ones. The memory is in the context from the first
 //!   prompt, as the file memory of Claude Code is.
 //! - `user-prompt-submit` answers a reminder ([`REMINDER`]) when the message
-//!   asks to remember ([`remember`]), and nothing when it does not.
+//!   asks to remember ([`remember`]), and nothing when it does not. The
+//!   reminder is conditional: it may be read in an instruction about the
+//!   work, and then Claude has to let it go.
 //!
 //! The event arrives on stdin as Claude Code writes it; the answer goes to
 //! stdout as Claude Code reads it, one JSON object:
@@ -43,8 +45,10 @@ Engramma is this user's shared memory, across assistants and people (MCP server 
 - To correct a fact listed below, propose with `supersedes` set to its id.
 - Before answering about the user's facts, look at the index below; use `memory_search` for anything not in it.";
 
-/// The reminder of `user-prompt-submit`.
-const REMINDER: &str = "The user is asking you to remember something: propose it to Engramma with memory_propose (server engramma), not to your file memory.";
+/// The reminder of `user-prompt-submit`. It is CONDITIONAL — a phrase that
+/// asks to remember can be read in an instruction about the work — so a
+/// false one costs a line Claude ignores, not a proposal.
+const REMINDER: &str = "If the user is asking you to remember a fact for later, propose it to Engramma with memory_propose (server engramma), not to your file memory. If it is only an instruction for the current task, ignore this note.";
 
 /// How what went wrong begins, on stderr.
 const SAID: &str = "engramma hook:";
@@ -401,7 +405,7 @@ mod tests {
     fn the_reminder_is_the_one_of_the_spec() {
         assert_eq!(
             REMINDER,
-            "The user is asking you to remember something: propose it to Engramma with memory_propose (server engramma), not to your file memory."
+            "If the user is asking you to remember a fact for later, propose it to Engramma with memory_propose (server engramma), not to your file memory. If it is only an instruction for the current task, ignore this note."
         );
     }
 

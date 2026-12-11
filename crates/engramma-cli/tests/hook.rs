@@ -31,7 +31,7 @@ const RULE: &str = "Engramma is this user's shared memory, across assistants and
                     - Before answering about the user's facts, look at the index below; use `memory_search` for anything not in it.";
 
 /// The reminder of `UserPromptSubmit`.
-const REMINDER: &str = "The user is asking you to remember something: propose it to Engramma with memory_propose (server engramma), not to your file memory.";
+const REMINDER: &str = "If the user is asking you to remember a fact for later, propose it to Engramma with memory_propose (server engramma), not to your file memory. If it is only an instruction for the current task, ignore this note.";
 
 /// What the hook says on stderr when something is wrong.
 const SAID: &str = "engramma hook:";
