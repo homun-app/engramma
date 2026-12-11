@@ -173,13 +173,17 @@ fn connect_uses_the_client_cli_with_argv() {
         m.args_of("codex"),
         [want(&["mcp", "add", "engramma", "--"], "codex")]
     );
-    assert_eq!(
-        m.args_of("gemini"),
-        [want(
-            &["mcp", "add", "--scope", "user", "engramma", "--"],
-            "gemini"
-        )]
-    );
+    // Gemini: the command before `--`, the args after it (its parser
+    // takes everything after `--` as args, the command included)
+    let mut gemini: Vec<String> = ["mcp", "add", "--scope", "user", "engramma"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    gemini.push(bin());
+    gemini.push("--".to_string());
+    gemini.extend(server_args());
+    gemini.extend(["--actor".to_string(), "gemini".to_string()]);
+    assert_eq!(m.args_of("gemini"), [gemini]);
     assert_eq!(
         m.args_of("opencode"),
         [want(

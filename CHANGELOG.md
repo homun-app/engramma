@@ -35,6 +35,14 @@ rules (`sync/13`), the MCP tools and the binding's API are those of
   touched. The `instructions` of an MCP server that accepts proposals say
   where a «remember» goes. Docs: `docs/cli.md`, `docs/mcp.md`.
 
+### Fixed
+
+- **`connect` reaches Gemini CLI again.** Today's `gemini mcp add` takes
+  everything after `--` as the server's args, the command included, and
+  stopped with «Not enough non-option arguments: got 1, need at least 2»;
+  the line «by hand» had the same fault. connect puts the command before
+  `--` now — a form an older Gemini reads the same.
+
 sync-rules: 13
 
 ## [0.7.2-beta.1] - 2026-12-10

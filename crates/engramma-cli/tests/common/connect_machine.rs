@@ -286,8 +286,27 @@ printf '\n' >> "$LOG"
 "#
         }
         Fake::Gemini => {
+            // the parser of today's Gemini (yargs with `populate--`): the
+            // two positionals, name and command, come BEFORE `--`; what
+            // follows it is the server's args. One positional short is the
+            // error the real CLI gives, and exit 1.
             r#"
-"mcp add")@AFTER_DASH@    command=$1; shift@JSON_ARRAY@
+"mcp add")
+    shift 2
+    n=0
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+        case "$1" in
+        --scope|-s) shift 2; continue ;;
+        esac
+        n=$((n + 1))
+        if [ $n -eq 1 ]; then name=$1; else command=$1; fi
+        shift
+    done
+    if [ $n -lt 2 ]; then
+        echo "Not enough non-option arguments: got $n, need at least 2" >&2
+        exit 1
+    fi
+    [ "$1" = "--" ] && shift@JSON_ARRAY@
     /bin/mkdir -p "$HOME/.gemini"
     printf '{"mcpServers":{"%s":{"command":"%s","args":%s,"env":{}}}}\n' "$name" "$command" "$list" > "$HOME/.gemini/settings.json"
     ;;

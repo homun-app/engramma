@@ -648,7 +648,7 @@ explain mcp:<client> <cell>` answers at once.
 | `cursor` | `~/.cursor/` | by connect, in the file | `~/.cursor/mcp.json` → `mcpServers` |
 | `vscode` | `code` in the `PATH`, when it is VS Code's own — Cursor installs a `code` of its own, and that one is not | `code --add-mcp '<json>'` | the user profile's `mcp.json` → `servers`; also `~/.copilot/mcp-config.json` → `mcpServers` |
 | `codex` | `codex` in the `PATH` | `codex mcp add engramma -- …` | `~/.codex/config.toml` → `[mcp_servers.engramma]` |
-| `gemini` | `~/.gemini/`, or `gemini` in the `PATH` | `gemini mcp add --scope user engramma -- …`, or by connect in the file when the CLI is not there | `~/.gemini/settings.json` → `mcpServers` |
+| `gemini` | `~/.gemini/`, or `gemini` in the `PATH` | `gemini mcp add --scope user engramma <engramma> -- mcp …`, or by connect in the file when the CLI is not there | `~/.gemini/settings.json` → `mcpServers` |
 | `opencode` | `opencode` in the `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
 
 The entry is

@@ -429,13 +429,23 @@ impl Client {
                 .into(),
             ];
         }
+        // Gemini's parser (yargs with `populate--`) takes everything after
+        // `--` as the server's args, the command included, and then misses
+        // its second positional: the command goes BEFORE `--` there. An
+        // older Gemini, without `populate--`, reads the same argv the same.
+        if self.writer == Writer::Gemini {
+            let head = ["mcp", "add", "--scope", "user", NAME];
+            let mut argv: Vec<OsString> = head.iter().map(OsString::from).collect();
+            argv.push(OsString::from(&entry.command));
+            argv.push("--".into());
+            argv.extend(entry.args.iter().map(OsString::from));
+            return argv;
+        }
         let head: &[&str] = match self.writer {
             Writer::Claude => &["mcp", "add", "--scope", "user", NAME, "--"],
             Writer::Codex => &["mcp", "add", NAME, "--"],
-            Writer::Gemini => &["mcp", "add", "--scope", "user", NAME, "--"],
             Writer::OpenCode => &["mcp", "add", "--global", NAME, "--"],
-            Writer::VsCode => &[], // returned above
-            Writer::File => &[],
+            Writer::Gemini | Writer::VsCode | Writer::File => &[], // returned above
         };
         let mut argv: Vec<OsString> = head.iter().map(OsString::from).collect();
         argv.extend(entry.command_line());
