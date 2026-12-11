@@ -1055,8 +1055,10 @@ is done and `Run engramma setup to continue.`
 
 ### `engramma self uninstall [--yes] [--delete-memory] [--keep-model]`
 
-Takes Engramma away, cleanly. First the plan, then one confirmation; with
-`--yes` no question. Then, in order:
+Takes Engramma away, cleanly. In a terminal every question comes first —
+the plan, the model, the memory — and nothing is touched until the last
+answer: Esc or Ctrl-C at any of them stops it all. With `--yes` no question.
+Then, in order:
 
 1. **The app or the sync**, running on the memory's root: said, and the
    command exits without touching anything.
@@ -1071,7 +1073,10 @@ Takes Engramma away, cleanly. First the plan, then one confirmation; with
    terminal it asks `Delete your memory too?`; on a yes it shows what this
    deletes (one line a cell: the notes, the proposals waiting, the last
    write; the size; the other devices it syncs with), offers an export, and
-   asks to type `delete`. Entries that pointed at other roots leave them
+   asks to type `delete`. The export, when chosen, is the first act of all:
+   every cell into `~/engramma-export/<cell>` (or `engramma-export-2`, `-3`…
+   when that folder is there), as `engramma export` writes it; if it fails,
+   the command stops and nothing is disconnected or deleted. Entries that pointed at other roots leave them
    untouched, named as `not touched`.
 5. **The binary and its receipt**, last. Without a receipt (exit 3) or with
    another binary's (exit 2) the binary stays — the rest is done, and the
