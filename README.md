@@ -53,7 +53,7 @@ came back.
 
 ## Status — a developer preview
 
-**Version `0.7.3-beta.1`.** A developer preview of the CLI, the MCP
+**Version `0.7.4-beta.1`.** A developer preview of the CLI, the MCP
 server and the app. The engine is stable enough to trust with real notes: the
 [data promise](#the-data-promise) is written down line by line, each line
 with the test that proves it.
@@ -71,7 +71,7 @@ Two steps.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.3-beta.1/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.4-beta.1/engramma-cli-installer.sh | sh
 ```
 
 **2. Set up** — it finds your assistants, creates your memory in
@@ -96,7 +96,7 @@ keeping; you decide with `engramma proposals` or on the local page
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.3-beta.1/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.4-beta.1/engramma-cli-installer.sh | sh
 ```
 
 It downloads the archive for your platform, checks its sha256, and puts the
@@ -120,7 +120,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.7.4 is out (you have 0.7.3-beta.1) — run: engramma self update
+engramma 0.7.5 is out (you have 0.7.4-beta.1) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
