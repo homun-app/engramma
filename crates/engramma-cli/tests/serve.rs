@@ -348,6 +348,21 @@ impl Server {
         stderr_of(&self.err)
     }
 
+    /// Its stderr once it says `expected`, within [`DEADLINE`] — or what
+    /// it said by then, for the failure to quote. A server still running
+    /// may be mid-line: its banner on stdout does not wait for stderr, and
+    /// one `eprintln!` can reach the file in more than one write.
+    fn stderr_says(&self, expected: &str) -> String {
+        let until = Instant::now() + DEADLINE;
+        loop {
+            let said = self.stderr();
+            if said == expected || Instant::now() >= until {
+                return said;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Make sure it serves: a stranger at the API gets the 401 of the
     /// fence and the gate.
     fn serving(&self) {
@@ -888,9 +903,10 @@ fn app_starts_a_server_when_none_is_alive() {
     assert_eq!(mode, 0o600);
     assert_eq!(found["pid"].as_u64(), Some(u64::from(server.pid)));
     assert_eq!(found["port"].as_u64(), Some(u64::from(server.port)));
+    let expected = app_said(&server.base);
     assert_eq!(
-        server.stderr(),
-        app_said(&server.base),
+        server.stderr_says(&expected),
+        expected,
         "what `app` says on stderr"
     );
 
