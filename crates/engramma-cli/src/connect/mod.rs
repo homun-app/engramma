@@ -793,28 +793,49 @@ impl From<AskError> for CliError {
     }
 }
 
-/// The list to tick: the assistants found, the ones already connected
-/// checked and locked. `Ok(None)`: the person left it.
-fn ask_list(seen: &[Seen], wanted: &Wanted) -> Result<Option<Vec<usize>>, AskError> {
-    let items: Vec<ui::Choice> = seen
-        .iter()
-        .map(|s| {
-            let action = s.action(wanted);
-            let (hint, locked) = match action {
-                Action::UpToDate => ("already connected".to_string(), true),
-                _ if s.client.restart => ("restart it after".to_string(), false),
-                Action::Refuse => ("its file is not plain JSON".to_string(), false),
-                _ => (String::new(), false),
-            };
-            ui::Choice {
-                label: s.client.name.to_string(),
-                hint: (!hint.is_empty()).then_some(hint),
-                picked: action != Action::UpToDate,
-                locked,
+/// The list to tick and the assistants already in place, split: the
+/// already-connected ones sit in a step before the list, never in it.
+fn choices(seen: &[Seen], wanted: &Wanted) -> (Vec<ui::Choice>, Vec<String>) {
+    let mut to_pick = Vec::new();
+    let mut already = Vec::new();
+    for s in seen {
+        match s.action(wanted) {
+            Action::UpToDate => already.push(s.client.name.to_string()),
+            action => {
+                let hint = match action {
+                    Action::Refuse => Some("its file is not plain JSON".to_string()),
+                    _ if s.client.restart => Some("restart it after".to_string()),
+                    _ => None,
+                };
+                to_pick.push(ui::Choice {
+                    label: s.client.name.to_string(),
+                    hint,
+                    picked: true,
+                });
             }
-        })
+        }
+    }
+    (to_pick, already)
+}
+
+/// The assistants: the already-connected step, then the list to tick.
+/// `Ok(None)`: the person left the list. The indices are into `seen`.
+fn ask_list(seen: &[Seen], wanted: &Wanted) -> Result<Option<Vec<usize>>, AskError> {
+    let (items, already) = choices(seen, wanted);
+    if !already.is_empty() {
+        ui::step("Already connected", &[already.join(", ")]);
+    }
+    if items.is_empty() {
+        // everything is in place: nothing to tick
+        return Ok(Some(Vec::new()));
+    }
+    let pickable: Vec<usize> = (0..seen.len())
+        .filter(|&i| seen[i].action(wanted) != Action::UpToDate)
         .collect();
-    ui::multiselect("Which assistants should use your memory?", &items)
+    match ui::multiselect("Which assistants should use your memory?", &items)? {
+        Some(picked) => Ok(Some(picked.into_iter().map(|p| pickable[p]).collect())),
+        None => Ok(None),
+    }
 }
 
 /// One question, with a default, and the lines that explain it under the
@@ -1375,5 +1396,52 @@ mod tests {
         let default = crate::default_root();
         assert_eq!(entry(None).root(), default);
         assert_eq!(points_at(&entry(None), &default), EntryRoot::Served);
+    }
+
+    /// The choices split the list to tick from the already-connected: three
+    /// clients, one of them in place, come back as two choices and one name.
+    #[test]
+    fn choices_split_the_list_from_the_already_connected() {
+        let w = Wanted {
+            bin: std::path::PathBuf::from("/bin/engramma"),
+            head: vec!["mcp".into()],
+            cells: vec!["default".into()],
+            propose: true,
+            distro: None,
+        };
+        let in_place = |id: &'static str| Current::Found {
+            entry: Some(w.entry_for(id)),
+            raw: json!({}),
+            at: std::path::PathBuf::from("/tmp/entry.json"),
+            container: Container::Json(&["mcpServers"]),
+        };
+        let seen = vec![
+            Seen {
+                client: Client::with_id("claude-code").unwrap(),
+                program: None,
+                current: Current::Missing,
+                shadows: Vec::new(),
+            },
+            Seen {
+                client: Client::with_id("cursor").unwrap(),
+                program: None,
+                current: Current::Missing,
+                shadows: Vec::new(),
+            },
+            Seen {
+                client: Client::with_id("zcode").unwrap(),
+                program: None,
+                current: in_place("zcode"),
+                shadows: Vec::new(),
+            },
+        ];
+        let (to_pick, already) = choices(&seen, &w);
+        assert_eq!(already, ["Z Code"], "already connected, on its own");
+        let labels: Vec<&str> = to_pick.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Claude Code", "Cursor"]);
+        assert!(
+            to_pick.iter().all(|c| c.picked),
+            "what is to do starts checked"
+        );
     }
 }

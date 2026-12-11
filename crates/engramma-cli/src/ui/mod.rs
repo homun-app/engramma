@@ -41,12 +41,10 @@ pub struct Choice {
     /// The name the person reads.
     pub label: String,
     /// The hint on the right, when the choice is the one under the cursor:
-    /// «restart it after», «already connected», nothing.
+    /// «restart it after», «its file is not plain JSON», nothing.
     pub hint: Option<String>,
     /// Whether it starts checked.
     pub picked: bool,
-    /// Already in place: it is shown checked and cannot be unchecked.
-    pub locked: bool,
 }
 
 /// The header of a prompt sequence: `┌  <title>`.
@@ -86,7 +84,7 @@ pub fn outro(lines: &[String]) {
 }
 
 /// The list to tick. The header says the keys. `Ok(None)`: the person left
-/// it (Esc or Ctrl-C). The indices come back, `locked` ones always picked.
+/// it (Esc or Ctrl-C).
 pub fn multiselect(prompt: &str, items: &[Choice]) -> Result<Option<Vec<usize>>, AskError> {
     let header = format!("{prompt}  space: pick · enter: confirm");
     let mut select = cliclack::multiselect(header);
@@ -96,22 +94,12 @@ pub fn multiselect(prompt: &str, items: &[Choice]) -> Result<Option<Vec<usize>>,
     let initial: Vec<usize> = items
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.picked || c.locked)
+        .filter(|(_, c)| c.picked)
         .map(|(i, _)| i)
         .collect();
     select = select.initial_values(initial).required(false);
     match select.interact() {
-        Ok(mut picked) => {
-            // a locked choice stays: what is in place cannot be un-chosen
-            for (i, c) in items.iter().enumerate() {
-                if c.locked && !picked.contains(&i) {
-                    picked.push(i);
-                }
-            }
-            picked.sort_unstable();
-            picked.dedup();
-            Ok(Some(picked))
-        }
+        Ok(picked) => Ok(Some(picked)),
         Err(e) if e.kind() == ErrorKind::Interrupted => Ok(None),
         Err(e) => Err(AskError::from_io(e)),
     }
