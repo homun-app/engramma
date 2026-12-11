@@ -149,6 +149,26 @@ enum Command {
         #[command(subcommand)]
         action: SelfAction,
     },
+    /// Alias of `self update` (hidden; the commands name the `self` form)
+    #[command(hide = true)]
+    Update {
+        /// Only say whether a newer version is out
+        #[arg(long)]
+        check: bool,
+    },
+    /// Alias of `self uninstall` (hidden; the commands name the `self` form)
+    #[command(hide = true)]
+    Uninstall {
+        /// No questions: the defaults
+        #[arg(long)]
+        yes: bool,
+        /// Delete the memory too
+        #[arg(long)]
+        delete_memory: bool,
+        /// Keep the search model
+        #[arg(long)]
+        keep_model: bool,
+    },
     /// Manage cells
     Cell {
         #[command(subcommand)]
@@ -519,6 +539,18 @@ enum SelfAction {
         /// newest, 10 when one is out
         #[arg(long)]
         check: bool,
+    },
+    /// Take Engramma away: the assistants, the model, the memory, the binary
+    Uninstall {
+        /// No questions: the defaults
+        #[arg(long)]
+        yes: bool,
+        /// Delete the memory too
+        #[arg(long)]
+        delete_memory: bool,
+        /// Keep the search model
+        #[arg(long)]
+        keep_model: bool,
     },
 }
 
@@ -1188,7 +1220,32 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         }
         Command::Self_ { action } => match action {
             SelfAction::Update { check } => update::self_update(cli, *check),
+            SelfAction::Uninstall {
+                yes,
+                delete_memory,
+                keep_model,
+            } => update::uninstall::self_uninstall(
+                cli,
+                &update::uninstall::UninstallArgs {
+                    yes: *yes,
+                    delete_memory: *delete_memory,
+                    keep_model: *keep_model,
+                },
+            ),
         },
+        Command::Update { check } => update::self_update(cli, *check),
+        Command::Uninstall {
+            yes,
+            delete_memory,
+            keep_model,
+        } => update::uninstall::self_uninstall(
+            cli,
+            &update::uninstall::UninstallArgs {
+                yes: *yes,
+                delete_memory: *delete_memory,
+                keep_model: *keep_model,
+            },
+        ),
         Command::Cell { action } => run_cell(cli, action),
         Command::Add {
             file,

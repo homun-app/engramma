@@ -424,6 +424,27 @@ pub(crate) fn detect_clients(machine: &Machine) -> Vec<Seen> {
         .collect()
 }
 
+/// Every client id, in the order of the table — for `self uninstall`, which
+/// disconnects them all.
+pub(crate) fn client_ids() -> Vec<&'static str> {
+    CLIENTS.iter().map(|c| c.id).collect()
+}
+
+/// The roots the connected entries point at, other than `root` — for
+/// `self uninstall`'s «not touched» lines.
+pub(crate) fn other_roots(machine: &Machine, root: &Path) -> Vec<String> {
+    let mut roots: Vec<String> = detect_clients(machine)
+        .iter()
+        .filter_map(|s| s.current.entry())
+        .map(|e| e.root())
+        .filter(|r| *r != detect::absolute(root))
+        .map(|r| r.display().to_string())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
 /// What the shared engine brings back: the report, and whether the root was
 /// born in this run.
 pub(crate) struct Assistants {
