@@ -15,6 +15,22 @@ Un **motore di memoria open source**, scritto in Rust, che:
 
 **Homun è il primo cliente del motore, non il suo padrone.** Il motore non sa niente di bot, chat o approvazioni: offre primitive. Le regole su cosa ricordare e quando le decide l'applicazione.
 
+### L'ecosistema: integrazioni diverse, una memoria sola (deciso il 2026-12-11)
+
+Engramma si presenta come un motore a sé, che fa parte dell'ecosistema Homun. I pezzi dell'ecosistema non si vincolano a vicenda: Engramma si usa da solo, e nessuno deve prendere tutto l'ecosistema per averne una parte.
+
+Le integrazioni **non sono simmetriche, e va bene così**. Homun usa Engramma come motore di memoria dentro il processo, con la binding (§ 8.4); Totum parla con `engramma serve` con la sua chiave (§ 14, decisione 25), e avrà un'integrazione sua anche con Homun. Sono integrazioni che un assistente collegato via MCP (§ 8.3) non ha. Il vincolo non riguarda la profondità dell'integrazione: riguarda **i dati e le loro garanzie**. Tre prove lo decidono, e ogni integrazione, presente o futura, deve superarle:
+
+1. **Una memoria sola.** Quello che Homun o Totum scrivono è una memoria di Engramma come le altre, in celle del formato di sempre (§ 4). La CLI, l'app e gli assistenti via MCP la aprono e la leggono **senza passare dall'host**, e non esiste un formato, un campo o una cella che solo l'host sa leggere.
+2. **Le stesse garanzie.** Un'integrazione profonda può essere più veloce o più ricca, ma non scavalca il registro (§ 4.3), la coda delle proposte e il revert (§ 8.5), né le concessioni (§ 8.7). L'host è un **attore dell'host** con i suoi permessi, non un super-utente: le sue operazioni firmano col suo nome, stanno nel registro, e la classe agente non ha mai `gestisci`.
+3. **Si esce con tutto.** Chi lascia Homun si porta via la memoria intera: le celle si aprono con la CLI sulla stessa radice, e `engramma export` ne fa note Markdown che si re-importano (`docs/compatibilita.md`). Nessuna nota, relazione o pezzo di storia resta prigioniero dell'host.
+
+**Dove si provano oggi.**
+- La prima e la terza in parte: i test della binding che aprono con la CLI una radice scritta dalla binding con l'attore `homun` (`crates/engramma-node/__test__/engine.test.js`, per esempio `propose() then decide() then compact() then purge(): the queue row survives whole`); l'export con `export_then_import_reproduces_state` (`crates/engramma-core/src/port.rs`).
+- La seconda: le tre regole fisse delle concessioni (§ 8.7) e, per l'host, `NOT_GRANTED: a host actor that holds nothing does not write; the owner does`.
+
+**Cosa manca.** Un test che le tenga **insieme**, dal punto di vista di chi esce. La binding scrive una radice con la forma di Homun (le celle `bot-<id>`, `utente` e `storia-<id>`, attori `homun:*`, una proposta decisa e una in coda); poi la CLI, senza la binding, cerca, legge lo storico, esporta e re-importa, e ritrova tutto. Finché quel test non c'è, le tre prove sono una regola di progetto e non ancora una proprietà verificata.
+
 ### Cosa NON fa
 - **Non decide cosa ricordare.** Estrarre i fatti da una conversazione è compito dell'applicazione, con il suo modello.
 - **Non chiama un LLM.** Calcola gli embedding con un modello piccolo e dedicato (§ 7), ma non genera testo.
