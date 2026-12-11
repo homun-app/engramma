@@ -321,6 +321,24 @@ fn user_prompt_submit_reminds_only_when_asked_to_remember() {
     assert_eq!(out.stdout, Vec::<u8>::new(), "nothing is printed");
     assert_eq!(out.stderr, Vec::<u8>::new(), "and nothing is wrong");
     assert!(!nowhere.exists(), "the hook wrote nothing anywhere");
+
+    // instructions about the work in hand, not facts to remember: nothing
+    for prompt in [
+        "Save this file and run the tests",
+        "Speichere die Datei",
+        "Don't forget to run clippy",
+        "Note that this fails on Linux",
+    ] {
+        let out = memory.hook(
+            Some(&nowhere),
+            "user-prompt-submit",
+            Some(&user_prompt(prompt)),
+            &project,
+            &[],
+        );
+        assert_eq!(out.status.code(), Some(0), "{prompt}");
+        assert_eq!(out.stdout, Vec::<u8>::new(), "no reminder for `{prompt}`");
+    }
 }
 
 /// Nothing blocks Claude Code: a root that is not there, a stdin that is
