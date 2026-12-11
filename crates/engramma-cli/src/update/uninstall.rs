@@ -36,16 +36,14 @@ pub struct MemorySummary {
 }
 
 /// `engramma self uninstall`.
+///
+/// Every question comes first, every act after: a Ctrl-C at any question
+/// leaves the computer as it was. The export, when chosen, is the first act,
+/// and the memory goes only if it succeeded.
 pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliError> {
     let root = crate::root(cli);
     let machine = connect::Machine::from_env();
     let interactive = !a.yes && connect::stdin_is_a_terminal();
-
-    // the plan, then one confirmation (`--yes` skips it)
-    let plan = plan_lines(a);
-    if interactive && !ask("Uninstall Engramma?", &plan, false)? {
-        return Ok(());
-    }
 
     // 1. the app or the sync, running on this root: refuse, touch nothing
     if let Some(serving) = crate::serve::discovery::live(&root) {
@@ -68,48 +66,36 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         ));
     }
 
-    // 2. disconnect every assistant, whatever root its entry points at
-    let other_roots = connect::other_roots(&machine, &root);
-    for id in connect::client_ids() {
-        match connect::disconnect(cli, id) {
-            Ok(()) => {}
-            Err(e) if e.code == 3 => {} // not on this computer
-            Err(e) => ui::warning(&format!("{id} was not disconnected"), &[e.message]),
-        }
+    // 2. the questions — nothing is touched until the last one is answered
+    let plan = plan_lines(a);
+    if interactive && !ask("Uninstall Engramma?", &plan, false)? {
+        return Ok(());
     }
-
-    // 3. the model
-    if !a.keep_model {
-        let remove = if interactive {
-            ask(
-                "Remove the search model?",
-                &[
-                    "It downloads again when needed.".to_string(),
-                    "Other programs that use Engramma, such as Homun, download it again \
-                     when they need it."
-                        .to_string(),
-                ],
-                true,
-            )?
-        } else {
-            true
-        };
-        if remove {
-            let model_root = engramma_embed::spec::model_root();
-            let _ = std::fs::remove_dir_all(&model_root);
-        }
-    }
-
-    // 4. the memory — one root alone
-    let mut memory_gone = false;
-    let delete = if a.delete_memory {
+    let remove_model = if a.keep_model {
+        false
+    } else if interactive {
+        ask(
+            "Remove the search model?",
+            &[
+                "It downloads again when needed.".to_string(),
+                "Other programs that use Engramma, such as Homun, download it again \
+                 when they need it."
+                    .to_string(),
+            ],
+            true,
+        )?
+    } else {
+        true
+    };
+    let mut delete_memory = if a.delete_memory {
         true
     } else if interactive {
         ask("Delete your memory too?", &[], false)?
     } else {
         false // `--yes` alone never deletes the memory
     };
-    if delete {
+    let mut export_to: Option<PathBuf> = None;
+    if delete_memory {
         let summary = MemorySummary::of(&root);
         let mut lines = summary_lines(&summary);
         if summary.other_devices > 0 {
@@ -120,121 +106,205 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
                 if summary.other_devices == 1 { "" } else { "s" }
             ));
         }
-        // the warning, before anything goes: what this deletes
         if interactive {
             let mut warning =
                 vec!["This deletes your memory, and it cannot be undone.".to_string()];
             warning.extend(lines.iter().cloned());
             ui::warning("This deletes your memory", &warning);
+            let dir = export_dir(&machine);
+            let shown = connect::tilde(&dir, &machine);
+            if ask(
+                "Export it first?",
+                &[format!("Into {shown}, one folder per cell, as Markdown.")],
+                true,
+            )? {
+                export_to = Some(dir);
+            }
+            delete_memory = match ui::typed("Type delete to delete your memory", "delete")
+                .map_err(uninstall_error)?
+            {
+                Some(word) => word,
+                None => return Err(interrupted()),
+            };
         } else {
             for line in &lines {
                 println!("{line}");
             }
         }
-        // export, then the word
-        if interactive
-            && ask(
-                "Export it first?",
-                &["engramma export ~/engramma-export".to_string()],
-                true,
-            )?
-        {
-            export_before_delete(cli, &root)?;
-        }
-        let word = if interactive {
-            ui::typed("Type delete to delete your memory", "delete").map_err(uninstall_error)?
-        } else {
-            true
-        };
-        if word {
-            std::fs::remove_dir_all(&root)
-                .map_err(|e| CliError::internal(format!("{}: {e}", root.display())))?;
-            memory_gone = true;
+    }
+
+    // 3. the export, first of the acts: if it fails, nothing else happens
+    if let Some(dir) = &export_to {
+        let written = export_cells(&root, dir)?;
+        let line = format!(
+            "Exported {written} note{} to {}",
+            if written == 1 { "" } else { "s" },
+            connect::tilde(dir, &machine)
+        );
+        ui::step(&line, &[]);
+    }
+
+    // 4. disconnect every assistant, whatever root its entry points at
+    let other_roots = connect::other_roots(&machine, &root);
+    for id in connect::client_ids() {
+        match connect::disconnect(cli, id) {
+            Ok(()) => {}
+            Err(e) if e.code == 3 => {} // not on this computer
+            Err(e) => ui::warning(&format!("{id} was not disconnected"), &[e.message]),
         }
     }
-    if !memory_gone && !delete {
-        // the memory stays: say where
+
+    // 5. the model
+    if remove_model {
+        let model_root = engramma_embed::spec::model_root();
+        if model_root.exists() {
+            std::fs::remove_dir_all(&model_root)
+                .map_err(|e| CliError::internal(format!("{}: {e}", model_root.display())))?;
+        }
+    }
+
+    // 6. the memory — this root alone
+    let mut memory_gone = false;
+    if delete_memory {
+        std::fs::remove_dir_all(&root)
+            .map_err(|e| CliError::internal(format!("{}: {e}", root.display())))?;
+        memory_gone = true;
+    } else {
         let line = format!(
             "Your memory stays at {} — a future install finds it again.",
             connect::tilde(&root, &machine)
         );
-        if interactive {
-            ui::step(&line, &[]);
-        } else {
-            println!("{line}");
-        }
+        say(interactive, &line);
     }
-    if !other_roots.is_empty() {
-        for other in &other_roots {
-            let line = format!("not touched: {other} — engramma --root {other} self uninstall");
-            if interactive {
-                ui::step(&line, &[]);
-            } else {
-                println!("{line}");
-            }
-        }
+    for other in &other_roots {
+        say(
+            interactive,
+            &format!("not touched: {other} — engramma --root {other} self uninstall"),
+        );
     }
 
-    // 5. the binary and the receipt, last
-    remove_binary_and_receipt()?;
+    // 7. the binary and the receipt, last; when it stays, the outro still
+    // says what went, and the error says why the binary did not
+    let binary = remove_binary_and_receipt();
 
-    // 6. the outro
-    let done = vec![format!(
-        "Removed: the assistants, the hooks{} · the binary",
-        if memory_gone {
-            ", the model, the memory"
-        } else {
-            ", the model"
-        }
-    )];
+    // 8. the outro: what went, as it went
+    let mut gone = vec!["the assistants and their hooks"];
+    if remove_model {
+        gone.push("the model");
+    }
+    if memory_gone {
+        gone.push("the memory");
+    }
+    if binary.is_ok() {
+        gone.push("the binary");
+    }
+    let done = format!("Removed: {}", gone.join(", "));
     if interactive {
-        ui::outro(&done.join("\n"));
+        ui::outro(&done);
     } else {
-        for line in &done {
-            println!("{line}");
-        }
+        println!("{done}");
     }
+    binary
+}
 
-    Ok(())
+/// One line: a step in the terminal, a plain line otherwise.
+fn say(interactive: bool, line: &str) {
+    if interactive {
+        ui::step(line, &[]);
+    } else {
+        println!("{line}");
+    }
 }
 
 /// The plan, in the lines of the one confirmation.
 fn plan_lines(a: &UninstallArgs) -> Vec<String> {
-    let mut plan = vec![
-        "Disconnect every assistant and take the hooks away.".to_string(),
-        "Remove the search model.".to_string(),
-    ];
+    let mut plan = vec!["Disconnect every assistant and take the hooks away.".to_string()];
+    if !a.keep_model {
+        plan.push("Remove the search model.".to_string());
+    }
     if a.delete_memory {
         plan.push("Delete your memory.".to_string());
     } else {
-        plan.push("Your memory stays.".to_string());
+        plan.push("Your memory stays, unless you choose otherwise.".to_string());
     }
     plan.push("Remove the binary and its install receipt.".to_string());
     plan
 }
 
-/// One question; Esc and Ctrl-C are a no.
+/// One question. Esc and Ctrl-C stop the whole uninstall: nothing is
+/// touched before the last answer.
 fn ask(prompt: &str, help: &[String], default: bool) -> Result<bool, CliError> {
     match ui::confirm(prompt, help, default) {
         Ok(Some(answer)) => Ok(answer),
-        Ok(None) => Ok(false),
+        Ok(None) => Err(interrupted()),
         Err(e) => Err(uninstall_error(e)),
     }
+}
+
+fn interrupted() -> CliError {
+    CliError::usage("nothing was touched: interrupted")
 }
 
 /// A terminal error of `self uninstall`, in its own words.
 fn uninstall_error(e: ui::AskError) -> CliError {
     match e {
         ui::AskError::NoTerminal => CliError::usage("no terminal to ask on: run again with --yes"),
-        ui::AskError::Interrupted => CliError::usage("nothing was touched: interrupted"),
+        ui::AskError::Interrupted => interrupted(),
         ui::AskError::Other(e) => CliError::internal(format!("the terminal: {e}")),
     }
 }
 
-/// The export, run before the memory goes.
-fn export_before_delete(cli: &crate::Cli, root: &Path) -> Result<(), CliError> {
-    let _ = (cli, root);
-    Ok(())
+/// Where the export goes: `~/engramma-export`, or `-2`, `-3`… when that
+/// folder is already there — an earlier export is never written over.
+fn export_dir(machine: &connect::Machine) -> PathBuf {
+    let home = machine.home.clone().unwrap_or_else(|| PathBuf::from("."));
+    let first = home.join("engramma-export");
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|n| home.join(format!("engramma-export-{n}")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
+}
+
+/// Export every cell of the root into `<dir>/<cell>`. Any error — a cell
+/// that does not open, a note that is not written — fails the whole export,
+/// so the memory is not deleted on a partial copy. Returns the notes written.
+fn export_cells(root: &Path, dir: &Path) -> Result<usize, CliError> {
+    let failed = |what: String| {
+        CliError::internal(format!(
+            "the export failed ({what}): nothing was deleted or disconnected"
+        ))
+    };
+    let mut written = 0;
+    for name in cell_names(root) {
+        let path = root.join("cells").join(format!("{name}.sqlite"));
+        let cell = crate::open_cell_armed(&path).map_err(|e| failed(e.message))?;
+        let s = engramma_core::port::export(&cell, &dir.join(&name))
+            .map_err(|e| failed(format!("{name}: {e}")))?;
+        if let Some(first) = s.errors.first() {
+            return Err(failed(format!("{name}: {first}")));
+        }
+        written += s.written;
+    }
+    Ok(written)
+}
+
+/// The cell names of a root, from `<root>/cells/*.sqlite`, sorted.
+fn cell_names(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root.join("cells")) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".sqlite").map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 /// Whether another process holds `<root>/sync.lock`.
@@ -337,8 +407,17 @@ fn summary_lines(s: &MemorySummary) -> Vec<String> {
             line
         })
         .collect();
-    out.push(format!("{} MB on disk", s.bytes / 1_000_000));
+    out.push(format!("{} on disk", size(s.bytes)));
     out
+}
+
+/// A size in words: KB under one MB, whole MB from there.
+fn size(bytes: u64) -> String {
+    if bytes < 1_000_000 {
+        format!("{} KB", bytes.div_ceil(1_000).max(1))
+    } else {
+        format!("{} MB", bytes / 1_000_000)
+    }
 }
 
 impl MemorySummary {
@@ -359,18 +438,7 @@ impl MemorySummary {
 fn cells_of(root: &Path) -> Vec<CellSummary> {
     let mut out = Vec::new();
     let dir = root.join("cells");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return out;
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.strip_suffix(".sqlite").map(str::to_string)
-        })
-        .collect();
-    names.sort();
-    for name in names {
+    for name in cell_names(root) {
         let path = dir.join(format!("{name}.sqlite"));
         let Ok(cell) = crate::open_cell_armed(&path) else {
             continue;
@@ -463,5 +531,63 @@ mod tests {
         let lines = summary_lines(&summary);
         assert_eq!(lines[0], "default  3 notes · 1 waiting");
         assert_eq!(lines[1], "1 MB on disk");
+    }
+
+    #[test]
+    fn a_small_memory_is_not_zero_mb() {
+        assert_eq!(super::size(0), "1 KB");
+        assert_eq!(super::size(48_213), "49 KB");
+        assert_eq!(super::size(2_400_000), "2 MB");
+    }
+
+    #[test]
+    fn export_cells_writes_every_note_before_anything_goes() {
+        use engramma_core::format::{At, NoteType};
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* test-only */);
+        let root = tmp.path().join("root");
+        std::fs::create_dir_all(root.join("cells")).unwrap(/* test-only */);
+        let cell = engramma_core::Cell::create_unjudged(
+            &root.join("cells").join("default.sqlite"),
+            "default",
+            "t",
+        )
+        .unwrap(/* test-only */);
+        let note = crate::build_note(
+            engramma_core::id::new_ulid().unwrap(/* test-only */),
+            At(time::OffsetDateTime::now_utc()),
+            "the boiler is serviced in March".into(),
+            NoteType::Fact,
+            None,
+            Vec::new(),
+            None,
+            None,
+            "t",
+            engramma_core::Confidence::Stated,
+        );
+        cell.put_note(&note, "t").unwrap(/* test-only */);
+        drop(cell);
+        let out = tmp.path().join("engramma-export");
+        let written = super::export_cells(&root, &out).unwrap(/* test-only */);
+        assert_eq!(written, 1);
+        let files: Vec<_> = walkdir(&out.join("default"));
+        assert_eq!(files.len(), 1, "{files:?}");
+        let text = std::fs::read_to_string(&files[0]).unwrap(/* test-only */);
+        assert!(text.contains("the boiler is serviced in March"), "{text}");
+    }
+
+    fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walkdir(&p));
+            } else if p.extension().is_some_and(|x| x == "md") {
+                out.push(p);
+            }
+        }
+        out
     }
 }

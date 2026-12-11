@@ -165,16 +165,15 @@ impl Progress {
     }
 }
 
-/// Ask for a word, typed in full. `Ok(true)` only when the person wrote
-/// exactly `word` (spaces at the ends ignored, case matters). `Ok(false)`:
-/// anything else — Esc and Ctrl-C included.
-// v0.7.4: `self uninstall` asks for `delete` — the tappa after the next.
-#[allow(dead_code)]
-pub fn typed(prompt: &str, word: &str) -> Result<bool, AskError> {
+/// Ask for a word, typed in full. `Ok(Some(true))` only when the person
+/// wrote exactly `word` (spaces at the ends ignored, case matters);
+/// `Ok(Some(false))` for anything else they wrote; `Ok(None)` for Esc and
+/// Ctrl-C, as [`confirm`] does.
+pub fn typed(prompt: &str, word: &str) -> Result<Option<bool>, AskError> {
     let mut input = cliclack::input(prompt);
     match input.interact::<String>() {
-        Ok(answer) => Ok(same_word(&answer, word)),
-        Err(e) if e.kind() == ErrorKind::Interrupted => Ok(false),
+        Ok(answer) => Ok(Some(same_word(&answer, word))),
+        Err(e) if e.kind() == ErrorKind::Interrupted => Ok(None),
         Err(e) => Err(AskError::from_io(e)),
     }
 }
