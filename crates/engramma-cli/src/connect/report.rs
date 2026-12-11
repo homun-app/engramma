@@ -630,6 +630,14 @@ impl Report {
         }
     }
 
+    /// Whether `client` ended the run connected — its entry is written, or
+    /// already was the one of today.
+    pub fn connected(&self, client: &str) -> bool {
+        self.rows.iter().any(|r| {
+            r.client.id == client && matches!(r.outcome, Outcome::Done(_) | Outcome::UpToDate)
+        })
+    }
+
     /// The count: connected, replaced, already up to date, not connected.
     pub fn counts(&self) -> (usize, usize, usize, usize) {
         let mut counts = (0, 0, 0, 0);

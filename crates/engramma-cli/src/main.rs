@@ -11,6 +11,7 @@ mod output;
 mod platform;
 mod review;
 mod serve;
+mod setup;
 mod synccli;
 mod ui;
 mod update;
@@ -82,10 +83,23 @@ struct Cli {
     command: Command,
 }
 
+/// The flags of `engramma setup`.
+#[derive(clap::Args)]
+pub(crate) struct SetupArgs {
+    /// The default answers, without questions (for scripts)
+    #[arg(long)]
+    yes: bool,
+    /// Skip the search model
+    #[arg(long)]
+    no_model: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Create the data root and the default cell
     Init,
+    /// Set up Engramma: your memory, your assistants, the search model
+    Setup(SetupArgs),
     /// Find the MCP clients on this computer and connect them, each with its
     /// own identity of tool (v0.7.0.1)
     Connect {
@@ -906,7 +920,7 @@ fn home_root() -> Option<PathBuf> {
 /// Create the data root and the `default` cell — what `engramma init`
 /// does, and what `connect` does when it finds no root (v0.7.0.1).
 /// Idempotent: what is there stays. Back comes the root.
-fn init_root(cli: &Cli) -> Result<PathBuf, CliError> {
+pub(crate) fn init_root(cli: &Cli) -> Result<PathBuf, CliError> {
     let r = root(cli);
     std::fs::create_dir_all(cells_dir(&r))?;
     // v0.7.0: the grants registry is born with the root — the first
@@ -944,7 +958,7 @@ fn cell_path(cli: &Cli, name: &str) -> Result<PathBuf, CliError> {
     Ok(cells_dir(&root(cli)).join(format!("{name}.sqlite")))
 }
 
-fn open_cell(cli: &Cli) -> Result<Cell, CliError> {
+pub(crate) fn open_cell(cli: &Cli) -> Result<Cell, CliError> {
     let path = cell_path(cli, &cli.cell)?;
     let cell = open_cell_armed(&path)?;
     Ok(cell)
@@ -1142,6 +1156,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             }
             Ok(())
         }
+        Command::Setup(a) => setup::run(cli, a),
         Command::Connect {
             client,
             cells,
@@ -3166,7 +3181,7 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
             let report = engramma_embed::pull::pull(
                 &model_root,
                 &spec,
-                None,
+                model_base().as_deref(),
                 std::time::Duration::from_secs(600),
             )
             .map_err(|e| CliError::internal(e.to_string()))?;
@@ -3186,58 +3201,73 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
             Ok(())
         }
         ModelAction::Use { id } => {
-            let (spec, _dir) = engramma_embed::spec::resolve(&model_root, id)
-                .map_err(|e| CliError::usage(e.to_string()))?;
             let cell = open_cell(cli)?;
-            cell.add_model(&spec.model_id(), spec.dim)?;
-            // The configuration follows the choice: <root>/config.json now
-            // embeds with this model (remote embedders are configured by
-            // writing the file by hand, see docs/cli.md).
-            // v0.7.0.1: surgically — the file is the root's and says more
-            // than the embedder now (`update_check`): what else is written
-            // there stays, and a file that is not plain JSON is left as it
-            // is (said), never written over.
-            let cfg_path = root(cli).join("config.json");
-            let cfg = engramma_embed::config::EmbedderConfig {
-                kind: "builtin".into(),
-                model: spec.id.clone(),
-                url: None,
-                token_env: None,
-                dim: None,
-                max_tokens: None,
-            };
-            let shown = cfg_path.display().to_string();
-            let mut doc = connect::jsonfile::JsonFile::load(&cfg_path).map_err(|e| match e {
-                connect::jsonfile::ReadError::Io(e) => CliError::internal(format!("{shown}: {e}")),
-                other => CliError::usage(format!(
-                    "{shown} is {other}: take your notes out of it by hand, then `engramma \
-                     model use` again — nothing was written"
-                )),
-            })?;
-            doc.set(
-                &[],
-                "embedder",
-                serde_json::to_value(&cfg).unwrap_or_default(),
-            )
-            .map_err(|e| CliError::usage(format!("{shown} is not a configuration: {e}")))?;
-            doc.write()?;
+            let (model, cfg_path) = use_model(cli, &cell, id)?;
             if cli.json {
                 print_json(&serde_json::json!({
-                    "model": spec.model_id(),
+                    "model": model,
                     "state": "building",
                     "config": cfg_path.display().to_string(),
                 }));
             } else {
                 println!(
-                    "model {} is building (config in {}): `engramma embed` fills it, \
+                    "model {model} is building (config in {}): `engramma embed` fills it, \
                      the search goes on with the current model",
-                    spec.model_id(),
                     cfg_path.display()
                 );
             }
             Ok(())
         }
     }
+}
+
+/// Set the cell's embedding model to `id` — the operation of
+/// `engramma model use`, shared with `setup`. Back comes the model id and
+/// the configuration file, for the words of the command.
+pub(crate) fn use_model(cli: &Cli, cell: &Cell, id: &str) -> Result<(String, PathBuf), CliError> {
+    let model_root = engramma_embed::spec::model_root();
+    let (spec, _dir) = engramma_embed::spec::resolve(&model_root, id)
+        .map_err(|e| CliError::usage(e.to_string()))?;
+    cell.add_model(&spec.model_id(), spec.dim)?;
+    // The configuration follows the choice: <root>/config.json now embeds
+    // with this model (remote embedders are configured by writing the file
+    // by hand, see docs/cli.md). v0.7.0.1: surgically — the file is the
+    // root's and says more than the embedder now (`update_check`): what else
+    // is written there stays, and a file that is not plain JSON is left as
+    // it is (said), never written over.
+    let cfg_path = root(cli).join("config.json");
+    let cfg = engramma_embed::config::EmbedderConfig {
+        kind: "builtin".into(),
+        model: spec.id.clone(),
+        url: None,
+        token_env: None,
+        dim: None,
+        max_tokens: None,
+    };
+    let shown = cfg_path.display().to_string();
+    let mut doc = connect::jsonfile::JsonFile::load(&cfg_path).map_err(|e| match e {
+        connect::jsonfile::ReadError::Io(e) => CliError::internal(format!("{shown}: {e}")),
+        other => CliError::usage(format!(
+            "{shown} is {other}: take your notes out of it by hand, then `engramma \
+             model use` again — nothing was written"
+        )),
+    })?;
+    doc.set(
+        &[],
+        "embedder",
+        serde_json::to_value(&cfg).unwrap_or_default(),
+    )
+    .map_err(|e| CliError::usage(format!("{shown} is not a configuration: {e}")))?;
+    doc.write()?;
+    Ok((spec.model_id(), cfg_path))
+}
+
+/// The base of the model downloads: `ENGRAMMA_MODEL_BASE` when set (the
+/// tests point it at a local server), else the Hugging Face host.
+pub(crate) fn model_base() -> Option<String> {
+    std::env::var("ENGRAMMA_MODEL_BASE")
+        .ok()
+        .filter(|b| !b.is_empty())
 }
 
 /// Parse `--fusion`: `rrf`, or the convex combination as
