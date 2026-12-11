@@ -11,10 +11,6 @@
 //! `Ok(None)` (or `Ok(false)` for [`typed`]), never a panic, and cliclack
 //! puts the terminal back before it returns.
 
-// The tappa after this one wires `connect` to these prompts; until then
-// most of them are not called.
-#![allow(dead_code)]
-
 use std::io::ErrorKind;
 
 /// What went wrong with a question.

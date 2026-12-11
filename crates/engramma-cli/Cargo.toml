@@ -30,18 +30,17 @@ axum.workspace = true
 blake3.workspace = true
 ring.workspace = true
 serde.workspace = true
-# v0.7.0.1: the list to tick of `engramma connect` — and nothing more (no
-# editor, no password, no fuzzy matcher). `console`, its terminal, honours
-# NO_COLOR, CLICOLOR=0, TERM=dumb and a redirected output by itself, and
-# reads the keys from stdin when it is a terminal: no /dev/tty, no raw mode
-# on the controlling terminal. (v0.7.4 (P1): connect moves to cliclack in
-# the tappa after this one, and dialoguer goes with it.)
-dialoguer = { version = "0.12", default-features = false }
 # v0.7.4 (P1): the prompts and the steps of `connect`, `setup` and
 # `self uninstall` — the clack style of the create-* scaffolds (cliclack).
 # `console`, its terminal, honours NO_COLOR, CLICOLOR=0, TERM=dumb and a
 # redirected output by itself, and reads the keys from stdin when it is a
-# terminal: no /dev/tty, no raw mode on the controlling terminal.
+# terminal: no /dev/tty, no raw mode on the controlling terminal. (The
+# comment above dialoguer held the same reasons; cliclack wins because it
+# draws the steps, the keys and the summary in the clack style the design
+# chose.) It brings into the lock indicatif (with unit-prefix), textwrap
+# (with smawk), and the icu_segmenter/icu_locale_fallback crates textwrap's
+# `unicode-linebreak` wants; console, once_cell, strsim and zeroize were
+# there. dialoguer and shell-words leave the lock.
 cliclack = "0.5"
 # v0.7.0.1: `connect` READS Codex's config.toml. Already in the lock
 # (iroh-relay); parse and serde only.

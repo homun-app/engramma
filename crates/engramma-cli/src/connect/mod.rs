@@ -44,15 +44,13 @@ mod report;
 mod tomlfile;
 
 use std::collections::BTreeSet;
-use std::io::ErrorKind;
 use std::path::Path;
 
-use dialoguer::{Confirm, MultiSelect, theme::ColorfulTheme};
 use serde_json::{Value, json};
 
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
-use crate::ui::AskError;
+use crate::ui::{self, AskError};
 use clients::{CLIENTS, Client, Container};
 // v0.7.1: the app's assistants route reads the computer through the same machine
 pub(crate) use detect::Machine;
@@ -318,27 +316,22 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
             // everything is as it should be — save, maybe, the hooks of an
             // entry that is already there: they are asked for on their own
             if let Some(file) = report.hooks_to_write() {
-                for line in report.hooks_lines(&machine) {
-                    println!("{line}");
-                }
                 let name = Client::with_id(hooks::CLIENT).map_or(hooks::CLIENT, |c| c.name);
+                let help = report.hooks_lines(&machine);
                 if !ask(
                     &format!("Write the hooks of {name} in {}?", tilde(&file, &machine)),
+                    &help,
                     true,
                 )? {
                     report.leave_the_hooks();
                 }
             }
         } else {
-            for line in report.memory_lines() {
-                println!("{line}");
-            }
-            for line in report.replace_lines() {
-                println!("{line}");
-            }
-            for line in report.hooks_lines(&machine) {
-                println!("{line}");
-            }
+            // the memory and the plan, as the lines that explain the one
+            // question
+            let mut help = report.memory_help();
+            help.extend(report.replace_lines());
+            help.extend(report.hooks_lines(&machine));
             let n = chosen.len();
             let r = chosen
                 .iter()
@@ -352,17 +345,28 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
             } else {
                 format!("Connect {n}?")
             };
-            if !ask(&prompt, true)? {
+            if !ask(&prompt, &help, true)? {
                 return Err(CliError::usage("nothing was written: you declined"));
             }
             for &i in &chosen {
-                if seen[i].action(&wanted) == Action::Replace
-                    && !ask(
+                if seen[i].action(&wanted) == Action::Replace {
+                    let help = vec![
+                        format!(
+                            "now: {}",
+                            seen[i]
+                                .current
+                                .show()
+                                .unwrap_or_else(|| "(something else under the name)".to_string())
+                        ),
+                        format!("new: {}", wanted.entry_for(seen[i].client.id).show()),
+                    ];
+                    if !ask(
                         &format!("Replace the `{NAME}` entry of {}?", seen[i].client.name),
+                        &help,
                         false,
-                    )?
-                {
-                    declined.insert(i);
+                    )? {
+                        declined.insert(i);
+                    }
                 }
             }
         }
@@ -383,12 +387,18 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     let writing_any = chosen.iter().any(|&i| !declined.contains(&i));
     let mut open_asked = false;
     if interactive && !root_missing && writing_any && !closed.is_empty() {
-        println!(
-            "The assistants may propose, and {} takes no proposal yet (policy write: off): \
-             every proposal waits for you once it is open.",
-            closed.join(", ")
-        );
-        open_asked = ask(&format!("Open {} to proposals?", closed.join(", ")), true)?;
+        let help = vec![
+            format!(
+                "{} takes no proposal yet (policy write: off).",
+                closed.join(", ")
+            ),
+            "every proposal waits for you once it is open.".to_string(),
+        ];
+        open_asked = ask(
+            &format!("Open {} to proposals?", closed.join(", ")),
+            &help,
+            true,
+        )?;
     }
 
     // 3. the root, now that something is written
@@ -522,14 +532,46 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     // 5. the summary
     if cli.json {
         crate::print_json(&report.json());
+    } else if interactive {
+        // the cliclack summary: the memory, a line a client, who to restart
+        if created_root {
+            ui::step(
+                &format!("Your memory · {}  (new)", tilde(&root, &machine)),
+                &[
+                    "Notes live here, on this computer.".to_string(),
+                    "Assistants read them and propose new ones; you decide what stays.".to_string(),
+                ],
+            );
+        } else {
+            let mem = report.memory_help();
+            if let Some((title, rest)) = mem.split_first() {
+                ui::step(title, rest);
+            }
+        }
+        if !report.opened.is_empty() {
+            ui::step(
+                "Proposals on",
+                &["every proposal waits for you".to_string()],
+            );
+        } else if report.propose && !report.closed.is_empty() {
+            ui::warning(
+                &report::refuses_line(report.root_flag.as_deref(), &report.closed),
+                &[],
+            );
+        }
+        ui::step(&report.count_line(), &report.summary_lines(&machine));
+        if let Some(restart) = report.restart_line() {
+            ui::outro(&[restart]);
+        }
     } else {
+        // `--yes`: the flat lines of today, byte for byte
         if created_root {
             println!(
                 "The data root {} was not there: created it as `engramma init` does.",
                 tilde(&root, &machine)
             );
         }
-        for line in report.summary_lines(&machine) {
+        for line in report.flat_summary_lines(&machine) {
             println!("{line}");
         }
     }
@@ -751,59 +793,37 @@ impl From<AskError> for CliError {
     }
 }
 
-fn ask_error(e: dialoguer::Error) -> AskError {
-    match e {
-        dialoguer::Error::IO(e) if e.kind() == ErrorKind::NotConnected => AskError::NoTerminal,
-        dialoguer::Error::IO(e) if e.kind() == ErrorKind::Interrupted => AskError::Interrupted,
-        other => AskError::Other(other.to_string()),
-    }
-}
-
 /// The list to tick: the assistants found, the ones already connected
-/// left out. `Ok(None)`: the person left it.
+/// checked and locked. `Ok(None)`: the person left it.
 fn ask_list(seen: &[Seen], wanted: &Wanted) -> Result<Option<Vec<usize>>, AskError> {
-    let n = seen.len();
-    let items: Vec<String> = seen
+    let items: Vec<ui::Choice> = seen
         .iter()
         .map(|s| {
-            let mut label = s.client.padded();
-            label.push_str(match s.action(wanted) {
-                Action::Connect => "connect",
-                Action::Replace => "replace an entry that is there",
-                Action::UpToDate => "already connected · up to date",
-                Action::Refuse => "its file is not plain JSON: connect will say what to paste",
-            });
-            if s.client.restart {
-                label.push_str("  (restart it after)");
+            let action = s.action(wanted);
+            let (hint, locked) = match action {
+                Action::UpToDate => ("already connected".to_string(), true),
+                _ if s.client.restart => ("restart it after".to_string(), false),
+                Action::Refuse => ("its file is not plain JSON".to_string(), false),
+                _ => (String::new(), false),
+            };
+            ui::Choice {
+                label: s.client.name.to_string(),
+                hint: (!hint.is_empty()).then_some(hint),
+                picked: action != Action::UpToDate,
+                locked,
             }
-            label
         })
         .collect();
-    let defaults: Vec<bool> = seen
-        .iter()
-        .map(|s| s.action(wanted) != Action::UpToDate)
-        .collect();
-    MultiSelect::with_theme(&ColorfulTheme::default())
-        .with_prompt(format!(
-            "Found {n} assistant{} on this computer",
-            if n == 1 { "" } else { "s" }
-        ))
-        .items(&items)
-        .defaults(&defaults)
-        .interact_opt()
-        .map_err(ask_error)
+    ui::multiselect("Which assistants should use your memory?", &items)
 }
 
-/// One question, with a default. A Ctrl-C is a no; leaving it (Esc) too.
-fn ask(prompt: &str, default: bool) -> Result<bool, AskError> {
-    let theme = ColorfulTheme::default();
-    Confirm::with_theme(&theme)
-        .with_prompt(prompt)
-        .default(default)
-        .report(false)
-        .interact_opt()
-        .map(|answer| answer.unwrap_or(false))
-        .map_err(ask_error)
+/// One question, with a default, and the lines that explain it under the
+/// prompt. Esc and Ctrl-C are a no.
+fn ask(prompt: &str, help: &[String], default: bool) -> Result<bool, AskError> {
+    match ui::confirm(prompt, help, default)? {
+        Some(answer) => Ok(answer),
+        None => Ok(false),
+    }
 }
 
 /// v0.7.1: one client as `connect --status --json` tells of it — and as

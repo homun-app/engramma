@@ -336,10 +336,20 @@ impl Report {
         out
     }
 
-    /// What the assistants may do — seen before anything is written.
+    /// What the assistants may do — seen before anything is written. The
+    /// plan's «would open» and the summary's «takes proposals now»/«refuses»
+    /// ride at the end ([`Self::closed_lines`]).
     pub fn memory_lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        out.push(format!("Memory: {}", self.cells.join(", ")));
+        let mut out = self.memory_help();
+        out.extend(self.closed_lines());
+        out
+    }
+
+    /// The memory, without the plan's «would open» and the summary's
+    /// «takes proposals now»/«refuses»: the words that explain the one
+    /// question of the interactive run.
+    pub fn memory_help(&self) -> Vec<String> {
+        let mut out = vec![format!("Memory: {}", self.cells.join(", "))];
         if self.propose {
             out.push(
                 "Assistants may read it and propose notes, which wait for your decision; they \
@@ -362,7 +372,6 @@ impl Report {
         out.push(format!(
             "To give more: engramma grants concede --tool <id> --on {on} --actions {actions}"
         ));
-        out.extend(self.closed_lines());
         out
     }
 
@@ -451,9 +460,10 @@ impl Report {
         out
     }
 
-    /// The summary after the run: what was found, a line a client, then
-    /// the count.
-    pub fn summary_lines(&self, m: &Machine) -> Vec<String> {
+    /// The summary after the run, as the flat lines of today: what was
+    /// found, a line a client, then the count. The non-interactive paths
+    /// (`--yes`, `--json` twin) keep it byte for byte.
+    pub fn flat_summary_lines(&self, m: &Machine) -> Vec<String> {
         let n = self.rows.len();
         let mut out = vec![format!(
             "Found {n} assistant{} on this computer:",
@@ -537,6 +547,110 @@ impl Report {
         out
     }
 
+    /// The summary of the interactive run, one line a client — the ✓ and ✗
+    /// of [`Self::flat_summary_lines`], without the «Found …» head, with a
+    /// failure's reason under its name and its «by hand» on a line of its
+    /// own, so a long error cannot break the layout.
+    pub fn summary_lines(&self, m: &Machine) -> Vec<String> {
+        let mut out = Vec::new();
+        for row in &self.rows {
+            match &row.outcome {
+                Outcome::NotSelected => {
+                    out.push(format!("· {} — left alone (not selected)", row.client.name))
+                }
+                Outcome::LeftAlone => {
+                    out.push(format!("· {} — left as it was", row.client.name));
+                }
+                Outcome::UpToDate => out.push(format!(
+                    "✓ {} — already connected · up to date",
+                    row.client.name
+                )),
+                Outcome::Planned => {}
+                Outcome::Done(w) => {
+                    let how = if w.replaced {
+                        if w.via_cli() {
+                            format!("entry replaced {}", w.how)
+                        } else {
+                            format!("entry replaced in {}", w.how)
+                        }
+                    } else {
+                        w.how.clone()
+                    };
+                    let mut line = format!("✓ {} — {how}", row.client.name);
+                    if let Some(b) = &w.backup {
+                        line.push_str(&format!(" (backup: {})", tilde(b, m)));
+                    }
+                    if let Some(note) = &w.note {
+                        line.push_str(&format!(" — {note}"));
+                    }
+                    out.push(line);
+                    if let Some(asked) = row
+                        .identity
+                        .as_ref()
+                        .map(|i| i.asked.as_slice())
+                        .filter(|a| !a.is_empty())
+                    {
+                        out.push(format!(
+                            "   asked to read{} on {}: answer it with `engramma grants queue`",
+                            if self.propose { " and propose" } else { "" },
+                            asked.join(", ")
+                        ));
+                    }
+                }
+                Outcome::NotDone { .. } => {
+                    let Some((what, why, by_hand)) = row.outcome.not_done() else {
+                        continue;
+                    };
+                    // the name alone, then the reason, then the way by hand
+                    // on a line of its own: a long error cannot break the
+                    // layout
+                    out.push(format!("✗ {}", row.client.name));
+                    out.push(format!("   {what}: {why}"));
+                    if let Some(by_hand) = by_hand {
+                        if row.client.uses_cli() {
+                            for line in by_hand.lines() {
+                                out.push(format!("   by hand: {line}"));
+                            }
+                        } else {
+                            // the block already says «paste this by hand …»
+                            for line in by_hand.lines() {
+                                out.push(format!("   {line}"));
+                            }
+                        }
+                    }
+                }
+            }
+            out.extend(row.hooks_lines(m, false));
+            // the entries of this client that hide elsewhere, and win there
+            if !row.shadows.is_empty() {
+                out.extend(shadow_lines(
+                    row.client.name,
+                    &row.shadows,
+                    &format!(
+                        "{} mcp remove {NAME}",
+                        row.client.program_name().unwrap_or("claude")
+                    ),
+                ));
+            }
+        }
+        out
+    }
+
+    /// The clients to restart, in one line of the outro: `None` when none.
+    pub fn restart_line(&self) -> Option<String> {
+        let names: Vec<&str> = self
+            .rows
+            .iter()
+            .filter(|r| matches!(r.outcome, Outcome::Done(_)) && r.client.restart)
+            .map(|r| r.client.name)
+            .collect();
+        if names.is_empty() {
+            None
+        } else {
+            Some(format!("Restart {}.", names.join(", ")))
+        }
+    }
+
     /// The count: connected, replaced, already up to date, not connected.
     pub fn counts(&self) -> (usize, usize, usize, usize) {
         let mut counts = (0, 0, 0, 0);
@@ -552,7 +666,7 @@ impl Report {
         counts
     }
 
-    fn count_line(&self) -> String {
+    pub fn count_line(&self) -> String {
         let (connected, replaced, up, not) = self.counts();
         let mut parts = vec![format!("Connected {connected}")];
         if replaced > 0 {
@@ -665,5 +779,131 @@ impl Report {
             "opened": self.opened,
             "clients": clients,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine() -> Machine {
+        Machine {
+            home: Some(PathBuf::from("/h")),
+            config: None,
+            copilot: None,
+            path: Vec::new(),
+            windows: None,
+        }
+    }
+
+    /// A client that connected: the outcome of a [`super::plan::write`].
+    fn done_row(client: &'static Client, how: &str) -> Row {
+        Row {
+            client,
+            action: Action::Connect,
+            selected: true,
+            outcome: Outcome::Done(Written {
+                how: how.to_string(),
+                file: PathBuf::from("/tmp/entry.json"),
+                backup: None,
+                replaced: false,
+                verified: true,
+                note: None,
+            }),
+            before: None,
+            before_json: None,
+            after: Entry {
+                command: "/bin/engramma".into(),
+                args: Vec::new(),
+            },
+            identity: None,
+            at: None,
+            how: String::new(),
+            shadows: Vec::new(),
+            preview: Vec::new(),
+            hooks: None,
+        }
+    }
+
+    /// Three connected, one failed with an error long enough to have broken
+    /// the old one-line layout: the failed name on a line of its own, the
+    /// reason under it, the «by hand» on a line of its own, and no «Found».
+    #[test]
+    fn the_summary_puts_the_reason_under_the_failed_name_and_by_hand_alone() {
+        let m = machine();
+        let report = Report {
+            root: PathBuf::from("/h/.engramma"),
+            created_root: false,
+            binary: PathBuf::from("/bin/engramma"),
+            cells: vec!["default".into()],
+            propose: true,
+            dry_run: false,
+            closed: Vec::new(),
+            opened: Vec::new(),
+            will_open: false,
+            root_flag: None,
+            rows: vec![
+                done_row(Client::with_id("claude-code").unwrap(), "via `claude mcp add`, user scope"),
+                done_row(Client::with_id("cursor").unwrap(), "~/.cursor/mcp.json"),
+                done_row(Client::with_id("codex").unwrap(), "via `codex mcp add`"),
+                Row {
+                    client: Client::with_id("gemini").unwrap(),
+                    action: Action::Connect,
+                    selected: true,
+                    outcome: Outcome::NotDone {
+                        kind: NotDone::Failed,
+                        why: "`gemini mcp add` exited with code 1: a very long error that \
+                              would have broken the old layout".to_string(),
+                        by_hand: Some(
+                            "gemini mcp add --scope user engramma -- /bin/engramma mcp --actor gemini"
+                                .to_string(),
+                        ),
+                    },
+                    before: None,
+                    before_json: None,
+                    after: Entry {
+                        command: "/bin/engramma".into(),
+                        args: Vec::new(),
+                    },
+                    identity: None,
+                    at: None,
+                    how: String::new(),
+                    shadows: Vec::new(),
+                    preview: Vec::new(),
+                    hooks: None,
+                },
+            ],
+        };
+
+        let lines = report.summary_lines(&m);
+        // three connected, on a line each
+        assert!(
+            lines.iter().any(|l| l.starts_with("✓ Claude Code")),
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|l| l.starts_with("✓ Cursor")), "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.starts_with("✓ Codex / ChatGPT")),
+            "{lines:?}"
+        );
+        // the failed name alone, the reason under it
+        let failed = lines
+            .iter()
+            .position(|l| l == "✗ Gemini CLI")
+            .unwrap_or_else(|| panic!("the failed name on its own line: {lines:?}"));
+        assert!(
+            lines[failed + 1].contains("not connected")
+                && lines[failed + 1].contains("exited with code 1"),
+            "the reason under the name: {lines:?}"
+        );
+        // the «by hand» command on a line of its own
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("by hand: gemini mcp add --scope user engramma")),
+            "{lines:?}"
+        );
+        // no «Found» anywhere
+        assert!(lines.iter().all(|l| !l.contains("Found")), "{lines:?}");
     }
 }
