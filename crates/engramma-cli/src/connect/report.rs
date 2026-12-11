@@ -658,6 +658,24 @@ impl Report {
         parts.join(" · ")
     }
 
+    /// The title of the interactive summary: the counts, without the parts
+    /// that are zero («Connected 2», not «Connected 2 · 0 already up to
+    /// date»).
+    pub fn summary_title(&self) -> String {
+        let (connected, replaced, up, not) = self.counts();
+        let mut parts = vec![format!("Connected {connected}")];
+        if replaced > 0 {
+            parts.push(format!("replaced {replaced}"));
+        }
+        if up > 0 {
+            parts.push(format!("{up} already up to date"));
+        }
+        if not > 0 {
+            parts.push(format!("{not} not connected"));
+        }
+        parts.join(" · ")
+    }
+
     /// The stable JSON of the run (`docs/cli.md`).
     pub fn json(&self) -> Value {
         let clients: Vec<Value> = self
@@ -884,5 +902,31 @@ mod tests {
         );
         // no «Found» anywhere
         assert!(lines.iter().all(|l| !l.contains("Found")), "{lines:?}");
+    }
+
+    /// The title of the interactive summary says no zero: «Connected 2»,
+    /// not «Connected 2 · 0 already up to date».
+    #[test]
+    fn the_summary_title_says_no_zero_parts() {
+        let report = Report {
+            root: PathBuf::from("/h/.engramma"),
+            created_root: false,
+            binary: PathBuf::from("/bin/engramma"),
+            cells: vec!["default".into()],
+            propose: true,
+            dry_run: false,
+            closed: Vec::new(),
+            opened: Vec::new(),
+            will_open: false,
+            root_flag: None,
+            rows: vec![
+                done_row(
+                    Client::with_id("claude-code").unwrap(),
+                    "via `claude mcp add`, user scope",
+                ),
+                done_row(Client::with_id("cursor").unwrap(), "~/.cursor/mcp.json"),
+            ],
+        };
+        assert_eq!(report.summary_title(), "Connected 2");
     }
 }

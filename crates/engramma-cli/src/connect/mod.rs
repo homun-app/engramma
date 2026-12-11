@@ -546,7 +546,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                 &[],
             );
         }
-        ui::step(&report.count_line(), &report.summary_lines(&machine));
+        ui::step(&report.summary_title(), &report.summary_lines(&machine));
         if let Some(restart) = report.restart_line() {
             ui::outro(&[restart]);
         }
