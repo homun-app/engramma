@@ -1017,6 +1017,40 @@ server of theirs on the loopback (`http://127.0.0.1:PORT/api/v3`). In the
 same proofs, axoupdater is told by its own `ENGRAMMA_CLI_INSTALLER_GHE_BASE_URL`
 (its variable for a GitHub Enterprise).
 
+## v0.7.4: setup
+
+### `engramma setup [--yes] [--no-model]`
+
+The first run, guided: the memory, the assistants, the search model. It is
+what the installer launches after `curl … | sh`; it can be run again
+whenever you like, and says in one line what is already in place — it
+never asks about a step that is done.
+
+The steps, in order, each complete in itself (interrupted, what is done
+stays):
+
+1. **The memory.** If the data root is not there, `setup` creates it as
+   `engramma init` does and opens the `default` cell to proposals; it says
+   `Your memory · ~/.engramma  (new)`. If it is there: `(<N> notes)`.
+2. **The assistants.** The engine of `connect` (detection, plan, write,
+   verify) with the same list; the assistants already connected sit in an
+   `Already connected` step before the list, and submitting the list is
+   the confirmation.
+3. **The hooks of Claude Code**, only when Claude Code is connected and the
+   two hooks are not there: `Claude Code: add the two hooks?`.
+4. **The model**, only when the cell has no `Ready` model and it is not
+   skipped: `Download the search model? (~<MB> MB, once)`. Yes downloads
+   `granite-embedding-97m-multilingual-r2` (pinned revision, sha256-verified)
+   and runs the same operation as `engramma model use`. No says the command
+   to run later.
+5. **The summary**: `Connected N · hooks on|off · model ready|not
+   downloaded`, who to restart, and `Try: engramma app`.
+
+`--yes` takes the defaults without asking; `--no-model` skips the model.
+Without a terminal and without `--yes`, `setup` prints the steps it would
+do and exits as `connect` does. Interrupted (Esc or Ctrl-C), it says what
+is done and `Run engramma setup to continue.`
+
 ## v0.7.1: serve and app
 
 ### `engramma serve [--port N] [--listen ADDRESS]`

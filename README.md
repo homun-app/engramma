@@ -65,7 +65,7 @@ nothing is lost). The roadmap is in [`docs/DESIGN.md`](docs/DESIGN.md) § 12.
 
 ## Quick start
 
-Three steps; the third is optional, and recommended.
+Two steps.
 
 **1. Install** (macOS Apple Silicon, Linux arm64/x86_64):
 
@@ -74,24 +74,17 @@ curl --proto '=https' --tlsv1.2 -LsSf \
   https://github.com/homun-app/engramma/releases/download/v0.7.3-beta.1/engramma-cli-installer.sh | sh
 ```
 
-**2. Connect your assistants** — it finds them, creates your memory in
-`~/.engramma`, and connects every one:
+**2. Set up** — it finds your assistants, creates your memory in
+`~/.engramma`, connects every one, and downloads the search model (once,
+~420 MB):
 
 ```sh
-engramma connect
+engramma setup
 ```
 
 If the shell says `command not found`, open a new terminal: the installer
 adds `~/.cargo/bin` to your `PATH` for the shells that start after it (or
-run `~/.cargo/bin/engramma connect` this once).
-
-**3. Turn on search by meaning** — a local model, downloaded once (420 MB):
-
-```sh
-engramma model pull granite-embedding-97m-multilingual-r2
-engramma model use granite-embedding-97m-multilingual-r2
-engramma embed
-```
+run `~/.cargo/bin/engramma setup` this once).
 
 That is all. Your assistants now read your memory and propose what is worth
 keeping; you decide with `engramma proposals` or on the local page
