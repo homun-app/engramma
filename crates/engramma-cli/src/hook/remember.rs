@@ -10,9 +10,6 @@
 //! recall), nor a phrase spoken of oneself («I remember that…» says what one
 //! remembers): both mention the memory, neither asks to save anything in it.
 
-/// The languages of the phrases, in the order of the stemmer.
-const LANGS: [&str; 6] = ["it", "en", "fr", "de", "es", "pt"];
-
 /// The phrases that ask to remember, per language, in their normal form
 /// ([`normal`]): lowercase, without accents, the words joined by one space.
 /// Every phrase has a message of its own in the tests, and no language has
@@ -480,15 +477,21 @@ mod tests {
 
     #[test]
     fn no_language_has_fewer_cases_than_the_others() {
+        // the languages are the ones of the phrases, no other
+        let languages: Vec<&str> = PHRASES.iter().map(|(lang, _)| *lang).collect();
+        assert!(
+            CASES.iter().all(|(lang, ..)| languages.contains(lang)),
+            "a case speaks a language that has no phrases"
+        );
         let count = |lang: &str, asks: bool| {
             CASES
                 .iter()
                 .filter(|(l, _, a)| *l == lang && *a == asks)
                 .count()
         };
-        let first = (count(LANGS[0], true), count(LANGS[0], false));
-        assert!(first.0 >= 4 && first.1 >= 2, "it: {first:?}");
-        for lang in LANGS {
+        let first = (count(languages[0], true), count(languages[0], false));
+        assert!(first.0 >= 4 && first.1 >= 2, "{}: {first:?}", languages[0]);
+        for lang in languages {
             assert_eq!((count(lang, true), count(lang, false)), first, "{lang}");
         }
     }

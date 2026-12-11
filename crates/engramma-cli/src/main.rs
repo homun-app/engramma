@@ -112,6 +112,17 @@ enum Command {
         /// The client, by id
         client: String,
     },
+    /// Called by the hooks an assistant runs: a program reads it (hidden)
+    #[command(hide = true)]
+    Hook {
+        /// The assistant: `claude-code`
+        client: String,
+        /// The event: `session-start` or `user-prompt-submit`
+        event: String,
+        /// The cells to index (comma-separated; the `default` cell)
+        #[arg(long, value_delimiter = ',', default_value = "default")]
+        cells: Vec<String>,
+    },
     /// Update engramma itself with the release installer (v0.7.0.1)
     Self_ {
         #[command(subcommand)]
@@ -1143,6 +1154,11 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             },
         ),
         Command::Disconnect { client } => connect::disconnect(cli, client),
+        Command::Hook {
+            client,
+            event,
+            cells,
+        } => hook::run(cli, client, event, cells),
         Command::Self_ { action } => match action {
             SelfAction::Update { check } => update::self_update(cli, *check),
         },

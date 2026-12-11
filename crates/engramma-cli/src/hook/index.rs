@@ -191,36 +191,27 @@ fn repository_name(url: &str) -> Option<String> {
         .then(|| name.to_string())
 }
 
-/// What building the index found: the index, and the cells that could not
-/// be read — with why.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Built {
-    /// The index of the cells that could be read.
-    pub index: Index,
-    /// The cells that stay out, each with its reason.
-    pub left_out: Vec<String>,
-}
-
-/// The index of the notes of `cells` for the project `projects`, and the
-/// cells that could not be read.
-pub fn build(cells: &[(String, Cell)], projects: &[String], limits: IndexLimits) -> Built {
-    let mut cells_read = Vec::new();
-    let mut left_out = Vec::new();
-    for (name, cell) in cells {
-        match read_cell(cell, projects, limits) {
-            Ok(read) => cells_read.push((name, read)),
-            Err(why) => left_out.push(format!("cell `{name}` cannot be read: {why}")),
-        }
-    }
-    let several = cells_read.len() > 1;
-    // every cell is counted, shown or not
-    let total: usize = cells_read.iter().map(|(_, read)| read.notes.len()).sum();
+/// The index of the notes of `cells` for the project `projects`. A cell
+/// that cannot be read is left out, and the others are indexed all the
+/// same — whoever opened the cells says which one, and why
+/// ([`super::open_cells`]).
+pub fn build_index(cells: &[(String, Cell)], projects: &[String], limits: IndexLimits) -> Index {
+    let read: Vec<(&String, Read)> = cells
+        .iter()
+        .filter_map(|(name, cell)| Some((name, read_cell(cell, projects, limits).ok()?)))
+        .collect();
+    let several = read.len() > 1;
+    // every cell that answers is counted, shown or not
+    let mut index = Index {
+        lines: Vec::new(),
+        total: read.iter().map(|(_, read)| read.notes.len()).sum(),
+    };
     let mut filler = Filler {
         lines: Vec::new(),
         chars: 0,
         limits,
     };
-    'fill: for (name, read) in &cells_read {
+    'fill: for (name, read) in &read {
         let mut shown = vec![false; read.notes.len()];
         // 1. the notes of the project, the best first
         // 2. the most recent ones, the newest first
@@ -235,18 +226,8 @@ pub fn build(cells: &[(String, Cell)], projects: &[String], limits: IndexLimits)
             }
         }
     }
-    Built {
-        index: Index {
-            lines: filler.lines,
-            total,
-        },
-        left_out,
-    }
-}
-
-/// The index of the notes of `cells` for the project `projects`.
-pub fn build_index(cells: &[(String, Cell)], projects: &[String], limits: IndexLimits) -> Index {
-    build(cells, projects, limits).index
+    index.lines = filler.lines;
+    index
 }
 
 /// The notes of a cell the index is made of.
@@ -836,8 +817,8 @@ mod tests {
         assert_eq!(index.total, 3, "the active notes of both cells");
     }
 
-    /// A cell that cannot be read is left out — said, with why — and the
-    /// others are indexed all the same.
+    /// A cell that cannot be read is left out, and the others are indexed
+    /// all the same: one bad cell never empties the index.
     #[test]
     fn a_cell_that_cannot_be_read_is_left_out() {
         let (_d, good) = cell();
@@ -850,24 +831,6 @@ mod tests {
         good.put_note(&a, "test").unwrap(/* t */);
         broken.retire().unwrap(/* t */); // its connection is gone: nothing reads
 
-        let built = build(
-            &[
-                ("default".to_string(), good.clone()),
-                ("rotten".to_string(), broken.clone()),
-            ],
-            &[],
-            IndexLimits::default(),
-        );
-        assert_eq!(built.index.lines.len(), 1, "{:?}", built.index.lines);
-        assert_eq!(built.index.total, 1);
-        assert_eq!(built.left_out.len(), 1, "{:?}", built.left_out);
-        assert!(
-            built.left_out[0].contains("`rotten`"),
-            "{:?}",
-            built.left_out
-        );
-
-        // the public road forgets the cell, never the others
         let index = build_index(
             &[
                 ("default".to_string(), good.clone()),
@@ -876,7 +839,20 @@ mod tests {
             &[],
             IndexLimits::default(),
         );
-        assert_eq!(index, built.index);
+        assert_eq!(index.total, 1);
+        assert_eq!(index.lines.len(), 1, "{:?}", index.lines);
+        assert!(
+            !index.lines[0].contains('/'),
+            "one cell is shown: its name is not said"
+        );
+
+        // the bad cell alone: an empty index
+        let index = build_index(
+            &[("rotten".to_string(), broken.clone())],
+            &[],
+            IndexLimits::default(),
+        );
+        assert_eq!(index, Index::default());
     }
 
     /// The text is the index between two delimiters that say it is data.
