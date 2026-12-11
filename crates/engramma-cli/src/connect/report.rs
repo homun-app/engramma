@@ -404,27 +404,6 @@ impl Report {
         }
     }
 
-    /// The entries connect would replace, old → new — before the question
-    /// that replaces them.
-    pub fn replace_lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for r in self
-            .rows
-            .iter()
-            .filter(|r| r.selected && r.action == Action::Replace)
-        {
-            out.push(format!(
-                "  {}now: {}",
-                r.client.padded(),
-                r.before
-                    .as_deref()
-                    .unwrap_or("(something else under the name)")
-            ));
-            out.push(format!("      new: {}", r.after.show()));
-        }
-        out
-    }
-
     /// The cells that refuse proposals, and what opens them; the cells
     /// opened in this run, and what closes them.
     fn closed_lines(&self) -> Vec<String> {

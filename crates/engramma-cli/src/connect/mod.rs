@@ -291,7 +291,27 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         return Err(no_terminal());
     }
     if interactive {
-        if named.is_empty() && !chosen.is_empty() {
+        // 1. the memory, with the permission lines under it — before the
+        // list, so the person sees what the assistants are given
+        let title = if root_missing {
+            format!("Your memory · {}  (new)", tilde(&root, &machine))
+        } else {
+            format!("Your memory · {}", tilde(&root, &machine))
+        };
+        let mut memory = if root_missing {
+            vec![
+                "Notes live here, on this computer.".to_string(),
+                "Assistants read them and propose new ones; you decide what stays.".to_string(),
+            ]
+        } else {
+            Vec::new()
+        };
+        memory.extend(report.memory_help().into_iter().skip(1));
+        ui::step(&title, &memory);
+
+        // 2. + 3. the assistants: the already-connected step, then the
+        // list. Submitting the list is the confirmation.
+        if named.is_empty() {
             match ask_list(&seen, &wanted) {
                 Ok(Some(picked)) => {
                     chosen = picked;
@@ -312,9 +332,10 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                 Err(e) => return Err(e.into()),
             }
         }
+
+        // 4. the questions that ask a different thing than the list: the
+        // hooks of an entry that is already there, a replacement
         if chosen.is_empty() {
-            // everything is as it should be — save, maybe, the hooks of an
-            // entry that is already there: they are asked for on their own
             if let Some(file) = report.hooks_to_write() {
                 let name = Client::with_id(hooks::CLIENT).map_or(hooks::CLIENT, |c| c.name);
                 let help = report.hooks_lines(&machine);
@@ -327,27 +348,6 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
                 }
             }
         } else {
-            // the memory and the plan, as the lines that explain the one
-            // question
-            let mut help = report.memory_help();
-            help.extend(report.replace_lines());
-            help.extend(report.hooks_lines(&machine));
-            let n = chosen.len();
-            let r = chosen
-                .iter()
-                .filter(|&&i| seen[i].action(&wanted) == Action::Replace)
-                .count();
-            let prompt = if r > 0 {
-                format!(
-                    "Connect {n}? ({r} replace{s} an entry that is there)",
-                    s = if r == 1 { "s" } else { "" }
-                )
-            } else {
-                format!("Connect {n}?")
-            };
-            if !ask(&prompt, &help, true)? {
-                return Err(CliError::usage("nothing was written: you declined"));
-            }
             for &i in &chosen {
                 if seen[i].action(&wanted) == Action::Replace {
                     let help = vec![
@@ -533,21 +533,8 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     if cli.json {
         crate::print_json(&report.json());
     } else if interactive {
-        // the cliclack summary: the memory, a line a client, who to restart
-        if created_root {
-            ui::step(
-                &format!("Your memory · {}  (new)", tilde(&root, &machine)),
-                &[
-                    "Notes live here, on this computer.".to_string(),
-                    "Assistants read them and propose new ones; you decide what stays.".to_string(),
-                ],
-            );
-        } else {
-            let mem = report.memory_help();
-            if let Some((title, rest)) = mem.split_first() {
-                ui::step(title, rest);
-            }
-        }
+        // the cliclack summary: a line a client, who to restart (the memory
+        // and the list were said before the write)
         if !report.opened.is_empty() {
             ui::step(
                 "Proposals on",
