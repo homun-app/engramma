@@ -631,7 +631,7 @@ forme nel messaggio. Le operazioni di prima restano come erano.
 
 ## v0.7.0.1: connect
 
-### `engramma connect [--client a,b] [--cells c,d] [--no-propose] [--yes] [--dry-run] [--status]`
+### `engramma connect [--client a,b] [--cells c,d] [--no-propose] [--no-hooks] [--yes] [--dry-run] [--status]`
 
 Finds the MCP clients on this computer and connects them to the `default`
 cell (or to `--cells`), each with an identity of its own: the entry ends
@@ -679,7 +679,10 @@ What happens, in order:
    the same folder and a `rename`; a symlink is followed and stays. **A
    file that is not plain JSON — a comment is enough — is never
    rewritten**: `connect` says which file and why, and shows the block to
-   paste by hand.
+   paste by hand. Right after the entry of Claude Code come **its hooks**
+   — two, in `~/.claude/settings.json`, written the same way and never
+   without the entry ([Claude Code: the hooks](#claude-code-the-hooks));
+   `--no-hooks` leaves them out.
 5. **Prove.** A client is «done» only if its entry reads back as it should.
    A CLI that fails, that exits 0 without writing what was expected, or
    that does not end within 120 s is said with its own words, and the
@@ -695,10 +698,15 @@ or the file — with the path of the copy), and whether the app wants a
 restart (Claude Desktop does: it reads its configuration at start).
 
 `--dry-run` shows what would change — the command a CLI would run, the
-`diff -u` of a file — and writes nothing, not even the data root. When the
-data root does not exist, `connect` creates it as `init` does and says so;
-no other cell is born: a `--cells` name that does not exist is a usage
-error.
+`diff -u` of a file, the hooks of Claude Code — and writes nothing, not
+even the data root. When the data root does not exist, `connect` creates
+it as `init` does and says so; no other cell is born: a `--cells` name
+that does not exist is a usage error.
+
+**`--no-hooks`** connects the entry alone: no hook is written for Claude
+Code, and the hooks of Engramma's that are there are taken away. An entry
+that is already the one of today gets its hooks at the next `connect` —
+asked for on their own in a terminal.
 
 **Exit codes**: `0` done, or nothing to do; `2` a usage error, or no
 terminal to ask on (nothing written), or the question declined; `4` at
@@ -710,7 +718,10 @@ What is connected, for every client found on this computer: with which
 identity (`mcp:<id>`, or «anonymous (before 0.7.0)» for an entry without
 `--actor`), what the tool holds, whether the entry still points at a
 binary that exists («binary gone», with the command that mends it), and
-where the entry is. It reads: no CLI runs, no data root is born. The first
+where the entry is. It reads: no CLI runs, no data root is born. For
+Claude Code the line ends with whether the hooks are there: `hooks: on`
+(both), `hooks: SessionStart only`, `hooks: off`, or `hooks: unknown`
+(`~/.claude/settings.json` cannot be read). The first
 line says the version. The second says whether it is the latest: from the
 file of the update check when one completed within the day, asked now
 otherwise (at most 1.5 s; never when the check is off) — `update: 0.7.1
@@ -724,6 +735,69 @@ project, over the user-scope one `connect` writes. `connect` and `--status`
 say so, with the projects and the `claude mcp remove engramma` to run in
 each (`also_in` in the JSON), and never touch them.
 
+### Claude Code: the hooks
+
+Claude Code keeps a memory of its own, in files, and its system prompt
+sends «remember this» there: the `instructions` of an MCP server weigh
+less. So `connect` gives Claude Code two **hooks** — commands Claude Code
+runs by itself, in `~/.claude/settings.json` — that put Engramma in front
+of that memory. Both run the same binary, `engramma hook claude-code
+<event>`, a command a program reads (hidden from `--help`), and are in
+force from the next session of Claude Code.
+
+- **`SessionStart`** — on `startup`, `clear` and `compact`; a session
+  resumed keeps the context it had — puts two things in the context, before
+  the first prompt. The **rule**: a fact to remember goes to Engramma with
+  `memory_propose`, never to the file memory — that stays for the working
+  notes about code and how to work; a correction is a proposal with
+  `supersedes`; look at the index before answering, `memory_search` for
+  the rest. And an **index** of the notes.
+- **`UserPromptSubmit`** adds one line, only when the message asks to
+  remember (it, en, fr, de, es, pt): «If the user is asking you to
+  remember a fact for later, propose it to Engramma with `memory_propose`
+  … If it is only an instruction for the current task, ignore this note.»
+  The words of a session of code — *save this file*, *don't forget the
+  tests*, *note that this fails* — are not requests to remember, and add
+  nothing.
+
+What enters the index:
+
+- only **active** notes — never one in quarantine, superseded or deleted;
+- only the cells the entry exposes (`--cells`: the `default` cell) that
+  `mcp:claude-code` may **read**: a cell its tool holds nothing on stays
+  out;
+- the notes of the project first — the name of the folder Claude Code
+  starts in, and of its git repository (`origin`; a folder that says no
+  project, like `src` or `Documents`, says nothing) — then the most
+  recent ones;
+- at most **40 lines and 2000 characters** (about 500 tokens), one line
+  per note, `id8 · title — first line of the body`; the line after says
+  how many are left out: `(40 of 212 active notes; use memory_search for
+  the rest)`.
+
+A hook and the entry always point at the same memory: the binary, the
+root and the cells are the entry's own. A hook is Engramma's when its
+`command` contains ` hook claude-code `: `connect` replaces those — one
+per event — and never touches the hooks of another plugin, Superpowers
+included; the file is written like the clients' (a copy
+`settings.json.bak`, the whole file at once, read back before it is
+called written).
+
+**They never block Claude Code.** Whatever is wrong — no data root, no
+registry, a cell that cannot be read, a stdin that is not the event — the
+hook exits `0`: the rule alone for `SessionStart`, nothing for
+`UserPromptSubmit`, and a line `engramma hook: …` on stderr says why. It
+never writes: no registry, no device key, no note. The search behind the
+index is text only (BM25 + graph): no embedding model is loaded, no
+update check runs.
+
+To do without them: `engramma connect --client claude-code --no-hooks`
+(the entry alone, and the hooks of Engramma's taken away), or
+`engramma disconnect claude-code`. `engramma connect --status` says
+whether they are there (`hooks: on`). The file memory of Claude Code is
+not cancelled: it stays, for what it is for — its working notes about code
+and how to work.
+
 ### `engramma disconnect <client>`
 
 Takes the client's entry away — by its CLI when it has a remove
@@ -731,9 +805,12 @@ Takes the client's entry away — by its CLI when it has a remove
 surgically, with a copy — and revokes everything its tool holds, on every
 cell; its open requests are closed. The concessions die even when the entry
 could not be taken (a file that is not plain JSON): said, with the way.
+For Claude Code the hooks of Engramma's go with the entry, and only those,
+with a copy of `~/.claude/settings.json`: a group left with no hook goes,
+and so does a `hooks` key left empty; when they stay, the line says why.
 Exit `2` an id `connect` does not know, `3` a client that is not on this
-computer, `4` the entry stays. Connecting the client again links its tool
-again.
+computer, `4` the entry stays — or the hooks of Claude Code do. Connecting
+the client again links its tool again, and writes its hooks again.
 
 ### JSON
 
@@ -768,6 +845,13 @@ without a terminal (the plan: `result` is `planned`):
 - `before`: the entry as it was — a local server's `command` and `args`,
   or what sat under the name. `error` and `by_hand` when it did not go;
   `asked`: the cells the tool asked for, under «gestisci i permessi».
+- `hooks`: Claude Code alone carries it — `{ "result", "file", "backup",
+  "error", "by_hand" }`, the hooks in `~/.claude/settings.json`.
+  `result` is `written` (with the copy in `backup` when the file was
+  there), `up-to-date`, `planned`, `failed` (`error` says why,
+  `by_hand` the block to paste), `left-alone` (their own question was
+  answered no) or `off` (`--no-hooks`: `file` and `backup` when some were
+  taken away). No other client has the key.
 
 `connect --status --json`:
 
@@ -787,6 +871,9 @@ without a terminal (the plan: `result` is `planned`):
       "grants": { "default": ["read", "propose"] }, "error": null } ] }
 ```
 
+`hooks` is there only where Claude Code is: `{ "file", "events", "error" }`
+— the events that hold a hook of Engramma's (`SessionStart`,
+`UserPromptSubmit`), and why the file cannot be read, when it cannot.
 `grants` is `null` without a data root, or for an anonymous entry. `update`
 is one shape, whatever was learned: `state` is `outdated`, `current`, `off`
 (the check is off: `reason` says by what) or `failed` (nothing was learned
@@ -798,7 +885,9 @@ epoch.
 `disconnect <client> --json`: `{ "client": "cursor", "entry": "removed",
 "how": "…", "file": "…", "backup": "…", "grants": "revoked", "error": null }`
 — `entry` is `absent` when there was none, `failed` when it stays;
-`grants` is `revoked`, `held nothing` or `nothing to revoke`.
+`grants` is `revoked`, `held nothing` or `nothing to revoke`. For
+`claude-code` five keys more: `hooks` is `removed`, `absent` or `failed`
+(`hooks_error`, `hooks_by_hand`), with `hooks_file` and `hooks_backup`.
 
 In the JSON every path is absolute and real; the lines for a person write
 them `~/…`.

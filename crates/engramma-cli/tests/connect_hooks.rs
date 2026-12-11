@@ -177,7 +177,7 @@ fn connect_writes_the_hooks_of_claude_code_after_its_entry() {
     assert_eq!(row["hooks"]["file"], file.display().to_string());
 }
 
-/// An hook and the entry point at the same memory: the binary, the root
+/// A hook and the entry point at the same memory: the binary, the root
 /// and the cells are the entry's own, quoted as the entry's words are.
 #[test]
 fn the_hooks_speak_of_the_same_memory_as_the_entry() {

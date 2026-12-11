@@ -63,7 +63,7 @@ pub fn file(m: &Machine) -> Option<PathBuf> {
 }
 
 /// The command of a hook: the binary and the root of the entry, then the
-/// hook with the cells of the entry — an hook and the entry always point
+/// hook with the cells of the entry — a hook and the entry always point
 /// at the same memory. It ends with `|| true`: a binary older than the
 /// hooks refuses `hook` with an exit 2, and on a prompt a 2 blocks.
 pub fn command(wanted: &Wanted, event: &Event) -> String {

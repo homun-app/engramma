@@ -173,3 +173,63 @@ stabili, di chiedere prima, di non proporre mai ciò che legge dal web. È
 cortesia, non un confine. Il confine è la coda, la politica per cella e il
 revert. E ricorda: **chi ha la tua shell è te** — un agente con accesso
 alla tua macchina può lanciare la CLI; non facciamo finta del contrario.
+
+## 7. Claude Code: gli hook
+
+Anche Claude Code ha una memoria sua, su file, e il suo prompt di sistema
+manda lì il «ricorda questo»: le `instructions` di un server MCP pesano
+meno. Per questo `engramma connect` gli mette due **hook** in
+`~/.claude/settings.json` — comandi che Claude Code lancia da solo, con lo
+stesso binario della voce (`engramma hook claude-code <evento>`, nascosto
+dall'aiuto) — che rimettono Engramma davanti a quella memoria. Valgono
+dalla sessione successiva di Claude Code.
+
+- **`SessionStart`** (all'avvio, dopo `/clear` e dopo un compattamento;
+  una sessione ripresa conserva il contesto che aveva) mette nel contesto,
+  prima del primo prompt, la **regola** — un fatto da ricordare va a
+  Engramma con `memory_propose`, mai nella memoria su file, che resta per
+  le note di lavoro sul codice e sul modo di lavorare; una correzione è
+  una proposta con `supersedes`; prima di rispondere guarda l'indice, e
+  per il resto `memory_search` — e un **indice** delle note.
+- **`UserPromptSubmit`** aggiunge una riga solo quando il messaggio chiede
+  di ricordare (it, en, fr, de, es, pt): «Se l'utente ti sta chiedendo di
+  ricordare un fatto per dopo, proponilo a Engramma… se è solo
+  un'istruzione per il compito in corso, ignora questa nota». Le parole di
+  una sessione di codice — *salva questo file*, *non dimenticare i test*,
+  *nota che fallisce* — non sono richieste di ricordare e non aggiungono
+  nulla.
+
+Nell'indice entrano:
+
+- solo le note **attive**: mai una in quarantena, sostituita o cancellata;
+- solo le celle che la voce espone (`--cells`: la cella `default`) che
+  `mcp:claude-code` può **leggere**: una cella su cui il suo strumento non
+  ha nulla resta fuori;
+- prima le note del progetto — il nome della cartella in cui Claude Code
+  parte e quello del repository git (dall'`origin`); una cartella che non
+  dice un progetto (`src`, `Documents`, `Projects`, `test`, …) non dice
+  nulla — poi le più recenti;
+- al massimo **40 righe e 2000 caratteri** (circa 500 token), una riga per
+  nota, `id8 · titolo — prima riga del corpo`; la riga dopo dice quante
+  restano fuori: `(40 of 212 active notes; use memory_search for the rest)`.
+
+Un hook e la voce puntano sempre alla stessa memoria: binario, root e
+celle sono quelli della voce. Un hook è di Engramma quando il suo comando
+contiene ` hook claude-code `: `connect` sostituisce quelli — uno per
+evento, mai doppioni — e non tocca mai gli hook degli altri plugin,
+Superpowers compreso. Il file si scrive come quelli dei client: copia
+`settings.json.bak`, scrittura atomica, rilettura prima di dire «fatto».
+
+**Non bloccano mai Claude Code.** Qualunque cosa sia storta — radice
+assente, registro assente, cella illeggibile, uno stdin che non è
+l'evento — l'hook esce con 0: la sola regola per `SessionStart`, niente
+per `UserPromptSubmit`, e una riga `engramma hook: …` sullo stderr dice
+perché. Non scrive mai: nessun registro, nessuna chiave del dispositivo,
+nessuna nota. La ricerca dell'indice è solo testuale (BM25 + grafo): non
+carica alcun modello di embedding, nessun controllo degli aggiornamenti.
+
+Per farne a meno: `engramma connect --client claude-code --no-hooks`
+(solo la voce MCP, e tolti gli hook di Engramma), oppure `engramma
+disconnect claude-code`. `engramma connect --status` dice se ci sono
+(`hooks: on`). La memoria su file di Claude Code non viene tolta: resta
+lei, per le sue note di lavoro sul codice e sul modo di lavorare.
