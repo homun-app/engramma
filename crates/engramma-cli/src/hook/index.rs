@@ -61,9 +61,34 @@ impl Index {
     }
 }
 
+/// The names that say no project: where one keeps everything (the home is
+/// another matter, it has no name at all), or a part of any code. Compared
+/// without the case.
+const NO_PROJECT: [&str; 17] = [
+    "desktop",
+    "documents",
+    "downloads",
+    "projects",
+    "progetti",
+    "src",
+    "code",
+    "dev",
+    "repos",
+    "workspace",
+    "tmp",
+    "temp",
+    "test",
+    "tests",
+    "home",
+    "users",
+    "bot",
+];
+
 /// The names of the project of a folder: the folder's own, and the one of
 /// the repository it is in (read from the `origin` of its `.git/config` —
-/// the program `git` is never run). The home and the root are no project.
+/// the program `git` is never run). The home and the root are no project,
+/// nor is a folder — or a repository — whose name says none: then the
+/// index is the one of the most recent notes.
 pub fn project_names(cwd: &Path) -> Vec<String> {
     project_names_in(cwd, std::env::var_os("HOME").as_deref().map(Path::new))
 }
@@ -76,7 +101,7 @@ fn project_names_in(cwd: &Path, home: Option<&Path>) -> Vec<String> {
         return names;
     }
     let mut add = |name: String| {
-        if names.iter().all(|known| !known.eq_ignore_ascii_case(&name)) {
+        if says_project(&name) && names.iter().all(|known| !known.eq_ignore_ascii_case(&name)) {
             names.push(name);
         }
     };
@@ -95,6 +120,13 @@ fn project_names_in(cwd: &Path, home: Option<&Path>) -> Vec<String> {
 fn folder_name(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?.trim();
     (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Whether a name says a project: it is none of the generic ones.
+fn says_project(name: &str) -> bool {
+    !NO_PROJECT
+        .iter()
+        .any(|generic| name.eq_ignore_ascii_case(generic))
 }
 
 /// Whether two paths are the same folder, there or not.
@@ -977,10 +1009,11 @@ mod tests {
             ("", None),
         ] {
             let (d, home) = place();
-            let repo = d.path().join("Projects").join("Harbor");
+            let repo = d.path().join("code").join("Harbor");
             std::fs::create_dir_all(repo.join("src")).unwrap(/* t */);
             repository(&repo, url);
-            let mut expected = vec!["src".to_string()];
+            // `src` says no project: the repository's name is the only one
+            let mut expected = Vec::new();
             expected.extend(repository_name.map(str::to_string));
             assert_eq!(names(&repo.join("src"), Some(&home)), expected, "{url:?}");
         }
@@ -1092,7 +1125,7 @@ mod tests {
         let dotted = home.join(".");
         assert_eq!(names(&dotted, Some(&home)), Vec::<String>::new());
         // its subfolders are projects of their own
-        assert_eq!(names(&home.join("Desktop"), Some(&home)), ["Desktop"]);
+        assert_eq!(names(&home.join("Kite"), Some(&home)), ["Kite"]);
         // and it does not become a project for being in a repository
         repository(&home, "git@example.test:team/dotfiles.git");
         assert_eq!(names(&home, Some(&home)), Vec::<String>::new());
@@ -1117,6 +1150,98 @@ mod tests {
             repository(&repo, url);
             assert_eq!(names(&repo, Some(&home)), ["Kite"], "{url:?}");
         }
+    }
+
+    /// A folder that says no project is no project: where one keeps
+    /// everything, or a part of any code. However it is cased.
+    #[test]
+    fn a_generic_folder_is_no_project() {
+        let (d, home) = place();
+        for generic in [
+            "desktop",
+            "documents",
+            "downloads",
+            "projects",
+            "progetti",
+            "src",
+            "code",
+            "dev",
+            "repos",
+            "workspace",
+            "tmp",
+            "temp",
+            "test",
+            "tests",
+            "home",
+            "users",
+            "bot",
+        ] {
+            std::fs::create_dir_all(d.path().join(generic)).unwrap(/* t */);
+            let cased = format!("{}{}", generic[..1].to_uppercase(), &generic[1..]);
+            assert_eq!(
+                names(&d.path().join(generic), Some(&home)),
+                Vec::<String>::new(),
+                "{generic}"
+            );
+            assert_eq!(
+                names(&d.path().join(&cased), Some(&home)),
+                Vec::<String>::new(),
+                "{cased}"
+            );
+        }
+    }
+
+    /// The `src` of a repository says no project: the repository does. A
+    /// repository that says no project says nothing.
+    #[test]
+    fn the_src_of_a_repository_is_no_project_but_the_repository_is() {
+        let (d, home) = place();
+        let repo = d.path().join("code").join("Harbor");
+        std::fs::create_dir_all(repo.join("src")).unwrap(/* t */);
+        repository(&repo, "git@example.test:acme/harbor.git");
+        assert_eq!(names(&repo.join("src"), Some(&home)), ["harbor"]);
+        // a project of one's own under a folder that says nothing: the
+        // folder and the repository have one name, said once
+        assert_eq!(
+            names(&d.path().join("code").join("Harbor"), Some(&home)),
+            ["Harbor"]
+        );
+
+        let generic = d.path().join("tmp").join("tests");
+        std::fs::create_dir_all(&generic).unwrap(/* t */);
+        repository(&generic, "https://example.test/acme/code.git");
+        assert_eq!(names(&generic, Some(&home)), Vec::<String>::new());
+    }
+
+    /// With no name left the index is the one of the most recent notes.
+    #[test]
+    fn with_no_project_left_the_index_is_the_recent_one() {
+        let (_d, cell) = cell();
+        let kite = note(
+            1,
+            Some("Kite launch"),
+            "The Kite launch is planned for January.",
+        );
+        let list = note(2, Some("Grocery list"), "Buy oat milk and lentils.");
+        for n in [&kite, &list] {
+            cell.put_note(n, "test").unwrap(/* t */);
+        }
+        let (d, home) = place();
+        std::fs::create_dir_all(d.path().join("src")).unwrap(/* t */);
+        let projects = project_names_in(&d.path().join("src"), Some(&home));
+        assert!(projects.is_empty(), "{projects:?}");
+        let index = build_index(
+            &[("default".to_string(), cell.clone())],
+            &projects,
+            IndexLimits::default(),
+        );
+        let ids: Vec<&str> = index.lines.iter().map(|line| &line[..8]).collect();
+        assert_eq!(
+            ids,
+            [&id8(&list), &id8(&kite)],
+            "the newest first: {:?}",
+            index.lines
+        );
     }
 
     #[test]
