@@ -8,7 +8,8 @@
 //!
 //! The file is the person's, and holds the hooks of every other plugin:
 //! only the hooks of Engramma's move. One is Engramma's when its `command`
-//! contains ` hook claude-code `: those are replaced — one per event,
+//! contains ` hook claude-code ` followed by one of its two events — another
+//! tool may have a `hook claude-code` of its own (atuin has one): those are replaced — one per event,
 //! never twice — and every other group, every other event and every other
 //! key of the file stay as they are. The file is written as the files of
 //! the clients are: a copy `<file>.bak` first, the whole file at once, and
@@ -86,12 +87,20 @@ pub fn command(wanted: &Wanted, event: &Event) -> String {
 }
 
 /// Whether a handler is a hook of Engramma's: its `command` runs
-/// ` hook claude-code `.
+/// ` hook claude-code <event>` with one of the events of Engramma. The
+/// words ` hook claude-code ` alone are not enough: another tool may have a
+/// subcommand of that name (`atuin hook claude-code`), and its hook is not
+/// Engramma's to replace or to take away.
 pub fn is_ours(handler: &Value) -> bool {
     handler
         .get("command")
         .and_then(Value::as_str)
-        .is_some_and(|command| command.contains(&format!(" hook {CLIENT} ")))
+        .is_some_and(|command| {
+            EVENTS.iter().any(|event| {
+                command.contains(&format!(" hook {CLIENT} {} ", event.word))
+                    || command.ends_with(&format!(" hook {CLIENT} {}", event.word))
+            })
+        })
 }
 
 /// The handler of an event, as the settings hold it.
@@ -551,6 +560,11 @@ mod tests {
         ));
         // the words without a space around, or another client: not ours
         assert!(!is_ours(&json!({"command": "x hook claude-code"})));
+        // another tool's `hook claude-code`, even with arguments: not ours
+        assert!(!is_ours(&json!({"command": "atuin hook claude-code"})));
+        assert!(!is_ours(
+            &json!({"command": "atuin hook claude-code --shell zsh || true"})
+        ));
         assert!(!is_ours(
             &json!({"command": "hook claude-code session-start"})
         ));

@@ -777,7 +777,8 @@ What enters the index:
 
 A hook and the entry always point at the same memory: the binary, the
 root and the cells are the entry's own. A hook is Engramma's when its
-`command` contains ` hook claude-code `: `connect` replaces those — one
+`command` contains ` hook claude-code session-start` or
+` hook claude-code user-prompt-submit` (an `atuin hook claude-code` is not): `connect` replaces those — one
 per event — and never touches the hooks of another plugin, Superpowers
 included; the file is written like the clients' (a copy
 `settings.json.bak`, the whole file at once, read back before it is

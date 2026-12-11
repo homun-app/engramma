@@ -215,7 +215,8 @@ Nell'indice entrano:
 
 Un hook e la voce puntano sempre alla stessa memoria: binario, root e
 celle sono quelli della voce. Un hook è di Engramma quando il suo comando
-contiene ` hook claude-code `: `connect` sostituisce quelli — uno per
+contiene ` hook claude-code session-start` o
+` hook claude-code user-prompt-submit` (un `atuin hook claude-code` non lo è): `connect` sostituisce quelli — uno per
 evento, mai doppioni — e non tocca mai gli hook degli altri plugin,
 Superpowers compreso. Il file si scrive come quelli dei client: copia
 `settings.json.bak`, scrittura atomica, rilettura prima di dire «fatto».
