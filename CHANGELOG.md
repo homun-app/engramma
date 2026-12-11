@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.3-beta.1] - 2026-12-11
+
+For the beta developers — **Claude Code remembers in Engramma**: `engramma
+connect` adds two hooks to Claude Code, so a fact to keep goes to your
+memory as a proposal instead of Claude's own file memory, and every
+session starts with an index of your notes. The data format, the sync
+rules (`sync/13`), the MCP tools and the binding's API are those of
+0.7.2-beta.1: run `engramma connect` again to get the hooks.
+
 ### Added
 
 - **Claude Code: the hooks.** `engramma connect` gives Claude Code two
@@ -25,6 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   says whether they are there; the hooks of the other plugins are never
   touched. The `instructions` of an MCP server that accepts proposals say
   where a «remember» goes. Docs: `docs/cli.md`, `docs/mcp.md`.
+
+sync-rules: 13
 
 ## [0.7.2-beta.1] - 2026-12-10
 
