@@ -5,6 +5,7 @@
 
 mod connect;
 mod grantscli;
+mod hook;
 mod mailboxcli;
 mod output;
 mod platform;
