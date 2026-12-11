@@ -534,26 +534,29 @@ fn only_the_cells_the_tool_may_read_enter_the_index() {
     );
 }
 
-/// The hook is Claude Code's alone, and a program's: hidden from the help,
-/// and a client or an event it does not know is an error of use.
+/// The hook is Claude Code's alone, and a program's: hidden from the help.
 #[test]
-fn the_hook_is_for_claude_code_only_and_hidden() {
+fn the_hook_is_hidden_from_the_help() {
+    let memory = Memory::connected();
+    let help = memory.m.ok(&["--help"]).stdout_lossy();
+    assert!(!help.contains("hook"), "{help}");
+}
+
+/// The hook never exits 2 — on `UserPromptSubmit` a 2 blocks the prompt. A
+/// client or an event it does not know, or none named at all, is said on
+/// stderr in one line and the exit is 0 all the same: nothing on stdout,
+/// save the rule alone for `session-start`.
+#[test]
+fn an_error_of_use_never_blocks_claude_code() {
     let memory = Memory::connected();
     let project = memory.project("Kite");
     let event = session_start(&project);
-
-    for (args, unknown) in [
-        (vec!["hook", "other-tool", "session-start"], "other-tool"),
-        (
-            vec!["hook", "claude-code", "session-startt"],
-            "session-startt",
-        ),
-    ] {
+    let run = |args: &[&str]| -> Output {
         let mut cmd = memory.m.cmd();
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .args(&args);
+            .args(args);
         let mut child = cmd.spawn().unwrap(/* t */);
         child
             .stdin
@@ -561,19 +564,57 @@ fn the_hook_is_for_claude_code_only_and_hidden() {
             .unwrap(/* t */)
             .write_all(event.as_bytes())
             .unwrap(/* t */);
-        let out = child.wait_with_output().unwrap(/* t */);
+        child.wait_with_output().unwrap(/* t */)
+    };
+
+    // an event it does not know: nothing on stdout, and the line says the event
+    let out = run(&["hook", "claude-code", "session-startt"]);
+    assert_eq!(out.status.code(), Some(0), "{}", out.stderr_lossy());
+    assert_eq!(out.stdout, Vec::<u8>::new());
+    let said = out.stderr_lossy();
+    assert!(
+        said.starts_with(SAID) && said.contains("session-startt"),
+        "{said}"
+    );
+
+    // a client it does not know: the rule alone for `session-start`,
+    // nothing for a prompt
+    let out = run(&["hook", "other-tool", "session-start"]);
+    assert_eq!(out.status.code(), Some(0), "{}", out.stderr_lossy());
+    assert_eq!(
+        answered(&out),
+        ("SessionStart".to_string(), RULE.to_string())
+    );
+    let said = out.stderr_lossy();
+    assert!(
+        said.starts_with(SAID) && said.contains("other-tool"),
+        "{said}"
+    );
+    let out = run(&["hook", "other-tool", "user-prompt-submit"]);
+    assert_eq!(out.status.code(), Some(0), "{}", out.stderr_lossy());
+    assert_eq!(out.stdout, Vec::<u8>::new());
+    assert!(
+        out.stderr_lossy().starts_with(SAID) && out.stderr_lossy().contains("other-tool"),
+        "{}",
+        out.stderr_lossy()
+    );
+
+    // nothing named at all
+    for args in [vec!["hook"], vec!["hook", "claude-code"]] {
+        let out = run(&args);
         assert_eq!(
             out.status.code(),
-            Some(2),
+            Some(0),
             "{args:?}: {}",
             out.stderr_lossy()
         );
-        assert_eq!(out.stdout, Vec::<u8>::new(), "nothing is printed: {args:?}");
-        assert!(out.stderr_lossy().contains(unknown), "{args:?}");
+        assert_eq!(out.stdout, Vec::<u8>::new(), "{args:?}");
+        let said = out.stderr_lossy();
+        assert!(
+            said.starts_with(SAID) && said.lines().count() == 1,
+            "{args:?}: {said}"
+        );
     }
-
-    let help = memory.m.ok(&["--help"]).stdout_lossy();
-    assert!(!help.contains("hook"), "{help}");
 }
 
 /// 2000 notes with entities and relations, the real binary: the whole hook

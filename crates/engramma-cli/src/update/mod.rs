@@ -497,8 +497,8 @@ mod tests {
     #[test]
     fn a_hook_never_carries_the_notice() {
         let cli = Command::Hook {
-            client: "claude-code".into(),
-            event: "session-start".into(),
+            client: Some("claude-code".into()),
+            event: Some("session-start".into()),
             cells: vec!["default".into()],
         };
         assert!(!carries(&Cli {

@@ -112,13 +112,15 @@ enum Command {
         /// The client, by id
         client: String,
     },
-    /// Called by the hooks an assistant runs: a program reads it (hidden)
+    /// Called by the hooks an assistant runs: a program reads it (hidden).
+    /// The client and the event are optional so that clap never refuses
+    /// the command: on `UserPromptSubmit` an exit 2 blocks the prompt.
     #[command(hide = true)]
     Hook {
         /// The assistant: `claude-code`
-        client: String,
+        client: Option<String>,
         /// The event: `session-start` or `user-prompt-submit`
-        event: String,
+        event: Option<String>,
         /// The cells to index (comma-separated; the `default` cell)
         #[arg(long, value_delimiter = ',', default_value = "default")]
         cells: Vec<String>,
@@ -1158,7 +1160,10 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             client,
             event,
             cells,
-        } => hook::run(cli, client, event, cells),
+        } => {
+            hook::run(cli, client.as_deref(), event.as_deref(), cells);
+            Ok(())
+        }
         Command::Self_ { action } => match action {
             SelfAction::Update { check } => update::self_update(cli, *check),
         },

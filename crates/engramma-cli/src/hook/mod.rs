@@ -17,11 +17,13 @@
 //! `{"hookSpecificOutput":{"hookEventName":…,"additionalContext":…}}`.
 //!
 //! **The hook never blocks Claude Code.** Whatever is wrong — no root, no
-//! registry, a cell that cannot be read, a stdin that is not the event —
-//! the exit is 0: the rule alone for `session-start`, nothing for
-//! `user-prompt-submit`, and one line on stderr says why. And it never
-//! writes: no registry and no device key are born from it, the cells open
-//! as the MCP server opens them, and nothing is appended to their logs.
+//! registry, a cell that cannot be read, a stdin that is not the event, a
+//! client or an event it does not know — the exit is 0 (on
+//! `UserPromptSubmit` an exit 2 blocks the prompt): the rule alone for
+//! `session-start`, nothing for `user-prompt-submit`, and one line on stderr
+//! says why. And it never writes: no registry and no device key are born
+//! from it, the cells open as the MCP server opens them, and nothing is
+//! appended to their logs.
 
 pub(crate) mod index;
 pub(crate) mod remember;
@@ -32,8 +34,6 @@ use std::sync::{Arc, Mutex};
 
 use engramma_core::grants::Judge as _;
 use engramma_core::{Cell, CellError, GrantRegistry, PolicyHandle};
-
-use crate::output::CliError;
 
 /// The only client of the hooks.
 const CLIENT: &str = "claude-code";
@@ -53,19 +53,21 @@ const REMINDER: &str = "If the user is asking you to remember a fact for later, 
 /// How what went wrong begins, on stderr.
 const SAID: &str = "engramma hook:";
 
-/// `engramma hook <client> <event>`: the answer on stdout and the exit 0,
-/// whatever happened — save an error of use: a client or an event the hook
-/// does not know is refused before anything is read.
-pub fn run(cli: &crate::Cli, client: &str, event: &str, cells: &[String]) -> Result<(), CliError> {
-    if client != CLIENT {
-        return Err(CliError::usage(format!(
-            "`hook` speaks for `{CLIENT}` only, not for `{client}`"
-        )));
-    }
-    let Some(event) = Event::parse(event) else {
-        return Err(CliError::usage(format!(
-            "unknown hook event `{event}`: `session-start` or `user-prompt-submit`"
-        )));
+/// `engramma hook <client> <event>`: the answer on stdout, and the exit 0
+/// ALWAYS — on `UserPromptSubmit` an exit 2 blocks the prompt. An error of
+/// use (a client or an event the hook does not know, or none named) is one
+/// line on stderr, and nothing on stdout — save the rule alone for
+/// `session-start`, so that a session is never left without it.
+pub fn run(cli: &crate::Cli, client: Option<&str>, event: Option<&str>, cells: &[String]) {
+    let event = match asked(client, event) {
+        Ok(event) => event,
+        Err(why) => {
+            eprintln!("{SAID} {why}");
+            if event == Some(SESSION_START) {
+                emit(Event::SessionStart, RULE);
+            }
+            return;
+        }
     };
     let read = match read_stdin() {
         Ok(text) => Input::parse(&text),
@@ -85,7 +87,29 @@ pub fn run(cli: &crate::Cli, client: &str, event: &str, cells: &[String]) -> Res
     if !wrong.is_empty() {
         eprintln!("{SAID} {}", wrong.join("; "));
     }
-    Ok(())
+}
+
+/// The event the command names — or why the command is misused: a client
+/// that is not the one the hook speaks for, an event it does not know, or
+/// nothing named at all.
+fn asked(client: Option<&str>, event: Option<&str>) -> Result<Event, String> {
+    let not_ours = match client {
+        None => Some(format!("no client was named: `hook {CLIENT} <event>`")),
+        Some(other) if other != CLIENT => Some(format!(
+            "`hook` speaks for `{CLIENT}` only, not for `{other}`"
+        )),
+        Some(_) => None,
+    };
+    match (Event::parse(event), not_ours) {
+        (Some(event), None) => Ok(event),
+        (_, Some(why)) => Err(why),
+        (None, None) => Err(match event {
+            None => "no event was named: `session-start` or `user-prompt-submit`".to_string(),
+            Some(unknown) => {
+                format!("unknown hook event `{unknown}`: `session-start` or `user-prompt-submit`")
+            }
+        }),
+    }
 }
 
 /// The two events of Claude Code the hook answers.
@@ -97,12 +121,18 @@ enum Event {
     UserPromptSubmit,
 }
 
+/// `session-start`, as `connect` writes it on the command line of the hook.
+const SESSION_START: &str = "session-start";
+
+/// `user-prompt-submit`, as `connect` writes it on the command line of the hook.
+const USER_PROMPT_SUBMIT: &str = "user-prompt-submit";
+
 impl Event {
     /// The event as `connect` writes it in the hooks of Claude Code.
-    fn parse(word: &str) -> Option<Self> {
+    fn parse(word: Option<&str>) -> Option<Self> {
         match word {
-            "session-start" => Some(Self::SessionStart),
-            "user-prompt-submit" => Some(Self::UserPromptSubmit),
+            Some(SESSION_START) => Some(Self::SessionStart),
+            Some(USER_PROMPT_SUBMIT) => Some(Self::UserPromptSubmit),
             _ => None,
         }
     }
@@ -425,15 +455,54 @@ mod tests {
 
     #[test]
     fn only_the_two_events_are_known_by_their_name_on_the_command_line() {
-        assert_eq!(Event::parse("session-start"), Some(Event::SessionStart));
+        assert_eq!(Event::parse(Some(SESSION_START)), Some(Event::SessionStart));
         assert_eq!(
-            Event::parse("user-prompt-submit"),
+            Event::parse(Some(USER_PROMPT_SUBMIT)),
             Some(Event::UserPromptSubmit)
         );
         assert_eq!(Event::SessionStart.name(), "SessionStart");
         assert_eq!(Event::UserPromptSubmit.name(), "UserPromptSubmit");
-        for other in ["SessionStart", "sessionstart", "", "session-start "] {
+        for other in [
+            Some("SessionStart"),
+            Some("sessionstart"),
+            Some(""),
+            Some("session-start "),
+            None,
+        ] {
             assert_eq!(Event::parse(other), None, "{other:?}");
+        }
+    }
+
+    /// An error of use is said, never refused: the command tells its
+    /// event, or why it cannot — a client that is not the hook's is said
+    /// first, then an event it does not know, then nothing named at all.
+    #[test]
+    fn a_misuse_is_said_and_never_refused() {
+        let ours = Some(CLIENT);
+        assert_eq!(asked(ours, Some(SESSION_START)), Ok(Event::SessionStart));
+        assert_eq!(
+            asked(ours, Some(USER_PROMPT_SUBMIT)),
+            Ok(Event::UserPromptSubmit)
+        );
+        for (client, event, said) in [
+            (Some("other-tool"), Some(SESSION_START), "other-tool"),
+            (Some("other-tool"), Some("nope"), "other-tool"),
+            (None, Some(SESSION_START), "no client was named"),
+            (ours, Some("session-startt"), "session-startt"),
+            (ours, None, "no event was named"),
+        ] {
+            let why = asked(client, event).expect_err(/* t */ "a misuse");
+            assert!(why.contains(said), "{client:?} {event:?}: {why}");
+        }
+        // every way out of the command says one line on stderr
+        for (client, event) in [
+            (None, Some(SESSION_START)),
+            (Some("other-tool"), Some(USER_PROMPT_SUBMIT)),
+            (ours, Some("nope")),
+            (ours, None),
+        ] {
+            let why = asked(client, event).expect_err(/* t */ "a misuse");
+            assert!(!why.contains('\n'), "{why}");
         }
     }
 
