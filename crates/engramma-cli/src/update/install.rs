@@ -352,21 +352,23 @@ fn install(
 /// On Linux, `std::env::current_exe()` reads `/proc/self/exe`, which gains a
 /// ` (deleted)` suffix once the installer atomically renames the new binary
 /// over the running one. Strip that suffix if needed before canonicalizing.
+#[cfg(target_os = "linux")]
 fn updated_binary() -> Result<PathBuf, CliError> {
-    match crate::service::current_binary() {
-        Ok(path) => Ok(path),
-        Err(err) => {
-            #[cfg(target_os = "linux")]
-            if let Ok(exe) = std::env::current_exe()
-                && let Some(raw) = exe.to_str()
-                && let Some(stripped) = raw.strip_suffix(" (deleted)")
-                && let Ok(canon) = std::fs::canonicalize(stripped)
-            {
-                return Ok(canon);
-            }
-            Err(err)
+    crate::service::current_binary().or_else(|err| {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(raw) = exe.to_str()
+            && let Some(stripped) = raw.strip_suffix(" (deleted)")
+            && let Ok(canon) = std::fs::canonicalize(stripped)
+        {
+            return Ok(canon);
         }
-    }
+        Err(err)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn updated_binary() -> Result<PathBuf, CliError> {
+    crate::service::current_binary()
 }
 
 fn offer_service_after_update(root: &Path, json: bool) -> Result<crate::service::Offer, CliError> {
