@@ -9,7 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Notes accepted in the app get their vector, so search finds them by meaning
-  too; the app also catches up the notes accepted before.
+  too; the app also catches up the notes accepted before, and on macOS the
+  background service gives the model's memory back to the system a minute
+  after its last write.
 
 ## [0.7.5-beta.1] - 2026-12-12
 
