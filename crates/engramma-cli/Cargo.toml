@@ -99,7 +99,7 @@ utoipa-axum = "0.3"
 # link `mi_collect` without adding any crate to the lock.
 [target.'cfg(target_os = "macos")'.dependencies]
 mimalloc.workspace = true
-libmimalloc-sys = "0.1.35"
+libmimalloc-sys = "0.1.49"
 
 [dev-dependencies]
 tempfile.workspace = true

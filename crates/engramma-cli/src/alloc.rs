@@ -11,7 +11,7 @@
 #[cfg(target_os = "macos")]
 extern crate libmimalloc_sys as _;
 
-// `libmimalloc-sys` 0.1.35 compiles all of mimalloc (`static.c`), so the
+// `libmimalloc-sys` 0.1.49 compiles all of mimalloc (`static.c`), so the
 // `mi_collect` symbol is always linked into `libmimalloc.a`. Its Rust binding
 // sits behind the `extended` feature, which pulls in the `cty` crate; we
 // declare the single symbol here directly so no crate enters `Cargo.lock`.
