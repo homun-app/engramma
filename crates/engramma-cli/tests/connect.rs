@@ -835,9 +835,13 @@ fn connect_opens_proposals_on_the_root_it_creates() {
     cursor(&m);
     let said = words(&m.ok(&["connect", "--dry-run", "--client", "cursor"]));
     assert!(
-        said.contains("Would open default to proposals, asked in the chat"),
+        said.contains(
+            "Would open default to proposals (policy write: confirm): connect creates the data root.\n\
+             each assistant asks you in the chat, or leaves it in the Queue"
+        ),
         "{said}"
     );
+    assert!(!said.contains("asked in the chat"), "{said}");
     assert!(!m.home.join(".engramma").exists());
 
     // read only: no proposal to take, the cell stays closed
@@ -936,9 +940,15 @@ fn connect_asks_before_opening_a_closed_cell() {
         );
         tty.wait_for_a_key_read(Duration::from_secs(30));
         tty.send(b"\r");
-        let shown = tty.wait_for("Open default to proposals?", Duration::from_secs(30));
-        assert!(shown.contains("every proposal waits for you"), "{shown:?}");
+        tty.wait_for("Open default to proposals?", Duration::from_secs(30));
         tty.wait_for_a_key_read(Duration::from_secs(30));
+        let shown = tty.output();
+        assert!(
+            shown.contains(
+                "once it is open, each assistant asks you in the chat, or leaves it in the Queue."
+            ),
+            "{shown:?}"
+        );
         tty.send(answer.as_bytes());
         let (status, shown) = tty.finish();
         assert!(status.success(), "{status}: {shown:?}");
@@ -946,6 +956,12 @@ fn connect_asks_before_opening_a_closed_cell() {
         if opened {
             assert_eq!(write, "confirm");
             assert!(shown.contains("Proposals on"), "{shown:?}");
+            assert!(
+                shown.contains(
+                    "each assistant asks you in the chat; one that can't leaves it in the Queue"
+                ),
+                "{shown:?}"
+            );
         } else {
             assert_eq!(write, "off");
             assert!(shown.contains("default refuses proposals"), "{shown:?}");

@@ -430,9 +430,10 @@ impl Report {
         let cells = self.closed.join(", ");
         if self.will_open {
             out.push(format!(
-                "Would open {cells} to proposals, asked in the chat (policy write: confirm): \
-                 connect creates the data root, and every proposal waits for you."
+                "Would open {cells} to proposals (policy write: confirm): connect creates the \
+                 data root."
             ));
+            out.push("each assistant asks you in the chat, or leaves it in the Queue".to_string());
         } else {
             out.push(refuses_line(self.root_flag.as_deref(), &self.closed));
         }

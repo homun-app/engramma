@@ -318,10 +318,10 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         if !report.opened.is_empty() {
             ui::step(
                 "Proposals on",
-                &[format!(
-                    "open {} to proposals, asked in the chat",
-                    report.opened.join(", ")
-                )],
+                &[
+                    "each assistant asks you in the chat; one that can't leaves it in the Queue"
+                        .to_string(),
+                ],
             );
         } else if report.propose && !report.closed.is_empty() {
             ui::warning(
@@ -584,7 +584,8 @@ pub(crate) fn assistants(
                 "{} takes no proposal yet (policy write: off).",
                 closed.join(", ")
             ),
-            "every proposal waits for you once it is open, asked in the chat.".to_string(),
+            "once it is open, each assistant asks you in the chat, or leaves it in the Queue."
+                .to_string(),
         ];
         open_asked = ask(
             &format!("Open {} to proposals?", closed.join(", ")),
