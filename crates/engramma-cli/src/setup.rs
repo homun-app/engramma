@@ -137,10 +137,8 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
             0
         };
         match choice {
-            0 => {
-                if !interactive {
-                    ui::step("Decisions · confirm", &[]);
-                }
+            0 if !interactive => {
+                ui::step("Decisions · confirm", &[]);
             }
             1 => {
                 connect::open_cell(&root, "default", WritePolicy::Propose)?;
@@ -265,11 +263,7 @@ fn summary_step(
     let title = format!("Connected {n} · hooks {hooks} · model {model}");
     let mut lines = Vec::new();
     let clients = report.connected_clients();
-    let width = clients
-        .iter()
-        .map(|c| c.name.len() + 1)
-        .max()
-        .unwrap_or(0);
+    let width = clients.iter().map(|c| c.name.len() + 1).max().unwrap_or(0);
     for client in clients {
         lines.push(format!(
             "{:<width$} {}",

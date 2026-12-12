@@ -48,7 +48,10 @@ fn setup_on_a_new_machine_creates_the_memory_and_connects() {
         said.contains("Claude Code:     asks you in the chat"),
         "{said}"
     );
-    assert!(said.contains("Cursor:          asks you in the chat"), "{said}");
+    assert!(
+        said.contains("Cursor:          asks you in the chat"),
+        "{said}"
+    );
     assert!(
         said.contains("Codex / ChatGPT: asks in the chat if it can, otherwise the Queue"),
         "{said}"

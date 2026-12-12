@@ -51,8 +51,8 @@ use serde_json::{Value, json};
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
 use crate::ui::{self, AskError};
-use clients::{CLIENTS, Client, Container};
 pub(crate) use clients::chat_line;
+use clients::{CLIENTS, Client, Container};
 // v0.7.1: the app's assistants route reads the computer through the same machine
 pub(crate) use detect::Machine;
 pub(crate) use detect::{stdin_is_a_terminal, tilde};
