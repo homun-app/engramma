@@ -107,6 +107,10 @@ curl --proto '=https' --tlsv1.2 -LsSf \
   https://github.com/homun-app/engramma/releases/download/v0.7.5-beta.1/engramma-cli-installer.sh | sh
 ```
 
+This command installs **only** the `engramma` binary; run `engramma setup`
+afterwards to set up the rest, including your memory, assistants, search
+model, and background service.
+
 It downloads the archive for your platform, checks its sha256, and puts the
 `engramma` binary in `~/.cargo/bin` (created if missing). The URL names the
 version on purpose: GitHub's `releases/latest` link skips prereleases, so
