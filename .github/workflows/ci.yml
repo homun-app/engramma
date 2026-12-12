@@ -50,10 +50,19 @@
 
 name: ci
 
+# a change that only touches the docs (docs/, the .md files at the root)
+# runs nothing: no code reads them — the review prompt that IS compiled
+# (crates/engramma-core/src/review/prompt-v1.md) is not under these paths
 on:
   push:
     branches: [main, "ci-*"]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
   # the exploratory jobs (macos-15-intel, windows-latest) run here and on
   # workflow_dispatch only, never on push
   schedule:
