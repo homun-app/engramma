@@ -105,6 +105,20 @@ pub struct Location {
     pub container: Container,
 }
 
+/// Whether the client shows an MCP elicitation form in the chat when a cell's
+/// policy is `confirm`. The MCP server still decides at runtime by inspecting
+/// the capability the client declares, so a wrong entry here only changes a
+/// line of summary text, never behavior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chat {
+    /// The client renders MCP elicitation forms in the chat.
+    Asks,
+    /// The client does not support elicitation forms: proposals wait in the Queue.
+    Queue,
+    /// Not verified yet: falls back to the Queue if the client declares no form support.
+    Unknown,
+}
+
 /// One client of the table.
 pub struct Client {
     /// The id — and the identity of its tool: `--actor <id>`.
@@ -117,6 +131,18 @@ pub struct Client {
     pub writer: Writer,
     /// The app reads its configuration at start only.
     pub restart: bool,
+    /// Whether the client asks in the chat through MCP elicitation.
+    pub chat: Chat,
+}
+
+/// Where a client's proposals arrive when `write` is `confirm`, for the
+/// summary line in `setup`.
+pub fn chat_line(c: &Client) -> &'static str {
+    match c.chat {
+        Chat::Asks => "asks you in the chat",
+        Chat::Queue => "waits in the Queue (it can't ask in the chat)",
+        Chat::Unknown => "asks in the chat if it can, otherwise the Queue",
+    }
 }
 
 /// The clients, in the order they are shown: the nine of this computer,
@@ -131,6 +157,7 @@ pub const CLIENTS: [Client; 14] = [
         detect: Detect::Program("claude"),
         writer: Writer::Claude,
         restart: false,
+        chat: Chat::Asks,
     },
     Client {
         id: "claude-desktop",
@@ -138,6 +165,7 @@ pub const CLIENTS: [Client; 14] = [
         detect: Detect::Folder("Library/Application Support/Claude"),
         writer: Writer::File,
         restart: true,
+        chat: Chat::Queue,
     },
     Client {
         id: "cursor",
@@ -145,6 +173,7 @@ pub const CLIENTS: [Client; 14] = [
         detect: Detect::Folder(".cursor"),
         writer: Writer::File,
         restart: false,
+        chat: Chat::Asks,
     },
     Client {
         id: "vscode",
@@ -152,6 +181,7 @@ pub const CLIENTS: [Client; 14] = [
         detect: Detect::Program("code"),
         writer: Writer::VsCode,
         restart: false,
+        chat: Chat::Unknown,
     },
     Client {
         id: "codex",
@@ -163,6 +193,7 @@ pub const CLIENTS: [Client; 14] = [
         },
         writer: Writer::Codex,
         restart: true,
+        chat: Chat::Unknown,
     },
     Client {
         id: "gemini",
@@ -173,6 +204,7 @@ pub const CLIENTS: [Client; 14] = [
         },
         writer: Writer::Gemini,
         restart: false,
+        chat: Chat::Unknown,
     },
     Client {
         id: "opencode",
@@ -180,6 +212,7 @@ pub const CLIENTS: [Client; 14] = [
         detect: Detect::Program("opencode"),
         writer: Writer::OpenCode,
         restart: false,
+        chat: Chat::Unknown,
     },
     // v0.7.0.2: Z Code (Zhipu's desktop app) reads its file at start, and
     // may write it back on its way out
@@ -189,6 +222,7 @@ pub const CLIENTS: [Client; 14] = [
         detect: Detect::Folder(".zcode"),
         writer: Writer::File,
         restart: true,
+        chat: Chat::Unknown,
     },
     // v0.7.0.2: Grok — the Grok Build engine, behind the desktop app. It
     // reads Cursor's and Claude Code's files too, below its own: an entry
@@ -199,6 +233,7 @@ pub const CLIENTS: [Client; 14] = [
         detect: Detect::Folder(".grok"),
         writer: Writer::File,
         restart: true,
+        chat: Chat::Unknown,
     },
     Client {
         id: "claude-desktop-windows",
@@ -209,6 +244,7 @@ pub const CLIENTS: [Client; 14] = [
         },
         writer: Writer::File,
         restart: true,
+        chat: Chat::Queue,
     },
     Client {
         id: "cursor-windows",
@@ -219,6 +255,7 @@ pub const CLIENTS: [Client; 14] = [
         },
         writer: Writer::File,
         restart: false,
+        chat: Chat::Asks,
     },
     Client {
         id: "vscode-windows",
@@ -229,6 +266,7 @@ pub const CLIENTS: [Client; 14] = [
         },
         writer: Writer::File,
         restart: false,
+        chat: Chat::Unknown,
     },
     Client {
         id: "codex-windows",
@@ -239,6 +277,7 @@ pub const CLIENTS: [Client; 14] = [
         },
         writer: Writer::File,
         restart: true,
+        chat: Chat::Unknown,
     },
     Client {
         id: "gemini-windows",
@@ -249,6 +288,7 @@ pub const CLIENTS: [Client; 14] = [
         },
         writer: Writer::File,
         restart: false,
+        chat: Chat::Unknown,
     },
 ];
 
@@ -846,5 +886,29 @@ mod tests {
         let code = Client::with_id("vscode").unwrap(/* t */).command_by_hand(&w).unwrap(/* t */);
         assert!(code.starts_with("code --add-mcp '{"), "{code}");
         assert!(code.ends_with('\''), "{code}");
+    }
+
+    #[test]
+    fn chat_table_and_lines_match_each_client() {
+        for c in &CLIENTS {
+            let expected = match c.id {
+                "claude-code" | "cursor" | "cursor-windows" => Chat::Asks,
+                "claude-desktop" | "claude-desktop-windows" => Chat::Queue,
+                _ => Chat::Unknown,
+            };
+            assert_eq!(c.chat, expected, "client {}", c.id);
+        }
+        assert_eq!(
+            chat_line(Client::with_id("claude-code").unwrap(/* t */)),
+            "asks you in the chat"
+        );
+        assert_eq!(
+            chat_line(Client::with_id("claude-desktop").unwrap(/* t */)),
+            "waits in the Queue (it can't ask in the chat)"
+        );
+        assert_eq!(
+            chat_line(Client::with_id("codex").unwrap(/* t */)),
+            "asks in the chat if it can, otherwise the Queue"
+        );
     }
 }
