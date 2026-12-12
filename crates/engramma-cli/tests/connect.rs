@@ -817,7 +817,7 @@ fn connect_opens_proposals_on_the_root_it_creates() {
         "{said}"
     );
     let policy = m.json(&["policy", "show"]);
-    assert_eq!(policy["policy"]["write"], "propose");
+    assert_eq!(policy["policy"]["write"], "confirm");
     // run again: the policy is the person's now, nothing is said twice
     let said = words(&m.ok(&["connect", "--yes", "--client", "cursor"]));
     assert!(!said.contains("takes proposals"), "{said}");
@@ -827,14 +827,21 @@ fn connect_opens_proposals_on_the_root_it_creates() {
     let m = Machine::new();
     cursor(&m);
     let v = m.json(&["connect", "--yes", "--client", "cursor", "--json"]);
-    assert_eq!(v["policy"]["default"], "propose");
+    assert_eq!(v["policy"]["default"], "confirm");
     assert_eq!(v["opened"], json!(["default"]));
 
     // the dry run says it and writes nothing
     let m = Machine::new();
     cursor(&m);
     let said = words(&m.ok(&["connect", "--dry-run", "--client", "cursor"]));
-    assert!(said.contains("Would open default to proposals"), "{said}");
+    assert!(
+        said.contains(
+            "Would open default to proposals (policy write: confirm): connect creates the data root.\n\
+             each assistant asks you in the chat, or leaves it in the Queue"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("asked in the chat"), "{said}");
     assert!(!m.home.join(".engramma").exists());
 
     // read only: no proposal to take, the cell stays closed
@@ -933,21 +940,77 @@ fn connect_asks_before_opening_a_closed_cell() {
         );
         tty.wait_for_a_key_read(Duration::from_secs(30));
         tty.send(b"\r");
-        let shown = tty.wait_for("Open default to proposals?", Duration::from_secs(30));
-        assert!(shown.contains("every proposal waits for you"), "{shown:?}");
+        tty.wait_for("Open default to proposals?", Duration::from_secs(30));
         tty.wait_for_a_key_read(Duration::from_secs(30));
+        let shown = tty.output();
+        assert!(
+            shown.contains(
+                "once it is open, each assistant asks you in the chat, or leaves it in the Queue."
+            ),
+            "{shown:?}"
+        );
         tty.send(answer.as_bytes());
         let (status, shown) = tty.finish();
         assert!(status.success(), "{status}: {shown:?}");
         let write = m.json(&["policy", "show"])["policy"]["write"].clone();
         if opened {
-            assert_eq!(write, "propose");
+            assert_eq!(write, "confirm");
             assert!(shown.contains("Proposals on"), "{shown:?}");
+            assert!(
+                shown.contains(
+                    "each assistant asks you in the chat; one that can't leaves it in the Queue"
+                ),
+                "{shown:?}"
+            );
         } else {
             assert_eq!(write, "off");
             assert!(shown.contains("default refuses proposals"), "{shown:?}");
         }
     }
+}
+
+/// A cell that already has a policy other than `off` (such as `propose`) is
+/// never changed by `connect` — neither with `--yes` nor in a terminal.
+#[test]
+fn connect_never_changes_a_cell_that_already_has_propose() {
+    let m = Machine::new();
+    m.ok(&["init"]);
+    m.ok(&["policy", "set", "write=propose"]);
+    cursor(&m);
+    m.ok(&["connect", "--yes", "--client", "cursor"]);
+    assert_eq!(
+        m.json(&["policy", "show"])["policy"]["write"],
+        "propose",
+        "connect --yes never overwrites an existing policy"
+    );
+
+    // interactive terminal run on another machine with `propose` already set
+    let m = Machine::new();
+    m.ok(&["init"]);
+    m.ok(&["policy", "set", "write=propose"]);
+    cursor(&m);
+    let mut cmd = m.cmd();
+    cmd.args(["connect"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty = pty::Pty::spawn(&mut cmd);
+    tty.wait_for(
+        "Which assistants should use your memory?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"\r");
+    let (status, shown) = tty.finish();
+    assert!(status.success(), "{status}: {shown:?}");
+    assert!(
+        !shown.contains("Open default to proposals"),
+        "must not ask to open a cell that already has a policy: {shown:?}"
+    );
+    assert_eq!(
+        m.json(&["policy", "show"])["policy"]["write"],
+        "propose",
+        "interactive connect never overwrites an existing policy"
+    );
 }
 
 /// A client with a CLI that is not in the PATH is written in its file: the

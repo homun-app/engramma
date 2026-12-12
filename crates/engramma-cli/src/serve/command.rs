@@ -8,11 +8,14 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::output::CliError;
 use crate::review::random_hex;
+use crate::service;
 
 use super::Serving;
 use super::State;
@@ -121,38 +124,107 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
 }
 
 /// `engramma app`: the server that runs on this root is reused — a fresh
-/// way in is asked of it through [`discovery::reuse`] — or one is started
-/// here, and this process serves until it is stopped. Either way the way
-/// in is on stdout, and the browser opens at it when this binary carries
-/// the interface of the app ([`super::ui::available()`]: it was built
-/// after `npm run build` in `app/`) and `--no-open` was not given. Where
-/// the binary carries none, stderr says where the API is. The runtime is
-/// for a server of its own: built when there is one to start, and only
-/// then.
+/// way in is asked of it through [`discovery::reuse`] — or, if a background
+/// service is installed, that service is started (or restarted on a version
+/// mismatch) instead of starting a foreground server; otherwise one is started
+/// here, and this process serves until it is stopped. Either way the way in is
+/// on stdout, and the browser opens at it when this binary carries the
+/// interface of the app ([`super::ui::available()`]: it was built after
+/// `npm run build` in `app/`) and `--no-open` was not given. Where the binary
+/// carries none, stderr says where the API is. The runtime is for a server of
+/// its own: built when there is one to start, and only then.
 ///
 /// `cell` and `cell_name` are the cell a server of its own serves (the
 /// caller opened it BEFORE building the runtime: a read that can block
-/// belongs before the start). On the reuse path the server that runs has
-/// its own: these are simply dropped.
-///
-/// # Errors
-///
-/// Those of [`run`], when no server was there; and when the runtime of a
-/// server of its own could not be built.
+/// belongs before the start). On the reuse or service path these are dropped.
 pub(crate) fn app(
     root: &Path,
     port: Option<u16>,
     no_open: bool,
     cell: engramma_core::Cell,
     cell_name: String,
-) -> std::io::Result<()> {
+) -> Result<(), CliError> {
+    let mgr = service::manager().ok();
+    app_with(
+        root,
+        port,
+        no_open,
+        cell,
+        cell_name,
+        mgr.as_deref(),
+        service::home_default_root().as_deref(),
+        crate::update::VERSION,
+        service::INSTALL_WAIT,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn app_with(
+    root: &Path,
+    port: Option<u16>,
+    no_open: bool,
+    cell: engramma_core::Cell,
+    cell_name: String,
+    mgr: Option<&dyn service::Manager>,
+    default_root: Option<&Path>,
+    binary_version: &str,
+    timeout: Duration,
+) -> Result<(), CliError> {
+    if let Some(mgr) = mgr.filter(|m| m.manages_processes()) {
+        let label = service::label_with_default(root, default_root);
+        if service::is_installed(mgr, &label)? {
+            match discovery::live(root) {
+                Some(found) => {
+                    let owned_by_service = matches!(
+                        mgr.state(&label)?,
+                        service::State::Running { pid } if pid == found.pid
+                    );
+                    if owned_by_service && found.version.as_deref() != Some(binary_version) {
+                        drop(cell);
+                        mgr.stop(&label)?;
+                        mgr.start(&label)?;
+                        let restarted = wait_for_started_service(mgr, &label, root, timeout)?;
+                        let serving = discovery::reuse_from(&restarted).ok_or_else(|| {
+                            CliError::internal(format!(
+                                "app: service `{label}` restarted, but did not answer /mint ({})",
+                                service::log_hint(&label)
+                            ))
+                        })?;
+                        announce_app(&serving, no_open);
+                        return Ok(());
+                    }
+                    if let Some(serving) = discovery::reuse_from(&found) {
+                        drop(cell);
+                        announce_app(&serving, no_open);
+                        return Ok(());
+                    }
+                }
+                None => {
+                    drop(cell);
+                    mgr.start(&label)?;
+                    let started = wait_for_started_service(mgr, &label, root, timeout)?;
+                    let serving = discovery::reuse_from(&started).ok_or_else(|| {
+                        CliError::internal(format!(
+                            "app: service `{label}` started, but did not answer /mint ({})",
+                            service::log_hint(&label)
+                        ))
+                    })?;
+                    announce_app(&serving, no_open);
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     if let Some(serving) = discovery::reuse(root) {
+        drop(cell);
         announce_app(&serving, no_open);
         return Ok(());
     }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?;
+        .build()
+        .map_err(|e| CliError::internal(format!("app: {e}")))?;
     let opts = Opts {
         root,
         listen: IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -161,6 +233,28 @@ pub(crate) fn app(
         cell_name,
     };
     rt.block_on(run(opts, |serving| announce_app(serving, no_open)))
+        .map_err(|e| CliError::internal(format!("app: {e}")))
+}
+
+fn wait_for_started_service(
+    mgr: &dyn service::Manager,
+    label: &str,
+    root: &Path,
+    timeout: Duration,
+) -> Result<Discovery, CliError> {
+    match service::wait_for_service(mgr, label, root, timeout)? {
+        service::WaitOutcome::Running(found) => Ok(found),
+        service::WaitOutcome::HeldBy(holder) => discovery::live(root).ok_or_else(|| {
+            CliError::internal(format!(
+                "app: the root is held by pid {holder}, not by service `{label}`"
+            ))
+        }),
+        service::WaitOutcome::TimedOut => Err(CliError::internal(format!(
+            "app: service `{label}` did not respond within {} s ({})",
+            timeout.as_secs(),
+            service::log_hint(label)
+        ))),
+    }
 }
 
 /// What `app` says once a server is up, and does: the way in on stdout.
@@ -201,6 +295,9 @@ mod tests {
     use super::super::discovery::{Discovery, write};
     use super::super::testkit::{FOUR, OTHER, SECRET, SIX, about, canned, mint_on, test_dir};
     use super::*;
+    use crate::service::fake::{Call, Fake};
+    use crate::service::{DEFAULT_LABEL, Manager as _, Unit};
+    use std::path::PathBuf;
     use std::time::Duration;
 
     /// How long one call of `app` has, when it is meant to come back.
@@ -209,6 +306,11 @@ mod tests {
     /// A fresh root.
     fn root() -> tempfile::TempDir {
         test_dir()
+    }
+
+    fn test_cell(root: &Path) -> engramma_core::Cell {
+        engramma_core::Cell::create_unjudged(&root.join("cell.sqlite"), "cell", "test")
+            .unwrap(/* t */)
     }
 
     #[test]
@@ -220,15 +322,20 @@ mod tests {
         // `app` comes back at once, and well: a server of its own would
         // keep it running for good
         let (tx, rx) = std::sync::mpsc::channel();
-        let cell = engramma_core::Cell::create_unjudged(
-            &root.path().join("cell.sqlite"),
-            "cell",
-            "test",
-        )
-        .unwrap(/* t */);
-        let root = root.path().to_path_buf();
+        let cell = test_cell(root.path());
+        let root_path = root.path().to_path_buf();
         std::thread::spawn(move || {
-            let _ = tx.send(app(&root, None, true, cell, "cell".to_string()));
+            let _ = tx.send(app_with(
+                &root_path,
+                None,
+                true,
+                cell,
+                "cell".to_string(),
+                None,
+                Some(&root_path),
+                crate::update::VERSION,
+                Duration::from_millis(200),
+            ));
         });
         let came_back = rx.recv_timeout(ASK).unwrap(/* t */);
         assert!(
@@ -238,6 +345,231 @@ mod tests {
         );
         // the one it talked to is the server the file names
         assert_eq!(ours.shown(SECRET), 1);
+    }
+
+    #[test]
+    fn app_starts_installed_stopped_service_instead_of_foreground_serve() {
+        let root = root();
+        let svc_dir = test_dir();
+        let ours = canned(SocketAddr::new(FOUR, 0), mint_on(OTHER));
+        let root_for_hook = root.path().to_path_buf();
+        let port = ours.addr.port();
+
+        let fake = Fake::new(svc_dir.path().to_path_buf()).with_on_start(move |_| {
+            write(&root_for_hook, &about(FOUR, port)).unwrap(/* t */);
+        });
+        fake.install(&Unit {
+            label: DEFAULT_LABEL.into(),
+            binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            root: None,
+            log: None,
+        })
+        .unwrap(/* t */);
+        fake.stop(DEFAULT_LABEL).unwrap(/* t */);
+        // No serve.json yet; service is installed and stopped.
+        assert!(!root.path().join("serve.json").exists());
+
+        let cell = test_cell(root.path());
+        app_with(
+            root.path(),
+            None,
+            true,
+            cell,
+            "cell".to_string(),
+            Some(&fake),
+            Some(root.path()),
+            crate::update::VERSION,
+            Duration::from_millis(500),
+        )
+        .unwrap(/* t */);
+
+        let calls = fake.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| matches!(c, Call::Start(l) if l == DEFAULT_LABEL)),
+            "expected Start call: {calls:?}"
+        );
+        assert_eq!(ours.shown(SECRET), 1);
+    }
+
+    #[test]
+    fn app_restarts_service_on_version_mismatch_and_legacy_five_key_file() {
+        for old_version in [Some("0.7.4".to_string()), None] {
+            let root = root();
+            let svc_dir = test_dir();
+            let old_server = canned(SocketAddr::new(FOUR, 0), mint_on(OTHER));
+            let new_server = canned(SocketAddr::new(FOUR, 0), mint_on(OTHER));
+
+            let old_disc = Discovery {
+                version: old_version.clone(),
+                ..about(FOUR, old_server.addr.port())
+            };
+            write(root.path(), &old_disc).unwrap(/* t */);
+
+            let root_stop = root.path().to_path_buf();
+            let root_start = root.path().to_path_buf();
+            let new_port = new_server.addr.port();
+            let fake = Fake::new(svc_dir.path().to_path_buf())
+                .with_on_stop(move |_| {
+                    let _ = std::fs::remove_file(root_stop.join("serve.json"));
+                })
+                .with_on_start(move |_| {
+                    write(&root_start, &about(FOUR, new_port)).unwrap(/* t */);
+                });
+            fake.install(&Unit {
+                label: DEFAULT_LABEL.into(),
+                binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+                root: None,
+                log: None,
+            })
+            .unwrap(/* t */);
+
+            let cell = test_cell(root.path());
+            app_with(
+                root.path(),
+                None,
+                true,
+                cell,
+                "cell".to_string(),
+                Some(&fake),
+                Some(root.path()),
+                crate::update::VERSION,
+                Duration::from_millis(500),
+            )
+            .unwrap(/* t */);
+
+            let calls = fake.calls();
+            let stop_idx = calls
+                .iter()
+                .position(|c| matches!(c, Call::Stop(l) if l == DEFAULT_LABEL))
+                .unwrap_or_else(|| panic!("expected Stop for {old_version:?}: {calls:?}"));
+            let start_idx = calls
+                .iter()
+                .position(|c| matches!(c, Call::Start(l) if l == DEFAULT_LABEL))
+                .unwrap_or_else(|| panic!("expected Start for {old_version:?}: {calls:?}"));
+            assert!(
+                stop_idx < start_idx,
+                "Stop must precede Start for {old_version:?}: {calls:?}"
+            );
+            assert_eq!(old_server.shown(SECRET), 0, "old server not reused");
+            assert_eq!(new_server.shown(SECRET), 1, "restarted server minted");
+        }
+    }
+
+    #[test]
+    fn app_does_not_restart_service_when_version_matches_or_foreground_holds_root() {
+        // 1. Matching version -> direct reuse, no Stop/Start
+        let root1 = root();
+        let svc_dir = test_dir();
+        let server = canned(SocketAddr::new(FOUR, 0), mint_on(OTHER));
+        write(root1.path(), &about(FOUR, server.addr.port())).unwrap(/* t */);
+        let fake = Fake::new(svc_dir.path().to_path_buf());
+        fake.install(&Unit {
+            label: DEFAULT_LABEL.into(),
+            binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            root: None,
+            log: None,
+        })
+        .unwrap(/* t */);
+
+        let cell = test_cell(root1.path());
+        app_with(
+            root1.path(),
+            None,
+            true,
+            cell,
+            "cell".to_string(),
+            Some(&fake),
+            Some(root1.path()),
+            crate::update::VERSION,
+            Duration::from_millis(200),
+        )
+        .unwrap(/* t */);
+        let calls = fake.calls();
+        assert!(
+            !calls
+                .iter()
+                .any(|c| matches!(c, Call::Stop(_) | Call::Start(_))),
+            "must not restart matching version: {calls:?}"
+        );
+        assert_eq!(server.shown(SECRET), 1);
+
+        // 2. Service is stopped while a legacy foreground serve holds the root ->
+        //    reuses the foreground serve directly without trying to restart the service.
+        let root2 = root();
+        let svc_dir2 = test_dir();
+        let fg = canned(SocketAddr::new(FOUR, 0), mint_on(OTHER));
+        write(
+            root2.path(),
+            &Discovery {
+                version: None,
+                ..about(FOUR, fg.addr.port())
+            },
+        )
+        .unwrap(/* t */);
+        let fake2 = Fake::new(svc_dir2.path().to_path_buf()).with_pid(None);
+        fake2
+            .install(&Unit {
+                label: DEFAULT_LABEL.into(),
+                binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+                root: None,
+                log: None,
+            })
+            .unwrap(/* t */);
+
+        let cell2 = test_cell(root2.path());
+        app_with(
+            root2.path(),
+            None,
+            true,
+            cell2,
+            "cell".to_string(),
+            Some(&fake2),
+            Some(root2.path()),
+            crate::update::VERSION,
+            Duration::from_millis(200),
+        )
+        .unwrap(/* t */);
+        assert!(
+            !fake2
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::Stop(_) | Call::Start(_))),
+            "must not stop/start service for a foreground server"
+        );
+        assert_eq!(fg.shown(SECRET), 1);
+    }
+
+    #[test]
+    fn app_errors_when_started_service_does_not_respond_in_time() {
+        let root = root();
+        let svc_dir = test_dir();
+        let fake = Fake::new(svc_dir.path().to_path_buf());
+        fake.install(&Unit {
+            label: DEFAULT_LABEL.into(),
+            binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            root: None,
+            log: None,
+        })
+        .unwrap(/* t */);
+        fake.stop(DEFAULT_LABEL).unwrap(/* t */);
+
+        let cell = test_cell(root.path());
+        let err = app_with(
+            root.path(),
+            None,
+            true,
+            cell,
+            "cell".to_string(),
+            Some(&fake),
+            Some(root.path()),
+            crate::update::VERSION,
+            Duration::from_millis(50),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, 4);
+        assert!(err.message.contains("did not respond"), "{}", err.message);
     }
 
     #[test]

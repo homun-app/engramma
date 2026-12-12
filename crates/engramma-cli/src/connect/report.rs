@@ -282,7 +282,7 @@ pub struct Report {
     /// assistants may propose: connect changes the policy of a root it
     /// creates, and of a root that was there only on a «yes».
     pub closed: Vec<String>,
-    /// The cells connect opened to proposals (`write: propose`) in this run.
+    /// The cells connect opened to proposals (`write: confirm`) in this run.
     pub opened: Vec<String>,
     /// The plan of a run that creates the root: it would open `closed`.
     pub will_open: bool,
@@ -418,8 +418,8 @@ impl Report {
                 .map(|c| policy_command(self.root_flag.as_deref(), c, "off"))
                 .collect();
             out.push(format!(
-                "{} takes proposals now (policy write: propose) — every proposal waits for you; \
-                 `{}` closes it.",
+                "{} takes proposals now, asked in the chat (policy write: confirm) — every \
+                 proposal waits for you; `{}` closes it.",
                 self.opened.join(", "),
                 closes.join("; ")
             ));
@@ -430,9 +430,10 @@ impl Report {
         let cells = self.closed.join(", ");
         if self.will_open {
             out.push(format!(
-                "Would open {cells} to proposals (policy write: propose): connect creates the \
-                 data root, and every proposal waits for you."
+                "Would open {cells} to proposals (policy write: confirm): connect creates the \
+                 data root."
             ));
+            out.push("each assistant asks you in the chat, or leaves it in the Queue".to_string());
         } else {
             out.push(refuses_line(self.root_flag.as_deref(), &self.closed));
         }
@@ -638,6 +639,16 @@ impl Report {
         })
     }
 
+    /// The clients that ended the run connected — written, or already up to
+    /// date — in the order of the table.
+    pub fn connected_clients(&self) -> Vec<&'static Client> {
+        self.rows
+            .iter()
+            .filter(|r| matches!(r.outcome, Outcome::Done(_) | Outcome::UpToDate))
+            .map(|r| r.client)
+            .collect()
+    }
+
     /// The count: connected, replaced, already up to date, not connected.
     pub fn counts(&self) -> (usize, usize, usize, usize) {
         let mut counts = (0, 0, 0, 0);
@@ -771,7 +782,7 @@ impl Report {
             .closed
             .iter()
             .map(|c| (c.clone(), json!("off")))
-            .chain(self.opened.iter().map(|c| (c.clone(), json!("propose"))))
+            .chain(self.opened.iter().map(|c| (c.clone(), json!("confirm"))))
             .collect();
         json!({
             "root": self.root.display().to_string(),
@@ -784,6 +795,57 @@ impl Report {
             "opened": self.opened,
             "clients": clients,
         })
+    }
+}
+
+#[cfg(test)]
+impl Report {
+    /// A minimal report with the named clients connected, for unit tests.
+    pub(crate) fn with_connected_for_test(ids: &[&str]) -> Self {
+        let rows = ids
+            .iter()
+            .map(|id| {
+                let client = Client::with_id(id).expect(/* t */ "known test client id");
+                Row {
+                    client,
+                    action: Action::Connect,
+                    selected: true,
+                    outcome: Outcome::Done(Written {
+                        how: String::new(),
+                        file: PathBuf::from("/tmp/entry.json"),
+                        backup: None,
+                        replaced: false,
+                        verified: true,
+                        note: None,
+                    }),
+                    before: None,
+                    before_json: None,
+                    after: Entry {
+                        command: "/bin/engramma".into(),
+                        args: Vec::new(),
+                    },
+                    identity: None,
+                    at: None,
+                    how: String::new(),
+                    shadows: Vec::new(),
+                    preview: Vec::new(),
+                    hooks: None,
+                }
+            })
+            .collect();
+        Self {
+            root: PathBuf::from("/h/.engramma"),
+            created_root: false,
+            binary: PathBuf::from("/bin/engramma"),
+            cells: vec!["default".into()],
+            propose: true,
+            dry_run: false,
+            closed: Vec::new(),
+            opened: Vec::new(),
+            will_open: false,
+            root_flag: None,
+            rows,
+        }
     }
 }
 

@@ -51,6 +51,7 @@ use serde_json::{Value, json};
 use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
 use crate::ui::{self, AskError};
+pub(crate) use clients::chat_line;
 use clients::{CLIENTS, Client, Container};
 // v0.7.1: the app's assistants route reads the computer through the same machine
 pub(crate) use detect::Machine;
@@ -122,7 +123,7 @@ fn closed_cells(root: &Path, cells: &[String]) -> Vec<String> {
 
 /// A cell's `write`, read as an audit reads: `None` when the cell is not
 /// there or not readable.
-fn write_of(root: &Path, cell: &str) -> Option<String> {
+pub(crate) fn write_of(root: &Path, cell: &str) -> Option<String> {
     let path = root.join("cells").join(format!("{cell}.sqlite"));
     if !path.exists() {
         return None;
@@ -133,17 +134,28 @@ fn write_of(root: &Path, cell: &str) -> Option<String> {
         .map(|p| p.write.as_str().to_string())
 }
 
-/// Open a cell to proposals: its policy, with `write: propose` on top —
-/// the operation `engramma policy set write=propose` writes, signed
-/// `user@cli`, the rest of the policy kept.
-pub(crate) fn open_to_proposals(root: &Path, cell: &str) -> Result<(), CliError> {
+/// Open a cell to proposals with `write` (`Propose` or `Confirm` only):
+/// its policy with that `write` on top, signed `user@cli`, the rest of the
+/// policy kept. Any other [`WritePolicy`] is an internal error.
+pub(crate) fn open_cell(
+    root: &Path,
+    cell: &str,
+    write: engramma_core::cell::policy::WritePolicy,
+) -> Result<(), CliError> {
+    use engramma_core::cell::policy::WritePolicy;
+    if !matches!(write, WritePolicy::Propose | WritePolicy::Confirm) {
+        return Err(CliError::internal(format!(
+            "open_cell only takes propose or confirm, not `{}`",
+            write.as_str()
+        )));
+    }
     let path = root.join("cells").join(format!("{cell}.sqlite"));
     let cell = crate::open_cell_armed(&path)?;
     let mut doc = cell
         .policy()
         .map_err(CliError::from)?
         .unwrap_or_else(|| json!({}));
-    doc["write"] = json!("propose");
+    doc["write"] = json!(write.as_str());
     engramma_core::cell::policy::Policy::parse(&doc).map_err(CliError::from)?;
     cell.set_policy(doc, crate::USER_AT_CLI)?;
     Ok(())
@@ -306,7 +318,10 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         if !report.opened.is_empty() {
             ui::step(
                 "Proposals on",
-                &["every proposal waits for you".to_string()],
+                &[
+                    "each assistant asks you in the chat; one that can't leaves it in the Queue"
+                        .to_string(),
+                ],
             );
         } else if report.propose && !report.closed.is_empty() {
             ui::warning(
@@ -569,7 +584,8 @@ pub(crate) fn assistants(
                 "{} takes no proposal yet (policy write: off).",
                 closed.join(", ")
             ),
-            "every proposal waits for you once it is open.".to_string(),
+            "once it is open, each assistant asks you in the chat, or leaves it in the Queue."
+                .to_string(),
         ];
         open_asked = ask(
             &format!("Open {} to proposals?", closed.join(", ")),
@@ -589,7 +605,7 @@ pub(crate) fn assistants(
     let mut opened = Vec::new();
     if (created_root && wanted.propose) || open_asked {
         for c in closed_cells(&root, &wanted.cells) {
-            open_to_proposals(&root, &c)?;
+            open_cell(&root, &c, engramma_core::cell::policy::WritePolicy::Confirm)?;
             opened.push(c);
         }
     }
@@ -1592,5 +1608,42 @@ mod tests {
             to_pick.iter().all(|c| c.picked),
             "what is to do starts checked"
         );
+    }
+
+    /// `open_cell` only accepts `Propose` or `Confirm`: any other `WritePolicy`
+    /// is an internal error, and valid values preserve the rest of the policy.
+    #[test]
+    fn open_cell_only_accepts_propose_or_confirm() {
+        use engramma_core::cell::policy::WritePolicy;
+
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let root = dir.path();
+        let cells_dir = root.join("cells");
+        std::fs::create_dir_all(&cells_dir).unwrap(/* t */);
+        let cell_path = cells_dir.join("default.sqlite");
+        let cell = engramma_core::Cell::create_unjudged(&cell_path, "default", "test")
+            .unwrap(/* t */);
+        cell.set_policy(json!({"write": "off", "min_confidence": 0.9}), "test")
+            .unwrap(/* t */);
+        drop(cell);
+
+        for forbidden in [WritePolicy::Off, WritePolicy::Auto] {
+            let err = open_cell(root, "default", forbidden).unwrap_err(/* t */);
+            assert_eq!(err.code, 4, "internal error expected: {err}");
+        }
+
+        open_cell(root, "default", WritePolicy::Confirm).unwrap(/* t */);
+        let cell = engramma_core::Cell::open_as_is(&cell_path).unwrap(/* t */);
+        let p = cell.policy_of().unwrap(/* t */);
+        assert_eq!(p.write, WritePolicy::Confirm);
+        assert!((p.min_confidence - 0.9).abs() < f64::EPSILON);
+        drop(cell);
+
+        open_cell(root, "default", WritePolicy::Propose).unwrap(/* t */);
+        let cell = engramma_core::Cell::open_as_is(&cell_path).unwrap(/* t */);
+        assert_eq!(cell.policy_of().unwrap(/* t */).write, WritePolicy::Propose);
     }
 }

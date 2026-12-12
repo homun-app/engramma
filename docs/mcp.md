@@ -71,9 +71,15 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop
   operazioni tue. `--actor` **senza** `--write` è lecito (v0.7.0): è
   un'identità per le letture e per i due strumenti delle concessioni.
 - La **politica della cella** vale comunque: `engramma policy show` dice
-  com'è. Con `write: off` (il predefinito) la cella rifiuta le proposte
-  anche se sta in `--write`; apri con `engramma policy set --cell <cella>
-  write=propose` (o `confirm`, o `auto` — vedi `docs/DESIGN.md` § 8.5).
+  com'è. Una cella creata nuda (`init`, `cell create`) nasce con
+  `write: off` e rifiuta le proposte anche se sta in `--write`; `engramma
+  setup` e `engramma connect` aprono le celle nuove o chiuse con
+  **`write: confirm`** (il predefinito per le proposte: chieste nella
+  chat, o in coda se il client non supporta i moduli). Puoi cambiarla in
+  ogni momento con `engramma policy set --cell <cella> write=confirm` (o
+  `propose`, o `auto` — vedi `docs/DESIGN.md` § 8.5). Una cella che ha già
+  una politica diversa da `off` non viene mai modificata da `connect` o
+  `setup`.
 
 - **Dal primo avvio lo strumento è collegato** (v0.7.0, DESIGN § 8.7): la
   sua identità è una chiave, l'etichetta è solo il nome, e ha `read` sulle
@@ -110,12 +116,28 @@ L'assistente chiama `memory_propose` e riceve subito:
 - `status: "accepted"` / `"rejected"` — solo se la politica è `auto`
   (un revisore ha deciso) oppure `confirm` e tu hai risposto al modulo.
 
-Con la politica `confirm` e un client che supporta i moduli (Claude
-Desktop), la proposta arriva a **te**: un modulo con il testo — modificabile
-— e i tasti **accetta** / **rifiuta**. Accetti: la nota diventa attiva
-(con le tue correzioni, se ne hai fatte). Rifiuti: la proposta muore con
-la lapide (recuperabile). Annulli: resta in coda. La decisione è firmata
-`user@mcp:claude-desktop`.
+Con la politica `confirm` (il predefinito delle celle aperte da `setup` e
+`connect`) e un client che supporta i moduli di elicitation MCP (es.
+Claude Code, Cursor), la proposta arriva a **te** nella chat: un modulo
+con il testo — modificabile — e i tasti **accetta** / **rifiuta**.
+Accetti: la nota diventa attiva (con le tue correzioni, se ne hai fatte).
+Rifiuti: la proposta muore con la lapide (recuperabile). Annulli: resta in
+coda. La decisione è firmata `user@mcp:<attore>`. Se il client non
+dichiara la capacità di elicitation, la proposta va in coda senza errori.
+
+Tabella `Chat` dei client conosciuti da `connect` e `setup` (la verifica a
+mano sui client reali è nel REPORT della tappa):
+
+| Client | `Chat` | Riga nel riepilogo di `setup` |
+|---|---|---|
+| `claude-code` | `Asks` | `asks you in the chat` |
+| `cursor`, `cursor-windows` | `Asks` | `asks you in the chat` |
+| `claude-desktop`, `claude-desktop-windows` | `Queue` | `waits in the Queue (it can't ask in the chat)` |
+| tutti gli altri (`vscode`, `codex`, `gemini`, `opencode`, `zcode`, `grok`, e relative varianti `-windows`) | `Unknown` | `asks in the chat if it can, otherwise the Queue` |
+
+Il server MCP decide comunque a runtime guardando la capacità di
+elicitation che il client dichiara: la tabella serve solo a spiegare nel
+riepilogo di `setup` dove arriveranno le proposte di ciascun assistente.
 
 Dove decidi, se non dal modulo:
 

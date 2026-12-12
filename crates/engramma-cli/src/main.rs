@@ -11,6 +11,7 @@ mod output;
 mod platform;
 mod review;
 mod serve;
+mod service;
 mod setup;
 mod synccli;
 mod ui;
@@ -408,6 +409,10 @@ enum Command {
         /// 127.0.0.1 or ::1)
         #[arg(long)]
         listen: Option<std::net::IpAddr>,
+        /// Internal flag used by the background user service: never print an
+        /// entry URL, and exit 0 when another server already holds the root
+        #[arg(long, hide = true)]
+        service: bool,
     },
     /// The app: reuse a running serve, else start one (v0.7.1)
     App {
@@ -417,6 +422,11 @@ enum Command {
         /// Do not open the browser at the printed address
         #[arg(long)]
         no_open: bool,
+    },
+    /// Manage the background user service for `serve`
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
     },
     /// Restore a version
     Restore { id: String, version: i64 },
@@ -529,6 +539,16 @@ enum Command {
         #[arg(long)]
         compat: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Install and start the background service for this data root
+    Install,
+    /// Stop and remove the background service for this data root
+    Uninstall,
+    /// Show whether the background service is installed and running
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -2183,11 +2203,22 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             rt.block_on(review::run(cell, *port, *open))
                 .map_err(|e| CliError::internal(format!("review: {e}")))
         }
-        Command::Serve { port, listen } => {
+        Command::Serve {
+            port,
+            listen,
+            service,
+        } => {
             let listen = serve::loopback_only(*listen).map_err(CliError::usage)?;
             let r = root(cli);
             // one server for a root: said before anything is bound
             if let Some(first) = serve::discovery::live(&r) {
+                if *service {
+                    println!(
+                        "serve: the root is held by pid {}; the service stays idle",
+                        first.pid
+                    );
+                    return Ok(());
+                }
                 return Err(CliError::already_serving(serve::command::already_serving(
                     &first,
                 )));
@@ -2201,6 +2232,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 .enable_all()
                 .build()
                 .map_err(|e| CliError::internal(format!("tokio: {e}")))?;
+            let as_service = *service;
             rt.block_on(serve::command::run(
                 serve::command::Opts {
                     root: &r,
@@ -2209,7 +2241,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     cell,
                     cell_name,
                 },
-                |s| println!("serve: {}", s.entry),
+                move |s| {
+                    if as_service {
+                        println!("serve: listening on {} (service)", s.base);
+                    } else {
+                        println!("serve: {}", s.entry);
+                    }
+                },
             ))
             .map_err(|e| CliError::internal(format!("serve: {e}")))
         }
@@ -2218,8 +2256,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             // a root without it refuses here, before any server starts
             let cell = open_cell(cli)?;
             serve::command::app(&root(cli), *port, *no_open, cell, cli.cell.clone())
-                .map_err(|e| CliError::internal(format!("app: {e}")))
         }
+        Command::Service { action } => match action {
+            ServiceAction::Install => service::cmd_install(cli),
+            ServiceAction::Uninstall => service::cmd_uninstall(cli),
+            ServiceAction::Status => service::cmd_status(cli),
+        },
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
         Command::Mcp {

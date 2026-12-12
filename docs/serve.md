@@ -37,9 +37,23 @@ serve: http://127.0.0.1:43110/enter?token=<64 hex characters>
   `SIGTERM`) ends it there and then — exit `130` (`143`) — with nothing
   left behind.
 
-In this phase there is **no always-on service**: `serve` lives as long
-as the terminal that started it (or as `engramma app`, below). A service
-installed and kept running is a later phase.
+To keep `serve` running in the background across logins without an open
+terminal, install the user service with `engramma service install` (macOS
+launchd or Linux systemd user unit; see [cli.md](cli.md#v075-service)). The
+service runs `engramma serve --service` — an **internal flag** (hidden from
+`--help`) with two differences from foreground `serve`:
+
+- **No entry URL in logs.** It prints only `serve: listening on <addr>
+  (service)` — never `/enter?token=…`, so an unspent entry token never
+  lands in `~/Library/Logs/Engramma/serve.log` or the systemd journal. You
+  always enter through `engramma app`, which mints a fresh entry via
+  `POST /mint`.
+- **No restart loop when another server holds the root.** If a live
+  `serve.json` already exists on the root (for instance a foreground
+  `engramma serve`), `serve --service` prints `serve: the root is held by
+  pid N; the service stays idle` and exits `0`. Because the LaunchAgent sets
+  `KeepAlive = { SuccessfulExit = false }` and the systemd unit sets
+  `Restart=on-failure`, neither manager restarts it in a loop.
 
 ## The person's session
 
@@ -124,12 +138,16 @@ After the bind — and before the banner — `serve` writes
 
 ```json
 { "listen": "127.0.0.1", "port": 43110, "pid": 81234, "started_at": "2026-12-07T09:41:02.518204Z",
-  "mint_secret": "<64 hex characters>" }
+  "mint_secret": "<64 hex characters>", "version": "0.7.5" }
 ```
 
 - **Private from birth**: `0600` from the first byte — a temporary file
   created under that mode, then renamed over the old one. It holds the
   mint secret.
+- **Versioned (since v0.7.5)**: `version` records the `engramma` version
+  serving this root so `engramma service status` (and `engramma app`) can
+  spot a stale daemon after an upgrade. Legacy five-key files written
+  before v0.7.5 still read cleanly and report version `unknown`.
 - **Gone on a clean stop**, by the process that wrote it.
 - **A stale file blocks nothing.** A server that was killed leaves the
   file behind; it is believed only when its `listen` is one of the two
@@ -144,8 +162,20 @@ app: http://127.0.0.1:43110/enter?token=<64 hex characters>
 ```
 
 `app` reuses the server that runs — `serve.json` names it — or starts
-one of its own. To reuse, it asks **that address and no other** for a
-fresh way in:
+one. If a background user service (`engramma service`) is installed for
+this root:
+
+- when the service is stopped (no live `serve.json`), `app` starts it and
+  waits up to 5 s for `serve.json` instead of starting a foreground
+  `serve` of its own;
+- when `serve.json` is live for the service but its `version` differs from
+  the binary on disk (or is absent, as in a pre-v0.7.5 file), `app`
+  restarts the service (`stop` + `start`) first.
+
+Otherwise — when no background service is installed and no server is
+running — `app` starts a foreground server in its own process. To reuse a
+running server (whether background service or foreground `serve`), it asks
+**that address and no other** for a fresh way in:
 
 ```http
 POST /mint
@@ -182,14 +212,18 @@ sources are in `app/` (Svelte 5, Vite, TypeScript); how it is built, how
 to develop it and the rules its code keeps are in
 [`app/README.md`](../app/README.md).
 
-**Open it with `engramma app`.** The command starts the server — or
-reuses the one that runs on the same root — prints the way in and opens
-the browser at it: the token is spent, the cookie is set, the Home is
-there. `engramma app --no-open` is the second way in: the address is
-printed and nothing is opened, to paste into another browser of this
-computer (the server is on the loopback: no other computer reaches it).
-While the server runs, every `engramma app` is one more way in — a second
-tab, another browser.
+**Open it with `engramma app`.** The command reuses a running server on
+the same root — or starts the installed background service (restarting it
+first if its `serve.json` version does not match the binary on disk), or
+starts a foreground server of its own when no service is installed — prints
+the way in and opens the browser at it: the token is spent, the cookie is
+set, the Home is there. When the background service is installed, `app`
+exits `0` once the browser opens without holding a terminal open.
+`engramma app --no-open` is the second way in: the address is printed and
+nothing is opened, to paste into another browser of this computer (the
+server is on the loopback: no other computer reaches it). While the server
+runs, every `engramma app` is one more way in — a second tab, another
+browser.
 
 **A session lives as long as the server.** Nothing times it out. It ends
 when the server ends — Ctrl-C on `engramma app`, a stop of `serve`, the
@@ -404,7 +438,9 @@ from MCP, never from a tool, never from a remote page (DESIGN § 8.5).
 - **No signature of the tools yet.** The requests of the tools (RFC
   9421) arrive with v0.7.1-b. Today every request without the person's
   session is `401`, the `person-or-tool` reads included.
-- **No always-on service.** See *Start it*.
+- **One service per root, on `default`.** `engramma service` runs one
+  background `serve --service` per data root on the `default` cell (see
+  *Start it* and [cli.md](cli.md#v075-service)).
 - **The search of the present does not list a faded fact.** A
   superseded note is not among the hits of `search` now: it is read by
   id (`GET …/notes/{id}`, marked by its `status`), or found again with

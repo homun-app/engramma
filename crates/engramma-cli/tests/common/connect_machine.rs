@@ -30,6 +30,7 @@ pub struct Machine {
     pub bin: PathBuf,
     pub logs: PathBuf,
     pub tmp: PathBuf,
+    pub service_dir: PathBuf,
 }
 
 /// What a fake CLI answers.
@@ -72,7 +73,8 @@ impl Machine {
         let bin = dir.path().join("bin");
         let logs = dir.path().join("logs");
         let tmp = dir.path().join("tmp");
-        for p in [&home, &bin, &logs, &tmp] {
+        let service_dir = dir.path().join("service-dir");
+        for p in [&home, &bin, &logs, &tmp, &service_dir] {
             std::fs::create_dir_all(p).unwrap(/* t */);
         }
         Self {
@@ -81,6 +83,16 @@ impl Machine {
             bin,
             logs,
             tmp,
+            service_dir,
+        }
+    }
+
+    /// Expected unit file path inside the isolated `service_dir`.
+    pub fn service_unit(&self, label: &str) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.service_dir.join(format!("{label}.plist"))
+        } else {
+            self.service_dir.join(format!("{label}.service"))
         }
     }
 
@@ -152,6 +164,7 @@ impl Machine {
         cmd.env("HOME", &self.home)
             .env("PATH", &self.bin)
             .env("TMPDIR", &self.tmp)
+            .env("ENGRAMMA_SERVICE_DIR", &self.service_dir)
             .env_remove("ENGRAMMA_ROOT")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("COPILOT_HOME")

@@ -701,9 +701,13 @@ What happens, in order:
    others go on.
 
 Run again, `connect` changes nothing and says «already connected · up to
-date». It never changes a cell's policy: a cell with `write: off` (the
-default of a new cell) refuses proposals, and the last line says so with
-the command that opens it.
+date». When `connect` creates a new data root (and `--no-propose` is not
+set), it opens `default` to proposals with `write: confirm` (asked in the
+chat). On a data root that already existed, `--yes` never changes a cell's
+policy — a cell with `write: off` refuses proposals and the last line says
+the command that opens it — while on a terminal `connect` asks before
+opening a closed cell with `write: confirm`. A cell that already has a
+policy other than `off` (such as `propose` or `auto`) is never changed.
 
 The summary says, for each client, whether it is connected, how (the CLI,
 or the file — with the path of the copy), and whether the app wants a
@@ -853,8 +857,8 @@ without a terminal (the plan: `result` is `planned`):
 - `result`: `done`, `up-to-date`, `failed` (tried, and it did not go),
   `refused` (connect would not touch the file), `planned`, `left-alone`
   (its replacement was declined), `not-selected`.
-- `policy`: the cells whose policy is `off`, when the assistants may
-  propose.
+- `policy`: the cells whose policy is `off`, or that `connect` opened
+  (`confirm`) in this run, when the assistants may propose.
 - `before`: the entry as it was — a local server's `command` and `args`,
   or what sat under the name. `error` and `by_hand` when it did not go;
   `asked`: the cells the tool asked for, under «gestisci i permessi».
@@ -935,6 +939,10 @@ Updates the binary with the release installer — the one of cargo-dist that
    cargo-dist wrote into it for that release (`checksum = "sha256"` in
    `dist-workspace.toml`). Engramma verifies no hash of its own — one
    check, in one place.
+4. **The background service.** After the binary is replaced, if a
+   background service is installed for this data root (`engramma service`),
+   `self update` restarts it (`stop` + `start`) so it runs the new version
+   right away, and prints `service: restarted · <label>`.
 
 When the new version changes the sync rules — its notes carry
 `sync-rules: <n>` with a number other than the protocol this binary speaks
@@ -967,7 +975,8 @@ update, gets a check.
   "sync_rules_change": null, "outdated": true, "check": false,
   "updated": true, "receipt": true, "installed_binary": true,
   "installer": "https://github.com/homun-app/engramma/releases/download/v0.7.1/engramma-cli-installer.sh",
-  "install_prefix": "/home/you/.cargo", "error": null, "by_hand": null }
+  "install_prefix": "/home/claudio/.cargo", "service_restarted": true,
+  "error": null, "by_hand": null }
 ```
 
 - `latest`, `tag`: `null` at the newest. `sync_rules_change`: the number the
@@ -980,6 +989,9 @@ update, gets a check.
   binary that is running.
 - `installer`: the shell installer of the new release; `install_prefix`:
   where the installer was told to put the binary.
+- `service_restarted`: `null` until an update runs; `true` when an
+  installed background service for this root was restarted after the
+  update, `false` otherwise.
 - `error`, `by_hand`: when the command stopped — why, and the commands to
   run by hand (the installer of the new release; `cargo install`).
 
@@ -1054,21 +1066,43 @@ The steps, in order, each complete in itself (interrupted, what is done
 stays):
 
 1. **The memory.** If the data root is not there, `setup` creates it as
-   `engramma init` does and opens the `default` cell to proposals; it says
-   `Your memory · ~/.engramma  (new)`. If it is there: `(<N> notes)`.
+   `engramma init` does and opens the `default` cell to proposals with
+   `write: confirm` (asked in the chat); it says
+   `Your memory · ~/.engramma  (new)`. If it is there: `(<N> notes)`, and
+   if `default` is still closed (`write: off`), `setup` opens it with
+   `write: confirm`. A cell that already has another policy is never
+   changed.
 2. **The assistants.** The engine of `connect` (detection, plan, write,
    verify) with the same list; the assistants already connected sit in an
    `Already connected` step before the list, and submitting the list is
    the confirmation.
 3. **The hooks of Claude Code**, only when Claude Code is connected and the
    two hooks are not there: `Claude Code: add the two hooks?`.
-4. **The model**, only when the cell has no `Ready` model and it is not
+4. **Decisions**, only when `setup` opened `default` in step 1: asks
+   `Where do you decide what your assistants want to remember?` with three
+   choices — **In the chat** (`write: confirm`, recommended and default
+   with `--yes`), **In the Queue** (`write: propose`), or **A reviewer**
+   (keeps `write: confirm` and prints `engramma policy set write=auto
+   reviewer=…`; the reviewer is not configured in `setup`). When `default`
+   already had a policy, `setup` skips the question and shows
+   `Decisions · <write>`.
+5. **The model**, only when the cell has no `Ready` model and it is not
    skipped: `Download the search model? (~<MB> MB, once)`. Yes downloads
    `granite-embedding-97m-multilingual-r2` (pinned revision, sha256-verified)
    and runs the same operation as `engramma model use`. No says the command
    to run later.
-5. **The summary**: `Connected N · hooks on|off · model ready|not
-   downloaded`, who to restart, and `Try: engramma app`.
+6. **The background service.** If a user service manager is available
+   (macOS launchd or Linux systemd user) and the service is not already
+   installed, `setup` asks `Keep Engramma running in the background?`
+   (`It starts when you log in, so the app is always one click away.`,
+   default yes; `--yes` installs it). When the service is already
+   installed, `setup` skips the question and shows `Background · on`. Where
+   no service manager is available (such as WSL without systemd), `setup`
+   shows `Background · not available here` with the reason and continues.
+7. **The summary**: `Connected N · hooks on|off · model ready|not
+   downloaded`, one line per connected assistant matching `default`'s write
+   policy, `Background: on` or `Background: off`, who to restart, and
+   `Try: engramma app`.
 
 `--yes` takes the defaults without asking; `--no-model` skips the model.
 Without a terminal and without `--yes`, `setup` prints the steps it would
@@ -1084,15 +1118,24 @@ the plan, the model, the memory — and nothing is touched until the last
 answer: Esc or Ctrl-C at any of them stops it all. With `--yes` no question.
 Then, in order:
 
-1. **The app or the sync**, running on the memory's root: said, and the
-   command exits without touching anything.
-2. **Every assistant** that `connect --status` sees connected is
+1. **The app or the sync**, running on the memory's root: a manually
+   started `engramma serve` or a sync service holding the memory is
+   reported and the command exits without touching anything. When the root
+   is held by the background service itself (`serve.json`'s pid matches the
+   service's state), `self uninstall` does not refuse — it stops and
+   removes the service below.
+2. **The background service**, when installed (shown in the plan and in the
+   outro as `the background service`), stopped and uninstalled as the first
+   act after any memory export. On macOS, `self uninstall` also removes
+   `~/Library/Logs/Engramma` (whereas `engramma service uninstall` leaves
+   the log folder); on Linux logs live in the systemd journal.
+3. **Every assistant** that `connect --status` sees connected is
    disconnected, whatever root its entry points at, and the hooks of Claude
    Code go with it. A client that cannot be disconnected is said, and the
    rest go on.
-3. **The search model** (`ENGRAMMA_MODEL_DIR`, else `~/.cache/engramma/models`):
+4. **The search model** (`ENGRAMMA_MODEL_DIR`, else `~/.cache/engramma/models`):
    asked, yes by default; with `--yes` it is removed, unless `--keep-model`.
-4. **The memory** — one root alone: that of `--root`/`ENGRAMMA_ROOT`, or the
+5. **The memory** — one root alone: that of `--root`/`ENGRAMMA_ROOT`, or the
    default. `--yes` without `--delete-memory` **never** deletes it. In a
    terminal it asks `Delete your memory too?`; on a yes it shows what this
    deletes (one line a cell: the notes, the proposals waiting, the last
@@ -1100,9 +1143,9 @@ Then, in order:
    asks to type `delete`. The export, when chosen, is the first act of all:
    every cell into `~/engramma-export/<cell>` (or `engramma-export-2`, `-3`…
    when that folder is there), as `engramma export` writes it; if it fails,
-   the command stops and nothing is disconnected or deleted. Entries that pointed at other roots leave them
-   untouched, named as `not touched`.
-5. **The binary and its receipt**, last. Without a receipt (exit 3) or with
+   the command stops and nothing is stopped, disconnected or deleted. Entries
+   that pointed at other roots leave them untouched, named as `not touched`.
+6. **The binary and its receipt**, last. Without a receipt (exit 3) or with
    another binary's (exit 2) the binary stays — the rest is done, and the
    words say how to take it (`cargo uninstall engramma-cli`).
 
@@ -1152,8 +1195,11 @@ owner alone reads it, from the first byte written:
 
 ```json
 { "listen": "127.0.0.1", "port": 43110, "pid": 81234, "started_at": "2026-12-07T09:41:02.518204Z",
-  "mint_secret": "<64 hex characters>" }
+  "mint_secret": "<64 hex characters>", "version": "0.7.5" }
 ```
+
+Files written before v0.7.5 carry five keys (without `version`) and still
+read cleanly.
 
 The file is there when the line above is printed. It goes with the
 server on a clean stop — Ctrl-C or SIGTERM, exit `0`. The stop can wait
@@ -1171,27 +1217,38 @@ engramma: already serving this root at http://127.0.0.1:43110/ (pid 81234): stop
 
 ### `engramma app [--port N] [--no-open]`
 
-The app. When `serve.json` names a server that is there — its process is
-alive and its port answers on the address the file names — `app` asks
-**that address** for a fresh way in: `POST /mint`, with the file's
-`mint_secret` as the bearer, and to no other address. It takes the answer
-only when it is a `200` whose url is an entry token written on that very
-address. Anything else (a pid the system reused, a port something else
-took) is no server to it, and `app` starts one of its own. Either way it
-prints one line on stdout:
+The app. When a background user service (`engramma service`) is installed
+for this root:
+
+- if no server is responding (`serve.json` absent or stale), `app` starts
+  the service and waits up to 5 s for `serve.json` instead of starting a
+  foreground server of its own;
+- if `serve.json` is live for the service and its `version` differs from
+  this binary's version (including a pre-v0.7.5 five-key file without
+  `version`), `app` restarts the service (`stop` + `start`) first.
+
+When `serve.json` names a live server — the background service or a
+foreground `serve` — `app` asks **that address** for a fresh way in:
+`POST /mint`, with the file's `mint_secret` as the bearer, and to no other
+address. It takes the answer only when it is a `200` whose url is an entry
+token written on that very address. Anything else (a pid the system reused,
+a port something else took) is no server to it, and — when no background
+service is installed — `app` starts a foreground server of its own. Either
+way it prints one line on stdout:
 
 ```
 app: http://127.0.0.1:43110/enter?token=<64 hex characters>
 ```
 
-Then it depends. A server was running: `app` ends (exit `0`) and leaves
-it running — with the interface of the binary that started it (after
-`engramma self update`, stop it first: Ctrl-C on the terminal that
-started it, or `app` reuses the old one). None was: the server lives in
-`app`'s own process, and `app` ends when the server does (Ctrl-C, exit
-`0`). As `serve`, `app` serves the root `--root` names (`~/.engramma`
-unless said) and the one cell `--cell` names: a root without that cell
-refuses before any server starts (`run engramma init first?`).
+Then it depends. A background service or another server was running: `app`
+ends (exit `0`) and leaves it running (after `engramma self update`, an
+installed background service is restarted automatically; a manually
+started foreground `serve` still needs Ctrl-C on its terminal to pick up
+the new binary). No service is installed and no server was running: the
+server lives in `app`'s own process, and `app` ends when the server does
+(Ctrl-C, exit `0`). As `serve`, `app` serves the root `--root` names
+(`~/.engramma` unless said) and the one cell `--cell` names: a root without
+that cell refuses before any server starts (`run engramma init first?`).
 
 **`--port` is for a server of its own**: any free one unless given. On
 the reuse path the port is the running server's, whoever chose it. `app`
@@ -1216,3 +1273,135 @@ the computer turned off — gets a `401` at its next request and shows
 *The session has expired*, with the command. Run `engramma app` again:
 a fresh way in is printed, and the browser opens at it — on a new
 address, when no server was left to reuse.
+
+## v0.7.5: service
+
+### `engramma service install | uninstall | status`
+
+Runs `engramma serve` as a background user service — started on login,
+restarted on crash, and reused by `engramma app` so no terminal window has
+to stay open. All three subcommands honour the global `--root` and `--json`
+flags.
+
+- **Service name (one per data root).** The default root (`~/.engramma`)
+  uses `app.homun.engramma`. Any other root (via `--root` or
+  `ENGRAMMA_ROOT`) appends `.` and the first 8 lowercase hex characters of
+  the SHA-256 of its canonical path (`app.homun.engramma.<hash>`), and the
+  unit passes `--root <canonical root>` explicitly because user services do
+  not inherit shell environment variables.
+- **macOS (launchd).** Writes a LaunchAgent plist to
+  `~/Library/LaunchAgents/<label>.plist` running
+  `<binary> serve --service [--root …]` with `RunAtLoad = true`,
+  `KeepAlive = { SuccessfulExit = false }`, and logs in
+  `~/Library/Logs/Engramma/serve.log`. Managed with `launchctl bootstrap`,
+  `bootout`, `kickstart`, and `print` in `gui/<uid>`.
+- **Linux (systemd user).** Writes a user unit to
+  `~/.config/systemd/user/<label>.service` (or
+  `$XDG_CONFIG_HOME/systemd/user/<label>.service`) with `ExecStart=<binary>
+  serve --service [--root …]`, `Restart=on-failure`, and
+  `WantedBy=default.target`. Logs go to the user journal
+  (`journalctl --user -u <label>.service`). Managed with
+  `systemctl --user daemon-reload`, `enable --now`, `disable --now`, and
+  `show -p MainPID -p ActiveState`.
+- **WSL / systems without systemd.** On Linux when `/run/systemd/system` is
+  absent, `service` exits `2` with
+  `no service manager here: keep Engramma open with engramma app`.
+- **No entry URLs in logs.** The service runs `engramma serve --service`
+  (internal hidden flag): it logs only `serve: listening on <addr>
+  (service)` and never prints `/enter?token=…`. If another `serve` already
+  holds the root, it logs `serve: the root is held by pid N; the service
+  stays idle` and exits `0` so launchd/systemd does not restart it in a
+  loop.
+
+Subcommands:
+
+- **`engramma service install`**: resolves the canonical path of the
+  running binary (`current_exe()`), reinstalls if a service with the same
+  label already exists (`uninstall` then `install`), starts it, waits up to
+  5 s for `<root>/serve.json` to answer with a pid matching the service's
+  own state, and prints `service: running · <label> · pid N`. If another
+  `serve` already holds the root (so the pid in `serve.json` does not
+  match the service's state), `install` prints
+  `service: installed · <label> · idle: the root is held by pid N (stop it, then engramma app)`
+  and exits `0`. If the binary sits inside a Cargo `target/` directory, it
+  adds a warning:
+  `this binary is a build: the service stops working if it moves`.
+- **`engramma service uninstall`**: stops, disables, and removes the
+  service unit file (leaving `~/Library/Logs/Engramma` on macOS; `engramma
+  self uninstall` removes the log folder too). If no service is installed
+  for this root, prints `service: not installed` and exits `0`.
+- **`engramma service status`**: prints whether the service is installed,
+  `running · pid <N> · port <P>` or `stopped`, whether another `serve`
+  holds the root (`the root is held by pid N, not by the service`), the
+  configured binary path and whether it still exists on disk (warning if
+  gone or under `target/`), and the running version from `serve.json`
+  against this binary's version. Legacy five-key `serve.json` files
+  (v0.7.4, without `version`) read cleanly and show `unknown`. When the
+  running version differs from the binary on disk, prints:
+  `the service runs <v1>, the binary is <v2>: engramma app restarts it`.
+
+`ENGRAMMA_SERVICE_DIR` redirects unit files to another folder and disables
+calling `launchctl` or `systemctl` (for tests: only unit files are read,
+written, or removed).
+
+### JSON
+
+`service status --json`:
+
+```json
+{
+  "label": "app.homun.engramma",
+  "root": "/home/claudio/.engramma",
+  "installed": true,
+  "state": "running",
+  "pid": 48291,
+  "port": 43110,
+  "held_by": null,
+  "binary": "/home/claudio/.cargo/bin/engramma",
+  "binary_exists": true,
+  "build_binary": false,
+  "running_version": "0.7.5",
+  "binary_version": "0.7.5",
+  "version_mismatch": false
+}
+```
+
+- `state`: `"absent"`, `"stopped"`, or `"running"`.
+- `pid`, `port`: numbers while running with a live `serve.json`, else `null`.
+- `held_by`: pid of another live `serve` holding this root when the service
+  is idle or has a different pid, else `null`.
+- `binary`, `binary_exists`: the binary path from the unit file and whether
+  it exists on disk (`null` when `installed` is `false`).
+- `build_binary`: `true` when `binary` lies inside a `target/` folder.
+- `running_version`: `version` from `serve.json`, or `null` when stopped or
+  when `serve.json` was written before v0.7.5 (human output shows `unknown`).
+- `binary_version`: version of the `engramma` binary on disk.
+- `version_mismatch`: `true` when the running `serve.json` version does not
+  match `binary_version` (including `null` from a pre-v0.7.5 file).
+
+`service install --json`:
+
+```json
+{
+  "label": "app.homun.engramma",
+  "root": "/home/claudio/.engramma",
+  "binary": "/home/claudio/.cargo/bin/engramma",
+  "installed": true,
+  "running": true,
+  "pid": 48291,
+  "port": 43110,
+  "held_by": null,
+  "build_binary": false
+}
+```
+
+`service uninstall --json`:
+
+```json
+{
+  "label": "app.homun.engramma",
+  "root": "/home/claudio/.engramma",
+  "uninstalled": true,
+  "was_installed": true
+}
+```

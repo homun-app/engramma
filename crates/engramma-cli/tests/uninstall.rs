@@ -50,6 +50,7 @@ fn run_installed(m: &Machine, copied: &Path, args: &[&str]) -> std::process::Out
         .env("HOME", &m.home)
         .env("PATH", &m.bin)
         .env("TMPDIR", &m.tmp)
+        .env("ENGRAMMA_SERVICE_DIR", &m.service_dir)
         .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
         .env_remove("ENGRAMMA_ROOT")
         .env_remove("XDG_CONFIG_HOME")
@@ -251,4 +252,46 @@ fn the_aliases_run_the_self_commands() {
             .any(|l| l.trim_start().starts_with("uninstall ")),
         "{help}"
     );
+}
+
+#[test]
+fn uninstall_removes_background_service_and_macos_logs_while_service_uninstall_keeps_logs() {
+    let m = Machine::new();
+    staged(&m);
+    m.ok(&["service", "install"]);
+    let unit = m.service_unit("app.homun.engramma");
+    assert!(unit.exists(), "service unit installed");
+
+    // Simulate macOS log folder under the fake HOME.
+    let log_dir = m.home.join("Library/Logs/Engramma");
+    std::fs::create_dir_all(&log_dir).unwrap(/* t */);
+    std::fs::write(log_dir.join("serve.log"), "serve: listening\n").unwrap(/* t */);
+
+    // `service uninstall` removes the unit file and leaves the log folder (C4).
+    m.ok(&["service", "uninstall"]);
+    assert!(!unit.exists(), "service uninstall removed unit");
+    assert!(log_dir.exists(), "service uninstall leaves logs intact");
+
+    // Reinstall the service, then run `self uninstall --yes`.
+    m.ok(&["service", "install"]);
+    assert!(unit.exists(), "service unit reinstalled");
+    let (copied, receipt) = installed(&m);
+
+    let out = run_installed(&m, &copied, &["self", "uninstall", "--yes"]);
+    assert_eq!(out.status.code(), Some(0), "{}", words(&out));
+    let said = words(&out);
+    assert!(
+        said.contains("Removed the background service"),
+        "step printed: {said}"
+    );
+    assert!(
+        said.contains("Removed: the background service, the assistants and their hooks"),
+        "outro names the background service: {said}"
+    );
+    assert!(!unit.exists(), "self uninstall removed service unit");
+    if cfg!(target_os = "macos") {
+        assert!(!log_dir.exists(), "self uninstall removed macOS log folder");
+    }
+    assert!(!copied.exists(), "binary removed");
+    assert!(!receipt.exists(), "receipt removed");
 }

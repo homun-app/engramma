@@ -47,16 +47,28 @@ pub struct Stage {
     pub home: PathBuf,
     /// The data root: the cell lives there.
     pub root: PathBuf,
+    /// Isolated service unit directory so `launchctl`/`systemctl` are never called.
+    pub service_dir: PathBuf,
 }
 
 impl Stage {
     /// A fresh stage, its root prepared by `engramma init`.
     pub fn new() -> Self {
         let dir = crate::common::test_dir();
-        let (home, root) = (dir.path().join("home"), dir.path().join("root"));
+        let (home, root, service_dir) = (
+            dir.path().join("home"),
+            dir.path().join("root"),
+            dir.path().join("service-dir"),
+        );
         std::fs::create_dir_all(&home).unwrap(/* t */);
         std::fs::create_dir_all(&root).unwrap(/* t */);
-        let stage = Self { dir, home, root };
+        std::fs::create_dir_all(&service_dir).unwrap(/* t */);
+        let stage = Self {
+            dir,
+            home,
+            root,
+            service_dir,
+        };
         let init = stage.run(&["init"]);
         assert!(
             init.status.success(),
@@ -75,6 +87,7 @@ impl Stage {
             .arg("--root")
             .arg(&self.root)
             .env("HOME", &self.home)
+            .env("ENGRAMMA_SERVICE_DIR", &self.service_dir)
             .args(args);
         on_an_empty_computer(&mut command);
         command
