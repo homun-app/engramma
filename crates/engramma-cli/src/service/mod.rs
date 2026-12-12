@@ -11,10 +11,12 @@
 pub mod launchd;
 pub mod systemd;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::output::CliError;
+use crate::serve::discovery;
 
 /// Base service label for the default data root (`~/.engramma`).
 pub const DEFAULT_LABEL: &str = "app.homun.engramma";
@@ -26,6 +28,16 @@ pub const SERVICE_DIR_ENV: &str = "ENGRAMMA_SERVICE_DIR";
 /// Error returned on systems without a user service manager (e.g. WSL without
 /// systemd).
 pub const NO_MANAGER_MSG: &str = "no service manager here: keep Engramma open with engramma app";
+
+/// Warning printed when the service points to a binary inside a `target/` build
+/// directory.
+pub const BUILD_BINARY_WARNING: &str =
+    "this binary is a build: the service stops working if it moves";
+
+/// How long `service install` waits for `serve.json` to become live after
+/// starting the service.
+const INSTALL_WAIT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Description of the background service unit to install.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,12 +72,10 @@ pub trait Manager {
     fn state(&self, label: &str) -> Result<State, CliError>;
 
     /// The executable path configured in the installed service unit, if present.
-    #[allow(dead_code)] // Called by `service status` (Compito 7).
     fn installed_binary(&self, label: &str) -> Result<Option<PathBuf>, CliError>;
 
     /// Whether this manager spawns/tracks real OS processes (`false` when
     /// `ENGRAMMA_SERVICE_DIR` is set and only unit files are touched).
-    #[allow(dead_code)] // Called by `service install`/`status` (Compito 7).
     fn manages_processes(&self) -> bool {
         true
     }
@@ -78,7 +88,6 @@ pub trait Manager {
 /// `systemctl`. On Linux without systemd (`/run/systemd/system` missing, such
 /// as WSL without systemd) and without `ENGRAMMA_SERVICE_DIR`, returns a usage
 /// error pointing to `engramma app`.
-#[allow(dead_code)] // Called by `service` commands (Compito 7).
 pub fn manager() -> Result<Box<dyn Manager>, CliError> {
     let env_dir = std::env::var_os(SERVICE_DIR_ENV)
         .filter(|v| !v.is_empty())
@@ -146,28 +155,416 @@ fn manager_for(
 /// Service label for a data root: `app.homun.engramma` for `~/.engramma`, or
 /// `app.homun.engramma.<8 lowercase hex chars of SHA-256(canonical path)>` for
 /// any other root.
-#[allow(dead_code)] // Called by `service` commands (Compito 7).
+#[allow(dead_code)] // Public helper used by tests and Tappa 3 (`setup`, `app`, `update`, `uninstall`).
 pub fn label(root: &Path) -> String {
     label_with_default(root, home_default_root().as_deref())
 }
 
-/// Whether `root` resolves to the user's default `~/.engramma` directory
-/// (ignoring shell-only `ENGRAMMA_ROOT`, which a background service does not
-/// inherit).
-#[allow(dead_code)] // Called by `service` commands (Compito 7).
-pub(crate) fn is_default_root(root: &Path) -> bool {
-    let Some(default) = home_default_root() else {
-        return false;
-    };
-    canonical_or_abs(root) == canonical_or_abs(&default)
-}
-
 /// Default macOS launchd log file path (`~/Library/Logs/Engramma/serve.log`).
-#[allow(dead_code)] // Called by `service install` (Compito 7).
 pub(crate) fn default_log_path() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(|h| PathBuf::from(h).join("Library/Logs/Engramma/serve.log"))
+}
+
+/// Whether `path` lies inside a Cargo `target/` directory.
+pub fn is_build_binary(path: &Path) -> bool {
+    path.parent().is_some_and(|dir| {
+        dir.components()
+            .any(|c| matches!(c, Component::Normal(name) if name == "target"))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// CLI commands: install, uninstall, status
+// ---------------------------------------------------------------------------
+
+/// Result of `engramma service install`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallReport {
+    pub label: String,
+    pub root: PathBuf,
+    pub binary: PathBuf,
+    pub running: bool,
+    pub pid: Option<u32>,
+    pub port: Option<u16>,
+    pub build_binary: bool,
+}
+
+impl InstallReport {
+    pub fn format_human(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(pid) = self.pid {
+            lines.push(format!("service: running · {} · pid {pid}", self.label));
+        } else {
+            lines.push(format!("service: installed · {}", self.label));
+        }
+        if self.build_binary {
+            lines.push(format!("warning: {BUILD_BINARY_WARNING}"));
+        }
+        lines
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "label": self.label,
+            "root": self.root.display().to_string(),
+            "binary": self.binary.display().to_string(),
+            "installed": true,
+            "running": self.running,
+            "pid": self.pid,
+            "port": self.port,
+            "build_binary": self.build_binary,
+        })
+    }
+}
+
+/// Result of `engramma service uninstall`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UninstallReport {
+    pub label: String,
+    pub root: PathBuf,
+    pub uninstalled: bool,
+    pub was_installed: bool,
+}
+
+impl UninstallReport {
+    pub fn format_human(&self) -> Vec<String> {
+        if self.was_installed {
+            vec![format!("service: uninstalled · {}", self.label)]
+        } else {
+            vec!["service: not installed".to_string()]
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "label": self.label,
+            "root": self.root.display().to_string(),
+            "uninstalled": self.uninstalled,
+            "was_installed": self.was_installed,
+        })
+    }
+}
+
+/// Result of `engramma service status`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusReport {
+    pub label: String,
+    pub root: PathBuf,
+    pub installed: bool,
+    pub state: State,
+    pub pid: Option<u32>,
+    pub port: Option<u16>,
+    pub binary: Option<PathBuf>,
+    pub binary_exists: Option<bool>,
+    pub build_binary: bool,
+    pub running_version: Option<String>,
+    pub binary_version: String,
+    pub version_mismatch: bool,
+}
+
+impl StatusReport {
+    pub fn state_str(&self) -> &'static str {
+        match self.state {
+            State::Absent => "absent",
+            State::Stopped => "stopped",
+            State::Running { .. } => "running",
+        }
+    }
+
+    pub fn format_human(&self) -> Vec<String> {
+        if !self.installed {
+            return vec![format!("service: not installed ({})", self.label)];
+        }
+        let mut lines = vec![format!("service: installed ({})", self.label)];
+        match (self.pid, self.port) {
+            (Some(pid), Some(port)) => {
+                lines.push(format!("state: running · pid {pid} · port {port}"));
+            }
+            (Some(pid), None) => {
+                lines.push(format!("state: running · pid {pid}"));
+            }
+            _ => {
+                lines.push("state: stopped".to_string());
+            }
+        }
+        if let Some(bin) = &self.binary {
+            let exists = self.binary_exists.unwrap_or(false);
+            lines.push(format!(
+                "binary: {} ({})",
+                bin.display(),
+                if exists { "exists" } else { "missing" }
+            ));
+            if !exists {
+                lines.push(
+                    "warning: binary gone: run `engramma service install` to update the service"
+                        .to_string(),
+                );
+            }
+        }
+        if self.build_binary {
+            lines.push(format!("warning: {BUILD_BINARY_WARNING}"));
+        }
+        if matches!(self.state, State::Running { .. }) {
+            let running = self.running_version.as_deref().unwrap_or("unknown");
+            lines.push(format!(
+                "version: {running} (binary: {})",
+                self.binary_version
+            ));
+            if self.version_mismatch {
+                lines.push(format!(
+                    "the service runs {running}, the binary is {}: engramma app restarts it",
+                    self.binary_version
+                ));
+            }
+        } else {
+            lines.push(format!(
+                "version: stopped (binary: {})",
+                self.binary_version
+            ));
+        }
+        lines
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "label": self.label,
+            "root": self.root.display().to_string(),
+            "installed": self.installed,
+            "state": self.state_str(),
+            "pid": self.pid,
+            "port": self.port,
+            "binary": self.binary.as_ref().map(|p| p.display().to_string()),
+            "binary_exists": self.binary_exists,
+            "build_binary": self.build_binary,
+            "running_version": self.running_version,
+            "binary_version": self.binary_version,
+            "version_mismatch": self.version_mismatch,
+        })
+    }
+}
+
+/// Core logic of `engramma service install`, parameterized for testing.
+pub fn install_with(
+    mgr: &dyn Manager,
+    root: &Path,
+    binary: &Path,
+    default_root: Option<&Path>,
+    log: Option<PathBuf>,
+    timeout: Duration,
+) -> Result<InstallReport, CliError> {
+    let canonical_root = canonical_or_abs(root);
+    let is_default = default_root.is_some_and(|d| canonical_root == canonical_or_abs(d));
+    let label = label_with_default(root, default_root);
+    let unit = Unit {
+        label: label.clone(),
+        binary: binary.to_path_buf(),
+        root: (!is_default).then_some(canonical_root),
+        log,
+    };
+
+    if mgr.state(&label)? != State::Absent || mgr.installed_binary(&label)?.is_some() {
+        mgr.uninstall(&label)?;
+    }
+    mgr.install(&unit)?;
+
+    let live = if mgr.manages_processes() {
+        let found = wait_for_live(root, timeout);
+        if found.is_none() {
+            let hint = if cfg!(target_os = "macos") {
+                "check ~/Library/Logs/Engramma/serve.log".to_string()
+            } else {
+                format!("check `journalctl --user -u {label}.service`")
+            };
+            return Err(CliError::internal(format!(
+                "service `{label}` was installed, but `serve.json` did not respond within {} s ({hint})",
+                timeout.as_secs()
+            )));
+        }
+        found
+    } else {
+        discovery::live(root)
+    };
+
+    Ok(InstallReport {
+        label,
+        root: root.to_path_buf(),
+        binary: binary.to_path_buf(),
+        running: live.is_some(),
+        pid: live.as_ref().map(|d| d.pid),
+        port: live.as_ref().map(|d| d.port),
+        build_binary: is_build_binary(binary),
+    })
+}
+
+/// Core logic of `engramma service uninstall`, parameterized for testing.
+pub fn uninstall_with(
+    mgr: &dyn Manager,
+    root: &Path,
+    default_root: Option<&Path>,
+) -> Result<UninstallReport, CliError> {
+    let label = label_with_default(root, default_root);
+    let was_installed =
+        mgr.state(&label)? != State::Absent || mgr.installed_binary(&label)?.is_some();
+    if !was_installed {
+        return Ok(UninstallReport {
+            label,
+            root: root.to_path_buf(),
+            uninstalled: false,
+            was_installed: false,
+        });
+    }
+    mgr.uninstall(&label)?;
+    Ok(UninstallReport {
+        label,
+        root: root.to_path_buf(),
+        uninstalled: true,
+        was_installed: true,
+    })
+}
+
+/// Core logic of `engramma service status`, parameterized for testing.
+pub fn status_with(
+    mgr: &dyn Manager,
+    root: &Path,
+    default_root: Option<&Path>,
+    binary_version: &str,
+) -> Result<StatusReport, CliError> {
+    let label = label_with_default(root, default_root);
+    let mgr_state = mgr.state(&label)?;
+    let binary = mgr.installed_binary(&label)?;
+    let installed = mgr_state != State::Absent || binary.is_some();
+    let live = discovery::live(root);
+
+    let (state, pid, port, running_version, has_live_discovery) = if !installed {
+        (State::Absent, None, None, None, false)
+    } else if mgr.manages_processes() {
+        match mgr_state {
+            State::Running { pid } => match live.filter(|d| d.pid == pid) {
+                Some(d) => (
+                    State::Running { pid },
+                    Some(pid),
+                    Some(d.port),
+                    d.version,
+                    true,
+                ),
+                None => (State::Running { pid }, Some(pid), None, None, false),
+            },
+            State::Stopped | State::Absent => (State::Stopped, None, None, None, false),
+        }
+    } else {
+        // File-only mode (`ENGRAMMA_SERVICE_DIR`): launchctl/systemctl is not
+        // queried, so a live `serve.json` on this root reflects the running state.
+        match live {
+            Some(d) => (
+                State::Running { pid: d.pid },
+                Some(d.pid),
+                Some(d.port),
+                d.version,
+                true,
+            ),
+            None => (State::Stopped, None, None, None, false),
+        }
+    };
+
+    let binary_exists = binary.as_ref().map(|p| p.exists());
+    let build_binary = binary.as_deref().is_some_and(is_build_binary);
+    let version_mismatch = has_live_discovery && running_version.as_deref() != Some(binary_version);
+
+    Ok(StatusReport {
+        label,
+        root: root.to_path_buf(),
+        installed,
+        state,
+        pid,
+        port,
+        binary,
+        binary_exists,
+        build_binary,
+        running_version,
+        binary_version: binary_version.to_string(),
+        version_mismatch,
+    })
+}
+
+fn wait_for_live(root: &Path, timeout: Duration) -> Option<discovery::Discovery> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(found) = discovery::live(root) {
+            return Some(found);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// `engramma service install`.
+pub fn cmd_install(cli: &crate::Cli) -> Result<(), CliError> {
+    let mgr = manager()?;
+    let root = crate::root(cli);
+    let exe = std::env::current_exe()
+        .map_err(|e| CliError::internal(format!("where the binary is: {e}")))?;
+    let binary = std::fs::canonicalize(&exe)
+        .map_err(|e| CliError::internal(format!("{}: {e}", exe.display())))?;
+    let log = if cfg!(target_os = "macos") {
+        default_log_path()
+    } else {
+        None
+    };
+    let report = install_with(
+        mgr.as_ref(),
+        &root,
+        &binary,
+        home_default_root().as_deref(),
+        log,
+        INSTALL_WAIT,
+    )?;
+    if cli.json {
+        crate::print_json(&report.to_json());
+    } else {
+        for line in report.format_human() {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+/// `engramma service uninstall`.
+pub fn cmd_uninstall(cli: &crate::Cli) -> Result<(), CliError> {
+    let mgr = manager()?;
+    let root = crate::root(cli);
+    let report = uninstall_with(mgr.as_ref(), &root, home_default_root().as_deref())?;
+    if cli.json {
+        crate::print_json(&report.to_json());
+    } else {
+        for line in report.format_human() {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+/// `engramma service status`.
+pub fn cmd_status(cli: &crate::Cli) -> Result<(), CliError> {
+    let mgr = manager()?;
+    let root = crate::root(cli);
+    let report = status_with(
+        mgr.as_ref(),
+        &root,
+        home_default_root().as_deref(),
+        crate::update::VERSION,
+    )?;
+    if cli.json {
+        crate::print_json(&report.to_json());
+    } else {
+        for line in report.format_human() {
+            println!("{line}");
+        }
+    }
+    Ok(())
 }
 
 fn home_default_root() -> Option<PathBuf> {
@@ -617,5 +1014,250 @@ mod tests {
                 Call::State(DEFAULT_LABEL.into()),
             ]
         );
+    }
+
+    #[test]
+    fn is_build_binary_detects_target_directory_only() {
+        assert!(is_build_binary(Path::new(
+            "/home/claudio/engramma/target/debug/engramma"
+        )));
+        assert!(is_build_binary(Path::new(
+            "/home/claudio/engramma/target/release/engramma"
+        )));
+        assert!(!is_build_binary(Path::new(
+            "/home/claudio/.cargo/bin/engramma"
+        )));
+        assert!(!is_build_binary(Path::new(
+            "/home/claudio/my-target/bin/engramma"
+        )));
+    }
+
+    /// Write a live `serve.json` pointing at `listener`'s port and this process.
+    fn write_live_discovery(
+        root: &Path,
+        listener: &std::net::TcpListener,
+        version: Option<&str>,
+    ) -> u16 {
+        let port = listener.local_addr().unwrap(/* t */).port();
+        let about = discovery::Discovery {
+            version: version.map(str::to_string),
+            ..discovery::Discovery::starting(
+                std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                port,
+                "a".repeat(64),
+            )
+        };
+        discovery::write(root, &about).unwrap(/* t */);
+        port
+    }
+
+    #[test]
+    fn install_reinstalls_existing_waits_for_live_and_warns_on_build_binary() {
+        let dir = test_dir();
+        let root = dir.path().join("home/.engramma");
+        let svc_dir = dir.path().join("services");
+        let bin = dir.path().join("target/debug/engramma");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        std::fs::create_dir_all(bin.parent().unwrap(/* t */)).unwrap(/* t */);
+        std::fs::write(&bin, b"").unwrap(/* t */);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap(/* t */);
+        let port = write_live_discovery(&root, &listener, Some("0.7.5"));
+
+        let fake = Fake::new(svc_dir);
+        let first = install_with(
+            &fake,
+            &root,
+            &bin,
+            Some(&root),
+            None,
+            Duration::from_millis(200),
+        )
+        .unwrap(/* t */);
+        assert_eq!(first.label, DEFAULT_LABEL);
+        assert!(first.running);
+        assert_eq!(first.pid, Some(std::process::id()));
+        assert_eq!(first.port, Some(port));
+        assert!(first.build_binary);
+        assert_eq!(
+            first.format_human(),
+            vec![
+                format!(
+                    "service: running · {DEFAULT_LABEL} · pid {}",
+                    std::process::id()
+                ),
+                format!("warning: {BUILD_BINARY_WARNING}"),
+            ]
+        );
+
+        // Installing a second time uninstalls first, then installs again.
+        let _second = install_with(
+            &fake,
+            &root,
+            &bin,
+            Some(&root),
+            None,
+            Duration::from_millis(200),
+        )
+        .unwrap(/* t */);
+        let calls = fake.calls();
+        let uninstalls = calls
+            .iter()
+            .filter(|c| matches!(c, Call::Uninstall(_)))
+            .count();
+        let installs = calls
+            .iter()
+            .filter(|c| matches!(c, Call::Install(_)))
+            .count();
+        assert_eq!(uninstalls, 1, "reinstall calls uninstall once: {calls:?}");
+        assert_eq!(installs, 2, "install called twice: {calls:?}");
+
+        drop(listener);
+    }
+
+    #[test]
+    fn install_errors_when_serve_json_does_not_respond_in_time() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services"));
+        let err = install_with(
+            &fake,
+            &root,
+            Path::new("/home/claudio/.cargo/bin/engramma"),
+            Some(&root),
+            None,
+            Duration::from_millis(50),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, 4);
+        assert!(err.message.contains("serve.json"), "{}", err.message);
+    }
+
+    #[test]
+    fn uninstall_reports_not_installed_cleanly_and_removes_when_present() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services"));
+
+        let absent = uninstall_with(&fake, &root, Some(&root)).unwrap(/* t */);
+        assert!(!absent.was_installed);
+        assert!(!absent.uninstalled);
+        assert_eq!(absent.format_human(), vec!["service: not installed"]);
+
+        fake.install(&Unit {
+            label: DEFAULT_LABEL.into(),
+            binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            root: None,
+            log: None,
+        })
+        .unwrap(/* t */);
+        let removed = uninstall_with(&fake, &root, Some(&root)).unwrap(/* t */);
+        assert!(removed.was_installed);
+        assert!(removed.uninstalled);
+        assert_eq!(
+            removed.format_human(),
+            vec![format!("service: uninstalled · {DEFAULT_LABEL}")]
+        );
+        assert_eq!(fake.state(DEFAULT_LABEL).unwrap(/* t */), State::Absent);
+    }
+
+    #[test]
+    fn status_covers_absent_stopped_running_mismatch_legacy_and_missing_binary() {
+        let dir = test_dir();
+        let root = dir.path().join("home/.engramma");
+        let bin = dir.path().join("bin/engramma");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        std::fs::create_dir_all(bin.parent().unwrap(/* t */)).unwrap(/* t */);
+        std::fs::write(&bin, b"").unwrap(/* t */);
+
+        let fake = Fake::new(dir.path().join("services"));
+
+        // 1. Not installed
+        let s0 = status_with(&fake, &root, Some(&root), "0.7.5").unwrap(/* t */);
+        assert!(!s0.installed);
+        assert_eq!(s0.state, State::Absent);
+        assert_eq!(
+            s0.format_human(),
+            vec![format!("service: not installed ({DEFAULT_LABEL})")]
+        );
+        assert_eq!(s0.to_json()["installed"], false);
+        assert_eq!(s0.to_json()["state"], "absent");
+
+        // 2. Installed & running, matching version
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap(/* t */);
+        let port = write_live_discovery(&root, &listener, Some("0.7.5"));
+        fake.install(&Unit {
+            label: DEFAULT_LABEL.into(),
+            binary: bin.clone(),
+            root: None,
+            log: None,
+        })
+        .unwrap(/* t */);
+
+        let s1 = status_with(&fake, &root, Some(&root), "0.7.5").unwrap(/* t */);
+        assert!(s1.installed);
+        assert_eq!(
+            s1.state,
+            State::Running {
+                pid: std::process::id()
+            }
+        );
+        assert_eq!(s1.port, Some(port));
+        assert_eq!(s1.binary_exists, Some(true));
+        assert!(!s1.version_mismatch);
+        let lines1 = s1.format_human().join("\n");
+        assert!(lines1.contains(&format!(
+            "running · pid {} · port {port}",
+            std::process::id()
+        )));
+        assert!(lines1.contains("(exists)"));
+        assert!(!lines1.contains("engramma app restarts it"));
+
+        // 3. Version mismatch (service runs 0.7.4, binary is 0.7.5)
+        write_live_discovery(&root, &listener, Some("0.7.4"));
+        let s2 = status_with(&fake, &root, Some(&root), "0.7.5").unwrap(/* t */);
+        assert!(s2.version_mismatch);
+        assert_eq!(s2.running_version.as_deref(), Some("0.7.4"));
+        let lines2 = s2.format_human().join("\n");
+        assert!(
+            lines2
+                .contains("the service runs 0.7.4, the binary is 0.7.5: engramma app restarts it"),
+            "{lines2}"
+        );
+        assert_eq!(s2.to_json()["version_mismatch"], true);
+
+        // 4. Legacy 5-key serve.json (v0.7.4, no `version` key) -> unknown
+        write_live_discovery(&root, &listener, None);
+        let s3 = status_with(&fake, &root, Some(&root), "0.7.5").unwrap(/* t */);
+        assert!(s3.version_mismatch);
+        assert_eq!(s3.running_version, None);
+        let lines3 = s3.format_human().join("\n");
+        assert!(
+            lines3.contains("version: unknown (binary: 0.7.5)"),
+            "{lines3}"
+        );
+        assert!(
+            lines3.contains(
+                "the service runs unknown, the binary is 0.7.5: engramma app restarts it"
+            ),
+            "{lines3}"
+        );
+        assert_eq!(s3.to_json()["running_version"], serde_json::Value::Null);
+
+        // 5. Stopped and binary gone on disk
+        fake.stop(DEFAULT_LABEL).unwrap(/* t */);
+        std::fs::remove_file(&bin).unwrap(/* t */);
+        let s4 = status_with(&fake, &root, Some(&root), "0.7.5").unwrap(/* t */);
+        assert!(s4.installed);
+        assert_eq!(s4.state, State::Stopped);
+        assert_eq!(s4.binary_exists, Some(false));
+        let lines4 = s4.format_human().join("\n");
+        assert!(lines4.contains("state: stopped"), "{lines4}");
+        assert!(lines4.contains("(missing)"), "{lines4}");
+        assert!(lines4.contains("binary gone"), "{lines4}");
+
+        drop(listener);
     }
 }

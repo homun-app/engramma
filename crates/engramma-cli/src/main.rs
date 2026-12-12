@@ -423,6 +423,11 @@ enum Command {
         #[arg(long)]
         no_open: bool,
     },
+    /// Manage the background user service for `serve`
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
     /// Restore a version
     Restore { id: String, version: i64 },
     /// Import a folder (Engramma export or `--obsidian` vault)
@@ -534,6 +539,16 @@ enum Command {
         #[arg(long)]
         compat: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Install and start the background service for this data root
+    Install,
+    /// Stop and remove the background service for this data root
+    Uninstall,
+    /// Show whether the background service is installed and running
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -2243,6 +2258,11 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             serve::command::app(&root(cli), *port, *no_open, cell, cli.cell.clone())
                 .map_err(|e| CliError::internal(format!("app: {e}")))
         }
+        Command::Service { action } => match action {
+            ServiceAction::Install => service::cmd_install(cli),
+            ServiceAction::Uninstall => service::cmd_uninstall(cli),
+            ServiceAction::Status => service::cmd_status(cli),
+        },
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
         Command::Mcp {
