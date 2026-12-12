@@ -162,8 +162,20 @@ app: http://127.0.0.1:43110/enter?token=<64 hex characters>
 ```
 
 `app` reuses the server that runs — `serve.json` names it — or starts
-one of its own. To reuse, it asks **that address and no other** for a
-fresh way in:
+one. If a background user service (`engramma service`) is installed for
+this root:
+
+- when the service is stopped (no live `serve.json`), `app` starts it and
+  waits up to 5 s for `serve.json` instead of starting a foreground
+  `serve` of its own;
+- when `serve.json` is live for the service but its `version` differs from
+  the binary on disk (or is absent, as in a pre-v0.7.5 file), `app`
+  restarts the service (`stop` + `start`) first.
+
+Otherwise — when no background service is installed and no server is
+running — `app` starts a foreground server in its own process. To reuse a
+running server (whether background service or foreground `serve`), it asks
+**that address and no other** for a fresh way in:
 
 ```http
 POST /mint
@@ -200,14 +212,18 @@ sources are in `app/` (Svelte 5, Vite, TypeScript); how it is built, how
 to develop it and the rules its code keeps are in
 [`app/README.md`](../app/README.md).
 
-**Open it with `engramma app`.** The command starts the server — or
-reuses the one that runs on the same root — prints the way in and opens
-the browser at it: the token is spent, the cookie is set, the Home is
-there. `engramma app --no-open` is the second way in: the address is
-printed and nothing is opened, to paste into another browser of this
-computer (the server is on the loopback: no other computer reaches it).
-While the server runs, every `engramma app` is one more way in — a second
-tab, another browser.
+**Open it with `engramma app`.** The command reuses a running server on
+the same root — or starts the installed background service (restarting it
+first if its `serve.json` version does not match the binary on disk), or
+starts a foreground server of its own when no service is installed — prints
+the way in and opens the browser at it: the token is spent, the cookie is
+set, the Home is there. When the background service is installed, `app`
+exits `0` once the browser opens without holding a terminal open.
+`engramma app --no-open` is the second way in: the address is printed and
+nothing is opened, to paste into another browser of this computer (the
+server is on the loopback: no other computer reaches it). While the server
+runs, every `engramma app` is one more way in — a second tab, another
+browser.
 
 **A session lives as long as the server.** Nothing times it out. It ends
 when the server ends — Ctrl-C on `engramma app`, a stop of `serve`, the

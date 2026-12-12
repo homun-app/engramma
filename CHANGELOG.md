@@ -12,14 +12,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the page of homun.app that explains the section in view — the
   assistants `connect`, the devices `sync`, the updates `install` — in the
   language in use, in a tab of its own (`noopener noreferrer`).
-- **`engramma setup`: choose where to decide proposals.** When `setup`
-  opens a new or closed `default` cell, it now asks where to decide
-  proposals (`In the chat` → `confirm`, `In the Queue` → `propose`, or
-  `A reviewer` → `confirm` with the `engramma policy set` command;
-  `--yes` picks `In the chat`). Cells that already have a policy skip the
-  question and show `Decisions · <write>`. The final summary lists each
-  connected assistant with whether it asks in the chat or waits in the
-  Queue.
+- **`engramma setup`: choose where to decide proposals and keep Engramma
+  running in the background.** When `setup` opens a new or closed `default`
+  cell, it now asks where to decide proposals (`In the chat` → `confirm`,
+  `In the Queue` → `propose`, or `A reviewer` → `confirm` with the
+  `engramma policy set` command; `--yes` picks `In the chat`). Cells that
+  already have a policy skip the question and show `Decisions · <write>`.
+  After the search model, `setup` offers to install the background user
+  service (`Keep Engramma running in the background?`, default yes;
+  reports `Background · not available here` when no service manager exists).
+  The final summary lists each connected assistant according to the cell's
+  write policy and ends with `Background: on|off`.
+- **`engramma service`: run `serve` as a background user service.** New
+  `engramma service install | uninstall | status` subcommands (with
+  `--root` and `--json`) install a macOS launchd LaunchAgent
+  (`~/Library/LaunchAgents/app.homun.engramma[.hash].plist`, logs in
+  `~/Library/Logs/Engramma/serve.log`) or a Linux systemd user unit
+  (`~/.config/systemd/user/app.homun.engramma[.hash].service`), and refuse
+  cleanly on Linux/WSL systems without systemd. The service invokes the
+  hidden `serve --service` flag, which never writes `/enter?token=…` entry
+  URLs to logs and exits `0` when another `serve` already holds the root
+  so neither launchd nor systemd loops. `serve.json` now records `version`
+  (legacy five-key v0.7.4 files still read cleanly as `unknown`), and
+  `service install` / `service status` detect when the root is held by a
+  foreign `serve` (`held_by` in JSON) instead of claiming its pid.
+- **Background service integration across `app`, `self update`, and `self
+  uninstall`.** `engramma app` starts an installed stopped service (waiting
+  up to 5 s) instead of launching a foreground `serve`, and restarts the
+  service (`stop` + `start`) automatically when `serve.json` reports a
+  different or missing version. `engramma self update` restarts an
+  installed service after replacing the binary. `engramma self uninstall`
+  includes the background service in its plan and outro, uninstalls it as
+  the first act after any memory export (removing `~/Library/Logs/Engramma`
+  on macOS while `service uninstall` leaves logs intact), and stops the
+  service itself instead of refusing with «Stop the app first» when the
+  service holds the root (a manually started `serve` still triggers the
+  refusal).
 
 ### Changed
 
