@@ -94,6 +94,9 @@ ring = "0.17"
 # chooses its allocator.
 # 0.1.52 (`libmimalloc-sys` 0.1.49): macOS decommit uses `MADV_FREE_REUSABLE`
 # / `MADV_FREE_REUSE` so freed model pages count back to the OS immediately.
+# It builds mimalloc v3 (3.3.2) by default — kept on purpose (2026-12-12):
+# measured, footprint 923 → 17 MiB after the model is dropped. The `v2`
+# feature (2.3.2) has the same macOS fix, if v3 ever has to be left.
 mimalloc = "0.1.52"
 
 # v0.6: sync between the owner's devices (verified 2026-11-13).
