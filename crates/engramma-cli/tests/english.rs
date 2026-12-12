@@ -365,6 +365,10 @@ fn cli(root: &Path, args: &[&str], stdin: Option<&str>, env: &[(&str, &str)]) ->
     cmd.arg("--root")
         .arg(root)
         .args(args)
+        .env(
+            "ENGRAMMA_SERVICE_DIR",
+            root.parent().unwrap_or(root).join("service-dir"),
+        )
         .envs(env.iter().copied());
     let mut child = cmd
         .stdin(Stdio::piped())
@@ -2307,7 +2311,11 @@ fn with_home(
     code: i32,
 ) -> Output {
     let mut cmd = Command::new(BIN);
-    cmd.arg("--root").arg(root).args(args).env("HOME", home);
+    cmd.arg("--root")
+        .arg(root)
+        .args(args)
+        .env("HOME", home)
+        .env("ENGRAMMA_SERVICE_DIR", Path::new(home).join("service-dir"));
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2787,7 +2795,8 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     cmd.arg("--root")
         .arg(root)
         .args(["app", "--no-open"])
-        .env("HOME", &home);
+        .env("HOME", &home)
+        .env("ENGRAMMA_SERVICE_DIR", dir.join("service-dir"));
     let app = Server::spawn(&mut cmd, dir, "app", false);
     let err = app.err.clone();
     let printed = app.line();

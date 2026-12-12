@@ -4,10 +4,14 @@
 //! the search model. Each step is complete in itself: interrupted, what is
 //! done stays, and a re-run says in one line what is in place.
 
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use engramma_core::cell::policy::WritePolicy;
 
 use crate::connect::{self, Machine, Wanted};
 use crate::output::CliError;
+use crate::service;
 use crate::ui;
 
 /// `engramma setup`.
@@ -24,6 +28,7 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
         println!("Claude Code: add the two hooks");
         println!("Choose where to decide proposals");
         println!("Download the search model");
+        println!("Keep Engramma running in the background");
         return Err(no_terminal());
     }
 
@@ -228,12 +233,89 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
         }
     }
 
-    // 6. the summary
-    let (title, lines) = summary_step(&report, hooks_on, model_ready, write.as_deref());
+    // 6. the background service
+    let mgr = service::manager();
+    let background_on = background_step(
+        match &mgr {
+            Ok(m) => Ok(m.as_ref()),
+            Err(e) => Err(e),
+        },
+        &root,
+        service::home_default_root().as_deref(),
+        None,
+        service::default_log_path(),
+        interactive,
+        service::INSTALL_WAIT,
+    )?;
+
+    // 7. the summary
+    let (title, lines) = summary_step(
+        &report,
+        hooks_on,
+        model_ready,
+        write.as_deref(),
+        background_on,
+    );
     ui::step(&title, &lines);
     ui::outro("Try: engramma app");
 
     Ok(())
+}
+
+/// Step 6 of `setup`: install the background user service when available and
+/// accepted, or report why it is unavailable. Parameterized for unit tests.
+fn background_step(
+    mgr: Result<&dyn service::Manager, &CliError>,
+    root: &Path,
+    default_root: Option<&Path>,
+    binary: Option<&Path>,
+    log: Option<PathBuf>,
+    interactive: bool,
+    timeout: Duration,
+) -> Result<bool, CliError> {
+    let mgr = match mgr {
+        Ok(mgr) => mgr,
+        Err(e) => {
+            ui::step(
+                "Background · not available here",
+                std::slice::from_ref(&e.message),
+            );
+            return Ok(false);
+        }
+    };
+    let label = service::label_with_default(root, default_root);
+    if service::is_installed(mgr, &label)? {
+        ui::step("Background · on", &[]);
+        return Ok(true);
+    }
+    let yes = if interactive {
+        confirm(
+            "Keep Engramma running in the background?",
+            &["It starts when you log in, so the app is always one click away.".to_string()],
+            true,
+        )?
+    } else {
+        true
+    };
+    if !yes {
+        return Ok(false);
+    }
+    let binary = match binary {
+        Some(path) => path.to_path_buf(),
+        None => service::current_binary()?,
+    };
+    let report = service::install_with(mgr, root, &binary, default_root, log, timeout)?;
+    if let Some(holder) = report.held_by {
+        ui::step(
+            "Background · on",
+            &[format!(
+                "idle: the root is held by pid {holder} (stop it, then engramma app)"
+            )],
+        );
+    } else if !interactive {
+        ui::step("Background · on", &[]);
+    }
+    Ok(true)
 }
 
 /// The step that ends `setup`: the title and the lines under it. With no
@@ -243,7 +325,9 @@ fn summary_step(
     hooks_on: bool,
     model_ready: bool,
     write: Option<&str>,
+    background_on: bool,
 ) -> (String, Vec<String>) {
+    let background = format!("Background: {}", if background_on { "on" } else { "off" });
     let (connected, replaced, up, _) = report.counts();
     let n = connected + replaced + up;
     if n == 0 {
@@ -253,6 +337,7 @@ fn summary_step(
                 "Install one, then run engramma setup again — or connect another by hand: \
                  engramma mcp --help"
                     .to_string(),
+                background,
             ],
         );
     }
@@ -277,6 +362,7 @@ fn summary_step(
             lines.push(format!("{:<width$} {line}", format!("{}:", client.name)));
         }
     }
+    lines.push(background);
     if let Some(restart) = report.restart_line() {
         lines.push(restart);
     }
@@ -334,9 +420,13 @@ fn ask_error(e: ui::AskError) -> CliError {
 
 #[cfg(test)]
 mod tests {
-    use super::summary_step;
+    use super::{background_step, summary_step};
     use crate::connect::Report;
+    use crate::output::CliError;
+    use crate::service;
+    use crate::service::fake::{Call, Fake};
     use std::path::PathBuf;
+    use std::time::Duration;
 
     fn empty_report() -> Report {
         Report {
@@ -355,22 +445,23 @@ mod tests {
     }
 
     /// With no assistant found, the summary says what to install instead of
-    /// «Connected 0 · hooks off · model …».
+    /// «Connected 0 · hooks off · model …», and still shows Background.
     #[test]
     fn with_no_assistant_the_summary_says_what_to_install() {
-        let (title, lines) = summary_step(&empty_report(), false, false, Some("confirm"));
+        let (title, lines) = summary_step(&empty_report(), false, false, Some("confirm"), false);
         assert_eq!(title, "No assistants found");
-        assert_eq!(lines.len(), 1);
+        assert_eq!(lines.len(), 2);
         assert!(
             lines[0].contains("Install one, then run engramma setup again"),
             "{lines:?}"
         );
+        assert_eq!(lines[1], "Background: off");
     }
 
     #[test]
     fn summary_step_with_confirm_uses_each_clients_chat_line() {
         let report = Report::with_connected_for_test(&["claude-code", "claude-desktop", "codex"]);
-        let (title, lines) = summary_step(&report, true, true, Some("confirm"));
+        let (title, lines) = summary_step(&report, true, true, Some("confirm"), true);
         assert_eq!(title, "Connected 3 · hooks on · model ready");
         assert_eq!(
             lines,
@@ -378,6 +469,7 @@ mod tests {
                 "Claude Code:     asks you in the chat",
                 "Claude Desktop:  waits in the Queue (it can't ask in the chat)",
                 "Codex / ChatGPT: asks in the chat if it can, otherwise the Queue",
+                "Background: on",
                 "Restart Claude Desktop, Codex / ChatGPT.",
             ]
         );
@@ -386,7 +478,7 @@ mod tests {
     #[test]
     fn summary_step_with_propose_says_waits_in_the_queue_for_all() {
         let report = Report::with_connected_for_test(&["claude-code", "claude-desktop", "codex"]);
-        let (title, lines) = summary_step(&report, true, false, Some("propose"));
+        let (title, lines) = summary_step(&report, true, false, Some("propose"), false);
         assert_eq!(title, "Connected 3 · hooks on · model not downloaded");
         assert_eq!(
             lines,
@@ -394,6 +486,7 @@ mod tests {
                 "Claude Code:     waits in the Queue",
                 "Claude Desktop:  waits in the Queue",
                 "Codex / ChatGPT: waits in the Queue",
+                "Background: off",
                 "Restart Claude Desktop, Codex / ChatGPT.",
             ]
         );
@@ -402,7 +495,7 @@ mod tests {
     #[test]
     fn summary_step_with_auto_says_reviewer_decides_for_all() {
         let report = Report::with_connected_for_test(&["claude-code", "claude-desktop", "codex"]);
-        let (title, lines) = summary_step(&report, false, true, Some("auto"));
+        let (title, lines) = summary_step(&report, false, true, Some("auto"), true);
         assert_eq!(title, "Connected 3 · hooks off · model ready");
         assert_eq!(
             lines,
@@ -410,6 +503,7 @@ mod tests {
                 "Claude Code:     the reviewer decides; anything doubtful waits in the Queue",
                 "Claude Desktop:  the reviewer decides; anything doubtful waits in the Queue",
                 "Codex / ChatGPT: the reviewer decides; anything doubtful waits in the Queue",
+                "Background: on",
                 "Restart Claude Desktop, Codex / ChatGPT.",
             ]
         );
@@ -419,9 +513,82 @@ mod tests {
     fn summary_step_with_off_or_unreadable_omits_client_lines() {
         let report = Report::with_connected_for_test(&["claude-code", "claude-desktop"]);
         for write in [Some("off"), None] {
-            let (title, lines) = summary_step(&report, false, false, write);
+            let (title, lines) = summary_step(&report, false, false, write, false);
             assert_eq!(title, "Connected 2 · hooks off · model not downloaded");
-            assert_eq!(lines, vec!["Restart Claude Desktop."], "write={write:?}");
+            assert_eq!(
+                lines,
+                vec!["Background: off", "Restart Claude Desktop."],
+                "write={write:?}"
+            );
         }
+    }
+
+    #[test]
+    fn background_step_installs_once_and_handles_unavailable_manager() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let root = dir.path().join("home/.engramma");
+        let bin = dir.path().join("bin/engramma");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        std::fs::create_dir_all(bin.parent().unwrap(/* t */)).unwrap(/* t */);
+        std::fs::write(&bin, b"").unwrap(/* t */);
+
+        // Unavailable service manager (e.g. WSL without systemd) -> returns false, no error.
+        let err = CliError::usage(service::NO_MANAGER_MSG);
+        let on = background_step(
+            Err(&err),
+            &root,
+            Some(&root),
+            Some(&bin),
+            None,
+            false,
+            Duration::from_millis(50),
+        )
+        .unwrap(/* t */);
+        assert!(!on);
+
+        // Available manager (file-only Fake so no live server is needed): installs on --yes.
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let on1 = background_step(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            Some(&bin),
+            None,
+            false,
+            Duration::from_millis(50),
+        )
+        .unwrap(/* t */);
+        assert!(on1);
+        assert_eq!(
+            fake.calls()
+                .iter()
+                .filter(|c| matches!(c, Call::Install(_)))
+                .count(),
+            1
+        );
+
+        // Re-running when already installed leaves the service alone.
+        let on2 = background_step(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            Some(&bin),
+            None,
+            false,
+            Duration::from_millis(50),
+        )
+        .unwrap(/* t */);
+        assert!(on2);
+        assert_eq!(
+            fake.calls()
+                .iter()
+                .filter(|c| matches!(c, Call::Install(_)))
+                .count(),
+            1,
+            "second run must not reinstall"
+        );
     }
 }

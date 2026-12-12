@@ -56,6 +56,11 @@ fn setup_on_a_new_machine_creates_the_memory_and_connects() {
         said.contains("Codex / ChatGPT: asks in the chat if it can, otherwise the Queue"),
         "{said}"
     );
+    assert!(said.contains("Background: on"), "{said}");
+    assert!(
+        m.service_unit("app.homun.engramma").exists(),
+        "setup --yes installs the background service unit"
+    );
     // the policy is opened to proposals (asked in the chat)
     let policy = m.json(&["policy", "show"]);
     assert_eq!(policy["policy"]["write"], "confirm");
@@ -82,6 +87,11 @@ fn setup_again_changes_nothing() {
         said.contains("Decisions · confirm"),
         "the decisions step says the existing policy: {said}"
     );
+    assert!(
+        said.contains("Background · on"),
+        "the background step says it is in place: {said}"
+    );
+    assert!(said.contains("Background: on"), "{said}");
 }
 
 #[test]
@@ -136,6 +146,12 @@ fn setup_never_overwrites_an_existing_propose_policy() {
     );
     tty.wait_for_a_key_read(Duration::from_secs(30));
     tty.send(b"\r");
+    tty.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"\r");
     let (status, shown) = tty.finish();
     assert!(status.success(), "{status}: {shown:?}");
     assert!(
@@ -144,6 +160,7 @@ fn setup_never_overwrites_an_existing_propose_policy() {
     );
     assert!(shown.contains("Decisions · propose"), "{shown:?}");
     assert!(shown.contains("Cursor: waits in the Queue"), "{shown:?}");
+    assert!(shown.contains("Background: on"), "{shown:?}");
     assert!(!shown.contains("asks you in the chat"), "{shown:?}");
     assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "propose");
 }
@@ -182,6 +199,12 @@ fn setup_interactive_decisions_choices_and_summary_lines() {
             tty.send(b"\x1b[B");
         }
         tty.send(b"\r");
+        tty.wait_for(
+            "Keep Engramma running in the background?",
+            Duration::from_secs(30),
+        );
+        tty.wait_for_a_key_read(Duration::from_secs(30));
+        tty.send(b"\r");
         let (status, shown) = tty.finish();
         assert!(status.success(), "{status}: {shown:?}");
         assert_eq!(
@@ -197,6 +220,7 @@ fn setup_interactive_decisions_choices_and_summary_lines() {
                 "{shown:?}"
             );
         }
+        assert!(shown.contains("Background: on"), "{shown:?}");
         if expected_write == "propose" {
             assert!(
                 shown.contains("Claude Code:    waits in the Queue"),
@@ -272,9 +296,91 @@ fn setup_opens_and_asks_when_default_cell_was_closed() {
     );
     tty.wait_for_a_key_read(Duration::from_secs(30));
     tty.send(b"\x1b[B\r");
+    tty.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"\r");
     let (status, shown) = tty.finish();
     assert!(status.success(), "{status}: {shown:?}");
     assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "propose");
     assert!(shown.contains("Cursor: waits in the Queue"), "{shown:?}");
+    assert!(shown.contains("Background: on"), "{shown:?}");
     assert!(!shown.contains("asks you in the chat"), "{shown:?}");
+}
+
+#[test]
+fn setup_interactive_background_no_and_esc() {
+    // 1. Declining the background service leaves no unit file and prints Background: off.
+    let m = Machine::new();
+    m.folder(".cursor");
+    let mut cmd = m.cmd();
+    cmd.args(["setup", "--no-model"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty = pty::Pty::spawn(&mut cmd);
+    tty.wait_for(
+        "Which assistants should use your memory?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"\r");
+    tty.wait_for(
+        "Where do you decide what your assistants want to remember?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"\r");
+    tty.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"n\r");
+    let (status, shown) = tty.finish();
+    assert!(status.success(), "{status}: {shown:?}");
+    assert!(
+        shown.contains("It starts when you log in, so the app is always one click away."),
+        "{shown:?}"
+    );
+    assert!(shown.contains("Background: off"), "{shown:?}");
+    assert!(
+        !m.service_unit("app.homun.engramma").exists(),
+        "declining installs no unit file"
+    );
+
+    // 2. Pressing Esc at the background prompt exits non-zero cleanly without installing.
+    let m2 = Machine::new();
+    m2.folder(".cursor");
+    let mut cmd2 = m2.cmd();
+    cmd2.args(["setup", "--no-model"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty2 = pty::Pty::spawn(&mut cmd2);
+    tty2.wait_for(
+        "Which assistants should use your memory?",
+        Duration::from_secs(30),
+    );
+    tty2.wait_for_a_key_read(Duration::from_secs(30));
+    tty2.send(b"\r");
+    tty2.wait_for(
+        "Where do you decide what your assistants want to remember?",
+        Duration::from_secs(30),
+    );
+    tty2.wait_for_a_key_read(Duration::from_secs(30));
+    tty2.send(b"\r");
+    tty2.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty2.wait_for_a_key_read(Duration::from_secs(30));
+    tty2.send(b"\x1b");
+    let (status2, shown2) = tty2.finish();
+    assert!(!status2.success(), "Esc should exit non-zero: {shown2:?}");
+    assert!(
+        shown2.contains("Run engramma setup to continue."),
+        "{shown2:?}"
+    );
+    assert!(!m2.service_unit("app.homun.engramma").exists());
 }

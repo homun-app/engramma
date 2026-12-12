@@ -347,6 +347,7 @@ fn self_update_runs_the_installer_of_the_new_release() {
     assert_eq!(v["tag"], tag);
     assert_eq!(v["sync_rules_change"], 999);
     assert_eq!(v["install_prefix"], prefix.display().to_string());
+    assert_eq!(v["service_restarted"], false);
     assert!(marker.exists(), "and it ran all the same");
 
     // with a receipt that lets the installer touch the PATH, nothing says not to
@@ -497,4 +498,41 @@ fn self_update_says_what_went_wrong() {
         "{}",
         out.stderr_lossy()
     );
+}
+
+#[test]
+fn self_update_restarts_installed_service_and_announces_it() {
+    let newer = newer_than(VERSION);
+    let tag = tag_of(&newer);
+    let (m, s) = staged(vec![Release::new(&tag)]);
+    let prefix = where_the_binary_is();
+    write_receipt(&m, VERSION, &prefix, false);
+    let marker = m.tmp.join("installed");
+    s.serve(
+        &format!("/download/{tag}/engramma-cli-installer.sh"),
+        stand_in(&marker, 0),
+    );
+
+    // Install a background service unit in the fake service dir.
+    m.ok(&["service", "install"]);
+    assert!(m.service_unit("app.homun.engramma").exists());
+
+    let out = m.update_run(&s.api(), &["self", "update"], &[(GHE, &s.base())]);
+    assert!(
+        out.status.success(),
+        "{}{}",
+        out.stdout_lossy(),
+        out.stderr_lossy()
+    );
+    let stdout = out.stdout_lossy();
+    assert!(
+        stdout.contains("service: restarted · app.homun.engramma"),
+        "expected service restart line: {stdout}"
+    );
+
+    let out_json = m.update_run(&s.api(), &["self", "update", "--json"], &[(GHE, &s.base())]);
+    assert!(out_json.status.success(), "{}", out_json.stderr_lossy());
+    let v: Value = serde_json::from_slice(&out_json.stdout).unwrap(/* t */);
+    assert_eq!(v["updated"], true);
+    assert_eq!(v["service_restarted"], true);
 }

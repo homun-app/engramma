@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::connect;
 use crate::output::CliError;
+use crate::service;
 use crate::ui;
 
 /// The flags of `self uninstall`.
@@ -45,11 +46,23 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     let machine = connect::Machine::from_env();
     let interactive = !a.yes && connect::stdin_is_a_terminal();
 
-    // 1. the app or the sync, running on this root: refuse, touch nothing
-    if let Some(serving) = crate::serve::discovery::live(&root) {
+    // 0. inspect the background service (if a manager is available)
+    let service_mgr = service::manager().ok();
+    let service_label = service::label(&root);
+    let service_state = service_mgr
+        .as_ref()
+        .and_then(|m| m.state(&service_label).ok())
+        .unwrap_or(service::State::Absent);
+    let service_installed = service_mgr
+        .as_ref()
+        .is_some_and(|m| service::is_installed(m.as_ref(), &service_label).unwrap_or(false));
+
+    // 1. the app or the sync, running on this root: refuse, touch nothing.
+    //    When the root is held by the background service itself (its state()
+    //    pid matches serve.json), uninstall stops it below instead of refusing.
+    if let Some(pid) = foreign_serve_pid(&root, service_state) {
         let lines = vec![format!(
-            "engramma serve is running on this memory (pid {}): stop it first.",
-            serving.pid
+            "engramma serve is running on this memory (pid {pid}): stop it first."
         )];
         ui::warning("Stop the app first", &lines);
         return Err(CliError::usage(
@@ -67,7 +80,7 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     }
 
     // 2. the questions — nothing is touched until the last one is answered
-    let plan = plan_lines(a);
+    let plan = plan_lines(a, service_installed);
     if interactive && !ask("Uninstall Engramma?", &plan, false)? {
         return Ok(());
     }
@@ -144,6 +157,17 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         ui::step(&line, &[]);
     }
 
+    // 3b. the background service (and on macOS, its log folder): first act after export
+    let service_removed = remove_service_with(
+        service_mgr.as_deref(),
+        &service_label,
+        service_installed,
+        service::log_dir().as_deref(),
+    )?;
+    if service_removed {
+        say(interactive, "Removed the background service");
+    }
+
     // 4. disconnect every assistant, whatever root its entry points at
     let other_roots = connect::other_roots(&machine, &root);
     // their lines are gathered, then told as one step on the stream of the
@@ -210,23 +234,68 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     let binary = remove_binary_and_receipt();
 
     // 8. the outro: what went, as it went
-    let mut gone = vec!["the assistants and their hooks"];
-    if remove_model {
-        gone.push("the model");
-    }
-    if memory_gone {
-        gone.push("the memory");
-    }
-    if binary.is_ok() {
-        gone.push("the binary");
-    }
-    let done = format!("Removed: {}", gone.join(", "));
+    let done = outro_line(service_removed, remove_model, memory_gone, binary.is_ok());
     if interactive {
         ui::outro(&done);
     } else {
         println!("{done}");
     }
     binary
+}
+
+/// Returns `Some(pid)` if a live `serve` NOT owned by the background service
+/// holds `root`. When `serve.json` matches the service's own pid, returns
+/// `None` so `self uninstall` stops the service itself instead of refusing.
+fn foreign_serve_pid(root: &Path, service_state: service::State) -> Option<u32> {
+    let serving = crate::serve::discovery::live(root)?;
+    match service_state {
+        service::State::Running { pid } if pid == serving.pid => None,
+        _ => Some(serving.pid),
+    }
+}
+
+/// Stop/uninstall the background service when installed, and remove the macOS
+/// service log directory (`~/Library/Logs/Engramma`) if present. Returns
+/// whether a service unit was uninstalled.
+fn remove_service_with(
+    mgr: Option<&dyn service::Manager>,
+    label: &str,
+    service_installed: bool,
+    log_dir: Option<&Path>,
+) -> Result<bool, CliError> {
+    let mut removed = false;
+    if service_installed && let Some(mgr) = mgr {
+        mgr.uninstall(label)?;
+        removed = true;
+    }
+    if let Some(dir) = log_dir {
+        service::remove_dir_if_exists(dir)?;
+    }
+    Ok(removed)
+}
+
+/// The final summary line: what was removed, in order.
+fn outro_line(
+    service_removed: bool,
+    remove_model: bool,
+    memory_gone: bool,
+    binary_removed: bool,
+) -> String {
+    let mut gone = Vec::new();
+    if service_removed {
+        gone.push("the background service");
+    }
+    gone.push("the assistants and their hooks");
+    if remove_model {
+        gone.push("the model");
+    }
+    if memory_gone {
+        gone.push("the memory");
+    }
+    if binary_removed {
+        gone.push("the binary");
+    }
+    format!("Removed: {}", gone.join(", "))
 }
 
 /// The lines of `disconnect`, as the lines of one step: the step's title
@@ -252,8 +321,12 @@ fn say(interactive: bool, line: &str) {
 }
 
 /// The plan, in the lines of the one confirmation.
-fn plan_lines(a: &UninstallArgs) -> Vec<String> {
-    let mut plan = vec!["Disconnect every assistant and take the hooks away.".to_string()];
+fn plan_lines(a: &UninstallArgs, has_service: bool) -> Vec<String> {
+    let mut plan = Vec::new();
+    if has_service {
+        plan.push("Stop and remove the background service.".to_string());
+    }
+    plan.push("Disconnect every assistant and take the hooks away.".to_string());
     if !a.keep_model {
         plan.push("Remove the search model.".to_string());
     }
@@ -641,5 +714,100 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn foreign_serve_pid_allows_the_service_itself_and_refuses_manual_serve() {
+        use crate::serve::discovery::{self, Discovery};
+        use crate::service::State;
+        use std::net::{IpAddr, Ipv4Addr, TcpListener};
+
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let root = tmp.path();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap(/* t */);
+        let port = listener.local_addr().unwrap(/* t */).port();
+        let mine = std::process::id();
+        let about = Discovery::starting(IpAddr::V4(Ipv4Addr::LOCALHOST), port, "a".repeat(64));
+        discovery::write(root, &about).unwrap(/* t */);
+
+        // When the service itself holds the root (matching pid), no refusal.
+        assert_eq!(
+            super::foreign_serve_pid(root, State::Running { pid: mine }),
+            None
+        );
+        // When the service is absent, stopped, or has another pid -> refuses.
+        assert_eq!(super::foreign_serve_pid(root, State::Absent), Some(mine));
+        assert_eq!(super::foreign_serve_pid(root, State::Stopped), Some(mine));
+        assert_eq!(
+            super::foreign_serve_pid(
+                root,
+                State::Running {
+                    pid: mine.wrapping_add(1).max(1)
+                }
+            ),
+            Some(mine)
+        );
+
+        drop(listener);
+        assert_eq!(super::foreign_serve_pid(root, State::Absent), None);
+    }
+
+    #[test]
+    fn plan_and_outro_include_the_background_service_when_present() {
+        let args = super::UninstallArgs {
+            yes: false,
+            delete_memory: false,
+            keep_model: false,
+        };
+        let with_svc = super::plan_lines(&args, true);
+        assert_eq!(with_svc[0], "Stop and remove the background service.");
+        let without_svc = super::plan_lines(&args, false);
+        assert!(!without_svc.iter().any(|l| l.contains("background service")));
+
+        assert_eq!(
+            super::outro_line(true, true, false, true),
+            "Removed: the background service, the assistants and their hooks, the model, the binary"
+        );
+        assert_eq!(
+            super::outro_line(false, true, false, true),
+            "Removed: the assistants and their hooks, the model, the binary"
+        );
+    }
+
+    #[test]
+    fn remove_service_uninstalls_unit_and_removes_log_dir() {
+        use crate::service::fake::{Call, Fake};
+        use crate::service::{DEFAULT_LABEL, Manager as _, State, Unit};
+
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let fake = Fake::new(tmp.path().join("services"));
+        let log_dir = tmp.path().join("Library/Logs/Engramma");
+        std::fs::create_dir_all(&log_dir).unwrap(/* t */);
+        std::fs::write(log_dir.join("serve.log"), "serve: listening\n").unwrap(/* t */);
+
+        fake.install(&Unit {
+            label: DEFAULT_LABEL.into(),
+            binary: std::path::PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            root: None,
+            log: Some(log_dir.join("serve.log")),
+        })
+        .unwrap(/* t */);
+
+        let removed = super::remove_service_with(Some(&fake), DEFAULT_LABEL, true, Some(&log_dir))
+                .unwrap(/* t */);
+        assert!(removed);
+        assert_eq!(fake.state(DEFAULT_LABEL).unwrap(/* t */), State::Absent);
+        assert!(!log_dir.exists(), "log dir removed with self uninstall");
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|c| matches!(c, Call::Uninstall(l) if l == DEFAULT_LABEL))
+        );
     }
 }

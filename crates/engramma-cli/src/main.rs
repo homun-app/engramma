@@ -2256,7 +2256,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             // a root without it refuses here, before any server starts
             let cell = open_cell(cli)?;
             serve::command::app(&root(cli), *port, *no_open, cell, cli.cell.clone())
-                .map_err(|e| CliError::internal(format!("app: {e}")))
         }
         Command::Service { action } => match action {
             ServiceAction::Install => service::cmd_install(cli),

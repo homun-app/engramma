@@ -34,9 +34,9 @@ pub const NO_MANAGER_MSG: &str = "no service manager here: keep Engramma open wi
 pub const BUILD_BINARY_WARNING: &str =
     "this binary is a build: the service stops working if it moves";
 
-/// How long `service install` waits for `serve.json` to become live after
-/// starting the service.
-const INSTALL_WAIT: Duration = Duration::from_secs(5);
+/// How long `service install` and `app` wait for `serve.json` to become live
+/// after starting or restarting the service.
+pub(crate) const INSTALL_WAIT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Description of the background service unit to install.
@@ -63,10 +63,8 @@ pub trait Manager {
     /// Stop the service, disable it, and remove its unit file.
     fn uninstall(&self, label: &str) -> Result<(), CliError>;
     /// Start an already-installed service.
-    #[allow(dead_code)] // Called in Tappa 3 (`app`, `self update`).
     fn start(&self, label: &str) -> Result<(), CliError>;
     /// Stop a running service without removing its unit file.
-    #[allow(dead_code)] // Called in Tappa 3 (`app`, `self update`, `self uninstall`).
     fn stop(&self, label: &str) -> Result<(), CliError>;
     /// Current state of the service.
     fn state(&self, label: &str) -> Result<State, CliError>;
@@ -155,16 +153,57 @@ fn manager_for(
 /// Service label for a data root: `app.homun.engramma` for `~/.engramma`, or
 /// `app.homun.engramma.<8 lowercase hex chars of SHA-256(canonical path)>` for
 /// any other root.
-#[allow(dead_code)] // Public helper used by tests and Tappa 3 (`setup`, `app`, `update`, `uninstall`).
 pub fn label(root: &Path) -> String {
     label_with_default(root, home_default_root().as_deref())
 }
 
-/// Default macOS launchd log file path (`~/Library/Logs/Engramma/serve.log`).
+/// Default macOS launchd log directory (`~/Library/Logs/Engramma`), or `None`
+/// on other platforms (Linux logs live in the systemd journal).
+pub(crate) fn log_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|h| PathBuf::from(h).join("Library/Logs/Engramma"))
+    } else {
+        None
+    }
+}
+
+/// Default macOS launchd log file path (`~/Library/Logs/Engramma/serve.log`),
+/// or `None` on non-macOS platforms.
 pub(crate) fn default_log_path() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(|h| PathBuf::from(h).join("Library/Logs/Engramma/serve.log"))
+    log_dir().map(|d| d.join("serve.log"))
+}
+
+/// Remove `dir` recursively if it exists, returning `true` when it was present.
+pub(crate) fn remove_dir_if_exists(dir: &Path) -> Result<bool, CliError> {
+    if !dir.exists() {
+        return Ok(false);
+    }
+    std::fs::remove_dir_all(dir)
+        .map_err(|e| CliError::internal(format!("{}: {e}", dir.display())))?;
+    Ok(true)
+}
+
+/// Canonical path of the currently running `engramma` binary.
+pub(crate) fn current_binary() -> Result<PathBuf, CliError> {
+    let exe = std::env::current_exe()
+        .map_err(|e| CliError::internal(format!("where the binary is: {e}")))?;
+    std::fs::canonicalize(&exe).map_err(|e| CliError::internal(format!("{}: {e}", exe.display())))
+}
+
+/// Whether a service unit is installed for `label`.
+pub(crate) fn is_installed(mgr: &dyn Manager, label: &str) -> Result<bool, CliError> {
+    Ok(mgr.state(label)? != State::Absent || mgr.installed_binary(label)?.is_some())
+}
+
+/// Human-facing hint for where to inspect service logs.
+pub(crate) fn log_hint(label: &str) -> String {
+    if cfg!(target_os = "macos") {
+        "check ~/Library/Logs/Engramma/serve.log".to_string()
+    } else {
+        format!("check `journalctl --user -u {label}.service`")
+    }
 }
 
 /// Whether `path` lies inside a Cargo `target/` directory.
@@ -378,7 +417,7 @@ pub fn install_with(
         log,
     };
 
-    if mgr.state(&label)? != State::Absent || mgr.installed_binary(&label)?.is_some() {
+    if is_installed(mgr, &label)? {
         mgr.uninstall(&label)?;
     }
     mgr.install(&unit)?;
@@ -388,11 +427,7 @@ pub fn install_with(
             WaitOutcome::Running(d) => (true, Some(d.pid), Some(d.port), None),
             WaitOutcome::HeldBy(holder) => (false, None, None, Some(holder)),
             WaitOutcome::TimedOut => {
-                let hint = if cfg!(target_os = "macos") {
-                    "check ~/Library/Logs/Engramma/serve.log".to_string()
-                } else {
-                    format!("check `journalctl --user -u {label}.service`")
-                };
+                let hint = log_hint(&label);
                 return Err(CliError::internal(format!(
                     "service `{label}` was installed, but `serve.json` did not respond within {} s ({hint})",
                     timeout.as_secs()
@@ -568,21 +603,13 @@ pub(crate) fn wait_for_service(
 pub fn cmd_install(cli: &crate::Cli) -> Result<(), CliError> {
     let mgr = manager()?;
     let root = crate::root(cli);
-    let exe = std::env::current_exe()
-        .map_err(|e| CliError::internal(format!("where the binary is: {e}")))?;
-    let binary = std::fs::canonicalize(&exe)
-        .map_err(|e| CliError::internal(format!("{}: {e}", exe.display())))?;
-    let log = if cfg!(target_os = "macos") {
-        default_log_path()
-    } else {
-        None
-    };
+    let binary = current_binary()?;
     let report = install_with(
         mgr.as_ref(),
         &root,
         &binary,
         home_default_root().as_deref(),
-        log,
+        default_log_path(),
         INSTALL_WAIT,
     )?;
     if cli.json {
@@ -630,13 +657,13 @@ pub fn cmd_status(cli: &crate::Cli) -> Result<(), CliError> {
     Ok(())
 }
 
-fn home_default_root() -> Option<PathBuf> {
+pub(crate) fn home_default_root() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(|h| PathBuf::from(h).join(".engramma"))
 }
 
-fn label_with_default(root: &Path, default_root: Option<&Path>) -> String {
+pub(crate) fn label_with_default(root: &Path, default_root: Option<&Path>) -> String {
     let canonical = canonical_or_abs(root);
     if let Some(default) = default_root
         && canonical == canonical_or_abs(default)
@@ -756,6 +783,8 @@ pub(crate) mod fake {
         log: Option<PathBuf>,
     }
 
+    type Hook = Box<dyn Fn(&str) + Send + Sync>;
+
     /// Test-only [`Manager`] that records every call and writes unit files
     /// inside a temporary directory, never touching launchd or systemd.
     pub struct Fake {
@@ -764,6 +793,8 @@ pub(crate) mod fake {
         running: Mutex<HashMap<String, u32>>,
         pid_on_start: Option<u32>,
         manages: bool,
+        on_start: Option<Hook>,
+        on_stop: Option<Hook>,
     }
 
     impl Fake {
@@ -774,6 +805,8 @@ pub(crate) mod fake {
                 running: Mutex::new(HashMap::new()),
                 pid_on_start: Some(std::process::id()),
                 manages: true,
+                on_start: None,
+                on_stop: None,
             }
         }
 
@@ -786,6 +819,24 @@ pub(crate) mod fake {
         #[allow(dead_code)]
         pub fn with_manages_processes(mut self, manages: bool) -> Self {
             self.manages = manages;
+            self
+        }
+
+        #[allow(dead_code)]
+        pub fn with_on_start<F>(mut self, f: F) -> Self
+        where
+            F: Fn(&str) + Send + Sync + 'static,
+        {
+            self.on_start = Some(Box::new(f));
+            self
+        }
+
+        #[allow(dead_code)]
+        pub fn with_on_stop<F>(mut self, f: F) -> Self
+        where
+            F: Fn(&str) + Send + Sync + 'static,
+        {
+            self.on_stop = Some(Box::new(f));
             self
         }
 
@@ -870,6 +921,9 @@ pub(crate) mod fake {
                     .unwrap(/* t */)
                     .insert(label.to_string(), pid);
             }
+            if let Some(hook) = &self.on_start {
+                hook(label);
+            }
             Ok(())
         }
 
@@ -879,6 +933,9 @@ pub(crate) mod fake {
                 .unwrap(/* t */)
                 .push(Call::Stop(label.to_string()));
             self.running.lock().unwrap(/* t */).remove(label);
+            if let Some(hook) = &self.on_stop {
+                hook(label);
+            }
             Ok(())
         }
 

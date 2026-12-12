@@ -80,6 +80,7 @@ struct Stage {
     dir: tempfile::TempDir,
     home: PathBuf,
     root: PathBuf,
+    service_dir: PathBuf,
 }
 
 impl Stage {
@@ -102,7 +103,14 @@ impl Stage {
     /// The same parts, under a `HOME` of the caller's (v0.7.1: the fake
     /// computer of the `connect` suite) — nothing is run.
     fn at(dir: tempfile::TempDir, home: PathBuf, root: PathBuf) -> Self {
-        Self { dir, home, root }
+        let service_dir = dir.path().join("service-dir");
+        std::fs::create_dir_all(&service_dir).unwrap(/* t */);
+        Self {
+            dir,
+            home,
+            root,
+            service_dir,
+        }
     }
 
     /// The binary on this root, under this `HOME`, with these arguments —
@@ -113,6 +121,7 @@ impl Stage {
             .arg("--root")
             .arg(&self.root)
             .env("HOME", &self.home)
+            .env("ENGRAMMA_SERVICE_DIR", &self.service_dir)
             .args(args);
         on_an_empty_computer(&mut command);
         command

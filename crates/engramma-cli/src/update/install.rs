@@ -27,6 +27,7 @@
 //! the trust of every other request the binary makes, and a limit on its
 //! patience.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -156,6 +157,7 @@ impl Said {
             "installed_binary": self.installed,
             "installer": words.and_then(|w| w.latest.installer.clone()),
             "install_prefix": null,
+            "service_restarted": null,
             "error": null,
             "by_hand": null,
         });
@@ -297,11 +299,14 @@ fn install(
         answer(cli, &said.json(Some(words), Some((&error.message, &[]))));
         return Err(error);
     };
+    let root = crate::root(cli);
+    let restarted = restart_service_if_installed(&root);
     let mut v = said.json(Some(words), None);
     v["latest"] = json!(result.new_version.to_string());
     v["tag"] = json!(result.new_version_tag);
     v["updated"] = json!(true);
     v["install_prefix"] = json!(result.install_prefix.to_string());
+    v["service_restarted"] = json!(matches!(restarted, ServiceRestart::Restarted(_)));
     if cli.json {
         print_json(&v);
     } else {
@@ -309,11 +314,69 @@ fn install(
             "updated: engramma {} (was {VERSION}) — the release installer put it in {}",
             result.new_version, result.install_prefix
         );
+        match &restarted {
+            ServiceRestart::Restarted(label) => {
+                println!("service: restarted · {label}");
+            }
+            ServiceRestart::Failed { label, why } => {
+                eprintln!(
+                    "service: could not restart {label} ({why}) — run: engramma service install"
+                );
+            }
+            ServiceRestart::NotInstalled => {}
+        }
         if words.sync_rules.is_some() {
             println!("{}", Words::SYNC_LINE);
         }
     }
     Ok(())
+}
+
+/// Outcome of restarting the background service after `self update` replaced
+/// the binary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ServiceRestart {
+    NotInstalled,
+    Restarted(String),
+    Failed { label: String, why: String },
+}
+
+fn restart_service_if_installed(root: &Path) -> ServiceRestart {
+    let Ok(mgr) = crate::service::manager() else {
+        return ServiceRestart::NotInstalled;
+    };
+    restart_service_with(
+        mgr.as_ref(),
+        root,
+        crate::service::home_default_root().as_deref(),
+    )
+}
+
+fn restart_service_with(
+    mgr: &dyn crate::service::Manager,
+    root: &Path,
+    default_root: Option<&Path>,
+) -> ServiceRestart {
+    let label = crate::service::label_with_default(root, default_root);
+    let installed = match crate::service::is_installed(mgr, &label) {
+        Ok(yes) => yes,
+        Err(e) => {
+            return ServiceRestart::Failed {
+                label,
+                why: e.message,
+            };
+        }
+    };
+    if !installed {
+        return ServiceRestart::NotInstalled;
+    }
+    if let Err(e) = mgr.stop(&label).and_then(|()| mgr.start(&label)) {
+        return ServiceRestart::Failed {
+            label,
+            why: e.message,
+        };
+    }
+    ServiceRestart::Restarted(label)
 }
 
 /// The updater's words, in the CLI's: what went wrong and where to look.
@@ -354,5 +417,60 @@ fn said_by_axo(e: AxoupdateError, tag: &str) -> CliError {
             CliError::internal(format!("the release `{tag}` could not be reached: {e}"))
         }
         other => CliError::internal(format!("the update to `{tag}` did not go: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{ServiceRestart, restart_service_with};
+    use crate::service::fake::{Call, Fake};
+    use crate::service::{DEFAULT_LABEL, Manager as _, Unit};
+
+    #[test]
+    fn restart_service_restarts_when_installed_and_skips_when_absent() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let root = dir.path().join("home/.engramma");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services"));
+
+        // Absent -> does nothing
+        assert_eq!(
+            restart_service_with(&fake, &root, Some(&root)),
+            ServiceRestart::NotInstalled
+        );
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::Stop(_) | Call::Start(_)))
+        );
+
+        // Installed -> stops then starts
+        fake.install(&Unit {
+            label: DEFAULT_LABEL.into(),
+            binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            root: None,
+            log: None,
+        })
+        .unwrap(/* t */);
+        assert_eq!(
+            restart_service_with(&fake, &root, Some(&root)),
+            ServiceRestart::Restarted(DEFAULT_LABEL.into())
+        );
+        let calls = fake.calls();
+        let stop_idx = calls
+            .iter()
+            .position(|c| matches!(c, Call::Stop(l) if l == DEFAULT_LABEL))
+            .expect(/* t */ "Stop call");
+        let start_idx = calls
+            .iter()
+            .position(|c| matches!(c, Call::Start(l) if l == DEFAULT_LABEL))
+            .expect(/* t */ "Start call");
+        assert!(stop_idx < start_idx, "{calls:?}");
     }
 }

@@ -173,6 +173,11 @@ pub(crate) fn remove(root: &Path) {
 /// and to nothing else.
 pub(crate) fn reuse(root: &Path) -> Option<Serving> {
     let found = live(root)?;
+    reuse_from(&found)
+}
+
+/// Ask a discovery record that was already verified live for a fresh way in.
+pub(crate) fn reuse_from(found: &Discovery) -> Option<Serving> {
     minted(
         SocketAddr::new(found.listen, found.port),
         &found.mint_secret,
