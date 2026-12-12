@@ -638,6 +638,16 @@ impl Report {
         })
     }
 
+    /// The clients that ended the run connected — written, or already up to
+    /// date — in the order of the table.
+    pub fn connected_clients(&self) -> Vec<&'static Client> {
+        self.rows
+            .iter()
+            .filter(|r| matches!(r.outcome, Outcome::Done(_) | Outcome::UpToDate))
+            .map(|r| r.client)
+            .collect()
+    }
+
     /// The count: connected, replaced, already up to date, not connected.
     pub fn counts(&self) -> (usize, usize, usize, usize) {
         let mut counts = (0, 0, 0, 0);

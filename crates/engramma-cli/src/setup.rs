@@ -4,6 +4,8 @@
 //! the search model. Each step is complete in itself: interrupted, what is
 //! done stays, and a re-run says in one line what is in place.
 
+use engramma_core::cell::policy::WritePolicy;
+
 use crate::connect::{self, Machine, Wanted};
 use crate::output::CliError;
 use crate::ui;
@@ -20,6 +22,7 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
         println!("Your memory · {}", connect::tilde(&root, &machine));
         println!("Connect the assistants found on this computer");
         println!("Claude Code: add the two hooks");
+        println!("Choose where to decide proposals");
         println!("Download the search model");
         return Err(no_terminal());
     }
@@ -28,13 +31,9 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
 
     // 1. the memory
     let root_missing = !root.is_dir();
-    if root_missing {
+    let opened_in_setup = if root_missing {
         crate::init_root(cli)?;
-        connect::open_cell(
-            &root,
-            "default",
-            engramma_core::cell::policy::WritePolicy::Confirm,
-        )?;
+        connect::open_cell(&root, "default", WritePolicy::Confirm)?;
         ui::step(
             &format!("Your memory · {}  (new)", connect::tilde(&root, &machine)),
             &[
@@ -42,10 +41,18 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
                 "Assistants read them and propose new ones; you decide what stays.".to_string(),
             ],
         );
+        true
     } else {
         let n = default_cell(cli)
             .map(|c| c.note_ids().map(|ids| ids.len()).unwrap_or(0))
             .unwrap_or(0);
+        let was_closed = matches!(
+            connect::write_of(&root, "default").as_deref(),
+            None | Some("off")
+        );
+        if was_closed {
+            connect::open_cell(&root, "default", WritePolicy::Confirm)?;
+        }
         ui::step(
             &format!(
                 "Your memory · {}  ({n} notes)",
@@ -53,7 +60,8 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
             ),
             &[],
         );
-    }
+        was_closed
+    };
 
     // 2. the assistants
     let cells = vec!["default".to_string()];
@@ -99,7 +107,62 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
         }
     }
 
-    // 4. the model, when the cell has no Ready one and it is not skipped
+    // 4. where to decide proposals, only when setup opened `default` in step 1
+    if opened_in_setup {
+        let choice = if interactive {
+            let items = [
+                ui::Choice {
+                    label: "In the chat".to_string(),
+                    hint: Some(
+                        "the assistant asks \"Save this?\" right there (recommended)".to_string(),
+                    ),
+                    picked: true,
+                },
+                ui::Choice {
+                    label: "In the Queue".to_string(),
+                    hint: Some("everything waits in the app until you decide".to_string()),
+                    picked: false,
+                },
+                ui::Choice {
+                    label: "A reviewer".to_string(),
+                    hint: Some("a model decides within limits you set".to_string()),
+                    picked: false,
+                },
+            ];
+            select(
+                "Where do you decide what your assistants want to remember?",
+                &items,
+            )?
+        } else {
+            0
+        };
+        match choice {
+            0 => {
+                if !interactive {
+                    ui::step("Decisions · confirm", &[]);
+                }
+            }
+            1 => {
+                connect::open_cell(&root, "default", WritePolicy::Propose)?;
+            }
+            2 => {
+                ui::step(
+                    "Decisions · confirm",
+                    &[
+                        "Set the reviewer and its limits with: engramma policy set write=auto \
+                         reviewer=…"
+                            .to_string(),
+                    ],
+                );
+            }
+            _ => {}
+        }
+    } else {
+        let write = connect::write_of(&root, "default").unwrap_or_else(|| "off".to_string());
+        ui::step(&format!("Decisions · {write}"), &[]);
+    }
+
+    // 5. the model, when the cell has no Ready one and it is not skipped
     let mut model_ready = false;
     if !a.no_model {
         let cell = default_cell(cli)?;
@@ -166,7 +229,7 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
         }
     }
 
-    // 5. the summary
+    // 6. the summary
     let (title, lines) = summary_step(&report, hooks_on, model_ready);
     ui::step(&title, &lines);
     ui::outro("Try: engramma app");
@@ -201,6 +264,19 @@ fn summary_step(
     };
     let title = format!("Connected {n} · hooks {hooks} · model {model}");
     let mut lines = Vec::new();
+    let clients = report.connected_clients();
+    let width = clients
+        .iter()
+        .map(|c| c.name.len() + 1)
+        .max()
+        .unwrap_or(0);
+    for client in clients {
+        lines.push(format!(
+            "{:<width$} {}",
+            format!("{}:", client.name),
+            connect::chat_line(client)
+        ));
+    }
     if let Some(restart) = report.restart_line() {
         lines.push(restart);
     }
@@ -225,6 +301,19 @@ fn no_terminal() -> CliError {
 /// on.
 fn confirm(prompt: &str, help: &[String], default: bool) -> Result<bool, CliError> {
     match ui::confirm(prompt, help, default) {
+        Ok(Some(answer)) => Ok(answer),
+        Ok(None) => {
+            ui::outro("Run engramma setup to continue.");
+            Err(CliError::usage(""))
+        }
+        Err(e) => Err(ask_error(e)),
+    }
+}
+
+/// One single-choice question of `setup`: Esc and Ctrl-C leave the run,
+/// saying how to go on.
+fn select(prompt: &str, items: &[ui::Choice]) -> Result<usize, CliError> {
+    match ui::select(prompt, items) {
         Ok(Some(answer)) => Ok(answer),
         Ok(None) => {
             ui::outro("Run engramma setup to continue.");

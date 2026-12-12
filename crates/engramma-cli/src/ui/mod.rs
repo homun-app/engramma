@@ -43,7 +43,7 @@ impl AskError {
     }
 }
 
-/// One choice of a [`multiselect`].
+/// One choice of a [`multiselect`] or [`select`].
 pub struct Choice {
     /// The name the person reads.
     pub label: String,
@@ -111,6 +111,22 @@ pub fn multiselect(prompt: &str, items: &[Choice]) -> Result<Option<Vec<usize>>,
         .map(|(i, _)| i)
         .collect();
     select = select.initial_values(initial).required(false);
+    match select.interact() {
+        Ok(picked) => Ok(Some(picked)),
+        Err(e) if e.kind() == ErrorKind::Interrupted => Ok(None),
+        Err(e) => Err(AskError::from_io(e)),
+    }
+}
+
+/// One choice from a list. `Ok(None)`: the person left it (Esc or Ctrl-C).
+pub fn select(prompt: &str, items: &[Choice]) -> Result<Option<usize>, AskError> {
+    let mut select = cliclack::select(prompt);
+    for (i, item) in items.iter().enumerate() {
+        select = select.item(i, &item.label, item.hint.as_deref().unwrap_or(""));
+    }
+    if let Some(initial) = items.iter().position(|c| c.picked) {
+        select = select.initial_value(initial);
+    }
     match select.interact() {
         Ok(picked) => Ok(Some(picked)),
         Err(e) if e.kind() == ErrorKind::Interrupted => Ok(None),

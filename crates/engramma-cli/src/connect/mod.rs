@@ -52,6 +52,7 @@ use crate::grantscli::{self, RootGrants};
 use crate::output::CliError;
 use crate::ui::{self, AskError};
 use clients::{CLIENTS, Client, Container};
+pub(crate) use clients::chat_line;
 // v0.7.1: the app's assistants route reads the computer through the same machine
 pub(crate) use detect::Machine;
 pub(crate) use detect::{stdin_is_a_terminal, tilde};
@@ -122,7 +123,7 @@ fn closed_cells(root: &Path, cells: &[String]) -> Vec<String> {
 
 /// A cell's `write`, read as an audit reads: `None` when the cell is not
 /// there or not readable.
-fn write_of(root: &Path, cell: &str) -> Option<String> {
+pub(crate) fn write_of(root: &Path, cell: &str) -> Option<String> {
     let path = root.join("cells").join(format!("{cell}.sqlite"));
     if !path.exists() {
         return None;
