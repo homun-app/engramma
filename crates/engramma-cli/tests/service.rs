@@ -44,6 +44,7 @@ impl Stage {
         c.env("HOME", &self.home)
             .env("ENGRAMMA_SERVICE_DIR", &self.service_dir)
             .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
+            .env_remove("CI")
             .env_remove("ENGRAMMA_ROOT")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("ENGRAMMA_MODEL_DIR")

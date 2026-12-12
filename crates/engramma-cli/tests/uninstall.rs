@@ -52,6 +52,7 @@ fn run_installed(m: &Machine, copied: &Path, args: &[&str]) -> std::process::Out
         .env("TMPDIR", &m.tmp)
         .env("ENGRAMMA_SERVICE_DIR", &m.service_dir)
         .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
+        .env_remove("CI")
         .env_remove("ENGRAMMA_ROOT")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("COPILOT_HOME")
