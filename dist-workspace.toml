@@ -4,7 +4,7 @@
 # its own Cargo.toml (libraries, the Node addon, the bench). The
 # generated workflow is `.github/workflows/release.yml`, committed as
 # `dist generate` writes it: hand edits go through this file and
-# `dist generate`, never into the yaml.
+# `dist generate`, never into the yaml — with ONE exception, below.
 [workspace]
 members = ["cargo:."]
 
@@ -48,6 +48,13 @@ pr-run-mode = "upload"
 # `.github/workflows/`; `dist generate` renders the steps of that file
 # into release.yml (never edited by hand). A list of GitHub steps.
 github-build-setup = "../build-setup.yml"
+# The one hand edit of release.yml: `paths-ignore` under `pull_request`
+# (docs/** and the .md files at the root, the same list as ci.yml), so a
+# pull request of docs alone does not build the three targets. dist has
+# no setting for it, so "ci" is allowed dirty and dist no longer rewrites
+# or checks the yaml. On an upgrade of cargo-dist: take this line out,
+# run `dist generate`, put the three lines back, put this line back.
+allow-dirty = ["ci"]
 
 # The arm64 Linux target builds on the NATIVE arm runner, not in cross.
 # Both Linux targets build on Ubuntu 22.04: the binary needs the glibc
