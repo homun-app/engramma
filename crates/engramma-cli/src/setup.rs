@@ -159,6 +159,7 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
         let write = connect::write_of(&root, "default").unwrap_or_else(|| "off".to_string());
         ui::step(&format!("Decisions · {write}"), &[]);
     }
+    let write = connect::write_of(&root, "default");
 
     // 5. the model, when the cell has no Ready one and it is not skipped
     let mut model_ready = false;
@@ -228,7 +229,7 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     }
 
     // 6. the summary
-    let (title, lines) = summary_step(&report, hooks_on, model_ready);
+    let (title, lines) = summary_step(&report, hooks_on, model_ready, write.as_deref());
     ui::step(&title, &lines);
     ui::outro("Try: engramma app");
 
@@ -241,6 +242,7 @@ fn summary_step(
     report: &connect::Report,
     hooks_on: bool,
     model_ready: bool,
+    write: Option<&str>,
 ) -> (String, Vec<String>) {
     let (connected, replaced, up, _) = report.counts();
     let n = connected + replaced + up;
@@ -262,14 +264,18 @@ fn summary_step(
     };
     let title = format!("Connected {n} · hooks {hooks} · model {model}");
     let mut lines = Vec::new();
-    let clients = report.connected_clients();
-    let width = clients.iter().map(|c| c.name.len() + 1).max().unwrap_or(0);
-    for client in clients {
-        lines.push(format!(
-            "{:<width$} {}",
-            format!("{}:", client.name),
-            connect::chat_line(client)
-        ));
+    if matches!(write, Some("confirm" | "propose" | "auto")) {
+        let clients = report.connected_clients();
+        let width = clients.iter().map(|c| c.name.len() + 1).max().unwrap_or(0);
+        for client in clients {
+            let line = match write {
+                Some("confirm") => connect::chat_line(client),
+                Some("propose") => "waits in the Queue",
+                Some("auto") => "the reviewer decides; anything doubtful waits in the Queue",
+                _ => continue,
+            };
+            lines.push(format!("{:<width$} {line}", format!("{}:", client.name)));
+        }
     }
     if let Some(restart) = report.restart_line() {
         lines.push(restart);
@@ -352,12 +358,70 @@ mod tests {
     /// «Connected 0 · hooks off · model …».
     #[test]
     fn with_no_assistant_the_summary_says_what_to_install() {
-        let (title, lines) = summary_step(&empty_report(), false, false);
+        let (title, lines) = summary_step(&empty_report(), false, false, Some("confirm"));
         assert_eq!(title, "No assistants found");
         assert_eq!(lines.len(), 1);
         assert!(
             lines[0].contains("Install one, then run engramma setup again"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn summary_step_with_confirm_uses_each_clients_chat_line() {
+        let report = Report::with_connected_for_test(&["claude-code", "claude-desktop", "codex"]);
+        let (title, lines) = summary_step(&report, true, true, Some("confirm"));
+        assert_eq!(title, "Connected 3 · hooks on · model ready");
+        assert_eq!(
+            lines,
+            vec![
+                "Claude Code:     asks you in the chat",
+                "Claude Desktop:  waits in the Queue (it can't ask in the chat)",
+                "Codex / ChatGPT: asks in the chat if it can, otherwise the Queue",
+                "Restart Claude Desktop, Codex / ChatGPT.",
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_step_with_propose_says_waits_in_the_queue_for_all() {
+        let report = Report::with_connected_for_test(&["claude-code", "claude-desktop", "codex"]);
+        let (title, lines) = summary_step(&report, true, false, Some("propose"));
+        assert_eq!(title, "Connected 3 · hooks on · model not downloaded");
+        assert_eq!(
+            lines,
+            vec![
+                "Claude Code:     waits in the Queue",
+                "Claude Desktop:  waits in the Queue",
+                "Codex / ChatGPT: waits in the Queue",
+                "Restart Claude Desktop, Codex / ChatGPT.",
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_step_with_auto_says_reviewer_decides_for_all() {
+        let report = Report::with_connected_for_test(&["claude-code", "claude-desktop", "codex"]);
+        let (title, lines) = summary_step(&report, false, true, Some("auto"));
+        assert_eq!(title, "Connected 3 · hooks off · model ready");
+        assert_eq!(
+            lines,
+            vec![
+                "Claude Code:     the reviewer decides; anything doubtful waits in the Queue",
+                "Claude Desktop:  the reviewer decides; anything doubtful waits in the Queue",
+                "Codex / ChatGPT: the reviewer decides; anything doubtful waits in the Queue",
+                "Restart Claude Desktop, Codex / ChatGPT.",
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_step_with_off_or_unreadable_omits_client_lines() {
+        let report = Report::with_connected_for_test(&["claude-code", "claude-desktop"]);
+        for write in [Some("off"), None] {
+            let (title, lines) = summary_step(&report, false, false, write);
+            assert_eq!(title, "Connected 2 · hooks off · model not downloaded");
+            assert_eq!(lines, vec!["Restart Claude Desktop."], "write={write:?}");
+        }
     }
 }

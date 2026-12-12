@@ -798,6 +798,57 @@ impl Report {
 }
 
 #[cfg(test)]
+impl Report {
+    /// A minimal report with the named clients connected, for unit tests.
+    pub(crate) fn with_connected_for_test(ids: &[&str]) -> Self {
+        let rows = ids
+            .iter()
+            .map(|id| {
+                let client = Client::with_id(id).expect(/* t */ "known test client id");
+                Row {
+                    client,
+                    action: Action::Connect,
+                    selected: true,
+                    outcome: Outcome::Done(Written {
+                        how: String::new(),
+                        file: PathBuf::from("/tmp/entry.json"),
+                        backup: None,
+                        replaced: false,
+                        verified: true,
+                        note: None,
+                    }),
+                    before: None,
+                    before_json: None,
+                    after: Entry {
+                        command: "/bin/engramma".into(),
+                        args: Vec::new(),
+                    },
+                    identity: None,
+                    at: None,
+                    how: String::new(),
+                    shadows: Vec::new(),
+                    preview: Vec::new(),
+                    hooks: None,
+                }
+            })
+            .collect();
+        Self {
+            root: PathBuf::from("/h/.engramma"),
+            created_root: false,
+            binary: PathBuf::from("/bin/engramma"),
+            cells: vec!["default".into()],
+            propose: true,
+            dry_run: false,
+            closed: Vec::new(),
+            opened: Vec::new(),
+            will_open: false,
+            root_flag: None,
+            rows,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -106,6 +106,19 @@ fn setup_never_overwrites_an_existing_propose_policy() {
         "setup --yes never changes an existing policy"
     );
     assert!(said.contains("Decisions · propose"), "{said}");
+    assert!(
+        said.contains("Claude Code:     waits in the Queue"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Cursor:          waits in the Queue"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Codex / ChatGPT: waits in the Queue"),
+        "{said}"
+    );
+    assert!(!said.contains("asks you in the chat"), "{said}");
 
     // interactive run on a root with `propose` already set: no Decisions question
     let m = Machine::new();
@@ -130,6 +143,8 @@ fn setup_never_overwrites_an_existing_propose_policy() {
         "must not ask when default already had a policy: {shown:?}"
     );
     assert!(shown.contains("Decisions · propose"), "{shown:?}");
+    assert!(shown.contains("Cursor: waits in the Queue"), "{shown:?}");
+    assert!(!shown.contains("asks you in the chat"), "{shown:?}");
     assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "propose");
 }
 
@@ -182,14 +197,27 @@ fn setup_interactive_decisions_choices_and_summary_lines() {
                 "{shown:?}"
             );
         }
-        assert!(
-            shown.contains("Claude Code:    asks you in the chat"),
-            "{shown:?}"
-        );
-        assert!(
-            shown.contains("Claude Desktop: waits in the Queue (it can't ask in the chat)"),
-            "{shown:?}"
-        );
+        if expected_write == "propose" {
+            assert!(
+                shown.contains("Claude Code:    waits in the Queue"),
+                "{shown:?}"
+            );
+            assert!(
+                shown.contains("Claude Desktop: waits in the Queue"),
+                "{shown:?}"
+            );
+            assert!(!shown.contains("asks you in the chat"), "{shown:?}");
+            assert!(!shown.contains("it can't ask in the chat"), "{shown:?}");
+        } else {
+            assert!(
+                shown.contains("Claude Code:    asks you in the chat"),
+                "{shown:?}"
+            );
+            assert!(
+                shown.contains("Claude Desktop: waits in the Queue (it can't ask in the chat)"),
+                "{shown:?}"
+            );
+        }
     }
 }
 
@@ -247,4 +275,6 @@ fn setup_opens_and_asks_when_default_cell_was_closed() {
     let (status, shown) = tty.finish();
     assert!(status.success(), "{status}: {shown:?}");
     assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "propose");
+    assert!(shown.contains("Cursor: waits in the Queue"), "{shown:?}");
+    assert!(!shown.contains("asks you in the chat"), "{shown:?}");
 }
