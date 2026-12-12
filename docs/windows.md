@@ -29,10 +29,19 @@ from the Start menu. Any distribution with glibc 2.35 or newer works
 
 ## 2. Install Engramma inside WSL
 
-In the Ubuntu terminal, the same line as on Linux (see the README), then:
+In the Ubuntu terminal, the same line as on Linux — it installs the
+binary and ends in the guided setup (the memory, the assistants, the
+search model):
 
 ```sh
-engramma connect
+curl -LsSf https://homun.app/engramma/install.sh | sh
+```
+
+Installed with the release installer of the README instead, run the
+setup yourself:
+
+```sh
+engramma setup
 ```
 
 ## 3. Keep the memory in the Linux home
@@ -77,11 +86,15 @@ networkingMode=mirrored
 
 ## 5. The assistants
 
+The setup of step 2 connects them. To connect one installed later, or to
+see what is connected:
+
 ```sh
 engramma connect
+engramma connect --status
 ```
 
-Inside WSL, `connect` finds two kinds of assistant:
+Inside WSL, `connect` (and the setup, which runs it) finds two kinds of assistant:
 
 - **the ones inside WSL** — Claude Code, Codex, Gemini CLI, OpenCode run
   there — connected as on Linux;

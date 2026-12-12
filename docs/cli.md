@@ -1,4 +1,10 @@
-# `engramma` CLI reference (v0.1 + v0.2)
+# `engramma` CLI reference
+
+Every command and option of the binary, as `engramma <command> --help`
+prints it. New to Engramma? The guided documentation — install, first
+steps, connecting your assistants, sync — is at
+[homun.app/docs/engramma](https://homun.app/docs/engramma/); the app links
+to the page of each of its sections (the foot of the side bar).
 
 Common options (global):
 
@@ -73,13 +79,15 @@ Italian.
 Creates `<root>/cells/` and the `default` cell.
 JSON: `{"root": "<path>"}`.
 
-### `cell list|create|drop`
-`list` JSON: `{"cells": ["default", ...]}`; `create`/`drop` JSON: `{"ok": "<name>"}`.
+### `cell list|create NAME|drop NAME --reason WHY`
+`drop` wants `--reason` (the caller's audit trail; the engine keeps no
+registry). `list` JSON: `{"cells": ["default", ...]}`; `create`/`drop` JSON: `{"ok": "<name>"}`.
 
 ### `add FILE`
 `FILE` is the body Markdown (`-` = stdin). Required: `--source SRC`,
 `--confidence stated|inferred|external`. Options: `--type` (default `fact`),
-`--title`, `--tag` (repeatable), `--valid-from DATE`, `--lang it|en|fr|de|es|pt`.
+`--title`, `--tag` (repeatable), `--valid-from DATE`, `--lang it|en|fr|de|es|pt`,
+`--no-embed` (skip the embedding pass: the note stays pending).
 An `external` note is created `quarantined`.
 JSON: `{"id": "<ulid>"}`.
 
@@ -117,7 +125,7 @@ JSON:
   "hits": [
     { "score": 0.94,
       "explain": { "matched_terms": ["trasloc"], "bm25_rank": 1,
-                    "via": "[[Fabio]] -lives_in-> [[Milano]]",
+                    "via": "[[Gaia]] -lives_in-> [[Milano]]",
                     "confidence": "stated", "valid_from": "2026-09-01",
                     "valid_to": null, "source": "user" },
       "note": { "id": "...", "type": "fact", "title": "...", "body": "...",
@@ -151,8 +159,8 @@ note_count}]}` / `{entities: [{name, id, note_id}]}`.
 Notes about an entity ordered by validity (oldest first), with each note's
 explain fields.
 
-### `history ID` / `restore ID VERSION`
-`history` JSON: `{id, versions: [{version, op_id, note}]}`. `restore` is
+### `history ID [--diff]` / `restore ID VERSION`
+`--diff` prints a line-by-line diff between consecutive versions. `history` JSON: `{id, versions: [{version, op_id, note}]}`. `restore` is
 itself an operation in the log. JSON: `{"ok": "<id>"}`.
 **(v0.6.14, N2) `restore` brings back the CONTENT of the version, not its
 state**: body, title, tags, type, scope, language, validity and
@@ -163,12 +171,13 @@ date — a note in quarantine stays there, a note the user confirmed is
 not demoted. The way back from a tombstone is `status` (or a patch whose
 base is the tombstone), no longer `restore`.
 
-### `import DIR [--obsidian]`
+### `import DIR [--obsidian] [--no-embed]`
 Engramma folder (with `engramma.json`) or, with `--obsidian`, any Markdown
 vault: hidden entries (`.obsidian/`, `.trash/`) and non-Markdown files are
 skipped, symlinks never followed, notes without an Engramma header get one
 (`source: import:obsidian/<relative path>`). JSON:
 `{imported, skipped: [..], skippedPurged: [id..], errors: [..], warnings: [..]}`.
+`--no-embed` skips the embedding pass at the end (the notes stay pending).
 `skippedPurged` (v0.6.9) nomina gli id che la cella ha purgato: il file
 torna, l'id no — l'import non si ferma, e tocca all'utente buttare o
 riscrivere quei file con un id nuovo (`docs/node.md` dice come li legge
@@ -232,7 +241,7 @@ anywhere new. The human output prints `id8 → id8` per note.
 ### `--version` (v0.6.10)
 Prints the version, the **commit** the binary was built from (with the
 `-dirty` mark when the tree was not clean) and the cell **schema** it
-supports: `engramma 0.1.0-dev (commit 97669d2, schema 22)`. The JS bench
+supports: `engramma 0.7.4-beta.1 (commit 05f7917, schema 24)`. The JS bench
 compares this line with the addon's own build and refuses to run when
 they disagree — a test that passes or falls according to which binary
 lies around in `target/` measures nothing.
@@ -399,7 +408,7 @@ round).
 `snapshot` (null for a checkpoint), `bytes_before`/`bytes_after` — the
 latter measured over cell + WAL + snapshot files.
 
-### `engramma vault init <dir> | sync [dir] [--allow-deletions] | watch [dir] | unbind <dir|view_id>`
+### `engramma vault init <dir> | sync <dir> [--allow-deletions] | watch <dir> | unbind <dir|view_id>`
 
 The markdown view: `init` exports the cell into the folder; `sync` runs
 one scan-based reconciliation and prints the report (new notes from
@@ -427,14 +436,17 @@ exposed over MCP.
 
 ## v0.5 commands
 
-### `engramma proposals [show|accept|reject|review]`
+### `engramma proposals [--state S] [--by ACTOR] [show|accept|reject|review]`
 
 The queue of what the assistants proposed, and its decisions. Without a
-subcommand: the queue (and the decided ones with `--json`). `show <id>`
+subcommand: the queue (and the decided ones with `--json`), narrowed by
+`--state pending|accepted|rejected|reverted` and `--by` (a proposer, exact
+or prefix, e.g. `mcp:`). `show <id>`
 is one proposal in full — note, proposer, decision, reviewer metadata.
 `accept <id>` makes the note active and computes its vector right away
 (v0.6.18, like `add` does; `--no-embed` skips it — the note waits for
-`engramma embed`), `reject <id>` refuses it (the tombstone keeps the text,
+`engramma embed`; `--edit` opens the text in `$EDITOR` before accepting),
+`reject <id> [--reason WHY]` refuses it (the tombstone keeps the text,
 the revert can undo), `review` retries the FAILED automatic reviews
 (never the escalated ones) and embeds what it makes active.
 
@@ -446,7 +458,7 @@ inclusive. `--proposed-by` (v0.6.18) narrows to the decisions taken on
 the proposals of that actor (exact or prefix, e.g. `mcp:claude-code`):
 look before you undo.
 
-### `engramma revert [DECISION] [--by ACTOR] [--proposed-by ACTOR] [--since DATE]`
+### `engramma revert [DECISION] [--by ACTOR] [--proposed-by ACTOR] [--since DATE] [--until DATE] [--dry-run] [--yes]`
 
 Cancel decisions — the git revert of the registry. By decision op id
 (or its last-8 prefix), or in bulk with `--by` (every decision of that
@@ -533,7 +545,7 @@ The human surface of the HTTP authorization flow (state in
 - `invite [--name <name>] [--relay <url>|--no-relay]` — lega l'endpoint, stampa il biglietto con l'indirizzo vero e resta in attesa (10 minuti, un uso); SPAKE2 sul segreto, conferma di chiave RFC 9382, sei cifre su entrambi gli schermi. `--name` (predefinito `laptop`) nomina questo dispositivo quando l'elenco nasce qui (v0.6.2)
 - `code [--name <name>] [--relay <url>|--no-relay]` — apre il canale sul nodo cieco e stampa il codice breve (`7-tigre-lago`); dopo le sei cifre un biglietto fresco passa sigillato nel relay e l'ingresso corre in diretta. `--name` come sopra (v0.6.2)
 - `join <ticket-or-code> --name <name> [--relay <url>|--no-relay]` — l'ingresso (biglietto in diretta, codice tramite il nodo); le sei cifre si confermano su entrambi
-- `list` — nome, id corto, chiave di trasporto
+- `list` — nome, id corto, ultimo contatto, epoche
 - `remove <name>` — la `remove` firmata con la radice e il conto dell'insieme accettato, l'epoca nuova di ogni cella condivisa, le chiavi avvolte per i rimasti; tutto raggiunge gli altri alla sessione successiva. Ciò che il rimosso aveva lo tiene
 - `log` — il registro dell'elenco, con le firme
 
@@ -589,9 +601,9 @@ anche le parole italiane degli atti: `leggi`, `proponi`, …).
 - `tool add <etichetta> [--json]` — collega uno strumento a mano: stampa l'id e l'attore
 - `concede (--tool … | --host <attore> | --all-hosts) [--on <cella>] --actions read,propose,write,delete [--until YYYY-MM-DD | +30d | +12h | never] [--note <perché>] [--json]` — dà le azioni su una cella (su ogni cella senza `--on`), con o senza scadenza. `manage` e `share` sono del solo proprietario: nessun atto li dà
 - `restrict <id> [--actions …] [--until …] [--note …] [--json]` — restringe una concessione: meno azioni, una scadenza più vicina; mai allarga (l'atto che lo farebbe è rifiutato, uscita 2)
-- `revoke <id> [--json]` — la concessione nominata è senza effetto da ora; `revoke (--tool … | --host … | --all-hosts) [--on <cella>]` — tutto ciò che un soggetto ha (su una cella, o su ogni cella). Il preset «gestisci i permessi» è `revoke --all-hosts`; tornare a «libero» è `concede --all-hosts --actions read,propose,write,delete`
-- `request (--tool … | --host …) --on <cella> --actions … [--until …] [--note …] [--json]` — chiede per conto di un soggetto (è ciò che `memory_request_grant` scrive dall'MCP); `queue [--json]` — le richieste aperte; `answer <richiesta> [--until …] [--json]` — concede ciò che chiedeva e la chiude; `deny <richiesta> [--note …] [--json]` — dice no e la chiude
-- `explain <attore> <cella> [--actions …] [--json]` — che cosa dice il giudice **adesso** per un attore su una cella (tutte e sei le azioni senza `--actions`): `allow`/`deny` per azione, in `--json` anche le parole del perché. L'attore come lo nominano le operazioni: `mcp:<etichetta>`, `tool:<id>`, `homun:bot-7`, `user@cli`. Un'etichetta che sembra una persona e non lo è (`user:fabio`: la classe umana è `user`, `<qualcosa>:user`, `user@<qualcosa>`) ha una riga prima delle risposte — in `--json`, il campo `note` — che dice che è un agente: una superficie la rifiuta come errore d'uso, e il giudice risponde per un agente
+- `revoke <id> [--note <perché>] [--json]` — la concessione nominata è senza effetto da ora; `revoke (--tool … | --host … | --all-hosts) [--on <cella>]` — tutto ciò che un soggetto ha (su una cella, o su ogni cella). Il preset «gestisci i permessi» è `revoke --all-hosts`; tornare a «libero» è `concede --all-hosts --actions read,propose,write,delete`
+- `request (--tool … | --host … | --all-hosts) --on <cella> --actions … [--until …] [--note …] [--json]` — chiede per conto di un soggetto (è ciò che `memory_request_grant` scrive dall'MCP); `queue [--json]` — le richieste aperte; `answer <richiesta> [--until …] [--note …] [--json]` — concede ciò che chiedeva e la chiude; `deny <richiesta> [--note …] [--json]` — dice no e la chiude
+- `explain <attore> <cella> [--actions …] [--json]` — che cosa dice il giudice **adesso** per un attore su una cella (tutte e sei le azioni senza `--actions`): `allow`/`deny` per azione, in `--json` anche le parole del perché. L'attore come lo nominano le operazioni: `mcp:<etichetta>`, `tool:<id>`, `homun:bot-7`, `user@cli`. Un'etichetta che sembra una persona e non lo è (`user:gaia`: la classe umana è `user`, `<qualcosa>:user`, `user@<qualcosa>`) ha una riga prima delle risposte — in `--json`, il campo `note` — che dice che è un agente: una superficie la rifiuta come errore d'uso, e il giudice risponde per un agente
 
 **`NOT_GRANTED` (uscita 8).** Ogni scrittura è giudicata alla creazione,
 prima che l'operazione esista: un'azione che l'attore non ha sulla cella
@@ -624,7 +636,7 @@ strumenti delle concessioni dell'MCP (`memory_grants`, le proprie, e
 `memory_request_grant`, la richiesta che finisce in `grants queue`). Mai
 uno strumento dell'MCP che concede.
 
-**Un attore che sembra una persona e non lo è** (`user:fabio`, tappa 3):
+**Un attore che sembra una persona e non lo è** (`user:gaia`, tappa 3):
 la classe umana è `user`, `<qualcosa>:user`, `user@<qualcosa>`; `user:x`
 non lo è, e la CLI lo rifiuta come errore d'uso (uscita 2) con le tre
 forme nel messaggio. Le operazioni di prima restano come erano.
@@ -1022,7 +1034,19 @@ same proofs, axoupdater is told by its own `ENGRAMMA_CLI_INSTALLER_GHE_BASE_URL`
 ### `engramma setup [--yes] [--no-model]`
 
 The first run, guided: the memory, the assistants, the search model. It is
-what the installer launches after `curl … | sh`; it can be run again
+what the short installer of homun.app launches at its end:
+
+```sh
+curl -LsSf https://homun.app/engramma/install.sh | sh
+```
+
+That script runs the release installer of the current version (its
+sha256 check and its receipt are the release's), then hands the terminal
+to `engramma setup` — it reads the keys from `/dev/tty`, since the pipe
+feeds `sh`. Without a terminal (CI, a container) it prints the command to
+run and exits `0`; `sh -s -- --no-setup`, or `ENGRAMMA_NO_SETUP=1`,
+installs without the setup. The release installer alone (the GitHub URL
+of the README) does not run it: then run `engramma setup` yourself. It can be run again
 whenever you like, and says in one line what is already in place — it
 never asks about a step that is done.
 

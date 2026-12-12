@@ -144,7 +144,7 @@ enum Command {
         #[arg(long, value_delimiter = ',', default_value = "default")]
         cells: Vec<String>,
     },
-    /// Update engramma itself with the release installer (v0.7.0.1)
+    /// Update or uninstall engramma itself (v0.7.0.1; uninstall v0.7.4)
     Self_ {
         #[command(subcommand)]
         action: SelfAction,

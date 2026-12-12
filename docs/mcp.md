@@ -72,7 +72,7 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop
   un'identità per le letture e per i due strumenti delle concessioni.
 - La **politica della cella** vale comunque: `engramma policy show` dice
   com'è. Con `write: off` (il predefinito) la cella rifiuta le proposte
-  anche se sta in `--write`; apri con `engramma policy set <cella>
+  anche se sta in `--write`; apri con `engramma policy set --cell <cella>
   write=propose` (o `confirm`, o `auto` — vedi `docs/DESIGN.md` § 8.5).
 
 - **Dal primo avvio lo strumento è collegato** (v0.7.0, DESIGN § 8.7): la

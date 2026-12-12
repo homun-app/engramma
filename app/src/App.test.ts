@@ -223,6 +223,7 @@ describe('the frame', () => {
       'Search',
       'Decisions',
       'Memory',
+      'Docs on homun.app: Home (opens in a new tab)',
     ]);
     // the registry of the Decisions is the second tab of their entry: no entry of its own — nor is the Queue an entry under that name: this is its entry
     expect(within(rail()).queryByRole('link', { name: 'Decided' })).toBeNull();
@@ -251,6 +252,7 @@ describe('the frame', () => {
       'Devices',
       'Settings',
       'Updates',
+      'Docs on homun.app: Home (opens in a new tab)',
     ]);
     // nothing of the groups that are not of this version
     for (const absent of ['Documents', 'Sharing', 'Organization', 'Cluster']) {
@@ -458,6 +460,27 @@ describe('the frame', () => {
     session.capabilities = null;
     render(App);
     expect(screen.queryByText('The studio Mac')).toBeNull();
+  });
+
+  it('the foot of the rail is the way to the docs of the section in view, in the language in use, in a tab of its own', async () => {
+    served(ALL);
+    render(App);
+
+    const docs = within(rail()).getByRole('link', { name: 'Docs on homun.app: Home (opens in a new tab)' });
+    expect(docs.textContent?.trim()).toBe('Docs↗');
+    expect(docs.getAttribute('href')).toBe('https://homun.app/docs/engramma/quickstart/');
+    // another tab, closed to this one: the page of the site reaches nothing of the app
+    expect(docs.getAttribute('target')).toBe('_blank');
+    expect(docs.getAttribute('rel')).toBe('noopener noreferrer');
+
+    await fireEvent.click(screen.getByRole('link', { name: 'Devices' }));
+    expect(docs.getAttribute('href')).toBe('https://homun.app/docs/engramma/sync/');
+    expect(docs.getAttribute('aria-label')).toBe('Docs on homun.app: Devices (opens in a new tab)');
+
+    setLang('it');
+    await tick();
+    expect(docs.getAttribute('href')).toBe('https://homun.app/it/docs/engramma/sync/');
+    expect(docs.textContent?.trim()).toBe('Documentazione↗');
   });
 
   it('while the session loads, nothing but the skeleton is shown', () => {
