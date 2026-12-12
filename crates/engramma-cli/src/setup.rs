@@ -30,7 +30,11 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     let root_missing = !root.is_dir();
     if root_missing {
         crate::init_root(cli)?;
-        connect::open_to_proposals(&root, "default")?;
+        connect::open_cell(
+            &root,
+            "default",
+            engramma_core::cell::policy::WritePolicy::Confirm,
+        )?;
         ui::step(
             &format!("Your memory · {}  (new)", connect::tilde(&root, &machine)),
             &[

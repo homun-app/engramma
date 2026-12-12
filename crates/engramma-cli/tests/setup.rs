@@ -40,9 +40,9 @@ fn setup_on_a_new_machine_creates_the_memory_and_connects() {
         "Cursor's entry"
     );
     assert!(said.contains("Connected 3"), "{said}");
-    // the policy is opened to proposals
+    // the policy is opened to proposals (asked in the chat)
     let policy = m.json(&["policy", "show"]);
-    assert_eq!(policy["policy"]["write"], "propose");
+    assert_eq!(policy["policy"]["write"], "confirm");
     // `--no-model`: nothing was downloaded
     assert!(!m.home.join(".cache/engramma/models").exists());
 }

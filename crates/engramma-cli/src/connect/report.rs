@@ -282,7 +282,7 @@ pub struct Report {
     /// assistants may propose: connect changes the policy of a root it
     /// creates, and of a root that was there only on a «yes».
     pub closed: Vec<String>,
-    /// The cells connect opened to proposals (`write: propose`) in this run.
+    /// The cells connect opened to proposals (`write: confirm`) in this run.
     pub opened: Vec<String>,
     /// The plan of a run that creates the root: it would open `closed`.
     pub will_open: bool,
@@ -418,8 +418,8 @@ impl Report {
                 .map(|c| policy_command(self.root_flag.as_deref(), c, "off"))
                 .collect();
             out.push(format!(
-                "{} takes proposals now (policy write: propose) — every proposal waits for you; \
-                 `{}` closes it.",
+                "{} takes proposals now, asked in the chat (policy write: confirm) — every \
+                 proposal waits for you; `{}` closes it.",
                 self.opened.join(", "),
                 closes.join("; ")
             ));
@@ -430,8 +430,8 @@ impl Report {
         let cells = self.closed.join(", ");
         if self.will_open {
             out.push(format!(
-                "Would open {cells} to proposals (policy write: propose): connect creates the \
-                 data root, and every proposal waits for you."
+                "Would open {cells} to proposals, asked in the chat (policy write: confirm): \
+                 connect creates the data root, and every proposal waits for you."
             ));
         } else {
             out.push(refuses_line(self.root_flag.as_deref(), &self.closed));
@@ -771,7 +771,7 @@ impl Report {
             .closed
             .iter()
             .map(|c| (c.clone(), json!("off")))
-            .chain(self.opened.iter().map(|c| (c.clone(), json!("propose"))))
+            .chain(self.opened.iter().map(|c| (c.clone(), json!("confirm"))))
             .collect();
         json!({
             "root": self.root.display().to_string(),
