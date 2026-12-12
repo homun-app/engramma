@@ -588,6 +588,7 @@ async fn restore(
         Ok::<_, ApiError>(id)
     })
     .await?;
+    state.embed.schedule();
     ok(&RestoredOut {
         ok: restored.to_string(),
     })

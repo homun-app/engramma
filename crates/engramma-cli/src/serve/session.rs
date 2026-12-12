@@ -397,6 +397,8 @@ mod tests {
         let dir = test_dir();
         let cell = engramma_core::Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
                 .unwrap(/* t */);
+        let root = dir.path().to_path_buf();
+        let embed = crate::serve::embed::BackgroundEmbed::new(root.clone(), cell.clone());
         let state = Arc::new(State {
             sessions: Sessions::new(),
             port: PORT,
@@ -405,7 +407,8 @@ mod tests {
             base: String::new(),
             cell,
             cell_name: "default".to_string(),
-            root: dir.path().to_path_buf(),
+            root,
+            embed,
         });
         let token = state.sessions.issue_entry();
         let secret = state.sessions.enter(&token).unwrap(/* t */);

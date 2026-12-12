@@ -94,8 +94,12 @@ utoipa-axum = "0.3"
 # v0.4.4 (P1) → v0.4.5 (P2): the executable chooses the allocator, per
 # platform (see the workspace entry): mimalloc on macOS only — on Linux
 # glibc returns the freed pages and mimalloc does not (REPORT v0.4.5).
+# `libmimalloc-sys` is already in the lock via `mimalloc`: declaring it
+# directly here (without `extended`, which would bring `cty`) lets `serve`
+# link `mi_collect` without adding any crate to the lock.
 [target.'cfg(target_os = "macos")'.dependencies]
 mimalloc.workspace = true
+libmimalloc-sys = "0.1.49"
 
 [dev-dependencies]
 tempfile.workspace = true

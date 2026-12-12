@@ -451,6 +451,76 @@ fn dup_key(title: Option<&str>, body: &str) -> String {
     text::normalize_for_duplicate(&joined)
 }
 
+/// Whether two notes carry the exact same title and body once leading and
+/// trailing whitespace is trimmed. Used to refuse no-op `supersedes`
+/// proposals: an empty or whitespace-only title is equivalent to `None`,
+/// matching [`dup_key`].
+fn same_trimmed_text(
+    a_title: Option<&str>,
+    a_body: &str,
+    b_title: Option<&str>,
+    b_body: &str,
+) -> bool {
+    fn trim_title(t: Option<&str>) -> Option<&str> {
+        t.map(str::trim).filter(|s| !s.is_empty())
+    }
+    trim_title(a_title) == trim_title(b_title) && a_body.trim() == b_body.trim()
+}
+
+/// The duplicate check for a proposal: `Some(existing)` when the text is
+/// already among the ACTIVE notes or the QUEUE (pending or reverted
+/// proposals). Rejected proposals are tombstones, not the queue: proposing
+/// the same fact again after a reject is legitimate.
+///
+/// For a correction (`supersede_target = Some(x)`), `x` itself is skipped in
+/// the normalized comparison so punctuation-only edits (such as adding
+/// `[[wikilinks]]`), casing or internal spacing changes are not refused as
+/// twins of the note they replace. Every other active note and queued
+/// proposal is still compared through [`dup_key`], and a no-op correction
+/// whose trimmed title and body match `x` byte for byte is still refused as
+/// `duplicate` with `existing = x`.
+fn find_duplicate(
+    conn: &rusqlite::Connection,
+    note: &Note,
+    supersede_target: Option<Ulid>,
+) -> Result<Option<Ulid>, CellError> {
+    let target_str = supersede_target.map(|t| t.to_string());
+    if let (Some(target), Some(id)) = (supersede_target, target_str.as_deref()) {
+        let row: Option<(Option<String>, String)> = conn
+            .query_row("SELECT title, body FROM notes WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        if let Some((title, body)) = row
+            && same_trimmed_text(note.title.as_deref(), &note.body, title.as_deref(), &body)
+        {
+            return Ok(Some(target));
+        }
+    }
+    let key = dup_key(note.title.as_deref(), &note.body);
+    let mut stmt = conn.prepare(
+        "SELECT id, title, body FROM notes WHERE status = 'active'
+         UNION ALL
+         SELECT n.id, n.title, n.body FROM notes n
+         JOIN proposals p ON p.note_id = n.id
+         WHERE p.state IN ('pending', 'reverted')",
+    )?;
+    let rows: Vec<(String, Option<String>, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .flatten()
+        .collect();
+    drop(stmt);
+    for (id, title, body) in rows {
+        if target_str.as_deref() == Some(id.as_str()) {
+            continue;
+        }
+        if dup_key(title.as_deref(), &body) == key {
+            return Ok(Ulid::from_string(&id).ok());
+        }
+    }
+    Ok(None)
+}
+
 /// One raw `proposals` row, before parsing (the query is one flat tuple).
 type ProposalRaw = (
     String,
@@ -562,6 +632,11 @@ impl Cell {
             .filter_map(|c| Some((Ulid::from_string(&c.id).ok()?, c.cosine as f32)))
             .collect();
 
+        let supersede_target = match input.mode {
+            ProposalMode::Supersede(target) => Some(target),
+            ProposalMode::New => None,
+        };
+
         // The creation-time checks, under the cell's write lock.
         let target_note = {
             let _guard = self
@@ -575,34 +650,15 @@ impl Cell {
                     note.id
                 )));
             }
-            // The duplicate test: normalized text among the ACTIVE notes and
-            // the QUEUE (pending or reverted proposals). Rejected proposals
-            // are tombstones, not the queue: proposing the same fact again
-            // after a reject is legitimate.
-            let key = dup_key(note.title.as_deref(), &note.body);
-            let mut stmt = inner.conn.prepare(
-                "SELECT id, title, body FROM notes WHERE status = 'active'
-                 UNION ALL
-                 SELECT n.id, n.title, n.body FROM notes n
-                 JOIN proposals p ON p.note_id = n.id
-                 WHERE p.state IN ('pending', 'reverted')",
-            )?;
-            let rows: Vec<(String, Option<String>, String)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .flatten()
-                .collect();
-            drop(stmt);
-            for (id, title, body) in rows {
-                if dup_key(title.as_deref(), &body) == key {
-                    return Ok(ProposalOutcome {
-                        status: ProposalStatus::Duplicate,
-                        id: None,
-                        existing: Ulid::from_string(&id).ok(),
-                        possible_duplicates: possible,
-                        decided_by: None,
-                        decision_reason: None,
-                    });
-                }
+            if let Some(existing) = find_duplicate(&inner.conn, &note, supersede_target)? {
+                return Ok(ProposalOutcome {
+                    status: ProposalStatus::Duplicate,
+                    id: None,
+                    existing: Some(existing),
+                    possible_duplicates: possible,
+                    decided_by: None,
+                    decision_reason: None,
+                });
             }
             // The supersede target must exist (and its text rides with the
             // reviewer's request). v0.6.9 (I1): a target the set PURGED is
@@ -735,13 +791,14 @@ impl Cell {
                 .write_lock
                 .lock()
                 .map_err(|_| CellError::Db("write lock poisoned".into()))?;
+            let mut inner = self.lock()?;
             // the reviewer's window (write: auto) is deliberately
             // unguarded — a slow model must not freeze the cell — so the
             // duplicate check runs AGAIN here, under the lock, right
             // before the write: whatever slipped past the first check
             // while a review was running is caught now (found by the
             // hand-proof session of the v0.5 REPORT)
-            if let Some(existing) = self.duplicate_of(&note)? {
+            if let Some(existing) = find_duplicate(&inner.conn, &note, supersede_target)? {
                 return Ok(ProposalOutcome {
                     status: ProposalStatus::Duplicate,
                     id: None,
@@ -751,7 +808,6 @@ impl Cell {
                     decision_reason: None,
                 });
             }
-            let mut inner = self.lock()?;
             // v0.7.0 (tappa 3): the projection follows the registry first
             let segnaposto = super::follow_grants_locked(&mut inner)?;
             super::execute_op(
@@ -815,31 +871,6 @@ impl Cell {
             decided_by: None,
             decision_reason: None,
         })
-    }
-
-    /// The normalized-duplicate check: `Some(existing)` when the text is
-    /// already among the ACTIVE notes or the QUEUE.
-    fn duplicate_of(&self, note: &Note) -> Result<Option<Ulid>, CellError> {
-        let inner = self.lock()?;
-        let key = dup_key(note.title.as_deref(), &note.body);
-        let mut stmt = inner.conn.prepare(
-            "SELECT id, title, body FROM notes WHERE status = 'active'
-             UNION ALL
-             SELECT n.id, n.title, n.body FROM notes n
-             JOIN proposals p ON p.note_id = n.id
-             WHERE p.state IN ('pending', 'reverted')",
-        )?;
-        let rows: Vec<(String, Option<String>, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .flatten()
-            .collect();
-        drop(stmt);
-        for (id, title, body) in rows {
-            if dup_key(title.as_deref(), &body) == key {
-                return Ok(Ulid::from_string(&id).ok());
-            }
-        }
-        Ok(None)
     }
 
     /// The decisions an actor (a reviewer) took in the last hour — the

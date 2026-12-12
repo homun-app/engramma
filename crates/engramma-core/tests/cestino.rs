@@ -1153,6 +1153,10 @@ const READS_OTHER: &[(&str, &str)] = &[
     ),
     ("meta", "i metadati del file, non le note"),
     ("models", "i modelli di embedding, non le note"),
+    (
+        "pending_embeddings",
+        "conteggio delle note in attesa di vettore per il modello bersaglio, bookkeeping degli embedding",
+    ),
     ("file_path", "il percorso del file"),
     ("scrub_state", "lo stato della purga, bookkeeping"),
     (

@@ -82,6 +82,8 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
     // and the state takes it from there
     let sessions = Sessions::new();
     let serving = Serving::new(&format!("http://{bound}"), &sessions.issue_entry());
+    let root_path = opts.root.to_path_buf();
+    let embed = super::embed::BackgroundEmbed::new(root_path.clone(), opts.cell.clone());
     let state = Arc::new(State {
         sessions,
         port,
@@ -90,7 +92,8 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         base: serving.base.clone(),
         cell: opts.cell,
         cell_name: opts.cell_name,
-        root: opts.root.to_path_buf(),
+        root: root_path,
+        embed,
     });
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
@@ -116,6 +119,9 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         &Discovery::starting(opts.listen, port, mint_secret),
     )?;
     announce(&serving);
+    // Catch up any notes still missing vectors in the background, after the
+    // port is open and `serve.json` is on disk.
+    state.embed.schedule_startup();
     let served = axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown)
         .await;

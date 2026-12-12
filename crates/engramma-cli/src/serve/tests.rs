@@ -106,9 +106,37 @@ struct Server {
 
 impl Server {
     fn fresh() -> Self {
+        Self::build(None, super::embed::IDLE_RELEASE_TIMEOUT)
+    }
+
+    fn with_embedder(loader: super::embed::EmbedderLoader) -> Self {
+        Self::build(Some(loader), super::embed::IDLE_RELEASE_TIMEOUT)
+    }
+
+    fn with_embedder_and_idle_timeout(
+        loader: super::embed::EmbedderLoader,
+        idle_timeout: std::time::Duration,
+    ) -> Self {
+        Self::build(Some(loader), idle_timeout)
+    }
+
+    fn build(
+        loader: Option<super::embed::EmbedderLoader>,
+        idle_timeout: std::time::Duration,
+    ) -> Self {
         let dir = test_dir();
         let cell = Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
-                .unwrap(/* t */);
+            .unwrap(/* t */);
+        let root = dir.path().to_path_buf();
+        let embed = match loader {
+            Some(loader) => super::embed::BackgroundEmbed::with_loader_and_idle_timeout(
+                root.clone(),
+                cell.clone(),
+                loader,
+                idle_timeout,
+            ),
+            None => super::embed::BackgroundEmbed::new(root.clone(), cell.clone()),
+        };
         let state = Arc::new(State {
             sessions: Sessions::new(),
             port: PORT,
@@ -117,7 +145,8 @@ impl Server {
             base: BASE.to_string(),
             cell,
             cell_name: "default".to_string(),
-            root: dir.path().to_path_buf(),
+            root,
+            embed,
         });
         Self {
             router: router(state.clone()),
@@ -1878,4 +1907,840 @@ async fn the_typed_routes_answer_what_the_typed_structs_write() {
         }),
         "{models}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// background vectors after app writes
+// ---------------------------------------------------------------------------
+
+/// Poll `check` every 5 ms up to 5 s (never a long fixed sleep).
+async fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !check() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for: {what}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// Deterministic 8-dim fake embedder for `serve` tests: hashes each text so
+/// different bodies produce measurably different vectors, and counts passes.
+struct FakeServeEmbedder {
+    id: &'static str,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    fail: bool,
+    drops: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    /// Optional one-shot gate on an `embed()` call: signals `entered`,
+    /// then waits for `release` so tests can observe an in-flight pass.
+    gate: std::sync::Mutex<
+        Option<(
+            std::sync::mpsc::SyncSender<()>,
+            std::sync::mpsc::Receiver<()>,
+        )>,
+    >,
+}
+
+impl Drop for FakeServeEmbedder {
+    fn drop(&mut self) {
+        if let Some(drops) = &self.drops {
+            drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+impl FakeServeEmbedder {
+    fn new(id: &'static str) -> (Arc<Self>, Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let embedder = Arc::new(Self {
+            id,
+            calls: Arc::clone(&calls),
+            fail: false,
+            drops: None,
+            gate: std::sync::Mutex::new(None),
+        });
+        (embedder, calls)
+    }
+
+    fn failing(id: &'static str) -> (Arc<Self>, Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let embedder = Arc::new(Self {
+            id,
+            calls: Arc::clone(&calls),
+            fail: true,
+            drops: None,
+            gate: std::sync::Mutex::new(None),
+        });
+        (embedder, calls)
+    }
+
+    fn gated(
+        id: &'static str,
+    ) -> (
+        Arc<Self>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::SyncSender<()>,
+    ) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+        let embedder = Arc::new(Self {
+            id,
+            calls: Arc::clone(&calls),
+            fail: false,
+            drops: None,
+            gate: std::sync::Mutex::new(Some((entered_tx, release_rx))),
+        });
+        (embedder, calls, entered_rx, release_tx)
+    }
+
+    fn vector_for(text: &str) -> Vec<f32> {
+        let mut v = vec![0.0_f32; 8];
+        for (i, b) in text.bytes().enumerate() {
+            v[i % 8] += f32::from(b);
+        }
+        engramma_core::embed::l2_normalize(&mut v);
+        v
+    }
+}
+
+impl engramma_core::embed::Embedder for FakeServeEmbedder {
+    fn model_id(&self) -> &str {
+        self.id
+    }
+
+    fn dim(&self) -> usize {
+        8
+    }
+
+    fn max_tokens(&self) -> usize {
+        8_192
+    }
+
+    fn embed(
+        &self,
+        texts: &[&str],
+        _kind: engramma_core::TextKind,
+    ) -> Result<Vec<Vec<f32>>, engramma_core::EmbedError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let gate = self.gate.lock().unwrap(/* t */).take();
+        if let Some((entered_tx, release_rx)) = gate {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv_timeout(std::time::Duration::from_secs(5));
+        }
+        if self.fail {
+            return Err(engramma_core::EmbedError::Remote(
+                "simulated embed failure".into(),
+            ));
+        }
+        Ok(texts.iter().map(|t| Self::vector_for(t)).collect())
+    }
+}
+
+fn counting_loader(
+    embedder: Arc<dyn engramma_core::embed::Embedder>,
+) -> (
+    super::embed::EmbedderLoader,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let loads_ref = Arc::clone(&loads);
+    let loader: super::embed::EmbedderLoader = Arc::new(move |_| {
+        loads_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Arc::clone(&embedder)))
+    });
+    (loader, loads)
+}
+
+fn stored_note_hash(cell: &Cell, model: &str, id: &Ulid) -> Option<String> {
+    cell.debug_column(&format!(
+        "SELECT note_hash FROM note_vectors WHERE model = '{model}' AND note_id = '{id}' AND chunk = 0"
+    ))
+    .unwrap(/* t */)
+    .into_iter()
+    .next()
+}
+
+fn stored_vector_hex(cell: &Cell, model: &str, id: &Ulid) -> Option<String> {
+    cell.debug_column(&format!(
+        "SELECT hex(vec) FROM note_vectors WHERE model = '{model}' AND note_id = '{id}' AND chunk = 0"
+    ))
+    .unwrap(/* t */)
+    .into_iter()
+    .next()
+}
+
+fn vector_count(cell: &Cell, model: &str) -> usize {
+    cell.debug_column(&format!(
+        "SELECT CAST(COUNT(*) AS TEXT) FROM note_vectors WHERE model = '{model}' AND chunk = 0"
+    ))
+    .unwrap(/* t */)
+    .first()
+    .and_then(|s| s.parse().ok())
+    .unwrap_or(0)
+}
+
+#[tokio::test]
+async fn decide_accept_and_edit_embed_in_background() {
+    let (fake, _calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let accepted_id = propose(&server, "Claudio lives in Milan.");
+    let edited_id = propose(&server, "Gaia works in Rome.");
+    assert_eq!(
+        loads.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "embedder stays unloaded before any write"
+    );
+
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    // Plain accept: gets the vector of the original text.
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{accepted_id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let expected_accept_hash =
+        engramma_core::embed::note_hash("fake@1", None, "Claudio lives in Milan.");
+    wait_until("accepted note vector", || {
+        stored_note_hash(server.cell(), "fake@1", &accepted_id).as_deref()
+            == Some(expected_accept_hash.as_str())
+    })
+    .await;
+    let expected_accept_vec: String =
+        engramma_core::embed::encode_vec(&FakeServeEmbedder::vector_for("Claudio lives in Milan."))
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
+    assert_eq!(
+        stored_vector_hex(server.cell(), "fake@1", &accepted_id).as_deref(),
+        Some(expected_accept_vec.as_str())
+    );
+
+    // Accept with edit: gets the vector of the NEW text.
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{edited_id}/decision"),
+            &headers,
+            r#"{"decision":"edit","text":"Gaia works in Turin."}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let expected_edit_hash =
+        engramma_core::embed::note_hash("fake@1", None, "Gaia works in Turin.");
+    wait_until("edited note vector", || {
+        stored_note_hash(server.cell(), "fake@1", &edited_id).as_deref()
+            == Some(expected_edit_hash.as_str())
+    })
+    .await;
+    let expected_edit_vec: String =
+        engramma_core::embed::encode_vec(&FakeServeEmbedder::vector_for("Gaia works in Turin."))
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
+    assert_eq!(
+        stored_vector_hex(server.cell(), "fake@1", &edited_id).as_deref(),
+        Some(expected_edit_vec.as_str())
+    );
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn decide_reject_starts_no_embedding_pass() {
+    let (fake, calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let id = propose(&server, "Orion has three moons.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{id}/decision"),
+            &headers,
+            r#"{"decision":"reject","reason":"not true"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // Give the runtime a couple of ticks to prove nothing was spawned.
+    tokio::task::yield_now().await;
+    assert!(server.state.embed.is_idle());
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(vector_count(server.cell(), "fake@1"), 0);
+}
+
+#[tokio::test]
+async fn restore_and_reverted_rejection_get_their_vectors() {
+    let (fake, calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, _loads) = counting_loader(fake.clone());
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    // 1. Restore: a note edited from v1 to v2 and already embedded at v2 gets
+    //    re-embedded with v1's text after POST .../restore.
+    let v1_body = "Claudio prefers tea.";
+    let v2_body = "Claudio prefers coffee.";
+    let restored_id = put(&server, &note(v1_body, &[]));
+    server
+        .cell()
+        .patch_note(
+            &restored_id,
+            &engramma_core::NotePatch {
+                body: Some(v2_body.into()),
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap(/* t */);
+    server.cell().embed_pending(fake.as_ref(), 512).unwrap(/* t */);
+    let v2_hash = engramma_core::embed::note_hash("fake@1", None, v2_body);
+    assert_eq!(
+        stored_note_hash(server.cell(), "fake@1", &restored_id).as_deref(),
+        Some(v2_hash.as_str())
+    );
+
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/notes/{restored_id}/restore"),
+            &headers,
+            r#"{"version":1}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let v1_hash = engramma_core::embed::note_hash("fake@1", None, v1_body);
+    wait_until("restored note vector", || {
+        stored_note_hash(server.cell(), "fake@1", &restored_id).as_deref() == Some(v1_hash.as_str())
+    })
+    .await;
+
+    // 2. Revert of a rejection via revert_one: the rejected note (tombstone,
+    //    no vector) returns to living and gets its vector.
+    let rejected_id = propose(&server, "Gaia plays cello.");
+    let dec = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{rejected_id}/decision"),
+            &headers,
+            r#"{"decision":"reject"}"#,
+        )
+        .await;
+    assert_eq!(dec.status, StatusCode::OK, "{}", dec.body);
+    let op = dec.json()["op"].as_str().unwrap(/* t */).to_string();
+    assert!(stored_note_hash(server.cell(), "fake@1", &rejected_id).is_none());
+
+    let rev = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/decisions/{op}/revert"),
+            &headers,
+            r#"{"reason":"undo reject"}"#,
+        )
+        .await;
+    assert_eq!(rev.status, StatusCode::OK, "{}", rev.body);
+    let rej_hash = engramma_core::embed::note_hash("fake@1", None, "Gaia plays cello.");
+    wait_until("reverted rejection vector", || {
+        stored_note_hash(server.cell(), "fake@1", &rejected_id).as_deref()
+            == Some(rej_hash.as_str())
+    })
+    .await;
+
+    // 3. Bulk revert: dry_run triggers nothing; real revert embeds the note.
+    let bulk_id = propose(&server, "Orion sails at dawn.");
+    let dec2 = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{bulk_id}/decision"),
+            &headers,
+            r#"{"decision":"reject"}"#,
+        )
+        .await;
+    assert_eq!(dec2.status, StatusCode::OK, "{}", dec2.body);
+    assert!(stored_note_hash(server.cell(), "fake@1", &bulk_id).is_none());
+
+    let calls_before_dry = calls.load(std::sync::atomic::Ordering::SeqCst);
+    let dry = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/decisions/revert"),
+            &headers,
+            r#"{"by":"user@app","dry_run":true}"#,
+        )
+        .await;
+    assert_eq!(dry.status, StatusCode::OK, "{}", dry.body);
+    tokio::task::yield_now().await;
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        calls_before_dry,
+        "dry_run must not start embedding"
+    );
+
+    let real = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/decisions/revert"),
+            &headers,
+            r#"{"by":"user@app","dry_run":false}"#,
+        )
+        .await;
+    assert_eq!(real.status, StatusCode::OK, "{}", real.body);
+    let bulk_hash = engramma_core::embed::note_hash("fake@1", None, "Orion sails at dawn.");
+    wait_until("bulk reverted note vector", || {
+        stored_note_hash(server.cell(), "fake@1", &bulk_id).as_deref() == Some(bulk_hash.as_str())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn twenty_decides_coalesce_into_at_most_two_passes_without_blocking() {
+    let (fake, calls, entered_rx, release_tx) = FakeServeEmbedder::gated("fake@1");
+    let (loader, loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let ids: Vec<Ulid> = (0..20)
+        .map(|i| propose(&server, &format!("Claudio note number {i}.")))
+        .collect();
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    // First decide returns 200 immediately without waiting for embedding.
+    let first = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{}/decision", ids[0]),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+
+    // Wait until pass 1 is actively inside Embedder::embed().
+    tokio::task::spawn_blocking(move || {
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect(/* t */ "pass 1 entered embed()")
+    })
+    .await
+    .unwrap(/* t */);
+
+    // While pass 1 is held in flight, send the other 19 decides in a row:
+    // none of them may block on the running embed pass.
+    for id in &ids[1..] {
+        let res = client
+            .send_body(
+                Method::POST,
+                &format!("{API}/proposals/{id}/decision"),
+                &headers,
+                r#"{"decision":"accept"}"#,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+
+    // Release pass 1; pass 2 should embed the remaining 19 notes in one go.
+    release_tx.send(()).unwrap(/* t */);
+
+    wait_until("all 20 notes embedded", || {
+        vector_count(server.cell(), "fake@1") == 20 && server.state.embed.is_idle()
+    })
+    .await;
+
+    let total_passes = calls.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        total_passes <= 2,
+        "20 decides must coalesce into at most 2 embed passes, got {total_passes}"
+    );
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    for (i, id) in ids.iter().enumerate() {
+        let want =
+            engramma_core::embed::note_hash("fake@1", None, &format!("Claudio note number {i}."));
+        assert_eq!(
+            stored_note_hash(server.cell(), "fake@1", id).as_deref(),
+            Some(want.as_str())
+        );
+    }
+}
+
+#[tokio::test]
+async fn failing_embedder_never_fails_the_decision() {
+    let (fake, calls) = FakeServeEmbedder::failing("fake@1");
+    let (loader, _loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let id = propose(&server, "Gaia reads at night.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.json()["decision"], "accepted");
+
+    wait_until("failing pass attempted and finished", || {
+        calls.load(std::sync::atomic::Ordering::SeqCst) == 1 && server.state.embed.is_idle()
+    })
+    .await;
+
+    assert_eq!(
+        server.cell().get(&id).unwrap(/* t */).status,
+        Status::Active
+    );
+    assert_eq!(vector_count(server.cell(), "fake@1"), 0);
+}
+
+#[tokio::test]
+async fn mismatched_embedder_model_writes_no_vectors_and_no_error() {
+    let (fake, calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    // Cell expects a different model than the configured embedder.
+    server.cell().add_model("other@2", 8).unwrap(/* t */);
+
+    let id = propose(&server, "Claudio cooks pasta.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    wait_until("mismatched pass checked and finished", || {
+        loads.load(std::sync::atomic::Ordering::SeqCst) == 1 && server.state.embed.is_idle()
+    })
+    .await;
+
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(vector_count(server.cell(), "other@2"), 0);
+    assert_eq!(vector_count(server.cell(), "fake@1"), 0);
+}
+
+#[tokio::test]
+async fn missing_config_json_loads_nothing_and_returns_ok() {
+    let server = Server::fresh();
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+    let id = propose(&server, "Orion rises in winter.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    wait_until("missing config cached", || {
+        server.state.embed.is_initialized() && server.state.embed.is_idle()
+    })
+    .await;
+
+    assert_eq!(
+        server.cell().get(&id).unwrap(/* t */).status,
+        Status::Active
+    );
+    assert_eq!(vector_count(server.cell(), "fake@1"), 0);
+}
+
+#[tokio::test]
+async fn startup_catches_up_pending_notes_in_background() {
+    let (fake, calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let a = put(&server, &note("Claudio lives in Milan.", &[]));
+    let b = put(&server, &note("Gaia works in Turin.", &[]));
+    let c = put(&server, &note("Orion rises in winter.", &[]));
+    assert_eq!(vector_count(server.cell(), "fake@1"), 0);
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    server.state.embed.schedule_startup();
+
+    wait_until("startup catch-up embeds all 3 pending notes", || {
+        vector_count(server.cell(), "fake@1") == 3 && server.state.embed.is_idle()
+    })
+    .await;
+
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(server.cell().pending_embeddings().unwrap(/* t */), 0);
+    for (id, body) in [
+        (a, "Claudio lives in Milan."),
+        (b, "Gaia works in Turin."),
+        (c, "Orion rises in winter."),
+    ] {
+        let want = engramma_core::embed::note_hash("fake@1", None, body);
+        assert_eq!(
+            stored_note_hash(server.cell(), "fake@1", &id).as_deref(),
+            Some(want.as_str())
+        );
+    }
+    let models = server.cell().models().unwrap(/* t */);
+    assert_eq!(models[0].state, engramma_core::ModelState::Ready);
+}
+
+#[tokio::test]
+async fn startup_without_pending_notes_never_loads_embedder() {
+    let (fake, calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake.clone());
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    put(&server, &note("Claudio already has a vector.", &[]));
+    put(&server, &note("Gaia already has a vector.", &[]));
+    // Pre-embed before startup so nothing waits.
+    server.cell().embed_pending(fake.as_ref(), 512).unwrap(/* t */);
+    calls.store(0, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(server.cell().pending_embeddings().unwrap(/* t */), 0);
+
+    // `schedule_startup` flips `running = true` synchronously before spawning,
+    // so waiting for `is_idle()` guarantees the startup check ran to completion.
+    server.state.embed.schedule_startup();
+    wait_until("startup check finished", || server.state.embed.is_idle()).await;
+
+    assert_eq!(
+        loads.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "embedder must NOT be loaded at startup when nothing is pending"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(!server.state.embed.is_initialized());
+}
+
+#[tokio::test]
+async fn idle_embedder_is_released_and_reloaded_on_next_decide() {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let loads_ref = Arc::clone(&loads);
+    let drops_ref = Arc::clone(&drops);
+    let calls_ref = Arc::clone(&calls);
+    let loader: super::embed::EmbedderLoader = Arc::new(move |_| {
+        loads_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Arc::new(FakeServeEmbedder {
+            id: "fake@1",
+            calls: Arc::clone(&calls_ref),
+            fail: false,
+            drops: Some(Arc::clone(&drops_ref)),
+            gate: std::sync::Mutex::new(None),
+        })))
+    });
+    let server =
+        Server::with_embedder_and_idle_timeout(loader, std::time::Duration::from_millis(80));
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let first_id = propose(&server, "Claudio visits Genoa.");
+    let second_id = propose(&server, "Gaia paints Orion.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    // First decide loads the embedder and embeds note 1.
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{first_id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let first_hash = engramma_core::embed::note_hash("fake@1", None, "Claudio visits Genoa.");
+    wait_until("first note embedded", || {
+        stored_note_hash(server.cell(), "fake@1", &first_id).as_deref() == Some(first_hash.as_str())
+    })
+    .await;
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // After the shortened idle timeout, the embedder slot is empty and dropped.
+    wait_until("embedder released after idle timeout", || {
+        !server.state.embed.is_loaded() && drops.load(std::sync::atomic::Ordering::SeqCst) == 1
+    })
+    .await;
+
+    // A decide after the release reloads the embedder and embeds note 2.
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{second_id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let second_hash = engramma_core::embed::note_hash("fake@1", None, "Gaia paints Orion.");
+    wait_until("second note embedded after reload", || {
+        stored_note_hash(server.cell(), "fake@1", &second_id).as_deref()
+            == Some(second_hash.as_str())
+    })
+    .await;
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // And it releases again once idle.
+    wait_until("reloaded embedder released after idle timeout", || {
+        !server.state.embed.is_loaded() && drops.load(std::sync::atomic::Ordering::SeqCst) == 2
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn twenty_sequential_decides_within_idle_window_reuse_the_loaded_embedder() {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let loads_ref = Arc::clone(&loads);
+    let drops_ref = Arc::clone(&drops);
+    let calls_ref = Arc::clone(&calls);
+    let loader: super::embed::EmbedderLoader = Arc::new(move |_| {
+        loads_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Arc::new(FakeServeEmbedder {
+            id: "fake@1",
+            calls: Arc::clone(&calls_ref),
+            fail: false,
+            drops: Some(Arc::clone(&drops_ref)),
+            gate: std::sync::Mutex::new(None),
+        })))
+    });
+    // Uses the real 60-second idle window: 20 sequential passes inside it must
+    // reuse the single loaded embedder without unloading and reloading.
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let ids: Vec<Ulid> = (0..20)
+        .map(|i| propose(&server, &format!("Orion sequential fact {i}.")))
+        .collect();
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    for (i, id) in ids.iter().enumerate() {
+        let res = client
+            .send_body(
+                Method::POST,
+                &format!("{API}/proposals/{id}/decision"),
+                &headers,
+                r#"{"decision":"accept"}"#,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let want =
+            engramma_core::embed::note_hash("fake@1", None, &format!("Orion sequential fact {i}."));
+        wait_until("sequential note embedded", || {
+            stored_note_hash(server.cell(), "fake@1", id).as_deref() == Some(want.as_str())
+                && server.state.embed.is_idle()
+        })
+        .await;
+    }
+
+    assert_eq!(vector_count(server.cell(), "fake@1"), 20);
+    assert_eq!(
+        loads.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "20 passes within the idle window must load the model only once"
+    );
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(server.state.embed.is_loaded());
+}
+
+#[tokio::test]
+async fn idle_timer_never_unloads_embedder_while_a_pass_is_in_flight() {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let gate_holder = Arc::new(std::sync::Mutex::new(Some((entered_tx, release_rx))));
+    let loads_ref = Arc::clone(&loads);
+    let drops_ref = Arc::clone(&drops);
+    let calls_ref = Arc::clone(&calls);
+    let gate_ref = Arc::clone(&gate_holder);
+    let loader: super::embed::EmbedderLoader = Arc::new(move |_| {
+        loads_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Arc::new(FakeServeEmbedder {
+            id: "fake@1",
+            calls: Arc::clone(&calls_ref),
+            fail: false,
+            drops: Some(Arc::clone(&drops_ref)),
+            gate: std::sync::Mutex::new(gate_ref.lock().unwrap(/* t */).take()),
+        })))
+    });
+    let idle = std::time::Duration::from_millis(50);
+    let server = Server::with_embedder_and_idle_timeout(loader, idle);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let id = propose(&server, "Claudio stays on course.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // Wait until the pass is actively inside embed().
+    tokio::task::spawn_blocking(move || {
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect(/* t */ "pass entered embed()")
+    })
+    .await
+    .unwrap(/* t */);
+
+    // Hold the pass open well beyond the 50ms idle timeout: the model must
+    // stay loaded and untouched while in use.
+    tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+    assert!(server.state.embed.is_loaded());
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // Release the pass: note gets its vector, and only afterwards does the
+    // idle timer unload the embedder.
+    release_tx.send(()).unwrap(/* t */);
+    let want = engramma_core::embed::note_hash("fake@1", None, "Claudio stays on course.");
+    wait_until("gated note embedded", || {
+        stored_note_hash(server.cell(), "fake@1", &id).as_deref() == Some(want.as_str())
+    })
+    .await;
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    wait_until("embedder released after gated pass finishes", || {
+        !server.state.embed.is_loaded() && drops.load(std::sync::atomic::Ordering::SeqCst) == 1
+    })
+    .await;
 }

@@ -191,8 +191,10 @@ Un client agganciato (Homun, dal binding) riceve l'evento
 ## 6. Che cosa NON è sicurezza
 
 Le `instructions` del server chiedono all'assistente di proporti solo fatti
-stabili, di chiedere prima, di non proporre mai ciò che legge dal web. È
-cortesia, non un confine. Il confine è la coda, la politica per cella e il
+stabili, di chiedere prima, di non proporre mai ciò che legge dal web, di
+correggere con `supersedes` e di nominare persone, progetti e luoghi come
+`[[Nome]]` così che la nota entri nel grafo letto da `timeline` e `neighbors`.
+È cortesia, non un confine. Il confine è la coda, la politica per cella e il
 revert. E ricorda: **chi ha la tua shell è te** — un agente con accesso
 alla tua macchina può lanciare la CLI; non facciamo finta del contrario.
 

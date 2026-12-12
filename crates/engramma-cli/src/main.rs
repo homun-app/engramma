@@ -3,7 +3,9 @@
 //! `engramma`: the command line. Layout of a data root:
 //! `<root>/cells/<name>.sqlite` (default root: `~/.engramma`).
 
+mod alloc;
 mod connect;
+mod embedding;
 mod grantscli;
 mod hook;
 mod mailboxcli;
@@ -2766,26 +2768,12 @@ fn embed_after_write_with(
     cell: &Cell,
     embedder: Option<std::sync::Arc<dyn engramma_core::embed::Embedder>>,
 ) -> Result<Option<(usize, usize)>, CliError> {
-    let Some(embedder) = embedder else {
-        return Ok(None);
-    };
-    // Wrong model (or no target yet): leave the notes pending, silently —
-    // `engramma embed` will say what to do.
-    let target_ok = cell
-        .models()
-        .ok()
-        .and_then(|ms| {
-            ms.into_iter()
-                .find(|m| m.state != engramma_core::ModelState::Retired)
-        })
-        .is_some_and(|m| m.model == embedder.model_id());
-    if !target_ok {
-        return Ok(None);
-    }
-    let report = cell
-        .embed_pending(embedder.as_ref(), 512)
-        .map_err(CliError::from)?;
-    Ok(Some((report.done, report.remaining)))
+    let report = embedding::embed_pending_if_target(
+        cell,
+        embedder.as_deref(),
+        embedding::WRITE_EMBED_BATCH,
+    )?;
+    Ok(report.map(|r| (r.done, r.remaining)))
 }
 
 /// The pass `engramma embed` runs, and `setup` runs after selecting the

@@ -5270,3 +5270,78 @@ fn openapi_needs_the_session() {
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }
+
+#[test]
+fn serve_catches_up_on_start_and_embeds_accepted_notes() {
+    let fake = common::fake_embedder_server();
+    let stage = prepared();
+    std::fs::write(
+        stage.root.join("config.json"),
+        format!(
+            r#"{{"embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{}", "dim": 8}}}}"#,
+            fake.port
+        ),
+    )
+    .unwrap(/* t */);
+
+    // Pre-existing active note accepted before vectors were computed on serve.
+    let old_id = {
+        let cell = bare(&stage);
+        cell.add_model("http:fake", 8).unwrap(/* t */);
+        let n = note("Claudio lavora a Torino.", &[], "user@app");
+        let id = n.id;
+        cell.put_note(&n, "user@app").unwrap(/* t */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* t */), 1);
+        id
+    };
+
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+
+    // 1. Startup catch-up embeds the pre-existing note in background.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while bare(&stage).pending_embeddings().unwrap(/* t */) > 0 {
+        assert!(Instant::now() < deadline, "startup catch-up timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // 2. Accepting a proposal via the HTTP API embeds it in background too.
+    let app = App::enter(&server);
+    let prop_id = propose(
+        &bare(&stage),
+        note("Gaia lavora a Genova.", &[], PROPOSER),
+        ProposalMode::New,
+    );
+    let accepted = app.write(
+        &format!("{API}/proposals/{prop_id}/decision"),
+        r#"{"decision":"accept"}"#,
+    );
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while bare(&stage).pending_embeddings().unwrap(/* t */) > 0 {
+        assert!(Instant::now() < deadline, "post-decide embed timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Both notes are now found by meaning (synonym `impiegato` -> `lavora`).
+    let searched = stage.run(&["--json", "search", "--mode", "vector", "impiegato"]);
+    assert!(searched.status.success(), "{}", said(&searched));
+    let body: Value = serde_json::from_slice(&searched.stdout).unwrap(/* t */);
+    let found: Vec<&str> = body["hits"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .filter_map(|h| h["note"]["id"].as_str())
+        .collect();
+    assert!(
+        found.contains(&old_id.to_string().as_str()),
+        "startup catch-up note found by meaning: {body}"
+    );
+    assert!(
+        found.contains(&prop_id.to_string().as_str()),
+        "app-accepted note found by meaning: {body}"
+    );
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
