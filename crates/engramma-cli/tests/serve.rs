@@ -606,8 +606,15 @@ fn keys_in_order(value: &Value) -> Vec<&str> {
 }
 
 /// The file says all it has to say, and nothing more: the address, the
-/// port, the process, when — and the secret.
-const KEYS: [&str; 5] = ["listen", "mint_secret", "pid", "port", "started_at"];
+/// port, the process, when, the secret — and the version (since v0.7.5).
+const KEYS: [&str; 6] = [
+    "listen",
+    "mint_secret",
+    "pid",
+    "port",
+    "started_at",
+    "version",
+];
 
 fn is_hex_256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
@@ -676,6 +683,7 @@ fn serve_writes_a_private_discovery_file() {
     assert_eq!(found["listen"], "127.0.0.1");
     assert_eq!(found["port"].as_u64(), Some(u64::from(server.port)));
     assert_eq!(found["pid"].as_u64(), Some(u64::from(server.pid)));
+    assert_eq!(found["version"], env!("CARGO_PKG_VERSION"));
     assert!(is_hex_256(found["mint_secret"].as_str().unwrap(/* t */)));
     // RFC 3339, in UTC
     let at = found["started_at"].as_str().unwrap(/* t */);
@@ -755,6 +763,122 @@ fn a_stale_discovery_file_does_not_block() {
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
     assert!(!stage.file().exists());
+}
+
+#[test]
+fn serve_service_flag_is_hidden_and_never_logs_an_entry_url() {
+    let stage = Stage::new();
+
+    // --service is hidden from `serve --help`
+    let help = stage.run(&["serve", "--help"]);
+    assert!(help.status.success(), "{}", said(&help));
+    let help_out = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        !help_out.contains("--service"),
+        "--service must be hidden from --help: {help_out}"
+    );
+
+    // Start `serve --service` and capture its stdout line and stderr file
+    let err = stage.dir.path().join("serve-service.stderr");
+    let err_file = std::fs::File::create(&err).unwrap(/* t */);
+    let mut cmd = stage.command(&["serve", "--service"]);
+    let mut child = Running::spawn(&mut cmd, Stdio::from(err_file));
+    let stdout = child.stdout.take().unwrap(/* t */);
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let line = first_line(&mut child, &lines, &err);
+    let (_, found) = discovery(&stage.root);
+    let port = found["port"].as_u64().unwrap(/* t */);
+    assert_eq!(
+        line,
+        format!("serve: listening on http://127.0.0.1:{port} (service)"),
+        "service banner"
+    );
+    assert!(
+        !line.contains("/enter?token=") && !line.contains("token="),
+        "no entry URL in service stdout: {line}"
+    );
+    assert_eq!(found["version"], env!("CARGO_PKG_VERSION"));
+
+    // `engramma app --no-open` still reuses it via POST /mint
+    let out = stage.run(&["app", "--no-open"]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let app_line = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        app_line.starts_with(&format!("app: http://127.0.0.1:{port}/enter?token=")),
+        "{app_line}"
+    );
+
+    // Clean stop on SIGTERM, and stderr never contains an entry URL either
+    let pid = child.id();
+    // SAFETY: pid is a live child of this test process.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGTERM) }, 0);
+    let status = ended(&mut child, STOP).expect(/* t */ "service exited cleanly");
+    assert_eq!(status.code(), Some(0));
+    assert!(!stage.file().exists(), "serve.json removed on clean stop");
+    let stderr = stderr_of(&err);
+    assert!(
+        !stderr.contains("/enter?token=") && !stderr.contains("token="),
+        "no entry URL in service stderr: {stderr}"
+    );
+}
+
+#[test]
+fn serve_service_exits_zero_when_another_serve_holds_the_root() {
+    let stage = Stage::new();
+    let first = Server::start(&stage, "serve", &[]);
+    first.printed("serve", "127.0.0.1");
+
+    let second = stage.run(&["serve", "--service"]);
+    assert_eq!(second.status.code(), Some(0), "{}", said(&second));
+    assert_eq!(
+        String::from_utf8_lossy(&second.stdout),
+        format!(
+            "serve: the root is held by pid {}; the service stays idle\n",
+            first.pid
+        )
+    );
+    assert!(second.stderr.is_empty(), "{}", said(&second));
+
+    // The first server and its serve.json are untouched
+    let (_, found) = discovery(&stage.root);
+    assert_eq!(found["pid"].as_u64(), Some(u64::from(first.pid)));
+    first.serving();
+
+    assert_eq!(first.stop(libc::SIGTERM).code(), Some(0));
+    assert!(!stage.file().exists());
+}
+
+#[test]
+fn app_reuses_legacy_five_key_serve_json_without_version() {
+    let stage = Stage::new();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+
+    // Rewrite serve.json without the `version` key (as v0.7.4 wrote it)
+    let (_, mut found) = discovery(&stage.root);
+    found.as_object_mut().unwrap(/* t */).remove("version");
+    assert_eq!(found.as_object().unwrap(/* t */).len(), 5);
+    std::fs::write(stage.file(), found.to_string()).unwrap(/* t */);
+
+    let out = stage.run(&["app", "--no-open"]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let app_line = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        app_line.starts_with(&format!(
+            "app: http://127.0.0.1:{}/enter?token=",
+            server.port
+        )),
+        "{app_line}"
+    );
+
+    assert_eq!(server.stop(libc::SIGTERM).code(), Some(0));
 }
 
 // ---------------------------------------------------------------------------

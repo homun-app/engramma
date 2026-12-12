@@ -409,6 +409,10 @@ enum Command {
         /// 127.0.0.1 or ::1)
         #[arg(long)]
         listen: Option<std::net::IpAddr>,
+        /// Internal flag used by the background user service: never print an
+        /// entry URL, and exit 0 when another server already holds the root
+        #[arg(long, hide = true)]
+        service: bool,
     },
     /// The app: reuse a running serve, else start one (v0.7.1)
     App {
@@ -2184,11 +2188,22 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             rt.block_on(review::run(cell, *port, *open))
                 .map_err(|e| CliError::internal(format!("review: {e}")))
         }
-        Command::Serve { port, listen } => {
+        Command::Serve {
+            port,
+            listen,
+            service,
+        } => {
             let listen = serve::loopback_only(*listen).map_err(CliError::usage)?;
             let r = root(cli);
             // one server for a root: said before anything is bound
             if let Some(first) = serve::discovery::live(&r) {
+                if *service {
+                    println!(
+                        "serve: the root is held by pid {}; the service stays idle",
+                        first.pid
+                    );
+                    return Ok(());
+                }
                 return Err(CliError::already_serving(serve::command::already_serving(
                     &first,
                 )));
@@ -2202,6 +2217,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 .enable_all()
                 .build()
                 .map_err(|e| CliError::internal(format!("tokio: {e}")))?;
+            let as_service = *service;
             rt.block_on(serve::command::run(
                 serve::command::Opts {
                     root: &r,
@@ -2210,7 +2226,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     cell,
                     cell_name,
                 },
-                |s| println!("serve: {}", s.entry),
+                move |s| {
+                    if as_service {
+                        println!("serve: listening on {} (service)", s.base);
+                    } else {
+                        println!("serve: {}", s.entry);
+                    }
+                },
             ))
             .map_err(|e| CliError::internal(format!("serve: {e}")))
         }

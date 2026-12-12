@@ -481,6 +481,7 @@ mod tests {
             Command::Serve {
                 port: None,
                 listen: None,
+                service: false,
             },
             Command::App {
                 port: None,

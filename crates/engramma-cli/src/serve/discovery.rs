@@ -43,8 +43,10 @@ const ANSWERS: Duration = Duration::from_millis(300);
 /// How long the mint has to answer.
 const MINT: Duration = Duration::from_secs(2);
 
-/// What a server leaves in the root: where it is, who it is, and the key
-/// of its mint. The JSON carries exactly these five keys.
+/// What a server leaves in the root: where it is, who it is, the key of its
+/// mint, and the version of the binary that serves. The JSON carries these
+/// six keys (files written before v0.7.5 carry five, without `version`, and
+/// still read cleanly).
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct Discovery {
     /// The loopback address it bound: where it answers — and the one
@@ -58,6 +60,10 @@ pub(crate) struct Discovery {
     pub started_at: String,
     /// What `engramma app` shows `POST /mint`: 256 bits, hex.
     pub mint_secret: String,
+    /// The version of the binary serving this root (absent in files written
+    /// before v0.7.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// By hand: the secret stays out of what a log would print.
@@ -69,6 +75,7 @@ impl std::fmt::Debug for Discovery {
             .field("pid", &self.pid)
             .field("started_at", &self.started_at)
             .field("mint_secret", &"<elided>")
+            .field("version", &self.version)
             .finish()
     }
 }
@@ -86,6 +93,7 @@ impl Discovery {
                 .format(&Rfc3339)
                 .expect(/* t */ "RFC 3339 writes an instant of UTC"),
             mint_secret,
+            version: Some(crate::update::VERSION.to_string()),
         }
     }
 }
@@ -342,7 +350,7 @@ mod tests {
             "no temporary file is left"
         );
 
-        // all it says: the address, the port, the process, when, the secret
+        // all it says: the address, the port, the process, when, the secret, the version
         let said = std::fs::read_to_string(&file).unwrap(/* t */);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&said).unwrap(/* t */),
@@ -352,6 +360,7 @@ mod tests {
                 "pid": std::process::id(),
                 "started_at": newer.started_at,
                 "mint_secret": "b".repeat(64),
+                "version": crate::update::VERSION,
             }),
             "{said}"
         );
@@ -669,5 +678,29 @@ mod tests {
             said.contains("4101") && said.contains("started_at"),
             "the rest is there: {said}"
         );
+    }
+
+    #[test]
+    fn a_legacy_five_key_file_without_version_still_reads_and_is_live() {
+        let root = root();
+        let held = TcpListener::bind("127.0.0.1:0").unwrap(/* t */);
+        let port = held.local_addr().unwrap(/* t */).port();
+        let legacy = serde_json::json!({
+            "listen": "127.0.0.1",
+            "port": port,
+            "pid": std::process::id(),
+            "started_at": "2026-12-07T09:41:02Z",
+            "mint_secret": SECRET,
+        });
+        std::fs::write(root.path().join("serve.json"), legacy.to_string()).unwrap(/* t */);
+
+        let found = live(root.path()).expect(/* t */ "legacy 5-key serve.json is still live");
+        assert_eq!(found.port, port);
+        assert_eq!(found.version, None);
+
+        // Serializing a Discovery without version omits the key
+        let reserialized = serde_json::to_value(&found).unwrap(/* t */);
+        assert!(reserialized.get("version").is_none(), "{reserialized}");
+        drop(held);
     }
 }
