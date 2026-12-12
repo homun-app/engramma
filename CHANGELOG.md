@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.6-beta.1] - 2026-12-13
+
+For the beta developers — **the background service for everyone, and the
+app's notes found by meaning**: `engramma app` and `engramma self update`
+now offer the background service to people who upgraded, and remember a
+no. Notes written from the app get their vectors, a correction that only
+adds a `[[link]]` is accepted, and on macOS the service gives the model's
+memory back a minute after its last write. The data format, the sync rules
+(`sync/13`), the MCP tools and the binding's API are those of
+0.7.5-beta.1; the MCP server's instructions gain one line.
+
 ### Changed
 
 - **The background service now reaches people who upgrade or installed the
@@ -19,6 +30,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   terminal, with `--json`, as root, in CI, or inside a container, nothing
   is installed on its own, and running `engramma app` in the terminal now
   tells you clearly that closing the terminal stops the app.
+- **Assistants link what they remember.** The MCP server's instructions
+  now ask assistants to name people, projects and places as `[[Name]]`,
+  so their notes join the graph that `memory_timeline` and
+  `memory_neighbors` read.
 
 ### Fixed
 
@@ -26,6 +41,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   too; the app also catches up the notes accepted before, and on macOS the
   background service gives the model's memory back to the system a minute
   after its last write.
+- **A correction that only adds a link is no longer refused.** Proposing a
+  correction (`supersedes`) whose only change was a `[[link]]`, the case or
+  the spacing was refused as a duplicate of the very note it corrects. It
+  now reaches the queue; a correction identical to the note, or a twin of
+  another note, is still refused.
+
+sync-rules: 13
 
 ## [0.7.5-beta.1] - 2026-12-12
 
