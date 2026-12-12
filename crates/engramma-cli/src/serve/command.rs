@@ -119,6 +119,9 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         &Discovery::starting(opts.listen, port, mint_secret),
     )?;
     announce(&serving);
+    // Catch up any notes still missing vectors in the background, after the
+    // port is open and `serve.json` is on disk.
+    state.embed.schedule_startup();
     let served = axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown)
         .await;

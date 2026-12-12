@@ -2986,6 +2986,24 @@ impl Cell {
         vectors::VectorTx { conn: &inner.conn }.models()
     }
 
+    /// How many living notes still wait for an up-to-date vector in the cell's
+    /// target embedding model (the `building` model if any, else the `ready`
+    /// one). Returns `0` when the cell has no target model.
+    ///
+    /// Does not need an embedder: callers use it to check whether anything is
+    /// pending before loading a model into memory.
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQL failure.
+    pub fn pending_embeddings(&self) -> Result<usize, CellError> {
+        let inner = self.lock()?;
+        let vx = vectors::VectorTx { conn: &inner.conn };
+        let Some(target) = vx.embed_target()? else {
+            return Ok(0);
+        };
+        vx.pending_count(&target.model)
+    }
+
     /// Embed pending notes in batches with `embedder`, at most `max` notes in
     /// this call. Embedding happens **outside** the cell lock and outside
     /// every write transaction: writes stay fast, readers stay served. When a

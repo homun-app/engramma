@@ -12,7 +12,9 @@
 //! follow-up pass when the current one finishes: no unbounded queue, and a
 //! burst of approvals coalesces into at most two passes.
 
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use engramma_core::embed::Embedder;
@@ -28,6 +30,17 @@ pub(super) type EmbedderLoader =
 struct PassState {
     running: bool,
     again: bool,
+}
+
+/// What `<root>/config.json` says about the embedder before any weights are
+/// loaded.
+enum StartupConfig {
+    /// No embedder configured.
+    None,
+    /// Full model id resolved without loading weights.
+    Known(String),
+    /// Injected test loader or unreadable/unresolvable config.
+    Unknown,
 }
 
 /// Lazily loaded embedder and single-flight background worker bound to a
@@ -81,6 +94,19 @@ impl BackgroundEmbed {
     /// a pass is already running, marks `again` so the running worker makes
     /// one follow-up pass when it finishes.
     pub(super) fn schedule(self: &Arc<Self>) {
+        self.enqueue(false);
+    }
+
+    /// Schedule the startup catch-up check in the background.
+    ///
+    /// Checks on a blocking thread whether an embedder is configured and
+    /// whether the cell has pending notes for the target model BEFORE loading
+    /// the embedder; when nothing waits, the model is never loaded.
+    pub(super) fn schedule_startup(self: &Arc<Self>) {
+        self.enqueue(true);
+    }
+
+    fn enqueue(self: &Arc<Self>, startup: bool) {
         if matches!(self.embedder.get(), Some(None)) {
             return;
         }
@@ -100,7 +126,7 @@ impl BackgroundEmbed {
         };
         if should_spawn {
             let this = Arc::clone(self);
-            tokio::task::spawn_blocking(move || this.run_loop());
+            tokio::task::spawn_blocking(move || this.run_loop(startup));
         }
     }
 
@@ -130,7 +156,7 @@ impl BackgroundEmbed {
     }
 
     /// Single-flight worker loop running on a blocking thread.
-    fn run_loop(&self) {
+    fn run_loop(&self, mut check_pending_first: bool) {
         struct ResetOnPanic<'a>(&'a Mutex<PassState>);
         impl Drop for ResetOnPanic<'_> {
             fn drop(&mut self) {
@@ -145,6 +171,17 @@ impl BackgroundEmbed {
         let panic_guard = ResetOnPanic(&self.pass);
 
         loop {
+            if check_pending_first {
+                check_pending_first = false;
+                if !self.has_startup_work() {
+                    if self.finish_or_continue() {
+                        continue;
+                    }
+                    std::mem::forget(panic_guard);
+                    return;
+                }
+            }
+
             let more_remaining = self.run_one_pass();
             if more_remaining {
                 // Another batch of pending notes remains (> WRITE_EMBED_BATCH
@@ -163,6 +200,63 @@ impl BackgroundEmbed {
                 std::mem::forget(panic_guard);
                 return;
             }
+        }
+    }
+
+    /// Whether startup catch-up actually has work to do. Runs on a blocking
+    /// thread and checks config + `Cell::pending_embeddings()` without loading
+    /// the model weights.
+    fn has_startup_work(&self) -> bool {
+        let configured_model = match self.startup_config_model() {
+            StartupConfig::None => return false,
+            StartupConfig::Known(id) => Some(id),
+            StartupConfig::Unknown => None,
+        };
+        let target = match target_model(&self.cell) {
+            Ok(Some(t)) => t,
+            Ok(None) => return false,
+            Err(e) => {
+                eprintln!("engramma serve: embed after a write: {e}");
+                return false;
+            }
+        };
+        if let Some(id) = configured_model
+            && id != target.model
+        {
+            return false;
+        }
+        match self.cell.pending_embeddings() {
+            Ok(n) => n > 0,
+            Err(e) => {
+                eprintln!("engramma serve: embed after a write: {e}");
+                false
+            }
+        }
+    }
+
+    fn startup_config_model(&self) -> StartupConfig {
+        #[cfg(test)]
+        if self.loader.is_some() {
+            return StartupConfig::Unknown;
+        }
+        match engramma_embed::config::load_config(&self.root) {
+            Ok(None) => {
+                let _ = self.embedder.set(None);
+                StartupConfig::None
+            }
+            Ok(Some(cfg)) => match cfg.kind.as_str() {
+                "http" => StartupConfig::Known(format!("http:{}", cfg.model)),
+                "ollama" => StartupConfig::Known(format!("ollama:{}", cfg.model)),
+                "builtin" => match engramma_embed::spec::resolve(
+                    &engramma_embed::spec::model_root(),
+                    &cfg.model,
+                ) {
+                    Ok((spec, _)) => StartupConfig::Known(spec.model_id()),
+                    Err(_) => StartupConfig::Unknown,
+                },
+                _ => StartupConfig::Unknown,
+            },
+            Err(_) => StartupConfig::Unknown,
         }
     }
 

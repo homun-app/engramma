@@ -2450,3 +2450,69 @@ async fn missing_config_json_loads_nothing_and_returns_ok() {
     );
     assert_eq!(vector_count(server.cell(), "fake@1"), 0);
 }
+
+#[tokio::test]
+async fn startup_catches_up_pending_notes_in_background() {
+    let (fake, calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let a = put(&server, &note("Claudio lives in Milan.", &[]));
+    let b = put(&server, &note("Gaia works in Turin.", &[]));
+    let c = put(&server, &note("Orion rises in winter.", &[]));
+    assert_eq!(vector_count(server.cell(), "fake@1"), 0);
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    server.state.embed.schedule_startup();
+
+    wait_until("startup catch-up embeds all 3 pending notes", || {
+        vector_count(server.cell(), "fake@1") == 3 && server.state.embed.is_idle()
+    })
+    .await;
+
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(server.cell().pending_embeddings().unwrap(/* t */), 0);
+    for (id, body) in [
+        (a, "Claudio lives in Milan."),
+        (b, "Gaia works in Turin."),
+        (c, "Orion rises in winter."),
+    ] {
+        let want = engramma_core::embed::note_hash("fake@1", None, body);
+        assert_eq!(
+            stored_note_hash(server.cell(), "fake@1", &id).as_deref(),
+            Some(want.as_str())
+        );
+    }
+    let models = server.cell().models().unwrap(/* t */);
+    assert_eq!(models[0].state, engramma_core::ModelState::Ready);
+}
+
+#[tokio::test]
+async fn startup_without_pending_notes_never_loads_embedder() {
+    let (fake, calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake.clone());
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    put(&server, &note("Claudio already has a vector.", &[]));
+    put(&server, &note("Gaia already has a vector.", &[]));
+    // Pre-embed before startup so nothing waits.
+    server.cell().embed_pending(fake.as_ref(), 512).unwrap(/* t */);
+    calls.store(0, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(server.cell().pending_embeddings().unwrap(/* t */), 0);
+
+    // `schedule_startup` flips `running = true` synchronously before spawning,
+    // so waiting for `is_idle()` guarantees the startup check ran to completion.
+    server.state.embed.schedule_startup();
+    wait_until("startup check finished", || server.state.embed.is_idle()).await;
+
+    assert_eq!(
+        loads.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "embedder must NOT be loaded at startup when nothing is pending"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(!server.state.embed.is_initialized());
+}

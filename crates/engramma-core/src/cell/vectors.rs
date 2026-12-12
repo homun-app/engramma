@@ -957,4 +957,40 @@ mod tests {
         assert_eq!(second.remaining, 0);
         assert_eq!(second.promoted.as_deref(), Some("fake@1"));
     }
+
+    #[test]
+    fn pending_embeddings_counts_missing_and_stale_without_an_embedder() {
+        let (_d, cell, notes) = cell_with_notes();
+        // No target model yet → 0 pending.
+        assert_eq!(cell.pending_embeddings().unwrap(/* test-only */), 0);
+
+        cell.add_model("fake@1", 8).unwrap(/* test-only */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* test-only */), 5);
+
+        let e = FakeEmbedder {
+            id: "fake@1".into(),
+            dim: 8,
+        };
+        cell.embed_pending(&e, 3).unwrap(/* test-only */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* test-only */), 2);
+
+        cell.embed_pending(&e, 100).unwrap(/* test-only */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* test-only */), 0);
+
+        // Editing a note makes it stale → pending count goes back to 1.
+        cell.patch_note(
+            &notes[0].id,
+            &crate::cell::NotePatch {
+                body: Some("new body".into()),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap(/* test-only */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* test-only */), 1);
+
+        // Deleting it removes it from the living set → 0 pending again.
+        cell.delete_note(&notes[0].id, "t").unwrap(/* test-only */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* test-only */), 0);
+    }
 }
