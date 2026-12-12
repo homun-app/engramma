@@ -1577,6 +1577,7 @@ dependencies = [
  "engramma-vault",
  "iroh",
  "libc",
+ "libmimalloc-sys",
  "mimalloc",
  "reqwest",
  "ring",

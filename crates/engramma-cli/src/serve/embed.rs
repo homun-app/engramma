@@ -433,12 +433,17 @@ impl BackgroundEmbed {
             }
         };
         // Drop the model weights outside the mutex and off the async executor
-        // thread so freeing large buffers never stalls HTTP handling.
+        // thread so freeing large buffers never stalls HTTP handling, then ask
+        // the allocator (mimalloc on macOS) to return freed pages to the OS.
         if let Some(embedder) = dropped {
             if let Ok(rt) = tokio::runtime::Handle::try_current() {
-                rt.spawn_blocking(move || drop(embedder));
+                rt.spawn_blocking(move || {
+                    drop(embedder);
+                    crate::alloc::return_free_memory();
+                });
             } else {
                 drop(embedder);
+                crate::alloc::return_free_memory();
             }
         }
     }

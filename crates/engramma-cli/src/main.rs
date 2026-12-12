@@ -3,6 +3,7 @@
 //! `engramma`: the command line. Layout of a data root:
 //! `<root>/cells/<name>.sqlite` (default root: `~/.engramma`).
 
+mod alloc;
 mod connect;
 mod embedding;
 mod grantscli;
