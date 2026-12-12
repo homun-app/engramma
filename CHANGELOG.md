@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.5-beta.1] - 2026-12-12
+
+For the beta developers — **you decide in the chat, and the app is always
+there**: a memory that `setup` or `connect` opens now asks you in the chat
+before it keeps anything (`write: confirm`), where the assistant can ask;
+one that can't leaves it in the Queue. `engramma service` keeps the app's
+server running in the background — a LaunchAgent on macOS, a `systemd
+--user` unit on Linux — so the app is one click away without a terminal
+open, and `setup` offers it. The data format, the sync rules (`sync/13`),
+the MCP tools and the binding's API are those of 0.7.4-beta.1.
+
 ### Added
 
 - **The app links to the docs.** At the foot of the side bar, «Docs» opens
@@ -69,6 +80,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `docs/mcp.md` gives `policy set` its `--cell`, `docs/windows.md` installs
   with the setup, and the README says how to uninstall and where the
   guided docs are. `engramma self --help` names uninstall too.
+
+sync-rules: 13
 
 ## [0.7.4-beta.1] - 2026-12-11
 
