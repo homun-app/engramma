@@ -1,30 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Lazy embedder holder for `engramma serve`.
+//! Lazy background embedder for `engramma serve`.
 //!
 //! `serve` often stays alive all day as a background service: a user who
 //! reads or never accepts a proposal must not pay the RAM of loading the
 //! embedding model. The embedder is therefore loaded lazily on first use
 //! inside a blocking thread (`OnceLock`), never on the async runtime.
+//!
+//! At most one embedding pass runs at a time. Any write that arrives while
+//! a pass is in flight sets a single `again` flag so the worker runs one
+//! follow-up pass when the current one finishes: no unbounded queue, and a
+//! burst of approvals coalesces into at most two passes.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use engramma_core::Cell;
-#[cfg(test)]
-use engramma_core::EmbedError;
 use engramma_core::embed::Embedder;
+use engramma_core::{Cell, EmbedError};
+
+use crate::embedding::{WRITE_EMBED_BATCH, embed_pending_if_target, target_model};
 
 #[cfg(test)]
 pub(super) type EmbedderLoader =
     Arc<dyn Fn(&Path) -> Result<Option<Arc<dyn Embedder>>, EmbedError> + Send + Sync>;
 
-/// Lazily loaded embedder bound to a server's root and cell.
+/// Coalescing state for the single-flight background worker.
+struct PassState {
+    running: bool,
+    again: bool,
+}
+
+/// Lazily loaded embedder and single-flight background worker bound to a
+/// server's root and cell.
 pub(super) struct BackgroundEmbed {
     root: PathBuf,
-    #[allow(dead_code)]
     cell: Cell,
     embedder: OnceLock<Option<Arc<dyn Embedder>>>,
+    pass: Mutex<PassState>,
     #[cfg(test)]
     loader: Option<EmbedderLoader>,
 }
@@ -37,6 +49,10 @@ impl BackgroundEmbed {
             root,
             cell,
             embedder: OnceLock::new(),
+            pass: Mutex::new(PassState {
+                running: false,
+                again: false,
+            }),
             #[cfg(test)]
             loader: None,
         })
@@ -50,12 +66,45 @@ impl BackgroundEmbed {
             root,
             cell,
             embedder: OnceLock::new(),
+            pass: Mutex::new(PassState {
+                running: false,
+                again: false,
+            }),
             loader: Some(loader),
         })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn load_embedder(&self) -> Result<Option<Arc<dyn Embedder>>, engramma_core::EmbedError> {
+    /// Schedule a background embedding pass after a write.
+    ///
+    /// Never blocks the caller and never awaits: returns immediately so the
+    /// HTTP response never waits for vector calculation or model loading. If
+    /// a pass is already running, marks `again` so the running worker makes
+    /// one follow-up pass when it finishes.
+    pub(super) fn schedule(self: &Arc<Self>) {
+        if matches!(self.embedder.get(), Some(None)) {
+            return;
+        }
+        let should_spawn = {
+            let mut guard = match self.pass.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if guard.running {
+                guard.again = true;
+                false
+            } else {
+                guard.running = true;
+                guard.again = false;
+                true
+            }
+        };
+        if should_spawn {
+            let this = Arc::clone(self);
+            tokio::task::spawn_blocking(move || this.run_loop());
+        }
+    }
+
+    fn load_embedder(&self) -> Result<Option<Arc<dyn Embedder>>, EmbedError> {
         #[cfg(test)]
         if let Some(loader) = &self.loader {
             return loader(&self.root);
@@ -67,7 +116,6 @@ impl BackgroundEmbed {
     ///
     /// Must only be called from a blocking thread, never directly on the
     /// async runtime.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn get_or_load(&self) -> Option<&Arc<dyn Embedder>> {
         self.embedder
             .get_or_init(|| match self.load_embedder() {
@@ -81,9 +129,91 @@ impl BackgroundEmbed {
             .as_ref()
     }
 
+    /// Single-flight worker loop running on a blocking thread.
+    fn run_loop(&self) {
+        struct ResetOnPanic<'a>(&'a Mutex<PassState>);
+        impl Drop for ResetOnPanic<'_> {
+            fn drop(&mut self) {
+                let mut guard = match self.0.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                guard.running = false;
+                guard.again = false;
+            }
+        }
+        let panic_guard = ResetOnPanic(&self.pass);
+
+        loop {
+            let more_remaining = self.run_one_pass();
+            if more_remaining {
+                // Another batch of pending notes remains (> WRITE_EMBED_BATCH
+                // or concurrent writes landed mid-pass). Clear `again` before
+                // starting the next pass: every write whose `schedule()` ran
+                // before this point has already committed to SQLite and will
+                // be seen by the pass we are about to start.
+                let mut guard = match self.pass.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                guard.again = false;
+                continue;
+            }
+            if !self.finish_or_continue() {
+                std::mem::forget(panic_guard);
+                return;
+            }
+        }
+    }
+
+    /// Check under `pass` whether another write arrived while the last pass
+    /// ran; if not, release the single-flight slot atomically.
+    fn finish_or_continue(&self) -> bool {
+        let mut guard = match self.pass.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.again {
+            guard.again = false;
+            true
+        } else {
+            guard.running = false;
+            false
+        }
+    }
+
+    /// Run one `embed_pending_if_target` pass. Returns `true` when more notes
+    /// still wait after progress was made (`remaining > 0 && done > 0`).
+    fn run_one_pass(&self) -> bool {
+        if self.embedder.get().is_none() && matches!(target_model(&self.cell), Ok(None)) {
+            return false;
+        }
+        let Some(embedder) = self.get_or_load() else {
+            return false;
+        };
+        match embed_pending_if_target(&self.cell, Some(embedder.as_ref()), WRITE_EMBED_BATCH) {
+            Ok(Some(report)) => report.remaining > 0 && report.done > 0,
+            Ok(None) => false,
+            Err(e) => {
+                // Never log note text; only the engine/embedder error.
+                eprintln!("engramma serve: embed after a write: {e}");
+                false
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn is_initialized(&self) -> bool {
         self.embedder.get().is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_idle(&self) -> bool {
+        let guard = match self.pass.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        !guard.running && !guard.again
     }
 }
 

@@ -194,6 +194,9 @@ async fn decide(
         })
     })
     .await?;
+    if !rejected {
+        state.embed.schedule();
+    }
     ok(&decided)
 }
 
@@ -369,11 +372,14 @@ async fn revert_one(
     })
     .await?;
     let answered = match outcome {
-        RevertOutcome::Reverted { decision, proposal } => RevertedOut {
-            outcome: "reverted",
-            decision: decision.to_string(),
-            proposal: Some(proposal.to_string()),
-        },
+        RevertOutcome::Reverted { decision, proposal } => {
+            state.embed.schedule();
+            RevertedOut {
+                outcome: "reverted",
+                decision: decision.to_string(),
+                proposal: Some(proposal.to_string()),
+            }
+        }
         RevertOutcome::Purged { decision } => RevertedOut {
             outcome: "purged",
             decision: decision.to_string(),
@@ -485,6 +491,9 @@ async fn revert_many(
         cell.revert_decisions(&filter, body.dry_run)
     })
     .await?;
+    if !body.dry_run && report.reverted > 0 {
+        state.embed.schedule();
+    }
     ok(&RevertReportOut {
         reverted: report.reverted,
         conflicts: report.conflicts,

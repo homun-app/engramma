@@ -853,4 +853,108 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(covered, 5);
     }
+
+    /// Embedding runs outside `write_lock`: a writer in the same process never
+    /// blocks while `Embedder::embed` is in flight, and a note deleted or
+    /// edited while its batch is in flight does not receive a stale or
+    /// resurrected vector.
+    #[test]
+    fn embed_pending_does_not_block_writes_and_skips_mid_flight_changes() {
+        use std::sync::{Arc, Barrier};
+
+        struct GatedEmbedder {
+            entered: Arc<Barrier>,
+            release: Arc<Barrier>,
+        }
+
+        impl Embedder for GatedEmbedder {
+            fn model_id(&self) -> &str {
+                "fake@1"
+            }
+
+            fn dim(&self) -> usize {
+                8
+            }
+
+            fn max_tokens(&self) -> usize {
+                8_192
+            }
+
+            fn embed(
+                &self,
+                texts: &[&str],
+                _kind: TextKind,
+            ) -> Result<Vec<Vec<f32>>, crate::error::EmbedError> {
+                self.entered.wait();
+                self.release.wait();
+                Ok(texts.iter().map(|_| vec![0.25_f32; 8]).collect())
+            }
+        }
+
+        let (_d, cell, notes) = cell_with_notes();
+        cell.add_model("fake@1", 8).unwrap(/* test-only */);
+
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let embedder = GatedEmbedder {
+            entered: Arc::clone(&entered),
+            release: Arc::clone(&release),
+        };
+        let cell_bg = cell.clone();
+        let bg = std::thread::spawn(move || cell_bg.embed_pending(&embedder, 100));
+
+        // Wait until `embed_pending` is inside `Embedder::embed`.
+        entered.wait();
+
+        // Concurrent writes MUST succeed immediately without blocking on embedding:
+        // delete note 0, edit note 1, and add a new note 9.
+        cell.delete_note(&notes[0].id, "t").unwrap(/* test-only */);
+        cell.patch_note(
+            &notes[1].id,
+            &crate::cell::NotePatch {
+                body: Some("updated while embedding".into()),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap(/* test-only */);
+        let extra = note(9, "arrived while embedding");
+        cell.put_note(&extra, "t").unwrap(/* test-only */);
+
+        release.wait();
+        let report = bg.join().unwrap(/* test-only */).unwrap(/* test-only */);
+        // Notes 2, 3, 4 committed; note 0 (deleted) and note 1 (edited) skipped.
+        assert_eq!(report.done, 3);
+        // Remaining: edited note 1 + newly added note 9.
+        assert_eq!(report.remaining, 2);
+        assert!(report.promoted.is_none(), "not yet 100% covered");
+
+        // Deleted note 0 must have NO vector.
+        let deleted_vecs = cell
+            .debug_column(&format!(
+                "SELECT CAST(COUNT(*) AS TEXT) FROM note_vectors WHERE note_id = '{}'",
+                notes[0].id
+            ))
+            .unwrap(/* test-only */);
+        assert_eq!(deleted_vecs, vec!["0"]);
+
+        // Edited note 1 must have NO stale vector yet.
+        let edited_vecs = cell
+            .debug_column(&format!(
+                "SELECT CAST(COUNT(*) AS TEXT) FROM note_vectors WHERE note_id = '{}'",
+                notes[1].id
+            ))
+            .unwrap(/* test-only */);
+        assert_eq!(edited_vecs, vec!["0"]);
+
+        // Next pass finishes note 1 and note 9 and promotes the model.
+        let fast = FakeEmbedder {
+            id: "fake@1".into(),
+            dim: 8,
+        };
+        let second = cell.embed_pending(&fast, 100).unwrap(/* test-only */);
+        assert_eq!(second.done, 2);
+        assert_eq!(second.remaining, 0);
+        assert_eq!(second.promoted.as_deref(), Some("fake@1"));
+    }
 }

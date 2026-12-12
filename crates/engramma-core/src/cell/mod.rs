@@ -828,6 +828,7 @@ pub struct Cell {
     path: PathBuf,
     pub(crate) inner: Arc<Mutex<Inner>>,
     write_lock: Arc<Mutex<()>>,
+    embed_lock: Arc<Mutex<()>>,
 }
 
 fn per_cell_lock(path: &Path) -> Arc<Mutex<()>> {
@@ -835,6 +836,15 @@ fn per_cell_lock(path: &Path) -> Arc<Mutex<()>> {
     let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     map.lock()
         .map_err(|_| CellError::Db("cell lock registry poisoned".into()))
+        .map(|mut m| m.entry(path.to_path_buf()).or_default().clone())
+        .unwrap_or_else(|_| Arc::new(Mutex::new(())))
+}
+
+fn per_cell_embed_lock(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    map.lock()
+        .map_err(|_| CellError::Db("cell embed lock registry poisoned".into()))
         .map(|mut m| m.entry(path.to_path_buf()).or_default().clone())
         .unwrap_or_else(|_| Arc::new(Mutex::new(())))
 }
@@ -1325,6 +1335,7 @@ impl Cell {
                 cell_name,
             })),
             write_lock: per_cell_lock(path),
+            embed_lock: per_cell_embed_lock(path),
         };
         // v0.6.22: a writer owes the cell the rules of this engine
         if catch_up {
@@ -3018,13 +3029,17 @@ impl Cell {
                 promoted: None,
             });
         }
-        let _guard = self
-            .write_lock
+        // Serialize concurrent embedding passes per cell without holding
+        // `write_lock` across model inference: normal writers (`decide`,
+        // `put_note`, `restore`, …) never wait on embedding. Lock order is
+        // always `embed_lock` → `write_lock` → `inner`.
+        let _embed_guard = self
+            .embed_lock
             .lock()
-            .map_err(|_| CellError::Db("write lock poisoned".into()))?;
+            .map_err(|_| CellError::Db("embed lock poisoned".into()))?;
         // Target model, the initial pending count (counted ONCE, then only
         // decremented — v0.2.1) and the op watermark for the mid-run delta:
-        // notes another process writes while this call runs must be picked
+        // notes another writer touches while this call runs must be picked
         // up, not lost.
         let (target, r0, start_seq) = {
             let inner = self.lock()?;
@@ -3063,6 +3078,7 @@ impl Cell {
         let mut done = 0_usize;
         let mut promoted: Option<String> = None;
         let mut remaining = r0;
+        let mut target_changed = false;
         if r0 > 0 {
             // Windows walk the table by key (`id > ?cursor`), hashing only
             // the rows of each window; embedding stays outside every lock.
@@ -3086,33 +3102,69 @@ impl Cell {
                 }
                 if !batch.is_empty() {
                     let embedded = vectors::embed_notes(embedder, &batch)?;
-                    {
+                    let committed = {
+                        let _wguard = self
+                            .write_lock
+                            .lock()
+                            .map_err(|_| CellError::Db("write lock poisoned".into()))?;
                         let mut inner = self.lock()?;
-                        let tx = inner.conn.transaction()?;
-                        let vx = vectors::VectorTx { conn: &tx };
-                        for (id, chunks) in &embedded {
-                            let note = batch
-                                .iter()
-                                .find(|n| n.id == *id)
-                                .ok_or_else(|| CellError::Db("batch mismatch".into()))?;
-                            vx.write_note_vectors(
-                                embedder.model_id(),
-                                id,
-                                note.title.as_deref(),
-                                &note.body,
-                                chunks,
-                            )?;
+                        let mut committed: Vec<&vectors::EmbeddedNote> =
+                            Vec::with_capacity(embedded.len());
+                        {
+                            let tx = inner
+                                .conn
+                                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                            let vx = vectors::VectorTx { conn: &tx };
+                            let still_target = vx
+                                .embed_target()?
+                                .is_some_and(|t| t.model == embedder.model_id());
+                            if !still_target {
+                                target_changed = true;
+                            } else {
+                                for entry in &embedded {
+                                    let (id, chunks) = entry;
+                                    let note = batch
+                                        .iter()
+                                        .find(|n| n.id == *id)
+                                        .ok_or_else(|| CellError::Db("batch mismatch".into()))?;
+                                    // Re-verify under the write lock: a note deleted,
+                                    // purged or edited while `embed_notes` ran must
+                                    // never receive a stale or resurrected vector.
+                                    let current: Option<(Option<String>, String, String)> = tx
+                                        .query_row(
+                                            "SELECT title, body, status FROM notes WHERE id = ?1",
+                                            [id.as_str()],
+                                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                                        )
+                                        .ok();
+                                    let unchanged_living =
+                                        current.is_some_and(|(title, body, status)| {
+                                            status != "deleted"
+                                                && title == note.title
+                                                && body == note.body
+                                        });
+                                    if !unchanged_living {
+                                        continue;
+                                    }
+                                    vx.write_note_vectors(
+                                        embedder.model_id(),
+                                        id,
+                                        note.title.as_deref(),
+                                        &note.body,
+                                        chunks,
+                                    )?;
+                                    committed.push(entry);
+                                }
+                                tx.commit()?;
+                            }
                         }
-                        tx.commit()?;
-                    }
-                    // This cell's own writes update the in-memory index in
-                    // place (another process's writes: `data_version`).
-                    {
-                        let mut inner = self.lock()?;
-                        if let Some(st) = &mut inner.index
+                        // This cell's own writes update the in-memory index in
+                        // place (another process's writes: `data_version`).
+                        if !target_changed
+                            && let Some(st) = &mut inner.index
                             && st.model == embedder.model_id()
                         {
-                            for (id, chunks) in &embedded {
+                            for (id, chunks) in &committed {
                                 if chunks.is_empty() {
                                     st.idx.remove(id);
                                 } else {
@@ -3127,75 +3179,58 @@ impl Cell {
                                 }
                             }
                         }
+                        committed.len()
+                    };
+                    if target_changed {
+                        break 'walk;
                     }
-                    done += embedded.len();
-                    remaining = remaining.saturating_sub(embedded.len());
+                    done += committed;
+                    remaining = remaining.saturating_sub(committed);
                 }
                 if exhausted {
                     break 'walk;
                 }
             }
         }
-        // Notes touched by another writer while this call ran: re-check their
-        // staleness and count the newly-pending ones (they may sit behind the
-        // cursor — they are reported, and the next call re-walks from the
-        // start and embeds them).
-        {
+        // Notes touched by another writer while this call ran: recount so
+        // newly added or edited notes (which may sit behind the cursor) are
+        // reported accurately without double-counting skipped edits.
+        if !target_changed {
             let inner = self.lock()?;
-            let touched: Vec<String> = {
-                let mut stmt = inner.conn.prepare(
-                    "SELECT DISTINCT note_id FROM ops WHERE seq > ?1 AND note_id IS NOT NULL",
-                )?;
-                let rows = stmt.query_map([start_seq], |r| r.get::<_, String>(0))?;
-                rows.flatten().collect()
-            };
-            if !touched.is_empty() {
-                let mut stmt = inner.conn.prepare(
-                    "SELECT n.id, n.title, n.body, v.note_hash
-                     FROM notes n
-                     LEFT JOIN note_vectors v
-                            ON v.note_id = n.id AND v.model = ?1 AND v.chunk = 0
-                     WHERE n.status != 'deleted' AND n.id = ?2",
-                )?;
-                for id in &touched {
-                    let row = stmt.query_row(rusqlite::params![embedder.model_id(), id], |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, Option<String>>(3)?,
-                        ))
-                    });
-                    if let Ok((_, title, body, stored)) = row {
-                        let fresh = stored.as_deref()
-                            == Some(
-                                crate::embed::note_hash(
-                                    embedder.model_id(),
-                                    title.as_deref(),
-                                    &body,
-                                )
-                                .as_str(),
-                            );
-                        if !fresh {
-                            remaining += 1;
-                        }
-                    }
-                }
+            let has_touched: bool = inner
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM ops WHERE seq > ?1 AND note_id IS NOT NULL)",
+                    [start_seq],
+                    |r| r.get(0),
+                )
+                .unwrap_or(false);
+            if has_touched {
+                remaining = vectors::VectorTx { conn: &inner.conn }.pending_count(&target.model)?;
             }
         }
         // Blue/green: a building model with full coverage becomes ready, the
         // old ready model retires with its vectors — one transaction. The
         // exact recount inside runs only at completion (`remaining == 0`),
         // never as a per-call tax.
-        if remaining == 0 && target.state == ModelState::Building {
+        if !target_changed && remaining == 0 && target.state == ModelState::Building {
+            let _wguard = self
+                .write_lock
+                .lock()
+                .map_err(|_| CellError::Db("write lock poisoned".into()))?;
             let mut inner = self.lock()?;
             let swapped = {
-                let vx = vectors::VectorTx { conn: &inner.conn };
-                match vx.embed_target() {
+                let tx = inner
+                    .conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let vx = vectors::VectorTx { conn: &tx };
+                let swapped = match vx.embed_target() {
                     Ok(Some(t)) if t.model == target.model => vx.promote_if_complete(&t.model)?,
                     Ok(_) => None,
                     Err(e) => return Err(e),
-                }
+                };
+                tx.commit()?;
+                swapped
             };
             if let Some(p) = swapped {
                 // the ready model changed: the index rebuilds on the next

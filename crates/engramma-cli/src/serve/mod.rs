@@ -133,7 +133,6 @@ pub(crate) struct State {
     /// thread that may block ([`api::blocking`]), never on the runtime.
     root: std::path::PathBuf,
     /// Lazily loaded embedder for computing vectors off the runtime.
-    #[allow(dead_code)]
     embed: Arc<embed::BackgroundEmbed>,
 }
 
