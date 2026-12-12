@@ -1169,8 +1169,11 @@ owner alone reads it, from the first byte written:
 
 ```json
 { "listen": "127.0.0.1", "port": 43110, "pid": 81234, "started_at": "2026-12-07T09:41:02.518204Z",
-  "mint_secret": "<64 hex characters>" }
+  "mint_secret": "<64 hex characters>", "version": "0.7.5" }
 ```
+
+Files written before v0.7.5 carry five keys (without `version`) and still
+read cleanly.
 
 The file is there when the line above is printed. It goes with the
 server on a clean stop — Ctrl-C or SIGTERM, exit `0`. The stop can wait
@@ -1233,3 +1236,125 @@ the computer turned off — gets a `401` at its next request and shows
 *The session has expired*, with the command. Run `engramma app` again:
 a fresh way in is printed, and the browser opens at it — on a new
 address, when no server was left to reuse.
+
+## v0.7.5: service
+
+### `engramma service install | uninstall | status`
+
+Runs `engramma serve` as a background user service — started on login,
+restarted on crash, and reused by `engramma app` so no terminal window has
+to stay open. All three subcommands honour the global `--root` and `--json`
+flags.
+
+- **Service name (one per data root).** The default root (`~/.engramma`)
+  uses `app.homun.engramma`. Any other root (via `--root` or
+  `ENGRAMMA_ROOT`) appends `.` and the first 8 lowercase hex characters of
+  the SHA-256 of its canonical path (`app.homun.engramma.<hash>`), and the
+  unit passes `--root <canonical root>` explicitly because user services do
+  not inherit shell environment variables.
+- **macOS (launchd).** Writes a LaunchAgent plist to
+  `~/Library/LaunchAgents/<label>.plist` running
+  `<binary> serve --service [--root …]` with `RunAtLoad = true`,
+  `KeepAlive = { SuccessfulExit = false }`, and logs in
+  `~/Library/Logs/Engramma/serve.log`. Managed with `launchctl bootstrap`,
+  `bootout`, `kickstart`, and `print` in `gui/<uid>`.
+- **Linux (systemd user).** Writes a user unit to
+  `~/.config/systemd/user/<label>.service` (or
+  `$XDG_CONFIG_HOME/systemd/user/<label>.service`) with `ExecStart=<binary>
+  serve --service [--root …]`, `Restart=on-failure`, and
+  `WantedBy=default.target`. Logs go to the user journal
+  (`journalctl --user -u <label>.service`). Managed with
+  `systemctl --user daemon-reload`, `enable --now`, `disable --now`, and
+  `show -p MainPID -p ActiveState`.
+- **WSL / systems without systemd.** On Linux when `/run/systemd/system` is
+  absent, `service` exits `2` with
+  `no service manager here: keep Engramma open with engramma app`.
+- **No entry URLs in logs.** The service runs `engramma serve --service`
+  (internal hidden flag): it logs only `serve: listening on <addr>
+  (service)` and never prints `/enter?token=…`. If another `serve` already
+  holds the root, it logs `serve: the root is held by pid N; the service
+  stays idle` and exits `0` so launchd/systemd does not restart it in a
+  loop.
+
+Subcommands:
+
+- **`engramma service install`**: resolves the canonical path of the
+  running binary (`current_exe()`), reinstalls if a service with the same
+  label already exists (`uninstall` then `install`), starts it, waits up to
+  5 s for `<root>/serve.json` to answer, and prints
+  `service: running · <label> · pid N`. If the binary sits inside a Cargo
+  `target/` directory, it adds a warning:
+  `this binary is a build: the service stops working if it moves`.
+- **`engramma service uninstall`**: stops, disables, and removes the
+  service unit file. If no service is installed for this root, prints
+  `service: not installed` and exits `0`.
+- **`engramma service status`**: prints whether the service is installed,
+  `running · pid <N> · port <P>` or `stopped`, the configured binary path
+  and whether it still exists on disk (warning if gone or under `target/`),
+  and the running version from `serve.json` against this binary's version.
+  Legacy five-key `serve.json` files (v0.7.4, without `version`) read
+  cleanly and show `unknown`. When the running version differs from the
+  binary on disk, prints:
+  `the service runs <v1>, the binary is <v2>: engramma app restarts it`.
+
+`ENGRAMMA_SERVICE_DIR` redirects unit files to another folder and disables
+calling `launchctl` or `systemctl` (for tests: only unit files are read,
+written, or removed).
+
+### JSON
+
+`service status --json`:
+
+```json
+{
+  "label": "app.homun.engramma",
+  "root": "/home/claudio/.engramma",
+  "installed": true,
+  "state": "running",
+  "pid": 48291,
+  "port": 43110,
+  "binary": "/home/claudio/.cargo/bin/engramma",
+  "binary_exists": true,
+  "build_binary": false,
+  "running_version": "0.7.5",
+  "binary_version": "0.7.5",
+  "version_mismatch": false
+}
+```
+
+- `state`: `"absent"`, `"stopped"`, or `"running"`.
+- `pid`, `port`: numbers while running with a live `serve.json`, else `null`.
+- `binary`, `binary_exists`: the binary path from the unit file and whether
+  it exists on disk (`null` when `installed` is `false`).
+- `build_binary`: `true` when `binary` lies inside a `target/` folder.
+- `running_version`: `version` from `serve.json`, or `null` when stopped or
+  when `serve.json` was written before v0.7.5 (human output shows `unknown`).
+- `binary_version`: version of the `engramma` binary on disk.
+- `version_mismatch`: `true` when the running `serve.json` version does not
+  match `binary_version` (including `null` from a pre-v0.7.5 file).
+
+`service install --json`:
+
+```json
+{
+  "label": "app.homun.engramma",
+  "root": "/home/claudio/.engramma",
+  "binary": "/home/claudio/.cargo/bin/engramma",
+  "installed": true,
+  "running": true,
+  "pid": 48291,
+  "port": 43110,
+  "build_binary": false
+}
+```
+
+`service uninstall --json`:
+
+```json
+{
+  "label": "app.homun.engramma",
+  "root": "/home/claudio/.engramma",
+  "uninstalled": true,
+  "was_installed": true
+}
+```
