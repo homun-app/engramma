@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Notes accepted in the app get their vector, so search finds them by meaning
+  too; the app also catches up the notes accepted before.
+
 ## [0.7.5-beta.1] - 2026-12-12
 
 For the beta developers — **you decide in the chat, and the app is always

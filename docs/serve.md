@@ -430,6 +430,29 @@ the app. Each field of the body goes on top of the document, as
 written on the cell, signed `user@app`. The policy is never changed
 from MCP, never from a tool, never from a remote page (DESIGN § 8.5).
 
+## Vectors
+
+When `<root>/config.json` configures an embedder that matches the cell's
+target model, `serve` computes note vectors **in the background**:
+
+- **After every write** that makes a note live or changes its text —
+  accepting or editing a proposal (`POST …/proposals/{id}/decision`),
+  reverting decisions when notes come back (`POST …/decisions/{op}/revert`
+  and `POST …/decisions/revert` without `dry_run`), and restoring an
+  earlier version (`POST …/notes/{id}/restore`). Rejecting a proposal
+  starts nothing.
+- **On startup**, once the port is open and `serve.json` is written, if
+  the cell still has living notes without a vector for its target model
+  (catching up notes accepted by earlier versions). When no note is
+  pending, the model is not loaded.
+
+The HTTP response never waits for embedding or for model loading. The
+embedder is loaded lazily on the first pass that actually has work to do,
+off the async runtime, and at most one pass runs at a time — concurrent
+writes fold into a single follow-up pass. An embedding error never fails
+a write: `serve` logs one line to stderr (never the text of a note) and
+the note waits for `engramma embed`.
+
 ## The limits of this phase
 
 - **One cell per server.** `serve` opens the one cell `--cell` names;
