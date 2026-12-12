@@ -27,7 +27,7 @@
 //! the trust of every other request the binary makes, and a limit on its
 //! patience.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -158,6 +158,7 @@ impl Said {
             "installer": words.and_then(|w| w.latest.installer.clone()),
             "install_prefix": null,
             "service_restarted": null,
+            "service_installed": null,
             "error": null,
             "by_hand": null,
         });
@@ -308,6 +309,15 @@ fn install(
     v["install_prefix"] = json!(result.install_prefix.to_string());
     v["service_restarted"] = json!(matches!(restarted, ServiceRestart::Restarted(_)));
     if cli.json {
+        let installed_now = if matches!(restarted, ServiceRestart::NotInstalled) {
+            matches!(
+                offer_service_after_update(&root, true),
+                Ok(crate::service::Offer::Installed(_))
+            )
+        } else {
+            false
+        };
+        v["service_installed"] = json!(installed_now);
         print_json(&v);
     } else {
         println!(
@@ -323,13 +333,97 @@ fn install(
                     "service: could not restart {label} ({why}) — run: engramma service install"
                 );
             }
-            ServiceRestart::NotInstalled => {}
+            ServiceRestart::NotInstalled => {
+                let offered = offer_service_after_update(&root, false);
+                let mut stdout = std::io::stdout();
+                let mut stderr = std::io::stderr();
+                let _ = report_offer(offered, &mut stdout, &mut stderr);
+            }
         }
         if words.sync_rules.is_some() {
             println!("{}", Words::SYNC_LINE);
         }
     }
     Ok(())
+}
+
+/// Canonical path to the binary after `self update` replaced it on disk.
+///
+/// On Linux, `std::env::current_exe()` reads `/proc/self/exe`, which gains a
+/// ` (deleted)` suffix once the installer atomically renames the new binary
+/// over the running one. Strip that suffix if needed before canonicalizing.
+fn updated_binary() -> Result<PathBuf, CliError> {
+    match crate::service::current_binary() {
+        Ok(path) => Ok(path),
+        Err(err) => {
+            #[cfg(target_os = "linux")]
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(raw) = exe.to_str()
+                && let Some(stripped) = raw.strip_suffix(" (deleted)")
+                && let Ok(canon) = std::fs::canonicalize(stripped)
+            {
+                return Ok(canon);
+            }
+            Err(err)
+        }
+    }
+}
+
+fn offer_service_after_update(root: &Path, json: bool) -> Result<crate::service::Offer, CliError> {
+    let mgr = crate::service::manager();
+    let mgr_ref = match &mgr {
+        Ok(m) => Ok(m.as_ref()),
+        Err(e) => Err(e),
+    };
+    let binary = if mgr_ref.is_ok() {
+        updated_binary()?
+    } else {
+        PathBuf::new()
+    };
+    crate::service::offer(
+        mgr_ref,
+        root,
+        crate::service::home_default_root().as_deref(),
+        &binary,
+        crate::service::default_log_path(),
+        crate::service::INSTALL_WAIT,
+        crate::service::terminal_interactive(json),
+        crate::service::Where::probe(),
+    )
+}
+
+fn report_offer(
+    offered: Result<crate::service::Offer, CliError>,
+    stdout: &mut dyn std::io::Write,
+    stderr: &mut dyn std::io::Write,
+) -> bool {
+    match offered {
+        Ok(crate::service::Offer::Installed(report)) => {
+            let _ = writeln!(
+                stdout,
+                "service: on · {} — it starts when you log in (engramma service uninstall takes it away)",
+                report.label
+            );
+            true
+        }
+        Ok(crate::service::Offer::Hinted) => {
+            let _ = writeln!(stderr, "{}", crate::service::SELF_UPDATE_HINT);
+            false
+        }
+        Ok(
+            crate::service::Offer::Declined
+            | crate::service::Offer::NotHere(_)
+            | crate::service::Offer::AlreadyInstalled,
+        ) => false,
+        Err(e) => {
+            let _ = writeln!(
+                stderr,
+                "service: could not install ({}) — run: engramma service install",
+                e.message
+            );
+            false
+        }
+    }
 }
 
 /// Outcome of restarting the background service after `self update` replaced
@@ -472,5 +566,64 @@ mod tests {
             .position(|c| matches!(c, Call::Start(l) if l == DEFAULT_LABEL))
             .expect(/* t */ "Start call");
         assert!(stop_idx < start_idx, "{calls:?}");
+    }
+
+    #[test]
+    fn report_offer_formats_installed_hinted_declined_and_not_here() {
+        use super::{Said, report_offer};
+        use crate::service::{InstallReport, Offer, SELF_UPDATE_HINT};
+
+        // Said::json includes service_installed: null before update runs.
+        let said = Said {
+            check: true,
+            receipt: Some(true),
+            installed: Some(true),
+        };
+        assert_eq!(
+            said.json(None, None)["service_installed"],
+            serde_json::Value::Null
+        );
+
+        // Installed -> stdout confirmation line, returns true.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let report = InstallReport {
+            label: DEFAULT_LABEL.into(),
+            root: PathBuf::from("/home/claudio/.engramma"),
+            binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
+            running: true,
+            pid: Some(1234),
+            port: Some(43110),
+            held_by: None,
+            build_binary: false,
+        };
+        assert!(report_offer(
+            Ok(Offer::Installed(report)),
+            &mut out,
+            &mut err
+        ));
+        assert_eq!(
+            String::from_utf8(out).unwrap(/* t */),
+            format!(
+                "service: on · {DEFAULT_LABEL} — it starts when you log in (engramma service uninstall takes it away)\n"
+            )
+        );
+        assert!(err.is_empty());
+
+        // Hinted -> one hint line on stderr, returns false.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert!(!report_offer(Ok(Offer::Hinted), &mut out, &mut err));
+        assert!(out.is_empty());
+        assert_eq!(
+            String::from_utf8(err).unwrap(/* t */),
+            format!("{SELF_UPDATE_HINT}\n")
+        );
+
+        // Declined and NotHere -> no new lines on stdout or stderr.
+        for outcome in [Offer::Declined, Offer::NotHere("CI is set".into())] {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert!(!report_offer(Ok(outcome), &mut out, &mut err));
+            assert!(out.is_empty());
+            assert!(err.is_empty());
+        }
     }
 }
