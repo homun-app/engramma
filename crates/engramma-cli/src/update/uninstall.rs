@@ -146,11 +146,33 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
 
     // 4. disconnect every assistant, whatever root its entry points at
     let other_roots = connect::other_roots(&machine, &root);
+    // their lines are gathered, then told as one step on the stream of the
+    // prompts — not printed between them by disconnect itself
+    let mut told = Vec::new();
+    let mut failed = Vec::new();
     for id in connect::client_ids() {
-        match connect::disconnect(cli, id) {
+        match connect::disconnect_into(cli, id, &mut told) {
             Ok(()) => {}
             Err(e) if e.code == 3 => {} // not on this computer
-            Err(e) => ui::warning(&format!("{id} was not disconnected"), &[e.message]),
+            Err(e) => failed.push((id, e.message)),
+        }
+    }
+    if interactive {
+        let lines = disconnect_lines(&told);
+        if lines.is_empty() {
+            ui::step("No assistant was connected", &[]);
+        } else {
+            ui::step("Disconnected", &lines);
+        }
+        for (id, why) in failed {
+            ui::warning(&format!("{id} was not disconnected"), &[why]);
+        }
+    } else {
+        for line in &told {
+            println!("{line}");
+        }
+        for (id, why) in failed {
+            eprintln!("{id} was not disconnected: {why}");
         }
     }
 
@@ -205,6 +227,19 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         println!("{done}");
     }
     binary
+}
+
+/// The lines of `disconnect`, as the lines of one step: the step's title
+/// already says "Disconnected", so the word goes from each line; the lines
+/// under a client keep their indent, so they stay under it.
+fn disconnect_lines(told: &[String]) -> Vec<String> {
+    told.iter()
+        .map(|line| {
+            line.strip_prefix("disconnected: ")
+                .unwrap_or(line)
+                .to_string()
+        })
+        .collect()
 }
 
 /// One line: a step in the terminal, a plain line otherwise.
@@ -514,7 +549,7 @@ fn ago(at: std::time::SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{CellSummary, MemorySummary, summary_lines};
+    use super::{CellSummary, MemorySummary, disconnect_lines, summary_lines};
 
     #[test]
     fn a_cell_with_three_notes_and_one_waiting_summarises_them() {
@@ -531,6 +566,23 @@ mod tests {
         let lines = summary_lines(&summary);
         assert_eq!(lines[0], "default  3 notes · 1 waiting");
         assert_eq!(lines[1], "1 MB on disk");
+    }
+
+    #[test]
+    fn the_disconnect_lines_lose_the_word_and_keep_their_indent() {
+        let told = vec![
+            "disconnected: claude-code — entry removed via `claude mcp remove`".to_string(),
+            "   ✗ hooks stay: the file is not JSON".to_string(),
+            "✗ cursor — not disconnected: read-only".to_string(),
+        ];
+        assert_eq!(
+            disconnect_lines(&told),
+            vec![
+                "claude-code — entry removed via `claude mcp remove`",
+                "   ✗ hooks stay: the file is not JSON",
+                "✗ cursor — not disconnected: read-only",
+            ]
+        );
     }
 
     #[test]

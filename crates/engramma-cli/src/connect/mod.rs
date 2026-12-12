@@ -1272,6 +1272,22 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
 /// when it has a remove, else from the file — and what its tool holds is
 /// revoked, whatever went with the entry.
 pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
+    let mut lines = Vec::new();
+    let done = disconnect_into(cli, client, &mut lines);
+    for line in &lines {
+        println!("{line}");
+    }
+    done
+}
+
+/// What `disconnect` does, with its human lines pushed to `out` instead of
+/// printed: `self uninstall` shows them as one step of its own, on the
+/// stream of its prompts. The JSON is printed as it goes, as before.
+pub fn disconnect_into(
+    cli: &crate::Cli,
+    client: &str,
+    out: &mut Vec<String>,
+) -> Result<(), CliError> {
     let Some(c) = Client::with_id(client) else {
         return Err(CliError::usage(format!(
             "unknown client `{client}`: the ids are {}",
@@ -1362,10 +1378,8 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
                     line.push_str(&format!(" (backup: {})", tilde(b, &machine)));
                 }
                 hooks_line(&mut line);
-                println!("{line} · concessions of {actor} {grants_word}");
-                for line in hooks_stay_lines() {
-                    println!("{line}");
-                }
+                out.push(format!("{line} · concessions of {actor} {grants_word}"));
+                out.extend(hooks_stay_lines());
             }
             if hooks_stay {
                 return Err(CliError::internal(format!(
@@ -1388,10 +1402,8 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
                     "disconnected: {client} — no entry found · concessions of {actor} {grants_word}"
                 );
                 hooks_line(&mut line);
-                println!("{line}");
-                for line in hooks_stay_lines() {
-                    println!("{line}");
-                }
+                out.push(line);
+                out.extend(hooks_stay_lines());
             }
             if hooks_stay {
                 return Err(CliError::internal(format!(
@@ -1412,16 +1424,14 @@ pub fn disconnect(cli: &crate::Cli, client: &str) -> Result<(), CliError> {
                 hooks_said(&mut said);
                 crate::print_json(&said);
             } else {
-                println!(
+                out.push(format!(
                     "✗ {client} — not disconnected: {} · concessions of {actor} {grants_word}",
                     f.why
-                );
+                ));
                 if let Some(by_hand) = &f.by_hand {
-                    println!("   {by_hand}");
+                    out.push(format!("   {by_hand}"));
                 }
-                for line in hooks_stay_lines() {
-                    println!("{line}");
-                }
+                out.extend(hooks_stay_lines());
             }
             Err(CliError::internal(format!(
                 "{client} was not disconnected (the line above says why)"
