@@ -185,6 +185,206 @@ fn different_text_is_not_a_duplicate() {
     assert!(matches!(out.status, ProposalStatus::Pending));
 }
 
+#[test]
+fn supersede_adding_wikilinks_is_pending_and_creates_the_entity_when_accepted() {
+    let (_d, cell) = cell();
+    let x = note("Engramma is API-first.");
+    cell.put_note(&x, "cli").unwrap(/* t */);
+    assert!(
+        cell.entities("Engramma").unwrap(/* t */).is_empty(),
+        "before the correction, Engramma is plain text and not an entity"
+    );
+
+    let out = cell
+        .propose(
+            &ProposalInput {
+                note: note("[[Engramma]] is API-first."),
+                mode: ProposalMode::Supersede(x.id),
+                client: Some("opencode".into()),
+                reason: Some("add wikilink".into()),
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(out.status, ProposalStatus::Pending);
+    let new_id = out.id.expect(/* t */ "queued proposal id");
+
+    // A second identical correction while the first sits in the queue is still
+    // refused as a duplicate of the queued proposal (which is not X).
+    let twice = cell
+        .propose(
+            &ProposalInput {
+                note: note("[[Engramma]] is API-first."),
+                mode: ProposalMode::Supersede(x.id),
+                client: None,
+                reason: None,
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(twice.status, ProposalStatus::Duplicate);
+    assert_eq!(twice.existing, Some(new_id));
+
+    // Accepting closes X with valid_to and creates the Engramma entity.
+    accept(&cell, &new_id, "user@cli");
+    let closed = cell.get(&x.id).unwrap(/* t */);
+    assert_eq!(closed.status, Status::Superseded);
+    assert!(closed.valid_to.is_some(), "X must carry valid_to once superseded");
+    let active = cell.get(&new_id).unwrap(/* t */);
+    assert_eq!(active.status, Status::Active);
+    assert_eq!(active.body, "[[Engramma]] is API-first.");
+    let entities = cell.entities("Engramma").unwrap(/* t */);
+    assert!(
+        entities.iter().any(|e| e.name == "Engramma"),
+        "expected entity Engramma, got {entities:?}"
+    );
+    let tl = cell.timeline("Engramma", false).unwrap(/* t */);
+    assert!(tl.iter().any(|h| h.note.id == new_id));
+}
+
+#[test]
+fn supersede_with_identical_trimmed_text_is_still_a_duplicate_of_target() {
+    let (_d, cell) = cell();
+    let mut x = note("Claudio works on Orion.");
+    x.title = Some("Orion".into());
+    cell.put_note(&x, "cli").unwrap(/* t */);
+
+    // Exact match: duplicate of X.
+    let mut exact = note("Claudio works on Orion.");
+    exact.title = Some("Orion".into());
+    let out = cell
+        .propose(
+            &ProposalInput {
+                note: exact,
+                mode: ProposalMode::Supersede(x.id),
+                client: None,
+                reason: None,
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(out.status, ProposalStatus::Duplicate);
+    assert_eq!(out.existing, Some(x.id));
+
+    // Differing only by leading/trailing whitespace on title and body: still duplicate of X.
+    let mut padded = note("  Claudio works on Orion. \n");
+    padded.title = Some("  Orion  ".into());
+    let out = cell
+        .propose(
+            &ProposalInput {
+                note: padded,
+                mode: ProposalMode::Supersede(x.id),
+                client: None,
+                reason: None,
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(out.status, ProposalStatus::Duplicate);
+    assert_eq!(out.existing, Some(x.id));
+}
+
+#[test]
+fn supersede_still_refuses_normalized_duplicate_of_another_active_note() {
+    let (_d, cell) = cell();
+    let x = note("Claudio lives in Milan.");
+    let y = note("Gaia leads Orion.");
+    cell.put_note(&x, "cli").unwrap(/* t */);
+    cell.put_note(&y, "cli").unwrap(/* t */);
+
+    // Superseding X with text that normalizes to ANOTHER active note Y must still
+    // be refused with existing = Y.
+    let out = cell
+        .propose(
+            &ProposalInput {
+                note: note("[[Gaia]]   leads [[Orion]]!"),
+                mode: ProposalMode::Supersede(x.id),
+                client: None,
+                reason: None,
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(out.status, ProposalStatus::Duplicate);
+    assert_eq!(out.existing, Some(y.id));
+
+    // Even when X and Y share the same normalized text, superseding X with a
+    // wikilinked form must still be caught against Y.
+    let z = note("Gaia leads Orion!");
+    cell.put_note(&z, "cli").unwrap(/* t */);
+    let out_against_twin = cell
+        .propose(
+            &ProposalInput {
+                note: note("[[Gaia]] leads [[Orion]]."),
+                mode: ProposalMode::Supersede(z.id),
+                client: None,
+                reason: None,
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(out_against_twin.status, ProposalStatus::Duplicate);
+    assert_eq!(out_against_twin.existing, Some(y.id));
+}
+
+#[test]
+fn new_proposal_with_only_wikilinks_added_remains_a_duplicate() {
+    let (_d, cell) = cell();
+    let x = note("Engramma is API-first.");
+    cell.put_note(&x, "cli").unwrap(/* t */);
+
+    let out = propose(&cell, "[[Engramma]] is API-first.");
+    assert_eq!(out.status, ProposalStatus::Duplicate);
+    assert_eq!(out.existing, Some(x.id));
+}
+
+#[test]
+fn supersede_changing_only_case_or_internal_spacing_is_pending() {
+    let (_d1, cell1) = cell();
+    let x = note("claudio works on  orion.");
+    cell1.put_note(&x, "cli").unwrap(/* t */);
+
+    // Case-only fix.
+    let case_fix = cell1
+        .propose(
+            &ProposalInput {
+                note: note("Claudio works on  orion."),
+                mode: ProposalMode::Supersede(x.id),
+                client: None,
+                reason: Some("fix capitalisation".into()),
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(case_fix.status, ProposalStatus::Pending);
+
+    // Internal-whitespace-only fix (on a separate cell so the queued case_fix
+    // does not collide in the queue).
+    let (_d2, cell2) = cell();
+    let x2 = note("Claudio works on  Orion.");
+    cell2.put_note(&x2, "cli").unwrap(/* t */);
+    let space_fix = cell2
+        .propose(
+            &ProposalInput {
+                note: note("Claudio works on Orion."),
+                mode: ProposalMode::Supersede(x2.id),
+                client: None,
+                reason: Some("remove double space".into()),
+            },
+            "mcp:opencode",
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */);
+    assert_eq!(space_fix.status, ProposalStatus::Pending);
+}
+
 // ---------------------------------------------------------------------------
 // decisions
 // ---------------------------------------------------------------------------
