@@ -231,7 +231,10 @@ fn supersede_adding_wikilinks_is_pending_and_creates_the_entity_when_accepted() 
     accept(&cell, &new_id, "user@cli");
     let closed = cell.get(&x.id).unwrap(/* t */);
     assert_eq!(closed.status, Status::Superseded);
-    assert!(closed.valid_to.is_some(), "X must carry valid_to once superseded");
+    assert!(
+        closed.valid_to.is_some(),
+        "X must carry valid_to once superseded"
+    );
     let active = cell.get(&new_id).unwrap(/* t */);
     assert_eq!(active.status, Status::Active);
     assert_eq!(active.body, "[[Engramma]] is API-first.");
