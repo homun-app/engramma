@@ -15,8 +15,16 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
 use crate::output::CliError;
 use crate::serve::discovery;
+
+/// Per-root preference file remembering whether the user declined the
+/// background service on this computer (`<root>/service.json`).
+pub(crate) const PREF_FILE: &str = "service.json";
 
 /// Base service label for the default data root (`~/.engramma`).
 pub const DEFAULT_LABEL: &str = "app.homun.engramma";
@@ -440,6 +448,8 @@ pub fn install_with(
         (false, None, None, held_by)
     };
 
+    clear_declined(root)?;
+
     Ok(InstallReport {
         label,
         root: root.to_path_buf(),
@@ -470,6 +480,7 @@ pub fn uninstall_with(
         });
     }
     mgr.uninstall(&label)?;
+    record_declined(root)?;
     Ok(UninstallReport {
         label,
         root: root.to_path_buf(),
@@ -691,6 +702,50 @@ fn short_sha256(path: &Path) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, path.as_os_str().as_bytes());
     let b = digest.as_ref();
     format!("{:02x}{:02x}{:02x}{:02x}", b[0], b[1], b[2], b[3])
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ServicePref {
+    background: String,
+    #[serde(default)]
+    at: String,
+}
+
+/// Whether the user previously declined (or uninstalled) the background
+/// service for `root`.
+///
+/// A missing, unreadable, malformed, or unrecognized `<root>/service.json`
+/// counts as "no choice yet" (`false`) and never fails.
+pub(crate) fn declined(root: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(root.join(PREF_FILE)) else {
+        return false;
+    };
+    serde_json::from_str::<ServicePref>(&text).is_ok_and(|pref| pref.background == "declined")
+}
+
+/// Record in `<root>/service.json` that the user declined the background
+/// service on this computer.
+pub(crate) fn record_declined(root: &Path) -> Result<(), CliError> {
+    let at = OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .expect("RFC 3339 writes an instant of UTC");
+    let pref = ServicePref {
+        background: "declined".to_string(),
+        at,
+    };
+    let json = serde_json::to_string(&pref)
+        .map_err(|e| CliError::internal(format!("serialize {PREF_FILE}: {e}")))?;
+    write_atomic(&root.join(PREF_FILE), &json)
+}
+
+/// Remove `<root>/service.json` if present (called when a service is installed).
+pub(crate) fn clear_declined(root: &Path) -> Result<(), CliError> {
+    let path = root.join(PREF_FILE);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CliError::internal(format!("{}: {e}", path.display()))),
+    }
 }
 
 /// Write a unit file atomically via a temporary sibling in the same directory.
@@ -1468,5 +1523,87 @@ mod tests {
         assert_eq!(status2.to_json()["held_by"], holder);
 
         drop(listener);
+    }
+
+    #[test]
+    fn declined_preference_roundtrip_and_broken_files() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let pref = root.join(PREF_FILE);
+
+        // Missing file -> not declined.
+        assert!(!declined(&root));
+
+        // Recording writes {"background":"declined","at":"<RFC 3339>"} atomically.
+        record_declined(&root).unwrap(/* t */);
+        assert!(declined(&root));
+        let text = std::fs::read_to_string(&pref).unwrap(/* t */);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap(/* t */);
+        assert_eq!(v["background"], "declined");
+        let at = v["at"].as_str().expect(/* t */ "at timestamp");
+        let parsed = OffsetDateTime::parse(at, &Rfc3339)
+            .unwrap_or_else(|e| panic!("`at` is not RFC 3339 ({e}): {at}"));
+        assert_eq!(parsed.offset(), time::UtcOffset::UTC);
+        assert_eq!(v.as_object().unwrap(/* t */).len(), 2);
+
+        // Clearing removes the file and succeeds when already absent.
+        clear_declined(&root).unwrap(/* t */);
+        assert!(!pref.exists());
+        assert!(!declined(&root));
+        clear_declined(&root).unwrap(/* t */);
+
+        // Broken JSON, empty file, wrong types, or unknown values -> not declined.
+        for bad in [
+            "",
+            "{ broken json",
+            "[]",
+            "null",
+            r#"{"at":"2026-12-12T00:00:00Z"}"#,
+            r#"{"background":"unknown","at":"2026-12-12T00:00:00Z"}"#,
+            r#"{"background":true,"at":"2026-12-12T00:00:00Z"}"#,
+        ] {
+            std::fs::write(&pref, bad).unwrap(/* t */);
+            assert!(
+                !declined(&root),
+                "bad service.json must not count as declined: {bad}"
+            );
+        }
+
+        // Even a directory at service.json does not break declined().
+        std::fs::remove_file(&pref).unwrap(/* t */);
+        std::fs::create_dir(&pref).unwrap(/* t */);
+        assert!(!declined(&root));
+    }
+
+    #[test]
+    fn uninstall_records_declined_only_when_installed_and_install_clears_it() {
+        let dir = test_dir();
+        let root = dir.path().join("home/.engramma");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        // Uninstalling when nothing is installed does NOT record a decline.
+        let absent = uninstall_with(&fake, &root, Some(&root)).unwrap(/* t */);
+        assert!(!absent.was_installed);
+        assert!(!declined(&root));
+        assert!(!root.join(PREF_FILE).exists());
+
+        // Install, then uninstall -> records declined.
+        install_with(&fake, &root, bin, Some(&root), None, Duration::from_millis(50))
+            .unwrap(/* t */);
+        assert!(!declined(&root));
+
+        let removed = uninstall_with(&fake, &root, Some(&root)).unwrap(/* t */);
+        assert!(removed.was_installed);
+        assert!(declined(&root));
+        assert!(root.join(PREF_FILE).exists());
+
+        // Re-installing clears the recorded decline.
+        install_with(&fake, &root, bin, Some(&root), None, Duration::from_millis(50))
+            .unwrap(/* t */);
+        assert!(!declined(&root));
+        assert!(!root.join(PREF_FILE).exists());
     }
 }

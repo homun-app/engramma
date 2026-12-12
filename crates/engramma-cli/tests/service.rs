@@ -345,3 +345,35 @@ fn service_status_reads_live_serve_mismatch_and_legacy_five_key_file() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn service_uninstall_records_declined_and_service_install_clears_it() {
+    let stage = Stage::new();
+    let pref = stage.home.join(".engramma/service.json");
+
+    // Uninstalling when nothing is installed does not write service.json.
+    let un0 = stage.run(&["service", "uninstall"]);
+    assert_eq!(un0.status.code(), Some(0), "{}", stderr(&un0));
+    assert!(!pref.exists(), "no decline recorded when nothing installed");
+
+    // Install, then uninstall -> writes service.json with background=declined.
+    let inst1 = stage.run(&["service", "install"]);
+    assert_eq!(inst1.status.code(), Some(0), "{}", stderr(&inst1));
+    assert!(!pref.exists());
+
+    let un1 = stage.run(&["service", "uninstall"]);
+    assert_eq!(un1.status.code(), Some(0), "{}", stderr(&un1));
+    assert!(
+        pref.exists(),
+        "uninstall of installed service writes service.json"
+    );
+    let v: Value =
+        serde_json::from_str(&std::fs::read_to_string(&pref).unwrap(/* t */)).unwrap(/* t */);
+    assert_eq!(v["background"], "declined");
+    assert!(v["at"].as_str().is_some_and(|s| !s.is_empty()), "{v}");
+
+    // Installing again clears service.json.
+    let inst2 = stage.run(&["service", "install"]);
+    assert_eq!(inst2.status.code(), Some(0), "{}", stderr(&inst2));
+    assert!(!pref.exists(), "service install clears service.json");
+}

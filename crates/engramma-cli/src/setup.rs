@@ -298,6 +298,7 @@ fn background_step(
         true
     };
     if !yes {
+        service::record_declined(root)?;
         return Ok(false);
     }
     let binary = match binary {
