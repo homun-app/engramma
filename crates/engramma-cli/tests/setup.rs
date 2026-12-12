@@ -421,9 +421,37 @@ fn setup_declining_records_service_json_and_esc_or_install_handles_it() {
     let v = read_json(&pref);
     assert_eq!(v["background"], "declined");
 
-    // Installing via `setup --yes` clears service.json.
-    m.ok(&["setup", "--yes", "--no-model"]);
-    assert!(!pref.exists(), "installing in setup clears service.json");
+    // Re-running `setup --yes` respects the recorded decline and does not
+    // install over it; re-running interactively does not ask again either.
+    let rerun = words(&m.ok(&["setup", "--yes", "--no-model"]));
+    assert!(rerun.contains("Background · off"), "{rerun}");
+    assert!(rerun.contains("Background: off"), "{rerun}");
+    assert!(
+        !m.service_unit("app.homun.engramma").exists(),
+        "setup --yes must not install after a recorded decline"
+    );
+    assert!(pref.exists(), "decline stays recorded");
+
+    // Re-running `setup` interactively does not prompt for the background service again.
+    let mut cmd_again = m.cmd();
+    cmd_again
+        .args(["setup", "--no-model"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let tty_again = pty::Pty::spawn(&mut cmd_again);
+    let (status_again, shown_again) = tty_again.finish();
+    assert!(status_again.success(), "{status_again}: {shown_again:?}");
+    assert!(
+        !shown_again.contains("Keep Engramma running in the background?"),
+        "declined choice must not prompt again in setup: {shown_again:?}"
+    );
+    assert!(shown_again.contains("Background · off"), "{shown_again:?}");
+    assert!(shown_again.contains("Background: off"), "{shown_again:?}");
+
+    // Running `engramma service install` clears service.json and installs it.
+    m.ok(&["service", "install"]);
+    assert!(!pref.exists(), "service install clears service.json");
+    assert!(m.service_unit("app.homun.engramma").exists());
 
     // 2. Pressing Esc at the background prompt does NOT write service.json.
     let m2 = Machine::new();

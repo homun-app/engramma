@@ -309,15 +309,14 @@ fn install(
     v["install_prefix"] = json!(result.install_prefix.to_string());
     v["service_restarted"] = json!(matches!(restarted, ServiceRestart::Restarted(_)));
     if cli.json {
-        let installed_now = if matches!(restarted, ServiceRestart::NotInstalled) {
-            matches!(
+        let service_installed = match &restarted {
+            ServiceRestart::Restarted(_) | ServiceRestart::Failed { .. } => true,
+            ServiceRestart::NotInstalled => matches!(
                 offer_service_after_update(&root, true),
-                Ok(crate::service::Offer::Installed(_))
-            )
-        } else {
-            false
+                Ok(crate::service::Offer::Installed(_) | crate::service::Offer::AlreadyInstalled)
+            ),
         };
-        v["service_installed"] = json!(installed_now);
+        v["service_installed"] = json!(service_installed);
         print_json(&v);
     } else {
         println!(

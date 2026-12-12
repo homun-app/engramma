@@ -466,7 +466,11 @@ pub fn install_with(
         (false, None, None, held_by)
     };
 
-    clear_declined(root)?;
+    // The remembered choice follows the service: installed, the no of before
+    // is forgotten. A preference, not a promise — when the file cannot go,
+    // the service is installed all the same (and an installed service is
+    // looked at before any remembered no).
+    let _ = clear_declined(root);
 
     Ok(InstallReport {
         label,
@@ -498,7 +502,9 @@ pub fn uninstall_with(
         });
     }
     mgr.uninstall(&label)?;
-    record_declined(root)?;
+    // Who removes it chose: remembered, so nobody asks again. Best effort —
+    // the service is gone all the same.
+    let _ = record_declined(root);
     Ok(UninstallReport {
         label,
         root: root.to_path_buf(),
@@ -902,11 +908,12 @@ where
     match confirm(OFFER_PROMPT, &help, true) {
         Ok(Some(true)) => {
             let report = install_with(mgr, root, binary, default_root, log, timeout)?;
-            clear_declined(root)?;
+            let _ = clear_declined(root);
             Ok(Offer::Installed(report))
         }
         Ok(Some(false)) => {
-            record_declined(root)?;
+            // remembered, best effort: this run is a no all the same
+            let _ = record_declined(root);
             Ok(Offer::Declined)
         }
         Ok(None) | Err(crate::ui::AskError::Interrupted) => Ok(Offer::Declined),

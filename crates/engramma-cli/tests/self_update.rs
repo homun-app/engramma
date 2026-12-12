@@ -538,7 +538,7 @@ fn self_update_restarts_installed_service_and_announces_it() {
     let v: Value = serde_json::from_slice(&out_json.stdout).unwrap(/* t */);
     assert_eq!(v["updated"], true);
     assert_eq!(v["service_restarted"], true);
-    assert_eq!(v["service_installed"], false);
+    assert_eq!(v["service_installed"], true);
 }
 
 fn host_blocks_offer() -> bool {

@@ -285,6 +285,8 @@ where
         return Ok(());
     }
 
+    // What the offer says is for stderr alone: stdout keeps the way in, and
+    // nothing else.
     match service::offer_with(
         mgr,
         root,
@@ -295,18 +297,16 @@ where
         interactive,
         where_,
         confirm,
-    )? {
-        service::Offer::Installed(report) => {
+    ) {
+        Ok(service::Offer::Installed(report)) => {
             drop(cell);
-            let Ok(mgr) = mgr else {
-                return Err(CliError::internal(
-                    "app: service installed without a service manager",
-                ));
-            };
-            if !mgr.manages_processes() {
-                let _ = writeln!(stderr, "service: installed · {}", report.label);
-                return Ok(());
+            for line in report.format_human() {
+                let _ = writeln!(stderr, "{line}");
             }
+            let Some(mgr) = mgr.ok().filter(|m| m.manages_processes()) else {
+                // file-only (`ENGRAMMA_SERVICE_DIR`): no process was started
+                return Ok(());
+            };
             let started = wait_for_started_service(mgr, &report.label, root, timeout)?;
             let serving = discovery::reuse_from(&started).ok_or_else(|| {
                 CliError::internal(format!(
@@ -318,12 +318,22 @@ where
             announce_app(&serving, no_open);
             return Ok(());
         }
-        service::Offer::AlreadyInstalled => {}
-        service::Offer::Declined | service::Offer::Hinted => {
+        Ok(service::Offer::AlreadyInstalled) => {}
+        Ok(service::Offer::Declined | service::Offer::Hinted) => {
             let _ = writeln!(stderr, "{}", service::FOREGROUND_HINT);
         }
-        service::Offer::NotHere(why) => {
+        Ok(service::Offer::NotHere(why)) => {
             let _ = writeln!(stderr, "{} — {why}", service::FOREGROUND_BASE);
+        }
+        Err(e) => {
+            // The app was asked for: a service that could not be installed
+            // is said, and does not keep the app from opening.
+            let _ = writeln!(
+                stderr,
+                "service: could not install ({}) — run: engramma service install",
+                e.message
+            );
+            let _ = writeln!(stderr, "{}", service::FOREGROUND_HINT);
         }
     }
 
@@ -879,11 +889,55 @@ mod tests {
             fake.calls().iter().any(|c| matches!(c, Call::Install(_))),
             "Install was called"
         );
+        let err_text = String::from_utf8(stderr).unwrap(/* t */);
         assert!(
-            stderr.is_empty(),
-            "no foreground warning when installed: {}",
-            String::from_utf8_lossy(&stderr)
+            err_text.contains("service: running · app.homun.engramma"),
+            "reports installed service on stderr: {err_text}"
         );
+        assert!(
+            !err_text.contains("Serving in this terminal:"),
+            "no foreground warning when installed: {err_text}"
+        );
+    }
+
+    #[test]
+    fn app_with_fake_falls_back_to_foreground_when_offer_install_fails() {
+        let r = root();
+        // Fake with manages_processes=true and no serve.json written on install ->
+        // install_with times out and returns Err; app must still open foreground serve.
+        let fake = Fake::new(test_dir().path().to_path_buf());
+        let mut stderr = Vec::new();
+        let mut fg_started = false;
+        app_with_io(
+            r.path(),
+            None,
+            true,
+            test_cell(r.path()),
+            "cell".to_string(),
+            Ok(&fake),
+            Some(r.path()),
+            test_bin(),
+            None,
+            crate::update::VERSION,
+            Duration::from_millis(40),
+            true,
+            normal_where(),
+            &mut stderr,
+            |_, _, _| Ok(Some(true)),
+            |_, _, _, _, _| {
+                fg_started = true;
+                Ok(())
+            },
+        )
+        .unwrap(/* t */);
+
+        assert!(fg_started, "foreground serve still opens if install fails");
+        let err_text = String::from_utf8(stderr).unwrap(/* t */);
+        assert!(
+            err_text.contains("service: could not install"),
+            "{err_text}"
+        );
+        assert!(err_text.contains(service::FOREGROUND_HINT), "{err_text}");
     }
 
     #[test]

@@ -986,7 +986,7 @@ update, gets a check.
   "updated": true, "receipt": true, "installed_binary": true,
   "installer": "https://github.com/homun-app/engramma/releases/download/v0.7.1/engramma-cli-installer.sh",
   "install_prefix": "/home/claudio/.cargo", "service_restarted": true,
-  "service_installed": false, "error": null, "by_hand": null }
+  "service_installed": true, "error": null, "by_hand": null }
 ```
 
 - `latest`, `tag`: `null` at the newest. `sync_rules_change`: the number the
@@ -1002,9 +1002,9 @@ update, gets a check.
 - `service_restarted`: `null` until an update runs; `true` when an
   installed background service for this root was restarted after the
   update, `false` otherwise.
-- `service_installed`: `null` until an update runs; `true` when `self
-  update` installed the background service after the update, `false`
-  otherwise.
+- `service_installed`: `null` until an update runs; `true` when a
+  background service is installed for this root after the update (whether
+  already present or installed during the update), `false` otherwise.
 - `error`, `by_hand`: when the command stopped — why, and the commands to
   run by hand (the installer of the new release; `cargo install`).
 
@@ -1106,11 +1106,15 @@ stays):
    to run later.
 6. **The background service.** If a user service manager is available
    (macOS launchd or Linux systemd user) and the service is not already
-   installed, `setup` asks `Keep Engramma running in the background?`
+   installed or previously declined in `<root>/service.json`, `setup` asks
+   `Keep Engramma running in the background?`
    (`It starts when you log in, so the app is always one click away.`,
    default yes; `--yes` installs it). Answering no records the choice in
-   `<root>/service.json` so `engramma app` and `engramma self update` will
-   not ask again; installing clears `<root>/service.json`. When the service
+   `<root>/service.json` so `setup`, `engramma app`, and `engramma self
+   update` will not ask again (and `setup --yes` will not install over it);
+   if `<root>/service.json` already records a decline, `setup` skips the
+   question and shows `Background · off` with `engramma service install` as
+   the way back. Installing clears `<root>/service.json`. When the service
    is already installed, `setup` skips the question and shows
    `Background · on`. Where no service manager is available (such as WSL
    without systemd), `setup` shows `Background · not available here` with
