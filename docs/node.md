@@ -66,7 +66,7 @@ funziona solo su una cella aperta con
 aperte della famiglia del taglio sono i test `--ignored` di
 `crates/engramma-core/tests/purge_wins_per_op.rs`), e la cella non
 cambia. La CLI fa lo stesso con
-`engramma compact --sperimentale`. La compattazione è la manutenzione di
+`engramma compact --experimental`. La compattazione è la manutenzione di
 una memoria che cresce, non una funzione dell'utente: finché i suoi
 difetti sono aperti, non sta al motore deciderla. `revertDecision` non
 è nel binding (v0.6.19), e ci resta finché una fase non decide di
@@ -757,14 +757,14 @@ const cell = await engine.cell('utente');
 //    esiste per la ricerca finché qualcuno non la conferma
 await cell.put({
   noteType: 'fact',
-  title: 'Casa di Fabio',
-  body: 'Fabio vive a [[Milano]] dal 2024.',
+  title: 'Casa di Gaia',
+  body: 'Gaia vive a [[Milano]] dal 2024.',
   tags: ['casa'],
   source: 'conversazione:2026-11-08',
   confidence: 'stated',
 });
 const deduzione = await cell.put({
-  body: 'Forse Fabio si trasferisce a Torino (voci, da verificare).',
+  body: 'Forse Gaia si trasferisce a Torino (voci, da verificare).',
   source: 'homun:bot-7:turno-42',
   confidence: 'external',
 });
@@ -772,7 +772,7 @@ const deduzione = await cell.put({
 // 2. RICHIAMO — prima si dà da fare al modello, poi si cerca
 await cell.embedPending();
 const hits = await cell.search({
-  text: 'dove abita Fabio?', k: 5, explain: true,
+  text: 'dove abita Gaia?', k: 5, explain: true,
 });
 for (const h of hits) {
   console.log(h.title, h.score, h.support, h.explain?.graph?.weight);

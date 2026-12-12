@@ -14,6 +14,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#connect-your-assistants">Connect your assistants</a> ·
   <a href="#search-by-meaning-the-granite-model">Search by meaning</a> ·
+  <a href="https://homun.app/docs/engramma/">Docs</a> ·
   <a href="docs/cli.md">Command reference</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -86,6 +87,13 @@ If the shell says `command not found`, open a new terminal: the installer
 adds `~/.cargo/bin` to your `PATH` for the shells that start after it (or
 run `~/.cargo/bin/engramma setup` this once).
 
+The two steps in one line — the short installer of homun.app runs the
+same release installer, then `engramma setup`:
+
+```sh
+curl -LsSf https://homun.app/engramma/install.sh | sh
+```
+
 That is all. Your assistants now read your memory and propose what is worth
 keeping; you decide with `engramma proposals` or on the local page
 `engramma review`. The sections below say what each step does.
@@ -127,6 +135,19 @@ engramma 0.7.5 is out (you have 0.7.4-beta.1) — run: engramma self update
 place; `engramma self update --check` only says whether there is one. The
 check is one request a day to GitHub, and it can be turned off — see
 [what Engramma sends over the network](#what-engramma-sends-over-the-network).
+
+### Uninstall
+
+```sh
+engramma self uninstall
+```
+
+It asks everything first — the plan, the search model, the memory — and
+touches nothing until the last answer. It disconnects every assistant,
+removes the model, and the binary last. **The memory stays** unless you
+say so: then it shows what would go, offers an export to
+`~/engramma-export`, and asks you to type `delete`. The details:
+[`docs/cli.md`](docs/cli.md#engramma-self-uninstall---yes---delete-memory---keep-model).
 
 ### The app
 
@@ -427,6 +448,9 @@ The details, the limits, and the test behind each line:
 
 ## Documentation
 
+- [homun.app/docs/engramma](https://homun.app/docs/engramma/) — the guided
+  documentation: install, first steps, connecting your assistants, sync
+  (the app links to it, from the foot of its side bar)
 - [`docs/cli.md`](docs/cli.md) — the full command reference
 - [`docs/serve.md`](docs/serve.md) — the local JSON API of the app (`engramma serve`, `engramma app`)
 - [`docs/mcp.md`](docs/mcp.md) — the MCP server (stdio and HTTP)

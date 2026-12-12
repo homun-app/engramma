@@ -208,9 +208,10 @@ conflitti sul corpo — ma conta come parola della sua riga, come ogni
 patch (v0.6.23: sotto il taglio una patch non dice se portava un corpo,
 e la forza di una riga non deve dipendere dal taglio). Il perdente **dell'agente** nasce in
 quarantena, nella coda delle proposte; il tetto tiene tre copie aperte
-visibili per nota. `engramma conflicts <cella>` le elenca,
-`engramma conflicts resolve <cella> <copia> --keep original|copy|merged`
-le risolve. Una lapide vince sulle modifiche che non l'avevano vista;
+visibili per nota. `engramma conflicts --cell <cella>` le elenca,
+`engramma conflicts show <cella> <copia>` ne mostra una per intero,
+`engramma conflicts resolve <copia> --keep original|copy|merged --cell <cella>`
+le risolve (`--body-file <f>` con `merged`). Una lapide vince sulle modifiche che non l'avevano vista;
 chi l'aveva vista può scrivere e la nota si riapre. La `purge` domina
 su tutto.
 
@@ -219,5 +220,3 @@ su tutto.
 - **L'istanizzazione completa di un dispositivo nuovo** viaggia oggi come coda di operazioni sigillate (più la prova di Merkle per l'era senza firma): per una cella da 10k note funziona ed è misurata, ma l'ottimizzazione dell'istantanea al taglio (il file compatatto) resta da fare.
 - **Il libro degli indirizzi vive di sessioni**: il primo contatto passa dall'abbinamento; un demone che cambia porta si raggiunge di nuovo al prossimo invito o incontro.
 - Né sicurezza dopo compromissione (una chiave d'epoca rubata apre tutta l'epoca) né segretezza in avanti per messaggio. Per i dispositivi di una sola persona, con la rotazione alla rimozione, è il compromesso giusto oggi; MLS e i suoi successori (Keyhive, DCGKA) sono la strada per la condivisione con altre persone — e ancora non sono pronti. Le scelte sono svolte nel DESIGN § 10, con le fonti.
-
-Né sicurezza dopo compromissione (una chiave d'epoca rubata apre tutta l'epoca) né segretezza in avanti per messaggio. Per i dispositivi di una sola persona, con la rotazione alla rimozione, è il compromesso giusto oggi; MLS e i suoi successori (Keyhive, DCGKA) sono la strada per la condivisione con altre persone — e ancora non sono pronti. Le scelte sono svolute nel DESIGN § 10, con le fonti.

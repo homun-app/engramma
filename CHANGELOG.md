@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **The app links to the docs.** At the foot of the side bar, «Docs» opens
+  the page of homun.app that explains the section in view — the
+  assistants `connect`, the devices `sync`, the updates `install` — in the
+  language in use, in a tab of its own (`noopener noreferrer`).
+
+### Fixed
+
+- **The docs match the `--help` of 0.7.4-beta.1.** `docs/cli.md` gains the
+  options it did not name (`add`/`import --no-embed`, `history --diff`,
+  `cell drop --reason`, `proposals --state/--by`, `proposals accept --edit`,
+  `proposals reject --reason`, `grants revoke/answer --note`), says that
+  `vault sync` and `vault watch` want their folder, and describes the short
+  installer of homun.app that ends in `engramma setup`. `docs/sync.md`
+  spells `conflicts` and `conflicts resolve` as the binary takes them,
+  `docs/mcp.md` gives `policy set` its `--cell`, `docs/windows.md` installs
+  with the setup, and the README says how to uninstall and where the
+  guided docs are. `engramma self --help` names uninstall too.
+
 ## [0.7.4-beta.1] - 2026-12-11
 
 For the beta developers — **a guided first run, and a clean way out**:
