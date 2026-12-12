@@ -704,6 +704,13 @@ fn a_proposal_lands_in_the_queue_and_a_duplicate_is_refused() {
         instructions.contains("mcp:claude-desktop"),
         "{instructions}"
     );
+    assert!(
+        instructions.contains(
+            "- name people, projects and places as [[Name]] (for example [[Gaia]], [[Orion]]): \
+             the link puts the note in the graph that timeline and neighbors read;\n"
+        ),
+        "{instructions}"
+    );
     // and where a «remember» goes: the same the hook of Claude Code says,
     // a bullet like the others — it begins lowercase
     assert!(
