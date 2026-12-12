@@ -701,9 +701,13 @@ What happens, in order:
    others go on.
 
 Run again, `connect` changes nothing and says «already connected · up to
-date». It never changes a cell's policy: a cell with `write: off` (the
-default of a new cell) refuses proposals, and the last line says so with
-the command that opens it.
+date». When `connect` creates a new data root (and `--no-propose` is not
+set), it opens `default` to proposals with `write: confirm` (asked in the
+chat). On a data root that already existed, `--yes` never changes a cell's
+policy — a cell with `write: off` refuses proposals and the last line says
+the command that opens it — while on a terminal `connect` asks before
+opening a closed cell with `write: confirm`. A cell that already has a
+policy other than `off` (such as `propose` or `auto`) is never changed.
 
 The summary says, for each client, whether it is connected, how (the CLI,
 or the file — with the path of the copy), and whether the app wants a
@@ -853,8 +857,8 @@ without a terminal (the plan: `result` is `planned`):
 - `result`: `done`, `up-to-date`, `failed` (tried, and it did not go),
   `refused` (connect would not touch the file), `planned`, `left-alone`
   (its replacement was declined), `not-selected`.
-- `policy`: the cells whose policy is `off`, when the assistants may
-  propose.
+- `policy`: the cells whose policy is `off`, or that `connect` opened
+  (`confirm`) in this run, when the assistants may propose.
 - `before`: the entry as it was — a local server's `command` and `args`,
   or what sat under the name. `error` and `by_hand` when it did not go;
   `asked`: the cells the tool asked for, under «gestisci i permessi».
@@ -1054,21 +1058,34 @@ The steps, in order, each complete in itself (interrupted, what is done
 stays):
 
 1. **The memory.** If the data root is not there, `setup` creates it as
-   `engramma init` does and opens the `default` cell to proposals; it says
-   `Your memory · ~/.engramma  (new)`. If it is there: `(<N> notes)`.
+   `engramma init` does and opens the `default` cell to proposals with
+   `write: confirm` (asked in the chat); it says
+   `Your memory · ~/.engramma  (new)`. If it is there: `(<N> notes)`, and
+   if `default` is still closed (`write: off`), `setup` opens it with
+   `write: confirm`. A cell that already has another policy is never
+   changed.
 2. **The assistants.** The engine of `connect` (detection, plan, write,
    verify) with the same list; the assistants already connected sit in an
    `Already connected` step before the list, and submitting the list is
    the confirmation.
 3. **The hooks of Claude Code**, only when Claude Code is connected and the
    two hooks are not there: `Claude Code: add the two hooks?`.
-4. **The model**, only when the cell has no `Ready` model and it is not
+4. **Decisions**, only when `setup` opened `default` in step 1: asks
+   `Where do you decide what your assistants want to remember?` with three
+   choices — **In the chat** (`write: confirm`, recommended and default
+   with `--yes`), **In the Queue** (`write: propose`), or **A reviewer**
+   (keeps `write: confirm` and prints `engramma policy set write=auto
+   reviewer=…`; the reviewer is not configured in `setup`). When `default`
+   already had a policy, `setup` skips the question and shows
+   `Decisions · <write>`.
+5. **The model**, only when the cell has no `Ready` model and it is not
    skipped: `Download the search model? (~<MB> MB, once)`. Yes downloads
    `granite-embedding-97m-multilingual-r2` (pinned revision, sha256-verified)
    and runs the same operation as `engramma model use`. No says the command
    to run later.
-5. **The summary**: `Connected N · hooks on|off · model ready|not
-   downloaded`, who to restart, and `Try: engramma app`.
+6. **The summary**: `Connected N · hooks on|off · model ready|not
+   downloaded`, one line per connected assistant saying whether it asks in
+   the chat or waits in the Queue, who to restart, and `Try: engramma app`.
 
 `--yes` takes the defaults without asking; `--no-model` skips the model.
 Without a terminal and without `--yes`, `setup` prints the steps it would

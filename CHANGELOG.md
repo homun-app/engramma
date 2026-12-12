@@ -12,6 +12,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the page of homun.app that explains the section in view — the
   assistants `connect`, the devices `sync`, the updates `install` — in the
   language in use, in a tab of its own (`noopener noreferrer`).
+- **`engramma setup`: choose where to decide proposals.** When `setup`
+  opens a new or closed `default` cell, it now asks where to decide
+  proposals (`In the chat` → `confirm`, `In the Queue` → `propose`, or
+  `A reviewer` → `confirm` with the `engramma policy set` command;
+  `--yes` picks `In the chat`). Cells that already have a policy skip the
+  question and show `Decisions · <write>`. The final summary lists each
+  connected assistant with whether it asks in the chat or waits in the
+  Queue.
+
+### Changed
+
+- **Chat confirmation (`write: confirm`) is the default for newly opened
+  cells.** `engramma connect` and `engramma setup` now open new or closed
+  cells with `write: confirm` instead of `write: propose`, so clients that
+  support MCP elicitation ask directly in the chat and others fall back to
+  the Queue. Existing policies (such as `propose`) are never changed.
 
 ### Fixed
 
