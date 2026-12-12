@@ -48,6 +48,19 @@
 # (v0.6.16 measured the JS contract miss the 25-minute cap exactly that
 # way). Every blocking job must fit its timeout-minutes cold.
 
+# v0.7.6: a pull request runs the Linux arm64 gate alone — rustfmt,
+# clippy, cargo deny, the app job, the suite and the JS contract, all on
+# ubuntu-24.04-arm. The macOS runner and the x86_64 suite (with its `warm`
+# job) run where a release is decided: on the release PR (a head branch
+# `release/*`), on every push to `main` (so a merge that breaks macOS is
+# seen before the release, not at it), and on workflow_dispatch. Why: the
+# PR's signal waits for its slowest job, the full matrix costs six suites
+# per PR, and the macOS side is the one the developer runs locally before
+# opening the PR. No required check names a macOS job (the rulesets of
+# `main` protect only against deletion and force pushes), so a skipped
+# job never blocks a merge. One condition says "full matrix" everywhere:
+#   github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
+
 name: ci
 
 # a change that only touches the docs (docs/, the .md files at the root)
@@ -120,9 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04-arm
-          - os: macos-latest
+        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -141,6 +152,7 @@ jobs:
   # every test binary already green). This job never runs a test.
   warm:
     name: build the test binaries (ubuntu-latest)
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -156,11 +168,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # ubuntu-24.04-arm is the Linux gate (what scripts/linux.sh ran in
-          # Docker, on the runner now)
-          - os: ubuntu-24.04-arm
-          - os: macos-latest
+        # ubuntu-24.04-arm is the Linux gate (what scripts/linux.sh ran in
+        # Docker, on the runner now); macOS joins it outside the PRs
+        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     # 40, not 25: the suite alone measured 22-24 min on the macOS runner
     # with a warm cache (45509102496) and 17 min on another day — and cold
@@ -193,6 +203,7 @@ jobs:
   test-x86:
     name: test (ubuntu-latest)
     needs: warm
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ubuntu-latest
     # cold this job builds the test binaries itself (warm's cache does not
     # reach a cache-less run): the first cold run of v0.6.15 missed the
@@ -224,9 +235,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04-arm
-          - os: macos-latest
+        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:

@@ -15,8 +15,34 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
 use crate::output::CliError;
 use crate::serve::discovery;
+
+/// Per-root preference file remembering whether the user declined the
+/// background service on this computer (`<root>/service.json`).
+pub(crate) const PREF_FILE: &str = "service.json";
+
+/// Prompt shown when offering to install the background user service.
+pub(crate) const OFFER_PROMPT: &str = "Keep Engramma running in the background?";
+
+/// Help line under [`OFFER_PROMPT`].
+pub(crate) const OFFER_HELP: &str = "It starts when you log in, so the app is always one click away. engramma service uninstall takes it away.";
+
+/// Stderr prefix printed when `engramma app` serves in the foreground terminal.
+pub(crate) const FOREGROUND_BASE: &str = "Serving in this terminal: closing it stops the app.";
+
+/// Stderr line printed by `engramma app` when serving in the terminal while a
+/// service manager is available.
+pub(crate) const FOREGROUND_HINT: &str = "Serving in this terminal: closing it stops the app. Run engramma service install to keep it in the background.";
+
+/// Stderr hint printed by non-interactive `engramma self update` when no
+/// background service is installed and none was declined.
+pub(crate) const SELF_UPDATE_HINT: &str =
+    "Run engramma service install to keep Engramma running in the background.";
 
 /// Base service label for the default data root (`~/.engramma`).
 pub const DEFAULT_LABEL: &str = "app.homun.engramma";
@@ -440,6 +466,12 @@ pub fn install_with(
         (false, None, None, held_by)
     };
 
+    // The remembered choice follows the service: installed, the no of before
+    // is forgotten. A preference, not a promise — when the file cannot go,
+    // the service is installed all the same (and an installed service is
+    // looked at before any remembered no).
+    let _ = clear_declined(root);
+
     Ok(InstallReport {
         label,
         root: root.to_path_buf(),
@@ -470,6 +502,9 @@ pub fn uninstall_with(
         });
     }
     mgr.uninstall(&label)?;
+    // Who removes it chose: remembered, so nobody asks again. Best effort —
+    // the service is gone all the same.
+    let _ = record_declined(root);
     Ok(UninstallReport {
         label,
         root: root.to_path_buf(),
@@ -693,6 +728,200 @@ fn short_sha256(path: &Path) -> String {
     format!("{:02x}{:02x}{:02x}{:02x}", b[0], b[1], b[2], b[3])
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct ServicePref {
+    background: String,
+    #[serde(default)]
+    at: String,
+}
+
+/// Whether the user previously declined (or uninstalled) the background
+/// service for `root`.
+///
+/// A missing, unreadable, malformed, or unrecognized `<root>/service.json`
+/// counts as "no choice yet" (`false`) and never fails.
+pub(crate) fn declined(root: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(root.join(PREF_FILE)) else {
+        return false;
+    };
+    serde_json::from_str::<ServicePref>(&text).is_ok_and(|pref| pref.background == "declined")
+}
+
+/// Record in `<root>/service.json` that the user declined the background
+/// service on this computer.
+pub(crate) fn record_declined(root: &Path) -> Result<(), CliError> {
+    let at = OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .expect("RFC 3339 writes an instant of UTC");
+    let pref = ServicePref {
+        background: "declined".to_string(),
+        at,
+    };
+    let json = serde_json::to_string(&pref)
+        .map_err(|e| CliError::internal(format!("serialize {PREF_FILE}: {e}")))?;
+    write_atomic(&root.join(PREF_FILE), &json)
+}
+
+/// Remove `<root>/service.json` if present (called when a service is installed).
+pub(crate) fn clear_declined(root: &Path) -> Result<(), CliError> {
+    let path = root.join(PREF_FILE);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CliError::internal(format!("{}: {e}", path.display()))),
+    }
+}
+
+/// Whether stdin and stderr are both connected to a terminal and `--json` was
+/// not passed.
+pub(crate) fn terminal_interactive(json: bool) -> bool {
+    use std::io::IsTerminal as _;
+    !json && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+/// Environment conditions where the background service should not be offered
+/// automatically. Filled once via [`Where::probe`] in production code and
+/// constructed by hand in tests so no test reads the real `CI` variable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Where {
+    pub is_root: bool,
+    pub in_ci: bool,
+    pub in_container: bool,
+}
+
+impl Where {
+    /// Probe the current process environment once.
+    pub(crate) fn probe() -> Self {
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        let is_root = unsafe { libc::geteuid() == 0 };
+        let in_ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty());
+        let in_container =
+            Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists();
+        Self {
+            is_root,
+            in_ci,
+            in_container,
+        }
+    }
+
+    pub(crate) fn not_here_reason(&self) -> Option<&'static str> {
+        if self.is_root {
+            Some("running as root")
+        } else if self.in_ci {
+            Some("CI is set")
+        } else if self.in_container {
+            Some("inside a container")
+        } else {
+            None
+        }
+    }
+}
+
+/// Outcome of offering to install the background user service.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Offer {
+    Installed(InstallReport),
+    AlreadyInstalled,
+    Declined,
+    NotHere(String),
+    Hinted,
+}
+
+/// Offer to install the background user service from a single entry point
+/// (`app`, `self update`), parameterized so tests can substitute [`Fake`] and
+/// a hand-built [`Where`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn offer(
+    mgr: Result<&dyn Manager, &CliError>,
+    root: &Path,
+    default_root: Option<&Path>,
+    binary: &Path,
+    log: Option<PathBuf>,
+    timeout: Duration,
+    interactive: bool,
+    where_: Where,
+) -> Result<Offer, CliError> {
+    offer_with(
+        mgr,
+        root,
+        default_root,
+        binary,
+        log,
+        timeout,
+        interactive,
+        where_,
+        crate::ui::confirm,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn offer_with<F>(
+    mgr: Result<&dyn Manager, &CliError>,
+    root: &Path,
+    default_root: Option<&Path>,
+    binary: &Path,
+    log: Option<PathBuf>,
+    timeout: Duration,
+    interactive: bool,
+    where_: Where,
+    confirm: F,
+) -> Result<Offer, CliError>
+where
+    F: FnOnce(&str, &[String], bool) -> Result<Option<bool>, crate::ui::AskError>,
+{
+    // 1. No service manager (e.g. WSL without systemd) -> NotHere(message).
+    //    Nothing is written.
+    let mgr = match mgr {
+        Ok(mgr) => mgr,
+        Err(e) => return Ok(Offer::NotHere(e.message.clone())),
+    };
+
+    // 2. `!mgr.manages_processes()` (file-only `ENGRAMMA_SERVICE_DIR`) behaves
+    //    like a real manager for everything except waiting (`install_with`
+    //    already skips waiting when `!manages_processes()`).
+
+    // 3. Service already installed -> AlreadyInstalled.
+    let label = label_with_default(root, default_root);
+    if is_installed(mgr, &label)? {
+        return Ok(Offer::AlreadyInstalled);
+    }
+
+    // 4. Previously declined -> Declined. Never asks again.
+    if declined(root) {
+        return Ok(Offer::Declined);
+    }
+
+    // 5. Environment where a background service must not be offered
+    //    automatically (root, CI, container) -> NotHere(reason).
+    if let Some(why) = where_.not_here_reason() {
+        return Ok(Offer::NotHere(why.to_string()));
+    }
+
+    // 6. Not interactive -> Hinted: caller prints one line on stderr; nothing
+    //    installed or written.
+    if !interactive {
+        return Ok(Offer::Hinted);
+    }
+
+    // 7. Interactive -> confirm with default yes.
+    let help = [OFFER_HELP.to_string()];
+    match confirm(OFFER_PROMPT, &help, true) {
+        Ok(Some(true)) => {
+            let report = install_with(mgr, root, binary, default_root, log, timeout)?;
+            let _ = clear_declined(root);
+            Ok(Offer::Installed(report))
+        }
+        Ok(Some(false)) => {
+            // remembered, best effort: this run is a no all the same
+            let _ = record_declined(root);
+            Ok(Offer::Declined)
+        }
+        Ok(None) | Err(crate::ui::AskError::Interrupted) => Ok(Offer::Declined),
+        Err(crate::ui::AskError::NoTerminal) => Ok(Offer::Hinted),
+        Err(crate::ui::AskError::Other(e)) => Err(CliError::internal(format!("the terminal: {e}"))),
+    }
+}
+
 /// Write a unit file atomically via a temporary sibling in the same directory.
 pub(crate) fn write_atomic(path: &Path, contents: &str) -> Result<(), CliError> {
     let parent = path
@@ -793,6 +1022,7 @@ pub(crate) mod fake {
         running: Mutex<HashMap<String, u32>>,
         pid_on_start: Option<u32>,
         manages: bool,
+        on_install: Option<Hook>,
         on_start: Option<Hook>,
         on_stop: Option<Hook>,
     }
@@ -805,6 +1035,7 @@ pub(crate) mod fake {
                 running: Mutex::new(HashMap::new()),
                 pid_on_start: Some(std::process::id()),
                 manages: true,
+                on_install: None,
                 on_start: None,
                 on_stop: None,
             }
@@ -819,6 +1050,15 @@ pub(crate) mod fake {
         #[allow(dead_code)]
         pub fn with_manages_processes(mut self, manages: bool) -> Self {
             self.manages = manages;
+            self
+        }
+
+        #[allow(dead_code)]
+        pub fn with_on_install<F>(mut self, f: F) -> Self
+        where
+            F: Fn(&str) + Send + Sync + 'static,
+        {
+            self.on_install = Some(Box::new(f));
             self
         }
 
@@ -887,6 +1127,9 @@ pub(crate) mod fake {
                     .lock()
                     .unwrap(/* t */)
                     .insert(unit.label.clone(), pid);
+            }
+            if let Some(hook) = &self.on_install {
+                hook(&unit.label);
             }
             Ok(())
         }
@@ -1468,5 +1711,421 @@ mod tests {
         assert_eq!(status2.to_json()["held_by"], holder);
 
         drop(listener);
+    }
+
+    #[test]
+    fn declined_preference_roundtrip_and_broken_files() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let pref = root.join(PREF_FILE);
+
+        // Missing file -> not declined.
+        assert!(!declined(&root));
+
+        // Recording writes {"background":"declined","at":"<RFC 3339>"} atomically.
+        record_declined(&root).unwrap(/* t */);
+        assert!(declined(&root));
+        let text = std::fs::read_to_string(&pref).unwrap(/* t */);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap(/* t */);
+        assert_eq!(v["background"], "declined");
+        let at = v["at"].as_str().expect(/* t */ "at timestamp");
+        let parsed = OffsetDateTime::parse(at, &Rfc3339)
+            .unwrap_or_else(|e| panic!("`at` is not RFC 3339 ({e}): {at}"));
+        assert_eq!(parsed.offset(), time::UtcOffset::UTC);
+        assert_eq!(v.as_object().unwrap(/* t */).len(), 2);
+
+        // Clearing removes the file and succeeds when already absent.
+        clear_declined(&root).unwrap(/* t */);
+        assert!(!pref.exists());
+        assert!(!declined(&root));
+        clear_declined(&root).unwrap(/* t */);
+
+        // Broken JSON, empty file, wrong types, or unknown values -> not declined.
+        for bad in [
+            "",
+            "{ broken json",
+            "[]",
+            "null",
+            r#"{"at":"2026-12-12T00:00:00Z"}"#,
+            r#"{"background":"unknown","at":"2026-12-12T00:00:00Z"}"#,
+            r#"{"background":true,"at":"2026-12-12T00:00:00Z"}"#,
+        ] {
+            std::fs::write(&pref, bad).unwrap(/* t */);
+            assert!(
+                !declined(&root),
+                "bad service.json must not count as declined: {bad}"
+            );
+        }
+
+        // Even a directory at service.json does not break declined().
+        std::fs::remove_file(&pref).unwrap(/* t */);
+        std::fs::create_dir(&pref).unwrap(/* t */);
+        assert!(!declined(&root));
+    }
+
+    #[test]
+    fn uninstall_records_declined_only_when_installed_and_install_clears_it() {
+        let dir = test_dir();
+        let root = dir.path().join("home/.engramma");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        // Uninstalling when nothing is installed does NOT record a decline.
+        let absent = uninstall_with(&fake, &root, Some(&root)).unwrap(/* t */);
+        assert!(!absent.was_installed);
+        assert!(!declined(&root));
+        assert!(!root.join(PREF_FILE).exists());
+
+        // Install, then uninstall -> records declined.
+        install_with(&fake, &root, bin, Some(&root), None, Duration::from_millis(50))
+            .unwrap(/* t */);
+        assert!(!declined(&root));
+
+        let removed = uninstall_with(&fake, &root, Some(&root)).unwrap(/* t */);
+        assert!(removed.was_installed);
+        assert!(declined(&root));
+        assert!(root.join(PREF_FILE).exists());
+
+        // Re-installing clears the recorded decline.
+        install_with(&fake, &root, bin, Some(&root), None, Duration::from_millis(50))
+            .unwrap(/* t */);
+        assert!(!declined(&root));
+        assert!(!root.join(PREF_FILE).exists());
+    }
+
+    fn normal_where() -> Where {
+        Where {
+            is_root: false,
+            in_ci: false,
+            in_container: false,
+        }
+    }
+
+    fn must_not_ask(
+        _prompt: &str,
+        _help: &[String],
+        _default: bool,
+    ) -> Result<Option<bool>, crate::ui::AskError> {
+        panic!("offer must not prompt in this rule");
+    }
+
+    #[test]
+    fn offer_rule1_no_manager_returns_not_here_and_writes_nothing() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let err = CliError::usage(NO_MANAGER_MSG);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        let res = offer_with(
+            Err(&err),
+            &root,
+            Some(&root),
+            bin,
+            None,
+            Duration::from_millis(50),
+            true,
+            normal_where(),
+            must_not_ask,
+        )
+        .unwrap(/* t */);
+        assert_eq!(res, Offer::NotHere(NO_MANAGER_MSG.to_string()));
+        assert!(!root.join(PREF_FILE).exists());
+    }
+
+    #[test]
+    fn offer_rule2_file_only_manager_installs_without_waiting() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        let res = offer_with(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            bin,
+            None,
+            Duration::from_millis(50),
+            true,
+            normal_where(),
+            |_, _, _| Ok(Some(true)),
+        )
+        .unwrap(/* t */);
+        match res {
+            Offer::Installed(report) => {
+                assert_eq!(report.label, DEFAULT_LABEL);
+                assert!(
+                    !report.running,
+                    "file-only mode does not wait for serve.json"
+                );
+            }
+            other => panic!("expected Installed, got {other:?}"),
+        }
+        assert!(fake.file_path(DEFAULT_LABEL).exists());
+    }
+
+    #[test]
+    fn offer_rule3_already_installed_returns_already_installed_without_asking() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+        install_with(&fake, &root, bin, Some(&root), None, Duration::from_millis(50))
+            .unwrap(/* t */);
+
+        let res = offer_with(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            bin,
+            None,
+            Duration::from_millis(50),
+            true,
+            normal_where(),
+            must_not_ask,
+        )
+        .unwrap(/* t */);
+        assert_eq!(res, Offer::AlreadyInstalled);
+        assert_eq!(
+            fake.calls()
+                .iter()
+                .filter(|c| matches!(c, Call::Install(_)))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn offer_rule4_previously_declined_returns_declined_without_asking() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        record_declined(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        let res = offer_with(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            bin,
+            None,
+            Duration::from_millis(50),
+            true,
+            normal_where(),
+            must_not_ask,
+        )
+        .unwrap(/* t */);
+        assert_eq!(res, Offer::Declined);
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Install(_))));
+    }
+
+    #[test]
+    fn offer_rule5_root_ci_and_container_return_not_here_without_asking() {
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+        let cases = [
+            (
+                Where {
+                    is_root: true,
+                    in_ci: false,
+                    in_container: false,
+                },
+                "root",
+            ),
+            (
+                Where {
+                    is_root: false,
+                    in_ci: true,
+                    in_container: false,
+                },
+                "CI",
+            ),
+            (
+                Where {
+                    is_root: false,
+                    in_ci: false,
+                    in_container: true,
+                },
+                "container",
+            ),
+        ];
+
+        for (where_, needle) in cases {
+            let dir = test_dir();
+            let root = dir.path().join("root");
+            std::fs::create_dir_all(&root).unwrap(/* t */);
+            let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+
+            let res = offer_with(
+                Ok(&fake),
+                &root,
+                Some(&root),
+                bin,
+                None,
+                Duration::from_millis(50),
+                true,
+                where_,
+                must_not_ask,
+            )
+            .unwrap(/* t */);
+            match res {
+                Offer::NotHere(why) => {
+                    assert!(
+                        why.contains(needle),
+                        "expected `{needle}` in reason, got `{why}`"
+                    );
+                }
+                other => panic!("expected NotHere for {where_:?}, got {other:?}"),
+            }
+            assert!(!fake.calls().iter().any(|c| matches!(c, Call::Install(_))));
+            assert!(!root.join(PREF_FILE).exists());
+        }
+    }
+
+    #[test]
+    fn offer_rule6_non_interactive_returns_hinted_and_writes_nothing() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        let res = offer_with(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            bin,
+            None,
+            Duration::from_millis(50),
+            false,
+            normal_where(),
+            must_not_ask,
+        )
+        .unwrap(/* t */);
+        assert_eq!(res, Offer::Hinted);
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Install(_))));
+        assert!(!root.join(PREF_FILE).exists());
+    }
+
+    #[test]
+    fn offer_rule7_interactive_yes_installs_and_clears_pref() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        // A stale/unrecognized service.json does not count as declined and is
+        // cleared when the user accepts.
+        let pref = root.join(PREF_FILE);
+        std::fs::write(&pref, r#"{"background":"other","at":"2026-12-12T00:00:00Z"}"#)
+            .unwrap(/* t */);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap(/* t */);
+        let root_for_hook = root.clone();
+        let port = listener.local_addr().unwrap(/* t */).port();
+        let fake = Fake::new(dir.path().join("services")).with_on_install(move |_| {
+            let about = discovery::Discovery::starting(
+                std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                port,
+                "a".repeat(64),
+            );
+            discovery::write(&root_for_hook, &about).unwrap(/* t */);
+        });
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        let mut seen_prompt = None;
+        let mut seen_help = None;
+        let mut seen_default = None;
+        let res = offer_with(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            bin,
+            None,
+            Duration::from_millis(500),
+            true,
+            normal_where(),
+            |prompt, help, default| {
+                seen_prompt = Some(prompt.to_string());
+                seen_help = Some(help.to_vec());
+                seen_default = Some(default);
+                Ok(Some(true))
+            },
+        )
+        .unwrap(/* t */);
+
+        assert_eq!(seen_prompt.as_deref(), Some(OFFER_PROMPT));
+        assert_eq!(seen_help.as_deref(), Some(&[OFFER_HELP.to_string()][..]));
+        assert_eq!(seen_default, Some(true));
+        match res {
+            Offer::Installed(report) => {
+                assert_eq!(report.label, DEFAULT_LABEL);
+                assert!(report.running);
+                assert_eq!(report.port, Some(port));
+            }
+            other => panic!("expected Installed, got {other:?}"),
+        }
+        assert!(!pref.exists(), "accepting clears any leftover service.json");
+        assert!(!declined(&root));
+        drop(listener);
+    }
+
+    #[test]
+    fn offer_rule7_interactive_no_writes_declined() {
+        let dir = test_dir();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+        let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+        let res = offer_with(
+            Ok(&fake),
+            &root,
+            Some(&root),
+            bin,
+            None,
+            Duration::from_millis(50),
+            true,
+            normal_where(),
+            |_, _, _| Ok(Some(false)),
+        )
+        .unwrap(/* t */);
+        assert_eq!(res, Offer::Declined);
+        assert!(declined(&root), "answering no writes service.json");
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Install(_))));
+    }
+
+    #[test]
+    fn offer_rule7_interactive_ctrl_c_or_esc_does_not_write_declined() {
+        for response in [Ok(None), Err(crate::ui::AskError::Interrupted)] {
+            let dir = test_dir();
+            let root = dir.path().join("root");
+            std::fs::create_dir_all(&root).unwrap(/* t */);
+            let fake = Fake::new(dir.path().join("services")).with_manages_processes(false);
+            let bin = Path::new("/home/claudio/.cargo/bin/engramma");
+
+            let res = offer_with(
+                Ok(&fake),
+                &root,
+                Some(&root),
+                bin,
+                None,
+                Duration::from_millis(50),
+                true,
+                normal_where(),
+                |_, _, _| response,
+            )
+            .unwrap(/* t */);
+            assert_eq!(res, Offer::Declined);
+            assert!(
+                !root.join(PREF_FILE).exists(),
+                "Ctrl-C / Esc must not write service.json"
+            );
+            assert!(!declined(&root));
+            assert!(!fake.calls().iter().any(|c| matches!(c, Call::Install(_))));
+        }
     }
 }

@@ -38,9 +38,10 @@ checksum = "sha256"
 github-attestations = true
 # The default (the binary lands in cargo's bin, next to `cargo install`)
 install-path = "CARGO_HOME"
-# On pull requests the release workflow builds EVERYTHING and uploads the
-# artifacts to the run, without publishing anything: the proof of the
-# three targets rides the release PR itself
+# On the release pull request the workflow builds EVERYTHING and uploads
+# the artifacts to the run, without publishing anything: the proof of the
+# three targets rides the release PR itself (other PRs: see the second
+# hand edit below)
 pr-run-mode = "upload"
 # v0.7.1: the steps that build the interface of the app (`app/`) before
 # the release build — build.rs of engramma-cli bakes `app/dist/` into the
@@ -48,12 +49,19 @@ pr-run-mode = "upload"
 # `.github/workflows/`; `dist generate` renders the steps of that file
 # into release.yml (never edited by hand). A list of GitHub steps.
 github-build-setup = "../build-setup.yml"
-# The one hand edit of release.yml: `paths-ignore` under `pull_request`
-# (docs/** and the .md files at the root, the same list as ci.yml), so a
-# pull request of docs alone does not build the three targets. dist has
-# no setting for it, so "ci" is allowed dirty and dist no longer rewrites
-# or checks the yaml. On an upgrade of cargo-dist: take this line out,
-# run `dist generate`, put the three lines back, put this line back.
+# The two hand edits of release.yml — dist has no setting for either, so
+# "ci" is allowed dirty and dist no longer rewrites or checks the yaml:
+# 1. `paths-ignore` under `pull_request` (docs/** and the .md files at
+#    the root, the same list as ci.yml), so a pull request of docs alone
+#    does not build the three targets;
+# 2. (v0.7.6) the `if:` of `build-local-artifacts` ends with
+#    `&& (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))`:
+#    an ordinary pull request runs `plan` alone, and only the release PR
+#    builds the three targets — the same rule as the full matrix of ci.yml.
+#    pr-run-mode = "plan" would do it for EVERY pull request, the release
+#    PR included, and lose the proof above.
+# On an upgrade of cargo-dist: take this line out, run `dist generate`,
+# put both edits back, put this line back.
 allow-dirty = ["ci"]
 
 # The arm64 Linux target builds on the NATIVE arm runner, not in cross.

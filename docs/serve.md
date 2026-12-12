@@ -154,6 +154,25 @@ After the bind — and before the banner — `serve` writes
   loopbacks, its `pid` is alive and its port answers on that address.
   Anything else is ignored, and the next `serve` rewrites it.
 
+## `service.json`
+
+`<root>/service.json` remembers when you chose not to run the background
+service on this computer:
+
+```json
+{"background":"declined","at":"2026-12-12T10:00:00Z"}
+```
+
+It is written atomically when you answer no to the background service
+question in `engramma setup`, `engramma app`, or `engramma self update`, or
+when `engramma service uninstall` removes an installed service. Installing
+the service (`engramma service install`, `engramma setup`, or answering yes
+to the offer) removes the file. A missing, unreadable, corrupt, or
+unrecognized file counts as "no choice yet" and never fails a command.
+`service.json` lives in the data root outside `cells/`: it is a preference
+of this computer, not part of the memory, and is never included in exports
+or in sync between devices.
+
 ## `engramma app` and `POST /mint`
 
 ```console
@@ -173,9 +192,14 @@ this root:
   restarts the service (`stop` + `start`) first.
 
 Otherwise — when no background service is installed and no server is
-running — `app` starts a foreground server in its own process. To reuse a
-running server (whether background service or foreground `serve`), it asks
-**that address and no other** for a fresh way in:
+running — `app` offers to install the background service on an interactive
+terminal (unless previously declined in `<root>/service.json`, or running
+as root, in `CI`, or inside a container). If you accept, it installs and
+starts the service and returns to the prompt; otherwise it prints one line
+on stderr explaining that closing the terminal stops the app and starts a
+foreground server in its own process. To reuse a running server (whether
+background service or foreground `serve`), it asks **that address and no
+other** for a fresh way in:
 
 ```http
 POST /mint

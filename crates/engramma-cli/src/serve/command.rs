@@ -147,20 +147,33 @@ pub(crate) fn app(
     root: &Path,
     port: Option<u16>,
     no_open: bool,
+    json: bool,
     cell: engramma_core::Cell,
     cell_name: String,
 ) -> Result<(), CliError> {
-    let mgr = service::manager().ok();
+    let mgr = service::manager();
+    let binary = if mgr.is_ok() {
+        service::current_binary()?
+    } else {
+        std::path::PathBuf::new()
+    };
     app_with(
         root,
         port,
         no_open,
         cell,
         cell_name,
-        mgr.as_deref(),
+        match &mgr {
+            Ok(m) => Ok(m.as_ref()),
+            Err(e) => Err(e),
+        },
         service::home_default_root().as_deref(),
+        &binary,
+        service::default_log_path(),
         crate::update::VERSION,
         service::INSTALL_WAIT,
+        service::terminal_interactive(json),
+        service::Where::probe(),
     )
 }
 
@@ -171,12 +184,62 @@ fn app_with(
     no_open: bool,
     cell: engramma_core::Cell,
     cell_name: String,
-    mgr: Option<&dyn service::Manager>,
+    mgr: Result<&dyn service::Manager, &CliError>,
     default_root: Option<&Path>,
+    binary: &Path,
+    log: Option<std::path::PathBuf>,
     binary_version: &str,
     timeout: Duration,
+    interactive: bool,
+    where_: service::Where,
 ) -> Result<(), CliError> {
-    if let Some(mgr) = mgr.filter(|m| m.manages_processes()) {
+    let mut stderr = std::io::stderr();
+    app_with_io(
+        root,
+        port,
+        no_open,
+        cell,
+        cell_name,
+        mgr,
+        default_root,
+        binary,
+        log,
+        binary_version,
+        timeout,
+        interactive,
+        where_,
+        &mut stderr,
+        crate::ui::confirm,
+        run_foreground,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn app_with_io<F, S>(
+    root: &Path,
+    port: Option<u16>,
+    no_open: bool,
+    cell: engramma_core::Cell,
+    cell_name: String,
+    mgr: Result<&dyn service::Manager, &CliError>,
+    default_root: Option<&Path>,
+    binary: &Path,
+    log: Option<std::path::PathBuf>,
+    binary_version: &str,
+    timeout: Duration,
+    interactive: bool,
+    where_: service::Where,
+    stderr: &mut dyn std::io::Write,
+    confirm: F,
+    run_fg: S,
+) -> Result<(), CliError>
+where
+    F: FnOnce(&str, &[String], bool) -> Result<Option<bool>, crate::ui::AskError>,
+    S: FnOnce(&Path, Option<u16>, bool, engramma_core::Cell, String) -> Result<(), CliError>,
+{
+    if let Ok(mgr) = mgr
+        && mgr.manages_processes()
+    {
         let label = service::label_with_default(root, default_root);
         if service::is_installed(mgr, &label)? {
             match discovery::live(root) {
@@ -227,6 +290,69 @@ fn app_with(
         announce_app(&serving, no_open);
         return Ok(());
     }
+
+    // What the offer says is for stderr alone: stdout keeps the way in, and
+    // nothing else.
+    match service::offer_with(
+        mgr,
+        root,
+        default_root,
+        binary,
+        log,
+        timeout,
+        interactive,
+        where_,
+        confirm,
+    ) {
+        Ok(service::Offer::Installed(report)) => {
+            drop(cell);
+            for line in report.format_human() {
+                let _ = writeln!(stderr, "{line}");
+            }
+            let Some(mgr) = mgr.ok().filter(|m| m.manages_processes()) else {
+                // file-only (`ENGRAMMA_SERVICE_DIR`): no process was started
+                return Ok(());
+            };
+            let started = wait_for_started_service(mgr, &report.label, root, timeout)?;
+            let serving = discovery::reuse_from(&started).ok_or_else(|| {
+                CliError::internal(format!(
+                    "app: service `{}` started, but did not answer /mint ({})",
+                    report.label,
+                    service::log_hint(&report.label)
+                ))
+            })?;
+            announce_app(&serving, no_open);
+            return Ok(());
+        }
+        Ok(service::Offer::AlreadyInstalled) => {}
+        Ok(service::Offer::Declined | service::Offer::Hinted) => {
+            let _ = writeln!(stderr, "{}", service::FOREGROUND_HINT);
+        }
+        Ok(service::Offer::NotHere(why)) => {
+            let _ = writeln!(stderr, "{} — {why}", service::FOREGROUND_BASE);
+        }
+        Err(e) => {
+            // The app was asked for: a service that could not be installed
+            // is said, and does not keep the app from opening.
+            let _ = writeln!(
+                stderr,
+                "service: could not install ({}) — run: engramma service install",
+                e.message
+            );
+            let _ = writeln!(stderr, "{}", service::FOREGROUND_HINT);
+        }
+    }
+
+    run_fg(root, port, no_open, cell, cell_name)
+}
+
+fn run_foreground(
+    root: &Path,
+    port: Option<u16>,
+    no_open: bool,
+    cell: engramma_core::Cell,
+    cell_name: String,
+) -> Result<(), CliError> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -319,6 +445,18 @@ mod tests {
             .unwrap(/* t */)
     }
 
+    fn test_bin() -> &'static Path {
+        Path::new("/home/claudio/.cargo/bin/engramma")
+    }
+
+    fn normal_where() -> service::Where {
+        service::Where {
+            is_root: false,
+            in_ci: false,
+            in_container: false,
+        }
+    }
+
     #[test]
     fn app_reuses_the_server_the_file_names_and_starts_nothing() {
         let root = root();
@@ -331,16 +469,21 @@ mod tests {
         let cell = test_cell(root.path());
         let root_path = root.path().to_path_buf();
         std::thread::spawn(move || {
+            let no_mgr = CliError::usage(service::NO_MANAGER_MSG);
             let _ = tx.send(app_with(
                 &root_path,
                 None,
                 true,
                 cell,
                 "cell".to_string(),
-                None,
+                Err(&no_mgr),
                 Some(&root_path),
+                test_bin(),
+                None,
                 crate::update::VERSION,
                 Duration::from_millis(200),
+                false,
+                normal_where(),
             ));
         });
         let came_back = rx.recv_timeout(ASK).unwrap(/* t */);
@@ -382,10 +525,14 @@ mod tests {
             true,
             cell,
             "cell".to_string(),
-            Some(&fake),
+            Ok(&fake),
             Some(root.path()),
+            test_bin(),
+            None,
             crate::update::VERSION,
             Duration::from_millis(500),
+            false,
+            normal_where(),
         )
         .unwrap(/* t */);
 
@@ -438,10 +585,14 @@ mod tests {
                 true,
                 cell,
                 "cell".to_string(),
-                Some(&fake),
+                Ok(&fake),
                 Some(root.path()),
+                test_bin(),
+                None,
                 crate::update::VERSION,
                 Duration::from_millis(500),
+                false,
+                normal_where(),
             )
             .unwrap(/* t */);
 
@@ -486,10 +637,14 @@ mod tests {
             true,
             cell,
             "cell".to_string(),
-            Some(&fake),
+            Ok(&fake),
             Some(root1.path()),
+            test_bin(),
+            None,
             crate::update::VERSION,
             Duration::from_millis(200),
+            false,
+            normal_where(),
         )
         .unwrap(/* t */);
         let calls = fake.calls();
@@ -531,10 +686,14 @@ mod tests {
             true,
             cell2,
             "cell".to_string(),
-            Some(&fake2),
+            Ok(&fake2),
             Some(root2.path()),
+            test_bin(),
+            None,
             crate::update::VERSION,
             Duration::from_millis(200),
+            false,
+            normal_where(),
         )
         .unwrap(/* t */);
         assert!(
@@ -568,14 +727,223 @@ mod tests {
             true,
             cell,
             "cell".to_string(),
-            Some(&fake),
+            Ok(&fake),
             Some(root.path()),
+            test_bin(),
+            None,
             crate::update::VERSION,
             Duration::from_millis(50),
+            false,
+            normal_where(),
         )
         .unwrap_err();
         assert_eq!(err.code, 4);
         assert!(err.message.contains("did not respond"), "{}", err.message);
+    }
+
+    #[test]
+    fn app_with_fake_prints_stderr_and_runs_foreground_when_not_installed() {
+        // 1. Manager available, non-interactive (Hinted) -> hint line + foreground serve
+        let r1 = root();
+        let fake1 = Fake::new(test_dir().path().to_path_buf());
+        let mut stderr1 = Vec::new();
+        let mut fg1 = false;
+        app_with_io(
+            r1.path(),
+            None,
+            true,
+            test_cell(r1.path()),
+            "cell".to_string(),
+            Ok(&fake1),
+            Some(r1.path()),
+            test_bin(),
+            None,
+            crate::update::VERSION,
+            Duration::from_millis(100),
+            false,
+            normal_where(),
+            &mut stderr1,
+            |_, _, _| panic!("non-interactive must not prompt"),
+            |_, _, _, _, _| {
+                fg1 = true;
+                Ok(())
+            },
+        )
+        .unwrap(/* t */);
+        assert!(fg1, "foreground serve starts when not installed");
+        assert_eq!(
+            String::from_utf8(stderr1).unwrap(/* t */),
+            format!("{}\n", service::FOREGROUND_HINT)
+        );
+        assert!(!service::declined(r1.path()));
+
+        // 2. Manager available, interactive decline -> records service.json, hint line + foreground
+        let r2 = root();
+        let fake2 = Fake::new(test_dir().path().to_path_buf());
+        let mut stderr2 = Vec::new();
+        let mut fg2 = false;
+        app_with_io(
+            r2.path(),
+            None,
+            true,
+            test_cell(r2.path()),
+            "cell".to_string(),
+            Ok(&fake2),
+            Some(r2.path()),
+            test_bin(),
+            None,
+            crate::update::VERSION,
+            Duration::from_millis(100),
+            true,
+            normal_where(),
+            &mut stderr2,
+            |_, _, _| Ok(Some(false)),
+            |_, _, _, _, _| {
+                fg2 = true;
+                Ok(())
+            },
+        )
+        .unwrap(/* t */);
+        assert!(fg2);
+        assert!(service::declined(r2.path()));
+        assert_eq!(
+            String::from_utf8(stderr2).unwrap(/* t */),
+            format!("{}\n", service::FOREGROUND_HINT)
+        );
+
+        // 3. No manager (WSL without systemd) -> NotHere reason after em-dash + foreground
+        let r3 = root();
+        let no_mgr = CliError::usage(service::NO_MANAGER_MSG);
+        let mut stderr3 = Vec::new();
+        let mut fg3 = false;
+        app_with_io(
+            r3.path(),
+            None,
+            true,
+            test_cell(r3.path()),
+            "cell".to_string(),
+            Err(&no_mgr),
+            Some(r3.path()),
+            test_bin(),
+            None,
+            crate::update::VERSION,
+            Duration::from_millis(100),
+            true,
+            normal_where(),
+            &mut stderr3,
+            |_, _, _| panic!("no manager must not prompt"),
+            |_, _, _, _, _| {
+                fg3 = true;
+                Ok(())
+            },
+        )
+        .unwrap(/* t */);
+        assert!(fg3);
+        assert_eq!(
+            String::from_utf8(stderr3).unwrap(/* t */),
+            format!(
+                "{} — {}\n",
+                service::FOREGROUND_BASE,
+                service::NO_MANAGER_MSG
+            )
+        );
+    }
+
+    #[test]
+    fn app_with_fake_installs_and_never_starts_foreground_serve_on_yes() {
+        let r = root();
+        let svc_dir = test_dir();
+        let ours = canned(SocketAddr::new(FOUR, 0), mint_on(OTHER));
+        let root_for_hook = r.path().to_path_buf();
+        let port = ours.addr.port();
+
+        let fake = Fake::new(svc_dir.path().to_path_buf()).with_on_install(move |_| {
+            write(&root_for_hook, &about(FOUR, port)).unwrap(/* t */);
+        });
+        let mut stderr = Vec::new();
+        let mut fg_started = false;
+        app_with_io(
+            r.path(),
+            None,
+            true,
+            test_cell(r.path()),
+            "cell".to_string(),
+            Ok(&fake),
+            Some(r.path()),
+            test_bin(),
+            None,
+            crate::update::VERSION,
+            Duration::from_millis(500),
+            true,
+            normal_where(),
+            &mut stderr,
+            |_, _, _| Ok(Some(true)),
+            |_, _, _, _, _| {
+                fg_started = true;
+                Ok(())
+            },
+        )
+        .unwrap(/* t */);
+
+        assert!(!fg_started, "foreground serve must not start after install");
+        assert_eq!(
+            ours.shown(SECRET),
+            1,
+            "POST /mint called on installed service"
+        );
+        assert!(
+            fake.calls().iter().any(|c| matches!(c, Call::Install(_))),
+            "Install was called"
+        );
+        let err_text = String::from_utf8(stderr).unwrap(/* t */);
+        assert!(
+            err_text.contains("service: running · app.homun.engramma"),
+            "reports installed service on stderr: {err_text}"
+        );
+        assert!(
+            !err_text.contains("Serving in this terminal:"),
+            "no foreground warning when installed: {err_text}"
+        );
+    }
+
+    #[test]
+    fn app_with_fake_falls_back_to_foreground_when_offer_install_fails() {
+        let r = root();
+        // Fake with manages_processes=true and no serve.json written on install ->
+        // install_with times out and returns Err; app must still open foreground serve.
+        let fake = Fake::new(test_dir().path().to_path_buf());
+        let mut stderr = Vec::new();
+        let mut fg_started = false;
+        app_with_io(
+            r.path(),
+            None,
+            true,
+            test_cell(r.path()),
+            "cell".to_string(),
+            Ok(&fake),
+            Some(r.path()),
+            test_bin(),
+            None,
+            crate::update::VERSION,
+            Duration::from_millis(40),
+            true,
+            normal_where(),
+            &mut stderr,
+            |_, _, _| Ok(Some(true)),
+            |_, _, _, _, _| {
+                fg_started = true;
+                Ok(())
+            },
+        )
+        .unwrap(/* t */);
+
+        assert!(fg_started, "foreground serve still opens if install fails");
+        let err_text = String::from_utf8(stderr).unwrap(/* t */);
+        assert!(
+            err_text.contains("service: could not install"),
+            "{err_text}"
+        );
+        assert!(err_text.contains(service::FOREGROUND_HINT), "{err_text}");
     }
 
     #[test]

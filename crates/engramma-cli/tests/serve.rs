@@ -28,6 +28,8 @@
 mod common;
 #[path = "common/connect_machine.rs"]
 mod machine;
+#[path = "common/pty.rs"]
+mod pty;
 #[path = "common/update_server.rs"]
 mod update_server;
 // the table of the classes, from the file the binary compiles it from —
@@ -149,6 +151,7 @@ impl Stage {
 /// (the one test that needs a folder of its own sets it back).
 fn on_an_empty_computer(command: &mut Command) {
     command
+        .env_remove("CI")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("COPILOT_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
@@ -357,15 +360,15 @@ impl Server {
         stderr_of(&self.err)
     }
 
-    /// Its stderr once it says `expected`, within [`DEADLINE`] — or what
-    /// it said by then, for the failure to quote. A server still running
-    /// may be mid-line: its banner on stdout does not wait for stderr, and
-    /// one `eprintln!` can reach the file in more than one write.
-    fn stderr_says(&self, expected: &str) -> String {
+    /// Its stderr once `done` holds, within [`DEADLINE`] — or what it said
+    /// by then, for the failure to quote. A server still running may be
+    /// mid-line: its banner on stdout does not wait for stderr, and one
+    /// `eprintln!` can reach the file in more than one write.
+    fn stderr_until(&self, done: impl Fn(&str) -> bool) -> String {
         let until = Instant::now() + DEADLINE;
         loop {
             let said = self.stderr();
-            if said == expected || Instant::now() >= until {
+            if done(&said) || Instant::now() >= until {
                 return said;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -1036,15 +1039,222 @@ fn app_starts_a_server_when_none_is_alive() {
     assert_eq!(mode, 0o600);
     assert_eq!(found["pid"].as_u64(), Some(u64::from(server.pid)));
     assert_eq!(found["port"].as_u64(), Some(u64::from(server.port)));
-    let expected = app_said(&server.base);
+    let tail = app_said(&server.base);
+    let said = server.stderr_until(|s| {
+        s.contains("Serving in this terminal: closing it stops the app.") && s.ends_with(&tail)
+    });
+    let mut lines = said.lines();
+    let first = lines.next().unwrap_or_default();
+    assert!(
+        first.starts_with("Serving in this terminal: closing it stops the app."),
+        "foreground hint on stderr: {said}"
+    );
+    let rest: String = lines.map(|l| format!("{l}\n")).collect();
     assert_eq!(
-        server.stderr_says(&expected),
-        expected,
-        "what `app` says on stderr"
+        rest, tail,
+        "what `app` says on stderr after foreground hint"
+    );
+    assert!(
+        !stage.root.join("service.json").exists(),
+        "non-interactive run must not write service.json"
     );
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
     assert!(!stage.file().exists());
+}
+
+fn host_blocks_offer() -> bool {
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    let is_root = unsafe { libc::geteuid() == 0 };
+    let in_container =
+        Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists();
+    is_root || in_container
+}
+
+fn wait_for_file(path: &Path, timeout: Duration) {
+    let until = Instant::now() + timeout;
+    while !path.exists() {
+        assert!(
+            Instant::now() < until,
+            "file never appeared: {}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn app_interactive_offer_no_declines_then_skips_and_yes_installs() {
+    if host_blocks_offer() {
+        eprintln!("skipped: running as root or inside a container where offer is disabled");
+        return;
+    }
+    let stage = Stage::new();
+    let pref = stage.root.join("service.json");
+
+    // 1. First interactive run: answer no -> writes service.json, serves in terminal,
+    //    stdout carries ONLY the entry URL.
+    let mut cmd1 = stage.command(&["app", "--no-open"]);
+    cmd1.env("TERM", "xterm").env("NO_COLOR", "1");
+    let mut tty1 = pty::Pty::with_piped_stdout(&mut cmd1);
+    tty1.wait_for("Keep Engramma running in the background?", DEADLINE);
+    tty1.wait_for_a_key_read(DEADLINE);
+    tty1.send(b"n\r");
+    tty1.wait_for(
+        "Serving in this terminal: closing it stops the app. Run engramma service install to keep it in the background.",
+        DEADLINE,
+    );
+    wait_for_file(&stage.file(), DEADLINE);
+    tty1.send(b"\x03");
+    let ended1 = tty1.finish_both();
+    assert_eq!(ended1.status.code(), Some(0), "{}", ended1.terminal);
+    let out1 = ended1.said();
+    assert_eq!(
+        out1.lines().count(),
+        1,
+        "stdout must carry only the entry URL: {out1:?}"
+    );
+    assert!(
+        out1.starts_with("app: http://127.0.0.1:") && out1.contains("/enter?token="),
+        "{out1:?}"
+    );
+    assert!(pref.exists(), "declining writes service.json");
+    let pref_json: Value =
+        serde_json::from_str(&std::fs::read_to_string(&pref).unwrap(/* t */)).unwrap(/* t */);
+    assert_eq!(pref_json["background"], "declined");
+
+    // 2. Second interactive run: does NOT ask again, serves straight in terminal.
+    let mut cmd2 = stage.command(&["app", "--no-open"]);
+    cmd2.env("TERM", "xterm").env("NO_COLOR", "1");
+    let mut tty2 = pty::Pty::with_piped_stdout(&mut cmd2);
+    tty2.wait_for(
+        "Serving in this terminal: closing it stops the app. Run engramma service install to keep it in the background.",
+        DEADLINE,
+    );
+    wait_for_file(&stage.file(), DEADLINE);
+    tty2.send(b"\x03");
+    let ended2 = tty2.finish_both();
+    assert_eq!(ended2.status.code(), Some(0), "{}", ended2.terminal);
+    assert!(
+        !ended2
+            .terminal
+            .contains("Keep Engramma running in the background?"),
+        "declined choice must not prompt again: {}",
+        ended2.terminal
+    );
+    let out2 = ended2.said();
+    assert_eq!(out2.lines().count(), 1, "{out2:?}");
+    assert!(out2.starts_with("app: http://127.0.0.1:"), "{out2:?}");
+
+    // 3. Remove service.json and answer yes -> writes unit file in ENGRAMMA_SERVICE_DIR
+    //    and returns to prompt without starting a foreground server.
+    std::fs::remove_file(&pref).unwrap(/* t */);
+    let mut cmd3 = stage.command(&["app", "--no-open"]);
+    cmd3.env("TERM", "xterm").env("NO_COLOR", "1");
+    let mut tty3 = pty::Pty::with_piped_stdout(&mut cmd3);
+    tty3.wait_for("Keep Engramma running in the background?", DEADLINE);
+    tty3.wait_for_a_key_read(DEADLINE);
+    tty3.send(b"\r");
+    let ended3 = tty3.finish_both();
+    assert_eq!(ended3.status.code(), Some(0), "{}", ended3.terminal);
+    let units: Vec<_> = std::fs::read_dir(&stage.service_dir)
+        .unwrap(/* t */)
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        units.len(),
+        1,
+        "unit file created in ENGRAMMA_SERVICE_DIR: {units:?}"
+    );
+    assert!(!pref.exists(), "accepting leaves no service.json");
+    assert!(
+        !stage.file().exists(),
+        "no foreground serve started with ENGRAMMA_SERVICE_DIR"
+    );
+}
+
+#[test]
+fn app_interactive_offer_esc_does_not_record_declined() {
+    if host_blocks_offer() {
+        eprintln!("skipped: running as root or inside a container where offer is disabled");
+        return;
+    }
+    let stage = Stage::new();
+    let pref = stage.root.join("service.json");
+
+    let mut cmd = stage.command(&["app", "--no-open"]);
+    cmd.env("TERM", "xterm").env("NO_COLOR", "1");
+    let mut tty = pty::Pty::with_piped_stdout(&mut cmd);
+    tty.wait_for("Keep Engramma running in the background?", DEADLINE);
+    tty.wait_for_a_key_read(DEADLINE);
+    tty.send(b"\x1b");
+    tty.wait_for(
+        "Serving in this terminal: closing it stops the app. Run engramma service install to keep it in the background.",
+        DEADLINE,
+    );
+    wait_for_file(&stage.file(), DEADLINE);
+    tty.send(b"\x03");
+    let ended = tty.finish_both();
+    assert_eq!(ended.status.code(), Some(0), "{}", ended.terminal);
+    assert!(!pref.exists(), "Esc must not write service.json");
+}
+
+#[test]
+fn app_json_and_ci_never_prompt_or_install_in_terminal() {
+    let stage = Stage::new();
+    let pref = stage.root.join("service.json");
+
+    // 1. `--json` in a real PTY never prompts and installs nothing.
+    let mut cmd1 = stage.command(&["app", "--no-open", "--json"]);
+    cmd1.env("TERM", "xterm").env("NO_COLOR", "1");
+    let mut tty1 = pty::Pty::with_piped_stdout(&mut cmd1);
+    tty1.wait_for(
+        "Serving in this terminal: closing it stops the app.",
+        DEADLINE,
+    );
+    wait_for_file(&stage.file(), DEADLINE);
+    tty1.send(b"\x03");
+    let ended1 = tty1.finish_both();
+    assert_eq!(ended1.status.code(), Some(0), "{}", ended1.terminal);
+    assert!(
+        !ended1
+            .terminal
+            .contains("Keep Engramma running in the background?"),
+        "--json must never prompt: {}",
+        ended1.terminal
+    );
+    assert!(!pref.exists());
+
+    // 2. `CI=1` in a real PTY never prompts, prints the CI reason, installs nothing.
+    let mut cmd2 = stage.command(&["app", "--no-open"]);
+    cmd2.env("CI", "1")
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty2 = pty::Pty::with_piped_stdout(&mut cmd2);
+    tty2.wait_for(
+        "Serving in this terminal: closing it stops the app. — CI is set",
+        DEADLINE,
+    );
+    wait_for_file(&stage.file(), DEADLINE);
+    tty2.send(b"\x03");
+    let ended2 = tty2.finish_both();
+    assert_eq!(ended2.status.code(), Some(0), "{}", ended2.terminal);
+    assert!(
+        !ended2
+            .terminal
+            .contains("Keep Engramma running in the background?"),
+        "CI must never prompt: {}",
+        ended2.terminal
+    );
+    assert!(!pref.exists());
+    assert_eq!(
+        std::fs::read_dir(&stage.service_dir)
+            .unwrap(/* t */)
+            .count(),
+        0,
+        "CI must never install a unit"
+    );
 }
 
 // ---------------------------------------------------------------------------

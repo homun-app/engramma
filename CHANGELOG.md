@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The background service now reaches people who upgrade or installed the
+  binary on its own.** If you open `engramma app` or update with
+  `engramma self update` without the background service set up yet,
+  Engramma now asks if you want to keep it running in the background so
+  opening the app does not tie up a terminal window. Saying no — or
+  removing the service later with `engramma service uninstall` — is
+  remembered on this computer so you are not asked again, and
+  `engramma service install` turns it back on whenever you want. Without a
+  terminal, with `--json`, as root, in CI, or inside a container, nothing
+  is installed on its own, and running `engramma app` in the terminal now
+  tells you clearly that closing the terminal stops the app.
+
 ### Fixed
 
 - Notes accepted in the app get their vector, so search finds them by meaning

@@ -14,6 +14,8 @@
 mod common;
 #[path = "common/connect_machine.rs"]
 mod machine;
+#[path = "common/pty.rs"]
+mod pty;
 #[path = "common/update_server.rs"]
 mod server;
 
@@ -348,6 +350,7 @@ fn self_update_runs_the_installer_of_the_new_release() {
     assert_eq!(v["sync_rules_change"], 999);
     assert_eq!(v["install_prefix"], prefix.display().to_string());
     assert_eq!(v["service_restarted"], false);
+    assert_eq!(v["service_installed"], false);
     assert!(marker.exists(), "and it ran all the same");
 
     // with a receipt that lets the installer touch the PATH, nothing says not to
@@ -535,4 +538,123 @@ fn self_update_restarts_installed_service_and_announces_it() {
     let v: Value = serde_json::from_slice(&out_json.stdout).unwrap(/* t */);
     assert_eq!(v["updated"], true);
     assert_eq!(v["service_restarted"], true);
+    assert_eq!(v["service_installed"], true);
+}
+
+fn host_blocks_offer() -> bool {
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    let is_root = unsafe { libc::geteuid() == 0 };
+    let in_container =
+        Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists();
+    is_root || in_container
+}
+
+#[test]
+fn self_update_offers_background_service_and_honours_decline_hint_and_ci() {
+    use std::time::Duration;
+
+    let newer = newer_than(VERSION);
+    let tag = tag_of(&newer);
+    let (m, s) = staged(vec![Release::new(&tag)]);
+    let prefix = where_the_binary_is();
+    write_receipt(&m, VERSION, &prefix, false);
+    let marker = m.tmp.join("installed");
+    s.serve(
+        &format!("/download/{tag}/engramma-cli-installer.sh"),
+        stand_in(&marker, 0),
+    );
+    let pref = m.home.join(".engramma/service.json");
+    let unit = m.service_unit("app.homun.engramma");
+
+    // 1. With CI=1 (non-interactive) -> no hint line on stderr, no install, no service.json.
+    let out_ci = m.update_run(
+        &s.api(),
+        &["self", "update"],
+        &[(GHE, &s.base()), ("CI", "1")],
+    );
+    assert!(out_ci.status.success(), "{}", out_ci.stderr_lossy());
+    assert!(
+        out_ci.stderr_lossy().is_empty(),
+        "CI must print no extra lines: {}",
+        out_ci.stderr_lossy()
+    );
+    assert!(!unit.exists());
+    assert!(!pref.exists());
+
+    if host_blocks_offer() {
+        eprintln!("skipped: running as root or inside a container where offer is disabled");
+        return;
+    }
+
+    // 2. Non-interactive without CI -> hint line on stderr, no install, no service.json.
+    let out_hint = m.update_run(&s.api(), &["self", "update"], &[(GHE, &s.base())]);
+    assert!(out_hint.status.success(), "{}", out_hint.stderr_lossy());
+    assert!(
+        out_hint
+            .stderr_lossy()
+            .contains("Run engramma service install to keep Engramma running in the background."),
+        "expected hint on stderr: {}",
+        out_hint.stderr_lossy()
+    );
+    assert!(!unit.exists());
+    assert!(!pref.exists());
+
+    // 3. Interactive in PTY: answer no -> writes service.json, no service: on line.
+    let mut cmd_no = m.update_cmd(&s.api());
+    cmd_no
+        .args(["self", "update"])
+        .env(GHE, s.base())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty_no = pty::Pty::spawn(&mut cmd_no);
+    tty_no.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty_no.wait_for_a_key_read(Duration::from_secs(30));
+    tty_no.send(b"n\r");
+    let (status_no, shown_no) = tty_no.finish();
+    assert!(status_no.success(), "{status_no}: {shown_no:?}");
+    assert!(!shown_no.contains("service: on"), "{shown_no:?}");
+    assert!(pref.exists(), "declining writes service.json");
+    assert!(!unit.exists());
+
+    // 4. Non-interactive after decline -> quiet (no hint line).
+    let out_declined = m.update_run(&s.api(), &["self", "update"], &[(GHE, &s.base())]);
+    assert!(
+        out_declined.status.success(),
+        "{}",
+        out_declined.stderr_lossy()
+    );
+    assert!(
+        out_declined.stderr_lossy().is_empty(),
+        "declined must print no hint: {}",
+        out_declined.stderr_lossy()
+    );
+
+    // 5. Remove service.json, interactive yes -> installs unit and prints service: on line.
+    std::fs::remove_file(&pref).unwrap(/* t */);
+    let mut cmd_yes = m.update_cmd(&s.api());
+    cmd_yes
+        .args(["self", "update"])
+        .env(GHE, s.base())
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty_yes = pty::Pty::spawn(&mut cmd_yes);
+    tty_yes.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty_yes.wait_for_a_key_read(Duration::from_secs(30));
+    tty_yes.send(b"\r");
+    let (status_yes, shown_yes) = tty_yes.finish();
+    assert!(status_yes.success(), "{status_yes}: {shown_yes:?}");
+    assert!(
+        shown_yes.contains(
+            "service: on · app.homun.engramma — it starts when you log in (engramma service uninstall takes it away)"
+        ),
+        "expected service: on confirmation line: {shown_yes:?}"
+    );
+    assert!(unit.exists(), "accepting installs the service unit");
+    assert!(!pref.exists());
 }
