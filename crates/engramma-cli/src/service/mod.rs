@@ -188,6 +188,7 @@ pub struct InstallReport {
     pub running: bool,
     pub pid: Option<u32>,
     pub port: Option<u16>,
+    pub held_by: Option<u32>,
     pub build_binary: bool,
 }
 
@@ -196,6 +197,11 @@ impl InstallReport {
         let mut lines = Vec::new();
         if let Some(pid) = self.pid {
             lines.push(format!("service: running · {} · pid {pid}", self.label));
+        } else if let Some(holder) = self.held_by {
+            lines.push(format!(
+                "service: installed · {} · idle: the root is held by pid {holder} (stop it, then engramma app)",
+                self.label
+            ));
         } else {
             lines.push(format!("service: installed · {}", self.label));
         }
@@ -214,6 +220,7 @@ impl InstallReport {
             "running": self.running,
             "pid": self.pid,
             "port": self.port,
+            "held_by": self.held_by,
             "build_binary": self.build_binary,
         })
     }
@@ -256,6 +263,7 @@ pub struct StatusReport {
     pub state: State,
     pub pid: Option<u32>,
     pub port: Option<u16>,
+    pub held_by: Option<u32>,
     pub binary: Option<PathBuf>,
     pub binary_exists: Option<bool>,
     pub build_binary: bool,
@@ -288,6 +296,11 @@ impl StatusReport {
             _ => {
                 lines.push("state: stopped".to_string());
             }
+        }
+        if let Some(holder) = self.held_by {
+            lines.push(format!(
+                "the root is held by pid {holder}, not by the service"
+            ));
         }
         if let Some(bin) = &self.binary {
             let exists = self.binary_exists.unwrap_or(false);
@@ -335,6 +348,7 @@ impl StatusReport {
             "state": self.state_str(),
             "pid": self.pid,
             "port": self.port,
+            "held_by": self.held_by,
             "binary": self.binary.as_ref().map(|p| p.display().to_string()),
             "binary_exists": self.binary_exists,
             "build_binary": self.build_binary,
@@ -369,31 +383,36 @@ pub fn install_with(
     }
     mgr.install(&unit)?;
 
-    let live = if mgr.manages_processes() {
-        let found = wait_for_live(root, timeout);
-        if found.is_none() {
-            let hint = if cfg!(target_os = "macos") {
-                "check ~/Library/Logs/Engramma/serve.log".to_string()
-            } else {
-                format!("check `journalctl --user -u {label}.service`")
-            };
-            return Err(CliError::internal(format!(
-                "service `{label}` was installed, but `serve.json` did not respond within {} s ({hint})",
-                timeout.as_secs()
-            )));
+    let (running, pid, port, held_by) = if mgr.manages_processes() {
+        match wait_for_service(mgr, &label, root, timeout)? {
+            WaitOutcome::Running(d) => (true, Some(d.pid), Some(d.port), None),
+            WaitOutcome::HeldBy(holder) => (false, None, None, Some(holder)),
+            WaitOutcome::TimedOut => {
+                let hint = if cfg!(target_os = "macos") {
+                    "check ~/Library/Logs/Engramma/serve.log".to_string()
+                } else {
+                    format!("check `journalctl --user -u {label}.service`")
+                };
+                return Err(CliError::internal(format!(
+                    "service `{label}` was installed, but `serve.json` did not respond within {} s ({hint})",
+                    timeout.as_secs()
+                )));
+            }
         }
-        found
     } else {
-        discovery::live(root)
+        // File-only mode (`ENGRAMMA_SERVICE_DIR`): no process is spawned.
+        let held_by = discovery::live(root).map(|d| d.pid);
+        (false, None, None, held_by)
     };
 
     Ok(InstallReport {
         label,
         root: root.to_path_buf(),
         binary: binary.to_path_buf(),
-        running: live.is_some(),
-        pid: live.as_ref().map(|d| d.pid),
-        port: live.as_ref().map(|d| d.port),
+        running,
+        pid,
+        port,
+        held_by,
         build_binary: is_build_binary(binary),
     })
 }
@@ -437,21 +456,32 @@ pub fn status_with(
     let installed = mgr_state != State::Absent || binary.is_some();
     let live = discovery::live(root);
 
-    let (state, pid, port, running_version, has_live_discovery) = if !installed {
-        (State::Absent, None, None, None, false)
+    let (state, pid, port, held_by, running_version, has_live_discovery) = if !installed {
+        (State::Absent, None, None, None, None, false)
     } else if mgr.manages_processes() {
         match mgr_state {
-            State::Running { pid } => match live.filter(|d| d.pid == pid) {
-                Some(d) => (
+            State::Running { pid } => match live {
+                Some(d) if d.pid == pid => (
                     State::Running { pid },
                     Some(pid),
                     Some(d.port),
+                    None,
                     d.version,
                     true,
                 ),
-                None => (State::Running { pid }, Some(pid), None, None, false),
+                Some(d) => (
+                    State::Running { pid },
+                    Some(pid),
+                    None,
+                    Some(d.pid),
+                    None,
+                    false,
+                ),
+                None => (State::Running { pid }, Some(pid), None, None, None, false),
             },
-            State::Stopped | State::Absent => (State::Stopped, None, None, None, false),
+            State::Stopped | State::Absent => {
+                (State::Stopped, None, None, live.map(|d| d.pid), None, false)
+            }
         }
     } else {
         // File-only mode (`ENGRAMMA_SERVICE_DIR`): launchctl/systemctl is not
@@ -461,10 +491,11 @@ pub fn status_with(
                 State::Running { pid: d.pid },
                 Some(d.pid),
                 Some(d.port),
+                None,
                 d.version,
                 true,
             ),
-            None => (State::Stopped, None, None, None, false),
+            None => (State::Stopped, None, None, None, None, false),
         }
     };
 
@@ -479,6 +510,7 @@ pub fn status_with(
         state,
         pid,
         port,
+        held_by,
         binary,
         binary_exists,
         build_binary,
@@ -488,14 +520,45 @@ pub fn status_with(
     })
 }
 
-fn wait_for_live(root: &Path, timeout: Duration) -> Option<discovery::Discovery> {
+/// Outcome of polling for the service's own `serve.json` after start/install.
+pub(crate) enum WaitOutcome {
+    Running(discovery::Discovery),
+    HeldBy(u32),
+    TimedOut,
+}
+
+/// Poll until `serve.json` is live with a pid matching `mgr.state(label)`.
+///
+/// If a live `serve.json` belongs to another process (pid does not match
+/// `state()`), returns [`WaitOutcome::HeldBy`] instead of claiming that
+/// process as the service.
+pub(crate) fn wait_for_service(
+    mgr: &dyn Manager,
+    label: &str,
+    root: &Path,
+    timeout: Duration,
+) -> Result<WaitOutcome, CliError> {
     let deadline = Instant::now() + timeout;
     loop {
-        if let Some(found) = discovery::live(root) {
-            return Some(found);
-        }
-        if Instant::now() >= deadline {
-            return None;
+        let live = discovery::live(root);
+        let state = mgr.state(label)?;
+        match (state, live) {
+            (State::Running { pid }, Some(found)) if found.pid == pid => {
+                return Ok(WaitOutcome::Running(found));
+            }
+            (State::Stopped | State::Absent, Some(found)) => {
+                return Ok(WaitOutcome::HeldBy(found.pid));
+            }
+            (State::Running { .. }, Some(found)) => {
+                if Instant::now() >= deadline {
+                    return Ok(WaitOutcome::HeldBy(found.pid));
+                }
+            }
+            (_, None) => {
+                if Instant::now() >= deadline {
+                    return Ok(WaitOutcome::TimedOut);
+                }
+            }
         }
         std::thread::sleep(POLL_INTERVAL);
     }
@@ -1246,17 +1309,106 @@ mod tests {
         );
         assert_eq!(s3.to_json()["running_version"], serde_json::Value::Null);
 
-        // 5. Stopped and binary gone on disk
+        // 5. Stopped and binary gone on disk (listener dropped first -> no holder)
+        drop(listener);
         fake.stop(DEFAULT_LABEL).unwrap(/* t */);
         std::fs::remove_file(&bin).unwrap(/* t */);
         let s4 = status_with(&fake, &root, Some(&root), "0.7.5").unwrap(/* t */);
         assert!(s4.installed);
         assert_eq!(s4.state, State::Stopped);
+        assert_eq!(s4.held_by, None);
         assert_eq!(s4.binary_exists, Some(false));
         let lines4 = s4.format_human().join("\n");
         assert!(lines4.contains("state: stopped"), "{lines4}");
         assert!(lines4.contains("(missing)"), "{lines4}");
         assert!(lines4.contains("binary gone"), "{lines4}");
+        assert!(!lines4.contains("held by pid"), "{lines4}");
+        assert_eq!(s4.to_json()["held_by"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn install_and_status_do_not_claim_a_foreign_serve_holding_the_root() {
+        let dir = test_dir();
+        let root = dir.path().join("home/.engramma");
+        let bin = dir.path().join("bin/engramma");
+        std::fs::create_dir_all(&root).unwrap(/* t */);
+        std::fs::create_dir_all(bin.parent().unwrap(/* t */)).unwrap(/* t */);
+        std::fs::write(&bin, b"").unwrap(/* t */);
+
+        // Another live `serve` process (represented by this process + open listener)
+        // already holds `root` via `serve.json`.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap(/* t */);
+        let _port = write_live_discovery(&root, &listener, Some("0.7.5"));
+        let holder = std::process::id();
+
+        // Case 1: Fake reports State::Stopped (the service saw the holder and exited 0).
+        let fake = Fake::new(dir.path().join("services")).with_pid(None);
+        let report = install_with(
+            &fake,
+            &root,
+            &bin,
+            Some(&root),
+            None,
+            Duration::from_millis(200),
+        )
+        .unwrap(/* t */);
+        assert!(!report.running);
+        assert_eq!(report.pid, None);
+        assert_eq!(report.port, None);
+        assert_eq!(report.held_by, Some(holder));
+        assert_eq!(
+            report.format_human(),
+            vec![format!(
+                "service: installed · {DEFAULT_LABEL} · idle: the root is held by pid {holder} (stop it, then engramma app)"
+            )]
+        );
+        let j = report.to_json();
+        assert_eq!(j["running"], false);
+        assert_eq!(j["pid"], serde_json::Value::Null);
+        assert_eq!(j["held_by"], holder);
+
+        let status = status_with(&fake, &root, Some(&root), "0.7.5").unwrap(/* t */);
+        assert!(status.installed);
+        assert_eq!(status.state, State::Stopped);
+        assert_eq!(status.pid, None);
+        assert_eq!(status.port, None);
+        assert_eq!(status.held_by, Some(holder));
+        assert!(!status.version_mismatch);
+        let status_lines = status.format_human();
+        assert!(
+            status_lines.iter().any(|l| l == "state: stopped"),
+            "{status_lines:?}"
+        );
+        assert!(
+            status_lines
+                .iter()
+                .any(|l| l == &format!("the root is held by pid {holder}, not by the service")),
+            "{status_lines:?}"
+        );
+        let sj = status.to_json();
+        assert_eq!(sj["state"], "stopped");
+        assert_eq!(sj["held_by"], holder);
+
+        // Case 2: Service state has a different pid from `serve.json` — still never claims holder.
+        let other_pid = holder.wrapping_add(1).max(1);
+        let fake_other = Fake::new(dir.path().join("services-other")).with_pid(Some(other_pid));
+        let report2 = install_with(
+            &fake_other,
+            &root,
+            &bin,
+            Some(&root),
+            None,
+            Duration::from_millis(120),
+        )
+        .unwrap(/* t */);
+        assert!(!report2.running);
+        assert_eq!(report2.pid, None);
+        assert_eq!(report2.held_by, Some(holder));
+
+        let status2 = status_with(&fake_other, &root, Some(&root), "0.7.5").unwrap(/* t */);
+        assert_eq!(status2.held_by, Some(holder));
+        assert_eq!(status2.port, None);
+        assert_eq!(status2.to_json()["held_by"], holder);
 
         drop(listener);
     }
