@@ -109,6 +109,8 @@ impl Server {
         let dir = test_dir();
         let cell = Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
                 .unwrap(/* t */);
+        let root = dir.path().to_path_buf();
+        let embed = super::embed::BackgroundEmbed::new(root.clone(), cell.clone());
         let state = Arc::new(State {
             sessions: Sessions::new(),
             port: PORT,
@@ -117,7 +119,8 @@ impl Server {
             base: BASE.to_string(),
             cell,
             cell_name: "default".to_string(),
-            root: dir.path().to_path_buf(),
+            root,
+            embed,
         });
         Self {
             router: router(state.clone()),

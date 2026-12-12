@@ -66,6 +66,7 @@ mod api;
 pub(crate) mod command;
 mod device;
 pub(crate) mod discovery;
+mod embed;
 mod error;
 mod openapi;
 mod session;
@@ -131,6 +132,9 @@ pub(crate) struct State {
     /// live. The routes of the other sections of the app read it on a
     /// thread that may block ([`api::blocking`]), never on the runtime.
     root: std::path::PathBuf,
+    /// Lazily loaded embedder for computing vectors off the runtime.
+    #[allow(dead_code)]
+    embed: Arc<embed::BackgroundEmbed>,
 }
 
 /// What a server that is up hands over: where it is, and a way in.
