@@ -11,6 +11,7 @@ mod output;
 mod platform;
 mod review;
 mod serve;
+mod service;
 mod setup;
 mod synccli;
 mod ui;
