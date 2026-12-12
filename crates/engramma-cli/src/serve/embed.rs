@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Lazy background embedder for `engramma serve`.
+//! Lazy, idle-released background embedder for `engramma serve`.
 //!
 //! `serve` often stays alive all day as a background service: a user who
 //! reads or never accepts a proposal must not pay the RAM of loading the
-//! embedding model. The embedder is therefore loaded lazily on first use
-//! inside a blocking thread (`OnceLock`), never on the async runtime.
+//! embedding model, and a server that finished embedding a burst of writes
+//! must not keep the model weights resident for the rest of the day.
+//!
+//! The embedder is therefore loaded lazily on first use inside a blocking
+//! thread (never on the async runtime) and released automatically once a pass
+//! finishes and [`IDLE_RELEASE_TIMEOUT`] elapses with no new work; the next
+//! write reloads it in the background without delaying any HTTP response.
 //!
 //! At most one embedding pass runs at a time. Any write that arrives while
 //! a pass is in flight sets a single `again` flag so the worker runs one
@@ -15,21 +20,47 @@
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use engramma_core::embed::Embedder;
 use engramma_core::{Cell, EmbedError};
 
 use crate::embedding::{WRITE_EMBED_BATCH, embed_pending_if_target, target_model};
 
+/// How long an idle embedder stays loaded after a pass finishes before
+/// [`BackgroundEmbed`] releases it to free model memory.
+pub(super) const IDLE_RELEASE_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[cfg(test)]
 pub(super) type EmbedderLoader =
     Arc<dyn Fn(&Path) -> Result<Option<Arc<dyn Embedder>>, EmbedError> + Send + Sync>;
 
-/// Coalescing state for the single-flight background worker.
-struct PassState {
+/// Lifecycle of the lazily loaded, idle-released embedder.
+enum EmbedderSlot {
+    /// Not currently in memory (either never loaded yet, or released after
+    /// going idle).
+    Unloaded,
+    /// Loaded and reused by any pass arriving before the idle timer fires.
+    Loaded(Arc<dyn Embedder>),
+    /// Permanently unavailable for this process: either `<root>/config.json`
+    /// is absent, or loading failed (the warning has already been logged once).
+    Disabled,
+}
+
+/// Coalescing, slot, and idle-timer state protected by one mutex.
+///
+/// The mutex is never held across model loading, SQLite/embedding work,
+/// stderr logging, or dropping the model weights.
+struct WorkerState {
     running: bool,
     again: bool,
+    slot: EmbedderSlot,
+    warned_unusable: bool,
+    /// Monotonically bumped on every schedule and idle-timer arm so a stale
+    /// timer firing concurrently with a new pass can never unload the model.
+    generation: u64,
+    release_timer: Option<tokio::task::AbortHandle>,
 }
 
 /// What `<root>/config.json` says about the embedder before any weights are
@@ -43,28 +74,42 @@ enum StartupConfig {
     Unknown,
 }
 
-/// Lazily loaded embedder and single-flight background worker bound to a
-/// server's root and cell.
+/// Lazily loaded, idle-released embedder and single-flight background worker
+/// bound to a server's root and cell.
 pub(super) struct BackgroundEmbed {
     root: PathBuf,
     cell: Cell,
-    embedder: OnceLock<Option<Arc<dyn Embedder>>>,
-    pass: Mutex<PassState>,
+    idle_timeout: Duration,
+    state: Mutex<WorkerState>,
     #[cfg(test)]
     loader: Option<EmbedderLoader>,
 }
 
+impl Drop for BackgroundEmbed {
+    fn drop(&mut self) {
+        let mut guard = self.lock_state();
+        if let Some(timer) = guard.release_timer.take() {
+            timer.abort();
+        }
+    }
+}
+
 impl BackgroundEmbed {
-    /// A lazy holder for production: loads via
-    /// [`engramma_embed::config::load_embedder`] on first use.
+    /// A lazy, idle-released holder for production: loads via
+    /// [`engramma_embed::config::load_embedder`] on first use and releases
+    /// after [`IDLE_RELEASE_TIMEOUT`] without writes.
     pub(super) fn new(root: PathBuf, cell: Cell) -> Arc<Self> {
         Arc::new(Self {
             root,
             cell,
-            embedder: OnceLock::new(),
-            pass: Mutex::new(PassState {
+            idle_timeout: IDLE_RELEASE_TIMEOUT,
+            state: Mutex::new(WorkerState {
                 running: false,
                 again: false,
+                slot: EmbedderSlot::Unloaded,
+                warned_unusable: false,
+                generation: 0,
+                release_timer: None,
             }),
             #[cfg(test)]
             loader: None,
@@ -75,16 +120,39 @@ impl BackgroundEmbed {
     /// download or open a real model.
     #[cfg(test)]
     pub(super) fn with_loader(root: PathBuf, cell: Cell, loader: EmbedderLoader) -> Arc<Self> {
+        Self::with_loader_and_idle_timeout(root, cell, loader, IDLE_RELEASE_TIMEOUT)
+    }
+
+    /// Test-only constructor with both an injected loader and a shortened
+    /// idle release timeout.
+    #[cfg(test)]
+    pub(super) fn with_loader_and_idle_timeout(
+        root: PathBuf,
+        cell: Cell,
+        loader: EmbedderLoader,
+        idle_timeout: Duration,
+    ) -> Arc<Self> {
         Arc::new(Self {
             root,
             cell,
-            embedder: OnceLock::new(),
-            pass: Mutex::new(PassState {
+            idle_timeout,
+            state: Mutex::new(WorkerState {
                 running: false,
                 again: false,
+                slot: EmbedderSlot::Unloaded,
+                warned_unusable: false,
+                generation: 0,
+                release_timer: None,
             }),
             loader: Some(loader),
         })
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, WorkerState> {
+        match self.state.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
 
     /// Schedule a background embedding pass after a write.
@@ -107,14 +175,18 @@ impl BackgroundEmbed {
     }
 
     fn enqueue(self: &Arc<Self>, startup: bool) {
-        if matches!(self.embedder.get(), Some(None)) {
-            return;
-        }
         let should_spawn = {
-            let mut guard = match self.pass.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+            let mut guard = self.lock_state();
+            if matches!(guard.slot, EmbedderSlot::Disabled) {
+                return;
+            }
+            // Cancel any pending idle-release timer immediately and advance
+            // the generation so an already-waking timer cannot unload the
+            // embedder underneath this pass.
+            guard.generation = guard.generation.wrapping_add(1);
+            if let Some(timer) = guard.release_timer.take() {
+                timer.abort();
+            }
             if guard.running {
                 guard.again = true;
                 false
@@ -138,37 +210,76 @@ impl BackgroundEmbed {
         engramma_embed::config::load_embedder(&self.root)
     }
 
-    /// Return the configured embedder, loading it once on first call.
+    /// Return the configured embedder, loading it on demand when unloaded.
     ///
     /// Must only be called from a blocking thread, never directly on the
     /// async runtime.
-    pub(super) fn get_or_load(&self) -> Option<&Arc<dyn Embedder>> {
-        self.embedder
-            .get_or_init(|| match self.load_embedder() {
-                Ok(Some(embedder)) => Some(embedder),
-                Ok(None) => None,
-                Err(e) => {
-                    eprintln!("engramma serve: an embedder is configured but unusable: {e}");
+    pub(super) fn get_or_load(&self) -> Option<Arc<dyn Embedder>> {
+        {
+            let guard = self.lock_state();
+            match &guard.slot {
+                EmbedderSlot::Loaded(embedder) => return Some(Arc::clone(embedder)),
+                EmbedderSlot::Disabled => return None,
+                EmbedderSlot::Unloaded => {}
+            }
+        }
+        let loaded = self.load_embedder();
+        let mut warning: Option<String> = None;
+        let mut redundant: Option<Arc<dyn Embedder>> = None;
+        let result = {
+            let mut guard = self.lock_state();
+            match &guard.slot {
+                EmbedderSlot::Loaded(existing) => {
+                    if let Ok(Some(extra)) = loaded {
+                        redundant = Some(extra);
+                    }
+                    Some(Arc::clone(existing))
+                }
+                EmbedderSlot::Disabled => {
+                    if let Ok(Some(extra)) = loaded {
+                        redundant = Some(extra);
+                    }
                     None
                 }
-            })
-            .as_ref()
+                EmbedderSlot::Unloaded => match loaded {
+                    Ok(Some(embedder)) => {
+                        guard.slot = EmbedderSlot::Loaded(Arc::clone(&embedder));
+                        Some(embedder)
+                    }
+                    Ok(None) => {
+                        guard.slot = EmbedderSlot::Disabled;
+                        None
+                    }
+                    Err(e) => {
+                        guard.slot = EmbedderSlot::Disabled;
+                        if !guard.warned_unusable {
+                            guard.warned_unusable = true;
+                            warning = Some(e.to_string());
+                        }
+                        None
+                    }
+                },
+            }
+        };
+        drop(redundant);
+        if let Some(e) = warning {
+            eprintln!("engramma serve: an embedder is configured but unusable: {e}");
+        }
+        result
     }
 
     /// Single-flight worker loop running on a blocking thread.
-    fn run_loop(&self, mut check_pending_first: bool) {
-        struct ResetOnPanic<'a>(&'a Mutex<PassState>);
+    fn run_loop(self: &Arc<Self>, mut check_pending_first: bool) {
+        struct ResetOnPanic<'a>(&'a Arc<BackgroundEmbed>);
         impl Drop for ResetOnPanic<'_> {
             fn drop(&mut self) {
-                let mut guard = match self.0.lock() {
-                    Ok(g) => g,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
+                let mut guard = self.0.lock_state();
                 guard.running = false;
                 guard.again = false;
+                self.0.arm_idle_release_locked(&mut guard);
             }
         }
-        let panic_guard = ResetOnPanic(&self.pass);
+        let panic_guard = ResetOnPanic(self);
 
         loop {
             if check_pending_first {
@@ -189,10 +300,7 @@ impl BackgroundEmbed {
                 // starting the next pass: every write whose `schedule()` ran
                 // before this point has already committed to SQLite and will
                 // be seen by the pass we are about to start.
-                let mut guard = match self.pass.lock() {
-                    Ok(g) => g,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
+                let mut guard = self.lock_state();
                 guard.again = false;
                 continue;
             }
@@ -241,7 +349,10 @@ impl BackgroundEmbed {
         }
         match engramma_embed::config::load_config(&self.root) {
             Ok(None) => {
-                let _ = self.embedder.set(None);
+                let mut guard = self.lock_state();
+                if matches!(guard.slot, EmbedderSlot::Unloaded) {
+                    guard.slot = EmbedderSlot::Disabled;
+                }
                 StartupConfig::None
             }
             Ok(Some(cfg)) => match cfg.kind.as_str() {
@@ -260,26 +371,82 @@ impl BackgroundEmbed {
         }
     }
 
-    /// Check under `pass` whether another write arrived while the last pass
-    /// ran; if not, release the single-flight slot atomically.
-    fn finish_or_continue(&self) -> bool {
-        let mut guard = match self.pass.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+    /// Check under `state` whether another write arrived while the last pass
+    /// ran; if not, release the single-flight slot and arm the idle release
+    /// timer atomically.
+    fn finish_or_continue(self: &Arc<Self>) -> bool {
+        let mut guard = self.lock_state();
         if guard.again {
             guard.again = false;
             true
         } else {
             guard.running = false;
+            self.arm_idle_release_locked(&mut guard);
             false
+        }
+    }
+
+    /// Arm the single idle-release timer when an embedder is currently loaded.
+    ///
+    /// Called under `self.state` right after `guard.running` becomes `false`.
+    /// The timer holds only a `Weak` pointer so server shutdown or test
+    /// teardown never waits for the timeout.
+    fn arm_idle_release_locked(self: &Arc<Self>, guard: &mut WorkerState) {
+        if !matches!(guard.slot, EmbedderSlot::Loaded(_)) {
+            return;
+        }
+        guard.generation = guard.generation.wrapping_add(1);
+        let expected_generation = guard.generation;
+        if let Some(prev) = guard.release_timer.take() {
+            prev.abort();
+        }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let weak = Arc::downgrade(self);
+            let timeout = self.idle_timeout;
+            let task = rt.spawn(async move {
+                tokio::time::sleep(timeout).await;
+                if let Some(this) = weak.upgrade() {
+                    this.release_if_idle(expected_generation);
+                }
+            });
+            guard.release_timer = Some(task.abort_handle());
+        }
+    }
+
+    /// Release the loaded embedder if and only if no pass is running and no
+    /// newer activity has occurred since the timer was armed.
+    fn release_if_idle(&self, expected_generation: u64) {
+        let dropped = {
+            let mut guard = self.lock_state();
+            if guard.running || guard.generation != expected_generation {
+                None
+            } else {
+                guard.release_timer = None;
+                if matches!(guard.slot, EmbedderSlot::Loaded(_)) {
+                    match std::mem::replace(&mut guard.slot, EmbedderSlot::Unloaded) {
+                        EmbedderSlot::Loaded(embedder) => Some(embedder),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        // Drop the model weights outside the mutex and off the async executor
+        // thread so freeing large buffers never stalls HTTP handling.
+        if let Some(embedder) = dropped {
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn_blocking(move || drop(embedder));
+            } else {
+                drop(embedder);
+            }
         }
     }
 
     /// Run one `embed_pending_if_target` pass. Returns `true` when more notes
     /// still wait after progress was made (`remaining > 0 && done > 0`).
     fn run_one_pass(&self) -> bool {
-        if self.embedder.get().is_none() && matches!(target_model(&self.cell), Ok(None)) {
+        if !self.is_loaded() && matches!(target_model(&self.cell), Ok(None)) {
             return false;
         }
         let Some(embedder) = self.get_or_load() else {
@@ -296,17 +463,18 @@ impl BackgroundEmbed {
         }
     }
 
+    pub(super) fn is_loaded(&self) -> bool {
+        matches!(self.lock_state().slot, EmbedderSlot::Loaded(_))
+    }
+
     #[cfg(test)]
     pub(super) fn is_initialized(&self) -> bool {
-        self.embedder.get().is_some()
+        !matches!(self.lock_state().slot, EmbedderSlot::Unloaded)
     }
 
     #[cfg(test)]
     pub(super) fn is_idle(&self) -> bool {
-        let guard = match self.pass.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let guard = self.lock_state();
         !guard.running && !guard.again
     }
 }
@@ -318,7 +486,17 @@ mod tests {
     use engramma_core::TextKind;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct DummyEmbedder;
+    struct DummyEmbedder {
+        drops: Option<Arc<AtomicUsize>>,
+    }
+
+    impl Drop for DummyEmbedder {
+        fn drop(&mut self) {
+            if let Some(drops) = &self.drops {
+                drops.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
 
     impl Embedder for DummyEmbedder {
         fn model_id(&self) -> &str {
@@ -350,6 +528,7 @@ mod tests {
         assert!(!embed.is_initialized(), "lazy: untouched before first use");
         assert!(embed.get_or_load().is_none());
         assert!(embed.is_initialized());
+        assert!(!embed.is_loaded());
         // Even if a config appears later, the process stays without an embedder.
         assert!(embed.get_or_load().is_none());
     }
@@ -385,14 +564,72 @@ mod tests {
             cell,
             Arc::new(move |_| {
                 calls_ref.fetch_add(1, Ordering::SeqCst);
-                Ok(Some(Arc::new(DummyEmbedder)))
+                Ok(Some(Arc::new(DummyEmbedder { drops: None })))
             }),
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         let first = embed.get_or_load().expect(/* t */ "embedder loaded");
         assert_eq!(first.model_id(), "dummy@1");
         let second = embed.get_or_load().expect(/* t */ "reused");
-        assert!(Arc::ptr_eq(first, second));
+        assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn idle_release_never_unloads_while_running_or_stale_and_drops_when_idle() {
+        let dir = test_dir();
+        let cell = fresh_cell(dir.path());
+        let loads = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let loads_ref = Arc::clone(&loads);
+        let drops_ref = Arc::clone(&drops);
+        let embed = BackgroundEmbed::with_loader(
+            dir.path().to_path_buf(),
+            cell,
+            Arc::new(move |_| {
+                loads_ref.fetch_add(1, Ordering::SeqCst);
+                Ok(Some(Arc::new(DummyEmbedder {
+                    drops: Some(Arc::clone(&drops_ref)),
+                })))
+            }),
+        );
+
+        let first = embed.get_or_load().expect(/* t */ "loaded");
+        drop(first);
+        assert!(embed.is_loaded());
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+
+        // Simulate a pass actively running: release_if_idle must refuse.
+        let gen_while_running = {
+            let mut g = embed.lock_state();
+            g.running = true;
+            g.generation
+        };
+        embed.release_if_idle(gen_while_running);
+        assert!(embed.is_loaded(), "must never unload while a pass runs");
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+
+        // Mark idle at generation + 1: stale generation must refuse.
+        let current_gen = {
+            let mut g = embed.lock_state();
+            g.running = false;
+            g.generation += 1;
+            g.generation
+        };
+        embed.release_if_idle(gen_while_running);
+        assert!(embed.is_loaded(), "stale timer generation must not unload");
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+
+        // Matching idle generation unloads and drops the embedder instance.
+        embed.release_if_idle(current_gen);
+        assert!(!embed.is_loaded());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+        // Next call reloads a fresh instance.
+        let second = embed.get_or_load().expect(/* t */ "reloaded");
+        drop(second);
+        assert!(embed.is_loaded());
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
     }
 }

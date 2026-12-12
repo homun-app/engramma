@@ -106,22 +106,35 @@ struct Server {
 
 impl Server {
     fn fresh() -> Self {
-        Self::build(None)
+        Self::build(None, super::embed::IDLE_RELEASE_TIMEOUT)
     }
 
     fn with_embedder(loader: super::embed::EmbedderLoader) -> Self {
-        Self::build(Some(loader))
+        Self::build(Some(loader), super::embed::IDLE_RELEASE_TIMEOUT)
     }
 
-    fn build(loader: Option<super::embed::EmbedderLoader>) -> Self {
+    fn with_embedder_and_idle_timeout(
+        loader: super::embed::EmbedderLoader,
+        idle_timeout: std::time::Duration,
+    ) -> Self {
+        Self::build(Some(loader), idle_timeout)
+    }
+
+    fn build(
+        loader: Option<super::embed::EmbedderLoader>,
+        idle_timeout: std::time::Duration,
+    ) -> Self {
         let dir = test_dir();
         let cell = Cell::create_unjudged(&dir.path().join("default.sqlite"), "default", "test")
-                .unwrap(/* t */);
+            .unwrap(/* t */);
         let root = dir.path().to_path_buf();
         let embed = match loader {
-            Some(loader) => {
-                super::embed::BackgroundEmbed::with_loader(root.clone(), cell.clone(), loader)
-            }
+            Some(loader) => super::embed::BackgroundEmbed::with_loader_and_idle_timeout(
+                root.clone(),
+                cell.clone(),
+                loader,
+                idle_timeout,
+            ),
             None => super::embed::BackgroundEmbed::new(root.clone(), cell.clone()),
         };
         let state = Arc::new(State {
@@ -1918,15 +1931,23 @@ struct FakeServeEmbedder {
     id: &'static str,
     calls: Arc<std::sync::atomic::AtomicUsize>,
     fail: bool,
-    /// Optional one-shot gate on the first `embed()` call: signals `entered`,
-    /// then waits for `release` so the test can send 19 more writes while pass
-    /// 1 is guaranteed to be in flight.
+    drops: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    /// Optional one-shot gate on an `embed()` call: signals `entered`,
+    /// then waits for `release` so tests can observe an in-flight pass.
     gate: std::sync::Mutex<
         Option<(
             std::sync::mpsc::SyncSender<()>,
             std::sync::mpsc::Receiver<()>,
         )>,
     >,
+}
+
+impl Drop for FakeServeEmbedder {
+    fn drop(&mut self) {
+        if let Some(drops) = &self.drops {
+            drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
 }
 
 impl FakeServeEmbedder {
@@ -1936,6 +1957,7 @@ impl FakeServeEmbedder {
             id,
             calls: Arc::clone(&calls),
             fail: false,
+            drops: None,
             gate: std::sync::Mutex::new(None),
         });
         (embedder, calls)
@@ -1947,6 +1969,7 @@ impl FakeServeEmbedder {
             id,
             calls: Arc::clone(&calls),
             fail: true,
+            drops: None,
             gate: std::sync::Mutex::new(None),
         });
         (embedder, calls)
@@ -1967,6 +1990,7 @@ impl FakeServeEmbedder {
             id,
             calls: Arc::clone(&calls),
             fail: false,
+            drops: None,
             gate: std::sync::Mutex::new(Some((entered_tx, release_rx))),
         });
         (embedder, calls, entered_rx, release_tx)
@@ -2515,4 +2539,208 @@ async fn startup_without_pending_notes_never_loads_embedder() {
     );
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert!(!server.state.embed.is_initialized());
+}
+
+#[tokio::test]
+async fn idle_embedder_is_released_and_reloaded_on_next_decide() {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let loads_ref = Arc::clone(&loads);
+    let drops_ref = Arc::clone(&drops);
+    let calls_ref = Arc::clone(&calls);
+    let loader: super::embed::EmbedderLoader = Arc::new(move |_| {
+        loads_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Arc::new(FakeServeEmbedder {
+            id: "fake@1",
+            calls: Arc::clone(&calls_ref),
+            fail: false,
+            drops: Some(Arc::clone(&drops_ref)),
+            gate: std::sync::Mutex::new(None),
+        })))
+    });
+    let server =
+        Server::with_embedder_and_idle_timeout(loader, std::time::Duration::from_millis(80));
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let first_id = propose(&server, "Claudio visits Genoa.");
+    let second_id = propose(&server, "Gaia paints Orion.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    // First decide loads the embedder and embeds note 1.
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{first_id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let first_hash = engramma_core::embed::note_hash("fake@1", None, "Claudio visits Genoa.");
+    wait_until("first note embedded", || {
+        stored_note_hash(server.cell(), "fake@1", &first_id).as_deref() == Some(first_hash.as_str())
+    })
+    .await;
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // After the shortened idle timeout, the embedder slot is empty and dropped.
+    wait_until("embedder released after idle timeout", || {
+        !server.state.embed.is_loaded() && drops.load(std::sync::atomic::Ordering::SeqCst) == 1
+    })
+    .await;
+
+    // A decide after the release reloads the embedder and embeds note 2.
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{second_id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let second_hash = engramma_core::embed::note_hash("fake@1", None, "Gaia paints Orion.");
+    wait_until("second note embedded after reload", || {
+        stored_note_hash(server.cell(), "fake@1", &second_id).as_deref()
+            == Some(second_hash.as_str())
+    })
+    .await;
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // And it releases again once idle.
+    wait_until("reloaded embedder released after idle timeout", || {
+        !server.state.embed.is_loaded() && drops.load(std::sync::atomic::Ordering::SeqCst) == 2
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn twenty_sequential_decides_within_idle_window_reuse_the_loaded_embedder() {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let loads_ref = Arc::clone(&loads);
+    let drops_ref = Arc::clone(&drops);
+    let calls_ref = Arc::clone(&calls);
+    let loader: super::embed::EmbedderLoader = Arc::new(move |_| {
+        loads_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Arc::new(FakeServeEmbedder {
+            id: "fake@1",
+            calls: Arc::clone(&calls_ref),
+            fail: false,
+            drops: Some(Arc::clone(&drops_ref)),
+            gate: std::sync::Mutex::new(None),
+        })))
+    });
+    // Uses the real 60-second idle window: 20 sequential passes inside it must
+    // reuse the single loaded embedder without unloading and reloading.
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let ids: Vec<Ulid> = (0..20)
+        .map(|i| propose(&server, &format!("Orion sequential fact {i}.")))
+        .collect();
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    for (i, id) in ids.iter().enumerate() {
+        let res = client
+            .send_body(
+                Method::POST,
+                &format!("{API}/proposals/{id}/decision"),
+                &headers,
+                r#"{"decision":"accept"}"#,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        let want =
+            engramma_core::embed::note_hash("fake@1", None, &format!("Orion sequential fact {i}."));
+        wait_until("sequential note embedded", || {
+            stored_note_hash(server.cell(), "fake@1", id).as_deref() == Some(want.as_str())
+                && server.state.embed.is_idle()
+        })
+        .await;
+    }
+
+    assert_eq!(vector_count(server.cell(), "fake@1"), 20);
+    assert_eq!(
+        loads.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "20 passes within the idle window must load the model only once"
+    );
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(server.state.embed.is_loaded());
+}
+
+#[tokio::test]
+async fn idle_timer_never_unloads_embedder_while_a_pass_is_in_flight() {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let gate_holder = Arc::new(std::sync::Mutex::new(Some((entered_tx, release_rx))));
+    let loads_ref = Arc::clone(&loads);
+    let drops_ref = Arc::clone(&drops);
+    let calls_ref = Arc::clone(&calls);
+    let gate_ref = Arc::clone(&gate_holder);
+    let loader: super::embed::EmbedderLoader = Arc::new(move |_| {
+        loads_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Arc::new(FakeServeEmbedder {
+            id: "fake@1",
+            calls: Arc::clone(&calls_ref),
+            fail: false,
+            drops: Some(Arc::clone(&drops_ref)),
+            gate: std::sync::Mutex::new(gate_ref.lock().unwrap(/* t */).take()),
+        })))
+    });
+    let idle = std::time::Duration::from_millis(50);
+    let server = Server::with_embedder_and_idle_timeout(loader, idle);
+    server.cell().add_model("fake@1", 8).unwrap(/* t */);
+
+    let id = propose(&server, "Claudio stays on course.");
+    let client = Client::enter(server.clone()).await;
+    let headers = client.write_headers();
+
+    let res = client
+        .send_body(
+            Method::POST,
+            &format!("{API}/proposals/{id}/decision"),
+            &headers,
+            r#"{"decision":"accept"}"#,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // Wait until the pass is actively inside embed().
+    tokio::task::spawn_blocking(move || {
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect(/* t */ "pass entered embed()")
+    })
+    .await
+    .unwrap(/* t */);
+
+    // Hold the pass open well beyond the 50ms idle timeout: the model must
+    // stay loaded and untouched while in use.
+    tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+    assert!(server.state.embed.is_loaded());
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // Release the pass: note gets its vector, and only afterwards does the
+    // idle timer unload the embedder.
+    release_tx.send(()).unwrap(/* t */);
+    let want = engramma_core::embed::note_hash("fake@1", None, "Claudio stays on course.");
+    wait_until("gated note embedded", || {
+        stored_note_hash(server.cell(), "fake@1", &id).as_deref() == Some(want.as_str())
+    })
+    .await;
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    wait_until("embedder released after gated pass finishes", || {
+        !server.state.embed.is_loaded() && drops.load(std::sync::atomic::Ordering::SeqCst) == 1
+    })
+    .await;
 }

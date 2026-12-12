@@ -449,9 +449,11 @@ target model, `serve` computes note vectors **in the background**:
 The HTTP response never waits for embedding or for model loading. The
 embedder is loaded lazily on the first pass that actually has work to do,
 off the async runtime, and at most one pass runs at a time — concurrent
-writes fold into a single follow-up pass. An embedding error never fails
-a write: `serve` logs one line to stderr (never the text of a note) and
-the note waits for `engramma embed`.
+writes fold into a single follow-up pass. After 60 seconds with no new
+writes, `serve` releases the embedder from memory and reloads it in the
+background on the next write. An embedding error never fails a write:
+`serve` logs one line to stderr (never the text of a note) and the note
+waits for `engramma embed`.
 
 ## The limits of this phase
 
