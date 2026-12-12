@@ -2255,7 +2255,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             // v0.7.1: the cell BEFORE the runtime (`app` builds its own);
             // a root without it refuses here, before any server starts
             let cell = open_cell(cli)?;
-            serve::command::app(&root(cli), *port, *no_open, cell, cli.cell.clone())
+            serve::command::app(
+                &root(cli),
+                *port,
+                *no_open,
+                cli.json,
+                cell,
+                cli.cell.clone(),
+            )
         }
         Command::Service { action } => match action {
             ServiceAction::Install => service::cmd_install(cli),

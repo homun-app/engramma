@@ -703,6 +703,65 @@ mod tests {
         assert!(text.contains("the boiler is serviced in March"), "{text}");
     }
 
+    #[test]
+    fn export_cells_excludes_service_json() {
+        use engramma_core::format::{At, NoteType};
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* test-only */);
+        let root = tmp.path().join("root");
+        std::fs::create_dir_all(root.join("cells")).unwrap(/* test-only */);
+        let cell = engramma_core::Cell::create_unjudged(
+            &root.join("cells").join("default.sqlite"),
+            "default",
+            "t",
+        )
+        .unwrap(/* test-only */);
+        let note = crate::build_note(
+            engramma_core::id::new_ulid().unwrap(/* test-only */),
+            At(time::OffsetDateTime::now_utc()),
+            "Claudio prefers tea in the morning".into(),
+            NoteType::Fact,
+            None,
+            Vec::new(),
+            None,
+            None,
+            "t",
+            engramma_core::Confidence::Stated,
+        );
+        cell.put_note(&note, "t").unwrap(/* test-only */);
+        drop(cell);
+
+        crate::service::record_declined(&root).unwrap(/* test-only */);
+        assert!(root.join(crate::service::PREF_FILE).exists());
+
+        let out = tmp.path().join("engramma-export");
+        let written = super::export_cells(&root, &out).unwrap(/* test-only */);
+        assert_eq!(written, 1);
+
+        let all = walk_all(&out);
+        assert!(
+            !all.iter().any(|p| p
+                .file_name()
+                .is_some_and(|n| n == crate::service::PREF_FILE)),
+            "service.json must never enter the export: {all:?}"
+        );
+    }
+
+    fn walk_all(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk_all(&p));
+            } else {
+                out.push(p);
+            }
+        }
+        out
+    }
+
     fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {

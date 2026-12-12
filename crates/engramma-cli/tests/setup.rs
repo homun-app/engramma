@@ -384,3 +384,105 @@ fn setup_interactive_background_no_and_esc() {
     );
     assert!(!m2.service_unit("app.homun.engramma").exists());
 }
+
+#[test]
+fn setup_declining_records_service_json_and_esc_or_install_handles_it() {
+    // 1. Answering no writes ~/.engramma/service.json.
+    let m = Machine::new();
+    m.folder(".cursor");
+    let mut cmd = m.cmd();
+    cmd.args(["setup", "--no-model"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty = pty::Pty::spawn(&mut cmd);
+    tty.wait_for(
+        "Which assistants should use your memory?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"\r");
+    tty.wait_for(
+        "Where do you decide what your assistants want to remember?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"\r");
+    tty.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty.wait_for_a_key_read(Duration::from_secs(30));
+    tty.send(b"n\r");
+    let (status, shown) = tty.finish();
+    assert!(status.success(), "{status}: {shown:?}");
+
+    let pref = m.home.join(".engramma/service.json");
+    assert!(pref.exists(), "declining in setup writes service.json");
+    let v = read_json(&pref);
+    assert_eq!(v["background"], "declined");
+
+    // Re-running `setup --yes` respects the recorded decline and does not
+    // install over it; re-running interactively does not ask again either.
+    let rerun = words(&m.ok(&["setup", "--yes", "--no-model"]));
+    assert!(rerun.contains("Background · off"), "{rerun}");
+    assert!(rerun.contains("Background: off"), "{rerun}");
+    assert!(
+        !m.service_unit("app.homun.engramma").exists(),
+        "setup --yes must not install after a recorded decline"
+    );
+    assert!(pref.exists(), "decline stays recorded");
+
+    // Re-running `setup` interactively does not prompt for the background service again.
+    let mut cmd_again = m.cmd();
+    cmd_again
+        .args(["setup", "--no-model"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let tty_again = pty::Pty::spawn(&mut cmd_again);
+    let (status_again, shown_again) = tty_again.finish();
+    assert!(status_again.success(), "{status_again}: {shown_again:?}");
+    assert!(
+        !shown_again.contains("Keep Engramma running in the background?"),
+        "declined choice must not prompt again in setup: {shown_again:?}"
+    );
+    assert!(shown_again.contains("Background · off"), "{shown_again:?}");
+    assert!(shown_again.contains("Background: off"), "{shown_again:?}");
+
+    // Running `engramma service install` clears service.json and installs it.
+    m.ok(&["service", "install"]);
+    assert!(!pref.exists(), "service install clears service.json");
+    assert!(m.service_unit("app.homun.engramma").exists());
+
+    // 2. Pressing Esc at the background prompt does NOT write service.json.
+    let m2 = Machine::new();
+    m2.folder(".cursor");
+    let mut cmd2 = m2.cmd();
+    cmd2.args(["setup", "--no-model"])
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1");
+    let mut tty2 = pty::Pty::spawn(&mut cmd2);
+    tty2.wait_for(
+        "Which assistants should use your memory?",
+        Duration::from_secs(30),
+    );
+    tty2.wait_for_a_key_read(Duration::from_secs(30));
+    tty2.send(b"\r");
+    tty2.wait_for(
+        "Where do you decide what your assistants want to remember?",
+        Duration::from_secs(30),
+    );
+    tty2.wait_for_a_key_read(Duration::from_secs(30));
+    tty2.send(b"\r");
+    tty2.wait_for(
+        "Keep Engramma running in the background?",
+        Duration::from_secs(30),
+    );
+    tty2.wait_for_a_key_read(Duration::from_secs(30));
+    tty2.send(b"\x1b");
+    let (status2, _shown2) = tty2.finish();
+    assert!(!status2.success());
+    assert!(
+        !m2.home.join(".engramma/service.json").exists(),
+        "Esc in setup must not write service.json"
+    );
+}

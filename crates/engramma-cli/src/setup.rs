@@ -288,6 +288,16 @@ fn background_step(
         ui::step("Background · on", &[]);
         return Ok(true);
     }
+    // A no of before is remembered (`<root>/service.json`): `setup` does not
+    // ask again, and `--yes` does not install over it — `engramma service
+    // install` is the way back.
+    if service::declined(root) {
+        ui::step(
+            "Background · off",
+            &["you declined it before: engramma service install turns it on".to_string()],
+        );
+        return Ok(false);
+    }
     let yes = if interactive {
         confirm(
             "Keep Engramma running in the background?",
@@ -298,6 +308,8 @@ fn background_step(
         true
     };
     if !yes {
+        // remembered, best effort: this run is a no all the same
+        let _ = service::record_declined(root);
         return Ok(false);
     }
     let binary = match binary {

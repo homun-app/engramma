@@ -165,6 +165,7 @@ impl Machine {
             .env("PATH", &self.bin)
             .env("TMPDIR", &self.tmp)
             .env("ENGRAMMA_SERVICE_DIR", &self.service_dir)
+            .env_remove("CI")
             .env_remove("ENGRAMMA_ROOT")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("COPILOT_HOME")

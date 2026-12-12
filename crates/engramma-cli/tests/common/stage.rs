@@ -105,6 +105,7 @@ impl Stage {
 /// models' root can point at the runner's.
 pub fn on_an_empty_computer(command: &mut Command) {
     command
+        .env_remove("CI")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("COPILOT_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")

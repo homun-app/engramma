@@ -942,7 +942,17 @@ Updates the binary with the release installer — the one of cargo-dist that
 4. **The background service.** After the binary is replaced, if a
    background service is installed for this data root (`engramma service`),
    `self update` restarts it (`stop` + `start`) so it runs the new version
-   right away, and prints `service: restarted · <label>`.
+   right away, and prints `service: restarted · <label>`. When no service
+   is installed yet and none was previously declined in `<root>/service.json`,
+   `self update` offers to install it (using the newly replaced binary) on
+   an interactive terminal (`stdin` and `stderr` are terminals, without
+   `--json`, and not running as root, in `CI`, or inside a container):
+   answering yes prints `service: on · <label> — it starts when you log in
+   (engramma service uninstall takes it away)`; answering no remembers the
+   choice in `<root>/service.json` so it will not ask again (Esc or Ctrl-C
+   declines without saving); without a terminal (and without `--json`) it
+   prints a one-line hint on stderr without installing or writing anything;
+   if already declined or not applicable here, nothing extra is printed.
 
 When the new version changes the sync rules — its notes carry
 `sync-rules: <n>` with a number other than the protocol this binary speaks
@@ -976,7 +986,7 @@ update, gets a check.
   "updated": true, "receipt": true, "installed_binary": true,
   "installer": "https://github.com/homun-app/engramma/releases/download/v0.7.1/engramma-cli-installer.sh",
   "install_prefix": "/home/claudio/.cargo", "service_restarted": true,
-  "error": null, "by_hand": null }
+  "service_installed": true, "error": null, "by_hand": null }
 ```
 
 - `latest`, `tag`: `null` at the newest. `sync_rules_change`: the number the
@@ -992,6 +1002,9 @@ update, gets a check.
 - `service_restarted`: `null` until an update runs; `true` when an
   installed background service for this root was restarted after the
   update, `false` otherwise.
+- `service_installed`: `null` until an update runs; `true` when a
+  background service is installed for this root after the update (whether
+  already present or installed during the update), `false` otherwise.
 - `error`, `by_hand`: when the command stopped — why, and the commands to
   run by hand (the installer of the new release; `cargo install`).
 
@@ -1093,12 +1106,19 @@ stays):
    to run later.
 6. **The background service.** If a user service manager is available
    (macOS launchd or Linux systemd user) and the service is not already
-   installed, `setup` asks `Keep Engramma running in the background?`
+   installed or previously declined in `<root>/service.json`, `setup` asks
+   `Keep Engramma running in the background?`
    (`It starts when you log in, so the app is always one click away.`,
-   default yes; `--yes` installs it). When the service is already
-   installed, `setup` skips the question and shows `Background · on`. Where
-   no service manager is available (such as WSL without systemd), `setup`
-   shows `Background · not available here` with the reason and continues.
+   default yes; `--yes` installs it). Answering no records the choice in
+   `<root>/service.json` so `setup`, `engramma app`, and `engramma self
+   update` will not ask again (and `setup --yes` will not install over it);
+   if `<root>/service.json` already records a decline, `setup` skips the
+   question and shows `Background · off` with `engramma service install` as
+   the way back. Installing clears `<root>/service.json`. When the service
+   is already installed, `setup` skips the question and shows
+   `Background · on`. Where no service manager is available (such as WSL
+   without systemd), `setup` shows `Background · not available here` with
+   the reason and continues.
 7. **The summary**: `Connected N · hooks on|off · model ready|not
    downloaded`, one line per connected assistant matching `default`'s write
    policy, `Background: on` or `Background: off`, who to restart, and
@@ -1232,9 +1252,31 @@ foreground `serve` — `app` asks **that address** for a fresh way in:
 `POST /mint`, with the file's `mint_secret` as the bearer, and to no other
 address. It takes the answer only when it is a `200` whose url is an entry
 token written on that very address. Anything else (a pid the system reused,
-a port something else took) is no server to it, and — when no background
-service is installed — `app` starts a foreground server of its own. Either
-way it prints one line on stdout:
+a port something else took) is no server to it.
+
+When no background service is installed and no live server is found, before
+starting a foreground `serve`, `app` offers to install the background user
+service — only when `stdin` and `stderr` are both connected to a terminal,
+`--json` was not passed, `<root>/service.json` does not record a previous
+decline, and Engramma is not running as root, in `CI`, or inside a
+container:
+
+- **Yes** (the default): installs and starts the background service, clears
+  `<root>/service.json`, waits for `serve.json`, mints a fresh entry URL,
+  opens the browser (unless `--no-open`), and returns to the prompt.
+- **No**: remembers the choice in `<root>/service.json` so it will not ask
+  again, then starts a foreground server in this terminal. Esc or Ctrl-C
+  declines for this run without writing `<root>/service.json`.
+- **Whenever `app` serves in the terminal** (declined, non-interactive,
+  `--json`, root/`CI`/container, or no service manager), it prints one line
+  on stderr before starting:
+  - with a service manager available:
+    `Serving in this terminal: closing it stops the app. Run engramma service install to keep it in the background.`
+  - without a service manager (or in root/`CI`/container):
+    `Serving in this terminal: closing it stops the app. — <reason>`
+
+Either way, stdout does not change: `app` prints only the one line with the
+way in:
 
 ```
 app: http://127.0.0.1:43110/enter?token=<64 hex characters>
@@ -1317,9 +1359,10 @@ Subcommands:
 
 - **`engramma service install`**: resolves the canonical path of the
   running binary (`current_exe()`), reinstalls if a service with the same
-  label already exists (`uninstall` then `install`), starts it, waits up to
-  5 s for `<root>/serve.json` to answer with a pid matching the service's
-  own state, and prints `service: running · <label> · pid N`. If another
+  label already exists (`uninstall` then `install`), starts it, clears any
+  saved decline in `<root>/service.json`, waits up to 5 s for
+  `<root>/serve.json` to answer with a pid matching the service's own
+  state, and prints `service: running · <label> · pid N`. If another
   `serve` already holds the root (so the pid in `serve.json` does not
   match the service's state), `install` prints
   `service: installed · <label> · idle: the root is held by pid N (stop it, then engramma app)`
@@ -1328,8 +1371,11 @@ Subcommands:
   `this binary is a build: the service stops working if it moves`.
 - **`engramma service uninstall`**: stops, disables, and removes the
   service unit file (leaving `~/Library/Logs/Engramma` on macOS; `engramma
-  self uninstall` removes the log folder too). If no service is installed
-  for this root, prints `service: not installed` and exits `0`.
+  self uninstall` removes the log folder too). When it removes an installed
+  service, it records the choice in `<root>/service.json` so `engramma app`
+  and `engramma self update` will not offer the background service again.
+  If no service is installed for this root, it prints `service: not
+  installed`, leaves `<root>/service.json` untouched, and exits `0`.
 - **`engramma service status`**: prints whether the service is installed,
   `running · pid <N> · port <P>` or `stopped`, whether another `serve`
   holds the root (`the root is held by pid N, not by the service`), the

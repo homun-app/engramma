@@ -63,20 +63,32 @@ fn tiocsctty() -> libc::c_ulong {
     libc::TIOCSCTTY
 }
 
+enum PtyMode {
+    All,
+    StderrAlone,
+    PipedStdout,
+}
+
 impl Pty {
     /// Run `cmd` under a terminal.
     pub fn spawn(cmd: &mut Command) -> Self {
-        Self::start(cmd, false)
+        Self::start(cmd, PtyMode::All)
     }
 
     /// Run `cmd` with stderr on a terminal and stdout on a pipe (stdin is
     /// nothing): the proof that a word goes to one stream and not to the
     /// other.
     pub fn on_stderr(cmd: &mut Command) -> Self {
-        Self::start(cmd, true)
+        Self::start(cmd, PtyMode::StderrAlone)
     }
 
-    fn start(cmd: &mut Command, stderr_alone: bool) -> Self {
+    /// Run `cmd` with stdin and stderr on a terminal and stdout on a pipe:
+    /// interactive prompts work on stderr while stdout can be verified clean.
+    pub fn with_piped_stdout(cmd: &mut Command) -> Self {
+        Self::start(cmd, PtyMode::PipedStdout)
+    }
+
+    fn start(cmd: &mut Command, mode: PtyMode) -> Self {
         let mut master: RawFd = 0;
         let mut slave: RawFd = 0;
         let mut size = libc::winsize {
@@ -99,12 +111,19 @@ impl Pty {
         assert_eq!(rc, 0, "openpty");
         // SAFETY: both were just created by openpty and are owned from here on
         let (master, slave) = unsafe { (File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        if stderr_alone {
-            cmd.stdin(Stdio::null()).stdout(Stdio::piped());
-        } else {
-            let stdin = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
-            let stdout = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
-            cmd.stdin(stdin).stdout(stdout);
+        match mode {
+            PtyMode::StderrAlone => {
+                cmd.stdin(Stdio::null()).stdout(Stdio::piped());
+            }
+            PtyMode::PipedStdout => {
+                let stdin = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
+                cmd.stdin(stdin).stdout(Stdio::piped());
+            }
+            PtyMode::All => {
+                let stdin = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
+                let stdout = Stdio::from(slave.try_clone().expect(/* t */ "the slave, twice"));
+                cmd.stdin(stdin).stdout(stdout);
+            }
         }
         cmd.stderr(Stdio::from(slave));
         // SAFETY: between fork and exec, in the child alone: a session of
@@ -112,10 +131,9 @@ impl Pty {
         // resolves to) — as forkpty(3) does it. On the descriptor that
         // carries the terminal: stdin, or stderr when the terminal is
         // stderr's alone (stdin is nothing there, and has no ioctl).
-        let ctty = if stderr_alone {
-            libc::STDERR_FILENO
-        } else {
-            libc::STDIN_FILENO
+        let ctty = match mode {
+            PtyMode::StderrAlone => libc::STDERR_FILENO,
+            PtyMode::All | PtyMode::PipedStdout => libc::STDIN_FILENO,
         };
         unsafe {
             cmd.pre_exec(move || {

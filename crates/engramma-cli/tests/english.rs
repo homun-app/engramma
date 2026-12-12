@@ -365,6 +365,7 @@ fn cli(root: &Path, args: &[&str], stdin: Option<&str>, env: &[(&str, &str)]) ->
     cmd.arg("--root")
         .arg(root)
         .args(args)
+        .env_remove("CI")
         .env(
             "ENGRAMMA_SERVICE_DIR",
             root.parent().unwrap_or(root).join("service-dir"),
@@ -2795,6 +2796,7 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     cmd.arg("--root")
         .arg(root)
         .args(["app", "--no-open"])
+        .env_remove("CI")
         .env("HOME", &home)
         .env("ENGRAMMA_SERVICE_DIR", dir.join("service-dir"));
     let app = Server::spawn(&mut cmd, dir, "app", false);
@@ -2807,17 +2809,22 @@ fn serve_and_app(gate: &mut Gate, dir: &Path, root: &Path) {
     );
     app.stop(gate, "app · stderr");
     let said = std::fs::read_to_string(&err).unwrap_or_default();
-    // as above: nothing with the interface inside the binary, where the
-    // API is without it
+    let mut err_lines = said.lines();
+    let first = err_lines.next().unwrap_or_default();
+    assert!(
+        first.starts_with("Serving in this terminal: closing it stops the app."),
+        "foreground `app` announces terminal mode on stderr: {said}"
+    );
+    let rest: Vec<&str> = err_lines.collect();
     if common::carries_the_interface() {
         assert!(
-            said.trim().is_empty(),
-            "with the interface, `app` says nothing on stderr: {said}"
+            rest.is_empty(),
+            "with the interface, no extra stderr line after the foreground hint: {said}"
         );
     } else {
+        assert_eq!(rest.len(), 1, "what `app` says on stderr: {said}");
         assert!(
-            said.trim()
-                .starts_with("this build has no app interface: the API is at http://127.0.0.1:"),
+            rest[0].starts_with("this build has no app interface: the API is at http://127.0.0.1:"),
             "what `app` says on stderr: {said}"
         );
     }
