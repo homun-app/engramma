@@ -206,6 +206,8 @@
   "nav.assistants": "Assistenti",
   "nav.decisions": "Decise",
   "nav.devices": "Dispositivi",
+  "nav.docs": "Documentazione",
+  "nav.docs.label": "Documentazione su homun.app: {section} (si apre in una nuova scheda)",
   "nav.grants": "Permessi",
   "nav.grants.waiting": "{name}, {count}",
   "nav.group.access": "Accessi",

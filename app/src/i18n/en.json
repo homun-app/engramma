@@ -206,6 +206,8 @@
   "nav.assistants": "Assistants",
   "nav.decisions": "Decided",
   "nav.devices": "Devices",
+  "nav.docs": "Docs",
+  "nav.docs.label": "Docs on homun.app: {section} (opens in a new tab)",
   "nav.grants": "Grants",
   "nav.grants.waiting": "{name}, {count}",
   "nav.group.access": "Access",

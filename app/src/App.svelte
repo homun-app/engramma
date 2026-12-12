@@ -11,7 +11,9 @@
      («Decisions, 3 proposals wait») — the pages that read them tell it
      (`waiting`), the side only listens. At the foot, the device the page
      speaks to, named for what it is: its name on the network — a
-     person's name, often — only at the pointer.
+     person's name, often — only at the pointer; above it, the way to the
+     docs — the page of homun.app about the section in view, in the
+     language in use (`lib/docs`), opened in a tab of its own.
      An entry is in view — `aria-current="page"` — when the page shown is
      its own, or a page within its section: a note is of the Memory — the
      Notes —, and the Decisions — the registry of what was decided — are of
@@ -37,7 +39,8 @@
   import Icon from './components/Icon.svelte';
   import Mark from './components/Mark.svelte';
   import Unreachable from './components/Unreachable.svelte';
-  import { t, tCount } from './i18n';
+  import { lang, t, tCount } from './i18n';
+  import { docsAddress } from './lib/docs';
   import { shortName } from './lib/graph';
   import { tick } from 'svelte';
   import { navigate, router, type Route } from './router.svelte';
@@ -59,6 +62,11 @@
   });
 
   const route = $derived(router.current);
+
+  /** The page of the docs that explains the section in view, in the language in use: the overview where no section is. */
+  const docs = $derived(docsAddress(route?.section.id ?? null, lang.current));
+  /** The name of the section in view, for the name of the way to its docs: the brand where no section is. */
+  const docsOf = $derived(route ? t(`nav.${route.section.id}`) : t('app.name'));
 
   /** The page of the route: in the template a capital letter is a component. */
   const Page = $derived(route?.section.component);
@@ -216,6 +224,12 @@
         {/each}
       {/if}
       <div class="foot">
+        <!-- the way to the docs: the page of homun.app about the section in view, in another tab, closed to this one -->
+        {#if session.state !== 'loading'}
+          <a class="docs" href={docs} target="_blank" rel="noopener noreferrer" aria-label={t('nav.docs.label', { section: docsOf })}>
+            {t('nav.docs')}<span class="out" aria-hidden="true">↗</span>
+          </a>
+        {/if}
         {#if session.capabilities}
           <span class="conn" title={session.capabilities.connection.label}>
             <span class="dot" aria-hidden="true"></span>{t('connection.thisDevice')}
@@ -285,7 +299,8 @@
     letter-spacing: -0.01em;
   }
   .brand:focus-visible,
-  .entry:focus-visible {
+  .entry:focus-visible,
+  .docs:focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: -2px;
   }
@@ -363,12 +378,29 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* the foot: the device the page speaks to — named for what it is, its
-     name on the network only at the pointer */
+  /* the foot: the way to the docs, then the device the page speaks to —
+     named for what it is, its name on the network only at the pointer */
   .foot {
     margin-top: auto;
     padding: 10px 10px 4px;
     border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .docs {
+    color: var(--muted);
+    font-size: 12px;
+    text-decoration: none;
+    border-radius: var(--radius);
+  }
+  .out {
+    margin-left: 4px;
+  }
+  .docs:hover {
+    color: var(--ink);
+    text-decoration: underline;
   }
   .conn {
     display: inline-flex;
