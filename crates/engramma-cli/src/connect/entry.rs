@@ -174,9 +174,12 @@ pub struct Wanted {
     /// when the root is not the default one (a client does not inherit
     /// this shell's `ENGRAMMA_ROOT`).
     pub head: Vec<String>,
-    /// The cells the assistants read.
+    /// The memory cells the assistants read (and propose to, when `propose`).
     pub cells: Vec<String>,
-    /// Whether they may propose on them (`--write`): never `write`.
+    /// The documents cells exposed read-only (never added to `--write`, never
+    /// granted `propose` or `write`).
+    pub docs_cells: Vec<String>,
+    /// Whether they may propose on `cells` (`--write`): never `write`.
     pub propose: bool,
     /// v0.7.2: the WSL distribution this runs in — an app on Windows
     /// starts Engramma in it (`wsl.exe -d <distro>`). `None`: the default
@@ -185,8 +188,14 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    /// Of this run: the binary, the root the CLI was given, the cells.
-    pub fn for_cli(cli: &crate::Cli, cells: &[String], propose: bool) -> Result<Self, CliError> {
+    /// Of this run: the binary, the root the CLI was given, the memory cells
+    /// and any read-only documents cells.
+    pub fn for_cli(
+        cli: &crate::Cli,
+        cells: &[String],
+        docs_cells: &[String],
+        propose: bool,
+    ) -> Result<Self, CliError> {
         let exe = std::env::current_exe()
             .map_err(|e| CliError::internal(format!("where the binary is: {e}")))?;
         let bin = std::fs::canonicalize(&exe)
@@ -196,10 +205,22 @@ impl Wanted {
             let root = super::detect::absolute(&crate::root(cli));
             head.extend(["--root".to_string(), root.display().to_string()]);
         }
+        let mut dedup_docs = Vec::new();
+        for d in docs_cells {
+            if !dedup_docs.contains(d) {
+                dedup_docs.push(d.clone());
+            }
+        }
+        let memory_cells: Vec<String> = cells
+            .iter()
+            .filter(|c| !dedup_docs.contains(c))
+            .cloned()
+            .collect();
         Ok(Self {
             bin,
             head,
-            cells: cells.to_vec(),
+            cells: memory_cells,
+            docs_cells: dedup_docs,
             propose,
             distro: std::env::var("WSL_DISTRO_NAME")
                 .ok()
@@ -207,13 +228,26 @@ impl Wanted {
         })
     }
 
+    /// All exposed cells passed to `--cells` (memory cells first, followed by
+    /// read-only documents cells).
+    pub fn all_cells(&self) -> Vec<String> {
+        let mut out = self.cells.clone();
+        for d in &self.docs_cells {
+            if !out.contains(d) {
+                out.push(d.clone());
+            }
+        }
+        out
+    }
+
     /// The entry for a client: its identity is the last argument.
     pub fn entry_for(&self, client: &str) -> Entry {
         let mut args = self.head.clone();
-        let cells = self.cells.join(",");
-        args.extend(["--cells".to_string(), cells.clone()]);
-        if self.propose {
-            args.extend(["--write".to_string(), cells]);
+        let all = self.all_cells().join(",");
+        args.extend(["--cells".to_string(), all]);
+        let write = self.write_cells();
+        if !write.is_empty() {
+            args.extend(["--write".to_string(), write.join(",")]);
         }
         args.extend(["--actor".to_string(), client.to_string()]);
         if on_windows(client) {
@@ -236,7 +270,8 @@ impl Wanted {
         }
     }
 
-    /// The cells the assistants may propose on (the same, or none).
+    /// The cells the assistants may propose on: memory cells only when
+    /// `propose` is true; documents cells are ALWAYS read-only.
     pub fn write_cells(&self) -> Vec<String> {
         if self.propose {
             self.cells.clone()
@@ -310,6 +345,7 @@ mod tests {
             bin: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
             head: vec!["mcp".into()],
             cells: vec!["default".into()],
+            docs_cells: Vec::new(),
             propose: true,
             distro: Some("Ubuntu".into()),
         };

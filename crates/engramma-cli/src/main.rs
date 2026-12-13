@@ -39,7 +39,7 @@ use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::port::{export, import_cell, import_obsidian};
 use engramma_core::search::Query;
 use engramma_core::{Cell, CellError, Confidence, DERIVED_RULES, NotePatch, Status, Validity};
-use output::{CliError, hit_human, hit_json, note_json, said_yes};
+use output::{CliError, hit_human_in, hit_json_in, note_json, said_yes};
 use ulid::Ulid;
 
 /// v0.7.0 (D10): the CLI is a HUMAN surface — every operation it writes is
@@ -297,6 +297,13 @@ enum Command {
         include_quarantined: bool,
         #[arg(long)]
         lang: Option<String>,
+        /// Include documents cells in the search (active by default when a
+        /// documents cell exists and `--cell` is not set)
+        #[arg(long, overrides_with = "no_docs")]
+        with_docs: bool,
+        /// Search only the target cell, excluding documents cells
+        #[arg(long, overrides_with = "with_docs")]
+        no_docs: bool,
     },
     /// Graph neighbours of an entity
     Neighbors {
@@ -1625,8 +1632,36 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             types,
             include_quarantined,
             lang,
+            with_docs,
+            no_docs,
         } => {
-            let cell = open_cell(cli)?;
+            let r = root(cli);
+            let include_docs = if *no_docs {
+                false
+            } else if *with_docs {
+                true
+            } else {
+                cli.cell.is_none()
+            };
+            let mut target_cells: Vec<(String, Cell)> = Vec::new();
+            let primary_name = cli.cell_name().to_string();
+            let primary_path = cell_path(cli, &primary_name)?;
+            if primary_path.exists() || !include_docs {
+                target_cells.push((primary_name.clone(), open_cell(cli)?));
+            }
+            if include_docs {
+                for doc_cell_name in connect::document_cells(&r) {
+                    if target_cells.iter().any(|(n, _)| n == &doc_cell_name) {
+                        continue;
+                    }
+                    let p = cell_path(cli, &doc_cell_name)?;
+                    target_cells.push((doc_cell_name, open_cell_armed(&p)?));
+                }
+            }
+            if target_cells.is_empty() {
+                target_cells.push((primary_name, open_cell(cli)?));
+            }
+
             let mut q = Query::text(text).k(*k).graph_hops(*hops);
             q.filters.include_quarantined = *include_quarantined;
             if let Some(a) = as_of {
@@ -1649,83 +1684,150 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 q.weights.graph_weight = o.weight;
                 q.weights.graph_seeding = o.seeding;
             }
-            // Semantic side: the configured embedder decides what "hybrid"
-            // (the default) can do.
+
             let embedder = load_embedder_or_warn(cli)?;
-            let ready_model = cell.models().ok().and_then(|ms| {
-                ms.into_iter()
-                    .find(|m| m.state == engramma_core::ModelState::Ready)
-            });
-            let hybrid_ready = embedder.as_ref().is_some_and(|e| {
-                ready_model
-                    .as_ref()
-                    .is_some_and(|m| e.model_id() == m.model)
-            });
-            let chosen = match mode.as_deref() {
-                Some("text") => "text",
-                Some("vector") | Some("hybrid") if hybrid_ready => {
-                    mode.as_deref().unwrap_or("hybrid")
-                }
-                Some("vector") | Some("hybrid") => {
-                    return Err(CliError::usage(
-                        "no ready embedding model for this cell: run `engramma model use <id>` \
-                         and `engramma embed`, or search with --mode text",
-                    ));
-                }
-                Some(other) => {
-                    return Err(CliError::usage(format!(
-                        "unknown --mode `{other}` (text, vector, hybrid)"
-                    )));
-                }
-                None if hybrid_ready => "hybrid",
-                None => "text",
+            if let Some(m) = mode.as_deref()
+                && !matches!(m, "text" | "vector" | "hybrid")
+            {
+                return Err(CliError::usage(format!(
+                    "unknown --mode `{m}` (text, vector, hybrid)"
+                )));
+            }
+            let parsed_fusion = match fusion.as_deref() {
+                Some(f) => Some(parse_fusion(f)?),
+                None => None,
             };
-            let outcome = if chosen == "text" {
-                let hits = cell.search(&q)?;
-                engramma_core::search::SearchOutcome {
-                    hits,
-                    embed_ms: 0.0,
-                    search_ms: 0.0,
-                    graph_pushed_edges: 0,
+
+            let mut any_hybrid_ready = false;
+            let mut any_semantic_ran = false;
+            let mut total_embed_ms = 0.0_f64;
+            let mut total_search_ms = 0.0_f64;
+            let mut total_graph_pushed = 0_usize;
+            let mut merged: Vec<(
+                String,
+                engramma_core::search::Hit,
+                Option<engramma_core::docs::PassageCite>,
+            )> = Vec::new();
+
+            for (cell_name, cell) in &target_cells {
+                let ready_model = cell.models().ok().and_then(|ms| {
+                    ms.into_iter()
+                        .find(|m| m.state == engramma_core::ModelState::Ready)
+                });
+                let hybrid_ready = embedder.as_ref().is_some_and(|e| {
+                    ready_model
+                        .as_ref()
+                        .is_some_and(|m| e.model_id() == m.model)
+                });
+                if hybrid_ready {
+                    any_hybrid_ready = true;
                 }
-            } else {
-                let e = embedder
-                    .as_ref()
-                    .unwrap_or_else(|| unreachable!("hybrid_ready implies an embedder"));
-                let mut sem = engramma_core::search::Semantic::new(std::sync::Arc::clone(e))
-                    .with_tau(tau.unwrap_or(0.30));
-                if let Some(f) = fusion.as_deref() {
-                    sem = sem.with_fusion(parse_fusion(f)?);
-                }
-                if chosen == "vector" {
-                    cell.search_semantic(&q, &sem.with_mode(engramma_core::search::Mode::Vector))?
+                let cell_mode = match mode.as_deref() {
+                    Some("text") => "text",
+                    Some(m @ ("vector" | "hybrid")) => {
+                        if hybrid_ready {
+                            m
+                        } else {
+                            continue;
+                        }
+                    }
+                    None if hybrid_ready => "hybrid",
+                    None => "text",
+                    _ => unreachable!("mode validated above"),
+                };
+                let outcome = if cell_mode == "text" {
+                    let hits = cell.search(&q)?;
+                    engramma_core::search::SearchOutcome {
+                        hits,
+                        embed_ms: 0.0,
+                        search_ms: 0.0,
+                        graph_pushed_edges: 0,
+                    }
                 } else {
-                    cell.search_semantic(&q, &sem)?
+                    any_semantic_ran = true;
+                    let e = embedder
+                        .as_ref()
+                        .unwrap_or_else(|| unreachable!("hybrid_ready implies an embedder"));
+                    let mut sem = engramma_core::search::Semantic::new(std::sync::Arc::clone(e))
+                        .with_tau(tau.unwrap_or(0.30));
+                    if let Some(f) = parsed_fusion {
+                        sem = sem.with_fusion(f);
+                    }
+                    if cell_mode == "vector" {
+                        cell.search_semantic(
+                            &q,
+                            &sem.with_mode(engramma_core::search::Mode::Vector),
+                        )?
+                    } else {
+                        cell.search_semantic(&q, &sem)?
+                    }
+                };
+                total_embed_ms += outcome.embed_ms;
+                total_search_ms += outcome.search_ms;
+                total_graph_pushed += outcome.graph_pushed_edges;
+
+                for h in outcome.hits {
+                    let cite = if h.note.note_type == NoteType::Passage {
+                        Some(cell.passage_cite(&h.note)?)
+                    } else {
+                        None
+                    };
+                    merged.push((cell_name.clone(), h, cite));
                 }
-            };
-            let mut hits = outcome.hits;
+            }
+
+            if matches!(mode.as_deref(), Some("vector" | "hybrid")) && !any_hybrid_ready {
+                return Err(CliError::usage(
+                    "no ready embedding model for this cell: run `engramma model use <id>` \
+                     and `engramma embed`, or search with --mode text",
+                ));
+            }
+
             if *strict {
                 // a weak result is a signal to verify, not an answer
-                hits.retain(|h| h.explain.support != Some("weak"));
+                merged.retain(|(_, h, _)| h.explain.support != Some("weak"));
             }
+            if target_cells.len() > 1 {
+                merged.sort_by(|a, b| {
+                    b.1.score
+                        .total_cmp(&a.1.score)
+                        .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
+                        .then_with(|| a.0.cmp(&b.0))
+                        .then_with(|| a.1.note.id.cmp(&b.1.note.id))
+                });
+                merged.truncate(*k);
+            }
+
+            let chosen = match mode.as_deref() {
+                Some(m) => m,
+                None if any_semantic_ran => "hybrid",
+                None => "text",
+            };
+            let show_cell = target_cells.len() > 1;
             if cli.json {
-                let arr: Vec<serde_json::Value> = hits.iter().map(hit_json).collect();
+                let arr: Vec<serde_json::Value> = merged
+                    .iter()
+                    .map(|(cell_name, h, cite)| hit_json_in(h, cell_name, cite.as_ref()))
+                    .collect();
                 print_json(&serde_json::json!({
                     "query": text,
                     "mode": chosen,
-                    "embed_ms": outcome.embed_ms,
-                    "search_ms": outcome.search_ms,
-                    "graph_pushed_edges": outcome.graph_pushed_edges,
+                    "embed_ms": total_embed_ms,
+                    "search_ms": total_search_ms,
+                    "graph_pushed_edges": total_graph_pushed,
                     "hits": arr,
                 }));
             } else {
-                for (i, h) in hits.iter().enumerate() {
+                for (i, (cell_name, h, cite)) in merged.iter().enumerate() {
                     if i > 0 {
                         println!();
                     }
-                    println!("{}", hit_human(h, i + 1));
+                    println!(
+                        "{}",
+                        hit_human_in(h, i + 1, cell_name, cite.as_ref(), show_cell)
+                    );
                 }
-                if hits.is_empty() {
+                if merged.is_empty() {
                     println!("no result above the threshold");
                 }
             }
@@ -1848,9 +1950,11 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             include_quarantined,
         } => {
             let cell = open_cell(cli)?;
+            let cell_name = cli.cell_name();
             let tl = cell.timeline(entity, *include_quarantined)?;
             if cli.json {
-                let arr: Vec<serde_json::Value> = tl.iter().map(hit_json).collect();
+                let arr: Vec<serde_json::Value> =
+                    tl.iter().map(|h| hit_json_in(h, cell_name, None)).collect();
                 print_json(&serde_json::json!({ "entity": entity, "notes": arr }));
             } else {
                 for h in &tl {

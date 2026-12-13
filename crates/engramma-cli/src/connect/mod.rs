@@ -161,24 +161,71 @@ pub(crate) fn open_cell(
     Ok(())
 }
 
+/// Discover every existing `Documents` cell in `root`, sorted by name.
+/// Opens cells read-only (`Cell::open_as_is`) and never creates a root or key.
+pub(crate) fn document_cells(root: &Path) -> Vec<String> {
+    let dir = root.join("cells");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| engramma_core::snapshot_of(n).is_some())
+        {
+            continue;
+        }
+        if p.extension().is_some_and(|e| e == "sqlite")
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+            && engramma_core::Cell::open_as_is(&p)
+                .and_then(|c| c.kind())
+                .is_ok_and(|k| k == engramma_core::CellKind::Documents)
+        {
+            names.push(stem.to_string());
+        }
+    }
+    names.sort();
+    names
+}
+
 /// `engramma connect`.
 pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
-    let cells = if a.cells.is_empty() {
-        vec!["default".to_string()]
+    let root = crate::root(cli);
+    let (memory_cells, docs_cells) = if a.cells.is_empty() {
+        (vec!["default".to_string()], document_cells(&root))
     } else {
-        list(a.cells)
+        let requested = list(a.cells);
+        let mut mem = Vec::new();
+        let mut docs = Vec::new();
+        for c in requested {
+            let p = root.join("cells").join(format!("{c}.sqlite"));
+            let is_docs = p.is_file()
+                && engramma_core::Cell::open_as_is(&p)
+                    .and_then(|cell| cell.kind())
+                    .is_ok_and(|k| k == engramma_core::CellKind::Documents);
+            if is_docs {
+                if !docs.contains(&c) {
+                    docs.push(c);
+                }
+            } else if !mem.contains(&c) {
+                mem.push(c);
+            }
+        }
+        (mem, docs)
     };
-    if cells.is_empty() {
+    if memory_cells.is_empty() && docs_cells.is_empty() {
         return Err(CliError::usage("`--cells` wants at least one cell"));
     }
-    for c in &cells {
+    for c in memory_cells.iter().chain(docs_cells.iter()) {
         if !engramma_core::grants::is_cell_name(c) {
             return Err(CliError::usage(format!(
                 "`{c}` is not a cell name (use lowercase letters, digits, - and _)"
             )));
         }
     }
-    let wanted = Wanted::for_cli(cli, &cells, !a.no_propose)?;
+    let wanted = Wanted::for_cli(cli, &memory_cells, &docs_cells, !a.no_propose)?;
     let machine = Machine::from_env();
 
     // 1. read
@@ -208,13 +255,13 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     if a.status {
         return status(cli, &machine, &wanted, &seen);
     }
-    let root = crate::root(cli);
     if seen.is_empty() {
         let report = Report {
             root: root.clone(),
             created_root: false,
             binary: wanted.bin.clone(),
-            cells: wanted.cells.clone(),
+            cells: wanted.all_cells(),
+            docs_cells: wanted.docs_cells.clone(),
             propose: wanted.propose,
             dry_run: a.dry_run,
             closed: Vec::new(),
@@ -247,7 +294,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
 
     // 2. the plan
     let root_missing = !root.is_dir();
-    for c in &cells {
+    for c in wanted.all_cells() {
         let there = root.join("cells").join(format!("{c}.sqlite")).is_file();
         if there || (c == "default" && root_missing) {
             continue;
@@ -380,9 +427,10 @@ fn plan_report(
         .filter(|&i| seen[i].action(wanted) != Action::UpToDate)
         .collect();
     // the cells that refuse proposals are said in every run: the policy is
-    // the person's, and connect never changes it
-    let closed = if wanted.propose {
-        closed_cells(&root, &wanted.cells)
+    // the person's, and connect never changes it (only writable memory cells)
+    let write_cells = wanted.write_cells();
+    let closed = if !write_cells.is_empty() {
+        closed_cells(&root, &write_cells)
     } else {
         Vec::new()
     };
@@ -604,11 +652,12 @@ pub(crate) fn assistants(
     };
     let mut opened = Vec::new();
     if (created_root && wanted.propose) || open_asked {
-        for c in closed_cells(&root, &wanted.cells) {
+        for c in closed_cells(&root, &wanted.write_cells()) {
             open_cell(&root, &c, engramma_core::cell::policy::WritePolicy::Confirm)?;
             opened.push(c);
         }
     }
+    let all_cells = wanted.all_cells();
     let mut identities: Vec<Option<identity::Identity>> = vec![None; seen.len()];
     if writing || root.join("grants.db").exists() {
         let grants = open_grants(&root)?;
@@ -628,7 +677,7 @@ pub(crate) fn assistants(
             } else if let Some(actor) = actor {
                 identities[i] = Some(identity::Identity {
                     actor: actor.clone(),
-                    holds: identity::holds(&set, &actor, &wanted.cells),
+                    holds: identity::holds(&set, &actor, &all_cells),
                     asked: Vec::new(),
                 });
             }
@@ -792,7 +841,8 @@ fn planned_report(
         root: root.to_path_buf(),
         created_root: false,
         binary: wanted.bin.clone(),
-        cells: wanted.cells.clone(),
+        cells: wanted.all_cells(),
+        docs_cells: wanted.docs_cells.clone(),
         propose: wanted.propose,
         dry_run,
         closed: Vec::new(),
@@ -1208,9 +1258,10 @@ fn status_of(
 fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Result<(), CliError> {
     let root = crate::root(cli);
     let version = env!("CARGO_PKG_VERSION");
+    let all_cells = wanted.all_cells();
     // v0.7.1: the rows are the app's too — one reading for the two; the
     // terminal says nothing of the root an entry points at
-    let told = status_of(seen, m, &root, &wanted.cells, None)?;
+    let told = status_of(seen, m, &root, &all_cells, None)?;
     let mut lines = Vec::new();
     let mut rows = Vec::with_capacity(told.len());
     for (row, said) in &told {
@@ -1222,7 +1273,8 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
     // makes a root.
     let update = super::update::status(&root);
     // the cells' `write`: a cell that refuses proposals is said, or the
-    // assistants would look connected and be refused
+    // assistants would look connected and be refused (memory cells only;
+    // documents cells are read-only by design)
     let policy: serde_json::Map<String, serde_json::Value> = wanted
         .cells
         .iter()
@@ -1247,7 +1299,8 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
             "version": version,
             "binary": wanted.bin.display().to_string(),
             "root": root.display().to_string(),
-            "cells": wanted.cells,
+            "cells": all_cells,
+            "docs_cells": wanted.docs_cells,
             "update": update.json(),
             "policy": policy,
             "clients": rows,
@@ -1275,7 +1328,7 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
         } else {
             "none (connect creates it)".to_string()
         },
-        wanted.cells.join(", "),
+        all_cells.join(", "),
         update_line
     );
     for line in lines {
@@ -1571,6 +1624,7 @@ mod tests {
             bin: std::path::PathBuf::from("/bin/engramma"),
             head: vec!["mcp".into()],
             cells: vec!["default".into()],
+            docs_cells: Vec::new(),
             propose: true,
             distro: None,
         };

@@ -509,6 +509,7 @@ mod tests {
             bin: PathBuf::from("/bin/engramma"),
             head,
             cells: vec!["default".to_string()],
+            docs_cells: Vec::new(),
             propose: true,
             distro: None,
         }
