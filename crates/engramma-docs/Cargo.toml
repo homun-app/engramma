@@ -1,0 +1,32 @@
+[package]
+name = "engramma-docs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+whatlang.workspace = true
+# PDF text + glyph coordinates (v077a benchmark winner: Apache-2.0 OR MIT,
+# pure Rust, `#![forbid(unsafe_code)]`). Isolated behind `src/pdf/`; pinned
+# because minor versions may change the interpreter API.
+hayro-interpret = { version = "=0.10.0", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
+# Excel spreadsheets (.xlsx), MIT, pure Rust.
+calamine = "0.40"
+# OOXML (.docx, .pptx): both quick-xml 0.42 and zip 9.1 (deflate only) match
+# the exact versions already resolved by Cargo.lock and calamine.
+quick-xml = "0.42"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+# HTML reader-mode extraction + panic-free Markdown serialization (MIT, pure
+# Rust, edition 2024; re-exports `dom_query` with the `markdown` feature).
+dom_smoothie = "0.20"
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+# Not a distributed package — only engramma-cli ships.
+[package.metadata.dist]
+dist = false
