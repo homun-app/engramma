@@ -29,8 +29,8 @@
 </p>
 
 <p align="center">
+  
 https://github.com/user-attachments/assets/e42ffe18-6f4a-4e7b-bbc0-d3f1d6f19ae7
-
 
   <sub>Claude proposes, you decide, ChatGPT remembers — the video plays on <a href="https://homun.app/engramma/#engramma-video">homun.app</a>.</sub>
 </p>
