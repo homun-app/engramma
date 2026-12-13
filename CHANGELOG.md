@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Your documents, cited page by page.** Add PDF, Word (`.docx`), PowerPoint
+  (`.pptx`), Excel (`.xlsx`), and HTML files or web page snapshots via
+  `engramma docs add` or by dragging them into the new **Documents** section of
+  the app (`engramma app`). Originals are stored immutably by content hash in
+  `<root>/blobs/`, parsed inside an isolated low-priority child process, and
+  kept in dedicated `documents` cells (`docs` by default; `engramma cell create
+  <name> --documents`) so they never clutter your memory graph.
+- **Cited search across memory and documents.** `engramma search`, the app's
+  Search, and MCP `memory_search` now search your documents cells alongside
+  your memory, returning `kind: "passage"` results with `cite` and a readable
+  `citation` (e.g. `Orion Contract.pdf, p. 4 — Cancellation`), plus adjacent
+  passages in `memory_get`. `engramma connect` exposes existing documents cells
+  to your assistants read-only.
+- **PDF viewer with passage highlights in the app.** Clicking any citation chip
+  in Search (where passages are grouped by document) opens `/documents/<id>` on
+  the exact page with the passage's bounding box highlighted on a self-hosted
+  PDF.js viewer, alongside the ordered passages and a previewed *Forget this
+  document* flow.
+
 ### Changed
 
 - **The sync speaks `engramma/sync/14` (and `mailbox/14`)**: this release
