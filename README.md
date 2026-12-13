@@ -29,9 +29,9 @@
 </p>
 
 <p align="center">
-  <a href="https://homun.app/engramma/#engramma-video">
-    <img src="docs/assets/engramma-video.jpg" alt="Video, 42 seconds: Claude proposes a correction, you accept it in the Engramma app, ChatGPT answers with it" width="720">
-  </a><br>
+https://github.com/user-attachments/assets/e42ffe18-6f4a-4e7b-bbc0-d3f1d6f19ae7
+
+
   <sub>Claude proposes, you decide, ChatGPT remembers — the video plays on <a href="https://homun.app/engramma/#engramma-video">homun.app</a>.</sub>
 </p>
 
