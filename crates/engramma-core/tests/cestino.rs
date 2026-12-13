@@ -1222,6 +1222,10 @@ const INTERNAL: &[(&str, &str)] = &[
         "waiting",
         "v0.6.22: ciò che aspetta, bookkeeping della sync (id, nessun testo)",
     ),
+    (
+        "referenced_blob_hashes",
+        "v0.7.7: hash blake3 dei blob citati per la GC (nessun testo, tiene vivi anche i blob delle copie di conflitto)",
+    ),
 ];
 
 /// Writes and local bookkeeping that mutate: no reason needed, but the

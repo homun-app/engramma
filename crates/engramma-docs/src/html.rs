@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use dom_smoothie::dom_query::{Document, NodeRef};
-use dom_smoothie::{Config, Readability};
+use dom_smoothie::{Config, Readability, ReadabilityError};
 
 use crate::{
     Anchor, Block, BlockKind, ReadDocument, ReadError, format_markdown_table, normalize_lang_tag,
@@ -23,9 +23,12 @@ const MAX_DOM_ELEMENTS: usize = 50_000;
 pub(crate) fn read(path: &Path) -> Result<ReadDocument, ReadError> {
     let raw_bytes = std::fs::read(path)?;
     let html = String::from_utf8_lossy(&raw_bytes);
+    parse_html(html.as_ref(), MAX_DOM_ELEMENTS)
+}
 
+fn parse_html(html: &str, max_elements: usize) -> Result<ReadDocument, ReadError> {
     let cfg = Config {
-        max_elements_to_parse: MAX_DOM_ELEMENTS,
+        max_elements_to_parse: max_elements,
         strict_visibility: true,
         ..Default::default()
     };
@@ -34,28 +37,42 @@ pub(crate) fn read(path: &Path) -> Result<ReadDocument, ReadError> {
     let mut lang: Option<String> = None;
     let mut blocks = Vec::new();
 
-    if let Ok(readability) = Readability::new(html.as_ref(), None, Some(cfg))
-        && let Ok(extracted) = readability.extract()
-    {
-        let meta_title = extracted.metadata.title.trim();
-        if !meta_title.is_empty() {
-            title = Some(meta_title.to_string());
-        }
-        lang = extracted
-            .metadata
-            .lang
-            .as_deref()
-            .and_then(normalize_lang_tag);
+    match Readability::new(html, None, Some(cfg)) {
+        Ok(readability) => match readability.extract() {
+            Ok(extracted) => {
+                let meta_title = extracted.metadata.title.trim();
+                if !meta_title.is_empty() {
+                    title = Some(meta_title.to_string());
+                }
+                lang = extracted
+                    .metadata
+                    .lang
+                    .as_deref()
+                    .and_then(normalize_lang_tag);
 
-        let mut collector = DomCollector::default();
-        collector.walk_children(&extracted.root());
-        blocks = collector.blocks;
+                let mut collector = DomCollector::default();
+                collector.walk_children(&extracted.root());
+                blocks = collector.blocks;
+            }
+            Err(ReadabilityError::TooManyElements(found, limit)) => {
+                return Err(ReadError::Malformed(format!(
+                    "HTML document has {found} elements, exceeding limit of {limit}"
+                )));
+            }
+            Err(ReadabilityError::GrabFailed) => {}
+            Err(other) => {
+                return Err(ReadError::Malformed(format!("HTML readability: {other}")));
+            }
+        },
+        Err(other) => {
+            return Err(ReadError::Malformed(format!("HTML readability: {other}")));
+        }
     }
 
     // Fallback for minimal HTML fragments that Readability considers too short:
     // strip boilerplate chrome and walk `<article>`, `<main>`, or `<body>`.
     if blocks.is_empty() {
-        let doc = Document::from(html.as_ref());
+        let doc = Document::from(html);
         if title.is_none() {
             let t = doc.select("title").text();
             let t = t.trim();
@@ -383,4 +400,19 @@ fn push_collapsed_inline(buf: &mut String, part: &str) {
         buf.push(' ');
     }
     buf.push_str(&collapsed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excessive_dom_elements_are_rejected_without_fallback() {
+        let html = "<html><body><div><p>a</p><p>b</p><p>c</p><p>d</p><p>e</p></div></body></html>";
+        let err = parse_html(html, 3).unwrap_err();
+        assert!(
+            matches!(err, ReadError::Malformed(ref m) if m.contains("exceeding limit of 3")),
+            "expected Malformed DOM limit error, got {err:?}"
+        );
+    }
 }
