@@ -300,12 +300,16 @@ fn best_cosine(a: &[Vec<f32>], b: &[Vec<f32>]) -> f64 {
 /// subject — lowercased).
 fn entity_jaccard(conn: &rusqlite::Connection, a: &str, b: &str) -> Result<f64, CellError> {
     let entities_of = |id: &str| -> Result<std::collections::BTreeSet<String>, CellError> {
-        let body: String =
-            conn.query_row("SELECT body FROM notes WHERE id = ?1", [id], |r| r.get(0))?;
+        let (note_type, body): (String, String) =
+            conn.query_row("SELECT type, body FROM notes WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
         let mut set = std::collections::BTreeSet::new();
         if let Ok(analysis) = body::analyze(&body) {
-            for name in analysis.links {
-                set.insert(name.to_lowercase());
+            if note_type != "passage" {
+                for name in analysis.links {
+                    set.insert(name.to_lowercase());
+                }
             }
             for r in analysis.relations {
                 set.insert(r.dst.to_lowercase());

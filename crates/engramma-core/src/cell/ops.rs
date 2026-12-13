@@ -1987,7 +1987,14 @@ pub(crate) fn reindex_note(
     // --- entities and edges
     tx.prepare_cached("DELETE FROM edges WHERE note_id = ?1 AND id LIKE 'd%'")?
         .execute([id.to_string()])?;
-    let mut names: Vec<String> = analysis.links.clone();
+    // Passages carry third-party document text: body `[[links]]` never create
+    // entities or `mentions` edges — only explicit `## Relations` entries
+    // (such as `part_of:: [[<document title>]]`) declare graph endpoints.
+    let mut names: Vec<String> = if row.note.note_type == crate::format::NoteType::Passage {
+        Vec::new()
+    } else {
+        analysis.links.clone()
+    };
     for r in &analysis.relations {
         if !names.contains(&r.dst) {
             names.push(r.dst.clone());
@@ -2069,18 +2076,21 @@ pub(crate) fn derived_edges_of(note: &Note) -> Result<Vec<DerivedEdge>, CellErro
     let vf = valid_to_db(&note.valid_from);
     let vt = valid_to_db(&note.valid_to);
     let mut out = Vec::new();
-    // Mention edges: note -> entity.
-    for name in &analysis.links {
-        out.push(DerivedEdge {
-            id: derived_edge_id(&note.id, &format!("mentions:{name}")),
-            src: format!("note:{}", note.id),
-            rel: "mentions".into(),
-            dst: name.clone(),
-            valid_from: vf.clone(),
-            valid_to: vt.clone(),
-            confidence: note.confidence.as_str().into(),
-            status: note.status.as_str().into(),
-        });
+    // Mention edges: note -> entity (never for passages: body `[[links]]`
+    // inside document text do not populate the graph).
+    if note.note_type != crate::format::NoteType::Passage {
+        for name in &analysis.links {
+            out.push(DerivedEdge {
+                id: derived_edge_id(&note.id, &format!("mentions:{name}")),
+                src: format!("note:{}", note.id),
+                rel: "mentions".into(),
+                dst: name.clone(),
+                valid_from: vf.clone(),
+                valid_to: vt.clone(),
+                confidence: note.confidence.as_str().into(),
+                status: note.status.as_str().into(),
+            });
+        }
     }
     // Relation edges: subject entity (or the note) -> entity.
     for r in &analysis.relations {
@@ -2180,8 +2190,17 @@ fn apply_put(
     }
     let old = read_note(tx, &note.id)?;
     let mut note = note.clone();
+    // Adding or editing a document/passage from a human surface (`user@cli`,
+    // `user@app`, …) is itself the decision (design § 9-bis): `document` and
+    // `passage` notes may be born `active` (and stay `active` on human
+    // rewrites) with `confidence: external`. A rewrite still never promotes
+    // a quarantined note, and an agent can never write an active `external`
+    // document or passage.
+    let human_doc_active = note.note_type.is_document_type()
+        && super::conflicts::classify_actor(&op.actor) == super::conflicts::ActorClass::Human;
     // v0.6.22: the first word of what the context did not allow
     let mut found = None;
+    let mut allow_external_active = human_doc_active && old.is_none();
     if let Some(row) = &old {
         // v0.4.1 (P0.1): a rewrite PRESERVES the note's state — the state
         // changes only through `set_status`, `confirm`, `delete` (and the
@@ -2206,6 +2225,7 @@ fn apply_put(
         // the refusal a LOCAL creation answers comes back with it.
         let preserved = if row.note.status == Status::Active
             && note.confidence == crate::format::Confidence::External
+            && !human_doc_active
         {
             Status::Quarantined
         } else {
@@ -2220,6 +2240,9 @@ fn apply_put(
             ));
         }
         note.status = preserved;
+        if human_doc_active && note.status == Status::Active {
+            allow_external_active = true;
+        }
         // a superseded note must keep a closed validity, and the rewrite of
         // one does not carry it: keep the closing the old version had
         if row.note.status == Status::Superseded && note.valid_to.is_none() {
@@ -2230,6 +2253,7 @@ fn apply_put(
         // confidence stays the row's, the text is the rewrite's
         if note.confidence == crate::format::Confidence::External
             && !matches!(note.status, Status::Quarantined | Status::Deleted)
+            && !(allow_external_active && note.status == Status::Active)
         {
             note.confidence = row.note.confidence;
             found = found.or_else(|| Some(EXTERNAL_WORDS.to_string()));
@@ -2239,7 +2263,7 @@ fn apply_put(
         note.created_at = row.note.created_at;
         snapshot(tx, &note.id, row.version, &op.op_id)?;
     }
-    write_note(tx, &note, old.is_some(), false)?;
+    write_note(tx, &note, old.is_some(), allow_external_active)?;
     reindex_note(tx, &note.id, old.as_ref())?;
     for old_id in &note.supersedes {
         // v0.6.24: a pair the set closes with a `supersede` operation is
