@@ -28,7 +28,7 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-https://github.com/user-attachments/assets/e42ffe18-6f4a-4e7b-bbc0-d3f1d6f19ae7
+https://github.com/user-attachments/assets/9a7b8254-34b9-41c9-9dbe-05a58762b1c0
 
 <p align="center"><sub>Claude proposes, you decide, ChatGPT remembers: 42 seconds.</sub></p>
 
