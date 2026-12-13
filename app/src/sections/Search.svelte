@@ -229,6 +229,10 @@
    * known to both.
    */
   const columnStands = $derived(map.failed === null && listed);
+  /** True when a search question returned only document passages (no memory notes). */
+  const passagesOnly = $derived(
+    way === 'question' && found !== null && noteHits.length === 0 && passageGroups.length > 0,
+  );
   /**
    * The name of the island opened, as the page says it: a tag as the
    * person wrote it; a type in the words of the page — `typeGroup`, as
@@ -496,7 +500,7 @@
 
 <!-- the map's alert takes the place of the stage -->
 {#if map.failed === null}
-  <div class="stage" class:solo={!columnStands}>
+  <div class="stage" class:solo={!columnStands} class:passages-only={passagesOnly}>
     {#if columnStands}
       <aside class="list" aria-label={listName} bind:this={column}>
         <h2>
@@ -564,35 +568,37 @@
         {/if}
       </aside>
     {/if}
-    <div class="canvas">
-      {#if drawn && sky && sky.points.length > 0}
-        <div class="living">
-          <NoteGraph
-            graph={sky}
-            onOpen={openPoint}
-            lit={pointed?.from === 'list' ? pointed.id : null}
-            onHover={(id) => (pointed = id === null ? null : { id, from: 'map' })}
-            weights={scores}
+    {#if !passagesOnly}
+      <div class="canvas">
+        {#if drawn && sky && sky.points.length > 0}
+          <div class="living">
+            <NoteGraph
+              graph={sky}
+              onOpen={openPoint}
+              lit={pointed?.from === 'list' ? pointed.id : null}
+              onHover={(id) => (pointed = id === null ? null : { id, from: 'map' })}
+              weights={scores}
+            />
+          </div>
+        {:else if drawn}
+          <MemoryMap
+            mode={way === 'islands' ? 'islands' : 'focus'}
+            {islands}
+            {graph}
+            onOpen={openNote}
+            onFocus={focusOn}
           />
-        </div>
-      {:else if drawn}
-        <MemoryMap
-          mode={way === 'islands' ? 'islands' : 'focus'}
-          {islands}
-          {graph}
-          onOpen={openNote}
-          onFocus={focusOn}
-        />
-      {:else if map.answered && passageGroups.length === 0}
-        <p class="nothing">{t('search.nothing')}</p>
-      {/if}
-      {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && passageGroups.length === 0 && list.failed === null && settled}
-        <p class="nothing under">{t('search.nothing')}</p>
-      {/if}
-      {#if way === 'question'}
-        <Timeline {at} onChange={travel} {from} />
-      {/if}
-    </div>
+        {:else if map.answered && passageGroups.length === 0}
+          <p class="nothing">{t('search.nothing')}</p>
+        {/if}
+        {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && passageGroups.length === 0 && list.failed === null && settled}
+          <p class="nothing under">{t('search.nothing')}</p>
+        {/if}
+        {#if way === 'question'}
+          <Timeline {at} onChange={travel} {from} />
+        {/if}
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -663,6 +669,13 @@
   }
   .stage.solo {
     grid-template-columns: 1fr;
+  }
+  .stage.passages-only {
+    grid-template-columns: 1fr;
+  }
+  .stage.passages-only .list {
+    border-right: 0;
+    max-height: none;
   }
   /* with no list beside it, the map keeps the width it has with one: in
      the whole width of the page the same islands were drawn twice the

@@ -957,4 +957,69 @@ describe('the Search', () => {
     expect(chipWithoutSection.querySelector('.cite-sec')).toBeNull();
     expect(chipWithoutSection.textContent).toBe(`${docSpan!.textContent!} · p. 40`);
   });
+
+  it('hides the map and timeline when results are passages only, and keeps them when memory notes are present', async () => {
+    comeIn();
+    const docId = noteId(720);
+    const p1Id = noteId(721);
+    const passageHit: components['schemas']['HitOut'] = {
+      kind: 'passage',
+      cell: 'docs',
+      score: 0.95,
+      note: {
+        ...BIG.search.hits[0]!.note,
+        id: p1Id,
+        type: 'passage',
+        title: null,
+        body: 'Retention period is five years.',
+        tags: [],
+        confidence: 'external',
+        source: 'file:orion-policy.pdf',
+      },
+      cite: {
+        document: 'Orion Policy.pdf',
+        document_id: docId,
+        page: 7,
+        locator: null,
+        bbox: [0.1, 0.2, 0.9, 0.3],
+        section: 'Retention',
+      },
+      citation: 'Orion Policy.pdf, p. 7 — Retention',
+    };
+
+    // 1. Passages only: full-width results column, no map canvas, no Timeline ("Today").
+    stubServer(
+      memory({
+        search: {
+          query: 'retention',
+          hits: [passageHit],
+        },
+      }),
+    );
+    const view = render(Search, { query: { q: 'retention' } });
+    expect(await screen.findByText('1 passage from Orion Policy.pdf')).toBeTruthy();
+    const stageOnly = document.querySelector('.stage');
+    expect(stageOnly?.classList.contains('passages-only')).toBe(true);
+    expect(document.querySelector('.canvas')).toBeNull();
+    expect(document.querySelector('[data-kind="note"]')).toBeNull();
+    expect(screen.queryByText('Today')).toBeNull();
+    view.unmount();
+
+    // 2. With memory notes (alongside passages): map canvas and timeline ARE drawn.
+    stubServer(
+      memory({
+        search: {
+          query: 'retention',
+          hits: [BIG.search.hits[0]!, passageHit],
+        },
+      }),
+    );
+    render(Search, { query: { q: 'retention' } });
+    expect(await screen.findByText('1 passage from Orion Policy.pdf')).toBeTruthy();
+    const stageMixed = document.querySelector('.stage');
+    expect(stageMixed?.classList.contains('passages-only')).toBe(false);
+    expect(document.querySelector('.canvas')).not.toBeNull();
+    expect(lit()).toEqual(['Gaia prefers green tea']);
+    expect(screen.getByText('Today')).toBeTruthy();
+  });
 });
