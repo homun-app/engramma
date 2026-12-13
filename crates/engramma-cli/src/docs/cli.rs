@@ -42,16 +42,8 @@ pub(crate) fn run_add(cli: &Cli, inputs: &[String], no_embed: bool) -> Result<()
     } else {
         load_embedder_or_warn(cli)?
     };
-    let configured_model = engramma_embed::config::load_config(&root)
-        .ok()
-        .flatten()
-        .filter(|c| c.kind == "builtin")
-        .map(|c| c.model);
     let standalone_tok = if embedder.is_none() {
-        engramma_embed::TokenizerCounter::load_downloaded(
-            &engramma_embed::spec::model_root(),
-            configured_model.as_deref(),
-        )
+        ingest::load_standalone_tokenizer(&root)
     } else {
         None
     };

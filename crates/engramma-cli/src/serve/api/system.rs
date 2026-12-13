@@ -235,13 +235,9 @@ async fn assistants(
     ),
     tag = Class::PersonOrTool.as_str(),
 )]
-async fn policy_show(
-    AxumState(state): AxumState<Arc<State>>,
-    _person: Person,
-    _: TheCell,
-) -> Result<Response, ApiError> {
-    let cell_name = state.cell_name.clone();
-    let (set, policy) = engine(&state.cell, |cell| {
+async fn policy_show(_person: Person, the_cell: TheCell) -> Result<Response, ApiError> {
+    let cell_name = the_cell.name;
+    let (set, policy) = engine(&the_cell.cell, |cell| {
         let set = cell.policy()?.is_some();
         Ok::<_, ApiError>((set, cell.policy_of()?))
     })
@@ -344,11 +340,11 @@ struct PolicyPutBody {
 async fn policy_put(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Json(body): Json<Map<String, Value>>,
 ) -> Result<Response, ApiError> {
     let root = state.root.clone();
-    let written = engine(&state.cell, move |cell| {
+    let written = engine(&the_cell.cell, move |cell| {
         let current = cell.policy()?;
         let doc = merged(current, &body)?;
         // not stored unless the engine can read it back

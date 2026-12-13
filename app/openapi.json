@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Engramma — the local API of the app",
-    "description": "The local JSON API of `engramma serve`, for the app. It listens on the loopback only — `http://127.0.0.1:<port>`, or `http://[::1]:<port>` — and this document is served from there: nothing leaves the computer.\n\n**The way in.** `engramma app` prints an entry URL, `GET /enter?token=<64 hex characters>`, good ONCE: opened, it becomes the session cookie `engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent on to a clean address. `POST /mint`, with the `mint_secret` of `serve.json` as the bearer, hands `engramma app` a fresh one. Without the cookie every `/api/…` request is 401 `UNAUTHORIZED`, an unknown path included: nobody hears of this memory before being in.\n\n**A write** — anything but `GET`, `HEAD` and `OPTIONS` — carries three things, or it is 403 `FORBIDDEN`: the request's own `Origin` (`http://` and the very `Host` it was sent to), the `csrf` of `GET /api/v1/session` repeated in the header `X-Engramma-CSRF`, and `Content-Type: application/json`. Every body refuses a key that is not one of its own: 400 `BAD_REQUEST`, and nothing is read or written. A `Host` that is not this server's own loopback address is 403 on every route, a read included. A route that exists, called with a method it does not take, is 405 with the code `NOT_FOUND`.\n\n**One shape for every error:** `{\"error\":{\"code\":<CODE>,\"message\":<English>}}`. The codes: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `ENGINE` (the server could not answer) — and the engine's own on the writes: `NOTE_PURGED`, `STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`. The message says what, in English.\n\n**Who a route is for** is the tag of its operation. `person`: only the person — deciding a proposal, restoring a note, cancelling decisions, the concessions and their requests, the policy of the cell — never asked of a tool. Who signs: the decision, the restore, the single revert and the policy are signed `user@app`; the four acts of the grants are signed by the device; the bulk revert is signed `user@bulk-revert`. `person-or-tool`: a read. Today it is behind the person's session like everything under `/api/v1`; from v0.7.1-b the tools share these routes, each request with the signature of its own key (RFC 9421). `session`: the way in and the mint, outside the API and behind no session of the person's.\n\n**Ids** are ULIDs, **dates** RFC 3339 in UTC, a **day** `YYYY-MM-DD`. The cell of every path under `/api/v1/cells/{cell}` is the one this server serves (`--cell`): any other name is 404. One server, one cell, one data root.",
+    "description": "The local JSON API of `engramma serve`, for the app. It listens on the loopback only — `http://127.0.0.1:<port>`, or `http://[::1]:<port>` — and this document is served from there: nothing leaves the computer.\n\n**The way in.** `engramma app` prints an entry URL, `GET /enter?token=<64 hex characters>`, good ONCE: opened, it becomes the session cookie `engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent on to a clean address. `POST /mint`, with the `mint_secret` of `serve.json` as the bearer, hands `engramma app` a fresh one. Without the cookie every `/api/…` request is 401 `UNAUTHORIZED`, an unknown path included: nobody hears of this memory before being in.\n\n**A write** — anything but `GET`, `HEAD` and `OPTIONS` — carries three things, or it is 403 `FORBIDDEN`: the request's own `Origin` (`http://` and the very `Host` it was sent to), the `csrf` of `GET /api/v1/session` repeated in the header `X-Engramma-CSRF`, and `Content-Type: application/json`. Every body refuses a key that is not one of its own: 400 `BAD_REQUEST`, and nothing is read or written. A `Host` that is not this server's own loopback address is 403 on every route, a read included. A route that exists, called with a method it does not take, is 405 with the code `NOT_FOUND`.\n\n**One shape for every error:** `{\"error\":{\"code\":<CODE>,\"message\":<English>}}`. The codes: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `ENGINE` (the server could not answer) — and the engine's own on the writes: `NOTE_PURGED`, `STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`. The message says what, in English.\n\n**Who a route is for** is the tag of its operation. `person`: only the person — deciding a proposal, restoring a note, cancelling decisions, the concessions and their requests, the policy of the cell — never asked of a tool. Who signs: the decision, the restore, the single revert and the policy are signed `user@app`; the four acts of the grants are signed by the device; the bulk revert is signed `user@bulk-revert`. `person-or-tool`: a read. Today it is behind the person's session like everything under `/api/v1`; from v0.7.1-b the tools share these routes, each request with the signature of its own key (RFC 9421). `session`: the way in and the mint, outside the API and behind no session of the person's.\n\n**Ids** are ULIDs, **dates** RFC 3339 in UTC, a **day** `YYYY-MM-DD`. The cell of every path under `/api/v1/cells/{cell}` is the primary cell this server serves (`--cell`) or any documents cell of the root: any other name is 404. One server, one data root.",
     "version": "0.7.6-beta.1"
   },
   "paths": {
@@ -309,7 +309,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -385,7 +385,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -419,7 +419,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -478,7 +478,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -512,7 +512,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -612,6 +612,508 @@
         }
       }
     },
+    "/api/v1/cells/{cell}/documents": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "List the documents in a documents cell",
+        "description": "Returns all living documents in the documents cell, newest first, with page count, passage count, OCR-pending pages, and whether the original blob is on this device.",
+        "operationId": "documents",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The documents in the cell.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The cell is a memory cell, not a documents cell.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Add a document from raw file bytes or a URL",
+        "description": "Ingests either raw file bytes (`Content-Type: application/octet-stream` with `X-Engramma-Filename`) or a web page snapshot (`Content-Type: application/json` with `{\"url\": \"...\"}`). Parses strictly inside the isolated reader child process, commits document and passages in one atomic write signed `user@app`, and computes passage embeddings in the background. Creates the default `docs` documents cell on first use when absent.",
+        "operationId": "document_add",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Engramma-Filename",
+            "in": "header",
+            "description": "Original filename for `application/octet-stream` uploads.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Either `{\"url\": \"https://...\"}` as JSON or raw file bytes (up to 200 MiB) as `application/octet-stream`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDocumentUrlBody"
+              }
+            },
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The ingested (or already present) document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentAddedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, unknown JSON field, missing filename, unsupported format, page limit exceeded, or a memory cell.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File upload exceeds the 200 MiB limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/documents/{id}": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Read a document and its passages in reading order",
+        "operationId": "document",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The document's id: whole ULID or a unique prefix/suffix.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The document and its passages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDetailOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A memory cell, or the id is not a `document` note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, or no such document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Forget a document, its passages, and its unreferenced original",
+        "description": "Purges the document note and every passage linked to it, then deletes the original blob if no other living document in any documents cell cites it. Signed `user@app`.",
+        "operationId": "document_forget",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The document's id: whole ULID or a unique prefix/suffix.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Optional JSON body with `reason`. Empty body or `{}` uses the default reason.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ForgetDocumentBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The document and its passages were forgotten.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentForgottenOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown JSON field, malformed body, a memory cell, or the id is not a `document` note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, or no such document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/documents/{id}/original": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Read the original file bytes of a document",
+        "description": "Returns the immutable original bytes stored in `<root>/blobs/<blake3>` with its canonical `Content-Type`, `Content-Security-Policy: sandbox`, and `X-Content-Type-Options: nosniff` so saved HTML can never execute scripts in the app's origin. Returns 404 (`original not on this device`) when the blob is absent locally.",
+        "operationId": "document_original",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The document's id: whole ULID or a unique prefix/suffix.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The original document bytes.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A memory cell, or the id is not a `document` note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, no such document, or the original blob is not on this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cells/{cell}/islands": {
       "get": {
         "tags": [
@@ -624,7 +1126,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -685,7 +1187,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -719,7 +1221,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -789,7 +1291,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -823,7 +1325,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -947,7 +1449,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -981,7 +1483,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1063,7 +1565,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1175,7 +1677,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1233,7 +1735,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1267,7 +1769,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1306,7 +1808,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1338,7 +1840,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1398,7 +1900,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1432,7 +1934,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1471,7 +1973,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1505,7 +2007,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1617,7 +2119,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1696,7 +2198,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1729,7 +2231,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1777,7 +2279,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1811,7 +2313,7 @@
           {
             "name": "cell",
             "in": "path",
-            "description": "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1869,7 +2371,7 @@
             }
           },
           "404": {
-            "description": "Another cell: one server serves one cell (`no such cell`).",
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2637,6 +3139,21 @@
           }
         }
       },
+      "AddDocumentUrlBody": {
+        "type": "object",
+        "description": "JSON request body for adding a web page snapshot via\n`POST /api/v1/cells/{cell}/documents`.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "An `http://` or `https://` URL to snapshot and ingest.",
+            "example": "https://example.invalid/handbook"
+          }
+        },
+        "additionalProperties": false
+      },
       "AllowSupersedeOut": {
         "type": "string",
         "description": "Which notes an automatic supersede may close: `none`, the person\ndecides every correction; `inferred`, only the notes that are not\n`stated` by a person; `any`.",
@@ -2645,6 +3162,63 @@
           "inferred",
           "any"
         ]
+      },
+      "AnchorMetaOut": {
+        "type": "object",
+        "description": "Primary anchor plus any extra anchors (e.g. cross-page paragraph).",
+        "required": [
+          "primary",
+          "extra"
+        ],
+        "properties": {
+          "extra": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnchorPointOut"
+            }
+          },
+          "primary": {
+            "$ref": "#/components/schemas/AnchorPointOut"
+          }
+        }
+      },
+      "AnchorPointOut": {
+        "type": "object",
+        "description": "One anchor location of a passage.",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "bbox": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          "locator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
       },
       "ApiErrorOut": {
         "type": "object",
@@ -2817,16 +3391,24 @@
           "version",
           "sections",
           "connection",
-          "cell"
+          "cell",
+          "documents_cells"
         ],
         "properties": {
           "cell": {
             "type": "string",
-            "description": "The one cell this server serves: the one `--cell` named. It is\nthe `{cell}` of every path under `/api/v1/cells/…` — the app\nreads it here and never writes `default` by its own hand."
+            "description": "The primary cell this server serves: the one `--cell` named. It is\nthe `{cell}` of every path under `/api/v1/cells/…` — the app\nreads it here and never writes `default` by its own hand."
           },
           "connection": {
             "$ref": "#/components/schemas/ConnectionOut",
             "description": "The connection the app came through."
+          },
+          "documents_cells": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Existing `Documents` cells under this root (sorted by name); empty\nbefore the first document is added."
           },
           "sections": {
             "type": "array",
@@ -2838,6 +3420,60 @@
           "version": {
             "type": "string",
             "description": "The version of the binary."
+          }
+        }
+      },
+      "CiteOut": {
+        "type": "object",
+        "description": "Structured citation attached to a `passage` search hit.",
+        "required": [
+          "document"
+        ],
+        "properties": {
+          "bbox": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "description": "Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, if any."
+          },
+          "document": {
+            "type": "string",
+            "description": "Parent document title."
+          },
+          "document_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Parent document ULID, when resolved."
+          },
+          "locator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Format-specific locator (`\"slide 3\"`, `\"Sheet1!A1:C10\"`, etc.), if any."
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1-based page number, if any.",
+            "minimum": 0
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Enclosing section heading, slide title, or worksheet name, if any."
           }
         }
       },
@@ -3074,6 +3710,259 @@
           }
         }
       },
+      "DocumentAddedOut": {
+        "type": "object",
+        "description": "What `POST /api/v1/cells/{cell}/documents` answers.",
+        "required": [
+          "cell",
+          "created_cell",
+          "id",
+          "title",
+          "source",
+          "mime",
+          "kind",
+          "hash",
+          "size",
+          "passages",
+          "pages_without_text",
+          "reader",
+          "added_from",
+          "duplicate"
+        ],
+        "properties": {
+          "added_from": {
+            "type": "string"
+          },
+          "cell": {
+            "type": "string"
+          },
+          "created_cell": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "pages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "pages_without_text": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "passages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reader": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DocumentDetailOut": {
+        "type": "object",
+        "description": "What `GET /api/v1/cells/{cell}/documents/{id}` answers.",
+        "required": [
+          "cell",
+          "document",
+          "summary",
+          "passages",
+          "original_shared"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string"
+          },
+          "document": {
+            "$ref": "#/components/schemas/DocumentSummaryOut"
+          },
+          "original_shared": {
+            "type": "boolean",
+            "description": "Whether another living document in any documents cell cites the same\noriginal blob (used by the Forget preview to show whether the file on\ndisk will be deleted or kept)."
+          },
+          "passages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PassageOut"
+            }
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "DocumentForgottenOut": {
+        "type": "object",
+        "description": "What `DELETE /api/v1/cells/{cell}/documents/{id}` answers.",
+        "required": [
+          "forgotten",
+          "title",
+          "passages_forgotten",
+          "blob_removed",
+          "scrubbed",
+          "pending"
+        ],
+        "properties": {
+          "blob_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blob_removed": {
+            "type": "boolean"
+          },
+          "forgotten": {
+            "type": "string"
+          },
+          "passages_forgotten": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scrubbed": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DocumentSummaryOut": {
+        "type": "object",
+        "description": "One document row in `GET /api/v1/cells/{cell}/documents` and inside\n`GET /api/v1/cells/{cell}/documents/{id}`.",
+        "required": [
+          "id",
+          "title",
+          "source",
+          "mime",
+          "kind",
+          "hash",
+          "size",
+          "passages",
+          "created_at",
+          "reader",
+          "added_from",
+          "pages_without_text",
+          "original_present"
+        ],
+        "properties": {
+          "added_from": {
+            "type": "string",
+            "description": "`\"file\"` or `\"url\"`."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`."
+          },
+          "mime": {
+            "type": "string"
+          },
+          "original_present": {
+            "type": "boolean",
+            "description": "Whether the original blob is stored on this device."
+          },
+          "pages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "pages_without_text": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "1-based page numbers without a text layer (waiting for OCR in stage 2)."
+          },
+          "passages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reader": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DocumentsOut": {
+        "type": "object",
+        "description": "What `GET /api/v1/cells/{cell}/documents` answers.",
+        "required": [
+          "cell",
+          "documents"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentSummaryOut"
+            }
+          }
+        }
+      },
       "EntryRoot": {
         "type": "string",
         "description": "v0.7.1: whether the root an entry points at is the one `serve` serves.\nIt is how the app tells the assistants of THIS memory from those of\nanother root on the same computer.",
@@ -3101,6 +3990,20 @@
             "example": "no such route"
           }
         }
+      },
+      "ForgetDocumentBody": {
+        "type": "object",
+        "description": "Optional JSON body of `DELETE /api/v1/cells/{cell}/documents/{id}`.",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional reason recorded on the purge tombstones."
+          }
+        },
+        "additionalProperties": false
       },
       "GrantOut": {
         "type": "object",
@@ -3224,12 +4127,42 @@
       },
       "HitOut": {
         "type": "object",
-        "description": "A result of a search: its score and the note.",
+        "description": "A result of a search: its kind, cell, score, note, and (for passages)\nstructured and human-readable citation.",
         "required": [
+          "kind",
+          "cell",
           "score",
           "note"
         ],
         "properties": {
+          "cell": {
+            "type": "string",
+            "description": "The cell this result came from.",
+            "example": "default"
+          },
+          "citation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One-line readable citation for `passage` hits, e.g.\n`\"Contratto Acme.pdf, p. 4 — Recesso\"`."
+          },
+          "cite": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CiteOut",
+                "description": "Structured citation for `passage` hits; absent for notes."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "`\"note\"` for memory notes, `\"passage\"` for document passages.",
+            "example": "note"
+          },
           "note": {
             "$ref": "#/components/schemas/NoteOut"
           },
@@ -3750,6 +4683,44 @@
               "$ref": "#/components/schemas/DayOut"
             },
             "description": "One element per day from `since` to today, UTC days, ascending."
+          }
+        }
+      },
+      "PassageOut": {
+        "type": "object",
+        "description": "One passage in reading order inside `DocumentDetailOut`.",
+        "required": [
+          "id",
+          "order",
+          "text"
+        ],
+        "properties": {
+          "anchor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnchorMetaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "order": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
           }
         }
       },
@@ -4649,7 +5620,7 @@
   "tags": [
     {
       "name": "person",
-      "description": "Only the person: the nine writes — never asked of a tool. Signed `user@app`: the decision, the restore, the single revert, the policy. Signed by the device: the four acts of the grants. Signed `user@bulk-revert`: the bulk revert."
+      "description": "Only the person: the writes and the document routes — never asked of a tool. Signed `user@app`: the decision, the restore, the single revert, the policy, and document additions/forgetting. Signed by the device: the four acts of the grants. Signed `user@bulk-revert`: the bulk revert."
     },
     {
       "name": "person-or-tool",

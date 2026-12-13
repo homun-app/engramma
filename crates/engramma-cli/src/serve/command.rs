@@ -92,6 +92,7 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         base: serving.base.clone(),
         cell: opts.cell,
         cell_name: opts.cell_name,
+        docs_cells: std::sync::Mutex::new(std::collections::HashMap::new()),
         root: root_path,
         embed,
     });

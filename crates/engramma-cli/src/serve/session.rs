@@ -172,6 +172,51 @@ fn is_json(content_type: Option<&str>) -> bool {
         .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"))
 }
 
+/// Whether the `Content-Type` is raw binary (`application/octet-stream`):
+/// the essence alone counts, case-insensitively.
+pub(super) fn is_octet_stream(content_type: Option<&str>) -> bool {
+    content_type
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|essence| {
+            essence
+                .trim()
+                .eq_ignore_ascii_case("application/octet-stream")
+        })
+}
+
+/// Verify session cookie and, for writes, the same-origin `Origin` + `Host`
+/// and session CSRF token. Returns the live session secret.
+fn verify_person_parts(parts: &Parts, state: &State) -> Result<String, ApiError> {
+    // 1. the session cookie (the entry token itself is never a session)
+    let Some(session) = cookie_value(&parts.headers, state.port)
+        .filter(|cookie| state.sessions.is_live(cookie))
+        .map(str::to_string)
+    else {
+        return Err(no_session());
+    };
+    // 2. only a read from here on needs nothing more
+    if !writes(&parts.method) {
+        return Ok(session);
+    }
+    // 3. every write: our own Host with its own origin, AND the
+    //    session's CSRF token
+    let headers = &parts.headers;
+    let same_origin = text(headers, "origin")
+        .zip(text(headers, "host"))
+        .is_some_and(|(origin, host)| {
+            host_is_local(host, state.port) && origin_is_own(origin, host)
+        });
+    if !same_origin {
+        return Err(ApiError::forbidden("Missing or foreign Origin"));
+    }
+    let sent = text(headers, CSRF_HEADER.as_str())
+        .is_some_and(|sent| same_secret(sent, &state.sessions.csrf(&session)));
+    if !sent {
+        return Err(ApiError::forbidden("Invalid CSRF token"));
+    }
+    Ok(session)
+}
+
 /// The person, in a handler: the session the extractor verified — the
 /// secret behind the cookie — and nothing else. As an extractor it lets a
 /// live session through, and a write only with the request's own `Origin`,
@@ -195,37 +240,38 @@ impl FromRequestParts<Arc<State>> for Person {
         parts: &mut Parts,
         state: &Arc<State>,
     ) -> Result<Self, Self::Rejection> {
-        // 1. the session cookie (the entry token itself is never a session)
-        let Some(session) = cookie_value(&parts.headers, state.port)
-            .filter(|cookie| state.sessions.is_live(cookie))
-            .map(str::to_string)
-        else {
-            return Err(no_session());
-        };
-        // 2. only a read from here on needs nothing more
-        if !writes(&parts.method) {
-            return Ok(Self { session });
-        }
-        // 3. every write: our own Host with its own origin, AND the
-        //    session's CSRF token, AND JSON
-        let headers = &parts.headers;
-        let same_origin = text(headers, "origin")
-            .zip(text(headers, "host"))
-            .is_some_and(|(origin, host)| {
-                host_is_local(host, state.port) && origin_is_own(origin, host)
-            });
-        if !same_origin {
-            return Err(ApiError::forbidden("Missing or foreign Origin"));
-        }
-        let sent = text(headers, CSRF_HEADER.as_str())
-            .is_some_and(|sent| same_secret(sent, &state.sessions.csrf(&session)));
-        if !sent {
-            return Err(ApiError::forbidden("Invalid CSRF token"));
-        }
-        if !is_json(text(headers, "content-type")) {
+        let session = verify_person_parts(parts, state)?;
+        if writes(&parts.method) && !is_json(text(&parts.headers, "content-type")) {
             return Err(ApiError::forbidden("A write takes a JSON body"));
         }
         Ok(Self { session })
+    }
+}
+
+/// The person, on a document upload (`POST /api/v1/cells/{cell}/documents`):
+/// enforces the exact same session cookie, same-origin `Origin`, and
+/// `X-Engramma-CSRF` guards as [`Person`], while accepting either
+/// `application/json` (for URL ingestion) or `application/octet-stream` (for
+/// raw file upload). Every other `Content-Type` is refused with 403.
+pub struct PersonUpload;
+
+impl FromRequestParts<Arc<State>> for PersonUpload {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<State>,
+    ) -> Result<Self, Self::Rejection> {
+        let _session = verify_person_parts(parts, state)?;
+        if writes(&parts.method) {
+            let ct = text(&parts.headers, "content-type");
+            if !is_json(ct) && !is_octet_stream(ct) {
+                return Err(ApiError::forbidden(
+                    "A document upload takes application/json or application/octet-stream",
+                ));
+            }
+        }
+        Ok(Self)
     }
 }
 
@@ -407,6 +453,7 @@ mod tests {
             base: String::new(),
             cell,
             cell_name: "default".to_string(),
+            docs_cells: std::sync::Mutex::new(std::collections::HashMap::new()),
             root,
             embed,
         });

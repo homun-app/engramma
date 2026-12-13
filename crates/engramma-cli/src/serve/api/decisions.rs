@@ -144,7 +144,7 @@ impl DecisionBody {
 async fn decide(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Params(path): Params<ProposalPath>,
     Json(body): Json<DecisionBody>,
 ) -> Result<Response, ApiError> {
@@ -153,7 +153,7 @@ async fn decide(
     // an empty reason is no reason
     let reason = body.reason.filter(|reason| !reason.is_empty());
     let id = Ulid::from_string(&path.id).map_err(|_| ApiError::no_such("proposal"))?;
-    let decided = engine(&state.cell, move |cell| {
+    let decided = engine(&the_cell.cell, move |cell| {
         // there before the engine is asked to decide: a well-formed id
         // that is no proposal in any state is no such proposal
         let listed = cell
@@ -195,7 +195,11 @@ async fn decide(
     })
     .await?;
     if !rejected {
-        state.embed.schedule();
+        if the_cell.name == state.cell_name {
+            state.embed.schedule();
+        } else {
+            state.embed.schedule_cell(the_cell.name, the_cell.cell);
+        }
     }
     ok(&decided)
 }
@@ -238,9 +242,8 @@ struct DecidedOut {
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn decisions(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let filter = DecisionsFilter {
@@ -251,7 +254,7 @@ async fn decisions(
         state: None,
     };
     // each with the name of the note it decided, read in the same turn of the engine: a note no longer there has none
-    let decisions = engine(&state.cell, move |cell| {
+    let decisions = engine(&the_cell.cell, move |cell| {
         let rows = cell.decisions(&filter)?;
         Ok::<_, CellError>(
             rows.iter()
@@ -361,11 +364,11 @@ fn decision(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
 async fn revert_one(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Params(path): Params<DecisionPath>,
     Json(body): Json<RevertBody>,
 ) -> Result<Response, ApiError> {
-    let outcome = engine(&state.cell, move |cell| {
+    let outcome = engine(&the_cell.cell, move |cell| {
         let op = decision(&cell, &path.op)?;
         cell.revert_decision(&op, &body.reason, APP_ACTOR)
             .map_err(ApiError::from)
@@ -373,7 +376,11 @@ async fn revert_one(
     .await?;
     let answered = match outcome {
         RevertOutcome::Reverted { decision, proposal } => {
-            state.embed.schedule();
+            if the_cell.name == state.cell_name {
+                state.embed.schedule();
+            } else {
+                state.embed.schedule_cell(the_cell.name, the_cell.cell);
+            }
             RevertedOut {
                 outcome: "reverted",
                 decision: decision.to_string(),
@@ -453,7 +460,7 @@ struct BulkBody {
 async fn revert_many(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Json(body): Json<BulkBody>,
 ) -> Result<Response, ApiError> {
     let by = body.by.filter(|by| !by.is_empty());
@@ -487,12 +494,16 @@ async fn revert_many(
         since,
         until,
     };
-    let report = engine(&state.cell, move |cell| {
+    let report = engine(&the_cell.cell, move |cell| {
         cell.revert_decisions(&filter, body.dry_run)
     })
     .await?;
     if !body.dry_run && report.reverted > 0 {
-        state.embed.schedule();
+        if the_cell.name == state.cell_name {
+            state.embed.schedule();
+        } else {
+            state.embed.schedule_cell(the_cell.name, the_cell.cell);
+        }
     }
     ok(&RevertReportOut {
         reverted: report.reverted,

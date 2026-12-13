@@ -56,7 +56,7 @@ pub struct DownloadGuard {
 }
 
 impl DownloadGuard {
-    fn create_unique() -> Result<(Self, File), CliError> {
+    pub(crate) fn create_unique() -> Result<(Self, File), CliError> {
         let dir = std::env::temp_dir().join("engramma-docs");
         fs::create_dir_all(&dir)?;
         let id = engramma_core::id::new_ulid().map_err(CliError::from)?;
@@ -209,7 +209,7 @@ pub fn open_existing_docs_cell(root: &Path, cell_name: &str) -> Result<Cell, Cli
     Ok(cell)
 }
 
-fn ensure_documents_kind(cell: &Cell, cell_name: &str) -> Result<(), CliError> {
+pub(crate) fn ensure_documents_kind(cell: &Cell, cell_name: &str) -> Result<(), CliError> {
     if cell.kind()? != CellKind::Documents {
         return Err(CliError::usage(format!(
             "cell `{cell_name}` is a memory cell, not a documents cell \
@@ -217,6 +217,21 @@ fn ensure_documents_kind(cell: &Cell, cell_name: &str) -> Result<(), CliError> {
         )));
     }
     Ok(())
+}
+
+/// Load the downloaded builtin tokenizer for accurate passage chunking without
+/// loading ONNX weights. Returns `None` if no builtin model is downloaded.
+#[must_use]
+pub(crate) fn load_standalone_tokenizer(root: &Path) -> Option<engramma_embed::TokenizerCounter> {
+    let configured_model = engramma_embed::config::load_config(root)
+        .ok()
+        .flatten()
+        .filter(|c| c.kind == "builtin")
+        .map(|c| c.model);
+    engramma_embed::TokenizerCounter::load_downloaded(
+        &engramma_embed::spec::model_root(),
+        configured_model.as_deref(),
+    )
 }
 
 /// Result of adding one document (file or URL) into a documents cell.
@@ -962,7 +977,7 @@ pub fn forget_preview(
     })
 }
 
-fn is_blob_referenced_elsewhere(
+pub(crate) fn is_blob_referenced_elsewhere(
     root: &Path,
     this_cell: &Cell,
     this_cell_name: &str,

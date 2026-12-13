@@ -39,6 +39,7 @@
 //! the schema of the document is the shape of the answer.
 
 mod decisions;
+mod documents;
 mod grants;
 mod memory;
 mod query;
@@ -53,6 +54,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use engramma_core::cell::VersionEntry;
 use engramma_core::cell::proposals::{DecisionRow, ProposalMode, ProposalRow};
+use engramma_core::docs::PassageCite;
+use engramma_core::format::NoteType;
 use engramma_core::search::{Hit, Neighbor, TagInfo};
 use engramma_core::{Cell, CellError, Note};
 use ulid::Ulid;
@@ -177,6 +180,8 @@ pub(super) fn v1() -> OpenApiRouter<Arc<State>> {
         // v0.7.1: the other sections of the app
         .merge(grants::routes())
         .merge(system::routes())
+        // v0.7.7: documents
+        .merge(documents::routes())
 }
 
 /// What the app asks first: the CSRF token of its session, and who acts.
@@ -237,14 +242,24 @@ async fn capabilities(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
 ) -> Result<Response, ApiError> {
+    let state_bg = Arc::clone(&state);
+    let documents_cells = blocking(move || Ok::<_, ApiError>(state_bg.documents_cells())).await?;
     ok(&CapabilitiesOut {
         version: env!("CARGO_PKG_VERSION"),
-        sections: vec!["memory", "grants", "devices", "updates", "settings"],
+        sections: vec![
+            "memory",
+            "documents",
+            "grants",
+            "devices",
+            "updates",
+            "settings",
+        ],
         connection: ConnectionOut {
             id: "local",
             label: state.label.clone(),
         },
         cell: state.cell_name.clone(),
+        documents_cells,
     })
 }
 
@@ -257,10 +272,13 @@ struct CapabilitiesOut {
     sections: Vec<&'static str>,
     /// The connection the app came through.
     connection: ConnectionOut,
-    /// The one cell this server serves: the one `--cell` named. It is
+    /// The primary cell this server serves: the one `--cell` named. It is
     /// the `{cell}` of every path under `/api/v1/cells/…` — the app
     /// reads it here and never writes `default` by its own hand.
     cell: String,
+    /// Existing `Documents` cells under this root (sorted by name); empty
+    /// before the first document is added.
+    documents_cells: Vec<String>,
 }
 
 /// The connection: local, always, in this phase.
@@ -339,13 +357,15 @@ pub(super) async fn wrong_method(
 // what reads a request, and never answers in another shape
 // ---------------------------------------------------------------------------
 
-/// The cell of a route: `{cell}` in the path, and it has to be THE cell
-/// this server serves. After [`Person`] in a handler's arguments — axum
-/// runs the extractors in the order they are written — so a stranger gets
-/// the 401 on any cell's path, and only someone in session hears that
-/// another name is not there (404: one server, one cell; the others are
-/// not this server's to speak of).
-pub(super) struct TheCell;
+/// The cell of a route: `{cell}` in the path, resolved against the primary
+/// cell this server serves (`--cell`) and every `Documents` cell in its root.
+/// Any other name (including other memory cells) is 404. Placed after
+/// [`Person`] in a handler's arguments — axum runs extractors in parameter
+/// order — so a stranger gets 401 before learning whether any cell exists.
+pub(super) struct TheCell {
+    pub name: String,
+    pub cell: Cell,
+}
 
 impl FromRequestParts<Arc<State>> for TheCell {
     type Rejection = ApiError;
@@ -356,10 +376,19 @@ impl FromRequestParts<Arc<State>> for TheCell {
     ) -> Result<Self, Self::Rejection> {
         let Params(path) =
             Params::<HashMap<String, String>>::from_request_parts(parts, state).await?;
-        match path.get("cell") {
-            Some(cell) if cell == &state.cell_name => Ok(Self),
-            _ => Err(ApiError::no_such("cell")),
+        let Some(name) = path.get("cell").cloned() else {
+            return Err(ApiError::no_such("cell"));
+        };
+        if name == state.cell_name {
+            return Ok(Self {
+                name,
+                cell: state.cell.clone(),
+            });
         }
+        let state_bg = Arc::clone(state);
+        let lookup = name.clone();
+        let cell = blocking(move || state_bg.open_served_cell(&lookup)).await?;
+        Ok(Self { name, cell })
     }
 }
 
@@ -716,20 +745,74 @@ impl From<&DecisionRow> for DecisionOut {
     }
 }
 
-/// A result of a search: its score and the note.
+/// Structured citation attached to a `passage` search hit.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(super) struct CiteOut {
+    /// Parent document title.
+    pub document: String,
+    /// Parent document ULID, when resolved.
+    pub document_id: Option<String>,
+    /// 1-based page number, if any.
+    pub page: Option<u32>,
+    /// Format-specific locator (`"slide 3"`, `"Sheet1!A1:C10"`, etc.), if any.
+    pub locator: Option<String>,
+    /// Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, if any.
+    pub bbox: Option<[f32; 4]>,
+    /// Enclosing section heading, slide title, or worksheet name, if any.
+    pub section: Option<String>,
+}
+
+/// A result of a search: its kind, cell, score, note, and (for passages)
+/// structured and human-readable citation.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct HitOut {
+    /// `"note"` for memory notes, `"passage"` for document passages.
+    #[schema(example = "note")]
+    pub kind: &'static str,
+    /// The cell this result came from.
+    #[schema(example = "default")]
+    pub cell: String,
     /// Normalised for display: the best hit is `1.0`.
     #[schema(example = 1.0)]
     pub score: f64,
     pub note: NoteOut,
+    /// Structured citation for `passage` hits; absent for notes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cite: Option<CiteOut>,
+    /// One-line readable citation for `passage` hits, e.g.
+    /// `"Contratto Acme.pdf, p. 4 — Recesso"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citation: Option<String>,
 }
 
-impl From<&Hit> for HitOut {
-    fn from(hit: &Hit) -> Self {
+impl HitOut {
+    pub(super) fn from_hit(hit: &Hit, cell: String, passage_cite: Option<PassageCite>) -> Self {
+        let kind = if hit.note.note_type == NoteType::Passage {
+            "passage"
+        } else {
+            "note"
+        };
+        let (cite, citation) = match passage_cite {
+            Some(pc) => (
+                Some(CiteOut {
+                    document: pc.cite.document,
+                    document_id: pc.cite.document_id,
+                    page: pc.cite.page,
+                    locator: pc.cite.locator,
+                    bbox: pc.cite.bbox,
+                    section: pc.cite.section,
+                }),
+                Some(pc.citation),
+            ),
+            None => (None, None),
+        };
         Self {
+            kind,
+            cell,
             score: hit.score,
             note: NoteOut::from(&hit.note),
+            cite,
+            citation,
         }
     }
 }

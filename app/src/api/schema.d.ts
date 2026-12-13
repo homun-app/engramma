@@ -141,6 +141,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cells/{cell}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the documents in a documents cell
+         * @description Returns all living documents in the documents cell, newest first, with page count, passage count, OCR-pending pages, and whether the original blob is on this device.
+         */
+        get: operations["documents"];
+        put?: never;
+        /**
+         * Add a document from raw file bytes or a URL
+         * @description Ingests either raw file bytes (`Content-Type: application/octet-stream` with `X-Engramma-Filename`) or a web page snapshot (`Content-Type: application/json` with `{"url": "..."}`). Parses strictly inside the isolated reader child process, commits document and passages in one atomic write signed `user@app`, and computes passage embeddings in the background. Creates the default `docs` documents cell on first use when absent.
+         */
+        post: operations["document_add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cells/{cell}/documents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a document and its passages in reading order */
+        get: operations["document"];
+        put?: never;
+        post?: never;
+        /**
+         * Forget a document, its passages, and its unreferenced original
+         * @description Purges the document note and every passage linked to it, then deletes the original blob if no other living document in any documents cell cites it. Signed `user@app`.
+         */
+        delete: operations["document_forget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cells/{cell}/documents/{id}/original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the original file bytes of a document
+         * @description Returns the immutable original bytes stored in `<root>/blobs/<blake3>` with its canonical `Content-Type`, `Content-Security-Policy: sandbox`, and `X-Content-Type-Options: nosniff` so saved HTML can never execute scripts in the app's origin. Returns 404 (`original not on this device`) when the blob is absent locally.
+         */
+        get: operations["document_original"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cells/{cell}/islands": {
         parameters: {
             query?: never;
@@ -653,12 +718,37 @@ export interface components {
             until_ms?: number | null;
         };
         /**
+         * @description JSON request body for adding a web page snapshot via
+         *     `POST /api/v1/cells/{cell}/documents`.
+         */
+        AddDocumentUrlBody: {
+            /**
+             * @description An `http://` or `https://` URL to snapshot and ingest.
+             * @example https://example.invalid/handbook
+             */
+            url: string;
+        };
+        /**
          * @description Which notes an automatic supersede may close: `none`, the person
          *     decides every correction; `inferred`, only the notes that are not
          *     `stated` by a person; `any`.
          * @enum {string}
          */
         AllowSupersedeOut: "none" | "inferred" | "any";
+        /** @description Primary anchor plus any extra anchors (e.g. cross-page paragraph). */
+        AnchorMetaOut: {
+            extra: components["schemas"]["AnchorPointOut"][];
+            primary: components["schemas"]["AnchorPointOut"];
+        };
+        /** @description One anchor location of a passage. */
+        AnchorPointOut: {
+            bbox?: number[] | null;
+            locator?: string | null;
+            /** Format: int32 */
+            order: number;
+            /** Format: int32 */
+            page?: number | null;
+        };
         /**
          * @description v0.7.1: the envelope of every refusal as the document tells it — the
          *     `body` of every refusal, a 4xx or a 5xx, of every operation (`/enter`'s
@@ -741,17 +831,40 @@ export interface components {
         /** @description What `GET /capabilities` answers. */
         CapabilitiesOut: {
             /**
-             * @description The one cell this server serves: the one `--cell` named. It is
+             * @description The primary cell this server serves: the one `--cell` named. It is
              *     the `{cell}` of every path under `/api/v1/cells/…` — the app
              *     reads it here and never writes `default` by its own hand.
              */
             cell: string;
             /** @description The connection the app came through. */
             connection: components["schemas"]["ConnectionOut"];
+            /**
+             * @description Existing `Documents` cells under this root (sorted by name); empty
+             *     before the first document is added.
+             */
+            documents_cells: string[];
             /** @description The sections of the app this server answers for. */
             sections: string[];
             /** @description The version of the binary. */
             version: string;
+        };
+        /** @description Structured citation attached to a `passage` search hit. */
+        CiteOut: {
+            /** @description Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, if any. */
+            bbox?: number[] | null;
+            /** @description Parent document title. */
+            document: string;
+            /** @description Parent document ULID, when resolved. */
+            document_id?: string | null;
+            /** @description Format-specific locator (`"slide 3"`, `"Sheet1!A1:C10"`, etc.), if any. */
+            locator?: string | null;
+            /**
+             * Format: int32
+             * @description 1-based page number, if any.
+             */
+            page?: number | null;
+            /** @description Enclosing section heading, slide title, or worksheet name, if any. */
+            section?: string | null;
         };
         /**
          * @description v0.7.1: how a request was closed — `granted`, by a concession that
@@ -871,6 +984,80 @@ export interface components {
             devices: components["schemas"]["DeviceOut"][];
             sync?: components["schemas"]["SyncOut"] | null;
         };
+        /** @description What `POST /api/v1/cells/{cell}/documents` answers. */
+        DocumentAddedOut: {
+            added_from: string;
+            cell: string;
+            created_cell: boolean;
+            duplicate: boolean;
+            hash: string;
+            id: string;
+            kind: string;
+            mime: string;
+            /** Format: int32 */
+            pages?: number | null;
+            pages_without_text: number[];
+            passages: number;
+            reader: string;
+            /** Format: int64 */
+            size: number;
+            source: string;
+            title: string;
+        };
+        /** @description What `GET /api/v1/cells/{cell}/documents/{id}` answers. */
+        DocumentDetailOut: {
+            cell: string;
+            document: components["schemas"]["DocumentSummaryOut"];
+            /**
+             * @description Whether another living document in any documents cell cites the same
+             *     original blob (used by the Forget preview to show whether the file on
+             *     disk will be deleted or kept).
+             */
+            original_shared: boolean;
+            passages: components["schemas"]["PassageOut"][];
+            summary: string;
+        };
+        /** @description What `DELETE /api/v1/cells/{cell}/documents/{id}` answers. */
+        DocumentForgottenOut: {
+            blob_hash?: string | null;
+            blob_removed: boolean;
+            forgotten: string;
+            passages_forgotten: number;
+            pending: string[];
+            scrubbed: boolean;
+            title: string;
+        };
+        /**
+         * @description One document row in `GET /api/v1/cells/{cell}/documents` and inside
+         *     `GET /api/v1/cells/{cell}/documents/{id}`.
+         */
+        DocumentSummaryOut: {
+            /** @description `"file"` or `"url"`. */
+            added_from: string;
+            created_at: string;
+            hash: string;
+            id: string;
+            /** @description Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`. */
+            kind: string;
+            mime: string;
+            /** @description Whether the original blob is stored on this device. */
+            original_present: boolean;
+            /** Format: int32 */
+            pages?: number | null;
+            /** @description 1-based page numbers without a text layer (waiting for OCR in stage 2). */
+            pages_without_text: number[];
+            passages: number;
+            reader: string;
+            /** Format: int64 */
+            size: number;
+            source: string;
+            title: string;
+        };
+        /** @description What `GET /api/v1/cells/{cell}/documents` answers. */
+        DocumentsOut: {
+            cell: string;
+            documents: components["schemas"]["DocumentSummaryOut"][];
+        };
         /**
          * @description v0.7.1: whether the root an entry points at is the one `serve` serves.
          *     It is how the app tells the assistants of THIS memory from those of
@@ -900,6 +1087,11 @@ export interface components {
              * @example no such route
              */
             message: string;
+        };
+        /** @description Optional JSON body of `DELETE /api/v1/cells/{cell}/documents/{id}`. */
+        ForgetDocumentBody: {
+            /** @description Optional reason recorded on the purge tombstones. */
+            reason?: string | null;
         };
         /**
          * @description v0.7.1: one concession as `grants list --json` prints it, and as the
@@ -958,8 +1150,27 @@ export interface components {
             count: number;
             key: string;
         };
-        /** @description A result of a search: its score and the note. */
+        /**
+         * @description A result of a search: its kind, cell, score, note, and (for passages)
+         *     structured and human-readable citation.
+         */
         HitOut: {
+            /**
+             * @description The cell this result came from.
+             * @example default
+             */
+            cell: string;
+            /**
+             * @description One-line readable citation for `passage` hits, e.g.
+             *     `"Contratto Acme.pdf, p. 4 — Recesso"`.
+             */
+            citation?: string | null;
+            cite?: components["schemas"]["CiteOut"] | null;
+            /**
+             * @description `"note"` for memory notes, `"passage"` for document passages.
+             * @example note
+             */
+            kind: string;
             note: components["schemas"]["NoteOut"];
             /**
              * Format: double
@@ -1206,6 +1417,15 @@ export interface components {
             proposals_pending: number;
             /** @description One element per day from `since` to today, UTC days, ascending. */
             proposals_per_day: components["schemas"]["DayOut"][];
+        };
+        /** @description One passage in reading order inside `DocumentDetailOut`. */
+        PassageOut: {
+            anchor?: components["schemas"]["AnchorMetaOut"] | null;
+            id: string;
+            /** Format: int32 */
+            order: number;
+            section?: string | null;
+            text: string;
         };
         /**
          * @description The policy document: its six fields, each optional and nullable as the
@@ -1891,7 +2111,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -1934,7 +2154,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1959,7 +2179,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2006,7 +2226,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2031,7 +2251,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
                 /** @description The decision's id: its whole ULID, or its unique last characters (the eight the app shows). */
                 op: string;
@@ -2109,6 +2329,375 @@ export interface operations {
             };
         };
     };
+    documents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The documents in the cell. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentsOut"];
+                };
+            };
+            /** @description The cell is a memory cell, not a documents cell. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    document_add: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Original filename for `application/octet-stream` uploads. */
+                "X-Engramma-Filename"?: string | null;
+            };
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+            };
+            cookie?: never;
+        };
+        /** @description Either `{"url": "https://..."}` as JSON or raw file bytes (up to 200 MiB) as `application/octet-stream`. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDocumentUrlBody"];
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description The ingested (or already present) document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentAddedOut"];
+                };
+            };
+            /** @description Malformed body, unknown JSON field, missing filename, unsupported format, page limit exceeded, or a memory cell. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description File upload exceeds the 200 MiB limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    document: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description The document's id: whole ULID or a unique prefix/suffix. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document and its passages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentDetailOut"];
+                };
+            };
+            /** @description A memory cell, or the id is not a `document` note. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell, or no such document. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    document_forget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description The document's id: whole ULID or a unique prefix/suffix. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional JSON body with `reason`. Empty body or `{}` uses the default reason. */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ForgetDocumentBody"] | null;
+            };
+        };
+        responses: {
+            /** @description The document and its passages were forgotten. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentForgottenOut"];
+                };
+            };
+            /** @description Unknown JSON field, malformed body, a memory cell, or the id is not a `document` note. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell, or no such document. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    document_original: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description The document's id: whole ULID or a unique prefix/suffix. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The original document bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description A memory cell, or the id is not a `document` note. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell, no such document, or the original blob is not on this device. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
     islands: {
         parameters: {
             query?: {
@@ -2117,7 +2706,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2160,7 +2749,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2190,7 +2779,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2233,7 +2822,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2275,7 +2864,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2318,7 +2907,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2343,7 +2932,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
                 /** @description The note's id: the whole ULID, or a prefix or a suffix of at least four characters (the eight the app shows). */
                 id: string;
@@ -2404,7 +2993,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
                 /** @description The note's id: the whole ULID, or a prefix or a suffix of at least four characters. */
                 id: string;
@@ -2490,7 +3079,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2533,7 +3122,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2558,7 +3147,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2592,7 +3181,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2617,7 +3206,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2665,7 +3254,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2690,7 +3279,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2724,7 +3313,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2749,7 +3338,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
                 /** @description The proposal's id: a whole ULID. */
                 id: string;
@@ -2839,7 +3428,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2882,7 +3471,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2910,7 +3499,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -2944,7 +3533,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2972,7 +3561,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404. */
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
                 cell: string;
             };
             cookie?: never;
@@ -3015,7 +3604,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
-            /** @description Another cell: one server serves one cell (`no such cell`). */
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
             404: {
                 headers: {
                     [name: string]: unknown;
