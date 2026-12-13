@@ -232,6 +232,9 @@
       <h2 dir="auto">{detail.document.title}</h2>
       <span class="chip">{detail.document.kind.toUpperCase()}</span>
     </div>
+    {#if detail.document.full_title && detail.document.full_title !== detail.document.title}
+      <p class="doc-full-title" dir="auto">{detail.document.full_title}</p>
+    {/if}
     <p class="doc-meta">
       {#if detail.document.pages != null}
         <span>{tCount(detail.document.pages, 'documents.add.pages')}</span>
@@ -381,6 +384,13 @@
     margin: 0;
     font-size: 18px;
     font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .doc-full-title {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.45;
     overflow-wrap: anywhere;
   }
   .doc-meta {

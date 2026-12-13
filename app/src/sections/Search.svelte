@@ -532,9 +532,10 @@
             <section class="passage-groups" aria-label={t('search.passages.heading')}>
               <h3 class="groups-heading">{t('search.passages.heading')}</h3>
               {#each passageGroups as group (group.key)}
+                {@const groupLabel = tCount(group.hits.length, 'search.passages.from', { document: group.documentTitle })}
                 <details class="doc-group" open>
-                  <summary dir="auto">
-                    {tCount(group.hits.length, 'search.passages.from', { document: group.documentTitle })}
+                  <summary dir="auto" title={group.documentTitle}>
+                    <span class="doc-group-title">{groupLabel}</span>
                   </summary>
                   <ul class="doc-passages">
                     {#each group.hits as hit (hit.note.id)}
@@ -761,12 +762,36 @@
     overflow: hidden;
   }
   .doc-group summary {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
     padding: 8px 10px;
     font-size: 13px;
     font-weight: 600;
     color: var(--ink);
     background: var(--panel);
     cursor: pointer;
+    list-style: none;
+  }
+  .doc-group summary::-webkit-details-marker {
+    display: none;
+  }
+  .doc-group summary::before {
+    content: '▸';
+    flex: none;
+    color: var(--muted);
+    transition: transform 120ms ease;
+  }
+  .doc-group[open] summary::before {
+    transform: rotate(90deg);
+  }
+  .doc-group-title {
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
     overflow-wrap: anywhere;
   }
   .doc-group summary:focus-visible {

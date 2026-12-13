@@ -843,8 +843,10 @@ describe('the Search', () => {
 
     render(Search, { query: { q: 'notice' } });
 
-    // Summary header groups the two passages under their document.
-    expect(await screen.findByText('2 passages from Orion Contract.pdf')).toBeTruthy();
+    // Summary header groups the two passages under their document and carries full title in title=.
+    const summaryText = await screen.findByText('2 passages from Orion Contract.pdf');
+    expect(summaryText).toBeTruthy();
+    expect(summaryText.closest('summary')?.getAttribute('title')).toBe('Orion Contract.pdf');
 
     // Passages stay off the memory map: only the 1 memory note is drawn on the map.
     expect(lit()).toEqual(['Gaia prefers green tea']);

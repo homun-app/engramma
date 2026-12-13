@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use engramma_core::blobs::{self, BlobError, blob_path, hash_file, put_blob};
 use engramma_core::docs::{
-    AnchorMeta, parse_added_from, parse_anchor_meta, parse_blob_meta, parse_pages_without_text,
-    parse_reader, parse_section, sanitize_relation_target, short_mime_label,
-    strip_relations_section,
+    AnchorMeta, normalize_title_spaces, parse_added_from, parse_anchor_meta, parse_blob_meta,
+    parse_full_title, parse_pages_without_text, parse_reader, parse_section,
+    sanitize_relation_target, short_mime_label, shorten_title, strip_relations_section,
 };
 use engramma_core::embed::Embedder;
 use engramma_core::format::yaml::YamlValue;
@@ -233,6 +233,7 @@ pub(crate) fn load_standalone_tokenizer(root: &Path) -> Option<engramma_embed::T
 pub struct AddOutcome {
     pub id: String,
     pub title: String,
+    pub full_title: Option<String>,
     pub source: String,
     pub mime: String,
     pub hash: String,
@@ -393,11 +394,19 @@ fn ingest_from_disk(
     //    if downloaded, otherwise chars / 4).
     let drafts = chunk_with(&read_doc, DEFAULT_MAX_TOKENS, count_tokens);
     let mime = mime_for_reader(&read_doc.reader);
-    let title = clean_title(read_doc.title.as_deref(), fallback_title);
+    let (title, full_title) = prepare_title(read_doc.title.as_deref(), fallback_title);
 
     // 5. Build `document` + all `passage` notes and commit in ONE `put_notes`.
-    let notes =
-        build_document_and_passages(&title, source, added_from, mime, &blob, &read_doc, &drafts)?;
+    let notes = build_document_and_passages(
+        &title,
+        full_title.as_deref(),
+        source,
+        added_from,
+        mime,
+        &blob,
+        &read_doc,
+        &drafts,
+    )?;
     let doc_id = notes[0].id;
     let passage_count = drafts.len();
 
@@ -411,6 +420,7 @@ fn ingest_from_disk(
     Ok(AddOutcome {
         id: doc_id.to_string(),
         title,
+        full_title,
         source: source.to_string(),
         mime: mime.to_string(),
         hash: blob.hash,
@@ -433,6 +443,7 @@ fn duplicate_outcome(cell: &Cell, existing: &Note, hash: &str) -> AddOutcome {
     AddOutcome {
         id: existing.id.to_string(),
         title: existing.display_title().to_string(),
+        full_title: parse_full_title(existing),
         source: existing.source.clone(),
         mime: blob
             .as_ref()
@@ -469,8 +480,10 @@ pub fn embed_docs_cell(
     Ok(report.map(|r| (r.done, r.remaining)))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_document_and_passages(
     title: &str,
+    full_title: Option<&str>,
     source: &str,
     added_from: &str,
     mime: &str,
@@ -503,6 +516,9 @@ fn build_document_and_passages(
             YamlValue::Str(added_from.to_string()),
         ),
     ];
+    if let Some(ft) = full_title {
+        doc_ext.push(("x-full-title".to_string(), YamlValue::Str(ft.to_string())));
+    }
     if !read_doc.pages_without_text.is_empty() {
         doc_ext.push((
             "x-pages-without-text".to_string(),
@@ -693,24 +709,18 @@ fn anchor_to_yaml(primary: &Anchor, extra: &[Anchor]) -> YamlValue {
     YamlValue::Map(fields)
 }
 
-fn clean_title(extracted: Option<&str>, fallback: &str) -> String {
-    let clean = |s: &str| {
-        s.replace(['\r', '\n'], " ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+fn prepare_title(extracted: Option<&str>, fallback: &str) -> (String, Option<String>) {
     if let Some(t) = extracted {
-        let c = clean(t);
+        let c = normalize_title_spaces(t);
         if !c.is_empty() {
-            return c;
+            return shorten_title(&c);
         }
     }
-    let fb = clean(fallback);
+    let fb = normalize_title_spaces(fallback);
     if fb.is_empty() {
-        "Untitled document".to_string()
+        ("Untitled document".to_string(), None)
     } else {
-        fb
+        shorten_title(&fb)
     }
 }
 
@@ -803,6 +813,7 @@ pub fn referenced_blobs_across_root(root: &Path) -> Result<HashSet<String>, CliE
 pub struct DocumentSummary {
     pub id: String,
     pub title: String,
+    pub full_title: Option<String>,
     pub source: String,
     pub mime: String,
     pub kind: &'static str,
@@ -892,6 +903,7 @@ fn document_summary(root: &Path, doc: &Note, passages: usize) -> DocumentSummary
     DocumentSummary {
         id: doc.id.to_string(),
         title: doc.display_title().to_string(),
+        full_title: parse_full_title(doc),
         source: doc.source.clone(),
         kind: short_mime_label(&mime),
         mime,

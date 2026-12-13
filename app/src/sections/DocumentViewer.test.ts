@@ -274,4 +274,46 @@ describe('the Document Viewer', () => {
     await waitFor(() => expect(deleted).toBe(true));
     await waitFor(() => expect(window.location.pathname).toBe('/documents'));
   });
+
+  it('displays full_title in the document header when the title was shortened on ingest', async () => {
+    comeIn();
+    const docId = noteId(825);
+    const shortTitle = 'General Data Protection Regulation';
+    const fullTitle =
+      'General Data Protection Regulation (Regulation (EU) 2016/679 of the European Parliament and of the Council of 27 April 2016)';
+
+    stubServer([
+      [
+        docsCellPath('docs', paths.document, { id: docId }),
+        {
+          cell: 'docs',
+          document: {
+            id: docId,
+            title: shortTitle,
+            full_title: fullTitle,
+            source: 'file:gdpr.pdf',
+            mime: 'application/pdf',
+            kind: 'pdf',
+            hash: 'f'.repeat(64),
+            size: 1024,
+            pages: 1,
+            passages: 0,
+            created_at: '2026-12-13T10:00:00Z',
+            reader: 'pdf-text@1',
+            added_from: 'file',
+            pages_without_text: [],
+            original_present: false,
+          },
+          summary: 'Pages: 1\nPassages: 0',
+          passages: [],
+          original_shared: false,
+        },
+      ],
+      ...memory(),
+    ]);
+
+    render(DocumentViewer, { params: { id: docId }, query: {} });
+    expect(await screen.findByRole('heading', { level: 2, name: shortTitle })).toBeTruthy();
+    expect(screen.getByText(fullTitle)).toBeTruthy();
+  });
 });

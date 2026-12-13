@@ -18,6 +18,10 @@ use crate::error::CellError;
 use crate::format::yaml::YamlValue;
 use crate::format::{Note, NoteType, Status, body};
 
+/// Maximum character length of a document's primary `title` before ingest
+/// shortens it and keeps the complete extracted title in `x-full-title`.
+pub const MAX_TITLE_CHARS: usize = 120;
+
 /// Metadata stored in a `document` note's `x-blob` extension.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlobMeta {
@@ -217,6 +221,187 @@ pub fn parse_reader(note: &Note) -> Option<String> {
     extension(note, "x-reader")
         .and_then(YamlValue::as_str)
         .map(str::to_string)
+}
+
+/// Parse `x-full-title` from a `document` note when the extracted title
+/// exceeded [`MAX_TITLE_CHARS`] and was shortened on ingest.
+#[must_use]
+pub fn parse_full_title(note: &Note) -> Option<String> {
+    extension(note, "x-full-title")
+        .and_then(YamlValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Collapse line breaks and runs of whitespace into single ASCII spaces, and
+/// normalize spurious spaces around `/` only between ASCII digits
+/// (`"2016/ 679"` or `"2016 / 679"` → `"2016/679"`).
+#[must_use]
+pub fn normalize_title_spaces(raw: &str) -> String {
+    let collapsed = raw
+        .replace(['\r', '\n'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    normalize_digit_slashes(&collapsed)
+}
+
+fn normalize_digit_slashes(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '/' {
+            let prev_is_digit = out
+                .trim_end_matches(' ')
+                .chars()
+                .last()
+                .is_some_and(|c| c.is_ascii_digit());
+            let mut next = i + 1;
+            while next < chars.len() && chars[next] == ' ' {
+                next += 1;
+            }
+            let next_is_digit = next < chars.len() && chars[next].is_ascii_digit();
+            if prev_is_digit && next_is_digit {
+                while out.ends_with(' ') {
+                    out.pop();
+                }
+                out.push('/');
+                i = next;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Normalize a document title and shorten it when it exceeds [`MAX_TITLE_CHARS`]
+/// (120 Unicode scalar values).
+///
+/// Returns `(title, full_title)`:
+/// - When the normalized title has at most 120 characters, `title` is unchanged
+///   and `full_title` is `None`.
+/// - When longer than 120 characters, `full_title` preserves `Some(normalized)`
+///   and `title` is shortened at the first natural boundary within 120
+///   characters (sentence end, `" - "`, `" — "`, or a non-inline `'('`), or
+///   otherwise at a word boundary within 120 characters with `'…'`.
+#[must_use]
+pub fn shorten_title(raw: &str) -> (String, Option<String>) {
+    let normalized = normalize_title_spaces(raw);
+    if normalized.chars().count() <= MAX_TITLE_CHARS {
+        return (normalized, None);
+    }
+
+    if let Some(cut) = first_natural_title_boundary(&normalized, MAX_TITLE_CHARS) {
+        let short = normalized[..cut].trim().to_string();
+        if !short.is_empty() && short.chars().count() <= MAX_TITLE_CHARS {
+            return (short, Some(normalized));
+        }
+    }
+
+    // Fallback: cut on a word boundary so `short + '…'` is at most MAX_TITLE_CHARS.
+    let limit = MAX_TITLE_CHARS.saturating_sub(1);
+    let max_byte = normalized
+        .char_indices()
+        .nth(limit)
+        .map(|(idx, _)| idx)
+        .unwrap_or(normalized.len());
+    let mut end = max_byte;
+    let next_is_ws = normalized[max_byte..]
+        .chars()
+        .next()
+        .is_none_or(char::is_whitespace);
+    if !next_is_ws
+        && let Some(space) = normalized[..max_byte].rfind(char::is_whitespace)
+        && space > 0
+    {
+        end = space;
+    }
+    let short = format!("{}…", normalized[..end].trim_end());
+    (short, Some(normalized))
+}
+
+fn first_natural_title_boundary(s: &str, max_chars: usize) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    let mut consider = |cut: usize| {
+        let prefix = s[..cut].trim();
+        let len = prefix.chars().count();
+        if (1..=max_chars).contains(&len) && best.is_none_or(|prev| cut < prev) {
+            best = Some(cut);
+        }
+    };
+
+    // 1. Subtitle dashes: " - " and " — "
+    for sep in [" - ", " — "] {
+        if let Some(pos) = s.find(sep)
+            && s[..pos].trim().chars().count() >= 3
+        {
+            consider(pos);
+        }
+    }
+
+    // 2. Sentence end (`.`, `!`, `?` followed by whitespace)
+    for (idx, ch) in s.char_indices() {
+        if !matches!(ch, '.' | '!' | '?') {
+            continue;
+        }
+        let end = idx + ch.len_utf8();
+        let followed_by_ws = s[end..].chars().next().is_some_and(char::is_whitespace);
+        if !followed_by_ws {
+            continue;
+        }
+        let prefix = s[..end].trim();
+        let len = prefix.chars().count();
+        if len > max_chars {
+            break;
+        }
+        if ch == '.' {
+            // Avoid cutting on short abbreviations/initials like "Dr.", "Art.", "U.S."
+            let word_before = s[..idx]
+                .rsplit(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or("");
+            if len < 10 || word_before.chars().count() <= 1 {
+                continue;
+            }
+        } else if len < 3 {
+            continue;
+        }
+        consider(end);
+        break;
+    }
+
+    // 3. Opening parenthesis `(` (skipping short inline tags like `(UE)` or `(2026)`
+    //    when more title text continues after the closing `)`).
+    for (idx, ch) in s.char_indices() {
+        if ch != '(' {
+            continue;
+        }
+        let prefix = s[..idx].trim();
+        let len = prefix.chars().count();
+        if len > max_chars {
+            break;
+        }
+        if len < 3 {
+            continue;
+        }
+        let after = &s[idx + 1..];
+        let is_short_inline_tag = after.find(')').is_some_and(|close| {
+            let inside = &after[..close];
+            let trailing = after[close + 1..].trim();
+            !inside.contains('(') && inside.chars().count() <= 12 && !trailing.is_empty()
+        });
+        if is_short_inline_tag {
+            continue;
+        }
+        consider(idx);
+        break;
+    }
+
+    best
 }
 
 /// Parse `x-added-from` (`"file"` or `"url"`) from a `document` note.
@@ -826,5 +1011,77 @@ mod tests {
         let n0 = cell.passage_neighbors(&p0).unwrap(/* t */);
         assert!(n0.before.is_none());
         assert!(n0.after.is_some());
+    }
+
+    #[test]
+    fn shorten_title_leaves_short_titles_unchanged_and_normalizes_digit_slashes() {
+        let short = "Quantized Side Tuning: Fast and Memory-Efficient Tuning of Quantized Large Language Models";
+        assert!(short.chars().count() <= MAX_TITLE_CHARS);
+        assert_eq!(shorten_title(short), (short.to_string(), None));
+
+        // Exactly 120 chars stays unchanged.
+        let exact = "a".repeat(MAX_TITLE_CHARS);
+        assert_eq!(shorten_title(&exact), (exact, None));
+
+        // Digit/slash normalization applies ONLY between digits.
+        assert_eq!(
+            shorten_title("Regolamento (UE) 2016/ 679 del Parlamento"),
+            ("Regolamento (UE) 2016/679 del Parlamento".to_string(), None)
+        );
+        assert_eq!(
+            normalize_title_spaces("Directive 2016 / 679 and 95/ 46/ CE — Input / Output"),
+            "Directive 2016/679 and 95/46/ CE — Input / Output"
+        );
+    }
+
+    #[test]
+    fn shorten_title_cuts_at_natural_boundaries_or_word_boundary_preserving_full_title() {
+        // 1. GDPR-style long title: `(UE)` inline tag is skipped, `2016/ 679` normalized,
+        //    falls back cleanly to word boundary <= 120 with ellipsis.
+        let gdpr = "REGOLAMENTO (UE) 2016/ 679 DEL PARLAMENTO EUROPEO E DEL CONSIGLIO del 27 aprile 2016 \
+                    relativo alla protezione delle persone fisiche con riguardo al trattamento dei dati personali, \
+                    nonché alla libera circolazione di tali dati (regolamento generale sulla protezione dei dati)";
+        let (short, full) = shorten_title(gdpr);
+        assert!(short.chars().count() <= MAX_TITLE_CHARS, "short: {short}");
+        assert!(short.starts_with("REGOLAMENTO (UE) 2016/679 DEL PARLAMENTO"));
+        assert!(short.ends_with('…'), "expected ellipsis fallback: {short}");
+        let full = full.expect("full_title must be preserved");
+        assert!(full.contains("2016/679"));
+        assert!(full.ends_with("(regolamento generale sulla protezione dei dati)"));
+
+        // 2. Long parenthetical subtitle within 120 chars cuts before `(`.
+        let paren = "General Data Protection Regulation (Regulation (EU) 2016/ 679 of the European Parliament \
+                     and of the Council of 27 April 2016 on the protection of natural persons)";
+        let (short, full) = shorten_title(paren);
+        assert_eq!(short, "General Data Protection Regulation");
+        assert!(full.unwrap().contains("2016/679"));
+
+        // 3. Sentence boundary within 120 chars.
+        let sentence = "Orion Architecture Guide. Detailed specification of every storage table, sync frame, \
+                        and verification invariant across all supported desktop platforms.";
+        let (short, full) = shorten_title(sentence);
+        assert_eq!(short, "Orion Architecture Guide.");
+        assert_eq!(full.as_deref(), Some(sentence));
+
+        // 4. Hyphen separator ` - ` within 120 chars.
+        let dash = "Orion Security Charter - Complete Threat Model, Encryption Boundaries, and Device \
+                    Revocation Guarantees for Distributed Memory Cells";
+        let (short, full) = shorten_title(dash);
+        assert_eq!(short, "Orion Security Charter");
+        assert_eq!(full.as_deref(), Some(dash));
+
+        // 5. Em-dash separator ` — ` within 120 chars.
+        let emdash = "Orion Operations Manual (2026) — Comprehensive Deployment Procedures, Backup Schedules, \
+                      and Recovery Verification Across All Cluster Nodes";
+        let (short, full) = shorten_title(emdash);
+        assert_eq!(short, "Orion Operations Manual (2026)");
+        assert_eq!(full.as_deref(), Some(emdash));
+
+        // 6. Picks the FIRST natural boundary when several appear within 120 chars.
+        let multi = "Orion Guide - Part One. Extended Notes (with many extra clauses pushing this title \
+                     comfortably past one hundred and twenty characters in total)";
+        let (short, full) = shorten_title(multi);
+        assert_eq!(short, "Orion Guide");
+        assert_eq!(full.as_deref(), Some(multi));
     }
 }

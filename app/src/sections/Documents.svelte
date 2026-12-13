@@ -315,7 +315,11 @@
     <ul class="queue" aria-label={t('documents.add.label')} aria-live="polite">
       {#each uploads as item (item.id)}
         <li class="job" class:job-error={item.state === 'error'}>
-          <span class="job-name" dir="auto">{item.result?.title ?? item.label}</span>
+          <span
+            class="job-name"
+            dir="auto"
+            title={item.result?.full_title ?? item.result?.title ?? item.label}
+          >{item.result?.title ?? item.label}</span>
           <span class="job-status">
             {#if item.state === 'queued'}
               {t('documents.add.queued')}
@@ -364,7 +368,12 @@
             {#each docs as doc (doc.id)}
               <tr>
                 <td class="doc-title">
-                  <a href={docHref(doc.id)} dir="auto" onclick={navigate}>{doc.title}</a>
+                  <a
+                    href={docHref(doc.id)}
+                    dir="auto"
+                    title={doc.full_title ?? doc.title}
+                    onclick={navigate}
+                  >{doc.title}</a>
                   {#if !doc.original_present}
                     <span
                       class="missing-original"
@@ -548,7 +557,14 @@
     color: var(--ink);
     font-weight: 500;
     text-decoration: none;
+    min-width: 0;
+    max-width: 100%;
     overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
   .doc-title a:hover {
     text-decoration: underline;

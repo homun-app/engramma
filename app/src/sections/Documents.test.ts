@@ -76,12 +76,53 @@ describe('the Documents section', () => {
 
     const pdfLink = await screen.findByRole('link', { name: 'Orion Contract.pdf' });
     expect(pdfLink.getAttribute('href')).toBe(`/documents/${doc1}`);
+    expect(pdfLink.getAttribute('title')).toBe('Orion Contract.pdf');
     expect(screen.getByText('PDF')).toBeTruthy();
     expect(screen.getByText('2 pages need OCR (coming in a later release)')).toBeTruthy();
 
     const docxLink = screen.getByRole('link', { name: 'Gaia Notes.docx' });
     expect(docxLink.getAttribute('href')).toBe(`/documents/${doc2}`);
     expect(screen.getByRole('img', { name: 'Original not on this device' })).toBeTruthy();
+  });
+
+  it('uses full_title in the list title attribute when a document title was shortened', async () => {
+    comeIn();
+    const docId = noteId(905);
+    const shortTitle = 'REGOLAMENTO (UE) 2016/679 DEL PARLAMENTO EUROPEO E DEL CONSIGLIO del 27 aprile 2016…';
+    const fullTitle =
+      'REGOLAMENTO (UE) 2016/679 DEL PARLAMENTO EUROPEO E DEL CONSIGLIO del 27 aprile 2016 relativo alla protezione delle persone fisiche (regolamento generale sulla protezione dei dati)';
+    stubServer([
+      [
+        docsCellPath('docs', paths.documents),
+        {
+          cell: 'docs',
+          documents: [
+            {
+              id: docId,
+              title: shortTitle,
+              full_title: fullTitle,
+              source: 'file:gdpr.pdf',
+              mime: 'application/pdf',
+              kind: 'pdf',
+              hash: 'e'.repeat(64),
+              size: 120_000,
+              pages: 88,
+              passages: 310,
+              created_at: '2026-12-13T10:00:00Z',
+              reader: 'pdf-text@1',
+              added_from: 'file',
+              pages_without_text: [],
+              original_present: true,
+            },
+          ],
+        },
+      ],
+      ...memory(),
+    ]);
+
+    render(Documents);
+    const link = await screen.findByRole('link', { name: shortTitle });
+    expect(link.getAttribute('title')).toBe(fullTitle);
   });
 
   it('uploads dropped files sequentially with visible status and ingests pasted URLs', async () => {

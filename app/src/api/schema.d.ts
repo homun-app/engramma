@@ -990,6 +990,8 @@ export interface components {
             cell: string;
             created_cell: boolean;
             duplicate: boolean;
+            /** @description Full extracted title when shortened on ingest; `null` when unchanged. */
+            full_title?: string | null;
             hash: string;
             id: string;
             kind: string;
@@ -1035,6 +1037,11 @@ export interface components {
             /** @description `"file"` or `"url"`. */
             added_from: string;
             created_at: string;
+            /**
+             * @description Full extracted title when the original title exceeded 120 characters and
+             *     was shortened on ingest; `null` when unchanged.
+             */
+            full_title?: string | null;
             hash: string;
             id: string;
             /** @description Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`. */

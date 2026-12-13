@@ -539,3 +539,78 @@ fn import_reports_skipped_pdf_and_office_files_and_docs_add_refuses_memory_cell(
         "expected clear cell-kind error: {stderr}"
     );
 }
+
+#[test]
+fn docs_add_shortens_long_titles_and_preserves_full_title() {
+    let dir = common::test_dir();
+    let root = dir.path().join("root");
+    let home = dir.path().join("home");
+
+    let long_pdf = dir.path().join("gdpr-synth.pdf");
+    let raw_long_title = "REGOLAMENTO (UE) 2016/ 679 DEL PARLAMENTO EUROPEO E DEL CONSIGLIO del 27 aprile 2016 \
+                          relativo alla protezione delle persone fisiche con riguardo al trattamento dei dati personali, \
+                          nonche alla libera circolazione di tali dati (regolamento generale sulla protezione dei dati)";
+    fs::write(
+        &long_pdf,
+        build_pdf(
+            raw_long_title,
+            &["BT /F1 12 Tf 72 720 Td (Article one protects natural persons regarding data.) Tj ET"],
+        ),
+    )
+    .unwrap(/* t */);
+
+    let short_pdf = dir.path().join("short-synth.pdf");
+    let raw_short_title = "Orion Brief 2016/ 679";
+    fs::write(
+        &short_pdf,
+        build_pdf(
+            raw_short_title,
+            &["BT /F1 12 Tf 72 720 Td (Short brief for Claudio and Gaia.) Tj ET"],
+        ),
+    )
+    .unwrap(/* t */);
+
+    let added = run_json(
+        &root,
+        &home,
+        &[
+            "docs",
+            "add",
+            long_pdf.to_str().unwrap(),
+            short_pdf.to_str().unwrap(),
+        ],
+    );
+    let long_doc = &added["documents"][0];
+    let short_title = long_doc["title"].as_str().unwrap();
+    let full_title = long_doc["full_title"].as_str().unwrap();
+    assert!(
+        short_title.chars().count() <= 120,
+        "title must be <= 120 chars: {short_title}"
+    );
+    assert!(short_title.starts_with("REGOLAMENTO (UE) 2016/679 DEL PARLAMENTO"));
+    assert!(short_title.ends_with('…'));
+    assert!(full_title.contains("2016/679"));
+    assert!(full_title.ends_with("(regolamento generale sulla protezione dei dati)"));
+
+    let short_doc = &added["documents"][1];
+    assert_eq!(short_doc["title"], "Orion Brief 2016/679");
+    assert!(short_doc["full_title"].is_null());
+
+    // `docs list --json` and `docs show` preserve `full_title`.
+    let listed = run_json(&root, &home, &["docs", "list"]);
+    let docs_arr = listed["documents"].as_array().unwrap();
+    let found_long = docs_arr
+        .iter()
+        .find(|d| d["id"] == long_doc["id"])
+        .expect(/* t */ "long doc in list");
+    assert_eq!(found_long["title"], short_title);
+    assert_eq!(found_long["full_title"], full_title);
+
+    let long_id = long_doc["id"].as_str().unwrap();
+    let show_text = run_ok(&root, &home, &["docs", "show", long_id]);
+    assert!(show_text.contains(short_title), "{show_text}");
+    assert!(
+        show_text.contains(&format!("full title: {full_title}")),
+        "docs show must display full title: {show_text}"
+    );
+}

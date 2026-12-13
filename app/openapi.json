@@ -3742,6 +3742,13 @@
           "duplicate": {
             "type": "boolean"
           },
+          "full_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Full extracted title when shortened on ingest; `null` when unchanged."
+          },
           "hash": {
             "type": "string"
           },
@@ -3889,6 +3896,13 @@
           },
           "created_at": {
             "type": "string"
+          },
+          "full_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Full extracted title when the original title exceeded 120 characters and\nwas shortened on ingest; `null` when unchanged."
           },
           "hash": {
             "type": "string"

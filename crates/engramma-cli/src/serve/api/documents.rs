@@ -75,6 +75,9 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
 pub(super) struct DocumentSummaryOut {
     pub id: String,
     pub title: String,
+    /// Full extracted title when the original title exceeded 120 characters and
+    /// was shortened on ingest; `null` when unchanged.
+    pub full_title: Option<String>,
     pub source: String,
     pub mime: String,
     /// Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`.
@@ -98,6 +101,7 @@ impl From<DocumentSummary> for DocumentSummaryOut {
         Self {
             id: d.id,
             title: d.title,
+            full_title: d.full_title,
             source: d.source,
             mime: d.mime,
             kind: d.kind,
@@ -138,6 +142,8 @@ struct DocumentAddedOut {
     created_cell: bool,
     id: String,
     title: String,
+    /// Full extracted title when shortened on ingest; `null` when unchanged.
+    full_title: Option<String>,
     source: String,
     mime: String,
     kind: &'static str,
@@ -159,6 +165,7 @@ impl DocumentAddedOut {
             created_cell,
             id: o.id,
             title: o.title,
+            full_title: o.full_title,
             source: o.source,
             mime: o.mime,
             kind,

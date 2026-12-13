@@ -226,6 +226,11 @@ pub(crate) fn run_show(cli: &Cli, id: &str) -> Result<(), CliError> {
 
     let d = &detail.document;
     println!("{} ({})", d.title, d.id);
+    if let Some(ref full) = d.full_title
+        && full != &d.title
+    {
+        println!("  full title: {full}");
+    }
     println!("  source: {}", d.source);
     println!(
         "  type: {} ({}) · size: {} · reader: {}",
