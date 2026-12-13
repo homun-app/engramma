@@ -450,6 +450,10 @@ pub struct VerifyReport {
     /// `Memory` cell). `ingest_op` does not reject by kind so convergence
     /// never breaks; `verify` names every misplaced note here.
     pub misplaced_notes: Vec<String>,
+    /// In a `Documents` cell, every living `document` note whose `x-blob`
+    /// original is missing from `<root>/blobs/`, unreadable, malformed, or
+    /// whose blake3 digest does not match the file on disk.
+    pub bad_blobs: Vec<String>,
 }
 
 impl VerifyReport {
@@ -464,8 +468,8 @@ impl VerifyReport {
     }
 
     /// Everything passed. `ChainOnly` can pass: it checked the chain, the
-    /// surviving payloads and the derived indexes. A phantom or a misplaced
-    /// note is never a pass.
+    /// surviving payloads and the derived indexes. A phantom, a misplaced
+    /// note, or a missing/corrupt blob is never a pass.
     pub fn ok(&self) -> bool {
         self.hash_chain_ok
             && self.replay_ok
@@ -473,6 +477,7 @@ impl VerifyReport {
             && self.snapshot_ok
             && self.phantom_purged.is_empty()
             && self.misplaced_notes.is_empty()
+            && self.bad_blobs.is_empty()
     }
 }
 
@@ -561,6 +566,70 @@ fn misplaced_note_entries(conn: &Connection) -> Result<Vec<String>, CellError> {
     for row in rows {
         let (id, note_type) = row?;
         out.push(format!("{id} ({note_type})"));
+    }
+    Ok(out)
+}
+
+/// Derive the data-root directory for a cell file path: `<root>/cells/<name>.sqlite`
+/// maps to `<root>`; a standalone file `<dir>/<name>.sqlite` falls back to `<dir>`.
+fn cell_root_dir(cell_path: &Path) -> Option<&Path> {
+    if cell_path == Path::new(":memory:") {
+        return None;
+    }
+    let parent = cell_path.parent()?;
+    if parent.file_name().and_then(|n| n.to_str()) == Some("cells") {
+        parent.parent()
+    } else {
+        Some(parent)
+    }
+}
+
+/// In a `Documents` cell, check every living `document` note that carries an
+/// `x-blob` reference against `<root>/blobs/<hash>`. Names every document whose
+/// blob is missing, malformed, unreadable, or has a blake3 hash mismatch.
+fn bad_blob_entries(conn: &Connection, cell_path: &Path) -> Result<Vec<String>, CellError> {
+    if cell_kind_tx(conn)? != CellKind::Documents {
+        return Ok(Vec::new());
+    }
+    let Some(root) = cell_root_dir(cell_path) else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn.prepare(
+        "SELECT id, frontmatter_json FROM notes
+         WHERE type = 'document' AND status != 'deleted'
+         ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, fm_json) = row?;
+        let hash = match crate::blobs::blob_hash_from_frontmatter(&fm_json) {
+            Ok(Some(h)) => h,
+            Ok(None) => continue,
+            Err(reason) => {
+                out.push(format!("{id}: {reason}"));
+                continue;
+            }
+        };
+        if !crate::blobs::is_valid_hash(&hash) {
+            out.push(format!("{id}: invalid blob hash `{hash}`"));
+            continue;
+        }
+        let path = crate::blobs::blob_path(root, &hash);
+        match crate::blobs::hash_file(&path) {
+            Ok((actual, _)) if actual == hash => {}
+            Ok((actual, _)) => {
+                out.push(format!("{id}: blob {hash} hash mismatch (found {actual})"));
+            }
+            Err(crate::blobs::BlobError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                out.push(format!(
+                    "{id}: blob {hash} missing (original not on this device)"
+                ));
+            }
+            Err(e) => {
+                out.push(format!("{id}: blob {hash} unreadable ({e})"));
+            }
+        }
     }
     Ok(out)
 }
@@ -1561,6 +1630,33 @@ impl Cell {
     /// The cell file path.
     pub fn file_path(&self) -> &Path {
         &self.path
+    }
+
+    /// The set of valid blake3 blob hashes referenced by living `document`
+    /// notes in this cell (empty for `Memory` cells).
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQLite failures.
+    pub fn referenced_blob_hashes(&self) -> Result<std::collections::HashSet<String>, CellError> {
+        let inner = self.lock()?;
+        if cell_kind_tx(&inner.conn)? != CellKind::Documents {
+            return Ok(std::collections::HashSet::new());
+        }
+        let mut stmt = inner.conn.prepare(
+            "SELECT frontmatter_json FROM notes
+             WHERE type = 'document' AND status != 'deleted'",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut hashes = std::collections::HashSet::new();
+        for row in rows {
+            let fm_json = row?;
+            if let Ok(Some(hash)) = crate::blobs::blob_hash_from_frontmatter(&fm_json)
+                && crate::blobs::is_valid_hash(&hash)
+            {
+                hashes.insert(hash);
+            }
+        }
+        Ok(hashes)
     }
 
     /// Checkpoint the WAL (bulk loads leave a large -wal behind).
@@ -4774,6 +4870,7 @@ impl Cell {
         let phantom_purged: Vec<String> =
             phantom_ids(&audit)?.iter().map(|i| i.to_string()).collect();
         let misplaced_notes: Vec<String> = misplaced_note_entries(&audit)?;
+        let bad_blobs: Vec<String> = bad_blob_entries(&audit, &self.path)?;
         // v0.6.14 (N1.3): the corners the migration DECLARED (local
         // bookkeeping, `meta.cut_repair_corner`) — reported, never judged
         let declared_corners: Vec<String> = declared_corners(&audit)?;
@@ -4800,6 +4897,7 @@ impl Cell {
                     derived_with_rules,
                     grants_owed,
                     misplaced_notes,
+                    bad_blobs,
                 });
             }
         };
@@ -5111,6 +5209,7 @@ impl Cell {
                 derived_with_rules,
                 grants_owed,
                 misplaced_notes,
+                bad_blobs,
             });
         }
         if chain_only {
@@ -5157,6 +5256,7 @@ impl Cell {
             derived_with_rules,
             grants_owed,
             misplaced_notes,
+            bad_blobs,
         })
     }
 

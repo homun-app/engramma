@@ -2013,6 +2013,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "mismatch": report.mismatch,
                     "phantom_purged": report.phantom_purged,
                     "misplaced_notes": report.misplaced_notes,
+                    "bad_blobs": report.bad_blobs,
                     "declared_corners": report.declared_corners,
                     "derived_with_rules": report.derived_with_rules,
                     "awaits_catch_up": report.awaits_catch_up(),
@@ -2046,6 +2047,17 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 }
                 return Err(CliError::internal(
                     "the cell holds misplaced notes".to_string(),
+                ));
+            } else if !report.bad_blobs.is_empty() {
+                println!(
+                    "the cell holds {} document(s) with missing or corrupt original blobs:",
+                    report.bad_blobs.len()
+                );
+                for entry in &report.bad_blobs {
+                    println!("  {entry}");
+                }
+                return Err(CliError::internal(
+                    "the cell has missing or corrupt original blobs".to_string(),
                 ));
             } else if report.ok() {
                 match &report.replay {

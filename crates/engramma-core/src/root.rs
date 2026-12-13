@@ -225,6 +225,22 @@ impl RootCells {
         Ok(names)
     }
 
+    /// The union of valid blake3 blob hashes referenced by living `document`
+    /// notes across every `Documents` cell in this root.
+    ///
+    /// # Errors
+    /// [`CellError`] if the cells directory or a cell cannot be read.
+    pub fn referenced_blob_hashes(&self) -> Result<std::collections::HashSet<String>, CellError> {
+        let mut hashes = std::collections::HashSet::new();
+        for name in self.names()? {
+            let cell = Cell::open_as_is(&self.path(&name))?;
+            if cell.kind()? == crate::cell::CellKind::Documents {
+                hashes.extend(cell.referenced_blob_hashes()?);
+            }
+        }
+        Ok(hashes)
+    }
+
     fn check(&self, name: &str) -> Result<(), CellError> {
         if crate::grants::is_cell_name(name) {
             Ok(())

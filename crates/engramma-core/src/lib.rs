@@ -3,6 +3,7 @@
 //! Engramma core: note format, cells, change log, search, embedding
 //! contract (v0.2).
 
+pub mod blobs;
 pub mod cell;
 pub mod consolidation;
 pub mod embed;
@@ -19,6 +20,7 @@ pub mod search;
 pub mod text;
 pub mod vector;
 
+pub use blobs::{BlobError, BlobRef};
 pub use cell::{
     Cell, CellKind, DERIVED_RULES, NotePatch, PurgeReport, PutReport, ResolveKeep, VaultFile,
     VaultView, VerifyReport, Waiting, snapshot_of,
