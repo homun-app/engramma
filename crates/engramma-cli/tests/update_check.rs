@@ -198,7 +198,7 @@ fn update_check_runs_at_most_once_a_day() {
     // stdout and stderr are its own
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n", "stdout is the command's own");
+    assert_eq!(out, "default  memory\n", "stdout is the command's own");
     assert!(err.is_empty(), "nothing is known yet: {err}");
 
     // the check ends by itself: one request, and the file with the answer
@@ -239,7 +239,7 @@ fn update_check_runs_at_most_once_a_day() {
     for _ in 0..2 {
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
-        assert_eq!(out, "default\n");
+        assert_eq!(out, "default  memory\n");
         assert_eq!(err, notice(&newer));
     }
     let v = m.update_json(&s.api(), &["connect", "--status"], &[]);
@@ -254,7 +254,7 @@ fn update_check_runs_at_most_once_a_day() {
     let aged = read_json(&cache)["checked_at"].as_u64().unwrap(/* t */);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert_eq!(
         err,
         notice(&newer),
@@ -374,7 +374,7 @@ fn update_check_never_prints_without_a_tty() {
     let (m, s) = staged(vec![Release::new(&tag_of(&newer))]);
     let out = m.update_run(&s.api(), &["cell", "list"], &[]);
     assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "default\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "default  memory\n");
     assert_eq!(out.stderr, b"", "nothing on stderr");
     assert!(s.requests().is_empty(), "no terminal, no request");
     assert!(!cache_of(&m).exists(), "and no file");
@@ -442,7 +442,7 @@ fn update_check_does_not_delay_the_command() {
     // and the next command does not start another
     let (out, err, ok) = under_a_terminal(&m, &hanging.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert!(err.is_empty(), "no network is no notice: {err}");
     assert_eq!(
         hanging.requests().len(),
@@ -480,7 +480,7 @@ fn update_check_is_silent_offline_and_on_rate_limit() {
         for _ in 0..2 {
             let (out, err, ok) = under_a_terminal(&m, &api, &["cell", "list"]);
             assert!(ok);
-            assert_eq!(out, "default\n");
+            assert_eq!(out, "default  memory\n");
             assert!(err.is_empty(), "no output, no error: {err}");
         }
         let file = read_json(&cache_of(&m));
@@ -522,7 +522,7 @@ fn update_check_is_silent_offline_and_on_rate_limit() {
     m.ok(&["init"]);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert!(err.is_empty(), "{err}");
     std::thread::sleep(Duration::from_millis(700));
     let file = read_json(&cache_of(&m));
@@ -571,7 +571,7 @@ fn update_check_respects_the_env_and_the_config() {
     std::fs::write(&config, text).unwrap(/* t */);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert!(err.is_empty(), "off by the config: {err}");
     std::thread::sleep(Duration::from_millis(700));
     assert!(s.api_requests().is_empty(), "off by the config: no request");
@@ -602,12 +602,12 @@ fn update_check_respects_the_env_and_the_config() {
         std::fs::write(&config, text).unwrap(/* t */);
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
-        assert_eq!(out, "default\n");
+        assert_eq!(out, "default  memory\n");
         assert!(err.is_empty(), "nothing is known yet: {err}");
         wait_for_the_file(&cache_of(&m), 0);
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
-        assert_eq!(out, "default\n");
+        assert_eq!(out, "default  memory\n");
         assert_eq!(err, notice(&newer), "{text}");
     }
 
@@ -674,13 +674,13 @@ fn update_notice_names_a_sync_rules_change() {
         // the command that leaves the check behind says nothing
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
-        assert_eq!(out, "default\n");
+        assert_eq!(out, "default  memory\n");
         assert!(err.is_empty(), "{err}");
         wait_for_the_file(&cache_of(&m), 0);
         // the one after says it
         let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
         assert!(ok);
-        assert_eq!(out, "default\n");
+        assert_eq!(out, "default  memory\n");
         let lines: Vec<&str> = err.lines().collect();
         assert_eq!(lines[0], notice(&newer), "{err}");
         if changes {
@@ -733,7 +733,7 @@ fn update_notice_names_a_sync_rules_change() {
     wait_for_the_file(&cache_of(&m), 0);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert_eq!(
         err.lines().collect::<Vec<_>>(),
         [notice(&newer).as_str(), SYNC],
@@ -750,7 +750,7 @@ fn update_notice_names_a_sync_rules_change() {
     wait_for_the_file(&cache_of(&m), 0);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert_eq!(err.lines().collect::<Vec<_>>(), [notice(&newer).as_str()]);
 }
 
@@ -764,13 +764,13 @@ fn the_notice_is_silence_at_the_newest() {
     ]);
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert!(err.is_empty(), "nothing is known yet: {err}");
     wait_for_the_file(&cache_of(&m), 0);
     assert_eq!(s.api_requests().len(), 1, "but it asked, once");
     let (out, err, ok) = under_a_terminal(&m, &s.api(), &["cell", "list"]);
     assert!(ok);
-    assert_eq!(out, "default\n");
+    assert_eq!(out, "default  memory\n");
     assert!(err.is_empty(), "nothing is out: {err}");
     let said = status_of(&m, &s, &[]);
     assert!(
