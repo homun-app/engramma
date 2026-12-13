@@ -206,7 +206,7 @@ describe('the map', () => {
     // one note to open, and the «+1» of the tag nobody shares drawn beside it
     const view = render(Map, {
       mode: 'focus',
-      graph: searchGraph({ query: 'x', hits: [{ score: 1, note: BIG.search.hits[1]!.note }] }, NOW),
+      graph: searchGraph({ query: 'x', hits: [{ kind: 'note', cell: 'studio', score: 1, note: BIG.search.hits[1]!.note }] }, NOW),
       onOpen: vi.fn(),
       onFocus: vi.fn(),
     });

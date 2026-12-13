@@ -24,8 +24,8 @@ import { memory, stubServer } from './test/server';
 import { waiting } from './waiting.svelte';
 import App from './App.svelte';
 
-/** The five sections the server of v0.7.1 says it serves. */
-const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
+/** The six sections the server serves. */
+const ALL = ['memory', 'documents', 'grants', 'devices', 'updates', 'settings'];
 
 /** The capabilities as the server gives them. */
 const CAPABILITIES: Capabilities = {
@@ -33,6 +33,7 @@ const CAPABILITIES: Capabilities = {
   sections: ALL,
   connection: { id: 'local', label: 'This Mac' },
   cell: 'default',
+  documents_cells: [],
 };
 
 /** What the server answers: JSON, as it always does. */
@@ -245,6 +246,7 @@ describe('the frame', () => {
       'engramma',
       'Home',
       'Search',
+      'Documents',
       'Decisions',
       'Memory',
       'Assistants',
@@ -255,7 +257,7 @@ describe('the frame', () => {
       'Docs on homun.app: Home (opens in a new tab)',
     ]);
     // nothing of the groups that are not of this version
-    for (const absent of ['Documents', 'Sharing', 'Organization', 'Cluster']) {
+    for (const absent of ['Sharing', 'Organization', 'Cluster']) {
       expect(within(nav).queryByRole('list', { name: absent })).toBeNull();
       expect(within(nav).queryByRole('link', { name: absent })).toBeNull();
     }
@@ -289,7 +291,13 @@ describe('the frame', () => {
     // the word of the entry is written once: no heading over it repeats it
     expect(within(nav).getAllByText('Memory')).toHaveLength(1);
     const main = within(nav).getByRole('list', { name: 'Main entries' });
-    expect(within(main).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/', '/search', '/queue', '/notes']);
+    expect(within(main).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+      '/',
+      '/search',
+      '/documents',
+      '/queue',
+      '/notes',
+    ]);
 
     // the other groups keep their heading — in words for the eye, hidden from a reader: the list says its name
     const headings = within(nav).getAllByText(/^(Access|Devices|System)$/, { selector: '.heading' });
@@ -298,7 +306,13 @@ describe('the frame', () => {
     // in Italian too, with no reload: the group keeps its name for a reader, and its order
     setLang('it');
     flushSync();
-    expect(within(main).getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Home', 'Ricerca', 'Decisioni', 'Memoria']);
+    expect(within(main).getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual([
+      'Home',
+      'Ricerca',
+      'Documenti',
+      'Decisioni',
+      'Memoria',
+    ]);
     expect(within(nav).getByRole('list', { name: 'Voci principali' })).toBe(main);
     expect(within(nav).queryByText('Memoria', { selector: '.heading' })).toBeNull();
   });

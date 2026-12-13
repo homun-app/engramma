@@ -91,7 +91,9 @@ type Answered<O> = O extends { responses: { 200: { content: { 'application/json'
 /** What an operation takes as its JSON body: `undefined` when it takes none, `never` when it is none. */
 type Taken<O> = O extends { requestBody: { content: { 'application/json': infer T } } }
   ? T
-  : undefined;
+  : O extends { requestBody?: { content: { 'application/json': infer T } } }
+    ? T | undefined
+    : undefined;
 
 /** What `verb` on a path answers with 200, in JSON — `never` when it answers nothing. */
 export type Answer<V extends Verb, P extends ApiPath> = Answered<Operation<V, P>>;
@@ -127,6 +129,10 @@ export const paths = {
   revertMany: '/api/v1/cells/{cell}/decisions/revert',
   // the cell's policy: read and written
   policy: '/api/v1/cells/{cell}/policy',
+  // the documents, under a documents cell
+  documents: '/api/v1/cells/{cell}/documents',
+  document: '/api/v1/cells/{cell}/documents/{id}',
+  documentOriginal: '/api/v1/cells/{cell}/documents/{id}/original',
   // the server's own
   capabilities: '/api/v1/capabilities',
   updates: '/api/v1/updates',

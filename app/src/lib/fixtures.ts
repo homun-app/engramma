@@ -798,9 +798,9 @@ export const BIG: Memory = {
   search: {
     query: 'green tea',
     hits: [
-      { score: 1, note: TEA },
-      { score: 0.62, note: COFFEE },
-      { score: 0.48, note: BLACK_TEA },
+      { kind: 'note', cell: 'studio', score: 1, note: TEA },
+      { kind: 'note', cell: 'studio', score: 0.62, note: COFFEE },
+      { kind: 'note', cell: 'studio', score: 0.48, note: BLACK_TEA },
     ],
   },
   neighbors: FOCUS,

@@ -51,11 +51,12 @@
   import Timeline from '../components/Timeline.svelte';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
-  import { cellPath } from '../api/cell';
+  import { cellPath, DEFAULT_DOCS_CELL, defaultDocsCell } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
-  import { t, tCount, typeGroup, typeName } from '../i18n';
-  import { address, noteAddress } from '../lib/address';
+  import { lang, t, tCount, typeGroup, typeName } from '../i18n';
+  import { address, documentAddress, noteAddress } from '../lib/address';
+  import { citeChipLabel, groupPassageHits, stripRelations, type HitOut } from '../lib/documents';
   import {
     entityName,
     islandId,
@@ -150,10 +151,15 @@
   /** The notes the page knows about the entity, by id: a note of the walk that is among them is named by its note. */
   const named = $derived(new Map((told?.notes ?? []).map((note) => [note.id, note])));
 
+  /** Memory note hits (passages stay out of the memory map and render grouped by document). */
+  const noteHits = $derived(found ? found.hits.filter((hit) => hit.kind !== 'passage') : []);
+  /** Document passage hits grouped by parent document. */
+  const passageGroups = $derived(way === 'question' && found ? groupPassageHits(found.hits) : []);
+
   /** What the map draws, built from the answers — at the day viewed. */
   const graph = $derived.by<Graph | null>(() => {
     if (way === 'focus' && walked) return neighborsGraph(walked, named, now);
-    if (way === 'question' && found) return searchGraph(found, now);
+    if (way === 'question' && found) return searchGraph({ ...found, hits: noteHits }, now);
     if (way === 'island' && opened && listedNotes) return notesGraph(opened, listedNotes, now);
     return null;
   });
@@ -168,7 +174,7 @@
       const around = opened.kind === 'tag' ? { centre: opened.key } : { hub: { id: islandId('type', opened.key), name: typeGroup(opened.key) } };
       return noteGraph(listedNotes.notes, { now, ...around });
     }
-    if (way === 'question' && found) return noteGraph(found.hits.map((hit) => hit.note), { now });
+    if (way === 'question' && found) return noteHits.length > 0 ? noteGraph(noteHits.map((hit) => hit.note), { now }) : null;
     return graph && fromGraph(graph);
   });
 
@@ -198,11 +204,11 @@
   /** The notes beside the map: the ones it lights. */
   const notes = $derived.by<Out['NoteOut'][]>(() => {
     if (way === 'focus') return told?.notes ?? [];
-    if (way === 'question') return found?.hits.map((hit) => hit.note) ?? [];
+    if (way === 'question') return noteHits.map((hit) => hit.note);
     return listedNotes?.notes ?? [];
   });
   /** How near each note is to the question: the score of its hit, in the question's way alone. */
-  const scores = $derived(new Map(way === 'question' ? (found?.hits.map((hit) => [hit.note.id, hit.score] as const) ?? []) : []));
+  const scores = $derived(new Map(way === 'question' ? noteHits.map((hit) => [hit.note.id, hit.score] as const) : []));
   /** Whether the map has something to draw. */
   const drawn = $derived(way === 'islands' ? islands !== null : (graph?.nodes.length ?? 0) > 0);
   /**
@@ -212,8 +218,8 @@
    * answer and theirs the list is only not there yet.
    */
   const settled = $derived(way !== 'focus' || told !== null || list.failed !== null);
-  /** Whether the list stands beside the map: when there are notes to read, or why they could not be. Never an empty column. */
-  const listed = $derived(notes.length > 0 || list.failed !== null);
+  /** Whether the list stands beside the map: when there are notes or passages to read, or why they could not be. Never an empty column. */
+  const listed = $derived(notes.length > 0 || passageGroups.length > 0 || list.failed !== null);
   /**
    * Whether the column of the list stands in the document: the map's
    * alert is not taking the place of the stage, and the list stands. The
@@ -390,6 +396,26 @@
     router.go(noteAddress(id));
   }
 
+  function passageHref(hit: HitOut): string {
+    const docId = hit.cite?.document_id ?? hit.note.id;
+    const cellParam =
+      hit.cell && hit.cell !== defaultDocsCell() && hit.cell !== DEFAULT_DOCS_CELL
+        ? hit.cell
+        : undefined;
+    return documentAddress(docId, {
+      page: hit.cite?.page ?? undefined,
+      passage: hit.note.id,
+      cell: cellParam,
+    });
+  }
+
+  function formatScore(score: number): string {
+    return new Intl.NumberFormat(lang.current, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(score);
+  }
+
   /**
    * A node of the map was asked for. From the islands an island opens — a
    * step in the history, so Back closes it; a focus stays where it is (the
@@ -485,21 +511,55 @@
         <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
         <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
         {#if list.failed === null}
-          <ul aria-label={listName} bind:this={cardsOf}>
-            {#each notes as note (note.id)}
-              <!-- the pointer and the focus on a card light its point on the map: for the eye — the card says all it says -->
-              <li
-                data-note={note.id}
-                class:lit={pointed?.id === note.id}
-                onpointerenter={() => (pointed = { id: note.id, from: 'list' })}
-                onpointerleave={() => (pointed = null)}
-                onfocusin={() => (pointed = { id: note.id, from: 'list' })}
-                onfocusout={() => (pointed = null)}
-              >
-                <NoteCard {note} {now} score={scores.get(note.id)} />
-              </li>
-            {/each}
-          </ul>
+          {#if notes.length > 0}
+            <ul aria-label={listName} bind:this={cardsOf}>
+              {#each notes as note (note.id)}
+                <!-- the pointer and the focus on a card light its point on the map: for the eye — the card says all it says -->
+                <li
+                  data-note={note.id}
+                  class:lit={pointed?.id === note.id}
+                  onpointerenter={() => (pointed = { id: note.id, from: 'list' })}
+                  onpointerleave={() => (pointed = null)}
+                  onfocusin={() => (pointed = { id: note.id, from: 'list' })}
+                  onfocusout={() => (pointed = null)}
+                >
+                  <NoteCard {note} {now} score={scores.get(note.id)} />
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if passageGroups.length > 0}
+            <section class="passage-groups" aria-label={t('search.passages.heading')}>
+              <h3 class="groups-heading">{t('search.passages.heading')}</h3>
+              {#each passageGroups as group (group.key)}
+                <details class="doc-group" open>
+                  <summary dir="auto">
+                    {tCount(group.hits.length, 'search.passages.from', { document: group.documentTitle })}
+                  </summary>
+                  <ul class="doc-passages">
+                    {#each group.hits as hit (hit.note.id)}
+                      {@const chipText = citeChipLabel(hit)}
+                      <li class="passage-hit">
+                        <div class="passage-hit-head">
+                          <a
+                            class="citation"
+                            href={passageHref(hit)}
+                            onclick={navigate}
+                            aria-label={t('search.passages.open', { citation: hit.citation ?? chipText })}
+                            dir="auto"
+                          >
+                            {chipText}
+                          </a>
+                          <span class="passage-score" title={t('search.score')}>{formatScore(hit.score)}</span>
+                        </div>
+                        <p class="passage-excerpt" dir="auto">{stripRelations(hit.note.body)}</p>
+                      </li>
+                    {/each}
+                  </ul>
+                </details>
+              {/each}
+            </section>
+          {/if}
         {/if}
       </aside>
     {/if}
@@ -522,10 +582,10 @@
           onOpen={openNote}
           onFocus={focusOn}
         />
-      {:else if map.answered}
+      {:else if map.answered && passageGroups.length === 0}
         <p class="nothing">{t('search.nothing')}</p>
       {/if}
-      {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && list.failed === null && settled}
+      {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && passageGroups.length === 0 && list.failed === null && settled}
         <p class="nothing under">{t('search.nothing')}</p>
       {/if}
       {#if way === 'question'}
@@ -681,5 +741,96 @@
     border-radius: var(--radius);
     background: var(--hover);
     box-shadow: inset 2px 0 0 var(--blue);
+  }
+  .passage-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 4px 0;
+  }
+  .groups-heading {
+    margin: 4px 8px 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .doc-group {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .doc-group summary {
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--panel);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .doc-group summary:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
+  }
+  .doc-passages {
+    list-style: none;
+    margin: 0;
+    padding: 4px 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .passage-hit {
+    padding: 8px 10px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .passage-hit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .citation {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
+    background: var(--accent-soft);
+    color: var(--link);
+    font-size: 12px;
+    font-weight: 500;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .citation:hover {
+    border-color: var(--blue);
+    text-decoration: underline;
+  }
+  .citation:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  .passage-score {
+    flex: none;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .passage-excerpt {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+    overflow-wrap: anywhere;
   }
 </style>

@@ -9,13 +9,15 @@ import en from './i18n/en.json';
 import italian from './i18n/it.json';
 import { groupsOf, hasHeading, inTheMenu, inView, sections, takesParameters, visibleSections } from './sections';
 
-const ALL = ['memory', 'grants', 'devices', 'updates', 'settings'];
+const ALL = ['memory', 'documents', 'grants', 'devices', 'updates', 'settings'];
 
 describe('the registry of the sections', () => {
   it('holds the sections of the first version, at the addresses of the plan', () => {
     expect(sections.map((section) => `${section.id} ${section.route}`)).toEqual([
       'home /',
       'search /search',
+      'documents /documents',
+      'document /documents/:id',
       'queue /queue',
       'notes /notes',
       'note /notes/:id',
@@ -66,6 +68,7 @@ describe('the registry of the sections', () => {
   it('a page reached from a section is within it: the rail marks that entry while the person is on it', () => {
     const of = (id: string) => sections.find((section) => section.id === id)!;
     expect(of('note').within).toBe('notes');
+    expect(of('document').within).toBe('documents');
     // the Decisions — the registry — are the second tab of the entry whose first page is the Queue
     expect(of('decisions').within).toBe('queue');
 
@@ -73,6 +76,9 @@ describe('the registry of the sections', () => {
     expect(inView(of('note'), of('notes'))).toBe(true);
     expect(inView(of('note'), of('note'))).toBe(true);
     expect(inView(of('note'), of('queue'))).toBe(false);
+    // a document is of Documents
+    expect(inView(of('document'), of('documents'))).toBe(true);
+    expect(inView(of('document'), of('notes'))).toBe(false);
     // a section is its own page
     expect(inView(of('notes'), of('notes'))).toBe(true);
     expect(inView(of('notes'), of('decisions'))).toBe(false);
@@ -107,6 +113,7 @@ describe('the registry of the sections', () => {
     expect(destinations).toEqual([
       'home',
       'search',
+      'documents',
       'queue',
       'notes',
       'assistants',

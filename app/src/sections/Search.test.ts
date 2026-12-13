@@ -100,7 +100,7 @@ describe('the Search', () => {
     comeIn();
     // a fact that ended long before the day viewed, beside the one that ends in November 2024
     const ended: NoteOut = { ...BIG.search.hits[2]!.note, id: noteId(77), title: 'Gaia drank mint tea', valid_to: '2020-01-01' };
-    const server = stubServer(memory({ search: { query: 'green tea', hits: [...BIG.search.hits, { score: 0.3, note: ended }] } }));
+    const server = stubServer(memory({ search: { query: 'green tea', hits: [...BIG.search.hits, { kind: 'note', cell: 'studio', score: 0.3, note: ended }] } }));
     render(Search, { query: { q: 'green tea', at: AT } });
 
     const alive = (await screen.findByRole('link', { name: 'Gaia drank black tea' })).closest('article');
@@ -782,5 +782,88 @@ describe('the Search', () => {
     expect(within(story).getByRole('link', { name: HOSTILE.braces }).textContent).toBe(HOSTILE.braces);
     expect(document.querySelector('img')).toBeNull();
     expect(story.querySelector('.body')?.textContent).toBe(`${HOSTILE.tag}\n${HOSTILE.long}`);
+  });
+
+  it('passage hits are grouped by document with clickable citation chips leading to the viewer', async () => {
+    comeIn();
+    const docId = noteId(700);
+    const p1Id = noteId(701);
+    const p2Id = noteId(702);
+    const passageNote = (id: string, body: string): NoteOut => ({
+      ...BIG.search.hits[0]!.note,
+      id,
+      type: 'passage',
+      title: null,
+      body: `${body}\n\n## Relations\n- part_of:: [[Orion Contract.pdf]]\n`,
+      tags: [],
+      confidence: 'external',
+      source: 'file:orion-contract.pdf',
+    });
+
+    stubServer(
+      memory({
+        search: {
+          query: 'notice',
+          hits: [
+            BIG.search.hits[0]!,
+            {
+              kind: 'passage',
+              cell: 'docs',
+              score: 0.94,
+              note: passageNote(p1Id, 'Termination requires thirty days written notice.'),
+              cite: {
+                document: 'Orion Contract.pdf',
+                document_id: docId,
+                page: 4,
+                locator: null,
+                bbox: [0.1, 0.2, 0.9, 0.35],
+                section: 'Cancellation',
+              },
+              citation: 'Orion Contract.pdf, p. 4 — Cancellation',
+            },
+            {
+              kind: 'passage',
+              cell: 'docs',
+              score: 0.72,
+              note: passageNote(p2Id, 'Renewal notice is sent by email to Claudio.'),
+              cite: {
+                document: 'Orion Contract.pdf',
+                document_id: docId,
+                page: 6,
+                locator: null,
+                bbox: [0.1, 0.5, 0.9, 0.62],
+                section: 'Renewal',
+              },
+              citation: 'Orion Contract.pdf, p. 6 — Renewal',
+            },
+          ],
+        },
+      }),
+    );
+
+    render(Search, { query: { q: 'notice' } });
+
+    // Summary header groups the two passages under their document.
+    expect(await screen.findByText('2 passages from Orion Contract.pdf')).toBeTruthy();
+
+    // Passages stay off the memory map: only the 1 memory note is drawn on the map.
+    expect(lit()).toEqual(['Gaia prefers green tea']);
+
+    // Each citation chip links straight to `/documents/{id}?page=…&passage=…`.
+    const chip1 = screen.getByRole('link', {
+      name: 'Open citation Orion Contract.pdf, p. 4 — Cancellation',
+    });
+    expect(chip1.textContent?.trim()).toBe('Orion Contract.pdf · p. 4');
+    expect(chip1.getAttribute('href')).toBe(`/documents/${docId}?page=4&passage=${p1Id}`);
+
+    const chip2 = screen.getByRole('link', {
+      name: 'Open citation Orion Contract.pdf, p. 6 — Renewal',
+    });
+    expect(chip2.getAttribute('href')).toBe(`/documents/${docId}?page=6&passage=${p2Id}`);
+
+    // Clicking the chip navigates in-app to the document viewer at that exact page and passage.
+    await fireEvent.click(chip1);
+    expect(window.location.pathname).toBe(`/documents/${docId}`);
+    expect(window.location.search).toBe(`?page=4&passage=${p1Id}`);
   });
 });
