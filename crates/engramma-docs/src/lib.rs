@@ -8,12 +8,15 @@
 //!
 //! No reader here depends on `engramma-core` or any native C library.
 
+mod chunk;
 mod docx;
 mod html;
 mod ooxml;
 mod pdf;
 mod pptx;
 mod xlsx;
+
+pub use chunk::{DEFAULT_MAX_TOKENS, PassageDraft, chunk, chunk_with, estimate_tokens};
 
 use std::fs::File;
 use std::io::Read;
