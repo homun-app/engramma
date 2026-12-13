@@ -9,9 +9,9 @@
 //! purge + cross-cell blob GC on forget.
 
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use engramma_core::blobs::{self, BlobError, blob_path, hash_file, put_blob};
@@ -50,37 +50,31 @@ pub fn is_url(input: &str) -> bool {
     input.starts_with("http://") || input.starts_with("https://")
 }
 
-/// RAII temporary file used while downloading a URL snapshot before `put_blob`.
+/// RAII temporary file used while downloading a URL snapshot (or receiving an
+/// upload) before `put_blob`.
+///
+/// Created by `tempfile` directly in the system temp dir: an unpredictable
+/// name opened with `O_EXCL` and mode 0600. No shared fixed subdirectory, so
+/// another local user cannot pre-create the directory and swap the file
+/// between our write and the child's read (the sticky temp dir forbids
+/// renaming or removing a file someone else owns). Removed on drop.
 pub struct DownloadGuard {
-    path: PathBuf,
+    path: tempfile::TempPath,
 }
 
 impl DownloadGuard {
     pub(crate) fn create_unique() -> Result<(Self, File), CliError> {
-        let dir = std::env::temp_dir().join("engramma-docs");
-        fs::create_dir_all(&dir)?;
-        let id = engramma_core::id::new_ulid().map_err(CliError::from)?;
-        let path = dir.join(format!("download-{id}.tmp"));
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = opts.open(&path)?;
+        let (file, path) = tempfile::Builder::new()
+            .prefix("engramma-download-")
+            .suffix(".tmp")
+            .tempfile()?
+            .into_parts();
         Ok((Self { path }, file))
     }
 
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
-    }
-}
-
-impl Drop for DownloadGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
     }
 }
 
