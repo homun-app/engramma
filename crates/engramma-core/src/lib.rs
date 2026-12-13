@@ -6,6 +6,7 @@
 pub mod blobs;
 pub mod cell;
 pub mod consolidation;
+pub mod docs;
 pub mod embed;
 pub mod error;
 pub mod format;

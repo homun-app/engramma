@@ -10,6 +10,9 @@
 //! not applied on macOS where `RLIMIT_AS` is unreliable), and kills the entire
 //! process group if the time budget (120 s default) expires.
 
+pub(crate) mod cli;
+pub(crate) mod ingest;
+
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -39,7 +42,6 @@ pub(crate) const TEST_SLEEP_ENV: &str = "ENGRAMMA_TEST_DOCS_SLEEP_MS";
 
 /// Per-file and per-process limits enforced by [`read_isolated`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // Public stage-2 API consumed by stage-3 `docs add` and stage-4 `serve`.
 pub struct ReadLimits {
     /// Maximum wall-clock duration before killing the child process group.
     pub timeout: Duration,
@@ -162,7 +164,6 @@ pub(crate) fn run_read_child(
 /// # Errors
 /// [`ReadError`] on size/page limit violations, unsupported format, timeout,
 /// child crash, or malformed document content.
-#[allow(dead_code)] // Public stage-2 API consumed by stage-3 `docs add` and stage-4 `serve`.
 pub fn read_isolated(
     path: &Path,
     mime: &str,
@@ -172,7 +173,6 @@ pub fn read_isolated(
     read_isolated_with_exe(&exe, path, mime, limits, &[])
 }
 
-#[allow(dead_code)] // Called by `read_isolated` and unit tests.
 fn read_isolated_with_exe(
     exe: &Path,
     path: &Path,
@@ -266,7 +266,6 @@ fn read_isolated_with_exe(
 }
 
 #[cfg(unix)]
-#[allow(dead_code)]
 fn configure_child_limits(command: &mut Command, max_memory_bytes: u64) {
     use std::os::unix::process::CommandExt;
 
@@ -316,10 +315,8 @@ fn configure_child_limits(command: &mut Command, max_memory_bytes: u64) {
 }
 
 #[cfg(not(unix))]
-#[allow(dead_code)]
 fn configure_child_limits(_command: &mut Command, _max_memory_bytes: u64) {}
 
-#[allow(dead_code)]
 fn kill_child_group(child: &mut std::process::Child, pid: u32) {
     let _ = child.kill();
     #[cfg(unix)]
@@ -337,7 +334,6 @@ fn kill_child_group(child: &mut std::process::Child, pid: u32) {
     let _ = child.wait();
 }
 
-#[allow(dead_code)]
 fn spawn_bounded_drain<R: Read + Send + 'static>(
     pipe: Option<R>,
     limit: usize,
@@ -370,7 +366,6 @@ fn spawn_bounded_drain<R: Read + Send + 'static>(
     })
 }
 
-#[allow(dead_code)]
 fn describe_failure(status: std::process::ExitStatus, stderr: &str) -> String {
     #[cfg(unix)]
     {

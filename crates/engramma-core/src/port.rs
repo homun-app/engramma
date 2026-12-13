@@ -47,6 +47,9 @@ pub struct ImportSummary {
     /// files to drop or rewrite with a new id (`skippedPurged` in the
     /// CLI's JSON report).
     pub skipped_purged: Vec<String>,
+    /// Non-Markdown document files (PDF, Office, HTML) skipped by `import`
+    /// because they belong to `engramma docs add`.
+    pub skipped_documents: Vec<String>,
 }
 
 /// Kebab-case, diacritics-folded slug for export file names.
@@ -174,8 +177,13 @@ struct Found {
 }
 
 /// Walk a folder for `.md` files: no symlinks (never followed, reported as
-/// skipped), hidden entries skipped, deterministic order.
-fn walk_markdown(root: &Path, skipped: &mut Vec<String>) -> Result<Vec<Found>, PortError> {
+/// skipped), hidden entries skipped, non-Markdown document files (PDF, Office,
+/// HTML) counted in `skipped_documents`, deterministic order.
+fn walk_markdown(
+    root: &Path,
+    skipped: &mut Vec<String>,
+    skipped_documents: &mut Vec<String>,
+) -> Result<Vec<Found>, PortError> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -205,10 +213,23 @@ fn walk_markdown(root: &Path, skipped: &mut Vec<String>) -> Result<Vec<Found>, P
                     relative: rel(root, &path),
                     path,
                 });
+            } else if is_document_extension(&path) {
+                skipped_documents.push(rel(root, &path));
             }
         }
     }
     Ok(out)
+}
+
+fn is_document_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "pdf" | "docx" | "pptx" | "xlsx" | "html" | "htm"
+            )
+        })
 }
 
 fn rel(root: &Path, p: &Path) -> String {
@@ -274,8 +295,9 @@ pub fn import_cell(cell: &Cell, dir: &Path, actor: &str) -> Result<ImportSummary
         errors: Vec::new(),
         warnings: Vec::new(),
         skipped_purged: Vec::new(),
+        skipped_documents: Vec::new(),
     };
-    let files = walk_markdown(dir, &mut summary.skipped)?;
+    let files = walk_markdown(dir, &mut summary.skipped, &mut summary.skipped_documents)?;
     // Phase 1: parse everything (the note that closes a superseded one may
     // come later in the walk).
     let mut parsed_notes: Vec<(Note, Vec<String>, String)> = Vec::new();
@@ -358,8 +380,9 @@ pub fn import_obsidian(cell: &Cell, dir: &Path, actor: &str) -> Result<ImportSum
         errors: Vec::new(),
         warnings: Vec::new(),
         skipped_purged: Vec::new(),
+        skipped_documents: Vec::new(),
     };
-    let files = walk_markdown(dir, &mut summary.skipped)?;
+    let files = walk_markdown(dir, &mut summary.skipped, &mut summary.skipped_documents)?;
     // Phase 1: parse everything (an Engramma-headed note may supersede one
     // parsed earlier).
     let mut notes: Vec<(Note, String)> = Vec::new();

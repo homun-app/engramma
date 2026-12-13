@@ -75,9 +75,9 @@ struct Cli {
     #[arg(long, global = true)]
     root: Option<PathBuf>,
 
-    /// Cell to operate on (default: "default")
-    #[arg(long, global = true, default_value = "default")]
-    cell: String,
+    /// Cell to operate on (default: "default", or "docs" for `engramma docs`)
+    #[arg(long, global = true)]
+    cell: Option<String>,
 
     /// Stable JSON output
     #[arg(long, global = true)]
@@ -85,6 +85,20 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+impl Cli {
+    /// Selected cell name, defaulting to `"default"`.
+    pub(crate) fn cell_name(&self) -> &str {
+        self.cell.as_deref().unwrap_or("default")
+    }
+
+    /// Selected cell name for `engramma docs`, defaulting to `"docs"`.
+    pub(crate) fn docs_cell_name(&self) -> &str {
+        self.cell
+            .as_deref()
+            .unwrap_or(docs::ingest::DEFAULT_DOCS_CELL)
+    }
 }
 
 /// The flags of `engramma setup`.
@@ -178,8 +192,7 @@ enum Command {
         #[command(subcommand)]
         action: CellAction,
     },
-    /// Document utilities (hidden until stage 3 adds user-facing `docs` commands)
-    #[command(hide = true)]
+    /// Add, inspect, and forget documents (PDF, Office, web pages)
     Docs {
         #[command(subcommand)]
         action: DocsAction,
@@ -940,6 +953,33 @@ enum MailboxAction {
 
 #[derive(Subcommand)]
 enum DocsAction {
+    /// Add one or more document files (PDF, DOCX, PPTX, XLSX, HTML) or web URLs
+    Add {
+        /// File paths or HTTP(S) URLs to add
+        #[arg(required = true)]
+        inputs: Vec<String>,
+        /// Skip the embedding pass at the end (passages stay pending)
+        #[arg(long)]
+        no_embed: bool,
+    },
+    /// List documents in the documents cell
+    List,
+    /// Show a document and its passages with anchors
+    Show {
+        /// Document id (or unique id prefix/suffix)
+        id: String,
+    },
+    /// Forget a document, all its passages, and its unreferenced original blob
+    Forget {
+        /// Document id (or unique id prefix/suffix)
+        id: String,
+        /// Skip the interactive confirmation (required without a terminal)
+        #[arg(long)]
+        yes: bool,
+        /// Why (kept in the purge log; never the content)
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Read one document file and emit ReadDocument JSON on stdout (internal)
     #[command(hide = true, name = "read-child")]
     ReadChild {
@@ -1043,7 +1083,7 @@ fn cell_path(cli: &Cli, name: &str) -> Result<PathBuf, CliError> {
 }
 
 pub(crate) fn open_cell(cli: &Cli) -> Result<Cell, CliError> {
-    let path = cell_path(cli, &cli.cell)?;
+    let path = cell_path(cli, cli.cell_name())?;
     let cell = open_cell_armed(&path)?;
     Ok(cell)
 }
@@ -1053,7 +1093,7 @@ pub(crate) fn open_cell(cli: &Cli) -> Result<Cell, CliError> {
 /// its derived state under today's rules) is left to a writer, and no
 /// signer is armed — a key is never created for an audit.
 fn open_cell_to_audit(cli: &Cli) -> Result<Cell, CliError> {
-    let path = cell_path(cli, &cli.cell)?;
+    let path = cell_path(cli, cli.cell_name())?;
     Cell::open_as_is(&path).map_err(|e| {
         if matches!(e, CellError::SchemaTooNew { .. }) {
             CliError::from(e)
@@ -1300,6 +1340,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         ),
         Command::Cell { action } => run_cell(cli, action),
         Command::Docs { action } => match action {
+            DocsAction::Add { inputs, no_embed } => docs::cli::run_add(cli, inputs, *no_embed),
+            DocsAction::List => docs::cli::run_list(cli),
+            DocsAction::Show { id } => docs::cli::run_show(cli, id),
+            DocsAction::Forget { id, yes, reason } => {
+                docs::cli::run_forget(cli, id, *yes, reason.as_deref())
+            }
             DocsAction::ReadChild {
                 path,
                 mime,
@@ -1855,6 +1901,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     // back, the id did not. Homun reads this list to tell
                     // the user which files to drop or rewrite (docs/node.md)
                     "skippedPurged": summary.skipped_purged,
+                    "skipped_documents": summary.skipped_documents,
                     "errors": summary.errors,
                     "warnings": summary.warnings,
                 });
@@ -1884,6 +1931,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 }
                 for w in &summary.warnings {
                     println!("  ⚠ {w}");
+                }
+                if !summary.skipped_documents.is_empty() {
+                    println!(
+                        "{} files were skipped: add them with engramma docs add",
+                        summary.skipped_documents.len()
+                    );
                 }
             }
             Ok(())
@@ -2291,7 +2344,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             // opens it — after the refusal above: a second server says so
             // before touching the cell
             let cell = open_cell(cli)?;
-            let cell_name = cli.cell.clone();
+            let cell_name = cli.cell_name().to_string();
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
@@ -2325,7 +2378,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 *no_open,
                 cli.json,
                 cell,
-                cli.cell.clone(),
+                cli.cell_name().to_string(),
             )
         }
         Command::Service { action } => match action {
@@ -3635,7 +3688,7 @@ fn run_conflicts(cli: &Cli, action: &Option<ConflictsAction>) -> Result<(), CliE
                 .map_err(|e| CliError::internal(e.to_string()))?;
             if cli.json {
                 let arr: Vec<serde_json::Value> = rows.iter().map(conflict_json).collect();
-                print_json(&serde_json::json!({ "cell": cli.cell, "conflicts": arr }));
+                print_json(&serde_json::json!({ "cell": cli.cell_name(), "conflicts": arr }));
             } else {
                 if rows.is_empty() {
                     println!("no conflict copies");
@@ -3800,7 +3853,7 @@ fn run_proposals(
             })?;
             if cli.json {
                 let arr: Vec<serde_json::Value> = rows.iter().map(proposal_json).collect();
-                print_json(&serde_json::json!({ "cell": cli.cell, "proposals": arr }));
+                print_json(&serde_json::json!({ "cell": cli.cell_name(), "proposals": arr }));
             } else {
                 if rows.is_empty() {
                     println!("the queue is empty");
@@ -4063,7 +4116,7 @@ fn run_decisions(
     })?;
     if cli.json {
         let arr: Vec<serde_json::Value> = rows.iter().map(decision_json).collect();
-        print_json(&serde_json::json!({ "cell": cli.cell, "decisions": arr }));
+        print_json(&serde_json::json!({ "cell": cli.cell_name(), "decisions": arr }));
     } else {
         if rows.is_empty() {
             println!("no decisions");
@@ -4540,7 +4593,7 @@ fn run_policy(cli: &Cli, action: &PolicyAction) -> Result<(), CliError> {
             let policy = cell.policy_of().map_err(CliError::from)?;
             if cli.json {
                 print_json(&serde_json::json!({
-                    "cell": cli.cell,
+                    "cell": cli.cell_name(),
                     "set": cell.policy().map_err(CliError::from)?.is_some(),
                     "policy": policy_json(&policy),
                 }));

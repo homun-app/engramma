@@ -476,7 +476,7 @@ mod tests {
         // reads still does
         let cli = |command| Cli {
             root: None,
-            cell: "default".into(),
+            cell: None,
             json: false,
             command,
         };
@@ -510,7 +510,7 @@ mod tests {
         };
         assert!(!carries(&Cli {
             root: None,
-            cell: "default".into(),
+            cell: None,
             json: false,
             command: cli,
         }));
