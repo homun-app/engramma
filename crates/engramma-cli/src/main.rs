@@ -5,6 +5,7 @@
 
 mod alloc;
 mod connect;
+mod docs;
 mod embedding;
 mod grantscli;
 mod hook;
@@ -176,6 +177,12 @@ enum Command {
     Cell {
         #[command(subcommand)]
         action: CellAction,
+    },
+    /// Document utilities (hidden until stage 3 adds user-facing `docs` commands)
+    #[command(hide = true)]
+    Docs {
+        #[command(subcommand)]
+        action: DocsAction,
     },
     /// Add a note (body from a file or stdin)
     Add {
@@ -932,6 +939,24 @@ enum MailboxAction {
 }
 
 #[derive(Subcommand)]
+enum DocsAction {
+    /// Read one document file and emit ReadDocument JSON on stdout (internal)
+    #[command(hide = true, name = "read-child")]
+    ReadChild {
+        /// Path to the document file
+        path: PathBuf,
+        /// Document MIME type (or "auto")
+        mime: String,
+        /// Maximum file size in bytes
+        #[arg(long, default_value_t = engramma_docs::DEFAULT_MAX_FILE_BYTES)]
+        max_bytes: u64,
+        /// Maximum number of pages or slides
+        #[arg(long, default_value_t = engramma_docs::DEFAULT_MAX_PAGES)]
+        max_pages: u32,
+    },
+}
+
+#[derive(Subcommand)]
 enum CellAction {
     /// List cells
     List,
@@ -1274,6 +1299,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             },
         ),
         Command::Cell { action } => run_cell(cli, action),
+        Command::Docs { action } => match action {
+            DocsAction::ReadChild {
+                path,
+                mime,
+                max_bytes,
+                max_pages,
+            } => docs::run_read_child(path, mime, *max_bytes, *max_pages),
+        },
         Command::Add {
             file,
             no_embed,

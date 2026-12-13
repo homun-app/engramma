@@ -50,7 +50,7 @@ use semver::Version;
 use engramma_sync::protocol::PROTOCOL_VERSION;
 
 use crate::output::CliError;
-use crate::{Cli, Command, SyncAction};
+use crate::{Cli, Command, DocsAction, SyncAction};
 use releases::Release;
 
 pub use install::self_update;
@@ -145,6 +145,9 @@ fn carries(cli: &Cli) -> bool {
                 }
                 | Command::Connect { status: true, .. }
                 | Command::Hook { .. }
+                | Command::Docs {
+                    action: DocsAction::ReadChild { .. },
+                }
         )
 }
 
