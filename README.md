@@ -11,6 +11,15 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/homun-app/engramma/releases"><img src="https://img.shields.io/github/v/release/homun-app/engramma?include_prereleases&label=release&color=3A5BD9" alt="Release"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple" alt="macOS Apple Silicon">
+  <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20arm64-black?logo=linux&logoColor=white" alt="Linux x86_64 and arm64">
+  <img src="https://img.shields.io/badge/MCP-server-3A5BD9" alt="MCP server">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
+  <a href="https://github.com/homun-app/engramma/stargazers"><img src="https://img.shields.io/github/stars/homun-app/engramma?style=social" alt="Stars"></a>
+</p>
+
+<p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#connect-your-assistants">Connect your assistants</a> ·
   <a href="#search-by-meaning-the-granite-model">Search by meaning</a> ·
@@ -52,6 +61,34 @@ came back.
 - **Sync between your devices**, end-to-end encrypted (`engramma sync`, see
   [`docs/sync.md`](docs/sync.md)).
 
+```sh
+curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `engramma setup`
+```
+
+### How it differs from the usual assistant memory
+
+| | Usual assistant memory | Engramma |
+|---|---|---|
+| Where it lives | A cloud service or a vector database | One SQLite file on your computer |
+| What you can read | Embeddings only the system understands | Markdown notes, with source and confidence |
+| Who writes | Whatever the assistant decides to keep | Assistants propose; you accept or reject |
+| When a fact changes | Overwritten | Superseded, with its validity dates (`--as-of`) |
+| Why a result came back | A similarity score | Which list found it, the graph path, its validity |
+| Which assistants | The one that wrote it | Every MCP client you connect |
+
+### Measured in the open
+
+- **LongMemEval-S (cleaned): the right session in the top 5 for 97.5% of
+  the questions** (`recall_any@5` at session level, hybrid search, on 320
+  questions held out before the defaults were chosen; the official metrics
+  of LongMemEval's `eval_utils.py`). This is a retrieval score, not
+  answer accuracy. The method, the split and the other metrics are in
+  [`docs/DESIGN.md`](docs/DESIGN.md) § 11 (in Italian); the run is
+  `bench/examples/longmemeval.rs`.
+- **700+ tests**, property tests included, and a
+  [data promise](#the-data-promise) where every line has the test that
+  proves it.
+
 ## Status — a developer preview
 
 **Version `0.7.6-beta.1`.** A developer preview of the CLI, the MCP
@@ -66,32 +103,28 @@ nothing is lost). The roadmap is in [`docs/DESIGN.md`](docs/DESIGN.md) § 12.
 
 ## Quick start
 
-Two steps.
-
-**1. Install** (macOS Apple Silicon, Linux arm64/x86_64):
+One line (macOS Apple Silicon, Linux arm64/x86_64):
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.6-beta.1/engramma-cli-installer.sh | sh
+curl -LsSf https://homun.app/engramma/install.sh | sh
 ```
 
-**2. Set up** — it finds your assistants, creates your memory in
-`~/.engramma`, connects every one, and downloads the search model (once,
-~420 MB):
-
-```sh
-engramma setup
-```
+It installs the `engramma` binary, then runs `engramma setup`: it finds your
+assistants, creates your memory in `~/.engramma`, connects every one, and
+downloads the search model (once, ~420 MB).
 
 If the shell says `command not found`, open a new terminal: the installer
 adds `~/.cargo/bin` to your `PATH` for the shells that start after it (or
 run `~/.cargo/bin/engramma setup` this once).
 
-The two steps in one line — the short installer of homun.app runs the
-same release installer, then `engramma setup`:
+The short installer is a [small script](https://homun.app/engramma/install.sh)
+that downloads the versioned release installer, runs it, then starts
+`engramma setup` (`--no-setup` skips it). To run the two steps yourself:
 
 ```sh
-curl -LsSf https://homun.app/engramma/install.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/homun-app/engramma/releases/download/v0.7.6-beta.1/engramma-cli-installer.sh | sh
+engramma setup
 ```
 
 That is all. Your assistants now read your memory and propose what is worth
