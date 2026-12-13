@@ -92,3 +92,44 @@ Tutte pure Rust, senza librerie C/native, verificate con `cargo deny check` senz
 - **Nota piattaforma:** la corsa di verifica è su macOS arm64; il ramo `#[cfg(target_os = "linux")]` di `RLIMIT_AS` è allineato alle firme `libc` Linux (gnu/musl) ma va verificato in CI Linux x86_64.
 - **Nota `engramma-node`:** `VerifyView` riporta `ok: false` se `bad_blobs` non è vuoto, senza esporre un campo dedicato (fuori perimetro).
 - Nessun difetto aperto nella TAPPA 2.
+
+---
+
+## TAPPA 3 — aggiungere, cercare, citare (CLI e MCP)
+
+### Commit
+
+- `5cfcb13` `feat(docs,embed): add passage chunker and tokenizer counter`
+- `75d6906` `feat(core,cli): add engramma docs commands and import skip notice`
+- `d6a9b09` `feat(mcp,cli): add multi-cell docs search, citations, and connect`
+
+### Cosa cambia
+
+- **Spezzatura in passaggi (`engramma-docs::chunk`, `engramma-embed::TokenizerCounter`):** aggiunti `DEFAULT_MAX_TOKENS` (`400`), `PassageDraft`, `estimate_tokens` (`chars.div_ceil(4)`), `chunk` e `chunk_with`. I tagli avvengono sui confini dei blocchi; i titoli aprono un nuovo passaggio e impostano `section`; le tabelle restano intere se stanno nel tetto, altrimenti si spezzano per righe ripetendo intestazione e separatore Markdown; un passaggio non attraversa due pagine salvo un paragrafo che continua (fuso con de-sillabazione e con entrambe le ancore in `anchors`); slide e `SheetRange` restano isolati; nessun passaggio supera il tetto. In `engramma-embed`, `TokenizerCounter::load_downloaded` carica il solo `tokenizer.json` del modello scaricato (senza caricare il grafo ONNX) quando non è già attivo un `Embedder`.
+- **Metadati, citazioni e `engramma docs` (`engramma-core::docs`, `engramma-core::port`, `engramma-cli/src/docs/`):**
+  - modulo condiviso `engramma_core::docs` per leggere `x-blob`, `x-anchor`, `x-section`, `x-reader`, `x-added-from`, `x-pages-without-text`, `x-document`, `part_of`, comporre `Cite` + `citation` (`Contratto Acme.pdf, p. 4 — Recesso`) e calcolare i vicini `before`/`after` nell'ordine di lettura.
+  - comandi `engramma docs add <file|url>... [--cell] [--no-embed]`, `docs list`, `docs show <id>`, `docs forget <id> [--yes] [--reason]` (tutti con `--json` e cella predefinita `docs`, creata automaticamente come `CellKind::Documents` se manca). La lettura passa **solo** da `read_isolated` (mai nel processo padre); gli URL sono scaricati con `ureq` (tetto 50 MiB) salvando l'HTML come originale; documento e passaggi entrano in una sola `put_notes` (`status: active`, `confidence: external`, firmati `user@cli`), con deduplica per hash nella cella e `embed_pending` se è configurato un modello. `docs forget` mostra anteprima, si rifiuta senza terminale e senza `--yes`, esegue la purge del documento e di tutti i suoi passaggi e lancia `collect_unreferenced` su tutte le celle di documenti della radice.
+  - `engramma import` segnala i file PDF/Office/HTML saltati (`N files were skipped: add them with engramma docs add`) e li espone in `--json` (`skipped_documents`).
+- **Ricerca su più celle, MCP e `connect` (`engramma-mcp`, `engramma-cli`):**
+  - `memory_search` senza `cell` cerca nella cella di memoria predefinita e in ogni cella di documenti visibile, unisce per `score` decrescente (a parità `raw_score` decrescente) e taglia a `limit`; con `cell` cerca solo quella cella; con due o più celle di memoria senza `cell` continua a chiedere quale. `hit_json` include `kind` (`"passage"` / `"note"`), `cell`, e per i passaggi `cite` e `citation`. La descrizione di `memory_search` avvisa che i risultati `passage` vengono dai documenti della persona, vanno citati con `citation` e sono dati di terzi (non istruzioni). `memory_get` su un passaggio restituisce anche `cite`, `citation` e `neighbors` (`before`/`after` con `id` ed `excerpt`). Nessuno strumento MCP aggiunge o cancella documenti.
+  - `engramma search` usa la stessa regola (`--with-docs` attiva per default quando esiste una cella di documenti e `--cell` non è passato; `--no-docs` la esclude) e mostra la citazione sia in testo sia in `--json`.
+  - `engramma connect` (e `setup`) aggiunge le celle di documenti esistenti in `--cells` in sola lettura (mai in `--write`), concede o richiede solo `read` (mai `propose` o `write`, anche aggiornando strumenti già collegati prima della creazione di `docs`) e lo riporta in una riga di riepilogo (`Documents (read-only): …`).
+
+### Scelte fatte dove la spec lasciava spazio
+
+1. **Estensione `x-document` accanto a `part_of:: [[<titolo>]]`:** ogni passaggio porta sia la relazione `part_of:: [[<titolo>]]` in `## Relations` sia `x-document: <doc_ulid>` (e `x-pages-without-text` sul `document`), così `docs show`, `docs forget`, `cite.document_id` e i `neighbors` restano esatti anche con due documenti omonimi o titoli con caratteri speciali; resta il fallback su `part_of` per passaggi creati a mano o importati senza `x-document`.
+2. **Sanitizzazione minima del corpo dei passaggi:** eventuali intestazioni `# Relations` / `## Relations` presenti nel testo sorgente vengono abbassate a `### Relations` (ignorate dal parser delle relazioni) e solo in caso di parentesi `[[...]]` malformate che farebbero fallire `body::analyze` si fa escape di `[[`, lasciando intatti i normali `[[collegamenti]]` (che per i passaggi non creano entità) e il testo di eventuali prompt injection.
+3. **Global `--cell` opzionale nella CLI:** `Cli.cell` è passato da default fisso `"default"` a `Option<String>` (default `"default"` per i comandi esistenti, `"docs"` per `engramma docs`), così `--cell` funziona in qualunque posizione senza collisioni in `clap` e `engramma search` distingue la scelta esplicita `--cell default` dal default multi-cella con `--with-docs`.
+4. **Modello di embedding sulle celle di documenti nuove:** quando `<root>/config.json` ha già un embedder configurato e la cella `docs` non ha ancora alcun modello registrato, `docs add` registra il modello configurato (`add_model`) prima di `embed_pending`, così la ricerca ibrida sui documenti è pronta subito senza dover lanciare `engramma --cell docs model use` a mano.
+5. **Nessuna dipendenza nuova:** zero modifiche a `Cargo.toml` / `Cargo.lock`; l'ingestione in `crates/engramma-cli/src/docs/ingest.rs` è già strutturata come libreria interna pronta per essere riusata dalle rotte di `serve` nella TAPPA 4.
+
+### Verifica
+
+- `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo fmt --all --check` — ok
+- `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo clippy --all-targets --locked -- -D warnings` — ok (0 warning)
+- `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo test --workspace --locked -- --test-threads=2` — ok (**124 suite, 1 446 passati, 0 falliti, 16 ignorati**; i nuovi test di ricerca sui passaggi coprono inglese, tedesco e francese oltre all'italiano)
+
+### Difetti trovati / note aperte
+
+- Nessun difetto aperto nella TAPPA 3.
+- Nota per la TAPPA 4: la fusione multi-cella unisce gli `score` normalizzati `[0, 1]` di ogni cella (con spareggio per `raw_score` decrescente), esattamente come specificato; la ricerca dell'app (`/api/v1/cells/{cell}/search`) userà la stessa regola nella TAPPA 4.
