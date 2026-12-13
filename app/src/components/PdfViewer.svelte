@@ -40,6 +40,12 @@
     onSelectPassage,
   }: Props = $props();
 
+  const ZOOM_STEPS = [50, 75, 100, 125, 150, 175, 200] as const;
+  const FIT_WIDTH_INDEX = 2;
+
+  let viewportEl = $state<HTMLDivElement>();
+  let viewportWidth = $state(0);
+  let zoomIndex = $state<number>(FIT_WIDTH_INDEX);
   let canvas = $state<HTMLCanvasElement>();
   let pdfDoc = $state<PDFDocumentProxy | null>(null);
   let loadedUrl = $state<string | null>(null);
@@ -52,6 +58,8 @@
 
   const pageCount = $derived(numPages ?? totalPages ?? 1);
   const clampedPage = $derived(Math.min(Math.max(1, page), Math.max(1, pageCount)));
+  const zoomPct = $derived(ZOOM_STEPS[zoomIndex]!);
+  const isFitWidth = $derived(zoomIndex === FIT_WIDTH_INDEX);
 
   async function destroyTask(task: PDFDocumentLoadingTask | null): Promise<void> {
     if (!task) return;
@@ -112,7 +120,13 @@
     }
   }
 
-  async function renderPage(doc: PDFDocumentProxy, pageNum: number, targetCanvas: HTMLCanvasElement): Promise<void> {
+  async function renderPage(
+    doc: PDFDocumentProxy,
+    pageNum: number,
+    targetCanvas: HTMLCanvasElement,
+    widthPx: number,
+    zoomPercent: number,
+  ): Promise<void> {
     if (activeRender) {
       activeRender.cancel();
       activeRender = null;
@@ -120,7 +134,8 @@
     try {
       const pdfPage = await doc.getPage(pageNum);
       const baseViewport = pdfPage.getViewport({ scale: 1 });
-      const targetWidth = Math.max(320, targetCanvas.parentElement?.clientWidth || 640);
+      const columnWidth = Math.max(320, widthPx || viewportEl?.clientWidth || 640);
+      const targetWidth = Math.max(240, columnWidth * (zoomPercent / 100));
       const scale = targetWidth / Math.max(1, baseViewport.width);
       const viewport = pdfPage.getViewport({ scale });
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -146,16 +161,35 @@
   $effect(() => {
     const target = url;
     if (target && target !== loadedUrl) {
+      zoomIndex = FIT_WIDTH_INDEX;
       void openPdf(target);
     }
+  });
+
+  $effect(() => {
+    const el = viewportEl;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.floor(el.clientWidth);
+      if (next > 0 && Math.abs(next - viewportWidth) >= 2) {
+        viewportWidth = next;
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   });
 
   $effect(() => {
     const doc = pdfDoc;
     const targetCanvas = canvas;
     const targetPage = clampedPage;
+    const width = viewportWidth;
+    const pct = zoomPct;
     if (doc && targetCanvas) {
-      void renderPage(doc, targetPage, targetCanvas);
+      void renderPage(doc, targetPage, targetCanvas, width, pct);
     }
   });
 
@@ -173,6 +207,18 @@
     if (clampedPage < pageCount) onPageChange(clampedPage + 1);
   }
 
+  function zoomOut(): void {
+    if (zoomIndex > 0) zoomIndex -= 1;
+  }
+
+  function zoomIn(): void {
+    if (zoomIndex < ZOOM_STEPS.length - 1) zoomIndex += 1;
+  }
+
+  function fitWidth(): void {
+    zoomIndex = FIT_WIDTH_INDEX;
+  }
+
   function boxKey(event: KeyboardEvent, passageId: string): void {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -183,15 +229,40 @@
 
 <div class="pdf-viewer">
   <div class="toolbar">
-    <button type="button" class="button-quiet" disabled={clampedPage <= 1} onclick={goPrev}>
-      {t('documents.viewer.pagePrev')}
-    </button>
-    <span class="pager" aria-live="polite">
-      {t('documents.viewer.page', { n: clampedPage, total: pageCount })}
-    </span>
-    <button type="button" class="button-quiet" disabled={clampedPage >= pageCount} onclick={goNext}>
-      {t('documents.viewer.pageNext')}
-    </button>
+    <div class="pager-controls">
+      <button type="button" class="button-quiet" disabled={clampedPage <= 1} onclick={goPrev}>
+        {t('documents.viewer.pagePrev')}
+      </button>
+      <span class="pager" aria-live="polite">
+        {t('documents.viewer.page', { n: clampedPage, total: pageCount })}
+      </span>
+      <button type="button" class="button-quiet" disabled={clampedPage >= pageCount} onclick={goNext}>
+        {t('documents.viewer.pageNext')}
+      </button>
+    </div>
+    <div class="zoom-controls" role="group" aria-label={t('documents.viewer.zoom')}>
+      <button
+        type="button"
+        class="button-quiet zoom-step"
+        disabled={zoomIndex <= 0}
+        aria-label={t('documents.viewer.zoomOut')}
+        onclick={zoomOut}
+      >−</button>
+      <span class="zoom-value" aria-live="polite">{zoomPct}%</span>
+      <button
+        type="button"
+        class="button-quiet zoom-step"
+        disabled={zoomIndex >= ZOOM_STEPS.length - 1}
+        aria-label={t('documents.viewer.zoomIn')}
+        onclick={zoomIn}
+      >+</button>
+      <button
+        type="button"
+        class="button-quiet"
+        aria-pressed={isFitWidth}
+        onclick={fitWidth}
+      >{t('documents.viewer.fitWidth')}</button>
+    </div>
   </div>
 
   {#if error}
@@ -200,32 +271,34 @@
     <p class="pdf-note" role="status">{t('documents.viewer.pdfLoading')}</p>
   {/if}
 
-  <div class="sheet" data-page={clampedPage}>
-    <canvas class="page-canvas" bind:this={canvas}></canvas>
-    <svg
-      class="overlay"
-      viewBox="0 0 1 1"
-      preserveAspectRatio="none"
-      aria-label={t('documents.viewer.original')}
-    >
-      {#each boxes as box (box.key)}
-        <rect
-          class="box"
-          class:active={box.passageId === activePassageId}
-          data-passage={box.passageId}
-          data-active={box.passageId === activePassageId ? 'true' : 'false'}
-          x={box.x}
-          y={box.y}
-          width={box.width}
-          height={box.height}
-          role="button"
-          tabindex="0"
-          aria-label={t('documents.viewer.selectPassage', { n: box.order + 1 })}
-          onclick={() => onSelectPassage(box.passageId)}
-          onkeydown={(event) => boxKey(event, box.passageId)}
-        />
-      {/each}
-    </svg>
+  <div class="viewport" bind:this={viewportEl}>
+    <div class="sheet" data-page={clampedPage} data-zoom={zoomPct}>
+      <canvas class="page-canvas" bind:this={canvas}></canvas>
+      <svg
+        class="overlay"
+        viewBox="0 0 1 1"
+        preserveAspectRatio="none"
+        aria-label={t('documents.viewer.original')}
+      >
+        {#each boxes as box (box.key)}
+          <rect
+            class="box"
+            class:active={box.passageId === activePassageId}
+            data-passage={box.passageId}
+            data-active={box.passageId === activePassageId ? 'true' : 'false'}
+            x={box.x}
+            y={box.y}
+            width={box.width}
+            height={box.height}
+            role="button"
+            tabindex="0"
+            aria-label={t('documents.viewer.selectPassage', { n: box.order + 1 })}
+            onclick={() => onSelectPassage(box.passageId)}
+            onkeydown={(event) => boxKey(event, box.passageId)}
+          />
+        {/each}
+      </svg>
+    </div>
   </div>
 </div>
 
@@ -240,27 +313,69 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 8px 12px;
     flex-wrap: wrap;
   }
-  .pager {
+  .pager-controls,
+  .zoom-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .pager,
+  .zoom-value {
     color: var(--muted);
     font-size: 12.5px;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .zoom-value {
+    min-width: 3.4em;
+    text-align: center;
+  }
+  .zoom-step {
+    min-width: 30px;
+    padding: 5px 8px;
   }
   .pdf-note {
     margin: 0;
     color: var(--muted);
     font-size: 12.5px;
   }
-  .sheet {
-    position: relative;
+  .viewport {
     width: 100%;
     min-height: 360px;
+    overflow: auto;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
-    overflow: hidden;
+  }
+  .sheet {
+    position: relative;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .sheet[data-zoom='50'] {
+    width: 50%;
+  }
+  .sheet[data-zoom='75'] {
+    width: 75%;
+  }
+  .sheet[data-zoom='100'] {
+    width: 100%;
+  }
+  .sheet[data-zoom='125'] {
+    width: 125%;
+  }
+  .sheet[data-zoom='150'] {
+    width: 150%;
+  }
+  .sheet[data-zoom='175'] {
+    width: 175%;
+  }
+  .sheet[data-zoom='200'] {
+    width: 200%;
   }
   .page-canvas {
     display: block;

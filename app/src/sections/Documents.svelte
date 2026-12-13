@@ -368,36 +368,38 @@
             {#each docs as doc (doc.id)}
               <tr>
                 <td class="doc-title">
-                  <a
-                    href={docHref(doc.id)}
-                    dir="auto"
-                    title={doc.full_title ?? doc.title}
-                    onclick={navigate}
-                  >{doc.title}</a>
-                  {#if !doc.original_present}
-                    <span
-                      class="missing-original"
-                      title={t('documents.missingOriginal')}
-                      aria-label={t('documents.missingOriginal')}
-                      role="img"
-                    >
-                      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                        <path
-                          d="M6.5 18h11a4 4 0 0 0 .5-7.95A5.5 5.5 0 0 0 7.3 8.4M4 4l16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.8"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        />
-                      </svg>
-                    </span>
-                  {/if}
-                  {#if doc.pages_without_text.length > 0}
-                    <span class="ocr-note">{tCount(doc.pages_without_text.length, 'documents.add.ocr')}</span>
-                  {/if}
+                  <div class="doc-title-inner">
+                    <a
+                      href={docHref(doc.id)}
+                      dir="auto"
+                      title={doc.full_title ?? doc.title}
+                      onclick={navigate}
+                    >{doc.title}</a>
+                    {#if !doc.original_present}
+                      <span
+                        class="missing-original"
+                        title={t('documents.missingOriginal')}
+                        aria-label={t('documents.missingOriginal')}
+                        role="img"
+                      >
+                        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                          <path
+                            d="M6.5 18h11a4 4 0 0 0 .5-7.95A5.5 5.5 0 0 0 7.3 8.4M4 4l16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.8"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                        </svg>
+                      </span>
+                    {/if}
+                    {#if doc.pages_without_text.length > 0}
+                      <span class="ocr-note">{tCount(doc.pages_without_text.length, 'documents.add.ocr')}</span>
+                    {/if}
+                  </div>
                 </td>
-                <td><span class="chip">{doc.kind.toUpperCase()}</span></td>
+                <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
                 <td class="num">{doc.pages ?? '—'}</td>
                 <td class="num">{doc.passages}</td>
                 <td class="date">{dayInWords(doc.created_at)}</td>
@@ -547,11 +549,26 @@
     white-space: nowrap;
   }
   .doc-title {
+    min-width: 180px;
+  }
+  .doc-title-inner {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    min-width: 180px;
+  }
+  .docs-table .doc-kind-cell {
+    width: 1%;
+    min-width: 68px;
+    white-space: nowrap;
+  }
+  .doc-kind {
+    display: inline-block;
+    min-width: 44px;
+    text-align: center;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: keep-all;
   }
   .doc-title a {
     color: var(--ink);

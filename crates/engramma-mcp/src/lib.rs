@@ -829,7 +829,7 @@ fn cite_json(pc: &PassageCite) -> serde_json::Value {
         "document_id": pc.cite.document_id,
         "page": pc.cite.page,
         "locator": pc.cite.locator,
-        "bbox": pc.cite.bbox,
+        "bbox": pc.cite.bbox.map(engramma_core::docs::round_bbox),
         "section": pc.cite.section,
     })
 }

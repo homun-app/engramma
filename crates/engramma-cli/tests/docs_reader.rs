@@ -8,7 +8,9 @@ mod common;
 
 use std::fs;
 use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(feature = "test-docs-sleep")]
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use engramma_core::blobs::{blob_path, put_blob};
@@ -205,28 +207,58 @@ fn read_child_enforces_page_and_byte_limits_and_honors_test_sleep_env() {
     assert_eq!(err_json["kind"], "file_too_large");
     assert_eq!(err_json["max"], 16);
 
-    // 3. Test-only sleep env var causes read-child to sleep until killed.
-    let mut child = Command::new(engramma_bin())
-        .args(["docs", "read-child", "--"])
-        .arg(&pdf_path)
-        .arg(MIME_PDF)
-        .env("ENGRAMMA_TEST_DOCS_SLEEP_MS", "10000")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect(/* t */ "spawn sleeping read-child");
+    // 3. `ENGRAMMA_TEST_DOCS_SLEEP_MS` is gated behind the non-default
+    //    `test-docs-sleep` feature: default (and release) builds must never
+    //    carry or honor it.
+    #[cfg(not(feature = "test-docs-sleep"))]
+    {
+        let bin_bytes = fs::read(engramma_bin()).expect(/* t */ "read engramma binary");
+        const NEEDLE: &[u8] = b"ENGRAMMA_TEST_DOCS_SLEEP_MS";
+        assert!(
+            !bin_bytes.windows(NEEDLE.len()).any(|w| w == NEEDLE),
+            "default/release binary must not contain ENGRAMMA_TEST_DOCS_SLEEP_MS"
+        );
 
-    let start = Instant::now();
-    std::thread::sleep(Duration::from_millis(150));
-    assert!(
-        child.try_wait().expect(/* t */ "try_wait").is_none(),
-        "read-child must still be sleeping under ENGRAMMA_TEST_DOCS_SLEEP_MS"
-    );
-    child.kill().expect(/* t */ "kill sleeping child");
-    let status = child.wait().expect(/* t */ "wait killed child");
-    assert!(!status.success());
-    assert!(start.elapsed() < Duration::from_secs(5));
+        let start = Instant::now();
+        let out = Command::new(engramma_bin())
+            .args(["docs", "read-child", "--"])
+            .arg(&pdf_path)
+            .arg(MIME_PDF)
+            .env("ENGRAMMA_TEST_DOCS_SLEEP_MS", "10000")
+            .output()
+            .expect(/* t */ "run read-child with sleep env");
+        assert!(out.status.success(), "read-child must succeed immediately");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "default binary must ignore ENGRAMMA_TEST_DOCS_SLEEP_MS, took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[cfg(feature = "test-docs-sleep")]
+    {
+        let mut child = Command::new(engramma_bin())
+            .args(["docs", "read-child", "--"])
+            .arg(&pdf_path)
+            .arg(MIME_PDF)
+            .env("ENGRAMMA_TEST_DOCS_SLEEP_MS", "10000")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect(/* t */ "spawn sleeping read-child");
+
+        let start = Instant::now();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            child.try_wait().expect(/* t */ "try_wait").is_none(),
+            "read-child must still be sleeping under ENGRAMMA_TEST_DOCS_SLEEP_MS"
+        );
+        child.kill().expect(/* t */ "kill sleeping child");
+        let status = child.wait().expect(/* t */ "wait killed child");
+        assert!(!status.success());
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
 }
 
 #[test]

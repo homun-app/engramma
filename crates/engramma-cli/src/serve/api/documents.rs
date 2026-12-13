@@ -22,7 +22,7 @@ use axum::extract::{DefaultBodyLimit, State as AxumState};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use engramma_core::blobs::blob_path;
-use engramma_core::docs::{AnchorMeta, AnchorPoint, parse_blob_meta, short_mime_label};
+use engramma_core::docs::{AnchorMeta, AnchorPoint, parse_blob_meta, round_bbox, short_mime_label};
 use engramma_core::format::NoteType;
 use engramma_core::{Cell, CellError, CellKind};
 use engramma_docs::DEFAULT_MAX_FILE_BYTES;
@@ -185,7 +185,7 @@ impl DocumentAddedOut {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct AnchorPointOut {
     page: Option<u32>,
-    bbox: Option<[f32; 4]>,
+    bbox: Option<[f64; 4]>,
     locator: Option<String>,
     order: u32,
 }
@@ -194,7 +194,7 @@ impl From<AnchorPoint> for AnchorPointOut {
     fn from(a: AnchorPoint) -> Self {
         Self {
             page: a.page,
-            bbox: a.bbox,
+            bbox: a.bbox.map(round_bbox),
             locator: a.locator,
             order: a.order,
         }

@@ -213,16 +213,21 @@ fn weighted_median_height(entries: &mut [(f64, usize)]) -> f64 {
     entries.last().map(|&(h, _)| h).unwrap_or(12.0)
 }
 
-fn normalise_bbox(x0: f64, y0: f64, x1: f64, y1: f64, w: f32, h: f32) -> Option<[f32; 4]> {
+fn round_coord(v: f64) -> f64 {
+    let r = (v * 10_000.0).round() / 10_000.0;
+    if r == 0.0 { 0.0 } else { r }
+}
+
+fn normalise_bbox(x0: f64, y0: f64, x1: f64, y1: f64, w: f32, h: f32) -> Option<[f64; 4]> {
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return None;
     }
     let wf = f64::from(w);
     let hf = f64::from(h);
-    let nx0 = (x0 / wf).clamp(0.0, 1.0) as f32;
-    let ny0 = (y0 / hf).clamp(0.0, 1.0) as f32;
-    let nx1 = (x1 / wf).clamp(0.0, 1.0) as f32;
-    let ny1 = (y1 / hf).clamp(0.0, 1.0) as f32;
+    let nx0 = round_coord((x0 / wf).clamp(0.0, 1.0));
+    let ny0 = round_coord((y0 / hf).clamp(0.0, 1.0));
+    let nx1 = round_coord((x1 / wf).clamp(0.0, 1.0));
+    let ny1 = round_coord((y1 / hf).clamp(0.0, 1.0));
     Some([nx0.min(nx1), ny0.min(ny1), nx0.max(nx1), ny0.max(ny1)])
 }
 

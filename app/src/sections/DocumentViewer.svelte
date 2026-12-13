@@ -230,7 +230,7 @@
   <header class="doc-head">
     <div class="doc-title-row">
       <h2 dir="auto">{detail.document.title}</h2>
-      <span class="chip">{detail.document.kind.toUpperCase()}</span>
+      <span class="chip doc-kind">{detail.document.kind.toUpperCase()}</span>
     </div>
     {#if detail.document.full_title && detail.document.full_title !== detail.document.title}
       <p class="doc-full-title" dir="auto">{detail.document.full_title}</p>
@@ -386,6 +386,15 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
+  .doc-kind {
+    display: inline-block;
+    flex-shrink: 0;
+    min-width: 44px;
+    text-align: center;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: keep-all;
+  }
   .doc-full-title {
     margin: 0;
     color: var(--muted);
@@ -427,7 +436,7 @@
   }
   .viewer-grid {
     display: grid;
-    grid-template-columns: minmax(320px, 1.15fr) minmax(300px, 1fr);
+    grid-template-columns: minmax(360px, 1.45fr) minmax(300px, 1fr);
     gap: 16px;
     align-items: start;
   }

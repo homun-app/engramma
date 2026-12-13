@@ -54,7 +54,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use engramma_core::cell::VersionEntry;
 use engramma_core::cell::proposals::{DecisionRow, ProposalMode, ProposalRow};
-use engramma_core::docs::PassageCite;
+use engramma_core::docs::{PassageCite, round_bbox};
 use engramma_core::format::NoteType;
 use engramma_core::search::{Hit, Neighbor, TagInfo};
 use engramma_core::{Cell, CellError, Note};
@@ -756,8 +756,8 @@ pub(super) struct CiteOut {
     pub page: Option<u32>,
     /// Format-specific locator (`"slide 3"`, `"Sheet1!A1:C10"`, etc.), if any.
     pub locator: Option<String>,
-    /// Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, if any.
-    pub bbox: Option<[f32; 4]>,
+    /// Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, rounded to 4 decimal places.
+    pub bbox: Option<[f64; 4]>,
     /// Enclosing section heading, slide title, or worksheet name, if any.
     pub section: Option<String>,
 }
@@ -799,7 +799,7 @@ impl HitOut {
                     document_id: pc.cite.document_id,
                     page: pc.cite.page,
                     locator: pc.cite.locator,
-                    bbox: pc.cite.bbox,
+                    bbox: pc.cite.bbox.map(round_bbox),
                     section: pc.cite.section,
                 }),
                 Some(pc.citation),

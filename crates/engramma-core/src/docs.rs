@@ -40,8 +40,8 @@ pub struct BlobMeta {
 pub struct AnchorPoint {
     /// 1-based page number; `None` for flowing formats.
     pub page: Option<u32>,
-    /// Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`.
-    pub bbox: Option<[f32; 4]>,
+    /// Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, rounded to 4 decimal places.
+    pub bbox: Option<[f64; 4]>,
     /// Format-specific locator (`"slide 3"`, `"Sheet1!A1:C10"`, `"#id"`, `"offset:123"`).
     pub locator: Option<String>,
     /// 0-based reading order in the document.
@@ -69,8 +69,8 @@ pub struct Cite {
     pub page: Option<u32>,
     /// Format-specific locator, if any.
     pub locator: Option<String>,
-    /// Primary normalised bounding box `[x0, y0, x1, y1]`, if any.
-    pub bbox: Option<[f32; 4]>,
+    /// Primary normalised bounding box `[x0, y0, x1, y1]`, rounded to 4 decimal places.
+    pub bbox: Option<[f64; 4]>,
     /// Enclosing section heading, slide title, or worksheet name, if any.
     pub section: Option<String>,
 }
@@ -126,27 +126,46 @@ fn yaml_u32(v: &YamlValue) -> Option<u32> {
     yaml_u64(v).and_then(|n| u32::try_from(n).ok())
 }
 
-fn yaml_f32(v: &YamlValue) -> Option<f32> {
+/// Round a normalised bounding-box coordinate to 4 decimal places (avoiding
+/// `-0.0` and `f32 -> f64` serialization noise such as `0.1185000017…`).
+#[must_use]
+pub fn round_coord(v: f64) -> f64 {
+    let r = (v * 10_000.0).round() / 10_000.0;
+    if r == 0.0 { 0.0 } else { r }
+}
+
+/// Round all four coordinates of a normalised bounding box to 4 decimal places.
+#[must_use]
+pub fn round_bbox(b: [f64; 4]) -> [f64; 4] {
+    [
+        round_coord(b[0]),
+        round_coord(b[1]),
+        round_coord(b[2]),
+        round_coord(b[3]),
+    ]
+}
+
+fn yaml_f64(v: &YamlValue) -> Option<f64> {
     match v {
-        YamlValue::Float(f) if f.is_finite() => Some(*f as f32),
-        YamlValue::Int(i) => Some(*i as f32),
+        YamlValue::Float(f) if f.is_finite() => Some(*f),
+        YamlValue::Int(i) => Some(*i as f64),
         _ => None,
     }
 }
 
-fn parse_bbox(v: &YamlValue) -> Option<[f32; 4]> {
+fn parse_bbox(v: &YamlValue) -> Option<[f64; 4]> {
     let YamlValue::Seq(items) = v else {
         return None;
     };
     if items.len() != 4 {
         return None;
     }
-    Some([
-        yaml_f32(&items[0])?,
-        yaml_f32(&items[1])?,
-        yaml_f32(&items[2])?,
-        yaml_f32(&items[3])?,
-    ])
+    Some(round_bbox([
+        yaml_f64(&items[0])?,
+        yaml_f64(&items[1])?,
+        yaml_f64(&items[2])?,
+        yaml_f64(&items[3])?,
+    ]))
 }
 
 fn parse_anchor_point(v: &YamlValue) -> Option<AnchorPoint> {
@@ -1083,5 +1102,27 @@ mod tests {
         let (short, full) = shorten_title(multi);
         assert_eq!(short, "Orion Guide");
         assert_eq!(full.as_deref(), Some(multi));
+    }
+
+    #[test]
+    fn bbox_rounding_eliminates_f32_noise_and_keeps_at_most_four_decimals() {
+        let noisy = [
+            f64::from(0.1185_f32),
+            f64::from(0.3894_f32),
+            f64::from(0.4886_f32),
+            f64::from(0.6427_f32),
+        ];
+        let rounded = round_bbox(noisy);
+        assert_eq!(rounded, [0.1185, 0.3894, 0.4886, 0.6427]);
+        assert_eq!(
+            serde_json::to_string(&rounded).unwrap(/* t */),
+            "[0.1185,0.3894,0.4886,0.6427]"
+        );
+        // -0.0 normalizes to 0.0
+        assert_eq!(round_coord(-0.00001).to_bits(), 0.0_f64.to_bits());
+
+        // YAML parsing also rounds noisy stored coordinates.
+        let yaml = YamlValue::Seq(noisy.iter().map(|&v| YamlValue::Float(v)).collect());
+        assert_eq!(parse_bbox(&yaml), Some([0.1185, 0.3894, 0.4886, 0.6427]));
     }
 }

@@ -3147,3 +3147,149 @@ async fn scheduled_documents_cell_gets_embedded_in_background() {
     assert!(stored_note_hash(&docs, "fake@1", &p2_id).is_some());
     assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+fn assert_bbox_at_most_4_decimals(bbox: &serde_json::Value) {
+    let arr = bbox.as_array().expect(/* t */ "bbox array");
+    assert_eq!(arr.len(), 4, "bbox must have 4 coordinates: {bbox}");
+    for item in arr {
+        let s = serde_json::to_string(item).expect(/* t */ "serialize coord");
+        if let Some((_, frac)) = s.split_once('.') {
+            assert!(
+                frac.len() <= 4,
+                "bbox coordinate has more than 4 decimal digits: {s} in {bbox}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn api_bbox_coordinates_have_at_most_four_decimal_places() {
+    let server = Server::fresh();
+    let root = &server.state.root;
+    let docs = create_docs_cell_in(root, "docs");
+
+    // Seed a passage whose stored x-anchor contains noisy f32->f64 floats.
+    let blob_src = root.join("noisy.pdf");
+    std::fs::write(&blob_src, b"%PDF-1.4\nsynthetic").unwrap(/* t */);
+    let blob = engramma_core::blobs::put_blob(root, &blob_src).unwrap(/* t */);
+    let now = engramma_core::format::At(
+        time::OffsetDateTime::from_unix_timestamp(1_810_000_000).unwrap(/* t */),
+    );
+    let doc_id = engramma_core::id::new_ulid().unwrap(/* t */);
+    let p_id = engramma_core::id::new_ulid().unwrap(/* t */);
+    let doc = Note {
+        id: doc_id,
+        note_type: NoteType::Document,
+        title: Some("Noisy Coords.pdf".into()),
+        body: "Pages: 1\n".into(),
+        tags: vec![],
+        scope: None,
+        lang: Some(Lang::En),
+        source: "file:noisy.pdf".into(),
+        confidence: Confidence::External,
+        status: Status::Active,
+        valid_from: None,
+        valid_to: None,
+        supersedes: vec![],
+        created_at: now,
+        updated_at: now,
+        extensions: vec![(
+            "x-blob".into(),
+            engramma_core::format::yaml::YamlValue::Map(vec![
+                (
+                    "hash".into(),
+                    engramma_core::format::yaml::YamlValue::Str(blob.hash),
+                ),
+                (
+                    "mime".into(),
+                    engramma_core::format::yaml::YamlValue::Str("application/pdf".into()),
+                ),
+                (
+                    "size".into(),
+                    engramma_core::format::yaml::YamlValue::Int(blob.size as i64),
+                ),
+                (
+                    "pages".into(),
+                    engramma_core::format::yaml::YamlValue::Int(1),
+                ),
+            ]),
+        )],
+    };
+    let passage = Note {
+        id: p_id,
+        note_type: NoteType::Passage,
+        title: None,
+        body: "Precision telemetry clause for Claudio.\n\n## Relations\n- part_of:: [[Noisy Coords.pdf]]\n"
+            .into(),
+        tags: vec![],
+        scope: None,
+        lang: Some(Lang::En),
+        source: "file:noisy.pdf".into(),
+        confidence: Confidence::External,
+        status: Status::Active,
+        valid_from: None,
+        valid_to: None,
+        supersedes: vec![],
+        created_at: now,
+        updated_at: now,
+        extensions: vec![
+            (
+                "x-document".into(),
+                engramma_core::format::yaml::YamlValue::Str(doc_id.to_string()),
+            ),
+            (
+                "x-anchor".into(),
+                engramma_core::format::yaml::YamlValue::Map(vec![
+                    ("page".into(), engramma_core::format::yaml::YamlValue::Int(1)),
+                    (
+                        "bbox".into(),
+                        engramma_core::format::yaml::YamlValue::Seq(vec![
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.1185_f32)),
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.3894_f32)),
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.4886_f32)),
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.6427_f32)),
+                        ]),
+                    ),
+                    (
+                        "locator".into(),
+                        engramma_core::format::yaml::YamlValue::Null,
+                    ),
+                    ("order".into(), engramma_core::format::yaml::YamlValue::Int(0)),
+                ]),
+            ),
+            (
+                "x-section".into(),
+                engramma_core::format::yaml::YamlValue::Str("Telemetry".into()),
+            ),
+        ],
+    };
+    docs.put_notes(&[doc, passage], "user@app").unwrap(/* t */);
+
+    let client = Client::enter(server.clone()).await;
+
+    let detail = client
+        .read(&format!("/api/v1/cells/docs/documents/{doc_id}"))
+        .await;
+    assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
+    let doc_bbox = &detail.json()["passages"][0]["anchor"]["primary"]["bbox"];
+    assert_bbox_at_most_4_decimals(doc_bbox);
+    assert_eq!(
+        serde_json::to_string(doc_bbox).unwrap(/* t */),
+        "[0.1185,0.3894,0.4886,0.6427]"
+    );
+
+    let search = client
+        .read(&format!("{API}/search?q=Precision%20telemetry"))
+        .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    let hits = search.json()["hits"].as_array().unwrap(/* t */).clone();
+    let hit = hits
+        .iter()
+        .find(|h| h["kind"] == "passage")
+        .expect(/* t */ "passage hit");
+    assert_bbox_at_most_4_decimals(&hit["cite"]["bbox"]);
+    assert_eq!(
+        serde_json::to_string(&hit["cite"]["bbox"]).unwrap(/* t */),
+        "[0.1185,0.3894,0.4886,0.6427]"
+    );
+}

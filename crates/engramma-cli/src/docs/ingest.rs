@@ -17,7 +17,7 @@ use std::time::Duration;
 use engramma_core::blobs::{self, BlobError, blob_path, hash_file, put_blob};
 use engramma_core::docs::{
     AnchorMeta, normalize_title_spaces, parse_added_from, parse_anchor_meta, parse_blob_meta,
-    parse_full_title, parse_pages_without_text, parse_reader, parse_section,
+    parse_full_title, parse_pages_without_text, parse_reader, parse_section, round_coord,
     sanitize_relation_target, short_mime_label, shorten_title, strip_relations_section,
 };
 use engramma_core::embed::Embedder;
@@ -665,10 +665,6 @@ fn sanitize_passage_body(raw: &str) -> String {
     // Fallback only when raw source text holds malformed wiki-link syntax
     // (such as `[[]]` or `[[a[b]]`): escape `[[` so `body::analyze` succeeds.
     candidate.replace("[[", "\\[\\[")
-}
-
-fn round_coord(v: f32) -> f64 {
-    (f64::from(v) * 10_000.0).round() / 10_000.0
 }
 
 fn anchor_fields(a: &Anchor) -> Vec<(String, YamlValue)> {

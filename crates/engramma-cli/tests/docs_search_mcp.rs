@@ -129,6 +129,20 @@ impl Mcp {
     }
 }
 
+fn assert_bbox_at_most_4_decimals(bbox: &Value) {
+    let arr = bbox.as_array().expect(/* t */ "bbox array");
+    assert_eq!(arr.len(), 4, "bbox must have 4 coordinates: {bbox}");
+    for item in arr {
+        let s = serde_json::to_string(item).expect(/* t */ "serialize coord");
+        if let Some((_, frac)) = s.split_once('.') {
+            assert!(
+                frac.len() <= 4,
+                "MCP bbox coordinate has more than 4 decimal digits: {s} in {bbox}"
+            );
+        }
+    }
+}
+
 fn run_cli(root: &Path, home: &Path, args: &[&str]) -> String {
     let models = home.join("models");
     let _ = fs::create_dir_all(&models);
@@ -378,6 +392,7 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     assert_eq!(passage_hit["cite"]["section"], "Telemetry");
     assert!(passage_hit["cite"]["document_id"].is_string());
     assert!(passage_hit["cite"]["bbox"].is_array());
+    assert_bbox_at_most_4_decimals(&passage_hit["cite"]["bbox"]);
     assert_eq!(
         passage_hit["citation"].as_str(),
         Some("Orion Spec.pdf, p. 2 — Telemetry")
@@ -442,6 +457,7 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     );
     assert_eq!(got["cite"]["document"], "Orion Spec.pdf");
     assert_eq!(got["cite"]["page"], 2);
+    assert_bbox_at_most_4_decimals(&got["cite"]["bbox"]);
     assert_eq!(got["citation"], "Orion Spec.pdf, p. 2 — Telemetry");
     let before = &got["neighbors"]["before"];
     let after = &got["neighbors"]["after"];

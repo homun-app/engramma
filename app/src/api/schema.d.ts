@@ -850,7 +850,7 @@ export interface components {
         };
         /** @description Structured citation attached to a `passage` search hit. */
         CiteOut: {
-            /** @description Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, if any. */
+            /** @description Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, rounded to 4 decimal places. */
             bbox?: number[] | null;
             /** @description Parent document title. */
             document: string;

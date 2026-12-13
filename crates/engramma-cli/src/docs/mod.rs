@@ -37,7 +37,10 @@ const MAX_CHILD_STDERR_BYTES: usize = 64 * 1024;
 
 /// Test-only environment variable: when set to a positive number of
 /// milliseconds, `engramma docs read-child` sleeps before reading so tests can
-/// deterministically exercise the timeout kill path.
+/// deterministically exercise the timeout kill path. Compiled only in unit
+/// tests or when the `test-docs-sleep` feature is explicitly enabled — never
+/// in default or release builds.
+#[cfg(any(test, feature = "test-docs-sleep"))]
 pub(crate) const TEST_SLEEP_ENV: &str = "ENGRAMMA_TEST_DOCS_SLEEP_MS";
 
 /// Per-file and per-process limits enforced by [`read_isolated`].
@@ -112,6 +115,16 @@ impl ChildErrorEnvelope {
     }
 }
 
+#[cfg(any(test, feature = "test-docs-sleep"))]
+fn test_sleep_ms_from_env() -> Option<u64> {
+    parse_test_sleep_ms(std::env::var(TEST_SLEEP_ENV).ok().as_deref())
+}
+
+#[cfg(any(test, feature = "test-docs-sleep"))]
+fn parse_test_sleep_ms(raw: Option<&str>) -> Option<u64> {
+    raw?.trim().parse::<u64>().ok().filter(|&ms| ms > 0)
+}
+
 /// Implementation of the hidden subcommand `engramma docs read-child`.
 ///
 /// Reads `path` as `mime`, writes [`ReadDocument`] JSON to stdout, and exits.
@@ -123,10 +136,8 @@ pub(crate) fn run_read_child(
     max_bytes: u64,
     max_pages: u32,
 ) -> Result<(), CliError> {
-    if let Ok(raw) = std::env::var(TEST_SLEEP_ENV)
-        && let Ok(ms) = raw.trim().parse::<u64>()
-        && ms > 0
-    {
+    #[cfg(any(test, feature = "test-docs-sleep"))]
+    if let Some(ms) = test_sleep_ms_from_env() {
         std::thread::sleep(Duration::from_millis(ms));
     }
 
@@ -581,5 +592,15 @@ mod tests {
             nice_val >= 19,
             "child must run at lowest priority (nice 19), got {nice_val}"
         );
+    }
+
+    #[test]
+    fn parse_test_sleep_ms_accepts_positive_integers_only() {
+        assert_eq!(parse_test_sleep_ms(Some("250")), Some(250));
+        assert_eq!(parse_test_sleep_ms(Some(" 42 ")), Some(42));
+        assert_eq!(parse_test_sleep_ms(Some("0")), None);
+        assert_eq!(parse_test_sleep_ms(Some("-5")), None);
+        assert_eq!(parse_test_sleep_ms(Some("abc")), None);
+        assert_eq!(parse_test_sleep_ms(None), None);
     }
 }

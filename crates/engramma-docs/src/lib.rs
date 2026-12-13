@@ -68,8 +68,9 @@ pub enum BlockKind {
 pub struct Anchor {
     /// 1-based page number; `None` for Word, spreadsheets, slides, and web pages.
     pub page: Option<u32>,
-    /// Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0` on the page.
-    pub bbox: Option<[f32; 4]>,
+    /// Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0` on the page,
+    /// rounded to 4 decimal places.
+    pub bbox: Option<[f64; 4]>,
     /// Format-specific locator (`"Sheet1!A1:F40"`, `"slide 3"`, `"#id"`, `"offset:1234"`).
     pub locator: Option<String>,
     /// 0-based reading order across the document.

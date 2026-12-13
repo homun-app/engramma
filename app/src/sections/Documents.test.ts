@@ -77,7 +77,8 @@ describe('the Documents section', () => {
     const pdfLink = await screen.findByRole('link', { name: 'Orion Contract.pdf' });
     expect(pdfLink.getAttribute('href')).toBe(`/documents/${doc1}`);
     expect(pdfLink.getAttribute('title')).toBe('Orion Contract.pdf');
-    expect(screen.getByText('PDF')).toBeTruthy();
+    const pdfChip = screen.getByText('PDF');
+    expect(pdfChip.classList.contains('doc-kind')).toBe(true);
     expect(screen.getByText('2 pages need OCR (coming in a later release)')).toBeTruthy();
 
     const docxLink = screen.getByRole('link', { name: 'Gaia Notes.docx' });

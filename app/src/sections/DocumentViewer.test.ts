@@ -35,6 +35,7 @@ const MINIMAL_PDF = new TextEncoder().encode(
 // Stub pdfjs-dist so jsdom tests verify workerSrc wiring and real PDF byte
 // loading without requiring a browser canvas/WebWorker implementation.
 const pdfRenderCalls: number[] = [];
+const pdfRenderWidths: number[] = [];
 const pdfWorkerSources: string[] = [];
 
 vi.mock('pdfjs-dist', () => {
@@ -62,8 +63,9 @@ vi.mock('pdfjs-dist', () => {
           numPages: 2,
           getPage: async (pageNum: number) => ({
             getViewport: ({ scale }: { scale: number }) => ({ width: 612 * scale, height: 792 * scale }),
-            render: () => {
+            render: ({ viewport }: { viewport: { width: number } }) => {
               pdfRenderCalls.push(pageNum);
+              pdfRenderWidths.push(Math.round(viewport.width));
               return { promise: Promise.resolve(), cancel: () => {} };
             },
           }),
@@ -77,6 +79,7 @@ describe('the Document Viewer', () => {
   afterEach(() => {
     cleanup();
     pdfRenderCalls.length = 0;
+    pdfRenderWidths.length = 0;
     pdfWorkerSources.length = 0;
     session.state = 'loading';
     session.capabilities = null;
@@ -193,6 +196,28 @@ describe('the Document Viewer', () => {
     await fireEvent.click(p1Btn);
     await waitFor(() => expect(screen.getByText('Page 1 of 2')).toBeTruthy());
     expect(document.querySelector<SVGRectElement>(`rect[data-passage="${p1Id}"]`)?.dataset.active).toBe('true');
+
+    // Zoom controls: starts fit-to-width (100%), zooms in/out cleanly, and keeps overlay aligned with zero inline styles.
+    const sheet = document.querySelector<HTMLDivElement>('.sheet')!;
+    const fitBtn = screen.getByRole('button', { name: 'Fit width' });
+    expect(sheet.dataset.zoom).toBe('100');
+    expect(fitBtn.getAttribute('aria-pressed')).toBe('true');
+    const widthAt100 = pdfRenderWidths[pdfRenderWidths.length - 1]!;
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(sheet.dataset.zoom).toBe('125');
+    expect(fitBtn.getAttribute('aria-pressed')).toBe('false');
+    await waitFor(() => expect(pdfRenderWidths[pdfRenderWidths.length - 1]!).toBeGreaterThan(widthAt100));
+    expect(sheet.querySelector<SVGRectElement>(`rect[data-passage="${p1Id}"]`)?.dataset.active).toBe('true');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+    expect(sheet.dataset.zoom).toBe('75');
+
+    await fireEvent.click(fitBtn);
+    expect(sheet.dataset.zoom).toBe('100');
+    expect(fitBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('.pdf-viewer [style]')).toBeNull();
   });
 
   it('shows a download link for non-PDF documents and executes Forget with CLI-style preview', async () => {
