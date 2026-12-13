@@ -716,3 +716,224 @@ fn an_envelope_of_another_cell_is_refused() {
         "another cell's envelope must not open: {err}"
     );
 }
+
+/// Stage 1 (documents): two devices syncing a shared `Documents` cell over
+/// loopback converge on the same replicated digest, keep `CellKind::Documents`
+/// on the joining copy, and preserve passage edge rules (no `mentions`,
+/// `part_of` present).
+#[tokio::test(flavor = "current_thread")]
+async fn two_documents_cells_converge_over_loopback() {
+    let bound = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        let dir_a = common::test_dir();
+        let dir_b = common::test_dir();
+        std::fs::create_dir_all(dir_a.path().join("cells")).unwrap(/* t */);
+        std::fs::create_dir_all(dir_b.path().join("cells")).unwrap(/* t */);
+        let key_a = DeviceKey::load_or_create(dir_a.path()).unwrap(/* t */);
+        let key_b = DeviceKey::load_or_create(dir_b.path()).unwrap(/* t */);
+        let reg_a = DeviceRegistry::open(dir_a.path()).unwrap(/* t */);
+        reg_a.create_first(&key_a, "laptop").unwrap(/* t */);
+        reg_a
+            .add(
+                &key_a,
+                &key_b.device_id(),
+                "desktop",
+                &hex(&key_b.transport_public()),
+                &hex(&key_b.hpke_public()),
+            )
+            .unwrap(/* t */);
+        let reg_b = DeviceRegistry::open(dir_b.path()).unwrap(/* t */);
+        reg_b.arrive_rows(&reg_a.rows_json()).unwrap(/* t */);
+
+        let doc_note = Note {
+            id: Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), 101))
+                .unwrap(/* valid Crockford */),
+            note_type: NoteType::Document,
+            title: Some("Orion Contract".into()),
+            body: "Pages: 4. Sections: Notice.\n".into(),
+            tags: vec![],
+            scope: None,
+            lang: None,
+            source: "file:orion-contract.pdf".into(),
+            confidence: Confidence::External,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now(),
+            updated_at: now(),
+            extensions: vec![],
+        };
+        let passage_note = |id: u32, body: &str| Note {
+            id: Ulid::from_string(&format!("01{}{:08}", "0".repeat(16), id))
+                .unwrap(/* valid Crockford */),
+            note_type: NoteType::Passage,
+            title: None,
+            body: body.into(),
+            tags: vec![],
+            scope: None,
+            lang: None,
+            source: "file:orion-contract.pdf".into(),
+            confidence: Confidence::External,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now(),
+            updated_at: now(),
+            extensions: vec![],
+        };
+
+        let docs_a_path = dir_a.path().join("cells").join("docs.sqlite");
+        let cell_a = Cell::create_documents(&docs_a_path, "docs", "user@cli").unwrap(/* t */);
+        let p1 = passage_note(
+            102,
+            "Clause mentioning [[Milano]] and [[Gaia]].\n\n## Relations\n- part_of:: [[Orion Contract]]\n",
+        );
+        cell_a
+            .put_notes(&[doc_note.clone(), p1.clone()], "user@cli")
+            .unwrap(/* t */);
+        drop(cell_a);
+
+        let sync_id = share_cell(dir_a.path(), "docs").unwrap(/* t */);
+
+        let a = {
+            let cell = Cell::open_unjudged(&docs_a_path).unwrap(/* t */);
+            let reg = DeviceRegistry::open(dir_a.path()).unwrap(/* t */);
+            cell.set_signer(std::sync::Arc::new(DeviceSigner::new(&key_a)))
+                .unwrap(/* t */);
+            SharedCell::new(cell, reg, sync_id, dir_a.path())
+        };
+        a.cell().adopt_log("user@cli").unwrap(/* t */);
+        a.cell().mark_shared().unwrap(/* t */);
+        let p2 = passage_note(
+            103,
+            "Signed-era passage referencing [[Claudio]].\n\n## Relations\n- part_of:: [[Orion Contract]]\n",
+        );
+        a.cell().put_note(&p2, "user@cli").unwrap(/* t */);
+
+        let b = {
+            let cell = Cell::open_bare(&dir_b.path().join("cells").join("docs.sqlite"))
+                .unwrap(/* t */);
+            let reg = DeviceRegistry::open(dir_b.path()).unwrap(/* t */);
+            let key = epoch0_of(dir_a.path(), sync_id);
+            KeyStore::new(reg.conn())
+                .store_key(&sync_id, 0, &key)
+                .unwrap(/* t */);
+            reg.conn()
+                .execute(
+                    "INSERT INTO shared_cells (name, sync_id) VALUES ('docs', ?1)
+                     ON CONFLICT(name) DO UPDATE SET sync_id = ?1",
+                    [sync_id],
+                )
+                .unwrap(/* t */);
+            cell.set_signer(std::sync::Arc::new(DeviceSigner::new(&key_b)))
+                .unwrap(/* t */);
+            cell.mark_shared().unwrap(/* t */);
+            SharedCell::new(cell, reg, sync_id, dir_b.path())
+        };
+
+        let ep_a = bind_endpoint(
+            &key_a,
+            "127.0.0.1:0",
+            &engramma_sync::relay::RelayChoice::Disabled,
+        )
+        .await
+        .unwrap(/* t */);
+        let ep_b = bind_endpoint(
+            &key_b,
+            "127.0.0.1:0",
+            &engramma_sync::relay::RelayChoice::Disabled,
+        )
+        .await
+        .unwrap(/* t */);
+        let addr_a = ep_a.addr();
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let server = {
+                    let ep = ep_a.clone();
+                    let dir = dir_a.path().to_path_buf();
+                    tokio::task::spawn_local(async move {
+                        while let Some(incoming) = ep.accept().await {
+                            let Ok(conn) = incoming.await else {
+                                continue;
+                            };
+                            let caller = conn.remote_id();
+                            let cells = SharedCell::all_of(&dir).unwrap(/* t */);
+                            let reg = DeviceRegistry::open(&dir).unwrap(/* t */);
+                            if authorize(caller.as_bytes(), &reg).is_err() {
+                                continue;
+                            }
+                            let dk = DeviceKey::load_or_create(&dir).unwrap(/* t */);
+                            cells.iter().for_each(|c| {
+                                c.cell()
+                                    .set_signer(std::sync::Arc::new(DeviceSigner::new(&dk)))
+                                    .ok();
+                            });
+                            let ks = KeyStore::new(reg.conn());
+                            let grants_a = std::sync::Mutex::new(
+                                engramma_core::GrantRegistry::open(&dir).unwrap(/* t */),
+                            );
+                            let ctx = SessionCtx {
+                                registry: &reg,
+                                grants: &grants_a,
+                                keys: ks,
+                                device: &dk,
+                                cells: cells.iter().map(|c| c as &dyn SyncedCell).collect(),
+                            };
+                            let _ = run_answerer(conn, &ctx).await;
+                        }
+                    })
+                };
+                for _ in 0..5 {
+                    let reg_b = DeviceRegistry::open(dir_b.path()).unwrap(/* t */);
+                    let ks_b = KeyStore::new(reg_b.conn());
+                    let conn = connect(&ep_b, addr_a.clone()).await.unwrap(/* t */);
+                    let grants_b = std::sync::Mutex::new(
+                        engramma_core::GrantRegistry::open(dir_b.path()).unwrap(/* t */),
+                    );
+                    let ctx_b = SessionCtx {
+                        registry: &reg_b,
+                        grants: &grants_b,
+                        keys: ks_b,
+                        device: &key_b,
+                        cells: vec![&b as &dyn SyncedCell],
+                    };
+                    let _ = run_initiator(conn, &ctx_b).await;
+                    if b.head_seq() >= a.head_seq() {
+                        break;
+                    }
+                }
+                server.abort();
+            })
+            .await;
+
+        assert_eq!(
+            a.cell().replicated_digest().unwrap(/* t */),
+            b.cell().replicated_digest().unwrap(/* t */),
+            "both documents cells must converge on the same replicated state"
+        );
+        assert_eq!(
+            b.cell().kind().unwrap(/* t */),
+            engramma_core::CellKind::Documents,
+            "the joining copy materializes CellKind::Documents from the shared init"
+        );
+        let vr = b.cell().verify().unwrap(/* t */);
+        assert!(vr.ok(), "B verifies: {vr:?}");
+        assert_eq!(b.cell().get(&doc_note.id).unwrap(/* t */), doc_note);
+        assert_eq!(b.cell().get(&p1.id).unwrap(/* t */), p1);
+        assert_eq!(b.cell().get(&p2.id).unwrap(/* t */), p2);
+        let mentions = b
+            .cell()
+            .debug_column("SELECT id FROM edges WHERE rel = 'mentions'")
+            .unwrap(/* t */);
+        assert!(mentions.is_empty(), "synced passages have no mentions: {mentions:?}");
+        let part_of = b
+            .cell()
+            .debug_column("SELECT rel FROM edges WHERE rel = 'part_of'")
+            .unwrap(/* t */);
+        assert_eq!(part_of.len(), 2, "both passages keep their part_of edge");
+    })
+    .await;
+    bound.expect("documents sync convergence did not finish within 120 s");
+}

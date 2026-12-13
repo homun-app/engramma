@@ -1171,7 +1171,7 @@ fn the_past_keeps_its_effect() {
     let cell = RootCells::new(root, handle.as_judge()).open(&path).unwrap(/* t */);
     assert_eq!(
         cell.meta().unwrap(/* t */).get("derived_rules").map(String::as_str),
-        Some("13"),
+        Some(&*DERIVED_RULES.to_string()),
         "the cell says it was derived under today's rules ({DERIVED_RULES})"
     );
     assert_eq!(rows_of(&cell), rows_before, "the past is as it was");

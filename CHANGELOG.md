@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The sync speaks `engramma/sync/14` (and `mailbox/14`)**: this release
+  introduces document cells (`CellKind::Documents`) and the `document` and
+  `passage` note types (passages keep only explicit `## Relations` edges and
+  never create entities or `mentions` edges from body `[[links]]`). A peer
+  still on `sync/13` does not understand these note types or cell kinds and
+  is refused at the handshake before any operation moves — update every
+  device together. At the first open for writing each cell re-derives once,
+  as from 0.6.22.
+
+sync-rules: 14
+
 ## [0.7.6-beta.1] - 2026-12-13
 
 For the beta developers — **the background service for everyone, and the

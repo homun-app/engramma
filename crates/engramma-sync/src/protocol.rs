@@ -82,10 +82,14 @@ use crate::{Error, Result};
 /// peer of before the v0.7.0 sends none — it must not receive a single
 /// operation, or it would derive a state of its own. Rules 12 against
 /// rules 13 must refuse each other.
-pub const ALPN: &[u8] = b"engramma/sync/13";
+/// v0.7.7: the rules are 14 now — `document` and `passage` note types and
+/// `Documents` cells (`init.cell_kind`). A peer on rules 13 cannot parse
+/// `document` or `passage` notes and derives different edges, so rules 13
+/// against rules 14 must refuse each other before a single operation moves.
+pub const ALPN: &[u8] = b"engramma/sync/14";
 /// The protocol version this build speaks (kept in the hello as a
 /// belt-and-braces check: the ALPN already gates the rules).
-pub const PROTOCOL_VERSION: u64 = 13;
+pub const PROTOCOL_VERSION: u64 = 14;
 /// A message is at most 1 MiB.
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 

@@ -156,6 +156,7 @@ pub fn export(cell: &Cell, dir: &Path) -> Result<ExportSummary, PortError> {
     let manifest = serde_json::json!({
         "format_version": FORMAT_VERSION,
         "cell": cell.meta().map(|m| m.get("cell_name").cloned().unwrap_or_default()).unwrap_or_default(),
+        "kind": cell.kind().map(|k| k.as_str()).unwrap_or("memory"),
         "exported_at": exported_at,
         "note_count": summary.written,
     });
@@ -254,6 +255,19 @@ pub fn import_cell(cell: &Cell, dir: &Path, actor: &str) -> Result<ImportSummary
             dir.display()
         )));
     }
+    let cell_kind = cell.kind().map_err(PortError::Cell)?;
+    if let Ok(raw) = fs::read_to_string(&manifest)
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(kind_str) = v.get("kind").and_then(serde_json::Value::as_str)
+    {
+        let export_kind = crate::cell::CellKind::parse(kind_str).map_err(PortError::Cell)?;
+        if export_kind != cell_kind {
+            return Err(PortError::Cell(mismatch_export_kind_error(
+                cell_kind,
+                export_kind,
+            )));
+        }
+    }
     let mut summary = ImportSummary {
         imported: 0,
         skipped: Vec::new(),
@@ -278,6 +292,19 @@ pub fn import_cell(cell: &Cell, dir: &Path, actor: &str) -> Result<ImportSummary
             }
             Err(e) => summary.errors.push(format!("{}: {e}", f.relative)),
         }
+    }
+    // Check note types against the target cell kind BEFORE writing anything:
+    // importing a folder of document/passage notes into a memory cell stops
+    // cleanly with an error telling the caller to use a documents cell.
+    if let Some((bad, _, relative)) = parsed_notes
+        .iter()
+        .find(|(n, _, _)| !cell_kind.accepts(n.note_type))
+    {
+        return Err(PortError::Cell(mismatch_note_kind_error(
+            cell_kind,
+            bad.note_type,
+            relative,
+        )));
     }
     // Phase 2: close open superseded validities, then write.
     {
@@ -387,6 +414,15 @@ pub fn import_obsidian(cell: &Cell, dir: &Path, actor: &str) -> Result<ImportSum
         let _ = &mut note; // (a full Engramma header keeps its own source)
         notes.push((note, f.relative));
     }
+    // Check note types against the target cell kind BEFORE writing anything.
+    let cell_kind = cell.kind().map_err(PortError::Cell)?;
+    if let Some((bad, relative)) = notes.iter().find(|(n, _)| !cell_kind.accepts(n.note_type)) {
+        return Err(PortError::Cell(mismatch_note_kind_error(
+            cell_kind,
+            bad.note_type,
+            relative,
+        )));
+    }
     // Phase 2: close open superseded validities, then write.
     {
         let mut refs: Vec<&mut Note> = notes.iter_mut().map(|(n, _)| n).collect();
@@ -407,6 +443,45 @@ pub fn import_obsidian(cell: &Cell, dir: &Path, actor: &str) -> Result<ImportSum
         }
     }
     Ok(summary)
+}
+
+fn mismatch_export_kind_error(
+    target: crate::cell::CellKind,
+    exported: crate::cell::CellKind,
+) -> crate::CellError {
+    match (target, exported) {
+        (crate::cell::CellKind::Memory, crate::cell::CellKind::Documents) => {
+            crate::CellError::Invalid(
+                "cannot import a documents export into a memory cell: \
+                 use a documents cell (`engramma cell create <name> --documents`)"
+                    .into(),
+            )
+        }
+        (crate::cell::CellKind::Documents, crate::cell::CellKind::Memory) => {
+            crate::CellError::Invalid(
+                "cannot import a memory export into a documents cell: use a memory cell".into(),
+            )
+        }
+        _ => unreachable!("called only on mismatched kinds"),
+    }
+}
+
+fn mismatch_note_kind_error(
+    target: crate::cell::CellKind,
+    note_type: format::NoteType,
+    relative: &str,
+) -> crate::CellError {
+    match target {
+        crate::cell::CellKind::Memory => crate::CellError::Invalid(format!(
+            "cannot import `{}` note (`{relative}`) into a memory cell: \
+             use a documents cell (`engramma cell create <name> --documents`)",
+            note_type.as_str()
+        )),
+        crate::cell::CellKind::Documents => crate::CellError::Invalid(format!(
+            "cannot import `{}` note (`{relative}`) into a documents cell: use a memory cell",
+            note_type.as_str()
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -622,5 +697,125 @@ mod tests {
         let note = cell.get(&ids[0]).unwrap(/* test-only */);
         assert_eq!(note.title.as_deref(), Some("Mele rosse"), "{note:?}");
         assert_eq!(note.body, "Mi piacciono.\n");
+    }
+
+    #[test]
+    fn documents_export_and_kind_guarded_import() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* test-only */);
+        let docs = Cell::create_documents(&dir.path().join("docs.sqlite"), "docs", "user@cli")
+            .unwrap(/* test-only */);
+        let mut doc = note(10, "Orion Guide", "Pages: 2. Sections: Intro.\n");
+        doc.note_type = NoteType::Document;
+        doc.source = "file:orion-guide.pdf".into();
+        doc.confidence = crate::format::Confidence::External;
+        doc.status = Status::Active;
+        doc.tags.clear();
+
+        let mut passage = note(
+            11,
+            "Intro",
+            "See [[Milano]] for details.\n\n## Relations\n- part_of:: [[Orion Guide]]\n",
+        );
+        passage.note_type = NoteType::Passage;
+        passage.title = None;
+        passage.source = "file:orion-guide.pdf".into();
+        passage.confidence = crate::format::Confidence::External;
+        passage.status = Status::Active;
+        passage.tags.clear();
+
+        docs.put_notes(&[doc.clone(), passage.clone()], "user@cli")
+            .unwrap(/* test-only */);
+
+        let exported = dir.path().join("docs-export");
+        let s = export(&docs, &exported).unwrap(/* test-only */);
+        assert_eq!(s.written, 2);
+        assert!(
+            exported
+                .join("document")
+                .join("orion-guide-00000010.md")
+                .is_file()
+        );
+        assert!(exported.join("passage").is_dir());
+
+        // Re-importing into a fresh Documents cell reproduces notes and relations.
+        let docs2 = Cell::create_documents(&dir.path().join("docs2.sqlite"), "docs2", "user@cli")
+            .unwrap(/* test-only */);
+        let s2 = import_cell(&docs2, &exported, "user@cli").unwrap(/* test-only */);
+        assert_eq!(s2.imported, 2);
+        assert!(s2.errors.is_empty(), "{s2:?}");
+        assert_eq!(
+            docs2.get(&doc.id).unwrap(/* t */).note_type,
+            NoteType::Document
+        );
+        assert_eq!(
+            docs2.get(&passage.id).unwrap(/* t */).note_type,
+            NoteType::Passage
+        );
+
+        // Importing into a Memory cell stops with a clear error and writes nothing.
+        let mem = Cell::create_unjudged(&dir.path().join("mem.sqlite"), "mem", "user@cli")
+            .unwrap(/* test-only */);
+        let err = import_cell(&mem, &exported, "user@cli").unwrap_err();
+        assert!(
+            err.to_string().contains("documents cell"),
+            "expected documents cell hint: {err}"
+        );
+        assert!(mem.note_ids_all().unwrap(/* t */).is_empty());
+
+        // Even when engramma.json omits `kind` (legacy manifest) and mixes in a fact,
+        // importing into a Memory cell stops before writing a single note.
+        let mixed = dir.path().join("mixed-export");
+        fs::create_dir_all(mixed.join("fact")).unwrap(/* t */);
+        fs::create_dir_all(mixed.join("passage")).unwrap(/* t */);
+        fs::write(
+            mixed.join("engramma.json"),
+            r#"{"format_version":0,"cell":"mixed","exported_at":"2026-12-13T00:00:00Z","note_count":2}"#,
+        )
+        .unwrap(/* t */);
+        let mut fact = note(12, "Claudio", "Claudio works on [[Orion]].\n");
+        fact.note_type = NoteType::Fact;
+        fs::write(
+            mixed.join("fact/claudio-00000012.md"),
+            fact.serialize().unwrap(/* t */),
+        )
+        .unwrap(/* t */);
+        fs::write(
+            mixed.join("passage/p-00000011.md"),
+            passage.serialize().unwrap(/* t */),
+        )
+        .unwrap(/* t */);
+        let err = import_cell(&mem, &mixed, "user@cli").unwrap_err();
+        assert!(
+            err.to_string().contains("documents cell"),
+            "legacy manifest with passage must fail clearly: {err}"
+        );
+        assert!(
+            mem.note_ids_all().unwrap(/* t */).is_empty(),
+            "no partial import may land before failing"
+        );
+
+        // Obsidian import into a Memory cell also stops before writing if a passage is present.
+        let err = import_obsidian(&mem, &mixed, "user@cli").unwrap_err();
+        assert!(
+            err.to_string().contains("documents cell"),
+            "obsidian import with passage must fail clearly: {err}"
+        );
+        assert!(mem.note_ids_all().unwrap(/* t */).is_empty());
+
+        // Importing a Memory export into a Documents cell stops cleanly too.
+        mem.put_note(&fact, "user@cli").unwrap(/* t */);
+        let mem_exp = dir.path().join("mem-export");
+        export(&mem, &mem_exp).unwrap(/* t */);
+        let docs3 = Cell::create_documents(&dir.path().join("docs3.sqlite"), "docs3", "user@cli")
+            .unwrap(/* t */);
+        let err = import_cell(&docs3, &mem_exp, "user@cli").unwrap_err();
+        assert!(
+            err.to_string().contains("memory cell"),
+            "memory export into documents cell must say memory cell: {err}"
+        );
+        assert!(docs3.note_ids_all().unwrap(/* t */).is_empty());
     }
 }
