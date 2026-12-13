@@ -24,7 +24,7 @@ use hayro_interpret::{
 };
 
 use crate::{Anchor, Block, ReadDocument, ReadError};
-use lines::{Glyph, Line, group_lines_into_blocks, lines_from_glyphs};
+use lines::{FontStyle, Glyph, Line, group_lines_into_blocks, lines_from_glyphs};
 
 const READER_ID: &str = "pdf-text@1";
 
@@ -49,7 +49,16 @@ impl Device<'_> for GlyphExtractor {
     fn pop_transparency_group(&mut self) {}
     fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
 
-    fn draw_glyph_run(&mut self, glyph_run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+    fn draw_glyph_run(
+        &mut self,
+        glyph_run: &GlyphRun<'_, '_>,
+        props: DrawProps<'_>,
+        draw_mode: &DrawMode,
+    ) {
+        let stroked = matches!(
+            draw_mode,
+            DrawMode::Stroke(_) | DrawMode::FillAndStroke(_, _)
+        );
         for glyph in glyph_run.glyphs() {
             let transform = self.page_transform * props.transform * glyph.transform();
             let pos = transform * Point::ZERO;
@@ -58,10 +67,14 @@ impl Device<'_> for GlyphExtractor {
             let scale_y = coeffs[2].hypot(coeffs[3]);
             // `glyph.transform()` already scales by `1 / UNITS_PER_EM` (1/1000),
             // while `advance_width()` is in 1000-EM units: in points it is `adv * scale_x`.
-            let adv = match &**glyph {
-                HayroGlyph::Outline(o) => f64::from(o.advance_width().unwrap_or(500.0)),
-                HayroGlyph::Type3(t3) => f64::from(t3.advance_width().unwrap_or(500.0)),
+            let (adv, font_key) = match &**glyph {
+                HayroGlyph::Outline(o) => (
+                    f64::from(o.advance_width().unwrap_or(500.0)),
+                    o.identifier().font_key(),
+                ),
+                HayroGlyph::Type3(t3) => (f64::from(t3.advance_width().unwrap_or(500.0)), 0),
             };
+            let font_style = FontStyle { font_key, stroked };
             let height = (scale_y * 1000.0).max(1.0);
             let adv_pt = adv * scale_x;
             let (chars, mapped): (Vec<char>, bool) = match glyph.as_unicode() {
@@ -77,6 +90,7 @@ impl Device<'_> for GlyphExtractor {
                     dx: adv_pt / n as f64,
                     height,
                     ch,
+                    font_style,
                     mapped,
                 });
             }

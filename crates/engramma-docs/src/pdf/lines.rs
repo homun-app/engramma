@@ -10,6 +10,14 @@
 
 use crate::BlockKind;
 
+/// Font identity and stroke style of a glyph or line, used to check that
+/// consecutive heading lines share the same typographic style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct FontStyle {
+    pub font_key: u128,
+    pub stroked: bool,
+}
+
 /// One positioned glyph on a PDF page (origin at top-left, in points).
 #[derive(Clone, Debug)]
 pub(crate) struct Glyph {
@@ -18,6 +26,7 @@ pub(crate) struct Glyph {
     pub dx: f64,
     pub height: f64,
     pub ch: char,
+    pub font_style: FontStyle,
     #[allow(dead_code)]
     pub mapped: bool,
 }
@@ -31,6 +40,7 @@ pub(crate) struct Line {
     pub x1: f64,
     pub y1: f64,
     pub font_height: f64,
+    pub font_style: FontStyle,
 }
 
 /// One grouped block of lines on a PDF page (still in page points).
@@ -74,10 +84,12 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
         let (mut x0, mut x1) = (f64::MAX, f64::MIN);
         let (mut y0, mut y1) = (f64::MAX, f64::MIN);
         let mut heights: Vec<f64> = Vec::new();
+        let mut styles: Vec<FontStyle> = Vec::new();
 
         let flush = |out: &mut Vec<Line>,
                      text: &mut String,
                      heights: &mut Vec<f64>,
+                     styles: &mut Vec<FontStyle>,
                      x0: f64,
                      y0: f64,
                      x1: f64,
@@ -89,6 +101,7 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
                     .get(heights.len() / 2)
                     .copied()
                     .unwrap_or_else(|| (y1 - y0).max(1.0));
+                let font_style = dominant_font_style(styles);
                 out.push(Line {
                     text: clean,
                     x0,
@@ -96,17 +109,28 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
                     x1,
                     y1,
                     font_height,
+                    font_style,
                 });
             }
             text.clear();
             heights.clear();
+            styles.clear();
         };
 
         for (i, g) in band.iter().enumerate() {
             let h = prev_h.max(g.height).max(1.0);
             let gap = g.x - end_x;
             if i > 0 && gap > 1.5 * h {
-                flush(&mut out, &mut text, &mut heights, x0, y0, x1, y1);
+                flush(
+                    &mut out,
+                    &mut text,
+                    &mut heights,
+                    &mut styles,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                );
                 x0 = f64::MAX;
                 x1 = f64::MIN;
                 y0 = f64::MAX;
@@ -117,6 +141,7 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
             text.push(g.ch);
             if !g.ch.is_whitespace() {
                 heights.push(g.height);
+                styles.push(g.font_style);
             }
             end_x = g.x + g.dx;
             prev_h = g.height;
@@ -125,9 +150,34 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
             y0 = y0.min(g.y - 0.75 * g.height);
             y1 = y1.max(g.y + 0.25 * g.height);
         }
-        flush(&mut out, &mut text, &mut heights, x0, y0, x1, y1);
+        flush(
+            &mut out,
+            &mut text,
+            &mut heights,
+            &mut styles,
+            x0,
+            y0,
+            x1,
+            y1,
+        );
     }
     order_pdf_lines(out)
+}
+
+fn dominant_font_style(styles: &[FontStyle]) -> FontStyle {
+    let mut counts: Vec<(FontStyle, usize)> = Vec::new();
+    for &st in styles {
+        if let Some((_, count)) = counts.iter_mut().find(|(s, _)| *s == st) {
+            *count += 1;
+        } else {
+            counts.push((st, 1));
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|&(_, count)| count)
+        .map(|(st, _)| st)
+        .unwrap_or_default()
 }
 
 /// Order line segments on a PDF page into reading order using recursive XY-cut.
@@ -330,11 +380,8 @@ pub(crate) fn group_lines_into_blocks(lines: &[Line], body_font_height: f64) -> 
 
 fn should_break_block(cur_lines: &[&Line], prev: &Line, cur: &Line, body_h: f64) -> bool {
     let ref_h = prev.font_height.max(cur.font_height).max(1.0);
-    // Column switch (moved upward) or large vertical paragraph gap.
+    // Column switch (moved upward).
     if cur.y0 < prev.y0 - 0.5 * ref_h {
-        return true;
-    }
-    if cur.y0 - prev.y1 > 0.65 * ref_h {
         return true;
     }
     // Non-overlapping horizontal extents (different columns or side-by-side cells).
@@ -349,6 +396,28 @@ fn should_break_block(cur_lines: &[&Line], prev: &Line, cur: &Line, body_h: f64)
     }
     // New bullet or numbered list item starts its own ListItem block.
     if starts_list_item(&cur.text) {
+        return true;
+    }
+    if prev_heading && cur_heading {
+        // Consecutive heading lines merge into a single heading iff they share
+        // the same font size (± 0.5 pt), same font style, and normal leading.
+        // Centered/indented multi-line headings are NOT broken on left-margin shift.
+        let first_h = cur_lines[0].font_height;
+        if (prev.font_height - cur.font_height).abs() > 0.5
+            || (first_h - cur.font_height).abs() > 0.5
+        {
+            return true;
+        }
+        if prev.font_style != cur.font_style {
+            return true;
+        }
+        if cur.y0 - prev.y1 > 0.85 * ref_h {
+            return true;
+        }
+        return false;
+    }
+    // Large vertical paragraph gap.
+    if cur.y0 - prev.y1 > 0.65 * ref_h {
         return true;
     }
     // Significant left-margin shift (beyond a normal paragraph indent).
@@ -393,7 +462,7 @@ fn starts_list_item(text: &str) -> bool {
 }
 
 fn classify_block(text: &str, block_h: f64, body_h: f64) -> (BlockKind, String, Option<String>) {
-    if block_h >= body_h * 1.22 && text.len() <= 180 {
+    if block_h >= body_h * 1.22 && text.chars().count() <= 240 {
         let level: u8 = if block_h >= body_h * 1.5 { 1 } else { 2 };
         let hashes = "#".repeat(level as usize);
         return (
@@ -424,6 +493,7 @@ mod tests {
             dx: 5.0,
             height: 10.0,
             ch,
+            font_style: FontStyle::default(),
             mapped: true,
         }
     }
@@ -478,6 +548,10 @@ mod tests {
                 x1: 180.0,
                 y1: 68.0,
                 font_height: 18.0,
+                font_style: FontStyle {
+                    font_key: 1,
+                    stroked: false,
+                },
             },
             Line {
                 text: "Either party may termi-".into(),
@@ -486,6 +560,7 @@ mod tests {
                 x1: 240.0,
                 y1: 95.0,
                 font_height: 10.0,
+                font_style: FontStyle::default(),
             },
             Line {
                 text: "nate this agreement.".into(),
@@ -494,6 +569,7 @@ mod tests {
                 x1: 210.0,
                 y1: 108.0,
                 font_height: 10.0,
+                font_style: FontStyle::default(),
             },
             Line {
                 text: "• Notice must be written.".into(),
@@ -502,6 +578,7 @@ mod tests {
                 x1: 220.0,
                 y1: 135.0,
                 font_height: 10.0,
+                font_style: FontStyle::default(),
             },
         ];
         let blocks = group_lines_into_blocks(&lines, 10.0);
@@ -513,5 +590,128 @@ mod tests {
         assert_eq!(blocks[1].text, "Either party may terminate this agreement.");
         assert_eq!(blocks[2].kind, BlockKind::ListItem);
         assert_eq!(blocks[2].text, "- Notice must be written.");
+    }
+
+    #[test]
+    fn multiline_centered_heading_merges_only_with_matching_size_style_and_leading() {
+        let bold = FontStyle {
+            font_key: 42,
+            stroked: false,
+        };
+        let regular = FontStyle {
+            font_key: 7,
+            stroked: false,
+        };
+        // Centered 2-line title (x0 shifts by > 100pt) with same size (± 0.5pt),
+        // same style, and normal leading -> merges into ONE heading.
+        let merged = group_lines_into_blocks(
+            &[
+                Line {
+                    text: "Quantized Side Tuning: Fast and Memory-Efficient Tuning of".into(),
+                    x0: 72.0,
+                    y0: 60.0,
+                    x1: 540.0,
+                    y1: 76.0,
+                    font_height: 16.0,
+                    font_style: bold,
+                },
+                Line {
+                    text: "Quantized Large Language Models".into(),
+                    x0: 175.0,
+                    y0: 84.0,
+                    x1: 437.0,
+                    y1: 100.0,
+                    font_height: 16.2,
+                    font_style: bold,
+                },
+            ],
+            10.0,
+        );
+        assert_eq!(merged.len(), 1, "expected one merged heading: {merged:#?}");
+        assert_eq!(merged[0].kind, BlockKind::Heading(1));
+        assert_eq!(
+            merged[0].heading_title.as_deref(),
+            Some(
+                "Quantized Side Tuning: Fast and Memory-Efficient Tuning of Quantized Large Language Models"
+            )
+        );
+
+        // Different font style -> stays two separate headings.
+        let diff_style = group_lines_into_blocks(
+            &[
+                Line {
+                    text: "Main Title".into(),
+                    x0: 72.0,
+                    y0: 60.0,
+                    x1: 300.0,
+                    y1: 76.0,
+                    font_height: 16.0,
+                    font_style: bold,
+                },
+                Line {
+                    text: "Subtitle Line".into(),
+                    x0: 72.0,
+                    y0: 82.0,
+                    x1: 300.0,
+                    y1: 98.0,
+                    font_height: 16.0,
+                    font_style: regular,
+                },
+            ],
+            10.0,
+        );
+        assert_eq!(diff_style.len(), 2);
+
+        // Different font size (> 0.5 pt) -> stays two separate headings.
+        let diff_size = group_lines_into_blocks(
+            &[
+                Line {
+                    text: "Main Title".into(),
+                    x0: 72.0,
+                    y0: 60.0,
+                    x1: 300.0,
+                    y1: 78.0,
+                    font_height: 18.0,
+                    font_style: bold,
+                },
+                Line {
+                    text: "Section Heading".into(),
+                    x0: 72.0,
+                    y0: 84.0,
+                    x1: 300.0,
+                    y1: 98.0,
+                    font_height: 14.0,
+                    font_style: bold,
+                },
+            ],
+            10.0,
+        );
+        assert_eq!(diff_size.len(), 2);
+
+        // Large vertical gap (> normal leading) -> stays two separate headings.
+        let large_gap = group_lines_into_blocks(
+            &[
+                Line {
+                    text: "First Heading".into(),
+                    x0: 72.0,
+                    y0: 60.0,
+                    x1: 300.0,
+                    y1: 76.0,
+                    font_height: 16.0,
+                    font_style: bold,
+                },
+                Line {
+                    text: "Second Heading".into(),
+                    x0: 72.0,
+                    y0: 110.0,
+                    x1: 300.0,
+                    y1: 126.0,
+                    font_height: 16.0,
+                    font_style: bold,
+                },
+            ],
+            10.0,
+        );
+        assert_eq!(large_gap.len(), 2);
     }
 }

@@ -9,8 +9,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use engramma_docs::{
-    BlockKind, MIME_DOCX, MIME_HTML, MIME_PDF, MIME_PPTX, MIME_XLSX, ReadError, detect_mime, read,
-    read_with_limits,
+    BlockKind, MIME_DOCX, MIME_HTML, MIME_PDF, MIME_PPTX, MIME_XLSX, ReadError, chunk, detect_mime,
+    read, read_with_limits,
 };
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -36,10 +36,10 @@ fn build_pdf(title: Option<&str>, page_streams: &[&str]) -> Vec<u8> {
         out.extend_from_slice(b"\nendobj\n");
     };
 
-    // 1: Catalog, 2: Pages, 3: Font /F1, 4: Info
+    // 1: Catalog, 2: Pages, 3: Font /F1 (Helvetica), 4: Info, 5: Font /F2 (Helvetica-Bold)
     let page_count = page_streams.len();
     let kids: String = (0..page_count)
-        .map(|i| format!("{} 0 R", 5 + i * 2))
+        .map(|i| format!("{} 0 R", 6 + i * 2))
         .collect::<Vec<_>>()
         .join(" ");
 
@@ -66,9 +66,15 @@ fn build_pdf(title: Option<&str>, page_streams: &[&str]) -> Vec<u8> {
         None => "<< >>".to_string(),
     };
     push_obj(&mut out, &mut offsets, 4, info.as_bytes());
+    push_obj(
+        &mut out,
+        &mut offsets,
+        5,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+    );
 
     for (i, stream) in page_streams.iter().enumerate() {
-        let page_id = 5 + i * 2;
+        let page_id = 6 + i * 2;
         let content_id = page_id + 1;
         push_obj(
             &mut out,
@@ -76,7 +82,7 @@ fn build_pdf(title: Option<&str>, page_streams: &[&str]) -> Vec<u8> {
             page_id,
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
-                 /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+                 /Resources << /Font << /F1 3 0 R /F2 5 0 R >> >> /Contents {content_id} 0 R >>"
             )
             .as_bytes(),
         );
@@ -294,6 +300,73 @@ BT /F1 10 Tf 50 672 Td (Left column third line of prose.) Tj ET";
     assert!(
         left_end < right_start,
         "left column must precede right column: {combined}"
+    );
+}
+
+#[test]
+fn pdf_multiline_heading_merges_into_single_section() {
+    let dir = temp_dir();
+
+    // 1. Centered two-line paper title in Helvetica-Bold 16pt (shifted x0 on line 2),
+    //    followed by authors and abstract in Helvetica 10pt -> ONE heading, ONE section.
+    let path = dir.path().join("paper-two-line-title.pdf");
+    let page = "\
+BT /F2 16 Tf 72 720 Td (Quantized Side Tuning: Fast and Memory-Efficient Tuning of) Tj ET
+BT /F2 16 Tf 175 698 Td (Quantized Large Language Models) Tj ET
+BT /F1 10 Tf 210 660 Td (Claudio Rossi and Gaia Bianchi) Tj ET
+BT /F1 10 Tf 72 620 Td (Finetuning large language models requires substantial memory for activations.) Tj ET
+BT /F1 10 Tf 72 606 Td (A lightweight side network keeps the base weights frozen and quantized.) Tj ET";
+
+    fs::write(&path, build_pdf(None, &[page])).expect(/* t */ "write pdf");
+    let doc = read(&path, MIME_PDF).unwrap(/* t */);
+
+    let full_heading = "Quantized Side Tuning: Fast and Memory-Efficient Tuning of Quantized Large Language Models";
+    let headings: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.kind, BlockKind::Heading(_)))
+        .collect();
+    assert_eq!(
+        headings.len(),
+        1,
+        "two-line title must merge into one heading, got: {:#?}",
+        doc.blocks
+    );
+    assert_eq!(headings[0].text, format!("# {full_heading}"));
+    assert_eq!(headings[0].section.as_deref(), Some(full_heading));
+
+    // Authors and abstract paragraphs all inherit the full combined title as section.
+    for b in &doc.blocks {
+        assert_eq!(
+            b.section.as_deref(),
+            Some(full_heading),
+            "every block under the title must share the single combined section: {b:?}"
+        );
+    }
+
+    // Chunker also keeps one section across all resulting passages.
+    let drafts = chunk(&doc, 400);
+    assert_eq!(drafts.len(), 1, "drafts: {drafts:#?}");
+    assert_eq!(drafts[0].section.as_deref(), Some(full_heading));
+
+    // 2. Different font styles on consecutive heading-sized lines stay two headings.
+    let diff_path = dir.path().join("diff-style-headings.pdf");
+    let diff_page = "\
+BT /F2 16 Tf 72 720 Td (Primary Heading) Tj ET
+BT /F1 16 Tf 72 698 Td (Secondary Unbolded Heading) Tj ET
+BT /F1 10 Tf 72 660 Td (Body paragraph beneath the secondary heading for Orion.) Tj ET";
+    fs::write(&diff_path, build_pdf(None, &[diff_page])).expect(/* t */ "write pdf");
+    let diff_doc = read(&diff_path, MIME_PDF).unwrap(/* t */);
+    let diff_headings: Vec<_> = diff_doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.kind, BlockKind::Heading(_)))
+        .collect();
+    assert_eq!(
+        diff_headings.len(),
+        2,
+        "different font styles must not merge: {:#?}",
+        diff_doc.blocks
     );
 }
 
