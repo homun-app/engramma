@@ -309,3 +309,60 @@ d740a23c4ad6a688769ba8155b12f26af226d10f4b6e4622fde7d07aa9b7eb2f
 - Nessun difetto aperto nella TAPPA 4.
 - Nota (coerente con il design della tappa 1): la ricerca di `engramma serve` (`/api/v1/cells/{cell}/search`) resta testuale+grafo (come prima della TAPPA 4) per non caricare il modello ONNX sulle letture HTTP; i vettori dei passaggi vengono calcolati in background da `serve/embed.rs` e sono subito usati da `engramma search` e MCP `memory_search`.
 - Rimandato alle tappe successive del design: sincronizzazione dei blob fra dispositivi, OCR delle pagine senza testo, correzione in linea dei passaggi ed estrazione guidata dei fatti.
+
+---
+
+## v077b — TAPPA A (rifinitura)
+
+### Commit
+
+- `e65febe` `feat(docs,app): shorten long titles, store full_title, clamp to 2 lines`
+- `9ceabee` `feat(app): compact single-line citation pill chip with 32-char title`
+- `d1e6dd6` `feat(app): hide empty map and expand results on passage-only search`
+- `34ee3db` `fix(docs): merge consecutive multi-line PDF headings with same style`
+- `5a90c44` `fix(docs,app): badge nowrap, PDF zoom, 4-decimal bbox, gate test sleep`
+
+### Cosa cambia per compito
+
+- **A.1 — Titoli lunghi (`engramma-core::docs`, `engramma-cli`, `app/`):**
+  - Aggiunte `MAX_TITLE_CHARS` (`120`), `normalize_title_spaces`, `shorten_title` e `parse_full_title` in `engramma-core::docs`. Durante l'ingestione (`docs/ingest.rs`), se il titolo supera i 120 caratteri viene accorciato al primo confine naturale entro 120 caratteri (fine frase, ` - `, ` — `, `(`) o, in assenza, su un confine di parola con `…`; il titolo completo normalizzato resta nell'estensione `x-full-title` della nota `document` ed è esposto come `full_title` in `AddOutcome`, `DocumentSummary`, `docs show` e API (`DocumentSummaryOut`, `DocumentAddedOut`; rigenerati `app/openapi.json` e `app/src/api/schema.d.ts`).
+  - La normalizzazione degli spazi intorno a `/` è limitata al solo caso `cifra/ cifra` / `cifra / cifra` → `cifra/cifra` (es. `2016/ 679` → `2016/679`), senza alterare rapporti o testo non numerico.
+  - Nell'app: titoli dei documenti in elenco (`Documents.svelte`) e intestazioni dei gruppi della Ricerca (`Search.svelte`) limitati a **2 righe** con ellissi (`line-clamp: 2`) e titolo completo in `title=`; la pagina del documento (`DocumentViewer.svelte`) mostra `full_title` sotto il titolo breve quando presente.
+- **A.2 — Chip di citazione (`app/src/lib/documents.ts`, `app/src/sections/Search.svelte`):**
+  - Introdotto `citeChip` / `shortenChipTitle` (`CHIP_TITLE_MAX_CHARS = 32`): ogni chip di citazione nella Ricerca ha forma a pillola di altezza fissa (`24px`, `white-space: nowrap`) su una sola riga `<titolo breve> · p. N · <sezione>`, omettendo la sezione se manca o ridondante, troncando prima la sezione (`.cite-sec` con `flex-shrink` prioritario e `text-overflow: ellipsis`) quando manca spazio, e mantenendo la citazione completa in `title=` e `aria-label`.
+  - La `citation` esposta da MCP e CLI resta invariata (completa).
+- **A.3 — Ricerca con soli passaggi (`app/src/sections/Search.svelte`):**
+  - Quando una ricerca restituisce solo passaggi (`noteHits.length === 0 && passageGroups.length > 0`), `.stage` passa a colonna singola a tutta larghezza (`.passages-only`) e non disegna né il pannello della mappa (`.canvas`) né la linea del tempo («Oggi»). Quando sono presenti note di memoria (da sole o insieme ai passaggi), il layout resta invariato.
+- **A.4 — Titoli su più righe nei PDF (`crates/engramma-docs/src/pdf/`):**
+  - `GlyphExtractor` registra `FontStyle { font_key, stroked }` (tramite `OutlineGlyph::identifier().font_key()` e `DrawMode`) su ogni glifo e `lines_from_glyphs` calcola lo stile dominante della riga.
+  - In `should_break_block`, righe consecutive di titolo con stesso corpo (`± 0,5 pt`), stesso stile e interlinea normale (`<= 0,85 × ref_h`) si fondono in **un solo** blocco `Heading` (anche per titoli centrati il cui margine sinistro `x0` cambia fra prima e seconda riga), così i blocchi e i passaggi successivi ereditano un'unica sezione completa. Testato con PDF sintetico (titolo centrato su due righe in Helvetica-Bold 16 pt + autori e abstract in Helvetica 10 pt, più controllo negativo con stili diversi).
+- **A.5 — Piccoli difetti (`crates/`, `app/`):**
+  - **Badge del tipo (`PDF`, `DOCX`, …):** `.doc-kind` con `white-space: nowrap`, `overflow-wrap: normal`, `word-break: keep-all` e larghezza minima (`min-width: 44px`, colonna `min-width: 68px`) in `Documents.svelte` e `DocumentViewer.svelte`, senza duplicare `.chip` nei `<style>` dei componenti (`source.test.ts` verde).
+  - **Visore PDF con zoom (`PdfViewer.svelte`, `DocumentViewer.svelte`, `en.json`, `it.json`):** la pagina si adatta alla larghezza della colonna (`ResizeObserver`, default `100%`), con controlli `−`, `%`, `+` e «Adatta alla larghezza» / «Fit width» (`[50, 75, 100, 125, 150, 175, 200]%`). Gli step di zoom usano selettori `[data-zoom='…']` senza alcun attributo `style=` inline (CSP chiusa immutata), e l'overlay `<svg viewBox="0 0 1 1">` resta ancorato esattamente al canvas a ogni livello di zoom.
+  - **Coordinate `bbox` a 4 decimali:** `Anchor.bbox`, `AnchorPoint.bbox`, `Cite.bbox`, `AnchorPointOut.bbox` e `CiteOut.bbox` usano `[f64; 4]` arrotondati con `round_bbox`/`round_coord` a massimo 4 decimali (`-0.0` normalizzato a `0.0`) su lettore PDF, frontmatter YAML, API HTTP, CLI JSON e MCP (`memory_search` e `memory_get`). Rigenerati `app/openapi.json` e `app/src/api/schema.d.ts`.
+  - **Hook di test `ENGRAMMA_TEST_DOCS_SLEEP_MS`:** protetto dietro `#[cfg(any(test, feature = "test-docs-sleep"))]` (feature non predefinita in `crates/engramma-cli/Cargo.toml`). Il test in `tests/docs_reader.rs` verifica che il binario predefinito non contenga la stringa `ENGRAMMA_TEST_DOCS_SLEEP_MS` e ignori la variabile d'ambiente.
+
+### Scelte fatte dove la spec lasciava spazio
+
+1. **Estensione `x-full-title` per il titolo completo:** il formato delle note `document` ammette chiavi `x-*` senza cambiare la versione del protocollo di sync (`14`). `x-full-title` viene scritta solo quando il titolo estratto eccede i 120 caratteri; in API/CLI esce come `full_title: Option<String>` (`null` se invariato).
+2. **Parentesi brevi inline in `shorten_title`:** nei titoli normativi come `REGOLAMENTO (UE) 2016/679 …`, la prima `(` appartiene a un breve marcatore inline (`<= 12` caratteri seguito da altro testo). `first_natural_title_boundary` salta tali marcatori brevi per non mozzare il titolo a «REGOLAMENTO», tagliando invece su una parentesi sottotitolo vera o ripiegando sul confine di parola entro 120 caratteri con `…`.
+3. **Stile tipografico nei PDF tramite `font_key()`:** `hayro-interpret` 0.10 espone `OutlineGlyph::identifier().font_key()` (hash del programma font) senza richiedere dipendenze o parser extra; insieme a `stroked` (`DrawMode`) distingue affidabilmente font diversi (es. bold vs regular, italic vs upright) senza toccare le dipendenze.
+4. **Zoom CSS senza inline `style=`:** per rispettare la CSP stretta (`style-src 'self'`) e i test `app_ui::no_inline_script_or_style`, gli step discreti `50%..200%` sono applicati via `data-zoom` sul contenitore `.sheet` (privo di `min-height` fisso così l'overlay SVG combacia sempre col bordo del canvas), mentre il canvas viene ridisegnato da PDF.js alla risoluzione effettiva dello zoom scelto.
+
+### Cosa è rimasto fuori e perché
+
+- **Filtraggio del testo dentro le figure PDF (A.5):** lasciato fuori, come previsto dalla spec («Se la regola non è affidabile sul banco, lasciala fuori e scrivilo nel REPORT: meglio un testo in più che una frase persa»). Il banco PDF reale `v077a` non è presente in questo worktree, e nei paper scientifici LaTeX/matplotlib i grafici sono disegnati come tracciati vettoriali (non immagini raster `draw_image`) con didascalie tipicamente *sotto* la figura: una regola euristica non validata sul banco multilingua rischierebbe di eliminare righe brevi legittime (elenchi, celle di tabella, formule o intestazioni). La separazione affidabile tra figure e prosa spetta alla tappa 2 (layout PP-DocLayout).
+- **TAPPA B (correzione e rinomina):** non eseguita in questa corsa, circoscritta su richiesta alla sola TAPPA A.
+
+### Verifica (TAPPA A)
+
+- `app/`:
+  - `nice -n 19 npm run check` — ok (386 file, 0 errori, 0 warning)
+  - `nice -n 19 npm run lint` — ok (`svelte-check` + `eslint . --max-warnings 0`, 0 errori, 0 warning)
+  - `nice -n 19 npm test` — ok (**50 file, 543 test passati, 0 falliti**)
+  - `nice -n 19 npm run build` — ok (`dist/index.html`, `pdf.worker.min-*.mjs`, `index-*.css`, `index-*.js`, `pdf-*.js`)
+- Workspace Rust:
+  - `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo fmt --all --check` — ok
+  - `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo clippy --all-targets --locked -- -D warnings` — ok (0 warning)
+  - `ENGRAMMA_REQUIRE_APP_UI=1 CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo test --workspace --locked -- --test-threads=2` — ok (**124 suite, 1 461 passati, 0 falliti, 16 ignorati**, incluse tutte le 10 prove di `tests/app_ui.rs` con UI integrata nel binario e `openapi_copy_is_current`)
+- Pulizia disco: `CARGO_TARGET_DIR=$PWD/target nice -n 19 cargo sweep --maxsize 15GB .` eseguito sul `target/` del worktree (liberati 13,50 GiB prima della verifica e 8,84 GiB a fine corsa).
