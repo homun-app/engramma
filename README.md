@@ -30,7 +30,7 @@
 
 https://github.com/user-attachments/assets/9a7b8254-34b9-41c9-9dbe-05a58762b1c0
 
-<p align="center"><sub>Claude proposes, you decide, ChatGPT remembers: 42 seconds.</sub></p>
+<p align="center"><sub>Claude proposes, you decide, ChatGPT remembers.</sub></p>
 
 ---
 
