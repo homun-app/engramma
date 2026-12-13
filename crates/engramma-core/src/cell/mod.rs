@@ -38,6 +38,85 @@ pub use material::DERIVED_RULES;
 use ops::{Op, OpKind};
 pub use vectors::{EmbedPendingReport, ModelCoverage, ModelRow, ModelState};
 
+/// What a cell holds, fixed at creation in the `init` operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CellKind {
+    /// A memory cell (the default, and every cell created before `kind` existed).
+    #[default]
+    Memory,
+    /// A documents cell: holds only `document` and `passage` notes.
+    Documents,
+}
+
+impl CellKind {
+    /// Wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Documents => "documents",
+        }
+    }
+
+    /// Parse the wire name.
+    ///
+    /// # Errors
+    /// [`CellError::Invalid`] for unknown kinds.
+    pub fn parse(s: &str) -> Result<Self, CellError> {
+        match s {
+            "memory" => Ok(Self::Memory),
+            "documents" => Ok(Self::Documents),
+            other => Err(CellError::Invalid(format!(
+                "unknown cell kind `{other}` (expected `memory` or `documents`)"
+            ))),
+        }
+    }
+
+    /// Whether a note of `note_type` belongs in a cell of this kind.
+    #[must_use]
+    pub fn accepts(self, note_type: crate::format::NoteType) -> bool {
+        match self {
+            Self::Memory => !note_type.is_document_type(),
+            Self::Documents => note_type.is_document_type(),
+        }
+    }
+}
+
+/// Read the materialized cell kind from `meta` (missing means `Memory`).
+pub(crate) fn cell_kind_tx(conn: &Connection) -> Result<CellKind, CellError> {
+    let raw: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = 'cell_kind'", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    match raw {
+        None => Ok(CellKind::Memory),
+        Some(s) => CellKind::parse(&s),
+    }
+}
+
+/// Enforce that `note_type` belongs in a cell of `kind`.
+pub(crate) fn check_note_type_for_kind(
+    kind: CellKind,
+    note_type: crate::format::NoteType,
+) -> Result<(), CellError> {
+    if kind.accepts(note_type) {
+        return Ok(());
+    }
+    match kind {
+        CellKind::Memory => Err(CellError::Invalid(format!(
+            "a memory cell cannot hold `{}` notes: use a documents cell \
+             (`engramma cell create <name> --documents`)",
+            note_type.as_str()
+        ))),
+        CellKind::Documents => Err(CellError::Invalid(format!(
+            "a documents cell holds only `document` and `passage` notes, not `{}`: \
+             use a memory cell",
+            note_type.as_str()
+        ))),
+    }
+}
+
 /// A manual edge as created by [`Cell::link`].
 #[derive(Debug, Clone)]
 pub struct EdgeInput {
@@ -366,6 +445,11 @@ pub struct VerifyReport {
     /// (`meta.grants_owed`). The audit never writes: the next open, write
     /// or session finishes the walk.
     pub grants_owed: bool,
+    /// Notes whose type disagrees with the cell kind (for instance a `fact`
+    /// that arrived via sync into a `Documents` cell, or a `passage` in a
+    /// `Memory` cell). `ingest_op` does not reject by kind so convergence
+    /// never breaks; `verify` names every misplaced note here.
+    pub misplaced_notes: Vec<String>,
 }
 
 impl VerifyReport {
@@ -380,14 +464,15 @@ impl VerifyReport {
     }
 
     /// Everything passed. `ChainOnly` can pass: it checked the chain, the
-    /// surviving payloads and the derived indexes. A phantom is never a
-    /// pass: the cell needs repair, and the repair is explicit (J2).
+    /// surviving payloads and the derived indexes. A phantom or a misplaced
+    /// note is never a pass.
     pub fn ok(&self) -> bool {
         self.hash_chain_ok
             && self.replay_ok
             && self.fts_ok
             && self.snapshot_ok
             && self.phantom_purged.is_empty()
+            && self.misplaced_notes.is_empty()
     }
 }
 
@@ -455,6 +540,29 @@ fn phantom_ids(conn: &Connection) -> Result<Vec<Ulid>, CellError> {
         }
     }
     Ok(phantoms)
+}
+
+/// Notes whose type does not belong in this cell's kind (for example a `fact`
+/// received by sync into a `Documents` cell, or a `passage` in a `Memory`
+/// cell). Each entry names the note id and its type.
+fn misplaced_note_entries(conn: &Connection) -> Result<Vec<String>, CellError> {
+    let kind = cell_kind_tx(conn)?;
+    let sql = match kind {
+        CellKind::Memory => {
+            "SELECT id, type FROM notes WHERE type IN ('document', 'passage') ORDER BY id"
+        }
+        CellKind::Documents => {
+            "SELECT id, type FROM notes WHERE type NOT IN ('document', 'passage') ORDER BY id"
+        }
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, note_type) = row?;
+        out.push(format!("{id} ({note_type})"));
+    }
+    Ok(out)
 }
 
 /// What [`Cell::repair`] did (v0.6.10, J2).
@@ -1140,6 +1248,16 @@ impl Cell {
         Self::create_with(path, name, actor, None)
     }
 
+    /// Create a new **documents** cell file (fails when it already exists)
+    /// with NO judge. Surfaces go through [`crate::RootCells::create_documents`].
+    ///
+    /// # Errors
+    /// [`CellError::Io`] when the file exists or cannot be created;
+    /// [`CellError::Db`] on SQL failure.
+    pub fn create_documents(path: &Path, name: &str, actor: &str) -> Result<Cell, CellError> {
+        Self::create_with_kind(path, name, actor, CellKind::Documents, None)
+    }
+
     /// [`Cell::create_unjudged`] under a judge — the factory's road
     /// ([`crate::RootCells::create`]): `init` asks `scrivi` on the cell, so
     /// an actor that holds nothing is refused with [`CellError::NotGranted`]
@@ -1148,6 +1266,17 @@ impl Cell {
         path: &Path,
         name: &str,
         actor: &str,
+        judge: Option<Arc<dyn crate::grants::Judge>>,
+    ) -> Result<Cell, CellError> {
+        Self::create_with_kind(path, name, actor, CellKind::Memory, judge)
+    }
+
+    /// Create a new cell of `kind` under an optional grants judge.
+    pub(crate) fn create_with_kind(
+        path: &Path,
+        name: &str,
+        actor: &str,
+        kind: CellKind,
         judge: Option<Arc<dyn crate::grants::Judge>>,
     ) -> Result<Cell, CellError> {
         if path.exists() {
@@ -1163,10 +1292,15 @@ impl Cell {
         if let Some(judge) = judge {
             cell.set_judge(judge)?;
         }
-        // init op
+        // init op (keys inserted in sorted order; `cell_kind` is emitted only
+        // for `Documents` so `Memory` cells keep the exact pre-v0.7.7 init
+        // payload; `kind` is a reserved op-envelope field forbidden by `make_op`)
         let cell_id = crate::id::new_ulid()?;
         let mut payload = serde_json::Map::new();
         payload.insert("cell_id".into(), cell_id.to_string().into());
+        if kind == CellKind::Documents {
+            payload.insert("cell_kind".into(), kind.as_str().into());
+        }
         payload.insert("name".into(), name.into());
         // a creation that does not land leaves NOTHING behind (v0.7.0: the
         // init refused with `NotGranted` must not leave an empty file where
@@ -1550,6 +1684,18 @@ impl Cell {
             out.insert(k, v);
         }
         Ok(out)
+    }
+
+    /// What this cell holds (`Memory` or `Documents`), read from the
+    /// materialized `init` metadata. Cells created before `kind` existed
+    /// return [`CellKind::Memory`].
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQL failure; [`CellError::Invalid`] if the stored
+    /// kind value is malformed.
+    pub fn kind(&self) -> Result<CellKind, CellError> {
+        let inner = self.lock()?;
+        cell_kind_tx(&inner.conn)
     }
 
     /// Does the log already hold an operation with this `content_hash`?
@@ -4627,6 +4773,7 @@ impl Cell {
             .transaction_with_behavior(TransactionBehavior::Deferred)?;
         let phantom_purged: Vec<String> =
             phantom_ids(&audit)?.iter().map(|i| i.to_string()).collect();
+        let misplaced_notes: Vec<String> = misplaced_note_entries(&audit)?;
         // v0.6.14 (N1.3): the corners the migration DECLARED (local
         // bookkeeping, `meta.cut_repair_corner`) — reported, never judged
         let declared_corners: Vec<String> = declared_corners(&audit)?;
@@ -4652,6 +4799,7 @@ impl Cell {
                     declared_corners: declared_corners.clone(),
                     derived_with_rules,
                     grants_owed,
+                    misplaced_notes,
                 });
             }
         };
@@ -4962,6 +5110,7 @@ impl Cell {
                 declared_corners: declared_corners.clone(),
                 derived_with_rules,
                 grants_owed,
+                misplaced_notes,
             });
         }
         if chain_only {
@@ -5007,6 +5156,7 @@ impl Cell {
             declared_corners,
             derived_with_rules,
             grants_owed,
+            misplaced_notes,
         })
     }
 
@@ -5357,6 +5507,59 @@ fn refuse_purged_objects(
     Ok(())
 }
 
+/// Enforce that any note written locally by `kind` matches this cell's kind
+/// (`Memory` rejects `document`/`passage`; `Documents` accepts only them).
+fn check_local_write_cell_kind(
+    tx: &rusqlite::Transaction<'_>,
+    kind: OpKind,
+    payload: &Value,
+) -> Result<(), CellError> {
+    let note_type_of = |key: &str| -> Result<Option<crate::format::NoteType>, CellError> {
+        let Some(t) = payload
+            .get(key)
+            .and_then(|n| n.get("type"))
+            .and_then(Value::as_str)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(crate::format::NoteType::parse(t).map_err(|e| {
+            CellError::Invalid(format!("bad note type `{t}`: {e}"))
+        })?))
+    };
+    let candidate = match kind {
+        OpKind::PutNote | OpKind::Supersede | OpKind::Propose => note_type_of("note")?,
+        OpKind::Decide => note_type_of("edited")?,
+        OpKind::Restore => {
+            if let (Some(id), Some(version)) = (
+                payload.get("id").and_then(Value::as_str),
+                payload.get("version").and_then(Value::as_i64),
+            ) {
+                tx.query_row(
+                    "SELECT json_extract(snapshot_json, '$.type') FROM note_versions
+                     WHERE note_id = ?1 AND version = ?2",
+                    rusqlite::params![id, version],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten()
+                .map(|t| {
+                    crate::format::NoteType::parse(&t)
+                        .map_err(|e| CellError::Invalid(format!("bad note type `{t}`: {e}")))
+                })
+                .transpose()?
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    if let Some(note_type) = candidate {
+        let cell_kind = cell_kind_tx(tx)?;
+        check_note_type_for_kind(cell_kind, note_type)?;
+    }
+    Ok(())
+}
+
 /// What a LOCAL write is before it has an identity (v0.6.21, F3): the
 /// kind, the note it is about, the author and the payload. The identity
 /// — the id, the HLC, the salt, the signature — is minted and sealed by
@@ -5436,6 +5639,10 @@ fn append_local_op(
     // rule has its word — every note this write holds as its object must
     // be one the set did not forget
     refuse_purged_objects(tx, kind, note_id, &payload)?;
+    // Enforce cell kind rules on every local write (peers arriving via
+    // `ingest_op` bypass this so convergence never breaks; `verify` flags
+    // misplaced notes instead).
+    check_local_write_cell_kind(tx, kind, &payload)?;
     // Inside the write transaction: align with the newest HLC in the log
     // before ticking. Another process may have written since we opened
     // (the daemon and the CLI share a cell); without this, an operation

@@ -1187,6 +1187,10 @@ const READS_OTHER: &[(&str, &str)] = &[
         "cell_name",
         "v0.7.0: il nome della cella per le concessioni",
     ),
+    (
+        "kind",
+        "il tipo della cella (memory o documents), metadato dell'init, non le note",
+    ),
 ];
 
 /// Internals and diagnostics that see the tables BY DESIGN (tests,

@@ -936,7 +936,12 @@ enum CellAction {
     /// List cells
     List,
     /// Create a cell
-    Create { name: String },
+    Create {
+        name: String,
+        /// Create a documents cell (holds only `document` and `passage` notes)
+        #[arg(long)]
+        documents: bool,
+    },
     /// Forget a whole cell: its notes, its files (WAL and snapshots
     /// included) and the note files of its bound views (v0.4.2) —
     /// irreversible
@@ -2007,6 +2012,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "fts_ok": report.fts_ok,
                     "mismatch": report.mismatch,
                     "phantom_purged": report.phantom_purged,
+                    "misplaced_notes": report.misplaced_notes,
                     "declared_corners": report.declared_corners,
                     "derived_with_rules": report.derived_with_rules,
                     "awaits_catch_up": report.awaits_catch_up(),
@@ -2030,6 +2036,17 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 }
                 println!("verify changes nothing: `engramma repair` moves the content to new ids");
                 return Err(CliError::internal("the cell needs repair".to_string()));
+            } else if !report.misplaced_notes.is_empty() {
+                println!(
+                    "the cell holds {} note(s) whose type does not match this cell's kind:",
+                    report.misplaced_notes.len()
+                );
+                for entry in &report.misplaced_notes {
+                    println!("  {entry}");
+                }
+                return Err(CliError::internal(
+                    "the cell holds misplaced notes".to_string(),
+                ));
             } else if report.ok() {
                 match &report.replay {
                     engramma_core::cell::Replay::Full => println!(
@@ -2550,7 +2567,7 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
     match action {
         CellAction::List => {
             let dir = cells_dir(&root(cli));
-            let mut names: Vec<String> = Vec::new();
+            let mut entries: Vec<(String, engramma_core::CellKind)> = Vec::new();
             if dir.is_dir() {
                 for entry in std::fs::read_dir(&dir)? {
                     let entry = entry?;
@@ -2568,21 +2585,33 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
                     if p.extension().is_some_and(|e| e == "sqlite")
                         && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
                     {
-                        names.push(stem.to_string());
+                        let kind = Cell::open_as_is(&p)
+                            .and_then(|c| c.kind())
+                            .unwrap_or(engramma_core::CellKind::Memory);
+                        entries.push((stem.to_string(), kind));
                     }
                 }
             }
-            names.sort();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
             if cli.json {
-                print_json(&serde_json::json!({ "cells": names }));
+                let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+                let kinds: serde_json::Map<String, serde_json::Value> = entries
+                    .iter()
+                    .map(|(n, k)| (n.clone(), serde_json::Value::String(k.as_str().into())))
+                    .collect();
+                print_json(&serde_json::json!({
+                    "cells": names,
+                    "kinds": kinds,
+                }));
             } else {
-                for n in names {
-                    println!("{n}");
+                let width = entries.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+                for (n, kind) in &entries {
+                    println!("{n:<width$}  {}", kind.as_str());
                 }
             }
             Ok(())
         }
-        CellAction::Create { name } => {
+        CellAction::Create { name, documents } => {
             // v0.4.3 (P0.1): the snapshot-shaped name is reserved — a cell
             // called `x-snap-7` would be indistinguishable from a snapshot
             // of `x` (its file would ride with x's drop, `cell list` could
@@ -2634,8 +2663,24 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
                 .map_err(|e| CliError::internal(e.to_string()))?;
             let grants = grantscli::open_root_grants(&r, &key)?;
             let judge = grants.handle.as_judge();
-            engramma_core::RootCells::new(&r, judge).create(&path, name, USER_AT_CLI)?;
-            report_ok(cli, "created", name);
+            let cells = engramma_core::RootCells::new(&r, judge);
+            let kind = if *documents {
+                cells.create_documents(&path, name, USER_AT_CLI)?;
+                engramma_core::CellKind::Documents
+            } else {
+                cells.create(&path, name, USER_AT_CLI)?;
+                engramma_core::CellKind::Memory
+            };
+            if cli.json {
+                print_json(&serde_json::json!({
+                    "ok": name,
+                    "kind": kind.as_str(),
+                }));
+            } else if *documents {
+                println!("created: {name} (documents)");
+            } else {
+                println!("created: {name}");
+            }
             Ok(())
         }
         CellAction::Drop { name, reason } => {

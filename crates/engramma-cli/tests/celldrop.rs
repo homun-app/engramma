@@ -223,3 +223,51 @@ fn compact_footprint_counts_only_the_cells_own_snapshots() {
         report.bytes_before
     );
 }
+
+#[test]
+fn cell_create_documents_and_cell_list_show_kind() {
+    let fx = Fixture::new();
+
+    let out = fx.run(&["cell", "create", "notes"]);
+    assert!(
+        out.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let out = fx.run(&["cell", "create", "docs", "--documents", "--json"]);
+    assert!(
+        out.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let created: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect(/* t */ "json");
+    assert_eq!(created["ok"], "docs");
+    assert_eq!(created["kind"], "documents");
+
+    let out = fx.run(&["cell", "list"]);
+    assert!(out.status.success());
+    let human = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        human
+            .lines()
+            .any(|l| l.contains("docs") && l.contains("documents")),
+        "human list must show documents kind: {human}"
+    );
+    assert!(
+        human
+            .lines()
+            .any(|l| l.contains("notes") && l.contains("memory")),
+        "human list must show memory kind: {human}"
+    );
+
+    let out = fx.run(&["cell", "list", "--json"]);
+    assert!(out.status.success());
+    let listed: serde_json::Value = serde_json::from_slice(&out.stdout).expect(/* t */ "json");
+    assert_eq!(listed["cells"], serde_json::json!(["docs", "notes"]));
+    assert_eq!(listed["kinds"]["docs"], "documents");
+    assert_eq!(listed["kinds"]["notes"], "memory");
+}

@@ -2930,7 +2930,9 @@ fn materialize_policy(tx: &rusqlite::Transaction<'_>) -> Result<(), CellError> {
     let watermark: Option<String> = tx
         .query_row("SELECT value FROM meta WHERE key = 'hlc'", [], |r| r.get(0))
         .optional()?;
-    tx.execute_batch("DELETE FROM meta WHERE key IN ('cell_id', 'cell_name', 'policy');")?;
+    tx.execute_batch(
+        "DELETE FROM meta WHERE key IN ('cell_id', 'cell_name', 'cell_kind', 'policy');",
+    )?;
     for op in &all {
         ops::apply_scoped(tx, op, Scope::Full)?;
     }

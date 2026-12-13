@@ -1144,11 +1144,27 @@ fn note_from_body(op: &Op, key: &str) -> Result<Note, CellError> {
 fn apply_init(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
     let cell_id = body_str(op, "cell_id")?;
     let name = body_str(op, "name")?;
+    let kind = match op.body.as_ref().and_then(|b| b.get("cell_kind")) {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let s = v.as_str().ok_or_else(|| {
+                CellError::Invalid(format!("op {}: `cell_kind` must be a string", op.op_id))
+            })?;
+            Some(super::CellKind::parse(s)?)
+        }
+    };
     for (k, v) in [("cell_id", cell_id), ("cell_name", name)] {
         tx.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = ?2",
             rusqlite::params![k, v],
+        )?;
+    }
+    if let Some(kind) = kind {
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('cell_kind', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = ?1",
+            [kind.as_str()],
         )?;
     }
     Ok(Applied::Whole)

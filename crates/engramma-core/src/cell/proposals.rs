@@ -601,6 +601,9 @@ impl Cell {
         note.status = Status::Quarantined;
         note.source = actor.to_string();
 
+        // Enforce cell kind rules before any policy check, embedding, or review.
+        super::check_note_type_for_kind(self.kind()?, note.note_type)?;
+
         // The policy is the first word: a cell nobody opened to proposals
         // (write: off, the default) refuses them on every surface.
         let policy = self.policy_of()?;
@@ -1125,6 +1128,10 @@ impl Cell {
                                 "the edited proposal cannot be a tombstone".into(),
                             ));
                         }
+                        super::check_note_type_for_kind(
+                            super::cell_kind_tx(&inner.conn)?,
+                            e.note_type,
+                        )?;
                     }
                     edited.clone()
                 }

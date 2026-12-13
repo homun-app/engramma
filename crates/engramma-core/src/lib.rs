@@ -20,8 +20,8 @@ pub mod text;
 pub mod vector;
 
 pub use cell::{
-    Cell, DERIVED_RULES, NotePatch, PurgeReport, PutReport, ResolveKeep, VaultFile, VaultView,
-    VerifyReport, Waiting, snapshot_of,
+    Cell, CellKind, DERIVED_RULES, NotePatch, PurgeReport, PutReport, ResolveKeep, VaultFile,
+    VaultView, VerifyReport, Waiting, snapshot_of,
 };
 pub use cell::{EmbedPendingReport, ModelCoverage, ModelRow, ModelState};
 // v0.7.1: the numbers of the app's home — `Cell::overview`'s answer (the

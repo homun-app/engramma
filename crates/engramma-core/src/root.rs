@@ -167,6 +167,37 @@ impl RootCells {
         self.create(&self.path(name), name, actor)
     }
 
+    /// Create a documents cell under the root's judge: `init` carries
+    /// `"kind": "documents"` and asks `scrivi` on the cell, so an actor that
+    /// holds nothing is refused with [`CellError::NotGranted`] and the file is
+    /// not left behind.
+    ///
+    /// # Errors
+    /// As [`Cell::create_documents`]; [`CellError::NotGranted`].
+    pub fn create_documents(
+        &self,
+        path: &Path,
+        name: &str,
+        actor: &str,
+    ) -> Result<Cell, CellError> {
+        Cell::create_with_kind(
+            path,
+            name,
+            actor,
+            crate::cell::CellKind::Documents,
+            Some(Arc::clone(&self.judge)),
+        )
+    }
+
+    /// [`RootCells::create_documents`] on the root's own file of `name`.
+    ///
+    /// # Errors
+    /// As [`RootCells::create_documents`]; [`CellError::Invalid`] for a bad name.
+    pub fn create_documents_name(&self, name: &str, actor: &str) -> Result<Cell, CellError> {
+        self.check(name)?;
+        self.create_documents(&self.path(name), name, actor)
+    }
+
     /// The names of the cells the root holds: the `cells/` folder's
     /// `*.sqlite` that are cells — a compaction snapshot (`x-snap-7`) is
     /// not one.
