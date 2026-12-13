@@ -76,22 +76,90 @@ export function anchorLocation(anchor: AnchorMetaOut | null | undefined): string
   return loc ? loc : null;
 }
 
+/** Maximum character length of the document title shown inside a citation chip. */
+export const CHIP_TITLE_MAX_CHARS = 32;
+
+/** Structured parts of a single-line citation pill chip in Search. */
+export interface CiteChip {
+  /** Shortened document title (<= 32 chars with ellipsis when truncated). */
+  title: string;
+  /** Page (`p. 38`) or format-specific locator (`slide 2`, `Sheet1!A1:C10`), if any. */
+  location: string | null;
+  /** Section title, omitted when absent or redundant with document/locator. */
+  section: string | null;
+  /** Joined single-line label `<title> · <location> · <section>`. */
+  label: string;
+  /** Complete citation (with full document title & section) for `title=` and `aria-label`. */
+  full: string;
+}
+
+/** Shorten a document title to at most `maxChars` characters with `…` on a clean boundary. */
+export function shortenChipTitle(title: string, maxChars = CHIP_TITLE_MAX_CHARS): string {
+  const trimmed = title.trim();
+  const chars = Array.from(trimmed);
+  if (chars.length <= maxChars || maxChars < 2) return trimmed;
+  const limit = maxChars - 1;
+  let cut = limit;
+  const nextIsSpace = /\s/.test(chars[limit] ?? '');
+  if (!nextIsSpace) {
+    let lastSpace = -1;
+    for (let i = limit - 1; i > Math.floor(limit / 2); i -= 1) {
+      if (/\s/.test(chars[i]!)) {
+        lastSpace = i;
+        break;
+      }
+    }
+    if (lastSpace > 0) cut = lastSpace;
+  }
+  const head = chars.slice(0, cut).join('').trimEnd();
+  return `${head}…`;
+}
+
+/**
+ * Build the structured parts of a single-line citation chip:
+ * `<short title> · p. 38 · <section>`, omitting `section` when absent or
+ * redundant, while keeping the full title and citation in `full` for `title=` / `aria-label`.
+ */
+export function citeChip(hit: HitOut): CiteChip {
+  const cite = hit.cite;
+  if (!cite) {
+    const raw = (hit.citation ?? hit.note.title ?? hit.note.id).trim();
+    const short = shortenChipTitle(raw);
+    return { title: short, location: null, section: null, label: short, full: raw };
+  }
+
+  const title = shortenChipTitle(cite.document);
+  const location =
+    cite.page != null
+      ? `p. ${cite.page}`
+      : cite.locator && cite.locator.trim() !== ''
+        ? cite.locator.trim()
+        : null;
+
+  const rawSection = cite.section?.trim() ?? '';
+  const dupDoc = rawSection === cite.document.trim();
+  const dupSheetLocator =
+    location !== null &&
+    (location === rawSection ||
+      location.startsWith(`${rawSection}!`) ||
+      location.startsWith(`'${rawSection}'!`));
+  const section = rawSection !== '' && !dupDoc && !dupSheetLocator ? rawSection : null;
+
+  const parts = [title, location, section].filter((p): p is string => Boolean(p));
+  const label = parts.join(' · ');
+  const full =
+    hit.citation?.trim() ||
+    [cite.document.trim(), location, section].filter((p): p is string => Boolean(p)).join(' · ');
+
+  return { title, location, section, label, full };
+}
+
 /**
  * Format the clickable citation chip label for a passage hit, e.g.
- * `"Contratto Acme.pdf · p. 4"` or `"Budget.xlsx · Sheet1!A1:C10"`.
+ * `"Contratto Acme.pdf · p. 4 · Recesso"` or `"Budget.xlsx · Sheet1!A1:C10"`.
  */
 export function citeChipLabel(hit: HitOut): string {
-  const cite = hit.cite;
-  if (!cite) return hit.citation ?? hit.note.title ?? hit.note.id;
-  const parts: string[] = [cite.document];
-  if (cite.page != null) {
-    parts.push(`p. ${cite.page}`);
-  } else if (cite.locator && cite.locator.trim() !== '') {
-    parts.push(cite.locator.trim());
-  } else if (cite.section && cite.section.trim() !== '' && cite.section.trim() !== cite.document) {
-    parts.push(cite.section.trim());
-  }
-  return parts.join(' · ');
+  return citeChip(hit).label;
 }
 
 /**

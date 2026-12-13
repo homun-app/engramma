@@ -855,7 +855,8 @@ describe('the Search', () => {
     const chip1 = screen.getByRole('link', {
       name: 'Open citation Orion Contract.pdf, p. 4 — Cancellation',
     });
-    expect(chip1.textContent?.trim()).toBe('Orion Contract.pdf · p. 4');
+    expect(chip1.textContent?.trim()).toBe('Orion Contract.pdf · p. 4 · Cancellation');
+    expect(chip1.getAttribute('title')).toBe('Orion Contract.pdf, p. 4 — Cancellation');
     expect(chip1.getAttribute('href')).toBe(`/documents/${docId}?page=4&passage=${p1Id}`);
 
     const chip2 = screen.getByRole('link', {
@@ -867,5 +868,93 @@ describe('the Search', () => {
     await fireEvent.click(chip1);
     expect(window.location.pathname).toBe(`/documents/${docId}`);
     expect(window.location.search).toBe(`?page=4&passage=${p1Id}`);
+  });
+
+  it('citation chip shortens long document titles to 32 chars and keeps full citation in title and aria-label', async () => {
+    comeIn();
+    const docId = noteId(710);
+    const p1Id = noteId(711);
+    const p2Id = noteId(712);
+    const longDoc =
+      'REGOLAMENTO (UE) 2016/679 DEL PARLAMENTO EUROPEO E DEL CONSIGLIO del 27 aprile 2016 relativo alla protezione…';
+    const longSection =
+      'Capo III — Diritti dell’interessato — Sezione 2 — Informazione e accesso ai dati personali';
+    const fullCitation = `${longDoc}, p. 38 — ${longSection}`;
+    const noSectionCitation = `${longDoc}, p. 40`;
+
+    const makePassage = (id: string, body: string): NoteOut => ({
+      ...BIG.search.hits[0]!.note,
+      id,
+      type: 'passage',
+      title: null,
+      body,
+      tags: [],
+      confidence: 'external',
+      source: 'file:gdpr.pdf',
+    });
+
+    stubServer(
+      memory({
+        search: {
+          query: 'accesso',
+          hits: [
+            BIG.search.hits[0]!,
+            {
+              kind: 'passage',
+              cell: 'docs',
+              score: 0.92,
+              note: makePassage(p1Id, 'L’interessato ha il diritto di ottenere conferma.'),
+              cite: {
+                document: longDoc,
+                document_id: docId,
+                page: 38,
+                locator: null,
+                bbox: [0.1, 0.2, 0.9, 0.3],
+                section: longSection,
+              },
+              citation: fullCitation,
+            },
+            {
+              kind: 'passage',
+              cell: 'docs',
+              score: 0.81,
+              note: makePassage(p2Id, 'Nessuna sezione su questa pagina.'),
+              cite: {
+                document: longDoc,
+                document_id: docId,
+                page: 40,
+                locator: null,
+                bbox: [0.1, 0.4, 0.9, 0.5],
+                section: null,
+              },
+              citation: noSectionCitation,
+            },
+          ],
+        },
+      }),
+    );
+
+    render(Search, { query: { q: 'accesso' } });
+
+    const chipWithSection = await screen.findByRole('link', {
+      name: `Open citation ${fullCitation}`,
+    });
+    expect(chipWithSection.getAttribute('title')).toBe(fullCitation);
+    const docSpan = chipWithSection.querySelector('.cite-doc');
+    const locSpan = chipWithSection.querySelector('.cite-loc');
+    const secSpan = chipWithSection.querySelector('.cite-sec');
+    expect(docSpan?.textContent).toBeTruthy();
+    expect(Array.from(docSpan!.textContent!).length).toBeLessThanOrEqual(32);
+    expect(docSpan!.textContent!.endsWith('…')).toBe(true);
+    expect(locSpan?.textContent).toBe('p. 38');
+    expect(secSpan?.textContent).toBe(longSection);
+    expect(chipWithSection.textContent).toBe(`${docSpan!.textContent!} · p. 38 · ${longSection}`);
+
+    const chipWithoutSection = screen.getByRole('link', {
+      name: `Open citation ${noSectionCitation}`,
+    });
+    expect(chipWithoutSection.getAttribute('title')).toBe(noSectionCitation);
+    expect(chipWithoutSection.querySelector('.cite-sec')).toBeNull();
+    expect(chipWithoutSection.textContent).toBe(`${docSpan!.textContent!} · p. 40`);
   });
 });

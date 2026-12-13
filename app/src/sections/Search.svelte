@@ -56,7 +56,7 @@
   import type { components } from '../api/schema';
   import { lang, t, tCount, typeGroup, typeName } from '../i18n';
   import { address, documentAddress, noteAddress } from '../lib/address';
-  import { citeChipLabel, groupPassageHits, stripRelations, type HitOut } from '../lib/documents';
+  import { citeChip, groupPassageHits, stripRelations, type HitOut } from '../lib/documents';
   import {
     entityName,
     islandId,
@@ -83,6 +83,7 @@
   /** How far a walk goes at most: the server's cap. */
   const FARTHEST = 3;
   const DAY = 86_400_000;
+  const CITE_SEP = ' · ';
 
   let { query }: { query: PageProps['query'] } = $props();
 
@@ -539,18 +540,17 @@
                   </summary>
                   <ul class="doc-passages">
                     {#each group.hits as hit (hit.note.id)}
-                      {@const chipText = citeChipLabel(hit)}
+                      {@const chip = citeChip(hit)}
                       <li class="passage-hit">
                         <div class="passage-hit-head">
                           <a
                             class="citation"
                             href={passageHref(hit)}
                             onclick={navigate}
-                            aria-label={t('search.passages.open', { citation: hit.citation ?? chipText })}
+                            title={chip.full}
+                            aria-label={t('search.passages.open', { citation: chip.full })}
                             dir="auto"
-                          >
-                            {chipText}
-                          </a>
+                          ><span class="cite-doc">{chip.title}</span>{#if chip.location}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-loc">{chip.location}</span>{/if}{#if chip.section}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-sec">{chip.section}</span>{/if}</a>
                           <span class="passage-score" title={t('search.score')}>{formatScore(hit.score)}</span>
                         </div>
                         <p class="passage-excerpt" dir="auto">{stripRelations(hit.note.body)}</p>
@@ -817,20 +817,49 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    min-width: 0;
   }
   .citation {
     display: inline-flex;
     align-items: center;
+    min-width: 0;
     max-width: 100%;
-    padding: 2px 9px;
+    height: 24px;
+    box-sizing: border-box;
+    padding: 0 9px;
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
     background: var(--accent-soft);
     color: var(--link);
     font-size: 12px;
     font-weight: 500;
+    line-height: 1;
     text-decoration: none;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .cite-doc {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cite-sep {
+    flex: 0 0 auto;
+    white-space: pre;
+  }
+  .cite-loc {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .cite-sec {
+    flex: 0 1000 auto;
+    min-width: 0;
+    max-width: 36ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .citation:hover {
     border-color: var(--blue);

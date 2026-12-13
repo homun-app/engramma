@@ -3,11 +3,14 @@
 import { describe, expect, it } from 'vitest';
 import { BIG, noteId } from './fixtures';
 import {
+  CHIP_TITLE_MAX_CHARS,
   anchorLocation,
   boxesForPage,
+  citeChip,
   citeChipLabel,
   formatBytes,
   groupPassageHits,
+  shortenChipTitle,
   stripRelations,
   type HitOut,
   type PassageOut,
@@ -62,7 +65,39 @@ describe('documents helpers', () => {
       },
       citation: 'Orion Contract.pdf, p. 4 — Cancellation',
     };
-    expect(citeChipLabel(pdfHit)).toBe('Orion Contract.pdf · p. 4');
+    expect(citeChipLabel(pdfHit)).toBe('Orion Contract.pdf · p. 4 · Cancellation');
+
+    const pdfNoSection: HitOut = {
+      ...pdfHit,
+      cite: { ...pdfHit.cite!, section: null },
+      citation: 'Orion Contract.pdf, p. 4',
+    };
+    expect(citeChipLabel(pdfNoSection)).toBe('Orion Contract.pdf · p. 4');
+
+    const longDocTitle =
+      'REGOLAMENTO (UE) 2016/679 DEL PARLAMENTO EUROPEO E DEL CONSIGLIO del 27 aprile 2016 relativo alla protezione delle…';
+    const longSection =
+      'Capo III — Diritti dell’interessato — Sezione 2 — Informazione e accesso ai dati personali';
+    const longHit: HitOut = {
+      ...pdfHit,
+      cite: {
+        document: longDocTitle,
+        document_id: noteId(702),
+        page: 38,
+        locator: null,
+        bbox: null,
+        section: longSection,
+      },
+      citation: `${longDocTitle}, p. 38 — ${longSection}`,
+    };
+    const chip = citeChip(longHit);
+    expect(Array.from(chip.title).length).toBeLessThanOrEqual(CHIP_TITLE_MAX_CHARS);
+    expect(chip.title.endsWith('…')).toBe(true);
+    expect(chip.location).toBe('p. 38');
+    expect(chip.section).toBe(longSection);
+    expect(chip.label).toBe(`${chip.title} · p. 38 · ${longSection}`);
+    expect(chip.full).toBe(longHit.citation);
+    expect(shortenChipTitle('Exactly thirty-two characters ok')).toBe('Exactly thirty-two characters ok');
 
     const xlsxHit: HitOut = {
       ...pdfHit,
