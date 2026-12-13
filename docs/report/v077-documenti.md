@@ -133,3 +133,179 @@ Tutte pure Rust, senza librerie C/native, verificate con `cargo deny check` senz
 
 - Nessun difetto aperto nella TAPPA 3.
 - Nota per la TAPPA 4: la fusione multi-cella unisce gli `score` normalizzati `[0, 1]` di ogni cella (con spareggio per `raw_score` decrescente), esattamente come specificato; la ricerca dell'app (`/api/v1/cells/{cell}/search`) userà la stessa regola nella TAPPA 4.
+
+---
+
+## TAPPA 4 — l'app: Documenti e il visore
+
+### Commit
+
+- `cc7f005` `feat(serve): serve documents cells, document routes, and merged search`
+- `8c6f038` `feat(app): add Documents section, PDF viewer, and search citation chips`
+- `9780fa2` `docs: document documents cells, CLI, MCP citations, serve routes, and app`
+
+### Cosa cambia
+
+- **`engramma serve` (`crates/engramma-cli/src/serve/`):**
+  - `State` serve ora la cella primaria (`--cell`) **e** ogni cella `CellKind::Documents` della radice (aperta e tenuta in cache su richiesta; qualsiasi altro nome, incluse altre celle di memoria, resta `404 no such cell`). `GET /api/v1/capabilities` espone la sezione `"documents"` e `documents_cells`.
+  - Aggiunte le cinque rotte di classe `person` in `serve/api/documents.rs` (tutte dichiarate in OpenAPI 3.1 e in `CLASSES`; rigenerati `app/openapi.json` e `app/src/api/schema.d.ts`):
+    - `GET /api/v1/cells/{cell}/documents` (elenco via `docs::ingest::list_documents`);
+    - `POST /api/v1/cells/{cell}/documents`: accetta `application/octet-stream` con `X-Engramma-Filename` (streaming su file temporaneo con limite di corpo **200 MiB** applicato solo a questa rotta, `413 PAYLOAD_TOO_LARGE` oltre soglia; le altre rotte tengono i 2 MiB di Axum) oppure JSON `{"url": "…"}`. Riusa `docs::ingest::add_local_file` / `add_url` (`read_isolated` nel processo figlio, mai parsing in `serve`), crea `docs` se assente al primo caricamento, e calcola i vettori dei passaggi in background tramite `serve/embed.rs` (`schedule_cell`).
+    - `GET /api/v1/cells/{cell}/documents/{id}` (documento + passaggi ordinati + `original_shared` per l'anteprima di `Forget`);
+    - `GET /api/v1/cells/{cell}/documents/{id}/original` (byte dell'originale con `Content-Type` canonico, `Content-Security-Policy: sandbox` preservata dal middleware `fence`, e `X-Content-Type-Options: nosniff`; `404 original not on this device` se il blob manca);
+    - `DELETE /api/v1/cells/{cell}/documents/{id}` (purge documento + passaggi + GC cross-cella dei blob via `docs::ingest::forget_preview` / `forget_document`).
+  - `GET /api/v1/cells/{cell}/search` unisce la cella di memoria primaria con ogni cella di documenti della radice (stessa regola del Compito 3.3), restituendo `kind`, `cell`, `cite` e `citation` sui passaggi.
+- **App (`app/`):**
+  - Nuova sezione **Documents** (`/documents`) nella barra accanto a Search e Queue e visore `/documents/:id` (`within: 'documents'`), con tutte le stringhe in inglese e italiano (`en.json`, `it.json`).
+  - `Documents.svelte`: elenco con titolo, tipo, pagine, passaggi, data e icona «Original not on this device» quando il blob manca; aggiunta via trascinamento di uno o più file, selettore file o URL, elaborata **un elemento alla volta** con stato visibile (in attesa, lettura, pagine/passaggi creati, pagine che aspettano l'OCR).
+  - `DocumentViewer.svelte` + `PdfViewer.svelte`: a sinistra PDF reso con `pdfjs-dist` (worker self-hosted servito da `serve` via asset Vite, nessun CDN) e riquadri dei passaggi disegnati in `<svg viewBox="0 0 1 1">` senza alcun `style=` inline; per Office/HTML link per scaricare l'originale; a destra i passaggi in ordine di lettura con sincronizzazione bidirezionale clic ↔ pagina/riquadro e «Forget this document» con anteprima allineata alla CLI.
+  - `Search.svelte`: i passaggi restano fuori dalla mappa della memoria e vengono raggruppati per documento («N passages from …», gruppo apribile) con chip citazione cliccabile («Contratto Orion.pdf · p. 4») che apre `/documents/{id}?page=…&passage=…`.
+- **Documentazione:** aggiornati `docs/cli.md`, `docs/mcp.md`, `docs/serve.md`, `docs/DESIGN.md` (§§ 3, 4, 12), `README.md` («Your documents») e `CHANGELOG.md` (`### Added` sotto `[Unreleased]`, mantenendo `sync-rules: 14`).
+
+### Dipendenze nuove
+
+- App: **`pdfjs-dist` `6.5.438`** — **Apache-2.0** (unica dipendenza nuova dell'app; chunk `pdf-*.js` caricato on-demand e worker `pdf.worker.min-*.mjs` integrato nel binario da `build.rs`, zero CDN).
+- Rust: nessuna dipendenza nuova in TAPPA 4.
+
+### Scelte fatte dove la spec lasciava spazio
+
+1. **CSP immutata e compatibilità PDF.js:** `serve/mod.rs` mantiene identica la CSP chiusa dell'app (solo le risposte che impostano esplicitamente una CSP propria, cioè `/original` con `sandbox`, la conservano). `PdfViewer.svelte` apre i PDF con `disableFontFace: true`, `useWasm: false`, `useWorkerFetch: false` e worker same-origin `pdf.worker.min.mjs?url` (nessuna iniezione `<style>`/`@font-face`, nessun `eval`, nessun `.wasm` né CDN); i riquadri sovrapposti usano `<svg viewBox="0 0 1 1">` senza attributi `style=`, superando tutte le verifiche di `tests/app_ui.rs` con `ENGRAMMA_REQUIRE_APP_UI=1`.
+2. **Guardie di sicurezza su `POST /documents`:** aggiunto l'estrattore `PersonUpload` in `serve/session.rs` con le stesse guardie di `Person` (cookie di sessione, `Origin` same-origin su loopback, `X-Engramma-CSRF`) accettando esclusivamente `application/json` o `application/octet-stream` (ogni altro `Content-Type`, come `text/plain`, resta `403`).
+3. **Auto-creazione di `docs` al primo caricamento:** `POST /api/v1/cells/docs/documents` crea `docs` come `CellKind::Documents` se assente (coerente con `engramma docs add`), mentre ogni altro nome inesistente o di memoria resta `404 no such cell`; `CapabilitiesOut.documents_cells` permette all'app di mostrare subito lo stato vuoto senza generare 404.
+4. **Anteprima di `Forget` senza round-trip aggiuntivo:** `GET /api/v1/cells/{cell}/documents/{id}` include `original_shared: bool` (calcolato con `ingest::is_blob_referenced_elsewhere`), così il pannello «Forget this document» mostra subito lo stesso esito della CLI (passaggi da purgare + rimozione o conservazione del blob su disco).
+5. **Embedding in background sulle celle di documenti:** `BackgroundEmbed::schedule_cell` registra il modello configurato su una cella `Documents` ancora priva di modelli e calcola i vettori dei passaggi in background, preservando lo zero-RAM a riposo delle celle di memoria senza modello.
+
+### Verifica
+
+- `app/`:
+  - `nice -n 19 npm run check` — ok (386 file, 0 errori, 0 warning)
+  - `nice -n 19 npm run lint` — ok (`svelte-check` + `eslint . --max-warnings 0`, 0 errori, 0 warning)
+  - `nice -n 19 npm test` — ok (**50 file, 539 test passati, 0 falliti**)
+  - `nice -n 19 npm run build` — ok (`dist/index.html`, `pdf.worker.min-*.mjs`, `index-*.css`, `index-*.js`, `pdf-*.js`)
+- Workspace Rust:
+  - `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo fmt --all --check` — ok
+  - `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo clippy --all-targets --locked -- -D warnings` — ok (0 warning)
+  - `ENGRAMMA_REQUIRE_APP_UI=1 CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo test --workspace --locked -- --test-threads=2` — ok (**124 suite, 1 453 passati, 0 falliti, 16 ignorati**, incluse tutte le 10 prove di `tests/app_ui.rs` con UI integrata nel binario)
+- Pulizia disco (`docs/fasi.md` § 7): `CARGO_TARGET_DIR="$PWD/target" cargo sweep --maxsize 15GB .` — `du -sh target`: `26G` → `17G`; `df -h /`: `18Gi` → `23Gi` disponibili (oltre a 22,08 GiB liberati prima della corsa finale di `cargo test`).
+
+### Trascrizione della prova reale (radice temporanea, senza colori)
+
+Prova eseguita con il binario compilato (`target/debug/engramma`), radice temporanea `--root $ROOT`, modello `granite-embedding-97m-multilingual-r2`, PDF a due colonne del banco `v077a` (`qst-2024.acl-long.1.pdf`, ACL 2024), un `.docx` sintetico (`orion-handbook.docx`) e un URL servito in locale su `127.0.0.1`:
+
+```text
+$ engramma --root $ROOT docs add qst-2024.acl-long.1.pdf orion-handbook.docx http://127.0.0.1:50533/orion-release-notes.html
+created documents cell: docs
+added: qst-2024.acl-long.1.pdf (WZ7AZ50J) — 17 pages, 67 passages
+added: orion-handbook.docx (EFXGFRQ7) — 1 passage
+added: Orion Lab Release Notes (5MFEDMDH) — 1 passage
+embedded: 72 (pending: 0)
+
+$ engramma --root $ROOT docs list
+5MFEDMDH  html     -    1 passages  2026-12-13     285 B  Orion Lab Release Notes
+EFXGFRQ7  docx     -    1 passages  2026-12-13    1.4 KB  orion-handbook.docx
+WZ7AZ50J  pdf    17p   67 passages  2026-12-13  671.6 KB  qst-2024.acl-long.1.pdf
+
+$ engramma --root $ROOT search --k 2 "cutting GPU memory consumption when adapting quantized large language models with a lightweight side network"
+1. [passage] qst-2024.acl-long.1.pdf, p. 2 — Quantized Large Language Models (TQN9RC2R)
+   cell: docs
+   citation: qst-2024.acl-long.1.pdf, p. 2 — Quantized Large Language Models
+   activations, which can be particularly large when using a large batch size for finetuning. As a result, QLoRA only supports small-batch training (e.g. a batch size of 1), and finetuning a 65B LLM…
+   score 1.0000 (raw 0.4305)
+   lists: text, vector, graph
+   terms: gpu, memori, larg, languag, model, side, network
+   BM25 rank: 4
+   semantic rank: 10
+   graph rank: 4
+   cosine: 0.8703
+   support: strong
+   winning chunk: 0
+   via: [[note:01M9RMTACCH7CN8GD3XX2PR6AK]] -part_of-> [[qst-2024.acl-long.1.pdf]] -part_of-> (note TQN9RC2R)
+   graph weight: 0.35 (gap 0.02, lists disagreeing)
+   validity: always → now
+   source: file:qst-2024.acl-long.1.pdf
+
+2. [passage] qst-2024.acl-long.1.pdf, pp. 3–4 — Quantized Large Language Models (TQN9RC2Y)
+   cell: docs
+   citation: qst-2024.acl-long.1.pdf, pp. 3–4 — Quantized Large Language Models
+   Recently, QLoRA (Dettmers et al., 2023) quantizes the LLM to 4-bit and then adds LoRA to finetune the quantized LLM. QLoRA significantly reduces the memory footprint of weights and optimizer states…
+   score 0.9493 (raw 0.4086)
+   lists: text, vector, graph
+   terms: memori, quantiz, larg, model, side, network
+   BM25 rank: 8
+   semantic rank: 4
+   graph rank: 42
+   cosine: 0.8876
+   support: strong
+   winning chunk: 0
+   via: [[note:01M9RMTACCH7CN8GD3XX2PR6AK]] -part_of-> [[qst-2024.acl-long.1.pdf]] -part_of-> (note TQN9RC2Y)
+   graph weight: 0.35 (gap 0.02, lists disagreeing)
+   validity: always → now
+   source: file:qst-2024.acl-long.1.pdf
+
+$ python3 mcp_search_stdio.py --root $ROOT "cutting GPU memory consumption when adapting quantized large language models with a lightweight side network"
+{
+  "mode": "hybrid",
+  "hits": [
+    {
+      "kind": "passage",
+      "cell": "docs",
+      "score": 1.0,
+      "cite": {
+        "document": "qst-2024.acl-long.1.pdf",
+        "document_id": "01M9RMTAC42B85QB8VWZ7AZ50J",
+        "page": 2,
+        "locator": null,
+        "bbox": [
+          0.1185000017285347,
+          0.38940000534057617,
+          0.4885999858379364,
+          0.6427000164985657
+        ],
+        "section": "Quantized Large Language Models"
+      },
+      "citation": "qst-2024.acl-long.1.pdf, p. 2 — Quantized Large Language Models"
+    },
+    {
+      "kind": "passage",
+      "cell": "docs",
+      "score": 0.9493,
+      "cite": {
+        "document": "qst-2024.acl-long.1.pdf",
+        "document_id": "01M9RMTAC42B85QB8VWZ7AZ50J",
+        "page": 3,
+        "locator": null,
+        "bbox": [
+          0.513700008392334,
+          0.7649999856948853,
+          0.883899986743927,
+          0.9187999963760376
+        ],
+        "section": "Quantized Large Language Models"
+      },
+      "citation": "qst-2024.acl-long.1.pdf, pp. 3–4 — Quantized Large Language Models"
+    }
+  ]
+}
+
+$ ls -1 $ROOT/blobs/
+34720a6fc8fdb3bd8d6cc35f2ceb5776e1051df483b2e2401e74b5a6780bcbc3
+7830affc8be026f99c9e0d6a70612fb0b58e432d81c3b871f84451a580c11a0b
+d740a23c4ad6a688769ba8155b12f26af226d10f4b6e4622fde7d07aa9b7eb2f
+
+$ engramma --root $ROOT docs forget EFXGFRQ7
+about to forget "orion-handbook.docx" (EFXGFRQ7) for good:
+  the document and 1 passage (with their vectors and log payloads) will be purged.
+  original blob 7830affc8be0 (1.4 KB) will be deleted from disk.
+proceed? [y/N] y
+forgotten: orion-handbook.docx (EFXGFRQ7) — 1 passage purged, original blob removed
+
+$ ls -1 $ROOT/blobs/
+34720a6fc8fdb3bd8d6cc35f2ceb5776e1051df483b2e2401e74b5a6780bcbc3
+d740a23c4ad6a688769ba8155b12f26af226d10f4b6e4622fde7d07aa9b7eb2f
+```
+
+### Difetti trovati / note aperte
+
+- Nessun difetto aperto nella TAPPA 4.
+- Nota (coerente con il design della tappa 1): la ricerca di `engramma serve` (`/api/v1/cells/{cell}/search`) resta testuale+grafo (come prima della TAPPA 4) per non caricare il modello ONNX sulle letture HTTP; i vettori dei passaggi vengono calcolati in background da `serve/embed.rs` e sono subito usati da `engramma search` e MCP `memory_search`.
+- Rimandato alle tappe successive del design: sincronizzazione dei blob fra dispositivi, OCR delle pagine senza testo, correzione in linea dei passaggi ed estrazione guidata dei fatti.
