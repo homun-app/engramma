@@ -6,10 +6,10 @@
 <script lang="ts">
   import { icons, type IconName } from '../icons';
 
-  let { name }: { name: IconName } = $props();
+  let { name, size = 'md' }: { name: IconName; size?: 'sm' | 'md' } = $props();
 </script>
 
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+<svg class="icon" class:sm={size === 'sm'} viewBox="0 0 24 24" aria-hidden="true">
   <path d={icons[name]} />
 </svg>
 
@@ -22,5 +22,11 @@
     stroke-width: 1.75;
     stroke-linecap: round;
     stroke-linejoin: round;
+    flex-shrink: 0;
+  }
+  .icon.sm {
+    width: 14px;
+    height: 14px;
+    stroke-width: 1.9;
   }
 </style>

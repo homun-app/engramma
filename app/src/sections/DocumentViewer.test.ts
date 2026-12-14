@@ -5,11 +5,12 @@
 // bidirectionally between passages and PDF boxes, offers a download link for
 // non-PDF formats, and previews + executes "Forget this document".
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { docsCellPath } from '../api/cell';
 import { paths } from '../api/paths';
+import { setLang } from '../i18n';
 import { noteId } from '../lib/fixtures';
 import { router } from '../router.svelte';
 import { session } from '../session.svelte';
@@ -85,6 +86,7 @@ describe('the Document Viewer', () => {
     session.capabilities = null;
     session.error = null;
     router.go('/');
+    setLang('en');
   });
 
   it('lights the selected passage bounding box on the requested PDF page and syncs clicks both ways', async () => {
@@ -126,6 +128,8 @@ describe('the Document Viewer', () => {
                 extra: [],
               },
               text: 'Orion energy agreement between Claudio and Gaia.',
+              corrected: false,
+              has_history: false,
             },
             {
               id: p2Id,
@@ -136,6 +140,8 @@ describe('the Document Viewer', () => {
                 extra: [],
               },
               text: 'Thirty days written notice is required to cancel.',
+              corrected: false,
+              has_history: false,
             },
             {
               id: p3Id,
@@ -146,6 +152,8 @@ describe('the Document Viewer', () => {
                 extra: [],
               },
               text: 'Automatic renewal applies each January.',
+              corrected: false,
+              has_history: false,
             },
           ],
           original_shared: false,
@@ -267,6 +275,8 @@ describe('the Document Viewer', () => {
                 section: 'Summary',
                 anchor: { primary: { page: null, bbox: null, locator: null, order: 0 }, extra: [] },
                 text: 'First Word passage.',
+                corrected: false,
+                has_history: false,
               },
               {
                 id: noteId(822),
@@ -274,6 +284,8 @@ describe('the Document Viewer', () => {
                 section: 'Details',
                 anchor: { primary: { page: null, bbox: null, locator: null, order: 1 }, extra: [] },
                 text: 'Second Word passage.',
+                corrected: false,
+                has_history: false,
               },
             ],
             original_shared: false,
@@ -340,5 +352,365 @@ describe('the Document Viewer', () => {
     render(DocumentViewer, { params: { id: docId }, query: {} });
     expect(await screen.findByRole('heading', { level: 2, name: shortTitle })).toBeTruthy();
     expect(screen.getByText(fullTitle)).toBeTruthy();
+  });
+
+  /** A document with two passages, its detail mutable through a `current` holder the test updates between reads. */
+  function correctableDocument(docId: string, p1Id: string, p2Id: string): { current: Record<string, unknown> } {
+    const current: { current: Record<string, unknown> } = { current: {} };
+    current.current = {
+      cell: 'docs',
+      document: {
+        id: docId,
+        title: 'Orion Agreement',
+        source: 'file:orion-agreement.pdf',
+        mime: 'application/pdf',
+        kind: 'pdf',
+        hash: 'c'.repeat(64),
+        size: MINIMAL_PDF.byteLength,
+        pages: 2,
+        passages: 2,
+        created_at: '2026-12-12T09:00:00Z',
+        reader: 'pdf-text@1',
+        added_from: 'file',
+        pages_without_text: [],
+        original_present: true,
+        full_title: null,
+      },
+      summary: 'Pages: 2\nPassages: 2',
+      passages: [
+        {
+          id: p1Id,
+          order: 0,
+          section: 'Notice',
+          anchor: { primary: { page: 1, bbox: [0.1, 0.12, 0.9, 0.25], locator: null, order: 0 }, extra: [] },
+          text: 'The agreement was signed in 2016.',
+          corrected: false,
+          has_history: false,
+        },
+        {
+          id: p2Id,
+          order: 1,
+          section: 'Renewal',
+          anchor: { primary: { page: 2, bbox: [0.1, 0.2, 0.9, 0.36], locator: null, order: 1 }, extra: [] },
+          text: 'Renewal is automatic each January.',
+          corrected: false,
+          has_history: false,
+        },
+      ],
+      original_shared: false,
+    };
+    return current;
+  }
+
+  it('corrects a passage in place: the editor opens with the focus and the original lit, Esc cancels, saving marks it «Corrected by you»', async () => {
+    comeIn();
+    const docId = noteId(830);
+    const p1Id = noteId(831);
+    const p2Id = noteId(832);
+    const doc = correctableDocument(docId, p1Id, p2Id);
+    let puts = 0;
+
+    stubServer([
+      [
+        docsCellPath('docs', paths.document, { id: docId }),
+        () => structuredClone(doc.current),
+      ],
+      [
+        docsCellPath('docs', paths.documentOriginal, { id: docId }),
+        () =>
+          new Response(MINIMAL_PDF, {
+            status: 200,
+            headers: { 'Content-Type': 'application/pdf', 'Content-Security-Policy': 'sandbox' },
+          }),
+      ],
+      [
+        docsCellPath('docs', paths.documentPassage, { id: docId, pid: p1Id }),
+        (call) => {
+          puts += 1;
+          expect(call.method).toBe('PUT');
+          expect(call.body).toEqual({ body: 'The agreement was signed in 2018.' });
+          const passages = (doc.current.passages as Record<string, unknown>[]).map((p) =>
+            p.id === p1Id
+              ? { ...p, text: 'The agreement was signed in 2018.', corrected: true, has_history: true }
+              : p,
+          );
+          doc.current = { ...doc.current, passages };
+          return {
+            unchanged: false,
+            passage: passages[0],
+            note: { id: p1Id, type: 'passage', title: null, body: 'The agreement was signed in 2018.', tags: [], source: 'file:x', confidence: 'external', status: 'active', supersedes: [], created_at: '2026-12-12T09:00:00Z', updated_at: '2026-12-12T09:00:00Z', x: [] },
+          };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+
+    render(DocumentViewer, { params: { id: docId }, query: {} });
+
+    // The passage is shown read-only, without the badge, and with its «Correct» way.
+    expect(await screen.findByText('The agreement was signed in 2016.')).toBeTruthy();
+    expect(screen.queryByText('Corrected by you')).toBeNull();
+    const correct = screen.getByRole('button', { name: 'Correct passage 1' });
+    expect(correct.getAttribute('title')).toBe('Correct');
+    expect(screen.queryByRole('textbox')).toBeNull();
+
+    // Opening the editor: the textarea holds the current text and takes the focus; the passage stays selected (the original is lit on the left).
+    await fireEvent.click(correct);
+    const editor = (await screen.findByRole('textbox', { name: 'Corrected text of the passage' })) as HTMLTextAreaElement;
+    expect(editor.value).toBe('The agreement was signed in 2016.');
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    const item = document.querySelector<HTMLLIElement>(`li[data-passage="${p1Id}"]`)!;
+    expect(item.classList.contains('selected')).toBe(true);
+    expect(item.classList.contains('editing')).toBe(true);
+    expect(document.querySelector<SVGRectElement>(`rect[data-passage="${p1Id}"]`)?.dataset.active).toBe('true');
+    expect(screen.getByText('⌘/Ctrl+Enter saves, Esc cancels.')).toBeTruthy();
+    expect(puts).toBe(0);
+
+    // Escape cancels: nothing is sent, the way to correct is back and takes the focus.
+    await fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(puts).toBe(0);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Correct passage 1' })));
+    expect(screen.getByText('The agreement was signed in 2016.')).toBeTruthy();
+
+    // Reopen, edit, and save with Cmd+Enter: the PUT carries the new body, the passage shows the corrected text and the badge.
+    await fireEvent.click(screen.getByRole('button', { name: 'Correct passage 1' }));
+    const editor2 = (await screen.findByRole('textbox', { name: 'Corrected text of the passage' })) as HTMLTextAreaElement;
+    await fireEvent.input(editor2, { target: { value: 'The agreement was signed in 2018.' } });
+    await fireEvent.keyDown(editor2, { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(puts).toBe(1));
+    expect(await screen.findByText('The agreement was signed in 2018.')).toBeTruthy();
+    expect(screen.queryByText('The agreement was signed in 2016.')).toBeNull();
+    expect(screen.getByText('Corrected by you')).toBeTruthy();
+    // the editor is gone, and the focus is back on the way of the passage
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Correct passage 1' })));
+    // and the way to the story is there, since the passage has a history now
+    expect(screen.getByRole('button', { name: 'History' })).toBeTruthy();
+  });
+
+  it('a correction the server refuses is said beside the editor, which stays open', async () => {
+    comeIn();
+    const docId = noteId(835);
+    const p1Id = noteId(836);
+    const p2Id = noteId(837);
+    const doc = correctableDocument(docId, p1Id, p2Id);
+
+    stubServer([
+      [docsCellPath('docs', paths.document, { id: docId }), () => structuredClone(doc.current)],
+      [
+        docsCellPath('docs', paths.documentPassage, { id: docId, pid: p1Id }),
+        () =>
+          new Response(
+            JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'the corrected text is too long: about 900 tokens, at most 800' } }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+
+    render(DocumentViewer, { params: { id: docId }, query: {} });
+    await screen.findByText('The agreement was signed in 2016.');
+    await fireEvent.click(screen.getByRole('button', { name: 'Correct passage 1' }));
+    const editor = (await screen.findByRole('textbox', { name: 'Corrected text of the passage' })) as HTMLTextAreaElement;
+    await fireEvent.input(editor, { target: { value: 'Far too long.' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save correction' }));
+
+    // the server's words, in English, as an alert inside the passage being corrected; the editor stays, with its text
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toBe('the corrected text is too long: about 900 tokens, at most 800');
+    expect(said.getAttribute('lang')).toBe('en');
+    const kept = screen.getByRole('textbox', { name: 'Corrected text of the passage' }) as HTMLTextAreaElement;
+    expect(kept.value).toBe('Far too long.');
+    expect(kept).toBe(editor);
+    // the passage is still the selected one: its original stays lit on the left
+    expect(document.querySelector<HTMLLIElement>(`li[data-passage="${p1Id}"]`)?.classList.contains('editing')).toBe(true);
+    expect(document.querySelector<SVGRectElement>(`rect[data-passage="${p1Id}"]`)?.dataset.active).toBe('true');
+    expect(screen.queryByText('Corrected by you')).toBeNull();
+  });
+
+  it('«History» opens the versions of the passage and restores one through the story every note has', async () => {
+    comeIn();
+    const docId = noteId(840);
+    const p1Id = noteId(841);
+    const p2Id = noteId(842);
+    const doc = correctableDocument(docId, p1Id, p2Id);
+    // the passage was corrected once: its text is the 2018 one and version 1 holds the 2016 text
+    doc.current = {
+      ...doc.current,
+      passages: (doc.current.passages as Record<string, unknown>[]).map((p) =>
+        p.id === p1Id ? { ...p, text: 'The agreement was signed in 2018.', corrected: true, has_history: true } : p,
+      ),
+    };
+    const noteOf = (body: string) => ({
+      id: p1Id,
+      type: 'passage',
+      title: null,
+      body: `${body}\n\n## Relations\n- part_of:: [[Orion Agreement]]\n`,
+      tags: [],
+      source: 'file:orion-agreement.pdf',
+      confidence: 'external',
+      status: 'active',
+      supersedes: [],
+      created_at: '2026-12-12T09:00:00Z',
+      updated_at: '2026-12-12T09:00:00Z',
+      x: [],
+    });
+    const story: Record<string, unknown> = {
+      superseded_by: null,
+      history: [{ version: 1, op_id: noteId(850), note: noteOf('The agreement was signed in 2016.') }],
+      note: noteOf('The agreement was signed in 2018.'),
+    };
+    let restores = 0;
+
+    stubServer([
+      [docsCellPath('docs', paths.document, { id: docId }), () => structuredClone(doc.current)],
+      [
+        docsCellPath('docs', paths.note, { id: p1Id }),
+        () =>
+          restores === 0
+            ? structuredClone(story)
+            : {
+                superseded_by: null,
+                history: [
+                  { version: 1, op_id: noteId(850), note: noteOf('The agreement was signed in 2016.') },
+                  { version: 2, op_id: noteId(851), note: noteOf('The agreement was signed in 2018.') },
+                ],
+                note: noteOf('The agreement was signed in 2016.'),
+              },
+      ],
+      [
+        docsCellPath('docs', paths.restore, { id: p1Id }),
+        (call) => {
+          restores += 1;
+          expect(call.method).toBe('POST');
+          expect(call.body).toEqual({ version: 1 });
+          // the restore brings the read text back: the passage is no longer corrected
+          doc.current = {
+            ...doc.current,
+            passages: (doc.current.passages as Record<string, unknown>[]).map((p) =>
+              p.id === p1Id ? { ...p, text: 'The agreement was signed in 2016.', corrected: false, has_history: true } : p,
+            ),
+          };
+          return { ok: p1Id };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+
+    render(DocumentViewer, { params: { id: docId }, query: {} });
+    expect(await screen.findByText('Corrected by you')).toBeTruthy();
+    // no version is asked for until the story is opened
+    expect(screen.queryByRole('button', { name: 'Restore this version' })).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    // the story of the passage: its version before, with the READ text (without the `## Relations` block)
+    const way = await screen.findByRole('button', { name: 'Restore this version' });
+    expect(screen.getByText('Version 1')).toBeTruthy();
+    expect(screen.getByText('The agreement was signed in 2016.', { selector: '.version .text' })).toBeTruthy();
+    expect(screen.queryByText(/## Relations/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Hide history' }).getAttribute('aria-expanded')).toBe('true');
+
+    // one click asks first; the confirmation sends the version to the restore path under the document's cell
+    await fireEvent.click(way);
+    expect(await screen.findByText('Bring back version 1?')).toBeTruthy();
+    expect(restores).toBe(0);
+    await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(restores).toBe(1));
+    // the page is read again: the read text is back, the badge is gone, and the story says what came back
+    expect(await screen.findByText('Version 1 is back.')).toBeTruthy();
+    expect(screen.getAllByText('The agreement was signed in 2016.').length).toBeGreaterThan(0);
+    expect(within(document.querySelector('li[data-passage="' + p1Id + '"] .passage-body') as HTMLElement).getByText('The agreement was signed in 2016.')).toBeTruthy();
+    expect(screen.queryByText('Corrected by you')).toBeNull();
+  });
+
+  it('renames the document in place: Esc cancels and gives the focus back, saving shows the new title', async () => {
+    comeIn();
+    const docId = noteId(860);
+    const p1Id = noteId(861);
+    const p2Id = noteId(862);
+    const doc = correctableDocument(docId, p1Id, p2Id);
+    let patches = 0;
+
+    stubServer([
+      [
+        docsCellPath('docs', paths.document, { id: docId }),
+        (call) => {
+          if (call.method !== 'PATCH') return structuredClone(doc.current);
+          patches += 1;
+          expect(call.body).toEqual({ title: 'Orion Agreement 2018' });
+          const document = { ...(doc.current.document as Record<string, unknown>), title: 'Orion Agreement 2018' };
+          doc.current = { ...doc.current, document };
+          return { unchanged: false, document, note: { id: docId, type: 'document', title: 'Orion Agreement 2018', body: '', tags: [], source: 'file:x', confidence: 'external', status: 'active', supersedes: [], created_at: '2026-12-12T09:00:00Z', updated_at: '2026-12-12T09:00:00Z', x: [] } };
+        },
+      ],
+      ...memory(),
+    ]);
+    await api.start();
+
+    render(DocumentViewer, { params: { id: docId }, query: {} });
+    expect(await screen.findByRole('heading', { level: 2, name: 'Orion Agreement' })).toBeTruthy();
+
+    // the pencil beside the title opens the editor, which takes the focus with its text selected
+    const pencil = screen.getByRole('button', { name: 'Rename document' });
+    await fireEvent.click(pencil);
+    const input = (await screen.findByRole('textbox', { name: 'Document title' })) as HTMLInputElement;
+    expect(input.value).toBe('Orion Agreement');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(patches).toBe(0);
+
+    // Escape cancels: the pencil takes the focus back
+    await fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Document title' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename document' })));
+    expect(patches).toBe(0);
+
+    // Reopen, change the title, save: the PATCH carries it, and the heading is the new title
+    await fireEvent.click(screen.getByRole('button', { name: 'Rename document' }));
+    const input2 = (await screen.findByRole('textbox', { name: 'Document title' })) as HTMLInputElement;
+    await fireEvent.input(input2, { target: { value: 'Orion Agreement 2018' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save title' }));
+    await waitFor(() => expect(patches).toBe(1));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Orion Agreement 2018' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Document title' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename document' })));
+  });
+
+  it('in Italian the ways of a correction and of a rename speak Italian', async () => {
+    comeIn();
+    const docId = noteId(870);
+    const p1Id = noteId(871);
+    const p2Id = noteId(872);
+    const doc = correctableDocument(docId, p1Id, p2Id);
+    stubServer([
+      [docsCellPath('docs', paths.document, { id: docId }), () => structuredClone(doc.current)],
+      ...memory(),
+    ]);
+    setLang('it');
+
+    render(DocumentViewer, { params: { id: docId }, query: {} });
+    expect(await screen.findByRole('heading', { level: 2, name: 'Orion Agreement' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rinomina documento' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Correggi il passaggio 1' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Correggi il passaggio 1' }));
+    const editor = (await screen.findByRole('textbox', { name: 'Testo corretto del passaggio' })) as HTMLTextAreaElement;
+    expect(screen.getByText('⌘/Ctrl+Invio salva, Esc annulla.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Salva correzione' })).toBeTruthy();
+    await fireEvent.keyDown(editor, { key: 'Escape' });
+
+    doc.current = {
+      ...doc.current,
+      passages: (doc.current.passages as Record<string, unknown>[]).map((p) =>
+        p.id === p1Id ? { ...p, corrected: true, has_history: true } : p,
+      ),
+    };
+    await fireEvent.click(screen.getByRole('button', { name: 'Rinomina documento' }));
+    expect(await screen.findByRole('textbox', { name: 'Titolo del documento' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Salva titolo' })).toBeTruthy();
+    setLang('en');
   });
 });

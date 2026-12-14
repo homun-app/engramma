@@ -54,7 +54,7 @@
       Every request carries the signal of this page (`Requests`). -->
 
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { ApiError, api } from '../api/client';
   import { cellPath } from '../api/cell';
   import { paths } from '../api/paths';
@@ -65,11 +65,11 @@
   import { decisionOn } from '../lib/registry';
   import { Requests, load } from '../lib/requests';
   import { Read } from '../lib/read.svelte';
-  import { write } from '../lib/write';
   import { navigate } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { opened } from '../opened.svelte';
   import Failed from '../components/Failed.svelte';
+  import NoteStory from '../components/NoteStory.svelte';
 
   type Out = components['schemas'];
 
@@ -97,45 +97,6 @@
   let missing = $state<string | null>(null);
   /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
-  /**
-   * The versions worth bringing back. A proposal accepted leaves a version
-   * with the very words the note has — the note as it waited in the queue
-   * —, and on a note that holds, «restore» on it would only put it back in
-   * quarantine: it is not shown, and a note with only that has no story to
-   * tell. On a note corrected or ended, the same words are what brings it
-   * back to life, and the version stays.
-   */
-  const past = $derived(detail ? detail.history.filter((version) => !(holds(detail!) && sameWords(version.note, detail!.note))) : []);
-
-  /** Whether a note holds now: living, and nobody corrected it. */
-  function holds(of: Out['NoteDetailOut']): boolean {
-    return of.note.status === 'active' && !of.note.valid_to && !of.superseded_by;
-  }
-
-  /** Whether two texts of a note say the same: title, body and tags. */
-  function sameWords(a: Out['NoteOut'], b: Out['NoteOut']): boolean {
-    return a.body === b.body && (a.title ?? '') === (b.title ?? '') && a.tags.join('\u0000') === b.tags.join('\u0000');
-  }
-
-  /** The version whose restore is asked about, if any. */
-  let asking = $state<number | null>(null);
-  /** Whether a restore is being written. */
-  let restoring = $state(false);
-  /** The refusal of a restore: said beside its version. */
-  let refused = $state<{ version: number; message: string } | null>(null);
-  /** The version that came back, when one did: said. */
-  let restored = $state<number | null>(null);
-
-  /**
-   * The way to restore of each version — state, though nothing is drawn
-   * from it: a `bind:this` into a plain object is tracked by nothing, and
-   * Svelte warns of it on every render. The focus goes back to the one
-   * that asked. And the way out of a question, which takes it first.
-   */
-  const ways = $state<Record<number, HTMLButtonElement | undefined>>({});
-  let wayOut = $state<HTMLButtonElement>();
-  /** The heading of the story: it stays through a loading, and takes the focus after a restore. */
-  let story = $state<HTMLHeadingElement>();
 
   /** The day the note is judged at: today — this page looks at no other. */
   const now = Date.now();
@@ -205,57 +166,9 @@
     );
   }
 
-  /** Ask whether to bring a version back: the focus goes to the way out first. */
-  async function ask(version: number): Promise<void> {
-    asking = version;
-    refused = null;
-    await tick();
-    wayOut?.focus();
-  }
-
-  /** Leave a version as it is: nothing is sent, and the focus goes back to the way that asked. */
-  async function keep(version: number): Promise<void> {
-    asking = null;
-    await tick();
-    ways[version]?.focus();
-  }
-
-  function escape(version: number, event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || event.isComposing) return;
-    event.preventDefault();
-    void keep(version);
-  }
-
-  /** Bring a version back: the person's act. A refusal is said beside the version; a success loads the page again. */
-  async function restore(version: number): Promise<void> {
-    const request = requests.begin('restore');
-    restoring = true;
-    refused = null;
-    try {
-      const written = await write(request, 'POST', cellPath(paths.restore, { id }), { version });
-      // null: the page went, or another note took its place — nothing is shown, and the page is not read again
-      if (written === null) return;
-      if (!written.ok) refused = { version, message: written.message };
-    } finally {
-      if (!request.signal.aborted) restoring = false;
-    }
-    await keep(version);
-    if (refused !== null) return;
-    await readNote();
-    // said once the reading has ended — over the story before it would speak of a version the page does not show yet. When that reading fails the article stays, and the words stand: the write happened
-    restored = version;
-    // the place is kept: the question and its ways went with the answer; the story's heading stayed, and takes the focus
-    await tick();
-    story?.focus();
-  }
-
   // the id decides what is read: another note at the same page starts again
   $effect(() => {
     void id;
-    asking = null;
-    restoring = false;
-    refused = null;
-    restored = null;
     opened.name = null;
     // what was said of the note before — that it is not there, or that its reading failed — is not said of this one,
     // nor is its answer held under an alert: the read begins again
@@ -369,68 +282,12 @@
         </p>
       {/if}
 
-      {#if past.length > 0}
-        <section class="story" aria-labelledby="note-story">
-          <!-- the heading takes the focus after a restore: it stays through the loading that follows one -->
-          <h2 id="note-story" tabindex="-1" bind:this={story}>{t('note.story')}</h2>
-          <!-- in the page before it has anything to say: a reader hears its text change, never its arrival -->
-          <p class="restored" role="status">{restored !== null ? t('note.restore.done', { n: restored }) : ''}</p>
-          <ol class="versions">
-            {#each past as version (version.version)}
-              <li class="version">
-                <h3>{t('note.version', { n: version.version })}</h3>
-                {#if version.note.title}
-                  <p class="title cut" dir="auto">{version.note.title}</p>
-                {/if}
-                <p class="text cut" dir="auto">{version.note.body}</p>
-                {#if asking === version.version}
-                  <!-- Escape, on either way, leaves the version as it is -->
-                  <div
-                    class="ask"
-                    role="group"
-                    aria-labelledby="note-ask-{version.version}"
-                    aria-describedby="note-ask-about-{version.version}"
-                  >
-                    <p class="asking" id="note-ask-{version.version}">{t('note.restore.asking', { n: version.version })}</p>
-                    <p class="about" id="note-ask-about-{version.version}">{t('note.restore.body')}</p>
-                    <div class="acts">
-                      <button
-                        type="button"
-                        class="button"
-                        disabled={restoring}
-                        aria-busy={restoring}
-                        onkeydown={(event) => escape(version.version, event)}
-                        onclick={() => void restore(version.version)}>{t('note.restore.ok')}</button
-                      >
-                      <button
-                        type="button"
-                        class="button-quiet"
-                        bind:this={wayOut}
-                        onkeydown={(event) => escape(version.version, event)}
-                        onclick={() => void keep(version.version)}
-                      >
-                        {t('action.cancel')}
-                      </button>
-                    </div>
-                  </div>
-                {:else}
-                  <button
-                    type="button"
-                    class="button-quiet"
-                    bind:this={ways[version.version]}
-                    disabled={restoring}
-                    onclick={() => void ask(version.version)}>{t('note.restore.ask')}</button
-                  >
-                {/if}
-                {#if refused !== null && refused.version === version.version}
-                  <!-- the server's words, as they are: English, whatever the language of the page -->
-                  <p class="refused" role="alert" lang="en">{refused.message}</p>
-                {/if}
-              </li>
-            {/each}
-          </ol>
-        </section>
-      {/if}
+      <NoteStory
+        {detail}
+        restorePath={cellPath(paths.restore, { id })}
+        reload={readNote}
+        resetKey={id}
+      />
     </article>
   {/if}
 {/if}
@@ -468,18 +325,6 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-size: 13.5px;
-  }
-  /* cut on the page after a few lines — the class does it, the text stays whole */
-  .cut {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
-    overflow: hidden;
-  }
-  .title.cut {
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
   }
 
   .status,
@@ -538,92 +383,11 @@
   }
 
   /* a link in text is `--link`: the blue of the brand is a fill */
-  .links,
-  .story {
-    font-size: 13px;
-  }
   .links {
     margin: 0;
+    font-size: 13px;
   }
   .note a {
     color: var(--link);
-  }
-
-  .story {
-    margin-top: 6px;
-    padding-top: 10px;
-    border-top: 1px solid var(--line);
-  }
-  .story h2 {
-    margin: 0 0 2px;
-    font-size: 14px;
-    font-weight: 650;
-  }
-  .restored {
-    margin: 0;
-    color: var(--muted);
-    font-size: 12.5px;
-  }
-  .versions {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .version {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--paper-light);
-  }
-  .version h3 {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 650;
-    color: var(--muted);
-  }
-  .version .title {
-    margin: 0;
-    font-weight: 650;
-    font-size: 13px;
-    overflow-wrap: anywhere;
-  }
-  .version .text {
-    font-size: 13px;
-  }
-  /* the question and its ways: on the paper one tone off, the question is on the page's surface */
-  .ask {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    box-sizing: border-box;
-    width: 100%;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-  }
-  .ask p {
-    margin: 0;
-    font-size: 13px;
-  }
-  .ask .about {
-    color: var(--muted);
-  }
-  /* the ways — the one block a question holds — stand a little lower than its words */
-  .ask > div {
-    margin-top: 2px;
-  }
-  .refused {
-    margin: 0;
-    padding-left: 8px;
-    border-left: 3px solid var(--waiting);
-    font-size: 12.5px;
-    overflow-wrap: anywhere;
   }
 </style>

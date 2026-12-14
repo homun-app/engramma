@@ -18,6 +18,7 @@ export const icons = {
   settings:
     'M6 4v6M6 14v6M12 4v10M12 18v2M18 4v2M18 10v10M8 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M14 16a2 2 0 1 1-4 0 2 2 0 0 1 4 0M20 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   updates: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17M12 16V8M8.5 11.5 12 8l3.5 3.5',
+  pencil: 'M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 6.5l4 4',
 } as const;
 
 export type IconName = keyof typeof icons;

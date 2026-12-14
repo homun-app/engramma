@@ -5,17 +5,22 @@
      bounding-box overlays (or a download link for Office/HTML, or "Original
      not on this device" when the blob is absent locally); right pane lists the
      passages in reading order. Clicking a passage jumps to its page and lights
-     its bounding box, and vice versa. Includes "Forget this document" with the
-     same preview as `engramma docs forget`. -->
+     its bounding box, and vice versa. Each passage can be corrected in place
+     while keeping the original highlighted on the left, shows a "Corrected by
+     you" badge with a History panel reusing `NoteStory` (no duplication of
+     history/restore), and the document title can be renamed in place. -->
 
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import Failed from '../components/Failed.svelte';
+  import Icon from '../components/Icon.svelte';
   import Markdown from '../components/Markdown.svelte';
+  import NoteStory from '../components/NoteStory.svelte';
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
   import { paths } from '../api/paths';
+  import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
   import { documentAddress } from '../lib/address';
   import {
@@ -29,9 +34,12 @@
   } from '../lib/documents';
   import { Read } from '../lib/read.svelte';
   import { Requests } from '../lib/requests';
+  import { write } from '../lib/write';
   import { opened } from '../opened.svelte';
   import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
+
+  type NoteDetailOut = components['schemas']['NoteDetailOut'];
 
   let { params, query }: { params: PageProps['params']; query: PageProps['query'] } = $props();
 
@@ -54,6 +62,29 @@
   let askingForget = $state(false);
   let forgetting = $state(false);
   let forgetError = $state<string | null>(null);
+
+  /** Inline document title rename state. */
+  let renamingTitle = $state(false);
+  let renameDraft = $state('');
+  let savingRename = $state(false);
+  let renameError = $state<string | null>(null);
+  let renameBtn = $state<HTMLButtonElement>();
+  let renameInput = $state<HTMLInputElement>();
+
+  /** Inline passage correction state. */
+  let editingPassageId = $state<string | null>(null);
+  let editDraft = $state('');
+  let savingEdit = $state(false);
+  let editError = $state<string | null>(null);
+  let editTextarea = $state<HTMLTextAreaElement>();
+  const editButtons = $state<Record<string, HTMLButtonElement | undefined>>({});
+
+  /** Inline passage history panel state (reusing `NoteStory`). */
+  let historyPassageId = $state<string | null>(null);
+  let historyDetail = $state<NoteDetailOut | null>(null);
+  let historyLoading = $state(false);
+  let historyError = $state<string | null>(null);
+  const historyButtons = $state<Record<string, HTMLButtonElement | undefined>>({});
 
   const originalUrl = $derived(detail ? docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }) : '');
   const isPdf = $derived(detail?.document.mime === 'application/pdf');
@@ -79,12 +110,14 @@
     currentPage = Math.min(Math.max(1, derivedPage), Math.max(1, maxPage));
   }
 
-  async function readDocument(): Promise<void> {
+  async function readDocument(preserveSelection = false): Promise<void> {
     const docId = id;
     const docCell = cell;
     missing = null;
-    askingForget = false;
-    forgetError = null;
+    if (!preserveSelection) {
+      askingForget = false;
+      forgetError = null;
+    }
     const request = requests.begin('document');
     try {
       const out = await api.get(docsCellPath(docCell, paths.document, { id: docId }), {
@@ -93,9 +126,11 @@
       if (request.signal.aborted) return;
       detail = out;
       opened.name = out.document.title;
-      applyQuerySelection(out);
+      if (!preserveSelection) {
+        applyQuerySelection(out);
+      }
       read.land();
-      if (activePassageId) {
+      if (!preserveSelection && activePassageId) {
         void scrollPassageIntoView(activePassageId);
       }
     } catch (error) {
@@ -114,6 +149,13 @@
   $effect(() => {
     void id;
     void cell;
+    renamingTitle = false;
+    renameError = null;
+    editingPassageId = null;
+    editError = null;
+    historyPassageId = null;
+    historyDetail = null;
+    historyError = null;
     read.begin();
     void readDocument();
     return () => requests.abort();
@@ -173,6 +215,179 @@
     syncAddress(nextPage, activePassageId);
   }
 
+  // --- Inline document title rename -----------------------------------------
+
+  async function startRename(): Promise<void> {
+    if (!detail || savingRename) return;
+    renamingTitle = true;
+    renameDraft = detail.document.title;
+    renameError = null;
+    await tick();
+    renameInput?.focus();
+    renameInput?.select();
+  }
+
+  async function cancelRename(): Promise<void> {
+    renamingTitle = false;
+    renameError = null;
+    await tick();
+    renameBtn?.focus();
+  }
+
+  function onRenameKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && !event.isComposing) {
+      event.preventDefault();
+      void cancelRename();
+    }
+  }
+
+  async function saveRename(): Promise<void> {
+    if (!detail || savingRename) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed) return;
+    const request = requests.begin('rename');
+    savingRename = true;
+    renameError = null;
+    try {
+      const written = await write(
+        request,
+        'PATCH',
+        docsCellPath(cell, paths.document, { id: detail.document.id }),
+        { title: trimmed },
+      );
+      if (written === null) return;
+      if (!written.ok) {
+        renameError = written.message;
+        return;
+      }
+      detail = { ...detail, document: written.answer.document };
+      opened.name = written.answer.document.title;
+      renamingTitle = false;
+    } finally {
+      if (!request.signal.aborted) savingRename = false;
+    }
+    await tick();
+    renameBtn?.focus();
+  }
+
+  // --- Inline passage correction --------------------------------------------
+
+  async function startEditPassage(passage: PassageOut): Promise<void> {
+    if (savingEdit) return;
+    // Keep the original highlighted on the left pane while editing.
+    selectPassage(passage);
+    editingPassageId = passage.id;
+    editDraft = passage.text;
+    editError = null;
+    await tick();
+    if (editTextarea) {
+      editTextarea.focus();
+      const end = editTextarea.value.length;
+      editTextarea.setSelectionRange(end, end);
+    }
+  }
+
+  async function cancelEditPassage(): Promise<void> {
+    const pid = editingPassageId;
+    editingPassageId = null;
+    editError = null;
+    await tick();
+    if (pid) editButtons[pid]?.focus();
+  }
+
+  function onEditKeydown(passage: PassageOut, event: KeyboardEvent): void {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      void cancelEditPassage();
+      return;
+    }
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      void saveEditPassage(passage);
+    }
+  }
+
+  async function saveEditPassage(passage: PassageOut): Promise<void> {
+    if (!detail || savingEdit) return;
+    if (editDraft.trim().length === 0) return;
+    const request = requests.begin('correct');
+    savingEdit = true;
+    editError = null;
+    let savedPassage: PassageOut | null = null;
+    try {
+      const written = await write(
+        request,
+        'PUT',
+        docsCellPath(cell, paths.documentPassage, { id: detail.document.id, pid: passage.id }),
+        { body: editDraft },
+      );
+      if (written === null) return;
+      if (!written.ok) {
+        editError = written.message;
+        return;
+      }
+      savedPassage = written.answer.passage;
+      detail = {
+        ...detail,
+        passages: detail.passages.map((p) => (p.id === savedPassage!.id ? savedPassage! : p)),
+      };
+      editingPassageId = null;
+    } finally {
+      if (!request.signal.aborted) savingEdit = false;
+    }
+    if (savedPassage && historyPassageId === savedPassage.id) {
+      void loadPassageHistory(savedPassage.id);
+    }
+    await tick();
+    editButtons[passage.id]?.focus();
+  }
+
+  // --- Passage history & restore (reusing `NoteStory`) ----------------------
+
+  async function loadPassageHistory(passageId: string): Promise<void> {
+    const request = requests.begin('passage-history');
+    historyLoading = true;
+    historyError = null;
+    try {
+      const answer = await api.get(docsCellPath(cell, paths.note, { id: passageId }), {
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      historyDetail = answer;
+    } catch (error) {
+      if (request.signal.aborted) return;
+      historyError = error instanceof ApiError ? error.message : t('documents.viewer.history.failed');
+    } finally {
+      if (!request.signal.aborted) historyLoading = false;
+    }
+  }
+
+  async function toggleHistory(passage: PassageOut): Promise<void> {
+    if (historyPassageId === passage.id) {
+      historyPassageId = null;
+      historyDetail = null;
+      historyError = null;
+      await tick();
+      historyButtons[passage.id]?.focus();
+      return;
+    }
+    selectPassage(passage);
+    historyPassageId = passage.id;
+    historyDetail = null;
+    historyError = null;
+    await loadPassageHistory(passage.id);
+  }
+
+  async function reloadAfterRestore(passageId: string): Promise<void> {
+    await readDocument(true);
+    if (historyPassageId === passageId) {
+      await loadPassageHistory(passageId);
+    }
+  }
+
+  // --- Forget document ------------------------------------------------------
+
   async function confirmForget(): Promise<void> {
     if (!detail || forgetting) return;
     forgetting = true;
@@ -228,10 +443,63 @@
   </section>
 {:else if detail}
   <header class="doc-head">
-    <div class="doc-title-row">
-      <h2 dir="auto">{detail.document.title}</h2>
-      <span class="chip doc-kind">{detail.document.kind.toUpperCase()}</span>
-    </div>
+    {#if renamingTitle}
+      <form
+        class="rename-form"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void saveRename();
+        }}
+      >
+        <label class="sr-only" for="doc-rename-input">{t('documents.viewer.rename.label')}</label>
+        <input
+          id="doc-rename-input"
+          type="text"
+          class="rename-input"
+          dir="auto"
+          bind:this={renameInput}
+          bind:value={renameDraft}
+          disabled={savingRename}
+          onkeydown={onRenameKeydown}
+        />
+        <div class="acts">
+          <button
+            type="submit"
+            class="button"
+            disabled={savingRename || renameDraft.trim().length === 0}
+            aria-busy={savingRename}
+          >
+            {t('documents.viewer.rename.save')}
+          </button>
+          <button
+            type="button"
+            class="button-quiet"
+            disabled={savingRename}
+            onclick={() => void cancelRename()}
+          >
+            {t('action.cancel')}
+          </button>
+        </div>
+        {#if renameError}
+          <p class="failed" role="alert" lang="en">{renameError}</p>
+        {/if}
+      </form>
+    {:else}
+      <div class="doc-title-row">
+        <h2 dir="auto">{detail.document.title}</h2>
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label={t('documents.viewer.rename.ask')}
+          title={t('documents.viewer.rename.ask')}
+          bind:this={renameBtn}
+          onclick={() => void startRename()}
+        >
+          <Icon name="pencil" size="sm" />
+        </button>
+        <span class="chip doc-kind">{detail.document.kind.toUpperCase()}</span>
+      </div>
+    {/if}
     {#if detail.document.full_title && detail.document.full_title !== detail.document.title}
       <p class="doc-full-title" dir="auto">{detail.document.full_title}</p>
     {/if}
@@ -321,28 +589,125 @@
         <p class="no-passages">{t('documents.viewer.passages.empty')}</p>
       {:else}
         <ol class="passages" bind:this={passageList}>
-          {#each detail.passages as passage (passage.id)}
+          {#each detail.passages as passage, idx (passage.id)}
             {@const loc = anchorLocation(passage.anchor)}
             {@const isSelected = activePassageId === passage.id}
-            <li data-passage={passage.id} class:selected={isSelected}>
-              <button
-                type="button"
-                class="passage-btn"
-                aria-current={isSelected ? 'true' : undefined}
-                onclick={() => selectPassage(passage)}
-              >
-                <div class="passage-meta">
-                  {#if loc}
-                    <span class="loc">{loc}</span>
+            {@const isEditing = editingPassageId === passage.id}
+            {@const isHistoryOpen = historyPassageId === passage.id}
+            <li data-passage={passage.id} class:selected={isSelected} class:editing={isEditing}>
+              <div class="passage-card">
+                <button
+                  type="button"
+                  class="passage-btn"
+                  aria-current={isSelected ? 'true' : undefined}
+                  onclick={() => selectPassage(passage)}
+                >
+                  <div class="passage-meta">
+                    {#if loc}
+                      <span class="loc">{loc}</span>
+                    {/if}
+                    {#if passage.section}
+                      <span class="sec" dir="auto">{passage.section}</span>
+                    {/if}
+                  </div>
+                  {#if !isEditing}
+                    <div class="passage-body" dir="auto">
+                      <Markdown source={passage.text} level={4} />
+                    </div>
                   {/if}
-                  {#if passage.section}
-                    <span class="sec" dir="auto">{passage.section}</span>
-                  {/if}
-                </div>
-                <div class="passage-body" dir="auto">
-                  <Markdown source={passage.text} level={4} />
-                </div>
-              </button>
+                </button>
+
+                {#if isEditing}
+                  <div class="passage-editor-box">
+                    <label class="sr-only" for="passage-edit-{passage.id}">
+                      {t('documents.viewer.correct.label')}
+                    </label>
+                    <textarea
+                      id="passage-edit-{passage.id}"
+                      class="passage-textarea"
+                      dir="auto"
+                      rows={Math.max(4, Math.min(14, editDraft.split('\n').length + 2))}
+                      bind:this={editTextarea}
+                      bind:value={editDraft}
+                      disabled={savingEdit}
+                      onkeydown={(event) => onEditKeydown(passage, event)}
+                    ></textarea>
+                    <p class="editor-hint">{t('documents.viewer.correct.hint')}</p>
+                    {#if editError}
+                      <p class="failed" role="alert" lang="en">{editError}</p>
+                    {/if}
+                    <div class="acts">
+                      <button
+                        type="button"
+                        class="button"
+                        disabled={savingEdit || editDraft.trim().length === 0}
+                        aria-busy={savingEdit}
+                        onclick={() => void saveEditPassage(passage)}
+                      >
+                        {t('documents.viewer.correct.save')}
+                      </button>
+                      <button
+                        type="button"
+                        class="button-quiet"
+                        disabled={savingEdit}
+                        onclick={() => void cancelEditPassage()}
+                      >
+                        {t('action.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                {:else}
+                  <div class="passage-footer">
+                    <div class="passage-badges">
+                      {#if passage.corrected}
+                        <span class="corrected-label">{t('documents.viewer.correctedByYou')}</span>
+                      {/if}
+                      {#if passage.corrected || passage.has_history}
+                        <button
+                          type="button"
+                          class="history-link"
+                          aria-expanded={isHistoryOpen}
+                          bind:this={historyButtons[passage.id]}
+                          onclick={() => void toggleHistory(passage)}
+                        >
+                          {isHistoryOpen ? t('documents.viewer.history.close') : t('documents.viewer.history')}
+                        </button>
+                      {/if}
+                    </div>
+                    <button
+                      type="button"
+                      class="correct-btn"
+                      aria-label={t('documents.viewer.correct.aria', { n: idx + 1 })}
+                      title={t('documents.viewer.correct')}
+                      bind:this={editButtons[passage.id]}
+                      onclick={() => void startEditPassage(passage)}
+                    >
+                      <Icon name="pencil" size="sm" />
+                      <span>{t('documents.viewer.correct')}</span>
+                    </button>
+                  </div>
+                {/if}
+
+                {#if isHistoryOpen}
+                  <div class="passage-history">
+                    {#if historyLoading && !historyDetail}
+                      <p class="history-loading">{t('app.loading')}</p>
+                    {:else if historyError}
+                      <p class="failed" role="alert" lang="en">{historyError}</p>
+                    {:else if historyDetail}
+                      <NoteStory
+                        detail={historyDetail}
+                        restorePath={docsCellPath(cell, paths.restore, { id: passage.id })}
+                        reload={() => reloadAfterRestore(passage.id)}
+                        resetKey={passage.id}
+                        headingLevel={4}
+                        headingId="passage-story-{passage.id}"
+                        stripPassageRelations={true}
+                      />
+                    {/if}
+                  </div>
+                {/if}
+              </div>
             </li>
           {/each}
         </ol>
@@ -377,7 +742,7 @@
   .doc-title-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
   }
   .doc-title-row h2 {
@@ -385,6 +750,40 @@
     font-size: 18px;
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .icon-btn:hover {
+    background: var(--hover);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .icon-btn:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+    color: var(--ink);
+  }
+  .rename-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .rename-input {
+    flex: 1 1 280px;
+    max-width: 640px;
   }
   .doc-kind {
     display: inline-block;
@@ -494,16 +893,28 @@
   .passages li {
     margin: 0;
   }
+  .passage-card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .passages li.selected .passage-card {
+    border-color: var(--blue);
+    background: var(--accent-soft);
+    box-shadow: inset 3px 0 0 var(--blue);
+  }
   .passage-btn {
     width: 100%;
     text-align: left;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
+    padding: 10px 12px 6px;
+    border: 0;
+    background: transparent;
     color: var(--ink);
     font: inherit;
     cursor: pointer;
@@ -514,11 +925,6 @@
   .passage-btn:focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: -2px;
-  }
-  .passages li.selected .passage-btn {
-    border-color: var(--blue);
-    background: var(--accent-soft);
-    box-shadow: inset 3px 0 0 var(--blue);
   }
   .passage-meta {
     display: flex;
@@ -538,5 +944,119 @@
   }
   .passage-body {
     min-width: 0;
+  }
+  .passage-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 2px 10px 8px 12px;
+  }
+  .passage-badges {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .corrected-label {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+  .history-link {
+    padding: 2px 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--link);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .history-link:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  .correct-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .passage-card:hover .correct-btn,
+  .passage-card:focus-within .correct-btn,
+  .passages li.selected .correct-btn,
+  .correct-btn:focus-visible {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .correct-btn {
+      opacity: 1;
+    }
+  }
+  .correct-btn:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+  .correct-btn:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+    color: var(--ink);
+  }
+  .passage-editor-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px 12px 12px;
+  }
+  .passage-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .passage-textarea:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 1px;
+    border-color: var(--blue);
+  }
+  .editor-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .passage-history {
+    padding: 0 12px 12px;
+  }
+  .history-loading {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
   }
 </style>
