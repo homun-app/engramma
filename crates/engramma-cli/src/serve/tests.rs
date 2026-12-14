@@ -2603,10 +2603,15 @@ async fn idle_embedder_is_released_and_reloaded_on_next_decide() {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // The first pass already embedded note 2 too (pending work counts every
+    // living note, the queued proposal included), so its hash alone says
+    // nothing about the reload: wait for the reload itself, which the
+    // decide schedules in the background.
     let second_hash = engramma_core::embed::note_hash("fake@1", None, "Gaia paints Orion.");
     wait_until("second note embedded after reload", || {
-        stored_note_hash(server.cell(), "fake@1", &second_id).as_deref()
-            == Some(second_hash.as_str())
+        loads.load(std::sync::atomic::Ordering::SeqCst) == 2
+            && stored_note_hash(server.cell(), "fake@1", &second_id).as_deref()
+                == Some(second_hash.as_str())
     })
     .await;
     assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 2);
