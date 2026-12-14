@@ -26,6 +26,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the exact page with the passage's bounding box highlighted on a self-hosted
   PDF.js viewer, alongside the ordered passages and a previewed *Forget this
   document* flow.
+- **Correct extracted passages and rename documents without touching originals.**
+  Fix misread dates, names, or figures right inside the Document Viewer (keeping
+  the original highlighted on the left) or via `engramma docs fix`, and rename
+  document titles in place or via `engramma docs rename` (updating citations
+  immediately). Every correction is a human-only new version of the same
+  passage (`x-corrected: true`, same anchor and `part_of`), reindexed and
+  re-embedded for search, with full version history and one-click restore
+  reused from the note view. MCP search hits and `memory_get` expose
+  `corrected: true|false` while keeping citations unchanged.
 
 ### Changed
 

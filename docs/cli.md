@@ -87,7 +87,7 @@ JSON: `{"root": "<path>"}`.
 `drop` wants `--reason` (the caller's audit trail; the engine keeps no
 registry); JSON: `{"ok": "<name>"}`.
 
-### `docs add|list|show|forget`
+### `docs add|list|show|fix|rename|forget`
 Manage PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), and HTML
 documents or web page snapshots inside a documents cell (default `--cell docs`,
 created automatically on first `add`). Files are always parsed inside an
@@ -105,13 +105,26 @@ under `<root>/blobs/`.
 - `engramma docs list [--cell NAME]` — lists documents with title, format,
   pages, passages, date, and size (marking missing local blobs).
 - `engramma docs show <id> [--cell NAME]` — shows a document's metadata and
-  ordered passages with their anchors (`p. N`, `slide N`, `Sheet!A1:C10`).
+  ordered passages with their anchors (`p. N`, `slide N`, `Sheet!A1:C10`),
+  marking human-corrected passages with `[corrected]`.
+- `engramma docs fix <passage-id> [--text TEXT | --file PATH] [--cell NAME] [--no-embed]` —
+  corrects the extracted text of a `passage` (reading from `--text`, `--file`,
+  or stdin) by writing a new version of the same note signed `user@cli` with
+  `x-corrected: true`, preserving the original blob, `id`, anchor, section, and
+  `part_of` relation, reindexing FTS and re-embedding. Returns `unchanged` when
+  the text did not change. Use `engramma --cell docs restore <passage-id> <version>`
+  to bring back an earlier version (restoring the original version resets
+  `corrected` to `false`).
+- `engramma docs rename <doc-id> <title> [--cell NAME] [--no-embed]` — renames
+  a document's display title by writing a new version signed `user@cli` while
+  keeping `full_title` and the original blob intact; passage citations use the
+  new title immediately.
 - `engramma docs forget <id> [--cell NAME] [--yes] [--reason WHY]` — previews
   the passages and blob to be removed, asks for confirmation (refuses without
   a terminal and without `--yes`), purges the document and all its passages,
   and deletes the original blob if no other documents cell cites it.
 
-All four commands support `--json`.
+All six commands support `--json`.
 
 ### `add FILE`
 `FILE` is the body Markdown (`-` = stdin). Required: `--source SRC`,

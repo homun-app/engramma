@@ -376,10 +376,12 @@ operation in the document:
 | GET | `/api/v1/cells/{cell}/documents` | **person** | all living documents in a documents cell, newest first |
 | POST | `/api/v1/cells/{cell}/documents` | **person** | add a file (`application/octet-stream` + `X-Engramma-Filename`, up to 200 MiB) or a URL snapshot (`{"url":"…"}`); parses in the isolated reader child, writes atomically as `user@app`, and embeds in the background |
 | GET | `/api/v1/cells/{cell}/documents/{id}` | **person** | a document with its passages in reading order and whether its blob is shared |
+| PATCH | `/api/v1/cells/{cell}/documents/{id}` | **person** | rename a document's display title (`{"title":"…"}`) signed `user@app`, keeping `full_title` and the original blob intact and returning `{unchanged, document, note}` |
 | GET | `/api/v1/cells/{cell}/documents/{id}/original` | **person** | the immutable original bytes with its canonical `Content-Type`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` (`404 original not on this device` when absent locally) |
 | DELETE | `/api/v1/cells/{cell}/documents/{id}` | **person** | purge the document and its passages, and collect the blob if unreferenced across every documents cell |
+| PUT | `/api/v1/cells/{cell}/documents/{id}/passages/{pid}` | **person** | correct a passage's extracted text (`{"body":"…"}`) as a new version signed `user@app` with `x-corrected: true` (same id, anchor, section, and `part_of`), reindexing and scheduling background embedding, returning `{unchanged, passage, note}` |
 
-The fourteen **person** routes are the nine memory/grants writes plus the five
+The sixteen **person** routes are the nine memory/grants writes plus the seven
 document routes (no tool access on documents routes in this stage). Every path
 parameter `{cell}` addresses either the primary `--cell` or any `Documents`
 cell of the root (any other name — including other memory cells — is `404`);
