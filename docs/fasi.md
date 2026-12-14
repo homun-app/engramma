@@ -62,7 +62,7 @@ leggere. Le regole:
 ## La release (v0.7.0.1)
 
 **Le note di ogni release portano la riga a macchina `sync-rules: <n>`**,
-con la `PROTOCOL_VERSION` di quella versione (oggi `13`, ALPN `sync/13`):
+con la `PROTOCOL_VERSION` di quella versione (oggi `14`, ALPN `sync/14`):
 una riga sola, così com'è — niente elenco, niente blocco di codice, niente
 altre parole dopo il numero. La legge la CLI: `engramma` la confronta con
 la `PROTOCOL_VERSION` del suo binario e, se è diversa, l'avviso di

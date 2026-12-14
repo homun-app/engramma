@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.7-beta.1] - 2026-12-14
+
+For the beta developers — **your documents, cited page by page**: PDF,
+Word, PowerPoint, Excel and web pages become passages you can search next
+to your memory, each with its page, section and box, opened on the
+original in the app's new Documents section, and correctable without ever
+touching the original. **The sync rules change (`sync/14`): update every
+device together.** The MCP tools are those of 0.7.6-beta.1, with search
+hits that now carry `kind`, `cite`, `citation` and `corrected`.
+
 ### Added
 
 - **Your documents, cited page by page.** Add PDF, Word (`.docx`), PowerPoint
@@ -46,6 +56,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is refused at the handshake before any operation moves — update every
   device together. At the first open for writing each cell re-derives once,
   as from 0.6.22.
+
+### Fixed
+
+- **Editing a note right after a search no longer corrupts the graph's
+  counters.** Removing a note's edges counted each one twice, which could
+  crash a debug build and skew the graph's degrees in a release build.
+- **Downloaded pages and uploaded files are held in an unpredictable
+  private temporary file** (mode 0600) instead of a fixed shared
+  directory another local user could have created first.
 
 sync-rules: 14
 
