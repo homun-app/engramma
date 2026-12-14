@@ -878,6 +878,7 @@ fn hit_json(h: &Hit, cell_name: &str, cite: Option<&PassageCite>) -> serde_json:
     if let Some(pc) = cite {
         v["cite"] = cite_json(pc);
         v["citation"] = serde_json::json!(pc.citation);
+        v["corrected"] = serde_json::json!(engramma_core::docs::is_corrected(&h.note));
     }
     v
 }
@@ -1107,6 +1108,7 @@ impl MemoryServer {
             let neighbors = cell.passage_neighbors(&note).map_err(err)?;
             resp["cite"] = cite_json(&pc);
             resp["citation"] = serde_json::json!(pc.citation);
+            resp["corrected"] = serde_json::json!(engramma_core::docs::is_corrected(&note));
             resp["neighbors"] = serde_json::json!({
                 "before": neighbors.before.map(|n| serde_json::json!({
                     "id": n.id,

@@ -22,9 +22,12 @@ use axum::extract::{DefaultBodyLimit, State as AxumState};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use engramma_core::blobs::blob_path;
-use engramma_core::docs::{AnchorMeta, AnchorPoint, parse_blob_meta, round_bbox, short_mime_label};
+use engramma_core::docs::{
+    AnchorMeta, AnchorPoint, correct_passage_with, parse_blob_meta, rename_document, round_bbox,
+    short_mime_label,
+};
 use engramma_core::format::NoteType;
-use engramma_core::{Cell, CellError, CellKind};
+use engramma_core::{Cell, CellError, CellKind, Status};
 use engramma_docs::DEFAULT_MAX_FILE_BYTES;
 use ulid::Ulid;
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
@@ -39,7 +42,7 @@ use crate::docs::ingest::{
 use super::session::{self, APP_ACTOR, Person, PersonUpload};
 use super::{
     A_WRITE_WITHOUT_GUARDS, ANOTHER_CELL, ApiError, ApiErrorOut, Class, FOREIGN_HOST, INTERNAL,
-    NO_SESSION, Params, State, THE_CELL, TheCell, blocking, ok,
+    Json, NO_SESSION, NoteOut, Params, State, THE_CELL, TheCell, blocking, ok,
 };
 
 /// Header carrying the original filename on `application/octet-stream` uploads.
@@ -61,8 +64,9 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(
             routes!(documents, document_add).layer(DefaultBodyLimit::max(MAX_UPLOAD_BODY_LIMIT)),
         )
-        .routes(routes!(document, document_forget))
+        .routes(routes!(document, document_rename, document_forget))
         .routes(routes!(document_original))
+        .routes(routes!(passage_correct))
 }
 
 // ---------------------------------------------------------------------------
@@ -225,6 +229,10 @@ struct PassageOut {
     section: Option<String>,
     anchor: Option<AnchorMetaOut>,
     text: String,
+    /// Whether a person corrected this passage's text (`x-corrected: true`).
+    corrected: bool,
+    /// Whether the passage has earlier versions a restore can bring back.
+    has_history: bool,
 }
 
 impl From<PassageView> for PassageOut {
@@ -235,8 +243,61 @@ impl From<PassageView> for PassageOut {
             section: p.section,
             anchor: p.anchor.map(AnchorMetaOut::from),
             text: p.text,
+            corrected: p.corrected,
+            has_history: p.has_history,
         }
     }
+}
+
+/// JSON body of `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}`.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorrectPassageBody {
+    /// Corrected Markdown text of the passage (without `## Relations`).
+    #[schema(example = "The agreement takes effect on 27 April 2018.")]
+    pub body: String,
+}
+
+/// What `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}` answers.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct PassageCorrectedOut {
+    /// `true` when the submitted text matched the current passage text (no new version written).
+    unchanged: bool,
+    /// Updated (or current) passage in viewer shape.
+    passage: PassageOut,
+    /// Full underlying passage note.
+    note: NoteOut,
+}
+
+/// JSON body of `PATCH /api/v1/cells/{cell}/documents/{id}`.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RenameDocumentBody {
+    /// New display title of the document (single line, non-empty).
+    #[schema(example = "Orion Charter")]
+    pub title: String,
+}
+
+/// What `PATCH /api/v1/cells/{cell}/documents/{id}` answers.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct DocumentRenamedOut {
+    /// `true` when the submitted title matched the current title (no new version written).
+    unchanged: bool,
+    /// Updated (or current) document summary.
+    document: DocumentSummaryOut,
+    /// Full underlying document note.
+    note: NoteOut,
+}
+
+#[derive(serde::Deserialize)]
+struct DocIdPath {
+    id: String,
+}
+
+#[derive(serde::Deserialize)]
+struct PassagePath {
+    id: String,
+    pid: String,
 }
 
 /// What `GET /api/v1/cells/{cell}/documents/{id}` answers.
@@ -769,9 +830,172 @@ async fn document_forget(
     ok(&outcome)
 }
 
+/// `PATCH /api/v1/cells/{cell}/documents/{id}`: rename a document's display
+/// title while keeping `full_title` and the original blob intact.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/cells/{cell}/documents/{id}",
+    operation_id = "document_rename",
+    summary = "Rename a document's display title",
+    description = "Writes a new version of the `document` note signed `user@app` with the new title, preserving `full_title` and every other field. Passage citations use the new title immediately. Returns `unchanged: true` without writing a new version when the title did not change.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("id" = String, Path, description = "The document's id: whole ULID or a unique prefix/suffix."),
+    ),
+    request_body = RenameDocumentBody,
+    responses(
+        (status = OK, description = "The renamed (or unchanged) document.", body = DocumentRenamedOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "Another cell, or no such document.", body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "Unknown JSON field, empty/oversized title, a memory cell, or the id is not a `document` note.", body = ApiErrorOut),
+        (status = CONFLICT, description = "`NOTE_PURGED`: the document was forgotten and cannot be renamed.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
+async fn document_rename(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<DocIdPath>,
+    Json(body): Json<RenameDocumentBody>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell_name = the_cell.name.clone();
+    let cell_for_embed = the_cell.name;
+    let cell_handle = the_cell.cell.clone();
+    let cell = the_cell.cell;
+    let out = blocking(move || -> Result<DocumentRenamedOut, ApiError> {
+        ingest::ensure_documents_kind(&cell, &cell_name).map_err(ApiError::from)?;
+        let doc_id = resolve_doc_id(&cell, &path.id)?;
+        let outcome =
+            rename_document(&cell, &doc_id, &body.title, APP_ACTOR).map_err(docs_write_error)?;
+        let summary =
+            ingest::document_summary_of(&root, &cell, &outcome.note).map_err(ApiError::from)?;
+        Ok(DocumentRenamedOut {
+            unchanged: outcome.unchanged,
+            document: DocumentSummaryOut::from(summary),
+            note: NoteOut::from(&outcome.note),
+        })
+    })
+    .await?;
+    if !out.unchanged {
+        state.embed.schedule_cell(cell_for_embed, cell_handle);
+    }
+    ok(&out)
+}
+
+/// `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}`: correct the
+/// extracted text of a passage while keeping the original file, anchor,
+/// section, and `part_of` relation identical.
+#[utoipa::path(
+    put,
+    path = "/api/v1/cells/{cell}/documents/{id}/passages/{pid}",
+    operation_id = "passage_correct",
+    summary = "Correct the extracted text of a document passage",
+    description = "Writes a new version of the `passage` note signed `user@app` with `x-corrected: true`, preserving its id, anchor (page, bbox, locator, order), section, `x-document`, and `part_of` relation, and schedules re-embedding in the background. The original blob never changes. Returns `unchanged: true` without writing a new version when the body did not change.",
+    params(
+        ("cell" = String, Path, description = THE_CELL),
+        ("id" = String, Path, description = "The parent document's id: whole ULID or a unique prefix/suffix."),
+        ("pid" = String, Path, description = "The passage's id: whole ULID or a unique prefix/suffix."),
+    ),
+    request_body = CorrectPassageBody,
+    responses(
+        (status = OK, description = "The corrected (or unchanged) passage.", body = PassageCorrectedOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = "Another cell, no such document, or no such passage belonging to the document.", body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "Unknown JSON field, empty or oversized body, a memory cell, or the id is not a `document`/`passage` note.", body = ApiErrorOut),
+        (status = CONFLICT, description = "`NOTE_PURGED`: the passage was forgotten and cannot be corrected.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
+async fn passage_correct(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<PassagePath>,
+    Json(body): Json<CorrectPassageBody>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell_name = the_cell.name.clone();
+    let cell_for_embed = the_cell.name;
+    let cell_handle = the_cell.cell.clone();
+    let cell = the_cell.cell;
+    let out = blocking(move || -> Result<PassageCorrectedOut, ApiError> {
+        ingest::ensure_documents_kind(&cell, &cell_name).map_err(ApiError::from)?;
+        let doc_id = resolve_doc_id(&cell, &path.id)?;
+        let doc = cell.get(&doc_id).map_err(ApiError::from)?;
+        if doc.note_type != NoteType::Document {
+            return Err(ApiError::bad_request(format!(
+                "note {} is a `{}`, not a `document`",
+                doc.id,
+                doc.note_type.as_str()
+            )));
+        }
+        if doc.status == Status::Deleted {
+            return Err(ApiError::not_found_with(format!(
+                "document {} not found",
+                doc.id
+            )));
+        }
+        let passage_id = resolve_doc_id(&cell, &path.pid)?;
+        let existing = cell.get(&passage_id).map_err(ApiError::from)?;
+        if existing.note_type != NoteType::Passage {
+            return Err(ApiError::bad_request(format!(
+                "note {} is a `{}`, not a `passage`",
+                existing.id,
+                existing.note_type.as_str()
+            )));
+        }
+        let parent = cell.parent_document_of(&existing).map_err(ApiError::from)?;
+        if parent.as_ref().map(|d| d.id) != Some(doc_id) {
+            return Err(ApiError::not_found_with(format!(
+                "passage {} does not belong to document {}",
+                existing.id, doc_id
+            )));
+        }
+
+        let tok = ingest::load_standalone_tokenizer(&root);
+        let count_tokens = |text: &str| -> usize {
+            if let Some(ref t) = tok {
+                t.count(text)
+            } else {
+                engramma_docs::estimate_tokens(text)
+            }
+        };
+        let outcome = correct_passage_with(&cell, &passage_id, &body.body, APP_ACTOR, count_tokens)
+            .map_err(docs_write_error)?;
+        let has_history = !cell
+            .history(&passage_id)
+            .map_err(ApiError::from)?
+            .is_empty();
+        let view = ingest::passage_view_of(&outcome.note, has_history);
+        Ok(PassageCorrectedOut {
+            unchanged: outcome.unchanged,
+            passage: PassageOut::from(view),
+            note: NoteOut::from(&outcome.note),
+        })
+    })
+    .await?;
+    if !out.unchanged {
+        state.embed.schedule_cell(cell_for_embed, cell_handle);
+    }
+    ok(&out)
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+fn docs_write_error(err: CellError) -> ApiError {
+    match err {
+        CellError::Invalid(msg) => ApiError::bad_request(msg),
+        other => ApiError::from(other),
+    }
+}
 
 fn resolve_doc_id(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
     cell.resolve_note_id(input)

@@ -976,6 +976,30 @@ enum DocsAction {
         /// Document id (or unique id prefix/suffix)
         id: String,
     },
+    /// Correct the extracted text of a passage (keeps original file and anchor intact)
+    Fix {
+        /// Passage id (or unique id prefix/suffix)
+        id: String,
+        /// Corrected text for the passage
+        #[arg(long, conflicts_with = "file")]
+        text: Option<String>,
+        /// Read the corrected text from a file (`-` for stdin)
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+        /// Skip the embedding pass after writing (passage stays pending)
+        #[arg(long)]
+        no_embed: bool,
+    },
+    /// Rename a document's display title (keeps full_title and updates citations)
+    Rename {
+        /// Document id (or unique id prefix/suffix)
+        id: String,
+        /// New display title for the document
+        title: String,
+        /// Skip the embedding pass after writing
+        #[arg(long)]
+        no_embed: bool,
+    },
     /// Forget a document, all its passages, and its unreferenced original blob
     Forget {
         /// Document id (or unique id prefix/suffix)
@@ -1350,6 +1374,17 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             DocsAction::Add { inputs, no_embed } => docs::cli::run_add(cli, inputs, *no_embed),
             DocsAction::List => docs::cli::run_list(cli),
             DocsAction::Show { id } => docs::cli::run_show(cli, id),
+            DocsAction::Fix {
+                id,
+                text,
+                file,
+                no_embed,
+            } => docs::cli::run_fix(cli, id, text.as_deref(), file.as_deref(), *no_embed),
+            DocsAction::Rename {
+                id,
+                title,
+                no_embed,
+            } => docs::cli::run_rename(cli, id, title, *no_embed),
             DocsAction::Forget { id, yes, reason } => {
                 docs::cli::run_forget(cli, id, *yes, reason.as_deref())
             }

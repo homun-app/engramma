@@ -348,7 +348,7 @@ mod tests {
                 "{method} {path}: twice in the table"
             );
             assert!(path.starts_with("/api/v1/"), "{path}: under the API");
-            let is_write = matches!(method.as_str(), "POST" | "PUT" | "DELETE");
+            let is_write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
             let is_docs_route = path.contains("/documents");
             assert_eq!(
                 matches!(class, Class::Person),
@@ -361,8 +361,8 @@ mod tests {
                 .iter()
                 .filter(|(_, _, class)| matches!(class, Class::Person))
                 .count(),
-            14,
-            "the nine memory/grants writes plus the five document routes"
+            16,
+            "the nine memory/grants writes plus the seven document routes"
         );
         assert_eq!(
             Class::Person.as_str(),

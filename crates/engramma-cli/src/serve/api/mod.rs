@@ -783,15 +783,16 @@ pub(super) struct HitOut {
     /// `"Contratto Acme.pdf, p. 4 — Recesso"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub citation: Option<String>,
+    /// Whether this passage has been corrected by a person; absent for notes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrected: Option<bool>,
 }
 
 impl HitOut {
     pub(super) fn from_hit(hit: &Hit, cell: String, passage_cite: Option<PassageCite>) -> Self {
-        let kind = if hit.note.note_type == NoteType::Passage {
-            "passage"
-        } else {
-            "note"
-        };
+        let is_passage = hit.note.note_type == NoteType::Passage;
+        let kind = if is_passage { "passage" } else { "note" };
+        let corrected = is_passage.then(|| engramma_core::docs::is_corrected(&hit.note));
         let (cite, citation) = match passage_cite {
             Some(pc) => (
                 Some(CiteOut {
@@ -813,6 +814,7 @@ impl HitOut {
             note: NoteOut::from(&hit.note),
             cite,
             citation,
+            corrected,
         }
     }
 }

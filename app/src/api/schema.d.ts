@@ -183,7 +183,11 @@ export interface paths {
         delete: operations["document_forget"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename a document's display title
+         * @description Writes a new version of the `document` note signed `user@app` with the new title, preserving `full_title` and every other field. Passage citations use the new title immediately. Returns `unchanged: true` without writing a new version when the title did not change.
+         */
+        patch: operations["document_rename"];
         trace?: never;
     };
     "/api/v1/cells/{cell}/documents/{id}/original": {
@@ -199,6 +203,26 @@ export interface paths {
          */
         get: operations["document_original"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cells/{cell}/documents/{id}/passages/{pid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Correct the extracted text of a document passage
+         * @description Writes a new version of the `passage` note signed `user@app` with `x-corrected: true`, preserving its id, anchor (page, bbox, locator, order), section, `x-document`, and `part_of` relation, and schedules re-embedding in the background. The original blob never changes. Returns `unchanged: true` without writing a new version when the body did not change.
+         */
+        put: operations["passage_correct"];
         post?: never;
         delete?: never;
         options?: never;
@@ -882,6 +906,14 @@ export interface components {
              */
             label: string;
         };
+        /** @description JSON body of `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}`. */
+        CorrectPassageBody: {
+            /**
+             * @description Corrected Markdown text of the passage (without `## Relations`).
+             * @example The agreement takes effect on 27 April 2018.
+             */
+            body: string;
+        };
         /** @description One day of the queue. */
         DayOut: {
             /**
@@ -1029,6 +1061,15 @@ export interface components {
             scrubbed: boolean;
             title: string;
         };
+        /** @description What `PATCH /api/v1/cells/{cell}/documents/{id}` answers. */
+        DocumentRenamedOut: {
+            /** @description Updated (or current) document summary. */
+            document: components["schemas"]["DocumentSummaryOut"];
+            /** @description Full underlying document note. */
+            note: components["schemas"]["NoteOut"];
+            /** @description `true` when the submitted title matched the current title (no new version written). */
+            unchanged: boolean;
+        };
         /**
          * @description One document row in `GET /api/v1/cells/{cell}/documents` and inside
          *     `GET /api/v1/cells/{cell}/documents/{id}`.
@@ -1173,6 +1214,8 @@ export interface components {
              */
             citation?: string | null;
             cite?: components["schemas"]["CiteOut"] | null;
+            /** @description Whether this passage has been corrected by a person; absent for notes. */
+            corrected?: boolean | null;
             /**
              * @description `"note"` for memory notes, `"passage"` for document passages.
              * @example note
@@ -1425,9 +1468,22 @@ export interface components {
             /** @description One element per day from `since` to today, UTC days, ascending. */
             proposals_per_day: components["schemas"]["DayOut"][];
         };
+        /** @description What `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}` answers. */
+        PassageCorrectedOut: {
+            /** @description Full underlying passage note. */
+            note: components["schemas"]["NoteOut"];
+            /** @description Updated (or current) passage in viewer shape. */
+            passage: components["schemas"]["PassageOut"];
+            /** @description `true` when the submitted text matched the current passage text (no new version written). */
+            unchanged: boolean;
+        };
         /** @description One passage in reading order inside `DocumentDetailOut`. */
         PassageOut: {
             anchor?: components["schemas"]["AnchorMetaOut"] | null;
+            /** @description Whether a person corrected this passage's text (`x-corrected: true`). */
+            corrected: boolean;
+            /** @description Whether the passage has earlier versions a restore can bring back. */
+            has_history: boolean;
             id: string;
             /** Format: int32 */
             order: number;
@@ -1573,6 +1629,14 @@ export interface components {
         /** @description The queue. */
         ProposalsOut: {
             proposals: components["schemas"]["ProposalOut"][];
+        };
+        /** @description JSON body of `PATCH /api/v1/cells/{cell}/documents/{id}`. */
+        RenameDocumentBody: {
+            /**
+             * @description New display title of the document (single line, non-empty).
+             * @example Orion Charter
+             */
+            title: string;
         };
         /** @description `{ "version": n }`: the body of a restore. */
         RestoreBody: {
@@ -2635,6 +2699,89 @@ export interface operations {
             };
         };
     };
+    document_rename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description The document's id: whole ULID or a unique prefix/suffix. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameDocumentBody"];
+            };
+        };
+        responses: {
+            /** @description The renamed (or unchanged) document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentRenamedOut"];
+                };
+            };
+            /** @description Unknown JSON field, empty/oversized title, a memory cell, or the id is not a `document` note. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell, or no such document. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description `NOTE_PURGED`: the document was forgotten and cannot be renamed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
     document_original: {
         parameters: {
             query?: never;
@@ -2687,6 +2834,91 @@ export interface operations {
             };
             /** @description Another cell, no such document, or the original blob is not on this device. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    passage_correct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description The parent document's id: whole ULID or a unique prefix/suffix. */
+                id: string;
+                /** @description The passage's id: whole ULID or a unique prefix/suffix. */
+                pid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectPassageBody"];
+            };
+        };
+        responses: {
+            /** @description The corrected (or unchanged) passage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassageCorrectedOut"];
+                };
+            };
+            /** @description Unknown JSON field, empty or oversized body, a memory cell, or the id is not a `document`/`passage` note. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell, no such document, or no such passage belonging to the document. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description `NOTE_PURGED`: the passage was forgotten and cannot be corrected. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

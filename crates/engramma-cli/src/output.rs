@@ -3,7 +3,7 @@
 //! Stable JSON shapes and human-readable rendering for the CLI
 //! (documented in `docs/cli.md`).
 
-use engramma_core::docs::{PassageCite, passage_excerpt};
+use engramma_core::docs::{PassageCite, is_corrected, passage_excerpt};
 use engramma_core::format::{Note, NoteType};
 use engramma_core::search::Hit;
 use engramma_core::{CellError, PortError, SearchError};
@@ -223,6 +223,7 @@ pub fn hit_json_in(h: &Hit, cell_name: &str, cite: Option<&PassageCite>) -> serd
             "section": pc.cite.section,
         });
         v["citation"] = serde_json::json!(pc.citation);
+        v["corrected"] = serde_json::json!(is_corrected(&h.note));
     }
     v
 }
@@ -236,8 +237,13 @@ pub fn hit_human_in(
     show_cell: bool,
 ) -> String {
     let mut out = if let Some(pc) = cite {
+        let corr = if is_corrected(&h.note) {
+            " [corrected]"
+        } else {
+            ""
+        };
         let mut s = format!(
-            "{}. [passage] {} ({})",
+            "{}. [passage] {} ({}){corr}",
             index,
             pc.citation,
             engramma_core::id::id8(&h.note.id),

@@ -2,10 +2,15 @@
 
 //! CLI handlers for `engramma docs add|list|show|forget` (stage 3.2).
 
-use std::io::{self, Write};
+use std::fs;
+use std::io::{self, Read, Write};
 use std::path::Path;
 
-use engramma_core::docs::AnchorMeta;
+use engramma_core::CellError;
+use engramma_core::docs::{
+    AnchorMeta, correct_passage_with, is_corrected, parse_document_id, parse_full_title,
+    rename_document, strip_relations_section,
+};
 use engramma_core::id::id8;
 use ulid::Ulid;
 
@@ -16,7 +21,7 @@ use crate::docs::ingest::{
     forget_preview, format_bytes, is_url, list_documents, open_existing_docs_cell,
     open_or_create_docs_cell, show_document,
 };
-use crate::output::{CliError, said_yes};
+use crate::output::{CliError, note_json, said_yes};
 use crate::{Cli, USER_AT_CLI, load_embedder_or_warn, print_json};
 
 /// `engramma docs add <file|url>... [--cell <name>] [--no-embed]`
@@ -278,8 +283,160 @@ pub(crate) fn run_show(cli: &Cli, id: &str) -> Result<(), CliError> {
                 .as_deref()
                 .map(|s| format!(" — {s}"))
                 .unwrap_or_default();
-            println!("\n[{}] ({short}) {anchor_desc}{sec}", idx + 1);
+            let corr = if p.corrected { " [corrected]" } else { "" };
+            println!("\n[{}] ({short}) {anchor_desc}{sec}{corr}", idx + 1);
             println!("{}", p.text);
+        }
+    }
+    Ok(())
+}
+
+fn map_docs_write_error(err: CellError) -> CliError {
+    match err {
+        CellError::Invalid(msg) => CliError::usage(msg),
+        other => CliError::from(other),
+    }
+}
+
+fn read_fix_body(text: Option<&str>, file: Option<&Path>) -> Result<String, CliError> {
+    if let Some(t) = text {
+        return Ok(t.to_string());
+    }
+    if let Some(path) = file {
+        if path.as_os_str() == "-" {
+            let mut buf = String::new();
+            io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| CliError::internal(format!("stdin: {e}")))?;
+            return Ok(buf);
+        }
+        return fs::read_to_string(path)
+            .map_err(|e| CliError::usage(format!("{}: {e}", path.display())));
+    }
+    if stdin_is_a_terminal() {
+        return Err(CliError::usage(
+            "pass `--text <text>`, `--file <path>`, or pipe the corrected text on stdin",
+        ));
+    }
+    let mut buf = String::new();
+    io::stdin()
+        .read_to_string(&mut buf)
+        .map_err(|e| CliError::internal(format!("stdin: {e}")))?;
+    Ok(buf)
+}
+
+/// `engramma docs fix <passage-id> [--text <text> | --file <path>] [--cell <name>] [--no-embed]`
+pub(crate) fn run_fix(
+    cli: &Cli,
+    id: &str,
+    text: Option<&str>,
+    file: Option<&Path>,
+    no_embed: bool,
+) -> Result<(), CliError> {
+    let new_body = read_fix_body(text, file)?;
+    let root = crate::root(cli);
+    let cell_name = cli.docs_cell_name();
+    let cell = open_existing_docs_cell(&root, cell_name)?;
+    let passage_id = cell.resolve_note_id(id).map_err(map_docs_write_error)?;
+
+    let embedder = if no_embed {
+        None
+    } else {
+        load_embedder_or_warn(cli)?
+    };
+    let standalone_tok = if embedder.is_none() {
+        ingest::load_standalone_tokenizer(&root)
+    } else {
+        None
+    };
+    let count_tokens = |s: &str| -> usize {
+        if let Some(ref emb) = embedder {
+            emb.approx_tokens(s)
+        } else if let Some(ref tok) = standalone_tok {
+            tok.count(s)
+        } else {
+            engramma_docs::estimate_tokens(s)
+        }
+    };
+
+    let outcome = correct_passage_with(&cell, &passage_id, &new_body, USER_AT_CLI, count_tokens)
+        .map_err(map_docs_write_error)?;
+
+    let embedded = if !outcome.unchanged && !no_embed {
+        embed_docs_cell(&cell, embedder.as_deref())?
+    } else {
+        None
+    };
+
+    if cli.json {
+        let mut v = serde_json::json!({
+            "cell": cell_name,
+            "id": outcome.note.id.to_string(),
+            "document_id": parse_document_id(&outcome.note).map(|u| u.to_string()),
+            "unchanged": outcome.unchanged,
+            "corrected": is_corrected(&outcome.note),
+            "text": strip_relations_section(&outcome.note.body),
+            "note": note_json(&outcome.note),
+        });
+        if let Some((done, remaining)) = embedded {
+            v["embedded"] = done.into();
+            v["pending"] = remaining.into();
+        }
+        print_json(&v);
+    } else {
+        let short = id8(&outcome.note.id);
+        if outcome.unchanged {
+            println!("unchanged: passage ({short})");
+        } else {
+            println!("corrected: passage ({short})");
+            if let Some((done, remaining)) = embedded {
+                println!("embedded: {done} (pending: {remaining})");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `engramma docs rename <doc-id> <title> [--cell <name>] [--no-embed]`
+pub(crate) fn run_rename(cli: &Cli, id: &str, title: &str, no_embed: bool) -> Result<(), CliError> {
+    let root = crate::root(cli);
+    let cell_name = cli.docs_cell_name();
+    let cell = open_existing_docs_cell(&root, cell_name)?;
+    let doc_id = cell.resolve_note_id(id).map_err(map_docs_write_error)?;
+
+    let outcome =
+        rename_document(&cell, &doc_id, title, USER_AT_CLI).map_err(map_docs_write_error)?;
+
+    let embedded = if !outcome.unchanged && !no_embed {
+        let embedder = load_embedder_or_warn(cli)?;
+        embed_docs_cell(&cell, embedder.as_deref())?
+    } else {
+        None
+    };
+
+    if cli.json {
+        let mut v = serde_json::json!({
+            "cell": cell_name,
+            "id": outcome.note.id.to_string(),
+            "title": outcome.note.display_title(),
+            "full_title": parse_full_title(&outcome.note),
+            "unchanged": outcome.unchanged,
+            "note": note_json(&outcome.note),
+        });
+        if let Some((done, remaining)) = embedded {
+            v["embedded"] = done.into();
+            v["pending"] = remaining.into();
+        }
+        print_json(&v);
+    } else {
+        let short = id8(&outcome.note.id);
+        if outcome.unchanged {
+            println!("unchanged: {} ({short})", outcome.note.display_title());
+        } else {
+            println!("renamed: {} ({short})", outcome.note.display_title());
+            if let Some((done, remaining)) = embedded {
+                println!("embedded: {done} (pending: {remaining})");
+            }
         }
     }
     Ok(())

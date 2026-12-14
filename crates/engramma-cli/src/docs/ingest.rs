@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use engramma_core::blobs::{self, BlobError, blob_path, hash_file, put_blob};
 use engramma_core::docs::{
-    AnchorMeta, normalize_title_spaces, parse_added_from, parse_anchor_meta, parse_blob_meta,
-    parse_full_title, parse_pages_without_text, parse_reader, parse_section, round_coord,
-    sanitize_relation_target, short_mime_label, shorten_title, strip_relations_section,
+    AnchorMeta, is_corrected, normalize_title_spaces, parse_added_from, parse_anchor_meta,
+    parse_blob_meta, parse_full_title, parse_pages_without_text, parse_reader, parse_section,
+    round_coord, sanitize_passage_body, sanitize_relation_target, short_mime_label, shorten_title,
+    strip_relations_section,
 };
 use engramma_core::embed::Embedder;
 use engramma_core::format::yaml::YamlValue;
@@ -644,29 +645,6 @@ fn build_document_summary(read_doc: &ReadDocument, drafts: &[PassageDraft]) -> S
     out
 }
 
-/// Ensure raw document text cannot collide with Engramma's `## Relations`
-/// section parser or fail `body::analyze` on malformed `[[...]]` sequences.
-fn sanitize_passage_body(raw: &str) -> String {
-    // Demote any `# Relations` or `## Relations` heading in the source text to
-    // `### Relations` (level >= 3 is ignored by `body::analyze`).
-    let mut lines = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed == "# Relations" || trimmed == "## Relations" {
-            lines.push("### Relations".to_string());
-        } else {
-            lines.push(line.to_string());
-        }
-    }
-    let candidate = lines.join("\n");
-    if engramma_core::format::body::analyze(&candidate).is_ok() {
-        return candidate;
-    }
-    // Fallback only when raw source text holds malformed wiki-link syntax
-    // (such as `[[]]` or `[[a[b]]`): escape `[[` so `body::analyze` succeeds.
-    candidate.replace("[[", "\\[\\[")
-}
-
 fn anchor_fields(a: &Anchor) -> Vec<(String, YamlValue)> {
     let page = match a.page {
         Some(p) => YamlValue::Int(i64::from(p)),
@@ -832,6 +810,8 @@ pub struct PassageView {
     pub section: Option<String>,
     pub anchor: Option<AnchorMeta>,
     pub text: String,
+    pub corrected: bool,
+    pub has_history: bool,
 }
 
 /// Full document + ordered passages returned by `engramma docs show`.
@@ -854,6 +834,33 @@ pub fn list_documents(root: &Path, cell: &Cell) -> Result<Vec<DocumentSummary>, 
     Ok(out)
 }
 
+/// Build a [`PassageView`] for a single `passage` note.
+#[must_use]
+pub fn passage_view_of(p: &Note, has_history: bool) -> PassageView {
+    let anchor = parse_anchor_meta(p);
+    let order = anchor.as_ref().map(|a| a.primary.order).unwrap_or(0);
+    PassageView {
+        id: p.id.to_string(),
+        order,
+        section: parse_section(p),
+        anchor,
+        text: strip_relations_section(&p.body),
+        corrected: is_corrected(p),
+        has_history,
+    }
+}
+
+/// Build a [`DocumentSummary`] for one `document` note using its current living
+/// passage count in `cell`.
+pub fn document_summary_of(
+    root: &Path,
+    cell: &Cell,
+    doc: &Note,
+) -> Result<DocumentSummary, CliError> {
+    let passages = cell.passages_of_document(doc)?.len();
+    Ok(document_summary(root, doc, passages))
+}
+
 /// Resolve one document by id/prefix and return it with its ordered passages.
 pub fn show_document(root: &Path, cell: &Cell, id_input: &str) -> Result<DocumentDetail, CliError> {
     let doc_id = cell.resolve_note_id(id_input)?;
@@ -866,20 +873,11 @@ pub fn show_document(root: &Path, cell: &Cell, id_input: &str) -> Result<Documen
         )));
     }
     let passages = cell.passages_of_document(&doc)?;
+    let with_history = cell.notes_with_history()?;
     let summary = document_summary(root, &doc, passages.len());
     let views: Vec<PassageView> = passages
         .iter()
-        .map(|p| {
-            let anchor = parse_anchor_meta(p);
-            let order = anchor.as_ref().map(|a| a.primary.order).unwrap_or(0);
-            PassageView {
-                id: p.id.to_string(),
-                order,
-                section: parse_section(p),
-                anchor,
-                text: strip_relations_section(&p.body),
-            }
-        })
+        .map(|p| passage_view_of(p, with_history.contains(&p.id)))
         .collect();
     Ok(DocumentDetail {
         document: summary,

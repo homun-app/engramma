@@ -149,6 +149,8 @@ describe('documents helpers', () => {
         order: 0,
         section: 'Intro',
         text: 'Hello',
+        corrected: false,
+        has_history: false,
         anchor: {
           primary: { page: 1, bbox: [0.1, 0.2, 0.8, 0.35], locator: null, order: 0 },
           extra: [{ page: 2, bbox: [0.1, 0.05, 0.8, 0.15], locator: null, order: 1 }],

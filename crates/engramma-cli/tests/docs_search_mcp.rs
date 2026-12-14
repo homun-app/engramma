@@ -694,3 +694,109 @@ fn connect_adds_docs_read_only_when_present_and_omits_when_absent() {
     assert!(!allowed(&explain_docs, "write"));
     assert!(!allowed(&explain_docs, "delete"));
 }
+
+#[test]
+fn mcp_reports_corrected_flag_and_keeps_citation_unchanged_after_fix_and_restore() {
+    let dir = common::test_dir();
+    let root = dir.path().join("root");
+    let home = dir.path().join("home");
+    run_cli(&root, &home, &["init"]);
+
+    let pdf = dir.path().join("orion-dates.pdf");
+    fs::write(
+        &pdf,
+        build_pdf(
+            "Orion Dates.pdf",
+            &["BT /F1 18 Tf 72 720 Td (Schedule) Tj /F1 11 Tf 0 -30 Td (Orion satellite launched in 2016 from Kourou.) Tj ET"],
+        ),
+    )
+    .unwrap(/* t */);
+    run_cli(&root, &home, &["docs", "add", pdf.to_str().unwrap()]);
+
+    // Before correction: MCP memory_search and memory_get return corrected: false.
+    let mut mcp = Mcp::spawn(&root, &home, "default,docs", None);
+    mcp.initialize();
+
+    let before_hits = mcp.call_tool(2, "memory_search", json!({ "query": "Kourou 2016" }));
+    let hit_before = before_hits["hits"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|h| h["kind"] == "passage")
+        .expect(/* t */ "passage hit before fix");
+    assert_eq!(hit_before["corrected"], false);
+    let citation_before = hit_before["citation"].as_str().unwrap().to_string();
+    let cite_before = hit_before["cite"].clone();
+    let pid = hit_before["note"]["id"].as_str().unwrap().to_string();
+
+    let get_before = mcp.call_tool(3, "memory_get", json!({ "cell": "docs", "id": &pid }));
+    assert_eq!(get_before["corrected"], false);
+    assert_eq!(get_before["citation"], citation_before);
+    drop(mcp);
+
+    // Human fixes the passage via CLI (`2016` -> `2018`).
+    run_cli(
+        &root,
+        &home,
+        &[
+            "docs",
+            "fix",
+            &pid,
+            "--text",
+            "Schedule\n\nOrion satellite launched in 2018 from Kourou.",
+        ],
+    );
+
+    // After correction: MCP returns corrected text, corrected: true, and IDENTICAL cite + citation.
+    let mut mcp = Mcp::spawn(&root, &home, "default,docs", None);
+    mcp.initialize();
+
+    // Still no MCP tool can fix/correct/rename documents.
+    mcp.send(&json!({"jsonrpc": "2.0", "id": 10, "method": "tools/list", "params": {}}));
+    let tools_resp = mcp.read_response(10);
+    for tool in tools_resp["result"]["tools"].as_array().unwrap(/* t */) {
+        let name = tool["name"].as_str().unwrap_or("");
+        assert!(
+            !name.contains("fix") && !name.contains("correct") && !name.contains("rename"),
+            "no MCP tool may correct or rename documents: {name}"
+        );
+    }
+
+    let after_2018 = mcp.call_tool(11, "memory_search", json!({ "query": "Kourou 2018" }));
+    let hit_after = after_2018["hits"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|h| h["note"]["id"] == pid)
+        .expect(/* t */ "corrected passage hit");
+    assert_eq!(hit_after["corrected"], true);
+    assert_eq!(hit_after["citation"], citation_before);
+    assert_eq!(hit_after["cite"], cite_before);
+    assert!(hit_after["note"]["body"].as_str().unwrap().contains("2018"));
+
+    let after_2016 = mcp.call_tool(12, "memory_search", json!({ "query": "2016" }));
+    assert!(
+        after_2016["hits"].as_array().unwrap(/* t */).is_empty(),
+        "old date 2016 must not match in MCP: {after_2016}"
+    );
+
+    let get_after = mcp.call_tool(13, "memory_get", json!({ "cell": "docs", "id": &pid }));
+    assert_eq!(get_after["corrected"], true);
+    assert_eq!(get_after["citation"], citation_before);
+    assert_eq!(get_after["cite"], cite_before);
+    drop(mcp);
+
+    // Restore version 1 via CLI (`engramma --cell docs restore <pid> 1`): corrected returns to false.
+    run_cli(&root, &home, &["--cell", "docs", "restore", &pid, "1"]);
+
+    let mut mcp = Mcp::spawn(&root, &home, "default,docs", None);
+    mcp.initialize();
+    let get_restored = mcp.call_tool(20, "memory_get", json!({ "cell": "docs", "id": &pid }));
+    assert_eq!(get_restored["corrected"], false);
+    assert!(
+        get_restored["note"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("2016")
+    );
+}

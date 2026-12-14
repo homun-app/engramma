@@ -1015,6 +1015,116 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Rename a document's display title",
+        "description": "Writes a new version of the `document` note signed `user@app` with the new title, preserving `full_title` and every other field. Passage citations use the new title immediately. Returns `unchanged: true` without writing a new version when the title did not change.",
+        "operationId": "document_rename",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The document's id: whole ULID or a unique prefix/suffix.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameDocumentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The renamed (or unchanged) document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentRenamedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown JSON field, empty/oversized title, a memory cell, or the id is not a `document` note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, or no such document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`NOTE_PURGED`: the document was forgotten and cannot be renamed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/cells/{cell}/documents/{id}/original": {
@@ -1093,6 +1203,127 @@
           },
           "404": {
             "description": "Another cell, no such document, or the original blob is not on this device.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/documents/{id}/passages/{pid}": {
+      "put": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Correct the extracted text of a document passage",
+        "description": "Writes a new version of the `passage` note signed `user@app` with `x-corrected: true`, preserving its id, anchor (page, bbox, locator, order), section, `x-document`, and `part_of` relation, and schedules re-embedding in the background. The original blob never changes. Returns `unchanged: true` without writing a new version when the body did not change.",
+        "operationId": "passage_correct",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The parent document's id: whole ULID or a unique prefix/suffix.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pid",
+            "in": "path",
+            "description": "The passage's id: whole ULID or a unique prefix/suffix.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectPassageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The corrected (or unchanged) passage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassageCorrectedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown JSON field, empty or oversized body, a memory cell, or the id is not a `document`/`passage` note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell, no such document, or no such passage belonging to the document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`NOTE_PURGED`: the passage was forgotten and cannot be corrected.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3503,6 +3734,21 @@
           }
         }
       },
+      "CorrectPassageBody": {
+        "type": "object",
+        "description": "JSON body of `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}`.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Corrected Markdown text of the passage (without `## Relations`).",
+            "example": "The agreement takes effect on 27 April 2018."
+          }
+        },
+        "additionalProperties": false
+      },
       "DayOut": {
         "type": "object",
         "description": "One day of the queue.",
@@ -3871,6 +4117,29 @@
           }
         }
       },
+      "DocumentRenamedOut": {
+        "type": "object",
+        "description": "What `PATCH /api/v1/cells/{cell}/documents/{id}` answers.",
+        "required": [
+          "unchanged",
+          "document",
+          "note"
+        ],
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/DocumentSummaryOut",
+            "description": "Updated (or current) document summary."
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteOut",
+            "description": "Full underlying document note."
+          },
+          "unchanged": {
+            "type": "boolean",
+            "description": "`true` when the submitted title matched the current title (no new version written)."
+          }
+        }
+      },
       "DocumentSummaryOut": {
         "type": "object",
         "description": "One document row in `GET /api/v1/cells/{cell}/documents` and inside\n`GET /api/v1/cells/{cell}/documents/{id}`.",
@@ -4171,6 +4440,13 @@
                 "type": "null"
               }
             ]
+          },
+          "corrected": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether this passage has been corrected by a person; absent for notes."
           },
           "kind": {
             "type": "string",
@@ -4700,13 +4976,38 @@
           }
         }
       },
+      "PassageCorrectedOut": {
+        "type": "object",
+        "description": "What `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}` answers.",
+        "required": [
+          "unchanged",
+          "passage",
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "$ref": "#/components/schemas/NoteOut",
+            "description": "Full underlying passage note."
+          },
+          "passage": {
+            "$ref": "#/components/schemas/PassageOut",
+            "description": "Updated (or current) passage in viewer shape."
+          },
+          "unchanged": {
+            "type": "boolean",
+            "description": "`true` when the submitted text matched the current passage text (no new version written)."
+          }
+        }
+      },
       "PassageOut": {
         "type": "object",
         "description": "One passage in reading order inside `DocumentDetailOut`.",
         "required": [
           "id",
           "order",
-          "text"
+          "text",
+          "corrected",
+          "has_history"
         ],
         "properties": {
           "anchor": {
@@ -4718,6 +5019,14 @@
                 "type": "null"
               }
             ]
+          },
+          "corrected": {
+            "type": "boolean",
+            "description": "Whether a person corrected this passage's text (`x-corrected: true`)."
+          },
+          "has_history": {
+            "type": "boolean",
+            "description": "Whether the passage has earlier versions a restore can bring back."
           },
           "id": {
             "type": "string"
@@ -5027,6 +5336,21 @@
             }
           }
         }
+      },
+      "RenameDocumentBody": {
+        "type": "object",
+        "description": "JSON body of `PATCH /api/v1/cells/{cell}/documents/{id}`.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "New display title of the document (single line, non-empty).",
+            "example": "Orion Charter"
+          }
+        },
+        "additionalProperties": false
       },
       "RestoreBody": {
         "type": "object",

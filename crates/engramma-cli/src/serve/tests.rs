@@ -3293,3 +3293,228 @@ async fn api_bbox_coordinates_have_at_most_four_decimal_places() {
         "[0.1185,0.3894,0.4886,0.6427]"
     );
 }
+
+#[tokio::test]
+async fn passage_correct_and_document_rename_enforce_guards_preserve_anchor_and_restore() {
+    let server = Server::fresh();
+    let docs = create_docs_cell_in(&server.state.root, "docs");
+    let (doc_id, p1_id, _p2_id, _hash) = seed_html_document(
+        &server.state.root,
+        &docs,
+        "Orion Original Title",
+        b"<html><body><p>Signed in 2016 by Claudio.</p></body></html>",
+        "Signed in 2016 by Claudio.",
+        "Signe en 2016 par Gaia.",
+    );
+    // Add a second document so we can verify cross-document passage rejection (404).
+    let (other_doc_id, _, _, _) = seed_html_document(
+        &server.state.root,
+        &docs,
+        "Other Doc",
+        b"<html><body><p>Other</p></body></html>",
+        "Other passage.",
+        "Autre passage.",
+    );
+
+    let client = Client::enter(server.clone()).await;
+    let put_path = format!("/api/v1/cells/docs/documents/{doc_id}/passages/{p1_id}");
+    let patch_path = format!("/api/v1/cells/docs/documents/{doc_id}");
+
+    // 1. Guards: missing CSRF -> 403, missing Origin -> 403, no cookie -> 401 on BOTH PUT and PATCH.
+    let no_csrf: Vec<(&str, String)> = client
+        .write_headers()
+        .into_iter()
+        .filter(|(k, _)| *k != "x-engramma-csrf")
+        .collect();
+    let put_no_csrf = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &no_csrf,
+            r#"{"body":"Signed in 2018 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(
+        put_no_csrf.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        put_no_csrf.body
+    );
+    let patch_no_csrf = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &no_csrf,
+            r#"{"title":"Orion Renamed"}"#,
+        )
+        .await;
+    assert_eq!(
+        patch_no_csrf.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        patch_no_csrf.body
+    );
+
+    let put_stranger = server
+        .send_body(Method::PUT, &put_path, &[], r#"{"body":"x"}"#)
+        .await;
+    assert_eq!(put_stranger.status, StatusCode::UNAUTHORIZED);
+    let patch_stranger = server
+        .send_body(Method::PATCH, &patch_path, &[], r#"{"title":"x"}"#)
+        .await;
+    assert_eq!(patch_stranger.status, StatusCode::UNAUTHORIZED);
+
+    // 2. Passage belonging to a different document is 404.
+    let wrong_parent = client
+        .send_body(
+            Method::PUT,
+            &format!("/api/v1/cells/docs/documents/{other_doc_id}/passages/{p1_id}"),
+            &client.write_headers(),
+            r#"{"body":"Signed in 2018 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(
+        wrong_parent.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        wrong_parent.body
+    );
+
+    // 3. Empty body is 400.
+    let empty_put = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &client.write_headers(),
+            r#"{"body":"   "}"#,
+        )
+        .await;
+    assert_eq!(
+        empty_put.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        empty_put.body
+    );
+
+    // 4. Unchanged body returns unchanged: true without writing history.
+    let same_put = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &client.write_headers(),
+            r#"{"body":"Signed in 2016 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(same_put.status, StatusCode::OK, "{}", same_put.body);
+    assert_eq!(same_put.json()["unchanged"], true);
+    assert_eq!(same_put.json()["passage"]["corrected"], false);
+    assert_eq!(same_put.json()["passage"]["has_history"], false);
+
+    // 5. Real correction: returns updated passage & note, sets corrected=true, preserves anchor.
+    let fixed = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &client.write_headers(),
+            r#"{"body":"Signed in 2018 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(fixed.status, StatusCode::OK, "{}", fixed.body);
+    let fixed_json = fixed.json();
+    assert_eq!(fixed_json["unchanged"], false);
+    assert_eq!(fixed_json["passage"]["id"], p1_id.to_string());
+    assert_eq!(fixed_json["passage"]["text"], "Signed in 2018 by Claudio.");
+    assert_eq!(fixed_json["passage"]["corrected"], true);
+    assert_eq!(fixed_json["passage"]["has_history"], true);
+    assert_eq!(fixed_json["note"]["id"], p1_id.to_string());
+
+    // Search finds 2018 (with corrected: true) and no longer finds 2016 for p1.
+    let s2018 = client.read(&format!("{API}/search?q=2018")).await;
+    assert_eq!(s2018.status, StatusCode::OK, "{}", s2018.body);
+    let hits_2018 = s2018.json()["hits"].as_array().unwrap(/* t */).clone();
+    let hit = hits_2018
+        .iter()
+        .find(|h| h["note"]["id"] == p1_id.to_string())
+        .expect(/* t */ "corrected passage hit");
+    assert_eq!(hit["corrected"], true);
+
+    // 6. Restore version 1 through the existing `/notes/{id}/restore` endpoint on `docs`.
+    let restored = client
+        .send_body(
+            Method::POST,
+            &format!("/api/v1/cells/docs/notes/{p1_id}/restore"),
+            &client.write_headers(),
+            r#"{"version":1}"#,
+        )
+        .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    let detail_after = client
+        .read(&format!("/api/v1/cells/docs/documents/{doc_id}"))
+        .await
+        .json();
+    let p1_after = detail_after["passages"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|p| p["id"] == p1_id.to_string())
+        .expect(/* t */ "p1");
+    assert_eq!(p1_after["text"], "Signed in 2016 by Claudio.");
+    assert_eq!(p1_after["corrected"], false);
+    assert_eq!(p1_after["has_history"], true);
+
+    // 7. PATCH document title: empty -> 400, same -> unchanged, new -> updates title & search citations.
+    let empty_patch = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &client.write_headers(),
+            r#"{"title":"  "}"#,
+        )
+        .await;
+    assert_eq!(
+        empty_patch.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        empty_patch.body
+    );
+
+    let same_patch = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &client.write_headers(),
+            r#"{"title":"Orion Original Title"}"#,
+        )
+        .await;
+    assert_eq!(same_patch.status, StatusCode::OK, "{}", same_patch.body);
+    assert_eq!(same_patch.json()["unchanged"], true);
+
+    let renamed = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &client.write_headers(),
+            r#"{"title":"Orion Revised Charter"}"#,
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let ren_json = renamed.json();
+    assert_eq!(ren_json["unchanged"], false);
+    assert_eq!(ren_json["document"]["title"], "Orion Revised Charter");
+    assert_eq!(ren_json["note"]["title"], "Orion Revised Charter");
+
+    let s_after_rename = client.read(&format!("{API}/search?q=Claudio")).await.json();
+    let hit_ren = s_after_rename["hits"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|h| h["note"]["id"] == p1_id.to_string())
+        .expect(/* t */ "passage hit after rename");
+    assert_eq!(hit_ren["cite"]["document"], "Orion Revised Charter");
+    assert!(
+        hit_ren["citation"]
+            .as_str()
+            .unwrap(/* t */)
+            .starts_with("Orion Revised Charter")
+    );
+}

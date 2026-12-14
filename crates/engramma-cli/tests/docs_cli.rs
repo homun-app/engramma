@@ -614,3 +614,192 @@ fn docs_add_shortens_long_titles_and_preserves_full_title() {
         "docs show must display full title: {show_text}"
     );
 }
+
+#[test]
+fn docs_fix_and_rename_cli_text_file_stdin_json_show_and_multilingual_search() {
+    let dir = common::test_dir();
+    let root = dir.path().join("root");
+    let home = dir.path().join("home");
+
+    // 1. Add an English PDF and a German HTML document, both containing date "2016".
+    let en_pdf = dir.path().join("orion-charter.pdf");
+    fs::write(
+        &en_pdf,
+        build_pdf(
+            "Orion Charter",
+            &["BT /F1 12 Tf 72 720 Td (Orion maintenance charter signed in 2016 by Claudio.) Tj ET"],
+        ),
+    )
+    .unwrap(/* t */);
+    let de_html = dir.path().join("vertrag.html");
+    fs::write(
+        &de_html,
+        "<!doctype html><html lang=\"de\"><head><title>Wartungsvertrag Orion</title></head>\
+         <body><article><h1>Laufzeit</h1>\
+         <p>Der Vertrag fuer Gaia gilt ab 2016 ohne Unterbrechung.</p>\
+         </article></body></html>",
+    )
+    .unwrap(/* t */);
+
+    let added = run_json(
+        &root,
+        &home,
+        &[
+            "docs",
+            "add",
+            en_pdf.to_str().unwrap(),
+            de_html.to_str().unwrap(),
+        ],
+    );
+    let en_doc_id = added["documents"][0]["id"].as_str().unwrap().to_string();
+    let de_doc_id = added["documents"][1]["id"].as_str().unwrap().to_string();
+    let en_hash = added["documents"][0]["hash"].as_str().unwrap().to_string();
+    let blob_before = fs::read(blob_path(&root, &en_hash)).unwrap(/* t */);
+
+    let en_show = run_json(&root, &home, &["docs", "show", &en_doc_id]);
+    let en_pid = en_show["passages"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(en_show["passages"][0]["corrected"], false);
+
+    let de_show = run_json(&root, &home, &["docs", "show", &de_doc_id]);
+    let de_pid = de_show["passages"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(de_show["passages"][0]["corrected"], false);
+
+    // 2. Fix English passage via `--text` + `--json`.
+    let fixed_en = run_json(
+        &root,
+        &home,
+        &[
+            "docs",
+            "fix",
+            &en_pid,
+            "--text",
+            "Orion maintenance charter signed in 2018 by Claudio.",
+        ],
+    );
+    assert_eq!(fixed_en["unchanged"], false);
+    assert_eq!(fixed_en["corrected"], true);
+    assert_eq!(
+        fixed_en["text"],
+        "Orion maintenance charter signed in 2018 by Claudio."
+    );
+
+    // Same text again -> unchanged: true.
+    let same_en = run_json(
+        &root,
+        &home,
+        &[
+            "docs",
+            "fix",
+            &en_pid,
+            "--text",
+            "Orion maintenance charter signed in 2018 by Claudio.",
+        ],
+    );
+    assert_eq!(same_en["unchanged"], true);
+
+    // Empty body is refused with exit code 2.
+    let empty_fix = run_cli(&root, &home, &["docs", "fix", &en_pid, "--text", "   "]);
+    assert_eq!(empty_fix.status.code(), Some(2));
+
+    // 3. Fix German passage via `--file`, then via stdin!
+    let fix_file = dir.path().join("de-fix.txt");
+    fs::write(&fix_file, "Der Vertrag fuer Gaia gilt ab 2018 ohne Unterbrechung.\n").unwrap(/* t */);
+    let fixed_de = run_json(
+        &root,
+        &home,
+        &["docs", "fix", &de_pid, "--file", fix_file.to_str().unwrap()],
+    );
+    assert_eq!(fixed_de["unchanged"], false);
+    assert_eq!(fixed_de["corrected"], true);
+
+    // Also test stdin mode (piping text without --text / --file).
+    let models = home.join("models");
+    let mut child = Command::new(engramma_bin())
+        .arg("--root")
+        .arg(&root)
+        .args(["docs", "fix", &de_pid, "--json"])
+        .env("HOME", &home)
+        .env("ENGRAMMA_MODEL_DIR", &models)
+        .env("ENGRAMMA_NO_UPDATE_CHECK", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect(/* t */ "spawn docs fix stdin");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Der Vertrag fuer Gaia gilt ab 2018 mit Verlaengerung.\n")
+        .unwrap(/* t */);
+    let stdin_out = child.wait_with_output().expect(/* t */ "wait");
+    assert!(
+        stdin_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdin_out.stderr)
+    );
+    let stdin_json: serde_json::Value =
+        serde_json::from_slice(&stdin_out.stdout).expect(/* t */ "json");
+    assert_eq!(stdin_json["unchanged"], false);
+    assert_eq!(stdin_json["corrected"], true);
+
+    // 4. `docs show` marks corrected passages both in human text and in `--json`.
+    let show_en_text = run_ok(&root, &home, &["docs", "show", &en_doc_id]);
+    assert!(
+        show_en_text.contains("corrected"),
+        "docs show must mark corrected passages: {show_en_text}"
+    );
+    let show_en_json = run_json(&root, &home, &["docs", "show", &en_doc_id]);
+    assert_eq!(show_en_json["passages"][0]["corrected"], true);
+    assert_eq!(show_en_json["passages"][0]["has_history"], true);
+
+    // 5. Search in English and German finds "2018" and no longer finds "2016".
+    let search_2018 = run_json(&root, &home, &["search", "--cell", "docs", "2018"]);
+    let hits_2018 = search_2018["hits"].as_array().unwrap(/* t */);
+    assert!(
+        hits_2018
+            .iter()
+            .any(|h| h["note"]["id"] == en_pid && h["corrected"] == true)
+    );
+    assert!(
+        hits_2018
+            .iter()
+            .any(|h| h["note"]["id"] == de_pid && h["corrected"] == true)
+    );
+
+    let search_2016 = run_json(&root, &home, &["search", "--cell", "docs", "2016"]);
+    assert!(
+        search_2016["hits"].as_array().unwrap(/* t */).is_empty(),
+        "old date 2016 must no longer match: {search_2016}"
+    );
+
+    // 6. `docs rename` updates title and immediately changes passage citations.
+    let ren = run_json(
+        &root,
+        &home,
+        &["docs", "rename", &en_doc_id, "Orion Charter (2018)"],
+    );
+    assert_eq!(ren["unchanged"], false);
+    assert_eq!(ren["title"], "Orion Charter (2018)");
+
+    let search_after_rename = run_json(&root, &home, &["search", "--cell", "docs", "Claudio"]);
+    let en_hit = search_after_rename["hits"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|h| h["note"]["id"] == en_pid)
+        .expect(/* t */ "renamed doc passage hit");
+    assert_eq!(en_hit["cite"]["document"], "Orion Charter (2018)");
+    assert!(
+        en_hit["citation"]
+            .as_str()
+            .unwrap()
+            .starts_with("Orion Charter (2018)")
+    );
+
+    // Original blob never changed.
+    assert_eq!(
+        fs::read(blob_path(&root, &en_hash)).unwrap(/* t */),
+        blob_before
+    );
+}

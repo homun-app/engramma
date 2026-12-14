@@ -155,6 +155,11 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
         Class::Person,
     ),
     (
+        Method::PATCH,
+        "/api/v1/cells/{cell}/documents/{id}",
+        Class::Person,
+    ),
+    (
         Method::GET,
         "/api/v1/cells/{cell}/documents/{id}/original",
         Class::Person,
@@ -162,6 +167,11 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (
         Method::DELETE,
         "/api/v1/cells/{cell}/documents/{id}",
+        Class::Person,
+    ),
+    (
+        Method::PUT,
+        "/api/v1/cells/{cell}/documents/{id}/passages/{pid}",
         Class::Person,
     ),
 ];

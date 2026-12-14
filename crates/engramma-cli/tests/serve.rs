@@ -1633,6 +1633,16 @@ impl App {
         put(&format!("{}{path}", self.base), &self.guards(), body)
     }
 
+    /// v0.7.7b: the same, as a PATCH.
+    fn patch(&self, path: &str, body: &str) -> Answer {
+        sent(
+            "PATCH",
+            &format!("{}{path}", self.base),
+            &self.guards(),
+            body,
+        )
+    }
+
     /// v0.7.7: DELETE with a JSON body and all write guards.
     fn delete(&self, path: &str, body: &str) -> Answer {
         sent(
@@ -5009,9 +5019,9 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // its class; each documented route is live; the document is behind the session
 // ---------------------------------------------------------------------------
 
-/// The fourteen person-only routes: the nine writes plus the five document
-/// routes (stage 1: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 14] = [
+/// The sixteen person-only routes: the nine writes plus the seven document
+/// routes (stage 1 / v077b: no tool access on documents routes).
+const ONLY_THE_PERSON: [(&str, &str); 16] = [
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
@@ -5024,15 +5034,18 @@ const ONLY_THE_PERSON: [(&str, &str); 14] = [
     ("GET", "/api/v1/cells/{cell}/documents"),
     ("POST", "/api/v1/cells/{cell}/documents"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}"),
+    ("PATCH", "/api/v1/cells/{cell}/documents/{id}"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}/original"),
     ("DELETE", "/api/v1/cells/{cell}/documents/{id}"),
+    ("PUT", "/api/v1/cells/{cell}/documents/{id}/passages/{pid}"),
 ];
 
 /// A template path asked for real: the cell is the one the server serves,
-/// `{id}` and `{op}` a well-formed ULID that names nothing.
+/// `{id}`, `{pid}`, and `{op}` a well-formed ULID that names nothing.
 fn asked(path: &str) -> String {
     path.replace("{cell}", "default")
         .replace("{id}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
+        .replace("{pid}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
         .replace("{op}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
 }
 
@@ -5088,6 +5101,7 @@ fn probe(app: &App, base: &str, method: &str, path: &str) -> Answer {
         ("GET", _) => app.get(&target),
         ("POST", _) => app.write(&target, NOT_A_KEY),
         ("PUT", _) => app.put(&target, NOT_A_KEY),
+        ("PATCH", _) => app.patch(&target, NOT_A_KEY),
         ("DELETE", _) => app.delete(&target, NOT_A_KEY),
         (other, _) => panic!("{other} {path}: a method the probe does not speak"),
     }
@@ -5160,7 +5174,7 @@ fn person_routes_are_exactly_these() {
 
     // every write and every document route is the person's alone; other reads are not
     for (method, path, class) in CLASSES {
-        let write = matches!(method.as_str(), "POST" | "PUT" | "DELETE");
+        let write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
         let docs_route = path.contains("/documents");
         assert_eq!(
             matches!(class, Class::Person),
