@@ -366,3 +366,138 @@ d740a23c4ad6a688769ba8155b12f26af226d10f4b6e4622fde7d07aa9b7eb2f
   - `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo clippy --all-targets --locked -- -D warnings` — ok (0 warning)
   - `ENGRAMMA_REQUIRE_APP_UI=1 CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo test --workspace --locked -- --test-threads=2` — ok (**124 suite, 1 461 passati, 0 falliti, 16 ignorati**, incluse tutte le 10 prove di `tests/app_ui.rs` con UI integrata nel binario e `openapi_copy_is_current`)
 - Pulizia disco: `CARGO_TARGET_DIR=$PWD/target nice -n 19 cargo sweep --maxsize 15GB .` eseguito sul `target/` del worktree (liberati 13,50 GiB prima della verifica e 8,84 GiB a fine corsa).
+
+---
+
+## v077b — TAPPA B (correzione del testo letto)
+
+### Commit
+
+- `9a100fc` `feat(core): add passage correction and document rename in docs`
+- `86baf9a` `feat(cli,serve,mcp): add docs fix/rename CLI, API routes, and corrected flag`
+- `65a164b` `feat(app): add inline passage correction, reused history/restore, and rename`
+- `241bf2f` `docs: document docs fix/rename, API routes, MCP corrected, and changelog`
+
+### Cosa cambia per compito
+
+- **B.1 — Motore (`engramma-core::docs`, `engramma-core::graph`):**
+  - Aggiunte `correct_passage`, `correct_passage_with`, `rename_document`, `is_corrected`, `split_relations_section`, `sanitize_passage_body`, `CorrectionOutcome`, `RenameOutcome`, `DEFAULT_PASSAGE_MAX_TOKENS` (`400`), `MAX_CORRECTED_PASSAGE_TOKENS` (`800`, 2×) e `Cell::notes_with_history`.
+  - `correct_passage` / `correct_passage_with` accetta solo attori umani (`classify_actor == ActorClass::Human`) su celle `CellKind::Documents` e note `NoteType::Passage` vive; rifiuta corpi vuoti/soli spazi e corpi oltre il tetto 2× (`800` token); restituisce `unchanged: true` senza scrivere nuove versioni se il corpo non cambia; sanitizza eventuali `# Relations` / `## Relations` / `[[` malformate nel testo utente; mantiene identici `id`, `x-anchor`, `x-document`, `x-section` e il blocco `## Relations` (`part_of:: [[...]]`); imposta `x-corrected: true` nel frontmatter e scrive tramite `Cell::put_note` (nuova versione in `note_versions`, reindicizzazione FTS/grafo immediata e passaggio subito `pending` per `embed_pending`). L'originale in `<root>/blobs/` non viene mai toccato.
+  - `rename_document` (solo attore umano su cella `Documents` e nota `Document` viva) aggiorna `title` tramite `put_note`, conserva `x-full-title`, `x-blob` e ogni altro campo, e le citazioni dei passaggi (`passage_cite`) usano immediatamente il nuovo titolo tramite `x-document`.
+  - Il ripristino riusa senza modifiche `Cell::restore`: riportando la versione originale letta dal lettore (`version 1`), `apply_restored_content` ripristina `body` ed `extensions` originali, riportando `is_corrected` a `false` e reindicizzando FTS/vettori.
+  - **Difetto preesistente chiuso in `GraphIndex::drop_note_edges` (`crates/engramma-core/src/graph.rs`):** nella rimozione di un arco base `Loc::Base(s1, s2)` il codice chiamava `remove_slot` due volte, decrementando `live_edges` e il grado due volte per singolo arco (e `real_edges` anche per archi sintetici), causando `attempt to subtract with overflow` in debug quando si modificavano due passaggi dopo una ricerca. Sostituito con `remove_base_edge(s1, s2)` che allinea esattamente i contatori a `place()` e al ramo `Loc::Overlay`.
+- **B.2 — CLI, API e MCP (`engramma-cli`, `engramma-mcp`, `app/openapi.json`, `app/src/api/schema.d.ts`):**
+  - **CLI:** aggiunti `engramma docs fix <passage-id> [--text TEXT | --file PATH] [--no-embed]` (legge anche da stdin quando non è un terminale) ed `engramma docs rename <doc-id> <title> [--no-embed]`, entrambi con `--json`, firmati `user@cli`, con passata `embed_docs_cell` automatica quando è configurato un modello; `engramma docs show <id>` e `engramma search` segnano i passaggi corretti (`[corrected]` in testo e `"corrected": true|false` in JSON).
+  - **API (`engramma serve`):** aggiunte due rotte di classe `person` in `serve/api/documents.rs` (protette da sessione, `Origin`, `X-Engramma-CSRF` e JSON tramite `Person`, firmate `user@app`, con `state.embed.schedule_cell` in background):
+    - `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}` `{ "body": "…" }` → `{ unchanged, passage, note }` (verifica anche l'appartenenza del passaggio al documento, 404 altrimenti);
+    - `PATCH /api/v1/cells/{cell}/documents/{id}` `{ "title": "…" }` → `{ unchanged, document, note }`.
+    Aggiornate `CLASSES` (16 rotte `person`), `PassageOut` (`corrected`, `has_history`), `HitOut` (`corrected`), `serve/error.rs`, `serve/openapi.rs` e `tests/serve.rs`; rigenerati `app/openapi.json` e `app/src/api/schema.d.ts`.
+  - **MCP (`engramma-mcp`):** `memory_search` (negli hit `passage`) e `memory_get` (sui `passage`) espongono `corrected: true|false`, restituiscono il testo corretto e mantengono `cite` e `citation` invariati. Nessuno strumento MCP nuovo: un agente non può correggere né rinominare.
+- **B.3 — App (`app/`):**
+  - Estratto `app/src/components/NoteStory.svelte` da `NoteDetail.svelte`: la storia delle versioni, il filtro, la conferma in due passi, `Esc`, la gestione del focus, gli errori e `POST /api/v1/cells/{cell}/notes/{id}/restore` vivono in un solo componente condiviso senza duplicazioni (`NoteDetail.test.ts`: 35/35 verdi).
+  - In `DocumentViewer.svelte`: ogni passaggio mostra il pulsante «Correggi» / «Correct» con icona matita (`app/src/icons.ts`, visibile al passaggio del mouse, sulla selezione e sempre raggiungibile/visibile da tastiera); all'apertura evidenzia il passaggio sull'originale a sinistra, sposta il focus nella `<textarea>`, supporta `Cmd/Ctrl+Enter` per salvare ed `Esc` per annullare (restituendo il focus al pulsante), mostra «Corretto da te» / «Corrected by you» e il pulsante «Storia» / «History» che apre `NoteStory` inline (con `## Relations` ripulito e «Ripristina questa versione»).
+  - Rinomina sul posto del titolo del documento tramite matita accanto all'intestazione (`PATCH .../documents/{id}`, `Enter` salva, `Esc` annulla, ritorno del focus).
+  - Tutte le nuove stringhe aggiunte in `app/src/i18n/en.json` e `app/src/i18n/it.json`, senza alcuno `style=` inline né `{@html}`.
+- **Documentazione:** aggiornati `docs/cli.md`, `docs/serve.md`, `docs/mcp.md`, `CHANGELOG.md` (`[Unreleased]`) e `docs/DESIGN.md` (nota che la correzione dei passaggi è arrivata prima dell'OCR).
+
+### Scelte fatte dove la spec lasciava spazio
+
+1. **Estensione `x-corrected: true` nel frontmatter:** come `x-full-title` nella TAPPA A, il marcatore di correzione usa la chiave di estensione `x-corrected: true` (anziché un campo standard di primo livello), così `ParseMode::Strict`, `export`/`import`, `Cell::restore` e il protocollo `engramma/sync/14` restano invariati senza salto di versione; su CLI JSON, API e MCP viene esposto come `"corrected": true|false`.
+2. **Conteggio token unificato (`correct_passage` + `correct_passage_with`):** `engramma-core` non dipende da `engramma-docs`, quindi `DEFAULT_PASSAGE_MAX_TOKENS` (`400`) e `MAX_CORRECTED_PASSAGE_TOKENS` (`800`) rispecchiano `DEFAULT_MAX_TOKENS` con margine 2×; `correct_passage` usa `default_token_estimate` (`chars / 4`), mentre CLI e `serve` passano il tokenizer del modello scaricato tramite `correct_passage_with`, esattamente come in TAPPA 3.
+3. **Campo `has_history` su `PassageOut` e pannello `NoteStory` inline:** `PassageOut` include `has_history: bool` (calcolato in una sola query `SELECT DISTINCT note_id FROM note_versions`) così il link «Storia» resta disponibile anche dopo aver ripristinato la versione originale (`corrected: false`), permettendo di ispezionare o ri-ripristinare la correzione precedente tenendo il PDF originale aperto accanto.
+4. **Forma delle risposte `PUT` / `PATCH`:** `PUT .../passages/{pid}` restituisce `{ unchanged, passage, note }` e `PATCH .../documents/{id}` restituisce `{ unchanged, document, note }`, così l'app aggiorna lo stato del visore in una sola risposta mentre ogni altro client riceve la `NoteOut` canonica.
+
+### Cosa è rimasto fuori e perché
+
+- Nessuna voce della TAPPA B è rimasta fuori. (La rilettura OCR con gestione conflitti rispetto a `x-corrected: true` appartiene alla tappa 2 del design, quando entrerà il lettore OCR.)
+
+### Verifica (TAPPA B)
+
+- `app/`:
+  - `nice -n 19 npm run check` — ok (387 file, 0 errori, 0 warning)
+  - `nice -n 19 npm run lint` — ok (`svelte-check` + `eslint . --max-warnings 0`, 0 errori, 0 warning)
+  - `nice -n 19 npm test` — ok (**50 file, 548 test passati, 0 falliti**, incluse tutte le 35 prove di `NoteDetail.test.ts` e le 8 di `DocumentViewer.test.ts`)
+  - `nice -n 19 npm run build` — ok (`dist/index.html`, `pdf.worker.min-*.mjs`, `index-*.css`, `index-*.js`, `pdf-*.js`)
+- Workspace Rust:
+  - `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo fmt --all --check` — ok
+  - `CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo clippy --all-targets --locked -- -D warnings` — ok (0 warning)
+  - `ENGRAMMA_REQUIRE_APP_UI=1 CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=2 nice -n 19 cargo test --workspace --locked -- --test-threads=2` — ok (**124 suite, 1 467 passati, 0 falliti, 16 ignorati**, incluse tutte le 10 prove di `tests/app_ui.rs` con UI integrata nel binario e `openapi_copy_is_current`, oltre ai test di ricerca bilingue inglese+tedesco su testo e vettori)
+
+### Trascrizione della prova reale (radice temporanea, senza colori)
+
+Prova eseguita con il binario compilato (`target/debug/engramma`) in una radice temporanea `--root $ROOT` con `HOME` isolata e PDF sintetico (`orion-agreement.pdf`):
+
+```text
+$ engramma --root $ROOT docs add orion-agreement.pdf
+created documents cell: docs
+added: Orion Maintenance Charter (SE3JZ7CY) — 1 page, 1 passage
+
+$ engramma --root $ROOT docs fix SE3JZ7CZ --text "# Maintenance Terms\n\nThe Orion maintenance charter for Claudio and Gaia took effect on 14 May 2018."
+corrected: passage (SE3JZ7CZ)
+
+$ engramma --root $ROOT search --cell docs 2018
+1. [passage] Orion Maintenance Charter, p. 1 — Maintenance Terms (SE3JZ7CZ) [corrected]
+   citation: Orion Maintenance Charter, p. 1 — Maintenance Terms
+   # Maintenance Terms
+   The Orion maintenance charter for Claudio and Gaia took effect on 14 May 2018.
+   score 1.0000 (raw 0.3250)
+   lists: text
+   terms: 2018
+   BM25 rank: 1
+   support: strong
+   graph weight: 0.35 (gap 0.00)
+   validity: always → now
+   source: file:orion-agreement.pdf
+
+$ engramma --root $ROOT search --cell docs 2016
+no result above the threshold
+
+$ engramma --root $ROOT docs show SE3JZ7CY
+Orion Maintenance Charter (01M9S43FVQBVJESTH5SE3JZ7CY)
+  source: file:orion-agreement.pdf
+  type: pdf (application/pdf) · size: 811 B · reader: pdf-text@1
+  pages: 1
+  added: 2026-12-14T01:54:01Z (file)
+
+Pages: 1
+Language: en
+Passages: 1
+Sections: Maintenance Terms
+
+Passages (1):
+
+[1] (SE3JZ7CZ) p. 1 [0.12, 0.07, 0.38, 0.10] — Maintenance Terms [corrected]
+# Maintenance Terms
+
+The Orion maintenance charter for Claudio and Gaia took effect on 14 May 2018.
+
+$ engramma --root $ROOT docs rename SE3JZ7CY "Orion Maintenance Charter (2018)"
+renamed: Orion Maintenance Charter (2018) (SE3JZ7CY)
+
+$ engramma --root $ROOT search --cell docs 2018
+1. [active] Orion Maintenance Charter (2018) (SE3JZ7CY)
+   score 1.0000 (raw 0.3250)
+   lists: text
+   terms: 2018
+   BM25 rank: 1
+   support: strong
+   graph weight: 0.35 (gap 0.25)
+   validity: always → now
+   source: file:orion-agreement.pdf
+
+2. [passage] Orion Maintenance Charter (2018), p. 1 — Maintenance Terms (SE3JZ7CZ) [corrected]
+   citation: Orion Maintenance Charter (2018), p. 1 — Maintenance Terms
+   # Maintenance Terms
+   The Orion maintenance charter for Claudio and Gaia took effect on 14 May 2018.
+   score 0.7532 (raw 0.2448)
+   lists: text
+   terms: 2018
+   BM25 rank: 2
+   support: strong
+   graph weight: 0.35 (gap 0.25)
+   validity: always → now
+   source: file:orion-agreement.pdf
+
+$ engramma --root $ROOT --cell docs verify
+log verified: 5 operations, hash chain, reconstruction and FTS index in place
+```
