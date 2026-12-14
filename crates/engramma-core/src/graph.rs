@@ -1006,9 +1006,7 @@ impl GraphIndex {
             for loc in locs {
                 match loc {
                     Loc::Base(s1, s2) => {
-                        self.remove_slot(note_node, s1);
-                        self.remove_slot(note_node, s2);
-                        self.real_edges -= 1;
+                        self.remove_base_edge(s1, s2);
                     }
                     Loc::Overlay(i) => {
                         let (alive, from, to, synthetic) = {
@@ -1019,9 +1017,9 @@ impl GraphIndex {
                             self.overlay[ix(i)].alive = false;
                             self.bump_degree(from, false);
                             self.bump_degree(to, false);
-                            self.live_edges -= 1;
+                            self.live_edges = self.live_edges.saturating_sub(1);
                             if !synthetic {
-                                self.real_edges -= 1;
+                                self.real_edges = self.real_edges.saturating_sub(1);
                             }
                         }
                     }
@@ -1044,20 +1042,27 @@ impl GraphIndex {
             };
             self.bump_degree(from, false);
             self.bump_degree(to, false);
-            self.live_edges -= 1;
+            self.live_edges = self.live_edges.saturating_sub(1);
             if !synthetic {
-                self.real_edges -= 1;
+                self.real_edges = self.real_edges.saturating_sub(1);
             }
         }
     }
 
-    /// Remove one direction of a base edge from the live adjacency.
-    fn remove_slot(&mut self, note_node: u32, slot: u32) {
-        if self.removed.insert(slot) {
-            let entry = self.adj[ix(slot)];
-            self.bump_degree(entry.other, false);
-            self.bump_degree(note_node, false);
-            self.live_edges -= 1;
+    /// Remove both directions of a single base edge (`s1` on src with
+    /// `other = dst`, `s2` on dst with `other = src`) from the live adjacency.
+    fn remove_base_edge(&mut self, s1: u32, s2: u32) {
+        let r1 = self.removed.insert(s1);
+        let r2 = self.removed.insert(s2);
+        if r1 || r2 {
+            let e1 = self.adj[ix(s1)];
+            let e2 = self.adj[ix(s2)];
+            self.bump_degree(e1.other, false);
+            self.bump_degree(e2.other, false);
+            self.live_edges = self.live_edges.saturating_sub(1);
+            if !e1.synthetic {
+                self.real_edges = self.real_edges.saturating_sub(1);
+            }
         }
     }
 

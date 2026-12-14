@@ -8,19 +8,32 @@
 //! canonical interpretation of `x-blob`, `x-anchor`, `x-section`, `x-document`,
 //! `part_of`, citations, and reading-order passage neighbors.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use ulid::Ulid;
 
-use crate::cell::{Cell, bin};
+use crate::cell::conflicts::{ActorClass, classify_actor};
+use crate::cell::{Cell, CellKind, bin};
+use crate::embed::default_token_estimate;
 use crate::error::CellError;
 use crate::format::yaml::YamlValue;
-use crate::format::{Note, NoteType, Status, body};
+use crate::format::{At, Note, NoteType, Status, body};
 
 /// Maximum character length of a document's primary `title` before ingest
 /// shortens it and keeps the complete extracted title in `x-full-title`.
 pub const MAX_TITLE_CHARS: usize = 120;
+
+/// Default token budget per passage (mirrors `engramma_docs::DEFAULT_MAX_TOKENS`).
+pub const DEFAULT_PASSAGE_MAX_TOKENS: usize = 400;
+
+/// Maximum token length allowed for a human-corrected passage body (2× margin
+/// over [`DEFAULT_PASSAGE_MAX_TOKENS`], matching stage 3 chunk budgeting).
+pub const MAX_CORRECTED_PASSAGE_TOKENS: usize = DEFAULT_PASSAGE_MAX_TOKENS * 2;
+
+/// Maximum character length allowed when a human renames a document title.
+pub const MAX_RENAME_TITLE_CHARS: usize = 500;
 
 /// Metadata stored in a `document` note's `x-blob` extension.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +266,47 @@ pub fn parse_full_title(note: &Note) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether a `passage` note was corrected by a person (`x-corrected: true` in
+/// its frontmatter, design § 7: the sign a future reread must respect).
+#[must_use]
+pub fn is_corrected(note: &Note) -> bool {
+    matches!(extension(note, "x-corrected"), Some(YamlValue::Bool(true)))
+}
+
+/// Mark or unmark a `passage` note as corrected by a person: sets
+/// `x-corrected: true` in place, or removes the extension when `false`.
+fn set_corrected(extensions: &mut Vec<(String, YamlValue)>, corrected: bool) {
+    if corrected {
+        if let Some((_, val)) = extensions.iter_mut().find(|(k, _)| k == "x-corrected") {
+            *val = YamlValue::Bool(true);
+        } else {
+            extensions.push(("x-corrected".to_string(), YamlValue::Bool(true)));
+        }
+    } else {
+        extensions.retain(|(k, _)| k != "x-corrected");
+    }
+}
+
+/// Outcome of [`correct_passage`] / [`correct_passage_with`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CorrectionOutcome {
+    /// Current passage note after the call (updated, or existing when unchanged).
+    pub note: Note,
+    /// `true` when the submitted body matched the existing passage text and no
+    /// new version was written.
+    pub unchanged: bool,
+}
+
+/// Outcome of [`rename_document`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenameOutcome {
+    /// Current document note after the call (updated, or existing when unchanged).
+    pub note: Note,
+    /// `true` when the submitted title matched the existing document title and
+    /// no new version was written.
+    pub unchanged: bool,
+}
+
 /// Collapse line breaks and runs of whitespace into single ASCII spaces, and
 /// normalize spurious spaces around `/` only between ASCII digits
 /// (`"2016/ 679"` or `"2016 / 679"` → `"2016/679"`).
@@ -472,10 +526,10 @@ pub fn short_mime_label(mime: &str) -> &'static str {
     }
 }
 
-/// Strip the trailing `## Relations` block (where `part_of:: [[...]]` lives)
-/// from a passage body for display and excerpts.
+/// Split a passage body into `(content, relations_block)` where `relations_block`
+/// is the trailing `# Relations` / `## Relations` section (if present).
 #[must_use]
-pub fn strip_relations_section(body_text: &str) -> String {
+pub fn split_relations_section(body_text: &str) -> (&str, Option<&str>) {
     let mut cut: Option<usize> = None;
     let mut offset = 0_usize;
     for line in body_text.split_inclusive('\n') {
@@ -489,9 +543,224 @@ pub fn strip_relations_section(body_text: &str) -> String {
         offset += line.len();
     }
     match cut {
-        Some(idx) => body_text[..idx].trim_end().to_string(),
-        None => body_text.trim_end().to_string(),
+        Some(idx) => (body_text[..idx].trim_end(), Some(&body_text[idx..])),
+        None => (body_text.trim_end(), None),
     }
+}
+
+/// Strip the trailing `## Relations` block (where `part_of:: [[...]]` lives)
+/// from a passage body for display and excerpts.
+#[must_use]
+pub fn strip_relations_section(body_text: &str) -> String {
+    split_relations_section(body_text).0.to_string()
+}
+
+/// Ensure raw or user-edited passage text cannot collide with Engramma's
+/// `## Relations` section parser or fail `body::analyze` on malformed `[[...]]`
+/// sequences.
+#[must_use]
+pub fn sanitize_passage_body(raw: &str) -> String {
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed == "# Relations" || trimmed == "## Relations" {
+            lines.push("### Relations".to_string());
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    let candidate = lines.join("\n");
+    if body::analyze(&candidate).is_ok() {
+        return candidate;
+    }
+    candidate.replace("[[", "\\[\\[")
+}
+
+fn now_utc_at() -> At {
+    let dt = OffsetDateTime::now_utc();
+    At(dt.replace_nanosecond(0).unwrap_or(dt))
+}
+
+fn ensure_human_actor(actor: &str, action: &str) -> Result<(), CellError> {
+    if classify_actor(actor) != ActorClass::Human {
+        return Err(CellError::Invalid(format!(
+            "only a human actor may {action} (`{actor}` is not a human actor)"
+        )));
+    }
+    Ok(())
+}
+
+fn ensure_documents_cell(cell: &Cell, action: &str) -> Result<(), CellError> {
+    if cell.kind()? != CellKind::Documents {
+        return Err(CellError::Invalid(format!(
+            "cannot {action} in a memory cell: use a documents cell"
+        )));
+    }
+    Ok(())
+}
+
+/// Correct the extracted text of a `passage` note in a documents cell (design
+/// § 7), using [`default_token_estimate`] for the passage length ceiling
+/// ([`MAX_CORRECTED_PASSAGE_TOKENS`]).
+///
+/// The original blob is never modified. A new version of the same `passage`
+/// note is written via [`Cell::put_note`], keeping its `id`, `x-anchor`,
+/// `x-document`, `x-section`, and `part_of` relation identical, setting
+/// `x-corrected: true` in frontmatter, reindexing FTS/graph, and leaving the
+/// note pending for re-embedding. Restoring an earlier unread version via
+/// [`Cell::restore`] brings back the original text and resets `x-corrected`
+/// (`is_corrected == false`).
+///
+/// # Errors
+/// [`CellError::NoteNotFound`] if `id` does not exist; [`CellError::Invalid`]
+/// if `actor` is not human, `cell` is not a documents cell, the note is not a
+/// living `passage`, `new_body` is empty/whitespace-only, or `new_body` exceeds
+/// [`MAX_CORRECTED_PASSAGE_TOKENS`].
+pub fn correct_passage(
+    cell: &Cell,
+    id: &Ulid,
+    new_body: &str,
+    actor: &str,
+) -> Result<CorrectionOutcome, CellError> {
+    correct_passage_with(cell, id, new_body, actor, default_token_estimate)
+}
+
+/// Like [`correct_passage`], using `count_tokens` (e.g. a downloaded embedding
+/// model's tokenizer, matching stage 3 chunk budgeting) to check the
+/// [`MAX_CORRECTED_PASSAGE_TOKENS`] ceiling.
+///
+/// # Errors
+/// Same as [`correct_passage`].
+pub fn correct_passage_with<F>(
+    cell: &Cell,
+    id: &Ulid,
+    new_body: &str,
+    actor: &str,
+    count_tokens: F,
+) -> Result<CorrectionOutcome, CellError>
+where
+    F: Fn(&str) -> usize,
+{
+    ensure_human_actor(actor, "correct a passage")?;
+    ensure_documents_cell(cell, "correct a passage")?;
+
+    let existing = cell.get(id)?;
+    if existing.note_type != NoteType::Passage {
+        return Err(CellError::Invalid(format!(
+            "note {} is a `{}`, not a `passage`",
+            existing.id,
+            existing.note_type.as_str()
+        )));
+    }
+    if existing.status == Status::Deleted {
+        return Err(CellError::Invalid(format!(
+            "passage {} is deleted and cannot be corrected",
+            existing.id
+        )));
+    }
+
+    let normalized = new_body.replace("\r\n", "\n").replace('\r', "\n");
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() {
+        return Err(CellError::Invalid("passage body cannot be empty".into()));
+    }
+
+    let tokens = count_tokens(trimmed);
+    if tokens > MAX_CORRECTED_PASSAGE_TOKENS {
+        return Err(CellError::Invalid(format!(
+            "passage body is too long ({tokens} tokens; maximum is {MAX_CORRECTED_PASSAGE_TOKENS})"
+        )));
+    }
+
+    let clean_new = sanitize_passage_body(trimmed);
+    let (existing_text, existing_relations) = split_relations_section(&existing.body);
+    if clean_new == existing_text {
+        return Ok(CorrectionOutcome {
+            note: existing,
+            unchanged: true,
+        });
+    }
+
+    let full_body = match existing_relations {
+        Some(rel) => format!("{clean_new}\n\n{rel}"),
+        None => format!("{clean_new}\n"),
+    };
+
+    let mut updated = existing;
+    updated.body = full_body;
+    updated.updated_at = now_utc_at();
+    set_corrected(&mut updated.extensions, true);
+
+    cell.put_note(&updated, actor)?;
+    let saved = cell.get(id)?;
+    Ok(CorrectionOutcome {
+        note: saved,
+        unchanged: false,
+    })
+}
+
+/// Rename a `document` note in a documents cell, writing a new version via
+/// [`Cell::put_note`] while keeping `x-full-title`, `x-blob`, and every other
+/// field intact. Passage citations immediately reflect the new title through
+/// `x-document`.
+///
+/// # Errors
+/// [`CellError::NoteNotFound`] if `id` does not exist; [`CellError::Invalid`]
+/// if `actor` is not human, `cell` is not a documents cell, the note is not a
+/// living `document`, or `new_title` is empty/whitespace-only or exceeds
+/// [`MAX_RENAME_TITLE_CHARS`].
+pub fn rename_document(
+    cell: &Cell,
+    id: &Ulid,
+    new_title: &str,
+    actor: &str,
+) -> Result<RenameOutcome, CellError> {
+    ensure_human_actor(actor, "rename a document")?;
+    ensure_documents_cell(cell, "rename a document")?;
+
+    let existing = cell.get(id)?;
+    if existing.note_type != NoteType::Document {
+        return Err(CellError::Invalid(format!(
+            "note {} is a `{}`, not a `document`",
+            existing.id,
+            existing.note_type.as_str()
+        )));
+    }
+    if existing.status == Status::Deleted {
+        return Err(CellError::Invalid(format!(
+            "document {} is deleted and cannot be renamed",
+            existing.id
+        )));
+    }
+
+    let clean_title = normalize_title_spaces(new_title);
+    if clean_title.is_empty() {
+        return Err(CellError::Invalid("document title cannot be empty".into()));
+    }
+    let char_count = clean_title.chars().count();
+    if char_count > MAX_RENAME_TITLE_CHARS {
+        return Err(CellError::Invalid(format!(
+            "document title is too long ({char_count} characters; maximum is {MAX_RENAME_TITLE_CHARS})"
+        )));
+    }
+
+    if existing.title.as_deref() == Some(clean_title.as_str()) {
+        return Ok(RenameOutcome {
+            note: existing,
+            unchanged: true,
+        });
+    }
+
+    let mut updated = existing;
+    updated.title = Some(clean_title);
+    updated.updated_at = now_utc_at();
+
+    cell.put_note(&updated, actor)?;
+    let saved = cell.get(id)?;
+    Ok(RenameOutcome {
+        note: saved,
+        unchanged: false,
+    })
 }
 
 /// Leading lines of a passage body (without `## Relations`), truncated cleanly
@@ -850,6 +1119,29 @@ impl Cell {
         let after = ordered.get(pos + 1).map(to_neighbor);
         Ok(PassageNeighbors { before, after })
     }
+
+    /// Set of note ULIDs in this cell that already have at least one prior
+    /// version recorded in `note_versions`.
+    ///
+    /// # Errors
+    /// [`CellError::Db`] on SQL failure.
+    pub fn notes_with_history(&self) -> Result<HashSet<Ulid>, CellError> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| CellError::Db("cell mutex poisoned".into()))?;
+        let mut stmt = inner
+            .conn
+            .prepare("SELECT DISTINCT note_id FROM note_versions")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = HashSet::new();
+        for row in rows {
+            if let Ok(id) = Ulid::from_string(&row?) {
+                out.insert(id);
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -1124,5 +1416,472 @@ mod tests {
         // YAML parsing also rounds noisy stored coordinates.
         let yaml = YamlValue::Seq(noisy.iter().map(|&v| YamlValue::Float(v)).collect());
         assert_eq!(parse_bbox(&yaml), Some([0.1185, 0.3894, 0.4886, 0.6427]));
+    }
+
+    fn make_doc_and_passage(
+        root: &std::path::Path,
+        cell: &Cell,
+        title: &str,
+        full_title: Option<&str>,
+        lang: Option<crate::format::Lang>,
+        body_text: &str,
+    ) -> (Note, Note) {
+        // A real content-addressed original: `verify` checks every `x-blob`.
+        let src_file = root.join(format!("src-{}.pdf", crate::id::new_ulid().unwrap(/* t */)));
+        std::fs::write(&src_file, format!("%PDF-1.4\n% {title}\n%%EOF\n")).unwrap(/* t */);
+        let blob = crate::blobs::put_blob(root, &src_file).unwrap(/* t */);
+        let doc_id = crate::id::new_ulid().unwrap(/* t */);
+        let mut doc_ext = vec![(
+            "x-blob".into(),
+            YamlValue::Map(vec![
+                ("hash".into(), YamlValue::Str(blob.hash.clone())),
+                ("mime".into(), YamlValue::Str("application/pdf".into())),
+                ("size".into(), YamlValue::Int(blob.size as i64)),
+                ("pages".into(), YamlValue::Int(4)),
+            ]),
+        )];
+        if let Some(ft) = full_title {
+            doc_ext.push(("x-full-title".into(), YamlValue::Str(ft.into())));
+        }
+        let doc = Note {
+            id: doc_id,
+            note_type: NoteType::Document,
+            title: Some(title.into()),
+            body: "Pages: 4.\n".into(),
+            tags: vec![],
+            scope: None,
+            lang,
+            source: "file:orion-agreement.pdf".into(),
+            confidence: Confidence::External,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now(),
+            updated_at: now(),
+            extensions: doc_ext,
+        };
+
+        let rel_target = sanitize_relation_target(title);
+        let passage = Note {
+            id: crate::id::new_ulid().unwrap(/* t */),
+            note_type: NoteType::Passage,
+            title: None,
+            body: format!("{body_text}\n\n## Relations\n- part_of:: [[{rel_target}]]\n"),
+            tags: vec![],
+            scope: None,
+            lang,
+            source: "file:orion-agreement.pdf".into(),
+            confidence: Confidence::External,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now(),
+            updated_at: now(),
+            extensions: vec![
+                ("x-document".into(), YamlValue::Str(doc_id.to_string())),
+                (
+                    "x-anchor".into(),
+                    YamlValue::Map(vec![
+                        ("page".into(), YamlValue::Int(2)),
+                        (
+                            "bbox".into(),
+                            YamlValue::Seq(vec![
+                                YamlValue::Float(0.12),
+                                YamlValue::Float(0.24),
+                                YamlValue::Float(0.88),
+                                YamlValue::Float(0.41),
+                            ]),
+                        ),
+                        ("locator".into(), YamlValue::Null),
+                        ("order".into(), YamlValue::Int(3)),
+                    ]),
+                ),
+                ("x-section".into(), YamlValue::Str("Terms".into())),
+            ],
+        };
+
+        cell.put_notes(&[doc.clone(), passage.clone()], "user@cli")
+            .unwrap(/* t */);
+        (doc, passage)
+    }
+
+    #[test]
+    fn correct_passage_preserves_anchor_records_history_and_restore_clears_flag() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let cells_dir = dir.path().join("cells");
+        std::fs::create_dir_all(&cells_dir).unwrap(/* t */);
+        let cell = Cell::create_documents(&cells_dir.join("docs.sqlite"), "docs", "user@cli")
+            .unwrap(/* t */);
+
+        let (doc, passage) = make_doc_and_passage(
+            dir.path(),
+            &cell,
+            "Orion Agreement.pdf",
+            None,
+            Some(crate::format::Lang::En),
+            "Effective date: 2016 for Claudio.",
+        );
+        let blob_meta = parse_blob_meta(&doc).expect("x-blob");
+        let blob_bytes_before =
+            std::fs::read(crate::blobs::blob_path(dir.path(), &blob_meta.hash)).unwrap(/* t */);
+        let anchor_before = parse_anchor_meta(&passage);
+        let section_before = parse_section(&passage);
+        let doc_id_before = parse_document_id(&passage);
+        let part_of_before = part_of_title(&passage);
+        assert!(!is_corrected(&passage));
+        assert!(cell.history(&passage.id).unwrap(/* t */).is_empty());
+
+        // Same body -> unchanged, no new version written.
+        let same = correct_passage(
+            &cell,
+            &passage.id,
+            "Effective date: 2016 for Claudio.\n",
+            "user@app",
+        )
+        .unwrap(/* t */);
+        assert!(same.unchanged);
+        assert!(!is_corrected(&same.note));
+        assert!(cell.history(&passage.id).unwrap(/* t */).is_empty());
+
+        // Correction writes a new version with identical anchor/relations and x-corrected: true.
+        let out = correct_passage(
+            &cell,
+            &passage.id,
+            "Effective date: 2018 for Claudio.\n\n## Relations\n- fake:: [[Injected]]",
+            "user@app",
+        )
+        .unwrap(/* t */);
+        assert!(!out.unchanged);
+        assert_eq!(out.note.id, passage.id);
+        assert!(is_corrected(&out.note));
+        assert_eq!(parse_anchor_meta(&out.note), anchor_before);
+        assert_eq!(parse_section(&out.note), section_before);
+        assert_eq!(parse_document_id(&out.note), doc_id_before);
+        assert_eq!(part_of_title(&out.note), part_of_before);
+        assert_eq!(
+            strip_relations_section(&out.note.body),
+            "Effective date: 2018 for Claudio.\n\n### Relations\n- fake:: [[Injected]]"
+        );
+        // History holds version 1 with the original body and corrected == false.
+        let hist = cell.history(&passage.id).unwrap(/* t */);
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].version, 1);
+        assert!(!is_corrected(&hist[0].note));
+        assert_eq!(
+            strip_relations_section(&hist[0].note.body),
+            "Effective date: 2016 for Claudio."
+        );
+        assert!(cell.notes_with_history().unwrap(/* t */).contains(&passage.id));
+
+        // Restoring version 1 brings back original text and resets corrected to false.
+        cell.restore(&passage.id, 1, "user@app").unwrap(/* t */);
+        let restored = cell.get(&passage.id).unwrap(/* t */);
+        assert!(!is_corrected(&restored));
+        assert_eq!(
+            strip_relations_section(&restored.body),
+            "Effective date: 2016 for Claudio."
+        );
+        assert_eq!(parse_anchor_meta(&restored), anchor_before);
+        assert_eq!(parse_section(&restored), section_before);
+        assert_eq!(part_of_title(&restored), part_of_before);
+
+        // Restoring version 2 brings back the correction and corrected == true.
+        cell.restore(&passage.id, 2, "user@app").unwrap(/* t */);
+        let re_corrected = cell.get(&passage.id).unwrap(/* t */);
+        assert!(is_corrected(&re_corrected));
+        assert!(re_corrected.body.contains("2018"));
+
+        // Original blob on disk is untouched byte-for-byte.
+        let blob_bytes_after =
+            std::fs::read(crate::blobs::blob_path(dir.path(), &blob_meta.hash)).unwrap(/* t */);
+        assert_eq!(blob_bytes_before, blob_bytes_after);
+        assert!(cell.verify().unwrap(/* t */).ok());
+    }
+
+    #[test]
+    fn correct_passage_and_rename_enforce_actor_cell_type_and_length_rules() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let cells_dir = dir.path().join("cells");
+        std::fs::create_dir_all(&cells_dir).unwrap(/* t */);
+        let docs = Cell::create_documents(&cells_dir.join("docs.sqlite"), "docs", "user@cli")
+            .unwrap(/* t */);
+        let mem = Cell::create_unjudged(&cells_dir.join("mem.sqlite"), "mem", "user@cli")
+            .unwrap(/* t */);
+
+        let (doc, passage) = make_doc_and_passage(
+            dir.path(),
+            &docs,
+            "Orion Short",
+            Some("Orion Full Extracted Title (2016/679)"),
+            Some(crate::format::Lang::En),
+            "Initial passage text.",
+        );
+
+        // Agent actors are refused for both correct_passage and rename_document.
+        for agent in ["mcp:claude", "reviewer:auto", "homun:bot-1", "user:claudio"] {
+            assert!(
+                matches!(
+                    correct_passage(&docs, &passage.id, "New text", agent),
+                    Err(CellError::Invalid(m)) if m.contains("human actor")
+                ),
+                "agent `{agent}` must not correct passage"
+            );
+            assert!(
+                matches!(
+                    rename_document(&docs, &doc.id, "New Title", agent),
+                    Err(CellError::Invalid(m)) if m.contains("human actor")
+                ),
+                "agent `{agent}` must not rename document"
+            );
+        }
+
+        // Empty / whitespace-only body or title refused.
+        for blank in ["", "   ", "\n\t \r\n"] {
+            assert!(matches!(
+                correct_passage(&docs, &passage.id, blank, "user@cli"),
+                Err(CellError::Invalid(m)) if m.contains("empty")
+            ));
+            assert!(matches!(
+                rename_document(&docs, &doc.id, blank, "user@cli"),
+                Err(CellError::Invalid(m)) if m.contains("empty")
+            ));
+        }
+
+        // Oversized body (> 2 * DEFAULT_PASSAGE_MAX_TOKENS) refused.
+        let huge = "a".repeat(MAX_CORRECTED_PASSAGE_TOKENS * 4 + 4);
+        assert!(matches!(
+            correct_passage(&docs, &passage.id, &huge, "user@cli"),
+            Err(CellError::Invalid(m)) if m.contains("too long")
+        ));
+        // Custom tokenizer counter ceiling is respected.
+        assert!(matches!(
+            correct_passage_with(&docs, &passage.id, "short", "user@cli", |_| MAX_CORRECTED_PASSAGE_TOKENS + 1),
+            Err(CellError::Invalid(m)) if m.contains("too long")
+        ));
+
+        // Wrong note types refused.
+        assert!(matches!(
+            correct_passage(&docs, &doc.id, "Body on doc", "user@cli"),
+            Err(CellError::Invalid(m)) if m.contains("not a `passage`")
+        ));
+        assert!(matches!(
+            rename_document(&docs, &passage.id, "Title on passage", "user@cli"),
+            Err(CellError::Invalid(m)) if m.contains("not a `document`")
+        ));
+
+        // Memory cell refused.
+        let fact = Note {
+            id: crate::id::new_ulid().unwrap(/* t */),
+            note_type: NoteType::Fact,
+            title: Some("Claudio".into()),
+            body: "Claudio works on Orion.".into(),
+            tags: vec![],
+            scope: None,
+            lang: Some(crate::format::Lang::En),
+            source: "user".into(),
+            confidence: Confidence::Stated,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now(),
+            updated_at: now(),
+            extensions: vec![],
+        };
+        mem.put_note(&fact, "user@cli").unwrap(/* t */);
+        assert!(matches!(
+            correct_passage(&mem, &fact.id, "Other text", "user@cli"),
+            Err(CellError::Invalid(m)) if m.contains("memory cell")
+        ));
+        assert!(matches!(
+            rename_document(&mem, &fact.id, "Other title", "user@cli"),
+            Err(CellError::Invalid(m)) if m.contains("memory cell")
+        ));
+
+        // Rename preserves x-full-title and updates passage citations immediately.
+        let same_rename =
+            rename_document(&docs, &doc.id, "Orion Short", "user@cli").unwrap(/* t */);
+        assert!(same_rename.unchanged);
+        assert!(docs.history(&doc.id).unwrap(/* t */).is_empty());
+
+        let renamed =
+            rename_document(&docs, &doc.id, "Orion Charter 2016/ 679", "user@app").unwrap(/* t */);
+        assert!(!renamed.unchanged);
+        assert_eq!(renamed.note.display_title(), "Orion Charter 2016/679");
+        assert_eq!(
+            parse_full_title(&renamed.note).as_deref(),
+            Some("Orion Full Extracted Title (2016/679)")
+        );
+        assert_eq!(docs.history(&doc.id).unwrap(/* t */).len(), 1);
+
+        let cite = docs.passage_cite(&passage).unwrap(/* t */);
+        assert_eq!(cite.cite.document, "Orion Charter 2016/679");
+        assert_eq!(cite.citation, "Orion Charter 2016/679, p. 2 — Terms");
+        assert!(docs.verify().unwrap(/* t */).ok());
+    }
+
+    /// Deterministic keyword-axis embedder: puts `2016` and `2018` on orthogonal
+    /// axes so vector-only search proves embeddings update after correction.
+    struct YearEmbedder;
+
+    impl crate::embed::Embedder for YearEmbedder {
+        fn model_id(&self) -> &str {
+            "year-axis@1"
+        }
+
+        fn dim(&self) -> usize {
+            4
+        }
+
+        fn max_tokens(&self) -> usize {
+            512
+        }
+
+        fn embed(
+            &self,
+            texts: &[&str],
+            _kind: crate::embed::TextKind,
+        ) -> Result<Vec<Vec<f32>>, crate::error::EmbedError> {
+            Ok(texts
+                .iter()
+                .map(|t| {
+                    let mut v = vec![0.0_f32; 4];
+                    if t.contains("2016") {
+                        v[0] = 1.0;
+                    }
+                    if t.contains("2018") {
+                        v[1] = 1.0;
+                    }
+                    if t.contains("2020") {
+                        v[2] = 1.0;
+                    }
+                    if v.iter().all(|&x| x == 0.0) {
+                        v[3] = 1.0;
+                    }
+                    crate::embed::l2_normalize(&mut v);
+                    v
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn search_finds_corrected_date_and_drops_old_date_in_english_and_german_text_and_vectors() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let cells_dir = dir.path().join("cells");
+        std::fs::create_dir_all(&cells_dir).unwrap(/* t */);
+        let cell = Cell::create_documents(&cells_dir.join("docs.sqlite"), "docs", "user@cli")
+            .unwrap(/* t */);
+        let embedder: std::sync::Arc<dyn crate::embed::Embedder> =
+            std::sync::Arc::new(YearEmbedder);
+        cell.add_model(embedder.model_id(), embedder.dim())
+            .unwrap(/* t */);
+
+        // English document + passage with date "2016".
+        let (_en_doc, en_p) = make_doc_and_passage(
+            dir.path(),
+            &cell,
+            "Orion Charter",
+            None,
+            Some(crate::format::Lang::En),
+            "The maintenance charter took effect in 2016 for Claudio.",
+        );
+        // German document + passage with date "2016".
+        let (_de_doc, de_p) = make_doc_and_passage(
+            dir.path(),
+            &cell,
+            "Mietvertrag Orion",
+            None,
+            Some(crate::format::Lang::De),
+            "Der Wartungsvertrag fuer Gaia trat 2016 in Kraft.",
+        );
+        cell.embed_pending(embedder.as_ref(), 100).unwrap(/* t */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* t */), 0);
+
+        let sem = crate::search::Semantic::new(std::sync::Arc::clone(&embedder))
+            .with_mode(crate::search::Mode::Vector)
+            .with_tau(0.5);
+
+        // Before correction: "2016" finds both passages in text and vector search; "2018" finds neither.
+        let before_2016 = cell.search(&crate::search::Query::text("2016")).unwrap(/* t */);
+        assert!(before_2016.iter().any(|h| h.note.id == en_p.id));
+        assert!(before_2016.iter().any(|h| h.note.id == de_p.id));
+        assert!(
+            cell.search(&crate::search::Query::text("2018"))
+                .unwrap(/* t */)
+                .is_empty()
+        );
+
+        // Correct BOTH passages from 2016 -> 2018.
+        correct_passage(
+            &cell,
+            &en_p.id,
+            "The maintenance charter took effect in 2018 for Claudio.",
+            "user@cli",
+        )
+        .unwrap(/* t */);
+        correct_passage(
+            &cell,
+            &de_p.id,
+            "Der Wartungsvertrag fuer Gaia trat 2018 in Kraft.",
+            "user@cli",
+        )
+        .unwrap(/* t */);
+
+        // Both passages are immediately queued as pending embeddings.
+        assert_eq!(cell.pending_embeddings().unwrap(/* t */), 2);
+        let report = cell.embed_pending(embedder.as_ref(), 100).unwrap(/* t */);
+        assert_eq!(report.done, 2);
+        assert_eq!(report.remaining, 0);
+
+        // Text search: "2018" finds BOTH English and German passages; "2016" finds NEITHER.
+        let text_2018 = cell.search(&crate::search::Query::text("2018")).unwrap(/* t */);
+        assert!(text_2018.iter().any(|h| h.note.id == en_p.id));
+        assert!(text_2018.iter().any(|h| h.note.id == de_p.id));
+        let text_2016 = cell.search(&crate::search::Query::text("2016")).unwrap(/* t */);
+        assert!(
+            text_2016.is_empty(),
+            "old date 2016 must no longer match FTS: {text_2016:?}"
+        );
+
+        // Vector search: "2018" finds BOTH passages; "2016" finds NEITHER.
+        let vec_2018 = cell
+            .search_semantic(&crate::search::Query::text("2018"), &sem)
+            .unwrap(/* t */)
+            .hits;
+        assert!(vec_2018.iter().any(|h| h.note.id == en_p.id));
+        assert!(vec_2018.iter().any(|h| h.note.id == de_p.id));
+        let vec_2016 = cell
+            .search_semantic(&crate::search::Query::text("2016"), &sem)
+            .unwrap(/* t */)
+            .hits;
+        assert!(
+            vec_2016.is_empty(),
+            "old date 2016 must no longer match vectors: {vec_2016:?}"
+        );
+
+        // Restore the German passage back to v1 ("2016") and re-embed:
+        // "2016" finds only the German passage; "2018" finds only the English passage.
+        cell.restore(&de_p.id, 1, "user@cli").unwrap(/* t */);
+        assert_eq!(cell.pending_embeddings().unwrap(/* t */), 1);
+        cell.embed_pending(embedder.as_ref(), 100).unwrap(/* t */);
+
+        let after_restore_2016 = cell.search(&crate::search::Query::text("2016")).unwrap(/* t */);
+        assert_eq!(after_restore_2016.len(), 1);
+        assert_eq!(after_restore_2016[0].note.id, de_p.id);
+        let after_restore_2018 = cell.search(&crate::search::Query::text("2018")).unwrap(/* t */);
+        assert_eq!(after_restore_2018.len(), 1);
+        assert_eq!(after_restore_2018[0].note.id, en_p.id);
     }
 }
