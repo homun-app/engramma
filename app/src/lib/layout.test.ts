@@ -116,7 +116,7 @@ function largest(): [string, Graph][] {
     tags: Array.from({ length: 10 }, (_, k) => `tag-${String((at * 7 + k * 3) % 120).padStart(3, '0')}`),
   });
   const search = searchGraph(
-    { query: 'x', hits: Array.from({ length: 40 }, (_, at) => ({ score: 1, note: note(at) })) },
+    { query: 'x', hits: Array.from({ length: 40 }, (_, at) => ({ kind: 'note', cell: 'studio', score: 1, note: note(at) })) },
     NOW,
   );
   return [

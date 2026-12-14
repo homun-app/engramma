@@ -52,6 +52,56 @@ fn tract_err(e: impl std::fmt::Display) -> EmbedError {
     EmbedError::BadModel(format!("tract: {e}"))
 }
 
+/// Lightweight HuggingFace tokenizer wrapper for counting tokens without
+/// loading the ONNX inference graph (used for document passage chunking).
+pub struct TokenizerCounter {
+    tokenizer: hf::Tokenizer,
+}
+
+impl TokenizerCounter {
+    /// Load `tokenizer.json` for `preferred_model` if downloaded under
+    /// `model_root`, otherwise fall back to any downloaded builtin model's
+    /// `tokenizer.json`. Returns `None` when no tokenizer file is present.
+    #[must_use]
+    pub fn load_downloaded(model_root: &Path, preferred_model: Option<&str>) -> Option<Self> {
+        if let Some(name) = preferred_model
+            && let Ok((_spec, dir)) = spec::resolve(model_root, name)
+            && let Some(counter) = Self::from_file(&dir.join("tokenizer.json"))
+        {
+            return Some(counter);
+        }
+        for s in ModelSpec::builtin_models() {
+            let tok = model_root
+                .join(&s.id)
+                .join(&s.revision)
+                .join("tokenizer.json");
+            if let Some(counter) = Self::from_file(&tok) {
+                return Some(counter);
+            }
+        }
+        None
+    }
+
+    fn from_file(path: &Path) -> Option<Self> {
+        if !path.is_file() {
+            return None;
+        }
+        let mut tokenizer = hf::Tokenizer::from_file(path).ok()?;
+        tokenizer.with_padding(None);
+        Some(Self { tokenizer })
+    }
+
+    /// Count tokens in `text` (without special tokens), falling back to the
+    /// character estimate on tokenizer error.
+    #[must_use]
+    pub fn count(&self, text: &str) -> usize {
+        self.tokenizer
+            .encode(text, false)
+            .map(|e| e.get_ids().len())
+            .unwrap_or_else(|_| engramma_core::embed::default_token_estimate(text))
+    }
+}
+
 /// The loaded builtin model.
 pub struct Builtin {
     spec: ModelSpec,
@@ -465,7 +515,23 @@ impl Embedder for Builtin {
 
 #[cfg(test)]
 mod tests {
-    use super::{Builtin, parse_budget};
+    use super::{Builtin, TokenizerCounter, parse_budget};
+
+    #[test]
+    fn tokenizer_counter_returns_none_when_no_model_is_downloaded() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        assert!(TokenizerCounter::load_downloaded(dir.path(), None).is_none());
+        assert!(
+            TokenizerCounter::load_downloaded(
+                dir.path(),
+                Some("granite-embedding-97m-multilingual-r2")
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn budget_override_needs_a_whole_number_at_least_one() {

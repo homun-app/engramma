@@ -3,8 +3,10 @@
 //! Engramma core: note format, cells, change log, search, embedding
 //! contract (v0.2).
 
+pub mod blobs;
 pub mod cell;
 pub mod consolidation;
+pub mod docs;
 pub mod embed;
 pub mod error;
 pub mod format;
@@ -19,9 +21,10 @@ pub mod search;
 pub mod text;
 pub mod vector;
 
+pub use blobs::{BlobError, BlobRef};
 pub use cell::{
-    Cell, DERIVED_RULES, NotePatch, PurgeReport, PutReport, ResolveKeep, VaultFile, VaultView,
-    VerifyReport, Waiting, snapshot_of,
+    Cell, CellKind, DERIVED_RULES, NotePatch, PurgeReport, PutReport, ResolveKeep, VaultFile,
+    VaultView, VerifyReport, Waiting, snapshot_of,
 };
 pub use cell::{EmbedPendingReport, ModelCoverage, ModelRow, ModelState};
 // v0.7.1: the numbers of the app's home — `Cell::overview`'s answer (the

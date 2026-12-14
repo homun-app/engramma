@@ -79,9 +79,52 @@ Italian.
 Creates `<root>/cells/` and the `default` cell.
 JSON: `{"root": "<path>"}`.
 
-### `cell list|create NAME|drop NAME --reason WHY`
+### `cell list|create NAME [--documents]|drop NAME --reason WHY`
+`create --documents` creates a dedicated `documents` cell (otherwise a `memory` cell).
+`list` prints each cell with its kind (`memory` or `documents`); JSON:
+`{"cells": ["default", ...], "kinds": {"default": "memory", ...}}`.
+`create` JSON: `{"ok": "<name>", "kind": "memory"|"documents"}`.
 `drop` wants `--reason` (the caller's audit trail; the engine keeps no
-registry). `list` JSON: `{"cells": ["default", ...]}`; `create`/`drop` JSON: `{"ok": "<name>"}`.
+registry); JSON: `{"ok": "<name>"}`.
+
+### `docs add|list|show|fix|rename|forget`
+Manage PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), and HTML
+documents or web page snapshots inside a documents cell (default `--cell docs`,
+created automatically on first `add`). Files are always parsed inside an
+isolated child process (`nice 19`, 120 s timeout, 200 MiB and 2 000-page
+ceilings, plus 2 GiB `RLIMIT_AS` on Linux) and stored immutably by blake3 hash
+under `<root>/blobs/`.
+
+- `engramma docs add <file|url>... [--cell NAME] [--no-embed]` — adds one or
+  more local files or `http(s)://` web page snapshots (capped at 50 MiB),
+  splits them into cited passages, commits the `document` note and all
+  `passage` notes in one atomic operation signed `user@cli`, and runs
+  `embed_pending` if an embedding model is configured. Skips duplicates by hash
+  in the same cell and reports pages without a text layer (`N pages need OCR:
+  coming in a later release`).
+- `engramma docs list [--cell NAME]` — lists documents with title, format,
+  pages, passages, date, and size (marking missing local blobs).
+- `engramma docs show <id> [--cell NAME]` — shows a document's metadata and
+  ordered passages with their anchors (`p. N`, `slide N`, `Sheet!A1:C10`),
+  marking human-corrected passages with `[corrected]`.
+- `engramma docs fix <passage-id> [--text TEXT | --file PATH] [--cell NAME] [--no-embed]` —
+  corrects the extracted text of a `passage` (reading from `--text`, `--file`,
+  or stdin) by writing a new version of the same note signed `user@cli` with
+  `x-corrected: true`, preserving the original blob, `id`, anchor, section, and
+  `part_of` relation, reindexing FTS and re-embedding. Returns `unchanged` when
+  the text did not change. Use `engramma --cell docs restore <passage-id> <version>`
+  to bring back an earlier version (restoring the original version resets
+  `corrected` to `false`).
+- `engramma docs rename <doc-id> <title> [--cell NAME] [--no-embed]` — renames
+  a document's display title by writing a new version signed `user@cli` while
+  keeping `full_title` and the original blob intact; passage citations use the
+  new title immediately.
+- `engramma docs forget <id> [--cell NAME] [--yes] [--reason WHY]` — previews
+  the passages and blob to be removed, asks for confirmation (refuses without
+  a terminal and without `--yes`), purges the document and all its passages,
+  and deletes the original blob if no other documents cell cites it.
+
+All six commands support `--json`.
 
 ### `add FILE`
 `FILE` is the body Markdown (`-` = stdin). Required: `--source SRC`,
@@ -175,8 +218,13 @@ base is the tombstone), no longer `restore`.
 Engramma folder (with `engramma.json`) or, with `--obsidian`, any Markdown
 vault: hidden entries (`.obsidian/`, `.trash/`) and non-Markdown files are
 skipped, symlinks never followed, notes without an Engramma header get one
-(`source: import:obsidian/<relative path>`). JSON:
-`{imported, skipped: [..], skippedPurged: [id..], errors: [..], warnings: [..]}`.
+(`source: import:obsidian/<relative path>`). When the folder contains PDF,
+Office (`.docx`, `.pptx`, `.xlsx`), or HTML files, they are skipped and the
+summary prints `N files were skipped: add them with engramma docs add`
+(`skipped_documents` in `--json`). Importing an export that contains
+`document` or `passage` notes into a `memory` cell stops with a clear error
+before writing anything. JSON:
+`{imported, skipped: [..], skippedPurged: [id..], skipped_documents: N, errors: [..], warnings: [..]}`.
 `--no-embed` skips the embedding pass at the end (the notes stay pending).
 `skippedPurged` (v0.6.9) nomina gli id che la cella ha purgato: il file
 torna, l'id no — l'import non si ferma, e tocca all'utente buttare o
@@ -249,6 +297,10 @@ lies around in `target/` measures nothing.
 ### `search TEXT` (v0.2)
 Options: `--mode text|vector|hybrid` (default: `hybrid` when the cell has a
 `ready` embedding model matching the configured embedder, else `text`),
+`--with-docs` / `--no-docs` (when `--cell` is omitted and at least one
+documents cell exists, `--with-docs` is active by default and merges results
+across the memory cell and every documents cell by score, attaching `kind`,
+`cell`, `cite`, and `citation` to `passage` hits),
 `--fusion rrf|convex-0.3|convex-0.5|convex-0.7` (a `convex-mm-`/`convex-th-`
 prefix picks the cosine normalisation: min-max over the candidates, or the
 theoretical −1..1 limits),

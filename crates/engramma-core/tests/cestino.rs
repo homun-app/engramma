@@ -1187,6 +1187,10 @@ const READS_OTHER: &[(&str, &str)] = &[
         "cell_name",
         "v0.7.0: il nome della cella per le concessioni",
     ),
+    (
+        "kind",
+        "il tipo della cella (memory o documents), metadato dell'init, non le note",
+    ),
 ];
 
 /// Internals and diagnostics that see the tables BY DESIGN (tests,
@@ -1217,6 +1221,10 @@ const INTERNAL: &[(&str, &str)] = &[
     (
         "waiting",
         "v0.6.22: ciò che aspetta, bookkeeping della sync (id, nessun testo)",
+    ),
+    (
+        "referenced_blob_hashes",
+        "v0.7.7: hash blake3 dei blob citati per la GC (nessun testo, tiene vivi anche i blob delle copie di conflitto)",
     ),
 ];
 

@@ -3,7 +3,7 @@
 `engramma serve` is the local JSON API that the app of Engramma talks
 to. It listens on the **loopback only** — `127.0.0.1`, or `::1` with
 `--listen ::1` — and it is for **the person**: every request carries the
-person's session, and the nine routes that write are the person's alone.
+person's session, and the writes and document routes are the person's alone.
 The memory never leaves the computer.
 
 The API is described by an OpenAPI 3.1 document, served by the server
@@ -24,10 +24,12 @@ serve: http://127.0.0.1:43110/enter?token=<64 hex characters>
 - `engramma serve [--port N] [--listen ADDRESS] [--root <dir>] [--cell <name>]`
   — `--port` is any free one unless given; `--listen` takes `127.0.0.1`
   (the default) or `::1`, and nothing else (exit `2`, nothing bound).
-- **The cell is opened at the start**: the one `--cell` names (`default`
-  unless said), as `engramma review` opens it. A root without that cell
-  refuses to start — nothing is bound, and the error says `run engramma
-  init first?`.
+- **Cells served**: the primary cell `--cell` names (`default` unless said),
+  opened at startup as `engramma review` opens it, **plus every `Documents`
+  cell** in `<root>/cells/` (discovered on demand, including `docs` created on
+  the first document upload). Every other cell name — including other memory
+  cells — answers `404 no such cell`. A root without the primary cell refuses
+  to start — nothing is bound, and the error says `run engramma init first?`.
 - One line on stdout: the **way in**, an entry URL. Nothing else while it
   serves.
 - **One server for a data root.** A second `engramma serve` on the same
@@ -83,7 +85,7 @@ any method but `GET`, `HEAD` and `OPTIONS`:
 |---|---|
 | `Origin` | `http://` and the request's **own** `Host` — `http://127.0.0.1:43110` if that is where it was sent |
 | `X-Engramma-CSRF` | the `csrf` of `GET /api/v1/session` — a token of this session, 32 hex characters |
-| `Content-Type` | `application/json` |
+| `Content-Type` | `application/json` (or `application/octet-stream` with `X-Engramma-Filename` on `POST /api/v1/cells/{cell}/documents`) |
 
 A key of the body that is not one of the body's own is `400 BAD_REQUEST`,
 on every write, and nothing is read or written.
@@ -127,6 +129,7 @@ path, a parameter, the engine.
 | `409` | `STALE_TARGET` | the correction's target was closed by a later one |
 | `409` | `NOTE_PURGED` | the note was purged: that id never comes back |
 | `409` | `PROPOSAL_REJECTED` | the proposal was refused: a write does not bring it back |
+| `413` | `PAYLOAD_TOO_LARGE` | a document upload exceeds the per-route 200 MiB ceiling |
 | `500` | `ENGINE` | the server could not answer — the engine, a file, a judge; never dressed as a refusal |
 
 The engine's words travel in every `message`, in English.
@@ -228,10 +231,10 @@ this build has no app interface: the API is at http://127.0.0.1:43110/api/v1
 
 ## The app
 
-The interface of the first version: **ten sections** — the Home, the
-Search with its map, the Queue, the Notes, the Decisions, the Assistants,
-the Grants, the Devices, the Settings and the Updates — in English and in
-Italian, light and dark. It speaks to this API and to nothing else. Its
+The interface of the app: **eleven sections** — Home, Search (with its map
+and grouped document passages), Documents (with the PDF viewer), Queue, Notes,
+Decisions, Assistants, Grants, Devices, Settings and Updates — in English and
+in Italian, light and dark. It speaks to this API and to nothing else. Its
 sources are in `app/` (Svelte 5, Vite, TypeScript); how it is built, how
 to develop it and the rules its code keeps are in
 [`app/README.md`](../app/README.md).
@@ -262,7 +265,7 @@ there alike — so a stranger learns nothing of the interface. In session:
 
 | The path asks for | The answer | `Cache-Control` |
 |---|---|---|
-| a route of the app — `/`, `/search`, `/queue`, `/notes`, `/notes/<id>`, `/decisions`, `/assistants`, `/grants`, `/devices`, `/settings`, `/updates` | the index, `text/html`: the page's own router reads the address, so a bookmark and a reload land on the page | `no-store` |
+| a route of the app — `/`, `/search`, `/documents`, `/documents/<id>`, `/queue`, `/notes`, `/notes/<id>`, `/decisions`, `/assistants`, `/grants`, `/devices`, `/settings`, `/updates` | the index, `text/html`: the page's own router reads the address, so a bookmark and a reload land on the page | `no-store` |
 | a file of the build at its root, by its own name — `/index.html`, `/favicon.svg` | the file, with the MIME type of its extension (`text/html`, `image/svg+xml`) | `no-store` |
 | a hashed file of the build — `/assets/index-<hash>.js`, `/assets/index-<hash>.css` | the file, with the MIME type of its extension | `public, max-age=31536000, immutable` |
 | anything else — `/favicon.ico`, `/assets/nope.js` | `404 NOT_FOUND`, `no such route`, in the one shape | nothing travels |
@@ -313,11 +316,13 @@ and disconnecting an assistant (`engramma connect`,
 `engramma disconnect <client>`) and downloading and choosing the
 embedding model (`engramma model pull <id>`, `engramma model use <id>`):
 the Assistants and the Settings only read, and show the command to run.
-Creating and dropping a cell (`engramma cell`) has no page either. The
-documents and the sharing of a memory with other people are **not in this
-version** — no page, and no command of `docs/cli.md` makes or shares them
-today: `engramma vault` is a Markdown view of the notes, `engramma sync`
-is between the devices of one person.
+Creating and dropping a cell (`engramma cell`) has no page either. Sharing a
+memory with other people is **not in this version** — `engramma vault` is a
+Markdown view of the notes, and `engramma sync` is between the devices of one
+person. Documents are served in the **Documents** section (list, drag-and-drop
+or URL upload, PDF viewer with self-hosted `pdfjs-dist` worker and bounding-box
+overlays, download link for Office/HTML, and Forget with preview); OCR for
+scanned pages and fact extraction come in later stages.
 
 ## The routes, and who each is for
 
@@ -348,7 +353,7 @@ operation in the document:
 | GET | `/api/v1/cells/{cell}/notes?q&tag&type&actor&since&until&limit&cursor` | person-or-tool | a page of the notes, and the cursor of the next |
 | GET | `/api/v1/cells/{cell}/notes/{id}` | person-or-tool | a note by its id, with the versions before, and the note that corrected it (`superseded_by`) |
 | POST | `/api/v1/cells/{cell}/notes/{id}/restore` | **person** | a previous version becomes the note again (`{version}`) |
-| GET | `/api/v1/cells/{cell}/search?q&at&limit` | person-or-tool | the notes that answer a text — as the memory stood `at`, when given |
+| GET | `/api/v1/cells/{cell}/search?q&at&limit` | person-or-tool | the notes (and, when searching the primary memory cell, passages merged across every documents cell in the root) that answer a text, with `kind`, `cell`, `cite` and `citation` on passages |
 | GET | `/api/v1/cells/{cell}/neighbors?entity&depth` | person-or-tool | the walk around an entity, one to three steps out — each step says where it starts and which note declares it |
 | GET | `/api/v1/cells/{cell}/timeline?entity` | person-or-tool | the notes about an entity, in the order of their validity |
 | GET | `/api/v1/cells/{cell}/tags?prefix` | person-or-tool | the tags with the notes that carry them |
@@ -368,9 +373,21 @@ operation in the document:
 | GET | `/api/v1/reviewers` | person-or-tool | the reviewers by name and kind — nothing else of them |
 | GET | `/api/v1/models` | person-or-tool | the embedding models and the state the cell gives each, as `model list --json` |
 | GET | `/api/v1/updates` | person-or-tool | what is installed, and the release that is out |
+| GET | `/api/v1/cells/{cell}/documents` | **person** | all living documents in a documents cell, newest first |
+| POST | `/api/v1/cells/{cell}/documents` | **person** | add a file (`application/octet-stream` + `X-Engramma-Filename`, up to 200 MiB) or a URL snapshot (`{"url":"…"}`); parses in the isolated reader child, writes atomically as `user@app`, and embeds in the background |
+| GET | `/api/v1/cells/{cell}/documents/{id}` | **person** | a document with its passages in reading order and whether its blob is shared |
+| PATCH | `/api/v1/cells/{cell}/documents/{id}` | **person** | rename a document's display title (`{"title":"…"}`) signed `user@app`, keeping `full_title` and the original blob intact and returning `{unchanged, document, note}` |
+| GET | `/api/v1/cells/{cell}/documents/{id}/original` | **person** | the immutable original bytes with its canonical `Content-Type`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` (`404 original not on this device` when absent locally) |
+| DELETE | `/api/v1/cells/{cell}/documents/{id}` | **person** | purge the document and its passages, and collect the blob if unreferenced across every documents cell |
+| PUT | `/api/v1/cells/{cell}/documents/{id}/passages/{pid}` | **person** | correct a passage's extracted text (`{"body":"…"}`) as a new version signed `user@app` with `x-corrected: true` (same id, anchor, section, and `part_of`), reindexing and scheduling background embedding, returning `{unchanged, passage, note}` |
 
-The nine **person** routes are exactly the writes. Every path parameter
-`{cell}` is the cell this server serves.
+The sixteen **person** routes are the nine memory/grants writes plus the seven
+document routes (no tool access on documents routes in this stage). Every path
+parameter `{cell}` addresses either the primary `--cell` or any `Documents`
+cell of the root (any other name — including other memory cells — is `404`);
+`POST /api/v1/cells/docs/documents` creates the default `docs` documents cell
+automatically when absent, and is the only route with a 200 MiB body limit
+(every other route keeps the 2 MiB default).
 
 ## What some answers hold
 

@@ -42,7 +42,17 @@ export const SESSION_PATH = '/api/v1/session' satisfies ApiPath;
 /** How long a request waits for its answer, unless the caller says otherwise. */
 export const TIMEOUT_MS = 15_000;
 
+/** Default timeout for document uploads / URL ingestion (above the 120 s reader timeout). */
+export const UPLOAD_TIMEOUT_MS = 130_000;
+
 const CSRF_HEADER = 'X-Engramma-CSRF';
+const FILENAME_HEADER = 'X-Engramma-Filename';
+
+/** Encode a filename safely for an HTTP header (ISO-8859-1 ByteString). */
+function encodeFilenameHeader(name: string): string {
+  if (/^[\x20-\x7e]+$/.test(name) && !name.includes('%')) return name;
+  return encodeURIComponent(name);
+}
 
 /**
  * A refusal — the API's (`status` is its own) or the road's (`status` is
@@ -111,6 +121,19 @@ export interface Api {
   ): Promise<Answer<Lowercase<M>, P>>;
   /** Write to any other address: the body and the answer are the caller's. */
   send<T>(method: Method, path: Address, body?: unknown, options?: RequestOptions): Promise<T>;
+  /** Upload raw bytes (`application/octet-stream`) with `X-Engramma-Filename` and CSRF. */
+  upload<P extends Answering<'post'>>(
+    path: TypedPath<P>,
+    body: Blob | ArrayBuffer | Uint8Array,
+    filename: string,
+    options?: RequestOptions,
+  ): Promise<Answer<'post', P>>;
+  upload<T>(
+    path: Address,
+    body: Blob | ArrayBuffer | Uint8Array,
+    filename: string,
+    options?: RequestOptions,
+  ): Promise<T>;
 }
 
 /** The csrf of the session: in memory, and nowhere else. */
@@ -162,17 +185,26 @@ async function request<T>(
   path: string,
   body?: unknown,
   options: RequestOptions = {},
+  rawUpload?: { bytes: BodyInit; filename: string },
 ): Promise<T> {
   const write = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (write) {
+  if (rawUpload) {
+    headers['Content-Type'] = 'application/octet-stream';
+    headers[FILENAME_HEADER] = encodeFilenameHeader(rawUpload.filename);
+    if (csrf !== null) headers[CSRF_HEADER] = csrf;
+  } else if (write) {
     headers['Content-Type'] = 'application/json';
     if (csrf !== null) headers[CSRF_HEADER] = csrf;
   }
   // the body is made a string before anything is sent: one that cannot
   // be made (through the untyped `send`) is a mistake of the app — thrown
   // as it is, never dressed as a server that does not answer
-  const payload = write ? JSON.stringify(body ?? {}) : undefined;
+  const payload: BodyInit | undefined = rawUpload
+    ? rawUpload.bytes
+    : write
+      ? JSON.stringify(body ?? {})
+      : undefined;
   const { unreachable = true, timeoutMs = TIMEOUT_MS, signal } = options;
   const deadline = AbortSignal.timeout(timeoutMs);
   const id = ++sent;
@@ -262,5 +294,24 @@ export const api: Api = {
       throw new Error('a write before the session was read: api.start() comes first');
     }
     return request<unknown>(method, path, body, options);
+  },
+
+  async upload(
+    path: string,
+    body: Blob | ArrayBuffer | Uint8Array,
+    filename: string,
+    options: RequestOptions = {},
+  ) {
+    if (csrf === null) {
+      throw new Error('a write before the session was read: api.start() comes first');
+    }
+    const bytes: BodyInit = body instanceof Uint8Array ? new Blob([body as Uint8Array<ArrayBuffer>]) : body;
+    return request<unknown>(
+      'POST',
+      path,
+      undefined,
+      { timeoutMs: UPLOAD_TIMEOUT_MS, ...options },
+      { bytes, filename },
+    );
   },
 };

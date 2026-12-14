@@ -1,0 +1,409 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<!-- PDF page viewer backed by pdfjs-dist (self-hosted worker served from this
+     origin — never a CDN) with normalised [0..1] SVG bounding-box overlays for
+     passages on the current page. No inline `style=` attribute is ever written:
+     all positioning uses SVG viewBox coordinates and CSS classes under the
+     strict CSP of `serve`. -->
+
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+  import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+  import { t } from '../i18n';
+  import type { PageBox } from '../lib/documents';
+
+  interface Props {
+    /** Same-origin URL of the original PDF (`/api/v1/cells/{cell}/documents/{id}/original`). */
+    url: string;
+    /** 1-based page number currently shown. */
+    page: number;
+    /** Total page count from metadata (refined once PDF.js opens the file). */
+    totalPages?: number | null;
+    /** Normalised [0..1] passage bounding boxes lying on `page`. */
+    boxes: PageBox[];
+    /** Currently highlighted passage id, if any. */
+    activePassageId: string | null;
+    /** Called when the user navigates to another page via the toolbar. */
+    onPageChange: (page: number) => void;
+    /** Called when the user clicks or activates a bounding box on the page. */
+    onSelectPassage: (passageId: string) => void;
+  }
+
+  let {
+    url,
+    page,
+    totalPages = null,
+    boxes,
+    activePassageId,
+    onPageChange,
+    onSelectPassage,
+  }: Props = $props();
+
+  const ZOOM_STEPS = [50, 75, 100, 125, 150, 175, 200] as const;
+  const FIT_WIDTH_INDEX = 2;
+
+  let viewportEl = $state<HTMLDivElement>();
+  let viewportWidth = $state(0);
+  let zoomIndex = $state<number>(FIT_WIDTH_INDEX);
+  let canvas = $state<HTMLCanvasElement>();
+  let pdfDoc = $state<PDFDocumentProxy | null>(null);
+  let loadedUrl = $state<string | null>(null);
+  let numPages = $state<number | null>(null);
+  let loading = $state(false);
+  let error = $state<string | null>(null);
+  let activeTask: PDFDocumentLoadingTask | null = null;
+  let activeRender: RenderTask | null = null;
+  let loadController: AbortController | null = null;
+
+  const pageCount = $derived(numPages ?? totalPages ?? 1);
+  const clampedPage = $derived(Math.min(Math.max(1, page), Math.max(1, pageCount)));
+  const zoomPct = $derived(ZOOM_STEPS[zoomIndex]!);
+  const isFitWidth = $derived(zoomIndex === FIT_WIDTH_INDEX);
+
+  async function destroyTask(task: PDFDocumentLoadingTask | null): Promise<void> {
+    if (!task) return;
+    try {
+      await task.destroy();
+    } catch {
+      // ignore teardown errors
+    }
+  }
+
+  async function openPdf(targetUrl: string): Promise<void> {
+    loadController?.abort();
+    const controller = new AbortController();
+    loadController = controller;
+    loading = true;
+    error = null;
+    const prevTask = activeTask;
+    activeTask = null;
+    pdfDoc = null;
+    numPages = null;
+    if (prevTask) await destroyTask(prevTask);
+
+    try {
+      const response = await fetch(targetUrl, {
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (controller.signal.aborted) return;
+
+      const pdfjs = await import('pdfjs-dist');
+      if (controller.signal.aborted) return;
+      pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+
+      const task = pdfjs.getDocument({
+        data: bytes,
+        disableFontFace: true,
+        useWasm: false,
+        useWorkerFetch: false,
+      });
+      activeTask = task;
+      const doc = await task.promise;
+      if (controller.signal.aborted) {
+        await destroyTask(task);
+        return;
+      }
+      pdfDoc = doc;
+      loadedUrl = targetUrl;
+      numPages = doc.numPages;
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      error = err instanceof Error ? err.message : t('documents.viewer.pdfError');
+    } finally {
+      if (loadController === controller) loading = false;
+    }
+  }
+
+  async function renderPage(
+    doc: PDFDocumentProxy,
+    pageNum: number,
+    targetCanvas: HTMLCanvasElement,
+    widthPx: number,
+    zoomPercent: number,
+  ): Promise<void> {
+    if (activeRender) {
+      activeRender.cancel();
+      activeRender = null;
+    }
+    try {
+      const pdfPage = await doc.getPage(pageNum);
+      const baseViewport = pdfPage.getViewport({ scale: 1 });
+      const columnWidth = Math.max(320, widthPx || viewportEl?.clientWidth || 640);
+      const targetWidth = Math.max(240, columnWidth * (zoomPercent / 100));
+      const scale = targetWidth / Math.max(1, baseViewport.width);
+      const viewport = pdfPage.getViewport({ scale });
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      targetCanvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+      targetCanvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+
+      const task = pdfPage.render({
+        canvas: targetCanvas,
+        viewport,
+        transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0],
+      });
+      activeRender = task;
+      await task.promise;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'RenderingCancelledException') return;
+      error = err instanceof Error ? err.message : t('documents.viewer.pdfError');
+    } finally {
+      activeRender = null;
+    }
+  }
+
+  $effect(() => {
+    const target = url;
+    if (target && target !== loadedUrl) {
+      zoomIndex = FIT_WIDTH_INDEX;
+      void openPdf(target);
+    }
+  });
+
+  $effect(() => {
+    const el = viewportEl;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.floor(el.clientWidth);
+      if (next > 0 && Math.abs(next - viewportWidth) >= 2) {
+        viewportWidth = next;
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    const doc = pdfDoc;
+    const targetCanvas = canvas;
+    const targetPage = clampedPage;
+    const width = viewportWidth;
+    const pct = zoomPct;
+    if (doc && targetCanvas) {
+      void renderPage(doc, targetPage, targetCanvas, width, pct);
+    }
+  });
+
+  onDestroy(() => {
+    loadController?.abort();
+    activeRender?.cancel();
+    void destroyTask(activeTask);
+  });
+
+  function goPrev(): void {
+    if (clampedPage > 1) onPageChange(clampedPage - 1);
+  }
+
+  function goNext(): void {
+    if (clampedPage < pageCount) onPageChange(clampedPage + 1);
+  }
+
+  function zoomOut(): void {
+    if (zoomIndex > 0) zoomIndex -= 1;
+  }
+
+  function zoomIn(): void {
+    if (zoomIndex < ZOOM_STEPS.length - 1) zoomIndex += 1;
+  }
+
+  function fitWidth(): void {
+    zoomIndex = FIT_WIDTH_INDEX;
+  }
+
+  function boxKey(event: KeyboardEvent, passageId: string): void {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onSelectPassage(passageId);
+    }
+  }
+</script>
+
+<div class="pdf-viewer">
+  <div class="toolbar">
+    <div class="pager-controls">
+      <button type="button" class="button-quiet" disabled={clampedPage <= 1} onclick={goPrev}>
+        {t('documents.viewer.pagePrev')}
+      </button>
+      <span class="pager" aria-live="polite">
+        {t('documents.viewer.page', { n: clampedPage, total: pageCount })}
+      </span>
+      <button type="button" class="button-quiet" disabled={clampedPage >= pageCount} onclick={goNext}>
+        {t('documents.viewer.pageNext')}
+      </button>
+    </div>
+    <div class="zoom-controls" role="group" aria-label={t('documents.viewer.zoom')}>
+      <button
+        type="button"
+        class="button-quiet zoom-step"
+        disabled={zoomIndex <= 0}
+        aria-label={t('documents.viewer.zoomOut')}
+        onclick={zoomOut}
+      >−</button>
+      <span class="zoom-value" aria-live="polite">{zoomPct}%</span>
+      <button
+        type="button"
+        class="button-quiet zoom-step"
+        disabled={zoomIndex >= ZOOM_STEPS.length - 1}
+        aria-label={t('documents.viewer.zoomIn')}
+        onclick={zoomIn}
+      >+</button>
+      <button
+        type="button"
+        class="button-quiet"
+        aria-pressed={isFitWidth}
+        onclick={fitWidth}
+      >{t('documents.viewer.fitWidth')}</button>
+    </div>
+  </div>
+
+  {#if error}
+    <p class="pdf-note" role="status">{t('documents.viewer.pdfError')}</p>
+  {:else if loading}
+    <p class="pdf-note" role="status">{t('documents.viewer.pdfLoading')}</p>
+  {/if}
+
+  <div class="viewport" bind:this={viewportEl}>
+    <div class="sheet" data-page={clampedPage} data-zoom={zoomPct}>
+      <canvas class="page-canvas" bind:this={canvas}></canvas>
+      <svg
+        class="overlay"
+        viewBox="0 0 1 1"
+        preserveAspectRatio="none"
+        aria-label={t('documents.viewer.original')}
+      >
+        {#each boxes as box (box.key)}
+          <rect
+            class="box"
+            class:active={box.passageId === activePassageId}
+            data-passage={box.passageId}
+            data-active={box.passageId === activePassageId ? 'true' : 'false'}
+            x={box.x}
+            y={box.y}
+            width={box.width}
+            height={box.height}
+            role="button"
+            tabindex="0"
+            aria-label={t('documents.viewer.selectPassage', { n: box.order + 1 })}
+            onclick={() => onSelectPassage(box.passageId)}
+            onkeydown={(event) => boxKey(event, box.passageId)}
+          />
+        {/each}
+      </svg>
+    </div>
+  </div>
+</div>
+
+<style>
+  .pdf-viewer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    flex-wrap: wrap;
+  }
+  .pager-controls,
+  .zoom-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .pager,
+  .zoom-value {
+    color: var(--muted);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .zoom-value {
+    min-width: 3.4em;
+    text-align: center;
+  }
+  .zoom-step {
+    min-width: 30px;
+    padding: 5px 8px;
+  }
+  .pdf-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .viewport {
+    width: 100%;
+    min-height: 360px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .sheet {
+    position: relative;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .sheet[data-zoom='50'] {
+    width: 50%;
+  }
+  .sheet[data-zoom='75'] {
+    width: 75%;
+  }
+  .sheet[data-zoom='100'] {
+    width: 100%;
+  }
+  .sheet[data-zoom='125'] {
+    width: 125%;
+  }
+  .sheet[data-zoom='150'] {
+    width: 150%;
+  }
+  .sheet[data-zoom='175'] {
+    width: 175%;
+  }
+  .sheet[data-zoom='200'] {
+    width: 200%;
+  }
+  .page-canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .box {
+    fill: color-mix(in srgb, var(--blue) 8%, transparent);
+    stroke: color-mix(in srgb, var(--blue) 35%, transparent);
+    stroke-width: 0.002;
+    cursor: pointer;
+    transition: fill 120ms ease, stroke 120ms ease;
+  }
+  .box:hover,
+  .box:focus-visible {
+    fill: color-mix(in srgb, var(--blue) 18%, transparent);
+    stroke: var(--blue);
+    outline: none;
+  }
+  .box.active {
+    fill: color-mix(in srgb, var(--blue) 26%, transparent);
+    stroke: var(--blue);
+    stroke-width: 0.004;
+  }
+</style>

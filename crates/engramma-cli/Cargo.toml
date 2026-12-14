@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 engramma-embed.workspace = true
 engramma-core.workspace = true
+engramma-docs.workspace = true
 engramma-sync.workspace = true
 engramma-vault.workspace = true
 engramma-mcp = { path = "../engramma-mcp", version = "0.7.6-beta.1" }
@@ -91,6 +92,10 @@ semver = "1"
 utoipa = { version = "6.0", default-features = false, features = ["macros"] }
 utoipa-axum = "0.3"
 
+# v0.7.7: downloads and uploads land in an unpredictable 0600 temp file
+# (already in the lock through engramma-core).
+tempfile.workspace = true
+
 # v0.4.4 (P1) → v0.4.5 (P2): the executable chooses the allocator, per
 # platform (see the workspace entry): mimalloc on macOS only — on Linux
 # glibc returns the freed pages and mimalloc does not (REPORT v0.4.5).
@@ -102,7 +107,6 @@ mimalloc.workspace = true
 libmimalloc-sys = "0.1.49"
 
 [dev-dependencies]
-tempfile.workspace = true
 # v0.6.1 (P3): the sync tests write a root's address book by hand
 rusqlite.workspace = true
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode
@@ -121,3 +125,6 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 # Never default, never in the production binary (the reviewer verified
 # test-utils stays out; a test asserts the default build does not have it).
 test-relay = ["engramma-sync/test-utils"]
+# v0.7.7b (A.5): ONLY test builds enable the `ENGRAMMA_TEST_DOCS_SLEEP_MS`
+# sleep hook in `engramma docs read-child`. Never default, never in release.
+test-docs-sleep = []

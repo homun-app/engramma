@@ -167,6 +167,37 @@ impl RootCells {
         self.create(&self.path(name), name, actor)
     }
 
+    /// Create a documents cell under the root's judge: `init` carries
+    /// `"kind": "documents"` and asks `scrivi` on the cell, so an actor that
+    /// holds nothing is refused with [`CellError::NotGranted`] and the file is
+    /// not left behind.
+    ///
+    /// # Errors
+    /// As [`Cell::create_documents`]; [`CellError::NotGranted`].
+    pub fn create_documents(
+        &self,
+        path: &Path,
+        name: &str,
+        actor: &str,
+    ) -> Result<Cell, CellError> {
+        Cell::create_with_kind(
+            path,
+            name,
+            actor,
+            crate::cell::CellKind::Documents,
+            Some(Arc::clone(&self.judge)),
+        )
+    }
+
+    /// [`RootCells::create_documents`] on the root's own file of `name`.
+    ///
+    /// # Errors
+    /// As [`RootCells::create_documents`]; [`CellError::Invalid`] for a bad name.
+    pub fn create_documents_name(&self, name: &str, actor: &str) -> Result<Cell, CellError> {
+        self.check(name)?;
+        self.create_documents(&self.path(name), name, actor)
+    }
+
     /// The names of the cells the root holds: the `cells/` folder's
     /// `*.sqlite` that are cells — a compaction snapshot (`x-snap-7`) is
     /// not one.
@@ -192,6 +223,22 @@ impl RootCells {
             .collect();
         names.sort();
         Ok(names)
+    }
+
+    /// The union of valid blake3 blob hashes referenced by living `document`
+    /// notes across every `Documents` cell in this root.
+    ///
+    /// # Errors
+    /// [`CellError`] if the cells directory or a cell cannot be read.
+    pub fn referenced_blob_hashes(&self) -> Result<std::collections::HashSet<String>, CellError> {
+        let mut hashes = std::collections::HashSet::new();
+        for name in self.names()? {
+            let cell = Cell::open_as_is(&self.path(&name))?;
+            if cell.kind()? == crate::cell::CellKind::Documents {
+                hashes.extend(cell.referenced_blob_hashes()?);
+            }
+        }
+        Ok(hashes)
     }
 
     fn check(&self, name: &str) -> Result<(), CellError> {

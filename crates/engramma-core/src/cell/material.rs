@@ -612,7 +612,15 @@ fn held_half(
 /// whenever the cell holds a projection; a cell without one — every cell
 /// an older engine wrote — derives the same state under both, and rebuilds
 /// once at its first open for writing, as ever.
-pub const DERIVED_RULES: u32 = 13;
+/// v0.7.7 (stage 1, documents): the rules are 14 now — two new note types
+/// (`document` and `passage`) enter the format (`passage` notes do not create
+/// entities or `mentions` edges from body `[[links]]`, keeping only
+/// `## Relations`, and human-authored external `document`/`passage` notes may
+/// be born `active`), and `init` carries optional `cell_kind` (`"documents"`)
+/// materialized into `meta.cell_kind`. A peer on rules 13 cannot parse the
+/// new types or derive the same edges, so rules 13 against rules 14 must
+/// refuse each other.
+pub const DERIVED_RULES: u32 = 14;
 
 /// The `meta` row that says under which rules the state of THIS file was
 /// derived. Local bookkeeping, like `sync_shared`: it never rides with
@@ -2930,7 +2938,9 @@ fn materialize_policy(tx: &rusqlite::Transaction<'_>) -> Result<(), CellError> {
     let watermark: Option<String> = tx
         .query_row("SELECT value FROM meta WHERE key = 'hlc'", [], |r| r.get(0))
         .optional()?;
-    tx.execute_batch("DELETE FROM meta WHERE key IN ('cell_id', 'cell_name', 'policy');")?;
+    tx.execute_batch(
+        "DELETE FROM meta WHERE key IN ('cell_id', 'cell_name', 'cell_kind', 'policy');",
+    )?;
     for op in &all {
         ops::apply_scoped(tx, op, Scope::Full)?;
     }

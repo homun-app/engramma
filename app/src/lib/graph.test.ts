@@ -497,6 +497,8 @@ describe('the graph of a search', () => {
     const note = (at: number, tags: string[]): Out['NoteOut'] => ({ ...BIG.search.hits[0]!.note, id: noteId(300 + at), tags });
     // forty hits, ten tags each, drawn from sixty
     const hits = Array.from({ length: 40 }, (_, at) => ({
+      kind: 'note',
+      cell: 'studio',
       score: 1,
       note: note(at, Array.from({ length: 10 }, (_, k) => `tag-${String((at * 7 + k * 3) % 60).padStart(2, '0')}`)),
     }));
@@ -517,7 +519,7 @@ describe('the graph of a search', () => {
     const counts = [...shared.values()].sort((a, b) => b - a);
     expect(tags.map((node) => shared.get(node.id))).toEqual(counts.slice(0, 40));
     // a tag one hit alone carries is none of the nodes, and is counted
-    const alone = searchGraph({ query: 'x', hits: [{ score: 1, note: note(1, ['alone']) }] }, NOW);
+    const alone = searchGraph({ query: 'x', hits: [{ kind: 'note', cell: 'studio', score: 1, note: note(1, ['alone']) }] }, NOW);
     expect(alone.nodes.map((node) => node.kind)).toEqual(['note', 'more']);
     expect(alone.nodes[1]).toEqual({ id: 'more:tags', label: '+1', kind: 'more', count: 1, what: 'tags' });
   });

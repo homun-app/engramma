@@ -27,7 +27,7 @@ import { session, type Capabilities } from '../session.svelte';
 export const CSRF = '7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4';
 
 /** Every section the server of this version serves. */
-export const EVERY = ['memory', 'grants', 'devices', 'updates', 'settings'];
+export const EVERY = ['memory', 'documents', 'grants', 'devices', 'updates', 'settings'];
 
 /** What the fake server declares about itself. The cell is never `default`. */
 export const CAPABILITIES: Capabilities = {
@@ -35,6 +35,7 @@ export const CAPABILITIES: Capabilities = {
   sections: EVERY,
   connection: { id: 'local', label: 'This Mac' },
   cell: 'studio',
+  documents_cells: ['docs'],
 };
 
 /** What the API always answers: JSON. */
@@ -135,6 +136,8 @@ export interface Call {
   /** The path alone. */
   path: string;
   query: URLSearchParams;
+  /** The request headers, normalised via `Headers`. */
+  headers: Headers;
   /** The body, when it is JSON. */
   body: unknown;
   signal: AbortSignal | null | undefined;
@@ -212,6 +215,7 @@ export function stubServer(handlers: Handler[] = []): Server {
       method: init?.method ?? 'GET',
       path: url.pathname,
       query: url.searchParams,
+      headers: new Headers(init?.headers),
       body,
       signal: init?.signal,
     };

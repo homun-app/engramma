@@ -186,7 +186,14 @@ fn the_v0700_golden_opens_verifies_and_holds_its_facts() {
             "the golden verifies on today's engine: {:?}",
             report.mismatch
         );
-        assert_eq!(report.derived_with_rules, DERIVED_RULES);
+        assert_eq!(
+            report.derived_with_rules, 13,
+            "the v0.7.0 wrote the row under rules 13"
+        );
+        assert!(
+            report.awaits_catch_up(),
+            "rules moved to {DERIVED_RULES}: the golden awaits catch-up when opened as is"
+        );
         // the state is a function of the operations and of the acts: the
         // reconstruction, seeded with the file's own projection, equals
         // the copy

@@ -555,16 +555,20 @@ fn put(url: &str, headers: &[(&str, &str)], body: &str) -> Answer {
 
 /// A request of the two methods that write, with a body.
 fn sent(method: &str, url: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+    sent_bytes(method, url, headers, body.as_bytes())
+}
+
+fn sent_bytes(method: &str, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
     let agent = still();
-    let mut request = match method {
-        "PUT" => agent.put(url),
-        _ => agent.post(url),
-    }
-    .header("Connection", "close");
+    let mut builder = ureq::http::Request::builder()
+        .method(method)
+        .uri(url)
+        .header("Connection", "close");
     for (name, value) in headers {
-        request = request.header(*name, *value);
+        builder = builder.header(*name, *value);
     }
-    read(request.send(body.as_bytes()).unwrap(/* t */))
+    let req = builder.body(body).unwrap(/* t */);
+    read(agent.run(req).unwrap(/* t */))
 }
 
 fn read(mut response: ureq::http::Response<ureq::Body>) -> Answer {
@@ -1627,6 +1631,38 @@ impl App {
     /// v0.7.1: the same, as a PUT.
     fn put(&self, path: &str, body: &str) -> Answer {
         put(&format!("{}{path}", self.base), &self.guards(), body)
+    }
+
+    /// v0.7.7b: the same, as a PATCH.
+    fn patch(&self, path: &str, body: &str) -> Answer {
+        sent(
+            "PATCH",
+            &format!("{}{path}", self.base),
+            &self.guards(),
+            body,
+        )
+    }
+
+    /// v0.7.7: DELETE with a JSON body and all write guards.
+    fn delete(&self, path: &str, body: &str) -> Answer {
+        sent(
+            "DELETE",
+            &format!("{}{path}", self.base),
+            &self.guards(),
+            body,
+        )
+    }
+
+    /// v0.7.7: upload raw bytes (`application/octet-stream`) with filename header.
+    fn upload_bytes(&self, path: &str, filename: &str, bytes: &[u8]) -> Answer {
+        let headers = [
+            ("Cookie", self.cookie.as_str()),
+            ("Origin", self.base.as_str()),
+            ("X-Engramma-CSRF", self.csrf.as_str()),
+            ("Content-Type", "application/octet-stream"),
+            ("X-Engramma-Filename", filename),
+        ];
+        sent_bytes("POST", &format!("{}{path}", self.base), &headers, bytes)
     }
 }
 
@@ -4983,11 +5019,9 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // its class; each documented route is live; the document is behind the session
 // ---------------------------------------------------------------------------
 
-/// The nine the person alone writes: a decision, a restore, the two
-/// reverts, the four acts on the grants, the policy. Written here, once,
-/// against the table — the table is the truth the tests read, and this is
-/// what the phase promised.
-const ONLY_THE_PERSON: [(&str, &str); 9] = [
+/// The sixteen person-only routes: the nine writes plus the seven document
+/// routes (stage 1 / v077b: no tool access on documents routes).
+const ONLY_THE_PERSON: [(&str, &str); 16] = [
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
@@ -4997,13 +5031,21 @@ const ONLY_THE_PERSON: [(&str, &str); 9] = [
     ("POST", "/api/v1/asks/{id}/approve"),
     ("POST", "/api/v1/asks/{id}/deny"),
     ("PUT", "/api/v1/cells/{cell}/policy"),
+    ("GET", "/api/v1/cells/{cell}/documents"),
+    ("POST", "/api/v1/cells/{cell}/documents"),
+    ("GET", "/api/v1/cells/{cell}/documents/{id}"),
+    ("PATCH", "/api/v1/cells/{cell}/documents/{id}"),
+    ("GET", "/api/v1/cells/{cell}/documents/{id}/original"),
+    ("DELETE", "/api/v1/cells/{cell}/documents/{id}"),
+    ("PUT", "/api/v1/cells/{cell}/documents/{id}/passages/{pid}"),
 ];
 
 /// A template path asked for real: the cell is the one the server serves,
-/// `{id}` and `{op}` a well-formed ULID that names nothing.
+/// `{id}`, `{pid}`, and `{op}` a well-formed ULID that names nothing.
 fn asked(path: &str) -> String {
     path.replace("{cell}", "default")
         .replace("{id}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
+        .replace("{pid}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
         .replace("{op}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
 }
 
@@ -5059,6 +5101,8 @@ fn probe(app: &App, base: &str, method: &str, path: &str) -> Answer {
         ("GET", _) => app.get(&target),
         ("POST", _) => app.write(&target, NOT_A_KEY),
         ("PUT", _) => app.put(&target, NOT_A_KEY),
+        ("PATCH", _) => app.patch(&target, NOT_A_KEY),
+        ("DELETE", _) => app.delete(&target, NOT_A_KEY),
         (other, _) => panic!("{other} {path}: a method the probe does not speak"),
     }
 }
@@ -5128,14 +5172,14 @@ fn person_routes_are_exactly_these() {
         "the Person rows of the table are the nine writes"
     );
 
-    // every one of them is a write, by its method; and nothing else is
-    // the person's alone
+    // every write and every document route is the person's alone; other reads are not
     for (method, path, class) in CLASSES {
-        let write = matches!(method.as_str(), "POST" | "PUT");
+        let write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+        let docs_route = path.contains("/documents");
         assert_eq!(
             matches!(class, Class::Person),
-            write,
-            "{method} {path}: a write is the person's alone, a read is not"
+            write || docs_route,
+            "{method} {path}: writes and document routes are the person's alone, other reads are not"
         );
         assert!(path.starts_with("/api/v1/"), "{path}: under the API");
     }
@@ -5342,6 +5386,184 @@ fn serve_catches_up_on_start_and_embeds_accepted_notes() {
         found.contains(&prop_id.to_string().as_str()),
         "app-accepted note found by meaning: {body}"
     );
+
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+// ---------------------------------------------------------------------------
+// stage 4.1: documents routes end-to-end through the real `engramma serve`
+// ---------------------------------------------------------------------------
+
+fn spawn_local_html_server(html: String) -> (u16, JoinHandle<()>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap(/* t */);
+    let port = listener.local_addr().unwrap(/* t */).port();
+    let handle = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req_buf = [0_u8; 4096];
+            let _ = stream.read(&mut req_buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                html.len(),
+                html
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (port, handle)
+}
+
+#[test]
+fn serve_documents_post_file_and_url_original_sandbox_search_and_delete() {
+    let stage = prepared();
+    // Seed a memory note so merged search proves both cells are queried.
+    bare(&stage)
+        .put_note(
+            &note(
+                "Claudio reviewed the Orion energy contract.",
+                &["orion"],
+                "user@cli",
+            ),
+            "user@cli",
+        )
+        .unwrap(/* t */);
+
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+
+    // 1. POST raw HTML file via application/octet-stream (auto-creates `docs`
+    //    cell and parses strictly via the isolated `docs read-child` process).
+    let file_html = concat!(
+        "<!doctype html><html lang=\"en\"><head><title>Orion Contract</title></head>",
+        "<body><script>window.__xss = 1;</script><article>",
+        "<h1>Cancellation Terms</h1>",
+        "<p>The Orion energy contract includes a thirty-day cancellation notice for Claudio and Gaia.</p>",
+        "</article></body></html>"
+    );
+    let uploaded = app.upload_bytes(
+        "/api/v1/cells/docs/documents",
+        "orion-contract.html",
+        file_html.as_bytes(),
+    );
+    assert_eq!(uploaded.status, 200, "{}", uploaded.body);
+    let up_json = uploaded.json();
+    assert_eq!(up_json["cell"], "docs", "{up_json}");
+    assert_eq!(up_json["created_cell"], true, "{up_json}");
+    assert_eq!(up_json["title"], "Orion Contract", "{up_json}");
+    assert_eq!(up_json["duplicate"], false, "{up_json}");
+    assert!(
+        up_json["passages"].as_u64().unwrap(/* t */) >= 1,
+        "{up_json}"
+    );
+    let file_doc_id = up_json["id"].as_str().unwrap(/* t */).to_string();
+    let file_hash = up_json["hash"].as_str().unwrap(/* t */).to_string();
+
+    // Capabilities now report the newly created `docs` cell.
+    let caps = app.get("/api/v1/capabilities").json();
+    assert_eq!(caps["documents_cells"], serde_json::json!(["docs"]));
+
+    // 2. GET original returns exact bytes with Content-Type, nosniff, and sandbox CSP.
+    let orig = app.get(&format!(
+        "/api/v1/cells/docs/documents/{file_doc_id}/original"
+    ));
+    assert_eq!(orig.status, 200, "{}", orig.body);
+    assert_eq!(orig.header("content-type"), Some("text/html"));
+    assert_eq!(orig.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(orig.header("content-security-policy"), Some("sandbox"));
+    assert_eq!(orig.body, file_html);
+
+    // 3. POST URL pointing at a local loopback HTTP server (German article).
+    let url_html = concat!(
+        "<!doctype html><html lang=\"de\"><head><title>Wartungshandbuch Orion</title></head>",
+        "<body><article><h1>Prüfintervalle</h1>",
+        "<p>Das Wartungshandbuch beschreibt die jährliche Sicherheitsprüfung der Solaranlage in Orion.</p>",
+        "</article></body></html>"
+    )
+    .to_string();
+    let (local_port, local_handle) = spawn_local_html_server(url_html);
+    let local_url = format!("http://127.0.0.1:{local_port}/wartung");
+    let from_url = app.write(
+        "/api/v1/cells/docs/documents",
+        &serde_json::json!({ "url": local_url }).to_string(),
+    );
+    local_handle.join().unwrap(/* t */);
+    assert_eq!(from_url.status, 200, "{}", from_url.body);
+    let url_json = from_url.json();
+    assert_eq!(url_json["added_from"], "url", "{url_json}");
+    assert_eq!(url_json["title"], "Wartungshandbuch Orion", "{url_json}");
+    let url_doc_id = url_json["id"].as_str().unwrap(/* t */).to_string();
+
+    // 4. GET list and detail on `docs`; unknown cell stays 404.
+    let listed = app.get("/api/v1/cells/docs/documents");
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    assert_eq!(
+        listed.json()["documents"].as_array().unwrap(/* t */).len(),
+        2
+    );
+    assert_eq!(
+        app.get("/api/v1/cells/unknown/documents")
+            .refusal(404, "NOT_FOUND"),
+        "no such cell"
+    );
+
+    let detail = app.get(&format!("/api/v1/cells/docs/documents/{file_doc_id}"));
+    assert_eq!(detail.status, 200, "{}", detail.body);
+    assert!(!detail.json()["passages"].as_array().unwrap(/* t */).is_empty());
+
+    // 5. Merged search on `/api/v1/cells/default/search` finds English memory +
+    //    English passage AND German passage with citations.
+    let en_search = app
+        .get("/api/v1/cells/default/search?q=Orion%20contract")
+        .json();
+    let en_hits = en_search["hits"].as_array().unwrap(/* t */);
+    assert!(
+        en_hits
+            .iter()
+            .any(|h| h["kind"] == "note" && h["cell"] == "default"),
+        "{en_search}"
+    );
+    assert!(
+        en_hits.iter().any(|h| h["kind"] == "passage"
+            && h["cell"] == "docs"
+            && h["cite"]["document"] == "Orion Contract"
+            && h["citation"]
+                .as_str()
+                .is_some_and(|c| c.contains("Orion Contract"))),
+        "{en_search}"
+    );
+
+    let de_search = app
+        .get("/api/v1/cells/default/search?q=Sicherheitspr%C3%BCfung")
+        .json();
+    let de_hits = de_search["hits"].as_array().unwrap(/* t */);
+    assert!(
+        de_hits.iter().any(|h| h["kind"] == "passage"
+            && h["cell"] == "docs"
+            && h["cite"]["document_id"] == url_doc_id),
+        "{de_search}"
+    );
+
+    // 6. DELETE forgets the document, its passages, and its unreferenced blob.
+    let blob_file = stage.root.join("blobs").join(&file_hash);
+    assert!(blob_file.is_file(), "blob present before forget");
+    let forgotten = app.delete(
+        &format!("/api/v1/cells/docs/documents/{file_doc_id}"),
+        r#"{"reason":"done testing"}"#,
+    );
+    assert_eq!(forgotten.status, 200, "{}", forgotten.body);
+    let fg_json = forgotten.json();
+    assert_eq!(fg_json["forgotten"], file_doc_id, "{fg_json}");
+    assert_eq!(fg_json["blob_removed"], true, "{fg_json}");
+    assert!(
+        !blob_file.exists(),
+        "unreferenced blob removed after forget"
+    );
+
+    // Only the URL document remains.
+    let after = app.get("/api/v1/cells/docs/documents").json();
+    assert_eq!(after["documents"].as_array().unwrap(/* t */).len(), 1);
+    assert_eq!(after["documents"][0]["id"], url_doc_id);
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }

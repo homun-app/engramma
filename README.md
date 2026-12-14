@@ -309,6 +309,32 @@ Every result carries its explanation and its `source`; quarantined notes
 never appear. No tool ever confirms, deletes or changes a policy. Over HTTP
 with OAuth 2.1 (for ChatGPT and claude.ai): [`docs/mcp.md`](docs/mcp.md).
 
+## Your documents
+
+Keep PDFs, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), and web page
+snapshots alongside your memory — stored immutably on your computer and cited
+down to the page, slide, sheet range, and bounding box:
+
+```sh
+engramma docs add /home/claudio/orion-contract.pdf https://example.invalid/handbook
+engramma docs list
+engramma search "cancellation notice period"
+engramma app                       # open Documents and click any citation to jump to the highlighted page
+engramma docs forget <id>          # purge document, passages, and unreferenced original
+```
+
+- **Separate from memory.** Documents live in dedicated `documents` cells
+  (default `docs`), so they never clutter your memory graph or mix with facts
+  you decided to keep. Originals are content-addressed in `<root>/blobs/`.
+- **Safe local reading.** Every file is parsed in pure Rust inside an isolated,
+  low-priority child process (`nice 19`, 120 s timeout, 200 MiB and 2 000-page
+  ceilings).
+- **Cited everywhere.** `engramma search`, the app's Search, and MCP
+  `memory_search` automatically search your documents cells alongside your
+  memory, returning `kind: "passage"` with `cite` and `citation` (and
+  reading-order `neighbors` in `memory_get`). In the app, clicking a citation
+  chip opens the PDF on the exact page with the passage highlighted.
+
 ## Search by meaning: the Granite model
 
 Engramma has its own embedding engine, built in: the model runs **on your

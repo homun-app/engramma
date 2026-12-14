@@ -12,7 +12,7 @@ pub mod spec;
 mod testserver;
 pub mod verify;
 
-pub use builtin::Builtin;
+pub use builtin::{Builtin, TokenizerCounter};
 pub use http::Http;
 pub use ollama::Ollama;
 pub use spec::{ModelSpec, Pooling, model_root, resolve};

@@ -77,8 +77,9 @@ mod testkit;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::extract::{Request, State as AxumState};
@@ -125,8 +126,11 @@ pub(crate) struct State {
     /// onto a thread that may block.
     cell: engramma_core::Cell,
     /// v0.7.1: its name, as the path of a route has to spell it
-    /// (`/api/v1/cells/{cell}`): any other name is 404.
+    /// (`/api/v1/cells/{cell}`).
     cell_name: String,
+    /// Cached open `Documents` cells under `root`: `serve` serves its primary
+    /// cell and every `Documents` cell in the root; any other name is 404.
+    docs_cells: Mutex<HashMap<String, engramma_core::Cell>>,
     /// v0.7.1: the data root — where the registry of the grants,
     /// `reviewers.yaml`, the device list and the file of the update check
     /// live. The routes of the other sections of the app read it on a
@@ -134,6 +138,66 @@ pub(crate) struct State {
     root: std::path::PathBuf,
     /// Lazily loaded embedder for computing vectors off the runtime.
     embed: Arc<embed::BackgroundEmbed>,
+}
+
+impl State {
+    /// Discover every `Documents` cell under `self.root`, sorted by name.
+    /// Must only be called on a blocking thread.
+    pub(super) fn documents_cells(&self) -> Vec<String> {
+        let mut names = crate::connect::document_cells(&self.root);
+        if self.cell.kind().ok() == Some(engramma_core::CellKind::Documents)
+            && !names.contains(&self.cell_name)
+        {
+            names.push(self.cell_name.clone());
+            names.sort();
+        }
+        names
+    }
+
+    /// Resolve a cell served by this server: the primary `--cell` or any
+    /// existing `Documents` cell under `self.root`. Any other name (including
+    /// other `Memory` cells) is `404 no such cell`. Must only be called on a
+    /// blocking thread.
+    pub(super) fn open_served_cell(&self, name: &str) -> Result<engramma_core::Cell, ApiError> {
+        if name == self.cell_name {
+            return Ok(self.cell.clone());
+        }
+        if !engramma_core::grants::is_cell_name(name)
+            || engramma_core::snapshot_of(&format!("{name}.sqlite")).is_some()
+        {
+            return Err(ApiError::no_such("cell"));
+        }
+        let path = self.root.join("cells").join(format!("{name}.sqlite"));
+        if !path.is_file() {
+            if let Ok(mut guard) = self.docs_cells.lock() {
+                guard.remove(name);
+            }
+            return Err(ApiError::no_such("cell"));
+        }
+        if let Ok(guard) = self.docs_cells.lock()
+            && let Some(cached) = guard.get(name)
+        {
+            return Ok(cached.clone());
+        }
+        let is_docs = engramma_core::Cell::open_as_is(&path)
+            .and_then(|c| c.kind())
+            .is_ok_and(|k| k == engramma_core::CellKind::Documents);
+        if !is_docs {
+            return Err(ApiError::no_such("cell"));
+        }
+        let opened = crate::open_cell_armed(&path).map_err(ApiError::from)?;
+        if let Ok(mut guard) = self.docs_cells.lock() {
+            guard.insert(name.to_string(), opened.clone());
+        }
+        Ok(opened)
+    }
+
+    /// Cache an opened or newly created `Documents` cell.
+    pub(super) fn register_docs_cell(&self, name: String, cell: engramma_core::Cell) {
+        if let Ok(mut guard) = self.docs_cells.lock() {
+            guard.insert(name, cell);
+        }
+    }
 }
 
 /// What a server that is up hands over: where it is, and a way in.
@@ -274,12 +338,16 @@ async fn fence(
     } else {
         ApiError::forbidden("Unacceptable Host").into_response()
     };
-    // 2. every answer is closed
+    // 2. every answer is closed. Handlers that set a stricter CSP of their own
+    //    (such as `Content-Security-Policy: sandbox` on `/documents/{id}/original`)
+    //    keep theirs; every other response receives the server's closed CSP.
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CSP),
-    );
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CSP),
+        );
+    }
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

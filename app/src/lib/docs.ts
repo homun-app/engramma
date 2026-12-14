@@ -21,6 +21,8 @@ export const DOCS_SITE = 'https://homun.app';
 const PAGES: Record<SectionId, string> = {
   home: 'quickstart',
   search: 'how-it-works',
+  documents: 'documents',
+  document: 'documents',
   queue: 'policies-and-reviewers',
   decisions: 'policies-and-reviewers',
   notes: 'concepts',

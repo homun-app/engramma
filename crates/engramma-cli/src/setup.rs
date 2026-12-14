@@ -70,7 +70,8 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
 
     // 2. the assistants
     let cells = vec!["default".to_string()];
-    let wanted = Wanted::for_cli(cli, &cells, true)?;
+    let docs_cells = connect::document_cells(&root);
+    let wanted = Wanted::for_cli(cli, &cells, &docs_cells, true)?;
     let seen = connect::detect_clients(&machine);
     let report =
         match connect::assistants(cli, &wanted, &machine, &seen, &[], false, interactive, true) {
@@ -446,6 +447,7 @@ mod tests {
             created_root: false,
             binary: PathBuf::from("/bin/engramma"),
             cells: vec!["default".into()],
+            docs_cells: Vec::new(),
             propose: true,
             dry_run: false,
             closed: Vec::new(),

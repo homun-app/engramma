@@ -276,6 +276,8 @@ pub struct Report {
     pub created_root: bool,
     pub binary: PathBuf,
     pub cells: Vec<String>,
+    /// Documents cells added read-only (never propose/write).
+    pub docs_cells: Vec<String>,
     pub propose: bool,
     pub dry_run: bool,
     /// The cells whose policy refuses proposals (`write: off`), when the
@@ -349,7 +351,24 @@ impl Report {
     /// «takes proposals now»/«refuses»: the words that explain the one
     /// question of the interactive run.
     pub fn memory_help(&self) -> Vec<String> {
-        let mut out = vec![format!("Memory: {}", self.cells.join(", "))];
+        let memory_cells: Vec<&str> = self
+            .cells
+            .iter()
+            .filter(|c| !self.docs_cells.contains(c))
+            .map(String::as_str)
+            .collect();
+        let shown_memory = if memory_cells.is_empty() {
+            self.cells.join(", ")
+        } else {
+            memory_cells.join(", ")
+        };
+        let mut out = vec![format!("Memory: {shown_memory}")];
+        if !self.docs_cells.is_empty() {
+            out.push(format!(
+                "Documents (read-only): {}",
+                self.docs_cells.join(", ")
+            ));
+        }
         if self.propose {
             out.push(
                 "Assistants may read it and propose notes, which wait for your decision; they \
@@ -523,6 +542,12 @@ impl Report {
             }
         }
         out.push(self.count_line());
+        if !self.docs_cells.is_empty() {
+            out.push(format!(
+                "Documents (read-only): {}",
+                self.docs_cells.join(", ")
+            ));
+        }
         out.extend(self.closed_lines());
         out
     }
@@ -612,6 +637,12 @@ impl Report {
                     ),
                 ));
             }
+        }
+        if !self.docs_cells.is_empty() {
+            out.push(format!(
+                "Documents (read-only): {}",
+                self.docs_cells.join(", ")
+            ));
         }
         out
     }
@@ -789,6 +820,7 @@ impl Report {
             "created_root": self.created_root,
             "binary": self.binary.display().to_string(),
             "cells": self.cells,
+            "docs_cells": self.docs_cells,
             "propose": self.propose,
             "dry_run": self.dry_run,
             "policy": policy,
@@ -838,6 +870,7 @@ impl Report {
             created_root: false,
             binary: PathBuf::from("/bin/engramma"),
             cells: vec!["default".into()],
+            docs_cells: Vec::new(),
             propose: true,
             dry_run: false,
             closed: Vec::new(),
@@ -903,6 +936,7 @@ mod tests {
             created_root: false,
             binary: PathBuf::from("/bin/engramma"),
             cells: vec!["default".into()],
+            docs_cells: Vec::new(),
             propose: true,
             dry_run: false,
             closed: Vec::new(),
@@ -983,6 +1017,7 @@ mod tests {
             created_root: false,
             binary: PathBuf::from("/bin/engramma"),
             cells: vec!["default".into()],
+            docs_cells: Vec::new(),
             propose: true,
             dry_run: false,
             closed: Vec::new(),

@@ -3,7 +3,8 @@
 //! Stable JSON shapes and human-readable rendering for the CLI
 //! (documented in `docs/cli.md`).
 
-use engramma_core::format::Note;
+use engramma_core::docs::{PassageCite, is_corrected, passage_excerpt};
+use engramma_core::format::{Note, NoteType};
 use engramma_core::search::Hit;
 use engramma_core::{CellError, PortError, SearchError};
 
@@ -175,11 +176,17 @@ pub fn note_json(n: &Note) -> serde_json::Value {
     n.to_json()
 }
 
-/// Hit JSON: `{score, raw_score, explain{matched_terms, bm25_rank,
-/// semantic_rank, graph, cosine, fused_score, lists, winning_chunk, via,
-/// confidence, valid_from, valid_to, source}, note}`.
-pub fn hit_json(h: &Hit) -> serde_json::Value {
-    serde_json::json!({
+/// Hit JSON with cell, kind (`"note"` or `"passage"`), and citation metadata
+/// for document passages (stage 3.3).
+pub fn hit_json_in(h: &Hit, cell_name: &str, cite: Option<&PassageCite>) -> serde_json::Value {
+    let kind = if h.note.note_type == NoteType::Passage {
+        "passage"
+    } else {
+        "note"
+    };
+    let mut v = serde_json::json!({
+        "kind": kind,
+        "cell": cell_name,
         "score": h.score,
         "raw_score": h.raw_score,
         "explain": {
@@ -205,18 +212,66 @@ pub fn hit_json(h: &Hit) -> serde_json::Value {
             "source": h.explain.source,
         },
         "note": note_json(&h.note),
-    })
+    });
+    if let Some(pc) = cite {
+        v["cite"] = serde_json::json!({
+            "document": pc.cite.document,
+            "document_id": pc.cite.document_id,
+            "page": pc.cite.page,
+            "locator": pc.cite.locator,
+            "bbox": pc.cite.bbox.map(engramma_core::docs::round_bbox),
+            "section": pc.cite.section,
+        });
+        v["citation"] = serde_json::json!(pc.citation);
+        v["corrected"] = serde_json::json!(is_corrected(&h.note));
+    }
+    v
 }
 
-/// Human rendering of one hit.
-pub fn hit_human(h: &Hit, index: usize) -> String {
-    let mut out = format!(
-        "{}. [{}] {} ({})",
-        index,
-        h.note.status.as_str(),
-        h.note.display_title(),
-        engramma_core::id::id8(&h.note.id),
-    );
+/// Human rendering of one hit, including cell and citation for document passages.
+pub fn hit_human_in(
+    h: &Hit,
+    index: usize,
+    cell_name: &str,
+    cite: Option<&PassageCite>,
+    show_cell: bool,
+) -> String {
+    let mut out = if let Some(pc) = cite {
+        let corr = if is_corrected(&h.note) {
+            " [corrected]"
+        } else {
+            ""
+        };
+        let mut s = format!(
+            "{}. [passage] {} ({}){corr}",
+            index,
+            pc.citation,
+            engramma_core::id::id8(&h.note.id),
+        );
+        if show_cell {
+            s.push_str(&format!("\n   cell: {cell_name}"));
+        }
+        s.push_str(&format!("\n   citation: {}", pc.citation));
+        let excerpt = passage_excerpt(&h.note.body, 200);
+        if !excerpt.is_empty() {
+            for line in excerpt.lines() {
+                s.push_str(&format!("\n   {line}"));
+            }
+        }
+        s
+    } else {
+        let mut s = format!(
+            "{}. [{}] {} ({})",
+            index,
+            h.note.status.as_str(),
+            h.note.display_title(),
+            engramma_core::id::id8(&h.note.id),
+        );
+        if show_cell {
+            s.push_str(&format!("\n   cell: {cell_name}"));
+        }
+        s
+    };
     out.push_str(&format!(
         "\n   score {:.4} (raw {:.4})",
         h.score, h.raw_score

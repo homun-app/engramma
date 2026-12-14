@@ -54,3 +54,18 @@ export function address(path: string, query: Record<string, string | undefined>)
 export function noteAddress(id: string): string {
   return `/notes/${encodeURIComponent(id)}`;
 }
+
+/**
+ * The address of a document in the viewer, with optional `page`, `passage`,
+ * and non-default `cell` query parameters.
+ */
+export function documentAddress(
+  id: string,
+  options: { page?: number | null | undefined; passage?: string | null | undefined; cell?: string | null | undefined } = {},
+): string {
+  return address(`/documents/${encodeURIComponent(id)}`, {
+    page: options.page != null ? String(options.page) : undefined,
+    passage: options.passage ?? undefined,
+    cell: options.cell ?? undefined,
+  });
+}

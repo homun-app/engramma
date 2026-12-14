@@ -50,11 +50,15 @@ pub enum NoteType {
     Preference,
     /// Generic note.
     Note,
+    /// A source document (PDF, Office, web page) in a documents cell.
+    Document,
+    /// A passage extracted from a document.
+    Passage,
 }
 
 impl NoteType {
     /// All values, in spec order.
-    pub const ALL: [NoteType; 7] = [
+    pub const ALL: [NoteType; 9] = [
         NoteType::Fact,
         NoteType::Person,
         NoteType::Place,
@@ -62,6 +66,8 @@ impl NoteType {
         NoteType::Event,
         NoteType::Preference,
         NoteType::Note,
+        NoteType::Document,
+        NoteType::Passage,
     ];
 
     /// Wire name.
@@ -74,6 +80,8 @@ impl NoteType {
             NoteType::Event => "event",
             NoteType::Preference => "preference",
             NoteType::Note => "note",
+            NoteType::Document => "document",
+            NoteType::Passage => "passage",
         }
     }
 
@@ -91,6 +99,12 @@ impl NoteType {
         )
     }
 
+    /// Does this type belong to a documents cell (`document` or `passage`)?
+    #[must_use]
+    pub fn is_document_type(&self) -> bool {
+        matches!(self, NoteType::Document | NoteType::Passage)
+    }
+
     /// Parse the wire name.
     ///
     /// # Errors
@@ -104,6 +118,8 @@ impl NoteType {
             "event" => NoteType::Event,
             "preference" => NoteType::Preference,
             "note" => NoteType::Note,
+            "document" => NoteType::Document,
+            "passage" => NoteType::Passage,
             other => {
                 return Err(FormatError::Field {
                     field: "type",
@@ -1343,6 +1359,77 @@ mod tests {
             "valid_to: 2026-09-30\ncreated_at: 2026-09-03T10:12:00Z",
         );
         assert!(parse(&closed, ParseMode::Strict).is_ok());
+    }
+
+    #[test]
+    fn document_and_passage_types_and_round_trip() {
+        assert_eq!(NoteType::ALL.len(), 9);
+        assert_eq!(NoteType::ALL[7], NoteType::Document);
+        assert_eq!(NoteType::ALL[8], NoteType::Passage);
+        assert_eq!(NoteType::Document.as_str(), "document");
+        assert_eq!(NoteType::Passage.as_str(), "passage");
+        assert_eq!(
+            NoteType::parse("document").unwrap(/* t */),
+            NoteType::Document
+        );
+        assert_eq!(
+            NoteType::parse("passage").unwrap(/* t */),
+            NoteType::Passage
+        );
+        assert!(!NoteType::Document.has_subject_entity());
+        assert!(!NoteType::Passage.has_subject_entity());
+        assert!(NoteType::Document.is_document_type());
+        assert!(NoteType::Passage.is_document_type());
+        assert!(!NoteType::Fact.is_document_type());
+
+        let doc_text = "---\n\
+            id: 01JC8Z6Q2W8M3N5V4T7Y9R0P1S\n\
+            type: document\n\
+            title: Orion Handbook\n\
+            lang: en\n\
+            source: 'file:orion-handbook.pdf'\n\
+            confidence: external\n\
+            status: active\n\
+            created_at: 2026-12-13T10:00:00Z\n\
+            updated_at: 2026-12-13T10:00:00Z\n\
+            x-blob: {hash: aabbcc, mime: application/pdf, size: 12345, pages: 4}\n\
+            x-reader: pdf-text@1\n\
+            x-added-from: file\n\
+            ---\n\
+            Pages: 4. Sections: Overview, Notice.\n";
+        let doc_parsed = parse(doc_text, ParseMode::Strict).unwrap(/* test-only */);
+        assert_eq!(doc_parsed.note.note_type, NoteType::Document);
+        assert_eq!(doc_parsed.note.subject_entity(), None);
+        let doc_ser = doc_parsed.note.serialize().unwrap(/* test-only */);
+        let doc_back = parse(&doc_ser, ParseMode::Strict).unwrap(/* test-only */);
+        assert_eq!(doc_back.note, doc_parsed.note);
+        let doc_json = Note::from_json(&doc_parsed.note.to_json()).unwrap(/* test-only */);
+        assert_eq!(doc_json, doc_parsed.note);
+
+        let passage_text = "---\n\
+            id: 01JC8Z6Q2W8M3N5V4T7Y9R0P1T\n\
+            type: passage\n\
+            lang: en\n\
+            source: 'file:orion-handbook.pdf'\n\
+            confidence: external\n\
+            status: active\n\
+            created_at: 2026-12-13T10:00:00Z\n\
+            updated_at: 2026-12-13T10:00:00Z\n\
+            x-anchor: {page: 2, bbox: [0.1, 0.2, 0.9, 0.45], locator: null, order: 3, extra: [{page: 3, bbox: [0.1, 0.05, 0.9, 0.2], order: 4}]}\n\
+            x-section: Notice\n\
+            ---\n\
+            Termination notice is 30 days in [[Orion]].\n\
+            \n\
+            ## Relations\n\
+            - part_of:: [[Orion Handbook]]\n";
+        let p_parsed = parse(passage_text, ParseMode::Strict).unwrap(/* test-only */);
+        assert_eq!(p_parsed.note.note_type, NoteType::Passage);
+        assert_eq!(p_parsed.note.subject_entity(), None);
+        let p_ser = p_parsed.note.serialize().unwrap(/* test-only */);
+        let p_back = parse(&p_ser, ParseMode::Strict).unwrap(/* test-only */);
+        assert_eq!(p_back.note, p_parsed.note);
+        let p_json = Note::from_json(&p_parsed.note.to_json()).unwrap(/* test-only */);
+        assert_eq!(p_json, p_parsed.note);
     }
 }
 

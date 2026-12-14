@@ -42,9 +42,8 @@ mod classes;
 /// The title of the document.
 pub(crate) const TITLE: &str = "Engramma — the local API of the app";
 
-/// `{cell}` in the path of a route, as the document tells it — one text
-/// for the sixteen operations whose path carries it.
-pub(super) const THE_CELL: &str = "The cell this server serves: the one `--cell` named. One server, one cell — any other name is 404.";
+/// `{cell}` in the path of a route, as the document tells it.
+pub(super) const THE_CELL: &str = "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.";
 
 /// What the document says of the API, before any route: where it is, how
 /// one comes in, what a write carries, what a refusal looks like, and
@@ -83,8 +82,8 @@ const DESCRIPTION: &str = concat!(
     "key (RFC 9421). `session`: the way in and the mint, outside the API and ",
     "behind no session of the person's.\n\n",
     "**Ids** are ULIDs, **dates** RFC 3339 in UTC, a **day** `YYYY-MM-DD`. The cell of ",
-    "every path under `/api/v1/cells/{cell}` is the one this server serves (`--cell`): ",
-    "any other name is 404. One server, one cell, one data root."
+    "every path under `/api/v1/cells/{cell}` is the primary cell this server serves (`--cell`) ",
+    "or any documents cell of the root: any other name is 404. One server, one data root."
 );
 
 /// The document of the API, OpenAPI 3.1, as a JSON value: every route
@@ -146,8 +145,8 @@ fn tags() -> Vec<Tag> {
     [
         (
             Class::Person.as_str(),
-            "Only the person: the nine writes — never asked of a tool. Signed `user@app`: the \
-             decision, the restore, the single revert, the policy. Signed by the device: the \
+            "Only the person: the writes and the document routes — never asked of a tool. Signed `user@app`: the \
+             decision, the restore, the single revert, the policy, and document additions/forgetting. Signed by the device: the \
              four acts of the grants. Signed `user@bulk-revert`: the bulk revert.",
         ),
         (
@@ -341,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_is_nine_writes_and_the_reads() {
+    fn the_table_is_person_writes_and_document_routes_plus_reads() {
         let mut seen = BTreeSet::new();
         for (method, path, class) in CLASSES {
             assert!(
@@ -349,10 +348,12 @@ mod tests {
                 "{method} {path}: twice in the table"
             );
             assert!(path.starts_with("/api/v1/"), "{path}: under the API");
+            let is_write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+            let is_docs_route = path.contains("/documents");
             assert_eq!(
                 matches!(class, Class::Person),
-                matches!(method.as_str(), "POST" | "PUT"),
-                "{method} {path}: a write is the person's alone, a read is not"
+                is_write || is_docs_route,
+                "{method} {path}: writes and document routes are the person's alone, other reads are not"
             );
         }
         assert_eq!(
@@ -360,8 +361,8 @@ mod tests {
                 .iter()
                 .filter(|(_, _, class)| matches!(class, Class::Person))
                 .count(),
-            9,
-            "the nine writes"
+            16,
+            "the nine memory/grants writes plus the seven document routes"
         );
         assert_eq!(
             Class::Person.as_str(),
@@ -449,7 +450,7 @@ mod tests {
         let schemas = document["components"]["schemas"]
             .as_object()
             .expect("the schemas of the document");
-        // the six bodies that read a key the body does not have as a
+        // the bodies that read a key the body does not have as a
         // refusal (`#[serde(deny_unknown_fields)]`): the document says so
         for name in [
             "RestoreBody",
@@ -458,6 +459,8 @@ mod tests {
             "BulkBody",
             "RestrictBody",
             "NoteBody",
+            "AddDocumentUrlBody",
+            "ForgetDocumentBody",
         ] {
             assert_eq!(
                 schemas[name]["additionalProperties"],

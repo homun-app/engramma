@@ -17,6 +17,7 @@
 //! follow-up pass when the current one finishes: no unbounded queue, and a
 //! burst of approvals coalesces into at most two passes.
 
+use std::collections::HashMap;
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
@@ -24,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use engramma_core::embed::Embedder;
-use engramma_core::{Cell, EmbedError};
+use engramma_core::{Cell, CellKind, EmbedError};
 
 use crate::embedding::{WRITE_EMBED_BATCH, embed_pending_if_target, target_model};
 
@@ -61,6 +62,8 @@ struct WorkerState {
     /// timer firing concurrently with a new pass can never unload the model.
     generation: u64,
     release_timer: Option<tokio::task::AbortHandle>,
+    /// Additional cells (such as documents cells) with writes to embed.
+    extra_cells: HashMap<String, Cell>,
 }
 
 /// What `<root>/config.json` says about the embedder before any weights are
@@ -110,6 +113,7 @@ impl BackgroundEmbed {
                 warned_unusable: false,
                 generation: 0,
                 release_timer: None,
+                extra_cells: HashMap::new(),
             }),
             #[cfg(test)]
             loader: None,
@@ -143,6 +147,7 @@ impl BackgroundEmbed {
                 warned_unusable: false,
                 generation: 0,
                 release_timer: None,
+                extra_cells: HashMap::new(),
             }),
             loader: Some(loader),
         })
@@ -162,6 +167,16 @@ impl BackgroundEmbed {
     /// a pass is already running, marks `again` so the running worker makes
     /// one follow-up pass when it finishes.
     pub(super) fn schedule(self: &Arc<Self>) {
+        self.enqueue(false);
+    }
+
+    /// Schedule a background embedding pass for an additional served cell
+    /// (such as a documents cell after `POST /documents`).
+    pub(super) fn schedule_cell(self: &Arc<Self>, name: String, cell: Cell) {
+        {
+            let mut guard = self.lock_state();
+            guard.extra_cells.insert(name, cell);
+        }
         self.enqueue(false);
     }
 
@@ -312,15 +327,33 @@ impl BackgroundEmbed {
     }
 
     /// Whether startup catch-up actually has work to do. Runs on a blocking
-    /// thread and checks config + `Cell::pending_embeddings()` without loading
-    /// the model weights.
+    /// thread and checks config + `Cell::pending_embeddings()` across the
+    /// primary cell and any existing documents cells without loading weights.
     fn has_startup_work(&self) -> bool {
         let configured_model = match self.startup_config_model() {
             StartupConfig::None => return false,
             StartupConfig::Known(id) => Some(id),
             StartupConfig::Unknown => None,
         };
-        let target = match target_model(&self.cell) {
+        let mut any_work = self.cell_has_pending_work(&self.cell, configured_model.as_deref());
+        for doc_name in crate::connect::document_cells(&self.root) {
+            let path = self.root.join("cells").join(format!("{doc_name}.sqlite"));
+            let Ok(ro) = Cell::open_as_is(&path) else {
+                continue;
+            };
+            if self.cell_has_pending_work(&ro, configured_model.as_deref()) {
+                drop(ro);
+                if let Ok(armed) = crate::open_cell_armed(&path) {
+                    self.lock_state().extra_cells.insert(doc_name, armed);
+                    any_work = true;
+                }
+            }
+        }
+        any_work
+    }
+
+    fn cell_has_pending_work(&self, cell: &Cell, configured_model: Option<&str>) -> bool {
+        let target = match target_model(cell) {
             Ok(Some(t)) => t,
             Ok(None) => return false,
             Err(e) => {
@@ -333,7 +366,7 @@ impl BackgroundEmbed {
         {
             return false;
         }
-        match self.cell.pending_embeddings() {
+        match cell.pending_embeddings() {
             Ok(n) => n > 0,
             Err(e) => {
                 eprintln!("engramma serve: embed after a write: {e}");
@@ -448,24 +481,50 @@ impl BackgroundEmbed {
         }
     }
 
-    /// Run one `embed_pending_if_target` pass. Returns `true` when more notes
-    /// still wait after progress was made (`remaining > 0 && done > 0`).
+    /// Run one `embed_pending_if_target` pass across the primary cell and any
+    /// scheduled extra cells. Returns `true` when more notes still wait after
+    /// progress was made (`remaining > 0 && done > 0`).
     fn run_one_pass(&self) -> bool {
-        if !self.is_loaded() && matches!(target_model(&self.cell), Ok(None)) {
+        let extras: Vec<Cell> = {
+            let guard = self.lock_state();
+            guard.extra_cells.values().cloned().collect()
+        };
+        let primary_needs = !matches!(target_model(&self.cell), Ok(None));
+        let extra_needs = extras.iter().any(|cell| {
+            !matches!(target_model(cell), Ok(None))
+                || (cell.kind().ok() == Some(CellKind::Documents)
+                    && cell.models().is_ok_and(|m| m.is_empty()))
+        });
+        if !self.is_loaded() && !primary_needs && !extra_needs {
             return false;
         }
         let Some(embedder) = self.get_or_load() else {
             return false;
         };
-        match embed_pending_if_target(&self.cell, Some(embedder.as_ref()), WRITE_EMBED_BATCH) {
-            Ok(Some(report)) => report.remaining > 0 && report.done > 0,
-            Ok(None) => false,
-            Err(e) => {
-                // Never log note text; only the engine/embedder error.
-                eprintln!("engramma serve: embed after a write: {e}");
-                false
+        let mut more_remaining = false;
+        for (cell, allow_auto_register) in
+            std::iter::once((&self.cell, false)).chain(extras.iter().map(|c| (c, true)))
+        {
+            if allow_auto_register
+                && cell.kind().ok() == Some(CellKind::Documents)
+                && cell.models().is_ok_and(|m| m.is_empty())
+                && let Err(e) = cell.add_model(embedder.model_id(), embedder.dim())
+            {
+                eprintln!("engramma serve: register model on documents cell: {e}");
+                continue;
+            }
+            match embed_pending_if_target(cell, Some(embedder.as_ref()), WRITE_EMBED_BATCH) {
+                Ok(Some(report)) if report.remaining > 0 && report.done > 0 => {
+                    more_remaining = true;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    // Never log note text; only the engine/embedder error.
+                    eprintln!("engramma serve: embed after a write: {e}");
+                }
             }
         }
+        more_remaining
     }
 
     pub(super) fn is_loaded(&self) -> bool {

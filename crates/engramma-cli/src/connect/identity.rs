@@ -113,7 +113,8 @@ pub fn summary(holds: &Holds) -> String {
 /// what it holds now.
 pub fn ensure(grants: &RootGrants, client: &str, wanted: &Wanted) -> Result<Identity, CliError> {
     let actor = format!("{}{client}", engramma_core::grants::MCP_PREFIX);
-    let nothing = {
+    let all_cells = wanted.all_cells();
+    let (nothing, existing_tool_id, unconfigured_docs) = {
         let reg = grants
             .registry
             .lock()
@@ -121,10 +122,37 @@ pub fn ensure(grants: &RootGrants, client: &str, wanted: &Wanted) -> Result<Iden
         let set = reg.set().map_err(CliError::from_registry)?;
         let now = now_ms();
         match set.tool_of(&actor, set.last_ms.unwrap_or(u64::MAX)) {
-            None => true,
+            None => (true, None, Vec::new()),
             Some(binding) => {
                 let subject = Subject::parse(&binding.tool);
-                subject.is_none_or(|s| set.in_force_at(&s, None, now).is_empty())
+                let holds_nothing = subject
+                    .as_ref()
+                    .is_none_or(|s| set.in_force_at(s, None, now).is_empty());
+                // For an already-linked tool (connected before a documents cell
+                // existed), grant read-only on newly discovered documents cells
+                // that have never had a grant or ask for this tool yet.
+                let new_docs: Vec<String> = if holds_nothing {
+                    Vec::new()
+                } else if let Some(ref subj) = subject {
+                    wanted
+                        .docs_cells
+                        .iter()
+                        .filter(|dc| {
+                            let had_grant = set.grants.iter().any(|g| {
+                                g.subject == *subj && g.cell.as_deref() == Some(dc.as_str())
+                            });
+                            let had_ask = set
+                                .asks
+                                .iter()
+                                .any(|a| a.subject == *subj && a.cell == **dc);
+                            !had_grant && !had_ask
+                        })
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (holds_nothing, Some(binding.tool.clone()), new_docs)
             }
         }
     };
@@ -143,7 +171,7 @@ pub fn ensure(grants: &RootGrants, client: &str, wanted: &Wanted) -> Result<Iden
             &mut reg,
             grants.signer.as_ref(),
             client,
-            &wanted.cells,
+            &all_cells,
             &wanted.write_cells(),
             &note,
             &asked,
@@ -170,6 +198,49 @@ pub fn ensure(grants: &RootGrants, client: &str, wanted: &Wanted) -> Result<Iden
                 });
             }
         }
+    } else if !unconfigured_docs.is_empty()
+        && let Some(tool_id) = existing_tool_id
+    {
+        let mut reg = grants
+            .registry
+            .lock()
+            .map_err(|_| CliError::internal("grants lock poisoned"))?;
+        let libero = reg
+            .set()
+            .map_err(CliError::from_registry)?
+            .is_libero_at(now_ms());
+        let note = format!(
+            "linked by `engramma connect`: read-only documents access (`--actor {client}`)"
+        );
+        let asked_note = format!(
+            "asked by `engramma connect` (`--actor {client}`): read-only access to documents"
+        );
+        for doc_cell in &unconfigured_docs {
+            let body = if libero {
+                ActBody::Concedi {
+                    subject: tool_id.clone(),
+                    cell: Some(doc_cell.clone()),
+                    actions: vec![Action::Leggi],
+                    until_ms: None,
+                    seen: vec![],
+                    answers: None,
+                    note: note.clone(),
+                }
+            } else {
+                asked_cells.push(doc_cell.clone());
+                ActBody::Richiedi {
+                    subject: tool_id.clone(),
+                    cell: doc_cell.clone(),
+                    actions: vec![Action::Leggi],
+                    until_ms: None,
+                    note: asked_note.clone(),
+                }
+            };
+            reg.append(body, grants.signer.as_ref())
+                .map_err(CliError::from_registry)?;
+        }
+        drop(reg);
+        grants.handle.mark_dirty();
     }
     let set = grants
         .registry
@@ -179,7 +250,7 @@ pub fn ensure(grants: &RootGrants, client: &str, wanted: &Wanted) -> Result<Iden
         .map_err(CliError::from_registry)?;
     Ok(Identity {
         actor: actor.clone(),
-        holds: holds(&set, &actor, &wanted.cells),
+        holds: holds(&set, &actor, &all_cells),
         asked: asked_cells,
     })
 }

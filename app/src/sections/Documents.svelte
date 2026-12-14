@@ -1,0 +1,598 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<!-- The Documents section: lists every document in the active documents cell
+     (title, kind, pages, passages, date, and an icon when the original blob is
+     not on this device), and lets the person drag-and-drop one or more files or
+     paste a URL — ingested sequentially, one at a time, with live visible
+     status (reading, passages created, pages waiting for OCR). -->
+
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import Failed from '../components/Failed.svelte';
+  import { ApiError, UPLOAD_TIMEOUT_MS, api } from '../api/client';
+  import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
+  import { apiPath, paths } from '../api/paths';
+  import type { components } from '../api/schema';
+  import { dayInWords, t, tCount } from '../i18n';
+  import { documentAddress } from '../lib/address';
+  import { isHttpUrl, type DocumentSummaryOut } from '../lib/documents';
+  import { Read } from '../lib/read.svelte';
+  import { Requests, load } from '../lib/requests';
+  import { navigate } from '../router.svelte';
+  import type { PageProps } from '../sections';
+  import { session } from '../session.svelte';
+
+  type Out = components['schemas'];
+
+  let { section }: Partial<PageProps> = $props();
+
+  type UploadItem = {
+    id: number;
+    label: string;
+    file?: File;
+    url?: string;
+    state: 'queued' | 'reading' | 'done' | 'error';
+    result?: Out['DocumentAddedOut'];
+    error?: string;
+  };
+
+  const requests = new Requests();
+  const read = new Read(() => void readDocuments());
+
+  let title = $state<HTMLHeadingElement>();
+  let fileInput = $state<HTMLInputElement>();
+
+  /** Available documents cells reported by capabilities. */
+  const knownCells = $derived(session.capabilities?.documents_cells ?? []);
+  /** Selected documents cell name (defaults to first existing cell, else `docs`). */
+  let chosenCell = $state<string | null>(null);
+  const activeCell = $derived(
+    chosenCell && (knownCells.length === 0 || knownCells.includes(chosenCell))
+      ? chosenCell
+      : defaultDocsCell(),
+  );
+  const cellExists = $derived(knownCells.includes(activeCell));
+
+  let docs = $state<DocumentSummaryOut[]>([]);
+  let dragging = $state(false);
+  let dragDepth = 0;
+
+  let urlInput = $state('');
+  let urlError = $state<string | null>(null);
+
+  let nextUploadId = 1;
+  let uploads = $state<UploadItem[]>([]);
+  let uploading = $state(false);
+  let destroyed = false;
+
+  /** Refresh capabilities quietly so CLI-created documents cells show up. */
+  async function syncCapabilities(): Promise<void> {
+    try {
+      const fresh = await api.get(apiPath(paths.capabilities), {
+        signal: requests.begin('caps').signal,
+        unreachable: false,
+      });
+      if (!destroyed && session.state === 'ready') {
+        session.capabilities = fresh;
+      }
+    } catch {
+      // ignore background refresh failures
+    }
+  }
+
+  function readDocuments(): Promise<void> {
+    if (!cellExists) {
+      docs = [];
+      read.land();
+      return Promise.resolve();
+    }
+    const cell = activeCell;
+    return load(
+      requests.begin('documents'),
+      (signal) => api.get(docsCellPath(cell, paths.documents), { signal }),
+      (out) => {
+        docs = out.documents;
+        read.land();
+      },
+      read.fail,
+    );
+  }
+
+  $effect(() => {
+    void syncCapabilities();
+  });
+
+  $effect(() => {
+    // Re-read whenever the active cell or its existence changes.
+    void activeCell;
+    void cellExists;
+    read.begin();
+    void readDocuments();
+    return () => requests.abort();
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    requests.abort();
+  });
+
+  function enqueueFiles(list: FileList | File[]): void {
+    const files = Array.from(list);
+    if (files.length === 0) return;
+    const added: UploadItem[] = files.map((file) => ({
+      id: nextUploadId++,
+      label: file.name,
+      file,
+      state: 'queued',
+    }));
+    uploads = [...added, ...uploads];
+    void drainQueue();
+  }
+
+  function submitUrl(event: SubmitEvent): void {
+    event.preventDefault();
+    const trimmed = urlInput.trim();
+    if (!isHttpUrl(trimmed)) {
+      urlError = t('documents.add.url.invalid');
+      return;
+    }
+    urlError = null;
+    urlInput = '';
+    const item: UploadItem = {
+      id: nextUploadId++,
+      label: trimmed,
+      url: trimmed,
+      state: 'queued',
+    };
+    uploads = [item, ...uploads];
+    void drainQueue();
+  }
+
+  function updateItem(id: number, patch: Partial<UploadItem>): void {
+    uploads = uploads.map((it) => (it.id === id ? { ...it, ...patch } : it));
+  }
+
+  async function drainQueue(): Promise<void> {
+    if (uploading) return;
+    uploading = true;
+    try {
+      while (!destroyed) {
+        // Process oldest queued item first, strictly one at a time.
+        const next = [...uploads].reverse().find((it) => it.state === 'queued');
+        if (!next) break;
+        updateItem(next.id, { state: 'reading' });
+        const targetCell = activeCell;
+        try {
+          const out = next.file
+            ? await api.upload(
+                docsCellPath(targetCell, paths.documents),
+                next.file,
+                next.file.name,
+                { timeoutMs: UPLOAD_TIMEOUT_MS, unreachable: false },
+              )
+            : await api.send(
+                'POST',
+                docsCellPath(targetCell, paths.documents),
+                { url: next.url! },
+                { timeoutMs: UPLOAD_TIMEOUT_MS, unreachable: false },
+              );
+          if (destroyed) return;
+          updateItem(next.id, { state: 'done', result: out });
+          if (session.capabilities && !session.capabilities.documents_cells.includes(out.cell)) {
+            session.capabilities = {
+              ...session.capabilities,
+              documents_cells: [...session.capabilities.documents_cells, out.cell].sort(),
+            };
+          }
+          await readDocuments();
+        } catch (err) {
+          if (destroyed) return;
+          const message =
+            err instanceof ApiError
+              ? err.message
+              : err instanceof Error
+                ? err.message
+                : t('documents.failed.title');
+          updateItem(next.id, { state: 'error', error: message });
+        }
+      }
+    } finally {
+      uploading = false;
+    }
+  }
+
+  function onDragEnter(event: DragEvent): void {
+    event.preventDefault();
+    dragDepth += 1;
+    dragging = true;
+  }
+
+  function onDragOver(event: DragEvent): void {
+    event.preventDefault();
+  }
+
+  function onDragLeave(event: DragEvent): void {
+    event.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragging = false;
+  }
+
+  function onDrop(event: DragEvent): void {
+    event.preventDefault();
+    dragDepth = 0;
+    dragging = false;
+    if (event.dataTransfer?.files?.length) {
+      enqueueFiles(event.dataTransfer.files);
+    }
+  }
+
+  function onFilePick(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.files?.length) {
+      enqueueFiles(input.files);
+      input.value = '';
+    }
+  }
+
+  function docHref(id: string): string {
+    const cellParam = activeCell !== defaultDocsCell() && activeCell !== DEFAULT_DOCS_CELL ? activeCell : undefined;
+    return documentAddress(id, { cell: cellParam });
+  }
+
+  function doneSummary(res: Out['DocumentAddedOut']): string {
+    if (res.duplicate) return t('documents.add.duplicate');
+    const parts: string[] = [];
+    if (res.pages != null) parts.push(tCount(res.pages, 'documents.add.pages'));
+    parts.push(tCount(res.passages, 'documents.add.passages'));
+    if (res.pages_without_text.length > 0) {
+      parts.push(tCount(res.pages_without_text.length, 'documents.add.ocr'));
+    }
+    return parts.join(' · ');
+  }
+</script>
+
+<h1 tabindex="-1" bind:this={title}>{section ? t(`nav.${section.id}`) : t('documents.title')}</h1>
+
+<section
+  class="docs-page"
+  class:dragging
+  aria-label={t('documents.add.label')}
+  ondragenter={onDragEnter}
+  ondragover={onDragOver}
+  ondragleave={onDragLeave}
+  ondrop={onDrop}
+>
+  {#if knownCells.length > 1}
+    <div class="cell-bar">
+      <div class="field">
+        <label for="docs-cell">{t('documents.cell')}</label>
+        <select
+          id="docs-cell"
+          value={activeCell}
+          onchange={(e) => (chosenCell = (e.currentTarget as HTMLSelectElement).value)}
+        >
+          {#each knownCells as name (name)}
+            <option value={name}>{name}</option>
+          {/each}
+        </select>
+      </div>
+    </div>
+  {/if}
+
+  <div class="dropzone" class:active={dragging}>
+    <p class="drop-hint">{t('documents.add.drop')}</p>
+    <div class="add-controls">
+      <input
+        class="file-input"
+        type="file"
+        multiple
+        accept=".pdf,.docx,.pptx,.xlsx,.html,.htm,.xhtml"
+        bind:this={fileInput}
+        onchange={onFilePick}
+      />
+      <button type="button" class="button" onclick={() => fileInput?.click()}>
+        {t('documents.add.button')}
+      </button>
+
+      <form class="url-form" onsubmit={submitUrl}>
+        <label class="sr-only" for="doc-url">{t('documents.add.url.label')}</label>
+        <input
+          id="doc-url"
+          type="text"
+          inputmode="url"
+          placeholder={t('documents.add.url.placeholder')}
+          bind:value={urlInput}
+        />
+        <button type="submit" class="button-quiet">{t('documents.add.url.button')}</button>
+      </form>
+    </div>
+    {#if urlError}
+      <p class="url-error" role="alert">{urlError}</p>
+    {/if}
+  </div>
+
+  {#if uploads.length > 0}
+    <ul class="queue" aria-label={t('documents.add.label')} aria-live="polite">
+      {#each uploads as item (item.id)}
+        <li class="job" class:job-error={item.state === 'error'}>
+          <span
+            class="job-name"
+            dir="auto"
+            title={item.result?.full_title ?? item.result?.title ?? item.label}
+          >{item.result?.title ?? item.label}</span>
+          <span class="job-status">
+            {#if item.state === 'queued'}
+              {t('documents.add.queued')}
+            {:else if item.state === 'reading'}
+              {t('documents.add.reading')}
+            {:else if item.state === 'done' && item.result}
+              {doneSummary(item.result)}
+              <a class="job-open" href={docHref(item.result.id)} onclick={navigate}>
+                {t('documents.add.open')}
+              </a>
+            {:else if item.state === 'error'}
+              {item.error}
+            {/if}
+          </span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <Failed
+    title={t('documents.failed.title')}
+    message={read.failed}
+    again={read.again}
+    onGone={() => title?.focus()}
+  />
+
+  {#if read.failed === null && read.answered}
+    {#if docs.length === 0}
+      <div class="empty">
+        <h2>{t('documents.empty.title')}</h2>
+        <p>{t('documents.empty.body')}</p>
+      </div>
+    {:else}
+      <div class="table-wrap">
+        <table class="docs-table" aria-label={t('documents.list')}>
+          <thead>
+            <tr>
+              <th scope="col">{t('documents.col.title')}</th>
+              <th scope="col">{t('documents.col.type')}</th>
+              <th scope="col" class="num">{t('documents.col.pages')}</th>
+              <th scope="col" class="num">{t('documents.col.passages')}</th>
+              <th scope="col">{t('documents.col.date')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each docs as doc (doc.id)}
+              <tr>
+                <td class="doc-title">
+                  <div class="doc-title-inner">
+                    <a
+                      href={docHref(doc.id)}
+                      dir="auto"
+                      title={doc.full_title ?? doc.title}
+                      onclick={navigate}
+                    >{doc.title}</a>
+                    {#if !doc.original_present}
+                      <span
+                        class="missing-original"
+                        title={t('documents.missingOriginal')}
+                        aria-label={t('documents.missingOriginal')}
+                        role="img"
+                      >
+                        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                          <path
+                            d="M6.5 18h11a4 4 0 0 0 .5-7.95A5.5 5.5 0 0 0 7.3 8.4M4 4l16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.8"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                        </svg>
+                      </span>
+                    {/if}
+                    {#if doc.pages_without_text.length > 0}
+                      <span class="ocr-note">{tCount(doc.pages_without_text.length, 'documents.add.ocr')}</span>
+                    {/if}
+                  </div>
+                </td>
+                <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
+                <td class="num">{doc.pages ?? '—'}</td>
+                <td class="num">{doc.passages}</td>
+                <td class="date">{dayInWords(doc.created_at)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .docs-page {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+  .cell-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .dropzone {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+  }
+  .dropzone.active,
+  .docs-page.dragging .dropzone {
+    border-color: var(--blue);
+    background: var(--accent-soft);
+  }
+  .drop-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .add-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .file-input {
+    display: none;
+  }
+  .url-form {
+    display: flex;
+    flex: 1;
+    min-width: 240px;
+    max-width: 520px;
+    gap: 6px;
+  }
+  .url-form input {
+    flex: 1;
+    min-width: 0;
+  }
+  .url-error {
+    margin: 0;
+    color: var(--warn);
+    font-size: 12.5px;
+  }
+  .queue {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .job {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-size: 13px;
+  }
+  .job-name {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .job-status {
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .job-error .job-status {
+    color: var(--warn);
+  }
+  .job-open {
+    color: var(--link);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .job-open:hover {
+    text-decoration: underline;
+  }
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+  .docs-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .docs-table th,
+  .docs-table td {
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+  }
+  .docs-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .docs-table th {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--panel);
+  }
+  .docs-table tbody tr:hover {
+    background: var(--hover);
+  }
+  .docs-table .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .docs-table .date {
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .doc-title {
+    min-width: 180px;
+  }
+  .doc-title-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .docs-table .doc-kind-cell {
+    width: 1%;
+    min-width: 68px;
+    white-space: nowrap;
+  }
+  .doc-kind {
+    display: inline-block;
+    min-width: 44px;
+    text-align: center;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: keep-all;
+  }
+  .doc-title a {
+    color: var(--ink);
+    font-weight: 500;
+    text-decoration: none;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .doc-title a:hover {
+    text-decoration: underline;
+  }
+  .missing-original {
+    display: inline-flex;
+    align-items: center;
+    color: var(--warn);
+  }
+  .ocr-note {
+    color: var(--muted);
+    font-size: 12px;
+  }
+</style>

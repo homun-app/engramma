@@ -142,4 +142,36 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (Method::GET, "/api/v1/reviewers", Class::PersonOrTool),
     (Method::GET, "/api/v1/models", Class::PersonOrTool),
     (Method::GET, "/api/v1/updates", Class::PersonOrTool),
+    // the documents (person-only in stage 1)
+    (Method::GET, "/api/v1/cells/{cell}/documents", Class::Person),
+    (
+        Method::POST,
+        "/api/v1/cells/{cell}/documents",
+        Class::Person,
+    ),
+    (
+        Method::GET,
+        "/api/v1/cells/{cell}/documents/{id}",
+        Class::Person,
+    ),
+    (
+        Method::PATCH,
+        "/api/v1/cells/{cell}/documents/{id}",
+        Class::Person,
+    ),
+    (
+        Method::GET,
+        "/api/v1/cells/{cell}/documents/{id}/original",
+        Class::Person,
+    ),
+    (
+        Method::DELETE,
+        "/api/v1/cells/{cell}/documents/{id}",
+        Class::Person,
+    ),
+    (
+        Method::PUT,
+        "/api/v1/cells/{cell}/documents/{id}/passages/{pid}",
+        Class::Person,
+    ),
 ];

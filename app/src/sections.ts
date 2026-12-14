@@ -32,6 +32,8 @@ import type { IconName } from './icons';
 import Assistants from './sections/Assistants.svelte';
 import Decisions from './sections/Decisions.svelte';
 import Devices from './sections/Devices.svelte';
+import DocumentViewer from './sections/DocumentViewer.svelte';
+import Documents from './sections/Documents.svelte';
 import Grants from './sections/Grants.svelte';
 import Home from './sections/Home.svelte';
 import NoteDetail from './sections/NoteDetail.svelte';
@@ -43,6 +45,8 @@ import Updates from './sections/Updates.svelte';
 export type SectionId =
   | 'home'
   | 'search'
+  | 'documents'
+  | 'document'
   | 'queue'
   | 'notes'
   | 'note'
@@ -80,6 +84,8 @@ export interface Section {
 export const sections: Section[] = [
   { id: 'home', capability: 'memory', group: 'memory', icon: 'home', route: '/', component: Home },
   { id: 'search', capability: 'memory', group: 'memory', icon: 'search', route: '/search', component: Search },
+  { id: 'documents', capability: 'documents', group: 'memory', icon: 'documents', route: '/documents', component: Documents },
+  { id: 'document', capability: 'documents', group: 'memory', icon: 'documents', route: '/documents/:id', component: DocumentViewer, within: 'documents' },
   { id: 'queue', capability: 'memory', group: 'memory', icon: 'decisions', route: '/queue', component: Queue },
   { id: 'notes', capability: 'memory', group: 'memory', icon: 'notes', route: '/notes', component: Notes },
   { id: 'note', capability: 'memory', group: 'memory', icon: 'note', route: '/notes/:id', component: NoteDetail, within: 'notes' },

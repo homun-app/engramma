@@ -19,9 +19,10 @@ const NO_SESSION = { error: { code: 'UNAUTHORIZED', message: 'no session' } };
 
 const CAPABILITIES: Capabilities = {
   version: '0.7.0-beta.5',
-  sections: ['memory', 'grants', 'devices', 'updates', 'settings'],
+  sections: ['memory', 'documents', 'grants', 'devices', 'updates', 'settings'],
   connection: { id: 'local', label: 'This Mac' },
   cell: 'default',
+  documents_cells: [],
 };
 
 /** What the API answers: JSON, as it always does. */

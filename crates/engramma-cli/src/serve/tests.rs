@@ -145,6 +145,7 @@ impl Server {
             base: BASE.to_string(),
             cell,
             cell_name: "default".to_string(),
+            docs_cells: std::sync::Mutex::new(std::collections::HashMap::new()),
             root,
             embed,
         });
@@ -893,7 +894,8 @@ async fn capabilities_say_what_this_server_serves() {
         serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
             "cell": "default",
-            "sections": ["memory", "grants", "devices", "updates", "settings"],
+            "documents_cells": [],
+            "sections": ["memory", "documents", "grants", "devices", "updates", "settings"],
             "connection": { "id": "local", "label": LABEL },
         })
     );
@@ -2743,4 +2745,776 @@ async fn idle_timer_never_unloads_embedder_while_a_pass_is_in_flight() {
         !server.state.embed.is_loaded() && drops.load(std::sync::atomic::Ordering::SeqCst) == 1
     })
     .await;
+}
+
+// ---------------------------------------------------------------------------
+// stage 4.1: documents cells, sandboxed originals, upload guards, merged search
+// ---------------------------------------------------------------------------
+
+fn create_docs_cell_in(root: &std::path::Path, name: &str) -> Cell {
+    let dir = root.join("cells");
+    std::fs::create_dir_all(&dir).unwrap(/* t */);
+    Cell::create_documents(&dir.join(format!("{name}.sqlite")), name, "user@cli").unwrap(/* t */)
+}
+
+fn seed_html_document(
+    root: &std::path::Path,
+    docs: &Cell,
+    title: &str,
+    html: &[u8],
+    body_en: &str,
+    body_fr: &str,
+) -> (Ulid, Ulid, Ulid, String) {
+    let tmp = root.join("seed-doc.html");
+    std::fs::write(&tmp, html).unwrap(/* t */);
+    let blob = engramma_core::blobs::put_blob(root, &tmp).unwrap(/* t */);
+    let _ = std::fs::remove_file(&tmp);
+
+    let now = At(time::OffsetDateTime::now_utc());
+    let doc_id = engramma_core::id::new_ulid().unwrap(/* t */);
+    let p1_id = engramma_core::id::new_ulid().unwrap(/* t */);
+    let p2_id = engramma_core::id::new_ulid().unwrap(/* t */);
+
+    let doc = Note {
+        id: doc_id,
+        note_type: NoteType::Document,
+        title: Some(title.to_string()),
+        body: "Pages: 2\nPassages: 2\n".to_string(),
+        tags: vec![],
+        scope: None,
+        lang: Some(Lang::En),
+        source: format!("file:{title}"),
+        confidence: Confidence::External,
+        status: Status::Active,
+        valid_from: None,
+        valid_to: None,
+        supersedes: vec![],
+        created_at: now,
+        updated_at: now,
+        extensions: vec![
+            (
+                "x-blob".into(),
+                engramma_core::format::yaml::YamlValue::Map(vec![
+                    (
+                        "hash".into(),
+                        engramma_core::format::yaml::YamlValue::Str(blob.hash.clone()),
+                    ),
+                    (
+                        "mime".into(),
+                        engramma_core::format::yaml::YamlValue::Str("text/html".into()),
+                    ),
+                    (
+                        "size".into(),
+                        engramma_core::format::yaml::YamlValue::Int(blob.size as i64),
+                    ),
+                    (
+                        "pages".into(),
+                        engramma_core::format::yaml::YamlValue::Int(2),
+                    ),
+                ]),
+            ),
+            (
+                "x-reader".into(),
+                engramma_core::format::yaml::YamlValue::Str("html-reader@1".into()),
+            ),
+            (
+                "x-added-from".into(),
+                engramma_core::format::yaml::YamlValue::Str("file".into()),
+            ),
+        ],
+    };
+
+    let make_passage =
+        |id: Ulid, order: i64, page: i64, section: &str, text: &str, lang: Lang| Note {
+            id,
+            note_type: NoteType::Passage,
+            title: None,
+            body: format!("{text}\n\n## Relations\n- part_of:: [[{title}]]\n"),
+            tags: vec![],
+            scope: None,
+            lang: Some(lang),
+            source: format!("file:{title}"),
+            confidence: Confidence::External,
+            status: Status::Active,
+            valid_from: None,
+            valid_to: None,
+            supersedes: vec![],
+            created_at: now,
+            updated_at: now,
+            extensions: vec![
+                (
+                    "x-document".into(),
+                    engramma_core::format::yaml::YamlValue::Str(doc_id.to_string()),
+                ),
+                (
+                    "x-anchor".into(),
+                    engramma_core::format::yaml::YamlValue::Map(vec![
+                        (
+                            "page".into(),
+                            engramma_core::format::yaml::YamlValue::Int(page),
+                        ),
+                        (
+                            "bbox".into(),
+                            engramma_core::format::yaml::YamlValue::Seq(vec![
+                                engramma_core::format::yaml::YamlValue::Float(0.1),
+                                engramma_core::format::yaml::YamlValue::Float(0.2),
+                                engramma_core::format::yaml::YamlValue::Float(0.9),
+                                engramma_core::format::yaml::YamlValue::Float(0.35),
+                            ]),
+                        ),
+                        (
+                            "locator".into(),
+                            engramma_core::format::yaml::YamlValue::Null,
+                        ),
+                        (
+                            "order".into(),
+                            engramma_core::format::yaml::YamlValue::Int(order),
+                        ),
+                    ]),
+                ),
+                (
+                    "x-section".into(),
+                    engramma_core::format::yaml::YamlValue::Str(section.into()),
+                ),
+            ],
+        };
+
+    let p1 = make_passage(p1_id, 0, 1, "Overview", body_en, Lang::En);
+    let p2 = make_passage(p2_id, 1, 2, "Clause", body_fr, Lang::Fr);
+    docs.put_notes(&[doc, p1, p2], "user@app").unwrap(/* t */);
+    (doc_id, p1_id, p2_id, blob.hash)
+}
+
+#[tokio::test]
+async fn documents_cell_responds_while_other_memory_and_unknown_cells_give_404() {
+    let server = Server::fresh();
+    let root = &server.state.root;
+    let docs = create_docs_cell_in(root, "docs");
+    // Create a second memory cell: must stay 404!
+    let other_mem_path = root.join("cells").join("other_mem.sqlite");
+    Cell::create_unjudged(&other_mem_path, "other_mem", "test").unwrap(/* t */);
+
+    let html =
+        b"<!doctype html><html><body><script>alert(1)</script><p>Orion handbook</p></body></html>";
+    let (doc_id, p1_id, _p2_id, blob_hash) = seed_html_document(
+        root,
+        &docs,
+        "Orion Handbook.html",
+        html,
+        "Orion renewable energy tariff schedule for Claudio.",
+        "La résiliation anticipée du contrat Orion exige trente jours de préavis.",
+    );
+
+    let client = Client::enter(server.clone()).await;
+
+    // Capabilities list the discovered documents cell.
+    let caps = client.read("/api/v1/capabilities").await;
+    assert_eq!(caps.status, StatusCode::OK, "{}", caps.body);
+    assert_eq!(caps.json()["documents_cells"], serde_json::json!(["docs"]));
+
+    // Documents cell responds on list and detail.
+    let list = client.read("/api/v1/cells/docs/documents").await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let list_json = list.json();
+    assert_eq!(list_json["cell"], "docs");
+    assert_eq!(list_json["documents"].as_array().unwrap(/* t */).len(), 1);
+    assert_eq!(list_json["documents"][0]["id"], doc_id.to_string());
+    assert_eq!(list_json["documents"][0]["original_present"], true);
+
+    let detail = client
+        .read(&format!("/api/v1/cells/docs/documents/{doc_id}"))
+        .await;
+    assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
+    let detail_json = detail.json();
+    assert_eq!(detail_json["passages"].as_array().unwrap(/* t */).len(), 2);
+    assert_eq!(detail_json["passages"][0]["id"], p1_id.to_string());
+    assert_eq!(detail_json["original_shared"], false);
+
+    // Original returns exact bytes with Content-Type, nosniff, and sandbox CSP.
+    let orig = client
+        .read(&format!("/api/v1/cells/docs/documents/{doc_id}/original"))
+        .await;
+    assert_eq!(orig.status, StatusCode::OK);
+    assert_eq!(orig.header("content-type"), Some("text/html"));
+    assert_eq!(orig.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(
+        orig.header("content-security-policy"),
+        Some("sandbox"),
+        "saved HTML must be served under strict sandbox CSP"
+    );
+    assert_eq!(orig.body.as_bytes(), html);
+
+    // Unknown cell and other memory cell both return 404 no such cell.
+    for path in [
+        "/api/v1/cells/nope/documents",
+        "/api/v1/cells/other_mem/documents",
+        "/api/v1/cells/other_mem/overview",
+    ] {
+        let missing = client.read(path).await;
+        assert_eq!(
+            missing.status,
+            StatusCode::NOT_FOUND,
+            "{path}: {}",
+            missing.body
+        );
+        assert_eq!(missing.error(), shape("NOT_FOUND", "no such cell"));
+    }
+
+    // Memory cell on documents endpoint returns 400 (not a documents cell).
+    let wrong_kind = client.read("/api/v1/cells/default/documents").await;
+    assert_eq!(
+        wrong_kind.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        wrong_kind.body
+    );
+
+    // Missing original blob on disk answers 404 "original not on this device".
+    let bp = engramma_core::blobs::blob_path(root, &blob_hash);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&bp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::remove_file(&bp).unwrap(/* t */);
+    let gone = client
+        .read(&format!("/api/v1/cells/docs/documents/{doc_id}/original"))
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.body);
+    assert_eq!(
+        gone.error(),
+        shape("NOT_FOUND", "original not on this device")
+    );
+}
+
+#[tokio::test]
+async fn search_merges_memory_and_documents_cells_with_citations_in_multiple_languages() {
+    let server = Server::fresh();
+    let root = &server.state.root;
+    put(
+        &server,
+        &note("Claudio reviewed the Orion tariff plan.", &["orion"]),
+    );
+    let docs = create_docs_cell_in(root, "docs");
+    let (doc_id, p1_id, p2_id, _) = seed_html_document(
+        root,
+        &docs,
+        "Orion Handbook.html",
+        b"<html><body><p>Orion</p></body></html>",
+        "Orion renewable energy tariff schedule for Claudio.",
+        "La résiliation anticipée du contrat exige trente jours de préavis.",
+    );
+
+    let client = Client::enter(server.clone()).await;
+
+    // English query matches BOTH the memory note (`default`) and the passage (`docs`).
+    let en_res = client.read(&format!("{API}/search?q=Orion%20tariff")).await;
+    assert_eq!(en_res.status, StatusCode::OK, "{}", en_res.body);
+    let en_hits = en_res.json()["hits"].as_array().unwrap(/* t */).clone();
+    assert!(
+        en_hits
+            .iter()
+            .any(|h| h["kind"] == "note" && h["cell"] == "default")
+    );
+    let p_hit = en_hits
+        .iter()
+        .find(|h| h["kind"] == "passage" && h["cell"] == "docs")
+        .expect(/* t */ "passage hit from docs cell");
+    assert_eq!(p_hit["note"]["id"], p1_id.to_string());
+    assert_eq!(p_hit["cite"]["document"], "Orion Handbook.html");
+    assert_eq!(p_hit["cite"]["document_id"], doc_id.to_string());
+    assert_eq!(p_hit["cite"]["page"], 1);
+    assert_eq!(p_hit["cite"]["section"], "Overview");
+    assert_eq!(p_hit["citation"], "Orion Handbook.html, p. 1 — Overview");
+
+    // French query ranks the French passage in `docs` first via `/api/v1/cells/default/search`.
+    let fr_res = client
+        .read(&format!("{API}/search?q=r%C3%A9siliation%20pr%C3%A9avis"))
+        .await;
+    assert_eq!(fr_res.status, StatusCode::OK, "{}", fr_res.body);
+    let fr_hits = fr_res.json()["hits"].as_array().unwrap(/* t */).clone();
+    assert!(!fr_hits.is_empty(), "{fr_hits:?}");
+    assert_eq!(fr_hits[0]["kind"], "passage");
+    assert_eq!(fr_hits[0]["cell"], "docs");
+    assert_eq!(fr_hits[0]["note"]["id"], p2_id.to_string());
+    assert_eq!(fr_hits[0]["citation"], "Orion Handbook.html, p. 2 — Clause");
+}
+
+#[tokio::test]
+async fn document_upload_enforces_guards_filename_and_size_limit() {
+    let server = Server::fresh();
+    let client = Client::enter(server.clone()).await;
+
+    // 1. Disallowed Content-Type (`text/plain`) is refused with 403.
+    let bad_ct = client
+        .send_body(
+            Method::POST,
+            "/api/v1/cells/docs/documents",
+            &[
+                ("origin", format!("http://127.0.0.1:{PORT}")),
+                ("x-engramma-csrf", client.csrf.clone()),
+                ("content-type", "text/plain".to_string()),
+            ],
+            "hello",
+        )
+        .await;
+    assert_eq!(bad_ct.status, StatusCode::FORBIDDEN, "{}", bad_ct.body);
+
+    // 2. Octet-stream without X-Engramma-Filename is 400.
+    let no_name = client
+        .send_body(
+            Method::POST,
+            "/api/v1/cells/docs/documents",
+            &[
+                ("origin", format!("http://127.0.0.1:{PORT}")),
+                ("x-engramma-csrf", client.csrf.clone()),
+                ("content-type", "application/octet-stream".to_string()),
+            ],
+            "hello",
+        )
+        .await;
+    assert_eq!(no_name.status, StatusCode::BAD_REQUEST, "{}", no_name.body);
+
+    // 3. Content-Length over 200 MiB is refused immediately with 413.
+    let over = engramma_docs::DEFAULT_MAX_FILE_BYTES + 1;
+    let too_big = client
+        .send_body(
+            Method::POST,
+            "/api/v1/cells/docs/documents",
+            &[
+                ("origin", format!("http://127.0.0.1:{PORT}")),
+                ("x-engramma-csrf", client.csrf.clone()),
+                ("content-type", "application/octet-stream".to_string()),
+                ("x-engramma-filename", "huge.pdf".to_string()),
+                ("content-length", over.to_string()),
+            ],
+            "",
+        )
+        .await;
+    assert_eq!(
+        too_big.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        too_big.body
+    );
+    assert_eq!(too_big.json()["error"]["code"], "PAYLOAD_TOO_LARGE");
+
+    // 4. Non-existent cell name other than `docs` is 404.
+    let unknown = client
+        .send_body(
+            Method::POST,
+            "/api/v1/cells/nope/documents",
+            &[
+                ("origin", format!("http://127.0.0.1:{PORT}")),
+                ("x-engramma-csrf", client.csrf.clone()),
+                ("content-type", "application/octet-stream".to_string()),
+                ("x-engramma-filename", "doc.html".to_string()),
+            ],
+            "<p>hi</p>",
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{}", unknown.body);
+    assert_eq!(unknown.error(), shape("NOT_FOUND", "no such cell"));
+}
+
+#[tokio::test]
+async fn scheduled_documents_cell_gets_embedded_in_background() {
+    let (fake, _calls) = FakeServeEmbedder::new("fake@1");
+    let (loader, loads) = counting_loader(fake);
+    let server = Server::with_embedder(loader);
+    let docs = create_docs_cell_in(&server.state.root, "docs");
+    let (_doc_id, p1_id, p2_id, _) = seed_html_document(
+        &server.state.root,
+        &docs,
+        "Orion Guide.html",
+        b"<html><body><p>Orion</p></body></html>",
+        "Orion guidance for Claudio.",
+        "Guide Orion pour Gaia.",
+    );
+    assert_eq!(docs.models().unwrap(/* t */).len(), 0);
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    server
+        .state
+        .embed
+        .schedule_cell("docs".into(), docs.clone());
+    wait_until("documents cell embedded", || {
+        vector_count(&docs, "fake@1") == 3 && server.state.embed.is_idle()
+    })
+    .await;
+
+    assert!(stored_note_hash(&docs, "fake@1", &p1_id).is_some());
+    assert!(stored_note_hash(&docs, "fake@1", &p2_id).is_some());
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+fn assert_bbox_at_most_4_decimals(bbox: &serde_json::Value) {
+    let arr = bbox.as_array().expect(/* t */ "bbox array");
+    assert_eq!(arr.len(), 4, "bbox must have 4 coordinates: {bbox}");
+    for item in arr {
+        let s = serde_json::to_string(item).expect(/* t */ "serialize coord");
+        if let Some((_, frac)) = s.split_once('.') {
+            assert!(
+                frac.len() <= 4,
+                "bbox coordinate has more than 4 decimal digits: {s} in {bbox}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn api_bbox_coordinates_have_at_most_four_decimal_places() {
+    let server = Server::fresh();
+    let root = &server.state.root;
+    let docs = create_docs_cell_in(root, "docs");
+
+    // Seed a passage whose stored x-anchor contains noisy f32->f64 floats.
+    let blob_src = root.join("noisy.pdf");
+    std::fs::write(&blob_src, b"%PDF-1.4\nsynthetic").unwrap(/* t */);
+    let blob = engramma_core::blobs::put_blob(root, &blob_src).unwrap(/* t */);
+    let now = engramma_core::format::At(
+        time::OffsetDateTime::from_unix_timestamp(1_810_000_000).unwrap(/* t */),
+    );
+    let doc_id = engramma_core::id::new_ulid().unwrap(/* t */);
+    let p_id = engramma_core::id::new_ulid().unwrap(/* t */);
+    let doc = Note {
+        id: doc_id,
+        note_type: NoteType::Document,
+        title: Some("Noisy Coords.pdf".into()),
+        body: "Pages: 1\n".into(),
+        tags: vec![],
+        scope: None,
+        lang: Some(Lang::En),
+        source: "file:noisy.pdf".into(),
+        confidence: Confidence::External,
+        status: Status::Active,
+        valid_from: None,
+        valid_to: None,
+        supersedes: vec![],
+        created_at: now,
+        updated_at: now,
+        extensions: vec![(
+            "x-blob".into(),
+            engramma_core::format::yaml::YamlValue::Map(vec![
+                (
+                    "hash".into(),
+                    engramma_core::format::yaml::YamlValue::Str(blob.hash),
+                ),
+                (
+                    "mime".into(),
+                    engramma_core::format::yaml::YamlValue::Str("application/pdf".into()),
+                ),
+                (
+                    "size".into(),
+                    engramma_core::format::yaml::YamlValue::Int(blob.size as i64),
+                ),
+                (
+                    "pages".into(),
+                    engramma_core::format::yaml::YamlValue::Int(1),
+                ),
+            ]),
+        )],
+    };
+    let passage = Note {
+        id: p_id,
+        note_type: NoteType::Passage,
+        title: None,
+        body: "Precision telemetry clause for Claudio.\n\n## Relations\n- part_of:: [[Noisy Coords.pdf]]\n"
+            .into(),
+        tags: vec![],
+        scope: None,
+        lang: Some(Lang::En),
+        source: "file:noisy.pdf".into(),
+        confidence: Confidence::External,
+        status: Status::Active,
+        valid_from: None,
+        valid_to: None,
+        supersedes: vec![],
+        created_at: now,
+        updated_at: now,
+        extensions: vec![
+            (
+                "x-document".into(),
+                engramma_core::format::yaml::YamlValue::Str(doc_id.to_string()),
+            ),
+            (
+                "x-anchor".into(),
+                engramma_core::format::yaml::YamlValue::Map(vec![
+                    ("page".into(), engramma_core::format::yaml::YamlValue::Int(1)),
+                    (
+                        "bbox".into(),
+                        engramma_core::format::yaml::YamlValue::Seq(vec![
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.1185_f32)),
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.3894_f32)),
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.4886_f32)),
+                            engramma_core::format::yaml::YamlValue::Float(f64::from(0.6427_f32)),
+                        ]),
+                    ),
+                    (
+                        "locator".into(),
+                        engramma_core::format::yaml::YamlValue::Null,
+                    ),
+                    ("order".into(), engramma_core::format::yaml::YamlValue::Int(0)),
+                ]),
+            ),
+            (
+                "x-section".into(),
+                engramma_core::format::yaml::YamlValue::Str("Telemetry".into()),
+            ),
+        ],
+    };
+    docs.put_notes(&[doc, passage], "user@app").unwrap(/* t */);
+
+    let client = Client::enter(server.clone()).await;
+
+    let detail = client
+        .read(&format!("/api/v1/cells/docs/documents/{doc_id}"))
+        .await;
+    assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
+    let doc_bbox = &detail.json()["passages"][0]["anchor"]["primary"]["bbox"];
+    assert_bbox_at_most_4_decimals(doc_bbox);
+    assert_eq!(
+        serde_json::to_string(doc_bbox).unwrap(/* t */),
+        "[0.1185,0.3894,0.4886,0.6427]"
+    );
+
+    let search = client
+        .read(&format!("{API}/search?q=Precision%20telemetry"))
+        .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    let hits = search.json()["hits"].as_array().unwrap(/* t */).clone();
+    let hit = hits
+        .iter()
+        .find(|h| h["kind"] == "passage")
+        .expect(/* t */ "passage hit");
+    assert_bbox_at_most_4_decimals(&hit["cite"]["bbox"]);
+    assert_eq!(
+        serde_json::to_string(&hit["cite"]["bbox"]).unwrap(/* t */),
+        "[0.1185,0.3894,0.4886,0.6427]"
+    );
+}
+
+#[tokio::test]
+async fn passage_correct_and_document_rename_enforce_guards_preserve_anchor_and_restore() {
+    let server = Server::fresh();
+    let docs = create_docs_cell_in(&server.state.root, "docs");
+    let (doc_id, p1_id, _p2_id, _hash) = seed_html_document(
+        &server.state.root,
+        &docs,
+        "Orion Original Title",
+        b"<html><body><p>Signed in 2016 by Claudio.</p></body></html>",
+        "Signed in 2016 by Claudio.",
+        "Signe en 2016 par Gaia.",
+    );
+    // Add a second document so we can verify cross-document passage rejection (404).
+    let (other_doc_id, _, _, _) = seed_html_document(
+        &server.state.root,
+        &docs,
+        "Other Doc",
+        b"<html><body><p>Other</p></body></html>",
+        "Other passage.",
+        "Autre passage.",
+    );
+
+    let client = Client::enter(server.clone()).await;
+    let put_path = format!("/api/v1/cells/docs/documents/{doc_id}/passages/{p1_id}");
+    let patch_path = format!("/api/v1/cells/docs/documents/{doc_id}");
+
+    // 1. Guards: missing CSRF -> 403, missing Origin -> 403, no cookie -> 401 on BOTH PUT and PATCH.
+    let no_csrf: Vec<(&str, String)> = client
+        .write_headers()
+        .into_iter()
+        .filter(|(k, _)| *k != "x-engramma-csrf")
+        .collect();
+    let put_no_csrf = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &no_csrf,
+            r#"{"body":"Signed in 2018 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(
+        put_no_csrf.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        put_no_csrf.body
+    );
+    let patch_no_csrf = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &no_csrf,
+            r#"{"title":"Orion Renamed"}"#,
+        )
+        .await;
+    assert_eq!(
+        patch_no_csrf.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        patch_no_csrf.body
+    );
+
+    let put_stranger = server
+        .send_body(Method::PUT, &put_path, &[], r#"{"body":"x"}"#)
+        .await;
+    assert_eq!(put_stranger.status, StatusCode::UNAUTHORIZED);
+    let patch_stranger = server
+        .send_body(Method::PATCH, &patch_path, &[], r#"{"title":"x"}"#)
+        .await;
+    assert_eq!(patch_stranger.status, StatusCode::UNAUTHORIZED);
+
+    // 2. Passage belonging to a different document is 404.
+    let wrong_parent = client
+        .send_body(
+            Method::PUT,
+            &format!("/api/v1/cells/docs/documents/{other_doc_id}/passages/{p1_id}"),
+            &client.write_headers(),
+            r#"{"body":"Signed in 2018 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(
+        wrong_parent.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        wrong_parent.body
+    );
+
+    // 3. Empty body is 400.
+    let empty_put = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &client.write_headers(),
+            r#"{"body":"   "}"#,
+        )
+        .await;
+    assert_eq!(
+        empty_put.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        empty_put.body
+    );
+
+    // 4. Unchanged body returns unchanged: true without writing history.
+    let same_put = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &client.write_headers(),
+            r#"{"body":"Signed in 2016 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(same_put.status, StatusCode::OK, "{}", same_put.body);
+    assert_eq!(same_put.json()["unchanged"], true);
+    assert_eq!(same_put.json()["passage"]["corrected"], false);
+    assert_eq!(same_put.json()["passage"]["has_history"], false);
+
+    // 5. Real correction: returns updated passage & note, sets corrected=true, preserves anchor.
+    let fixed = client
+        .send_body(
+            Method::PUT,
+            &put_path,
+            &client.write_headers(),
+            r#"{"body":"Signed in 2018 by Claudio."}"#,
+        )
+        .await;
+    assert_eq!(fixed.status, StatusCode::OK, "{}", fixed.body);
+    let fixed_json = fixed.json();
+    assert_eq!(fixed_json["unchanged"], false);
+    assert_eq!(fixed_json["passage"]["id"], p1_id.to_string());
+    assert_eq!(fixed_json["passage"]["text"], "Signed in 2018 by Claudio.");
+    assert_eq!(fixed_json["passage"]["corrected"], true);
+    assert_eq!(fixed_json["passage"]["has_history"], true);
+    assert_eq!(fixed_json["note"]["id"], p1_id.to_string());
+
+    // Search finds 2018 (with corrected: true) and no longer finds 2016 for p1.
+    let s2018 = client.read(&format!("{API}/search?q=2018")).await;
+    assert_eq!(s2018.status, StatusCode::OK, "{}", s2018.body);
+    let hits_2018 = s2018.json()["hits"].as_array().unwrap(/* t */).clone();
+    let hit = hits_2018
+        .iter()
+        .find(|h| h["note"]["id"] == p1_id.to_string())
+        .expect(/* t */ "corrected passage hit");
+    assert_eq!(hit["corrected"], true);
+
+    // 6. Restore version 1 through the existing `/notes/{id}/restore` endpoint on `docs`.
+    let restored = client
+        .send_body(
+            Method::POST,
+            &format!("/api/v1/cells/docs/notes/{p1_id}/restore"),
+            &client.write_headers(),
+            r#"{"version":1}"#,
+        )
+        .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    let detail_after = client
+        .read(&format!("/api/v1/cells/docs/documents/{doc_id}"))
+        .await
+        .json();
+    let p1_after = detail_after["passages"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|p| p["id"] == p1_id.to_string())
+        .expect(/* t */ "p1");
+    assert_eq!(p1_after["text"], "Signed in 2016 by Claudio.");
+    assert_eq!(p1_after["corrected"], false);
+    assert_eq!(p1_after["has_history"], true);
+
+    // 7. PATCH document title: empty -> 400, same -> unchanged, new -> updates title & search citations.
+    let empty_patch = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &client.write_headers(),
+            r#"{"title":"  "}"#,
+        )
+        .await;
+    assert_eq!(
+        empty_patch.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        empty_patch.body
+    );
+
+    let same_patch = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &client.write_headers(),
+            r#"{"title":"Orion Original Title"}"#,
+        )
+        .await;
+    assert_eq!(same_patch.status, StatusCode::OK, "{}", same_patch.body);
+    assert_eq!(same_patch.json()["unchanged"], true);
+
+    let renamed = client
+        .send_body(
+            Method::PATCH,
+            &patch_path,
+            &client.write_headers(),
+            r#"{"title":"Orion Revised Charter"}"#,
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let ren_json = renamed.json();
+    assert_eq!(ren_json["unchanged"], false);
+    assert_eq!(ren_json["document"]["title"], "Orion Revised Charter");
+    assert_eq!(ren_json["note"]["title"], "Orion Revised Charter");
+
+    let s_after_rename = client.read(&format!("{API}/search?q=Claudio")).await.json();
+    let hit_ren = s_after_rename["hits"]
+        .as_array()
+        .unwrap(/* t */)
+        .iter()
+        .find(|h| h["note"]["id"] == p1_id.to_string())
+        .expect(/* t */ "passage hit after rename");
+    assert_eq!(hit_ren["cite"]["document"], "Orion Revised Charter");
+    assert!(
+        hit_ren["citation"]
+            .as_str()
+            .unwrap(/* t */)
+            .starts_with("Orion Revised Charter")
+    );
 }

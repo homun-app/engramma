@@ -91,6 +91,11 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, "CONFLICT", message)
     }
 
+    /// 413: the request body exceeds the per-route ceiling.
+    pub fn payload_too_large(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", message)
+    }
+
     /// 500: the engine could not answer.
     pub fn engine(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "ENGINE", message)
@@ -250,7 +255,7 @@ pub(super) const FOREIGN_HOST: &str =
 pub(super) const A_WRITE_WITHOUT_GUARDS: &str = "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.";
 
 /// 404 of every route that carries `{cell}`.
-pub(super) const ANOTHER_CELL: &str = "Another cell: one server serves one cell (`no such cell`).";
+pub(super) const ANOTHER_CELL: &str = "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).";
 
 /// 500: the server's own fault, never dressed as a refusal.
 pub(super) const INTERNAL: &str =
@@ -736,9 +741,9 @@ mod tests {
             "every operation was walked: the rows of the table, the way in and the mint"
         );
         assert_eq!(
-            refusals, 131,
+            refusals, 169,
             "every refusal the annotations declare — to recount: the 4xx and \
-             5xx `(status = …)` of the six files of routes"
+             5xx `(status = …)` of the seven files of routes"
         );
     }
 }

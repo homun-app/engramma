@@ -22,9 +22,10 @@ const ID = '01M96HRA5HXVPK04EKHPX9ZKP4';
 /** The memory is not `default` here: the cell is read where the server says it. */
 const CAPABILITIES: Capabilities = {
   version: '0.7.0-beta.5',
-  sections: ['memory', 'grants', 'devices', 'updates', 'settings'],
+  sections: ['memory', 'documents', 'grants', 'devices', 'updates', 'settings'],
   connection: { id: 'local', label: 'This Mac' },
   cell: 'recipes',
+  documents_cells: ['docs'],
 };
 
 describe('the paths of the document, typed', () => {

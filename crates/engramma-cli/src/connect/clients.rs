@@ -660,6 +660,7 @@ mod tests {
             bin: PathBuf::from("/bin/engramma"),
             head: vec!["mcp".into()],
             cells: vec!["default".into()],
+            docs_cells: Vec::new(),
             propose: true,
             distro: Some("Ubuntu".into()),
         }

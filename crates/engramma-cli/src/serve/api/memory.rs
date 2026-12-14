@@ -34,8 +34,10 @@ use std::sync::Arc;
 use axum::extract::{Query, State as AxumState};
 use axum::response::Response;
 use engramma_core::cell::proposals::ProposalsFilter;
-use engramma_core::search::Query as SearchQuery;
-use engramma_core::{Cell, CellError, Note, Overview, Status};
+use engramma_core::docs::PassageCite;
+use engramma_core::format::NoteType;
+use engramma_core::search::{Hit, Query as SearchQuery};
+use engramma_core::{Cell, CellError, CellKind, Note, Overview, Status};
 use time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -48,7 +50,7 @@ use super::session::{APP_ACTOR, Person};
 use super::{
     A_WRITE_WITHOUT_GUARDS, ANOTHER_CELL, ApiError, ApiErrorOut, Class, FOREIGN_HOST, HitOut,
     INTERNAL, Json, NO_SESSION, NeighborOut, NoteOut, Params, ProposalOut, State, THE_CELL, TagOut,
-    TheCell, VersionOut, engine, ok,
+    TheCell, VersionOut, blocking, engine, ok,
 };
 
 // ---------------------------------------------------------------------------
@@ -107,9 +109,8 @@ const OVERVIEW_DEFAULT_DAYS: i64 = 30;
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn overview(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let since = match query::instant(&query, "since")? {
@@ -127,7 +128,7 @@ async fn overview(
         }
         None => OffsetDateTime::now_utc() - Duration::days(OVERVIEW_DEFAULT_DAYS),
     };
-    let overview = engine(&state.cell, move |cell| cell.overview(since)).await?;
+    let overview = engine(&the_cell.cell, move |cell| cell.overview(since)).await?;
     ok(&OverviewOut::from(overview))
 }
 
@@ -201,13 +202,12 @@ impl From<Overview> for OverviewOut {
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn islands(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let limit = query::count(&query, "limit", 30, 0, 200)?;
-    let islands = engine(&state.cell, move |cell| cell.islands(limit)).await?;
+    let islands = engine(&the_cell.cell, move |cell| cell.islands(limit)).await?;
     ok(&IslandsOut::from(islands))
 }
 
@@ -279,12 +279,8 @@ impl From<engramma_core::Islands> for IslandsOut {
     ),
     tag = Class::PersonOrTool.as_str(),
 )]
-async fn proposals(
-    AxumState(state): AxumState<Arc<State>>,
-    _person: Person,
-    _: TheCell,
-) -> Result<Response, ApiError> {
-    let proposals = engine(&state.cell, |cell| {
+async fn proposals(_person: Person, the_cell: TheCell) -> Result<Response, ApiError> {
+    let proposals = engine(&the_cell.cell, |cell| {
         let rows = cell.proposals(&ProposalsFilter::default())?;
         rows.iter()
             .filter(|row| row.state.in_queue())
@@ -443,15 +439,17 @@ fn list(
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn notes(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let limit = query::count(&query, "limit", 50, 1, 200)?;
     let cursor = query::ulid(&query, "cursor")?;
     let filter = NotesFilter::read(&query)?;
-    let (page, next) = engine(&state.cell, move |cell| list(&cell, &filter, limit, cursor)).await?;
+    let (page, next) = engine(&the_cell.cell, move |cell| {
+        list(&cell, &filter, limit, cursor)
+    })
+    .await?;
     ok(&NotesOut {
         notes: page.iter().map(NoteOut::from).collect(),
         next_cursor: next.map(|id| id.to_string()),
@@ -508,12 +506,11 @@ fn resolve(cell: &Cell, input: &str) -> Result<Ulid, ApiError> {
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn note(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Params(path): Params<NotePath>,
 ) -> Result<Response, ApiError> {
-    let detail = engine(&state.cell, move |cell| {
+    let detail = engine(&the_cell.cell, move |cell| {
         let id = resolve(&cell, &path.id)?;
         let note = cell.get(&id).map_err(ApiError::from)?;
         let history = cell.history(&id).map_err(ApiError::from)?;
@@ -577,18 +574,22 @@ struct RestoreBody {
 async fn restore(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Params(path): Params<NotePath>,
     Json(body): Json<RestoreBody>,
 ) -> Result<Response, ApiError> {
-    let restored = engine(&state.cell, move |cell| {
+    let restored = engine(&the_cell.cell, move |cell| {
         let id = resolve(&cell, &path.id)?;
         cell.restore(&id, body.version, APP_ACTOR)
             .map_err(ApiError::from)?;
         Ok::<_, ApiError>(id)
     })
     .await?;
-    state.embed.schedule();
+    if the_cell.name == state.cell_name {
+        state.embed.schedule();
+    } else {
+        state.embed.schedule_cell(the_cell.name, the_cell.cell);
+    }
     ok(&RestoredOut {
         ok: restored.to_string(),
     })
@@ -639,27 +640,73 @@ struct RestoredOut {
 async fn search(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let asked = query::required(&query, "q")?.to_string();
     let at = query::rfc3339(&query, "at")?;
     let limit = query::count(&query, "limit", 20, 1, 100)?;
     let text = asked.clone();
-    let hits = engine(&state.cell, move |cell| {
+    let state_bg = Arc::clone(&state);
+    let hits = blocking(move || -> Result<Vec<HitOut>, ApiError> {
+        let mut target_cells: Vec<(String, Cell)> =
+            vec![(the_cell.name.clone(), the_cell.cell.clone())];
+        // When searching the server's primary memory cell, merge every
+        // documents cell of the root (same multi-cell rule as MCP `memory_search`).
+        if the_cell.name == state_bg.cell_name
+            && the_cell.cell.kind().map_err(ApiError::from)? == CellKind::Memory
+        {
+            for doc_name in state_bg.documents_cells() {
+                if target_cells.iter().any(|(n, _)| n == &doc_name) {
+                    continue;
+                }
+                if let Ok(doc_cell) = state_bg.open_served_cell(&doc_name) {
+                    target_cells.push((doc_name, doc_cell));
+                }
+            }
+        }
+
         // the engine's own view: no flag of ours — the words above say
         // why `include_superseded` in particular is not set
-        let mut query = SearchQuery::text(text).k(limit);
+        let mut q = SearchQuery::text(text).k(limit);
         if let Some(at) = at {
-            query.filters.as_of = Some(at);
+            q.filters.as_of = Some(at);
         }
-        cell.search(&query)
+
+        let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        for (cell_name, cell) in &target_cells {
+            let cell_hits = cell.search(&q).map_err(ApiError::from)?;
+            for hit in cell_hits {
+                let cite = if hit.note.note_type == NoteType::Passage {
+                    Some(cell.passage_cite(&hit.note).map_err(ApiError::from)?)
+                } else {
+                    None
+                };
+                merged.push((cell_name.clone(), hit, cite));
+            }
+        }
+
+        if target_cells.len() > 1 {
+            merged.sort_by(|a, b| {
+                b.1.score
+                    .total_cmp(&a.1.score)
+                    .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
+                    .then_with(|| a.0.cmp(&b.0))
+                    .then_with(|| a.1.note.id.cmp(&b.1.note.id))
+            });
+            merged.truncate(limit);
+        }
+
+        Ok(merged
+            .into_iter()
+            .map(|(cell_name, hit, cite)| HitOut::from_hit(&hit, cell_name, cite))
+            .collect())
     })
     .await?;
     ok(&SearchOut {
         query: asked,
         at: at.map(|at| at.format(&Rfc3339).unwrap_or_default()),
-        hits: hits.iter().map(HitOut::from).collect(),
+        hits,
     })
 }
 
@@ -709,16 +756,15 @@ const STEPS_A_DEPTH: usize = 40;
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn neighbors(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let entity = query::required(&query, "entity")?.to_string();
     // the count is at most 3 (the cap of `memory_neighbors`): it is a u8
     let depth = u8::try_from(query::count(&query, "depth", 1, 1, 3)?).unwrap_or(u8::MAX);
     let walked = entity.clone();
-    let (steps, more) = engine(&state.cell, move |cell| {
+    let (steps, more) = engine(&the_cell.cell, move |cell| {
         let walked = cell
             .neighbors(&walked, depth, &[], false)
             .map_err(ApiError::from)?;
@@ -842,14 +888,13 @@ struct OmittedOut {
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn timeline(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let entity = query::required(&query, "entity")?.to_string();
     let about = entity.clone();
-    let notes = engine(&state.cell, move |cell| cell.timeline(&about, false)).await?;
+    let notes = engine(&the_cell.cell, move |cell| cell.timeline(&about, false)).await?;
     ok(&TimelineOut {
         entity,
         notes: notes.iter().map(|hit| NoteOut::from(&hit.note)).collect(),
@@ -884,15 +929,14 @@ struct TimelineOut {
     tag = Class::PersonOrTool.as_str(),
 )]
 async fn tags(
-    AxumState(state): AxumState<Arc<State>>,
     _person: Person,
-    _: TheCell,
+    the_cell: TheCell,
     Query(query): Query<Args>,
 ) -> Result<Response, ApiError> {
     let prefix = query::text(&query, "prefix")
         .unwrap_or_default()
         .to_string();
-    let tags = engine(&state.cell, move |cell| cell.tags(&prefix, false)).await?;
+    let tags = engine(&the_cell.cell, move |cell| cell.tags(&prefix, false)).await?;
     ok(&TagsOut {
         tags: tags.iter().map(TagOut::from).collect(),
     })

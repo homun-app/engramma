@@ -5,6 +5,7 @@
 
 mod alloc;
 mod connect;
+mod docs;
 mod embedding;
 mod grantscli;
 mod hook;
@@ -38,7 +39,7 @@ use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::port::{export, import_cell, import_obsidian};
 use engramma_core::search::Query;
 use engramma_core::{Cell, CellError, Confidence, DERIVED_RULES, NotePatch, Status, Validity};
-use output::{CliError, hit_human, hit_json, note_json, said_yes};
+use output::{CliError, hit_human_in, hit_json_in, note_json, said_yes};
 use ulid::Ulid;
 
 /// v0.7.0 (D10): the CLI is a HUMAN surface — every operation it writes is
@@ -74,9 +75,9 @@ struct Cli {
     #[arg(long, global = true)]
     root: Option<PathBuf>,
 
-    /// Cell to operate on (default: "default")
-    #[arg(long, global = true, default_value = "default")]
-    cell: String,
+    /// Cell to operate on (default: "default", or "docs" for `engramma docs`)
+    #[arg(long, global = true)]
+    cell: Option<String>,
 
     /// Stable JSON output
     #[arg(long, global = true)]
@@ -84,6 +85,20 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+impl Cli {
+    /// Selected cell name, defaulting to `"default"`.
+    pub(crate) fn cell_name(&self) -> &str {
+        self.cell.as_deref().unwrap_or("default")
+    }
+
+    /// Selected cell name for `engramma docs`, defaulting to `"docs"`.
+    pub(crate) fn docs_cell_name(&self) -> &str {
+        self.cell
+            .as_deref()
+            .unwrap_or(docs::ingest::DEFAULT_DOCS_CELL)
+    }
 }
 
 /// The flags of `engramma setup`.
@@ -176,6 +191,11 @@ enum Command {
     Cell {
         #[command(subcommand)]
         action: CellAction,
+    },
+    /// Add, inspect, and forget documents (PDF, Office, web pages)
+    Docs {
+        #[command(subcommand)]
+        action: DocsAction,
     },
     /// Add a note (body from a file or stdin)
     Add {
@@ -277,6 +297,13 @@ enum Command {
         include_quarantined: bool,
         #[arg(long)]
         lang: Option<String>,
+        /// Include documents cells in the search (active by default when a
+        /// documents cell exists and `--cell` is not set)
+        #[arg(long, overrides_with = "no_docs")]
+        with_docs: bool,
+        /// Search only the target cell, excluding documents cells
+        #[arg(long, overrides_with = "with_docs")]
+        no_docs: bool,
     },
     /// Graph neighbours of an entity
     Neighbors {
@@ -932,11 +959,85 @@ enum MailboxAction {
 }
 
 #[derive(Subcommand)]
+enum DocsAction {
+    /// Add one or more document files (PDF, DOCX, PPTX, XLSX, HTML) or web URLs
+    Add {
+        /// File paths or HTTP(S) URLs to add
+        #[arg(required = true)]
+        inputs: Vec<String>,
+        /// Skip the embedding pass at the end (passages stay pending)
+        #[arg(long)]
+        no_embed: bool,
+    },
+    /// List documents in the documents cell
+    List,
+    /// Show a document and its passages with anchors
+    Show {
+        /// Document id (or unique id prefix/suffix)
+        id: String,
+    },
+    /// Correct the extracted text of a passage (keeps original file and anchor intact)
+    Fix {
+        /// Passage id (or unique id prefix/suffix)
+        id: String,
+        /// Corrected text for the passage
+        #[arg(long, conflicts_with = "file")]
+        text: Option<String>,
+        /// Read the corrected text from a file (`-` for stdin)
+        #[arg(long, conflicts_with = "text")]
+        file: Option<PathBuf>,
+        /// Skip the embedding pass after writing (passage stays pending)
+        #[arg(long)]
+        no_embed: bool,
+    },
+    /// Rename a document's display title (keeps full_title and updates citations)
+    Rename {
+        /// Document id (or unique id prefix/suffix)
+        id: String,
+        /// New display title for the document
+        title: String,
+        /// Skip the embedding pass after writing
+        #[arg(long)]
+        no_embed: bool,
+    },
+    /// Forget a document, all its passages, and its unreferenced original blob
+    Forget {
+        /// Document id (or unique id prefix/suffix)
+        id: String,
+        /// Skip the interactive confirmation (required without a terminal)
+        #[arg(long)]
+        yes: bool,
+        /// Why (kept in the purge log; never the content)
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Read one document file and emit ReadDocument JSON on stdout (internal)
+    #[command(hide = true, name = "read-child")]
+    ReadChild {
+        /// Path to the document file
+        path: PathBuf,
+        /// Document MIME type (or "auto")
+        mime: String,
+        /// Maximum file size in bytes
+        #[arg(long, default_value_t = engramma_docs::DEFAULT_MAX_FILE_BYTES)]
+        max_bytes: u64,
+        /// Maximum number of pages or slides
+        #[arg(long, default_value_t = engramma_docs::DEFAULT_MAX_PAGES)]
+        max_pages: u32,
+    },
+}
+
+#[derive(Subcommand)]
 enum CellAction {
     /// List cells
     List,
     /// Create a cell
-    Create { name: String },
+    Create {
+        name: String,
+        /// Create a documents cell (holds only `document` and `passage` notes)
+        #[arg(long)]
+        documents: bool,
+    },
     /// Forget a whole cell: its notes, its files (WAL and snapshots
     /// included) and the note files of its bound views (v0.4.2) —
     /// irreversible
@@ -1013,7 +1114,7 @@ fn cell_path(cli: &Cli, name: &str) -> Result<PathBuf, CliError> {
 }
 
 pub(crate) fn open_cell(cli: &Cli) -> Result<Cell, CliError> {
-    let path = cell_path(cli, &cli.cell)?;
+    let path = cell_path(cli, cli.cell_name())?;
     let cell = open_cell_armed(&path)?;
     Ok(cell)
 }
@@ -1023,7 +1124,7 @@ pub(crate) fn open_cell(cli: &Cli) -> Result<Cell, CliError> {
 /// its derived state under today's rules) is left to a writer, and no
 /// signer is armed — a key is never created for an audit.
 fn open_cell_to_audit(cli: &Cli) -> Result<Cell, CliError> {
-    let path = cell_path(cli, &cli.cell)?;
+    let path = cell_path(cli, cli.cell_name())?;
     Cell::open_as_is(&path).map_err(|e| {
         if matches!(e, CellError::SchemaTooNew { .. }) {
             CliError::from(e)
@@ -1269,6 +1370,31 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             },
         ),
         Command::Cell { action } => run_cell(cli, action),
+        Command::Docs { action } => match action {
+            DocsAction::Add { inputs, no_embed } => docs::cli::run_add(cli, inputs, *no_embed),
+            DocsAction::List => docs::cli::run_list(cli),
+            DocsAction::Show { id } => docs::cli::run_show(cli, id),
+            DocsAction::Fix {
+                id,
+                text,
+                file,
+                no_embed,
+            } => docs::cli::run_fix(cli, id, text.as_deref(), file.as_deref(), *no_embed),
+            DocsAction::Rename {
+                id,
+                title,
+                no_embed,
+            } => docs::cli::run_rename(cli, id, title, *no_embed),
+            DocsAction::Forget { id, yes, reason } => {
+                docs::cli::run_forget(cli, id, *yes, reason.as_deref())
+            }
+            DocsAction::ReadChild {
+                path,
+                mime,
+                max_bytes,
+                max_pages,
+            } => docs::run_read_child(path, mime, *max_bytes, *max_pages),
+        },
         Command::Add {
             file,
             no_embed,
@@ -1541,8 +1667,36 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             types,
             include_quarantined,
             lang,
+            with_docs,
+            no_docs,
         } => {
-            let cell = open_cell(cli)?;
+            let r = root(cli);
+            let include_docs = if *no_docs {
+                false
+            } else if *with_docs {
+                true
+            } else {
+                cli.cell.is_none()
+            };
+            let mut target_cells: Vec<(String, Cell)> = Vec::new();
+            let primary_name = cli.cell_name().to_string();
+            let primary_path = cell_path(cli, &primary_name)?;
+            if primary_path.exists() || !include_docs {
+                target_cells.push((primary_name.clone(), open_cell(cli)?));
+            }
+            if include_docs {
+                for doc_cell_name in connect::document_cells(&r) {
+                    if target_cells.iter().any(|(n, _)| n == &doc_cell_name) {
+                        continue;
+                    }
+                    let p = cell_path(cli, &doc_cell_name)?;
+                    target_cells.push((doc_cell_name, open_cell_armed(&p)?));
+                }
+            }
+            if target_cells.is_empty() {
+                target_cells.push((primary_name, open_cell(cli)?));
+            }
+
             let mut q = Query::text(text).k(*k).graph_hops(*hops);
             q.filters.include_quarantined = *include_quarantined;
             if let Some(a) = as_of {
@@ -1565,83 +1719,150 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 q.weights.graph_weight = o.weight;
                 q.weights.graph_seeding = o.seeding;
             }
-            // Semantic side: the configured embedder decides what "hybrid"
-            // (the default) can do.
+
             let embedder = load_embedder_or_warn(cli)?;
-            let ready_model = cell.models().ok().and_then(|ms| {
-                ms.into_iter()
-                    .find(|m| m.state == engramma_core::ModelState::Ready)
-            });
-            let hybrid_ready = embedder.as_ref().is_some_and(|e| {
-                ready_model
-                    .as_ref()
-                    .is_some_and(|m| e.model_id() == m.model)
-            });
-            let chosen = match mode.as_deref() {
-                Some("text") => "text",
-                Some("vector") | Some("hybrid") if hybrid_ready => {
-                    mode.as_deref().unwrap_or("hybrid")
-                }
-                Some("vector") | Some("hybrid") => {
-                    return Err(CliError::usage(
-                        "no ready embedding model for this cell: run `engramma model use <id>` \
-                         and `engramma embed`, or search with --mode text",
-                    ));
-                }
-                Some(other) => {
-                    return Err(CliError::usage(format!(
-                        "unknown --mode `{other}` (text, vector, hybrid)"
-                    )));
-                }
-                None if hybrid_ready => "hybrid",
-                None => "text",
+            if let Some(m) = mode.as_deref()
+                && !matches!(m, "text" | "vector" | "hybrid")
+            {
+                return Err(CliError::usage(format!(
+                    "unknown --mode `{m}` (text, vector, hybrid)"
+                )));
+            }
+            let parsed_fusion = match fusion.as_deref() {
+                Some(f) => Some(parse_fusion(f)?),
+                None => None,
             };
-            let outcome = if chosen == "text" {
-                let hits = cell.search(&q)?;
-                engramma_core::search::SearchOutcome {
-                    hits,
-                    embed_ms: 0.0,
-                    search_ms: 0.0,
-                    graph_pushed_edges: 0,
+
+            let mut any_hybrid_ready = false;
+            let mut any_semantic_ran = false;
+            let mut total_embed_ms = 0.0_f64;
+            let mut total_search_ms = 0.0_f64;
+            let mut total_graph_pushed = 0_usize;
+            let mut merged: Vec<(
+                String,
+                engramma_core::search::Hit,
+                Option<engramma_core::docs::PassageCite>,
+            )> = Vec::new();
+
+            for (cell_name, cell) in &target_cells {
+                let ready_model = cell.models().ok().and_then(|ms| {
+                    ms.into_iter()
+                        .find(|m| m.state == engramma_core::ModelState::Ready)
+                });
+                let hybrid_ready = embedder.as_ref().is_some_and(|e| {
+                    ready_model
+                        .as_ref()
+                        .is_some_and(|m| e.model_id() == m.model)
+                });
+                if hybrid_ready {
+                    any_hybrid_ready = true;
                 }
-            } else {
-                let e = embedder
-                    .as_ref()
-                    .unwrap_or_else(|| unreachable!("hybrid_ready implies an embedder"));
-                let mut sem = engramma_core::search::Semantic::new(std::sync::Arc::clone(e))
-                    .with_tau(tau.unwrap_or(0.30));
-                if let Some(f) = fusion.as_deref() {
-                    sem = sem.with_fusion(parse_fusion(f)?);
-                }
-                if chosen == "vector" {
-                    cell.search_semantic(&q, &sem.with_mode(engramma_core::search::Mode::Vector))?
+                let cell_mode = match mode.as_deref() {
+                    Some("text") => "text",
+                    Some(m @ ("vector" | "hybrid")) => {
+                        if hybrid_ready {
+                            m
+                        } else {
+                            continue;
+                        }
+                    }
+                    None if hybrid_ready => "hybrid",
+                    None => "text",
+                    _ => unreachable!("mode validated above"),
+                };
+                let outcome = if cell_mode == "text" {
+                    let hits = cell.search(&q)?;
+                    engramma_core::search::SearchOutcome {
+                        hits,
+                        embed_ms: 0.0,
+                        search_ms: 0.0,
+                        graph_pushed_edges: 0,
+                    }
                 } else {
-                    cell.search_semantic(&q, &sem)?
+                    any_semantic_ran = true;
+                    let e = embedder
+                        .as_ref()
+                        .unwrap_or_else(|| unreachable!("hybrid_ready implies an embedder"));
+                    let mut sem = engramma_core::search::Semantic::new(std::sync::Arc::clone(e))
+                        .with_tau(tau.unwrap_or(0.30));
+                    if let Some(f) = parsed_fusion {
+                        sem = sem.with_fusion(f);
+                    }
+                    if cell_mode == "vector" {
+                        cell.search_semantic(
+                            &q,
+                            &sem.with_mode(engramma_core::search::Mode::Vector),
+                        )?
+                    } else {
+                        cell.search_semantic(&q, &sem)?
+                    }
+                };
+                total_embed_ms += outcome.embed_ms;
+                total_search_ms += outcome.search_ms;
+                total_graph_pushed += outcome.graph_pushed_edges;
+
+                for h in outcome.hits {
+                    let cite = if h.note.note_type == NoteType::Passage {
+                        Some(cell.passage_cite(&h.note)?)
+                    } else {
+                        None
+                    };
+                    merged.push((cell_name.clone(), h, cite));
                 }
-            };
-            let mut hits = outcome.hits;
+            }
+
+            if matches!(mode.as_deref(), Some("vector" | "hybrid")) && !any_hybrid_ready {
+                return Err(CliError::usage(
+                    "no ready embedding model for this cell: run `engramma model use <id>` \
+                     and `engramma embed`, or search with --mode text",
+                ));
+            }
+
             if *strict {
                 // a weak result is a signal to verify, not an answer
-                hits.retain(|h| h.explain.support != Some("weak"));
+                merged.retain(|(_, h, _)| h.explain.support != Some("weak"));
             }
+            if target_cells.len() > 1 {
+                merged.sort_by(|a, b| {
+                    b.1.score
+                        .total_cmp(&a.1.score)
+                        .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
+                        .then_with(|| a.0.cmp(&b.0))
+                        .then_with(|| a.1.note.id.cmp(&b.1.note.id))
+                });
+                merged.truncate(*k);
+            }
+
+            let chosen = match mode.as_deref() {
+                Some(m) => m,
+                None if any_semantic_ran => "hybrid",
+                None => "text",
+            };
+            let show_cell = target_cells.len() > 1;
             if cli.json {
-                let arr: Vec<serde_json::Value> = hits.iter().map(hit_json).collect();
+                let arr: Vec<serde_json::Value> = merged
+                    .iter()
+                    .map(|(cell_name, h, cite)| hit_json_in(h, cell_name, cite.as_ref()))
+                    .collect();
                 print_json(&serde_json::json!({
                     "query": text,
                     "mode": chosen,
-                    "embed_ms": outcome.embed_ms,
-                    "search_ms": outcome.search_ms,
-                    "graph_pushed_edges": outcome.graph_pushed_edges,
+                    "embed_ms": total_embed_ms,
+                    "search_ms": total_search_ms,
+                    "graph_pushed_edges": total_graph_pushed,
                     "hits": arr,
                 }));
             } else {
-                for (i, h) in hits.iter().enumerate() {
+                for (i, (cell_name, h, cite)) in merged.iter().enumerate() {
                     if i > 0 {
                         println!();
                     }
-                    println!("{}", hit_human(h, i + 1));
+                    println!(
+                        "{}",
+                        hit_human_in(h, i + 1, cell_name, cite.as_ref(), show_cell)
+                    );
                 }
-                if hits.is_empty() {
+                if merged.is_empty() {
                     println!("no result above the threshold");
                 }
             }
@@ -1764,9 +1985,11 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             include_quarantined,
         } => {
             let cell = open_cell(cli)?;
+            let cell_name = cli.cell_name();
             let tl = cell.timeline(entity, *include_quarantined)?;
             if cli.json {
-                let arr: Vec<serde_json::Value> = tl.iter().map(hit_json).collect();
+                let arr: Vec<serde_json::Value> =
+                    tl.iter().map(|h| hit_json_in(h, cell_name, None)).collect();
                 print_json(&serde_json::json!({ "entity": entity, "notes": arr }));
             } else {
                 for h in &tl {
@@ -1817,6 +2040,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     // back, the id did not. Homun reads this list to tell
                     // the user which files to drop or rewrite (docs/node.md)
                     "skippedPurged": summary.skipped_purged,
+                    "skipped_documents": summary.skipped_documents,
                     "errors": summary.errors,
                     "warnings": summary.warnings,
                 });
@@ -1846,6 +2070,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 }
                 for w in &summary.warnings {
                     println!("  ⚠ {w}");
+                }
+                if !summary.skipped_documents.is_empty() {
+                    println!(
+                        "{} files were skipped: add them with engramma docs add",
+                        summary.skipped_documents.len()
+                    );
                 }
             }
             Ok(())
@@ -2007,6 +2237,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "fts_ok": report.fts_ok,
                     "mismatch": report.mismatch,
                     "phantom_purged": report.phantom_purged,
+                    "misplaced_notes": report.misplaced_notes,
+                    "bad_blobs": report.bad_blobs,
                     "declared_corners": report.declared_corners,
                     "derived_with_rules": report.derived_with_rules,
                     "awaits_catch_up": report.awaits_catch_up(),
@@ -2030,6 +2262,28 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 }
                 println!("verify changes nothing: `engramma repair` moves the content to new ids");
                 return Err(CliError::internal("the cell needs repair".to_string()));
+            } else if !report.misplaced_notes.is_empty() {
+                println!(
+                    "the cell holds {} note(s) whose type does not match this cell's kind:",
+                    report.misplaced_notes.len()
+                );
+                for entry in &report.misplaced_notes {
+                    println!("  {entry}");
+                }
+                return Err(CliError::internal(
+                    "the cell holds misplaced notes".to_string(),
+                ));
+            } else if !report.bad_blobs.is_empty() {
+                println!(
+                    "the cell holds {} document(s) with missing or corrupt original blobs:",
+                    report.bad_blobs.len()
+                );
+                for entry in &report.bad_blobs {
+                    println!("  {entry}");
+                }
+                return Err(CliError::internal(
+                    "the cell has missing or corrupt original blobs".to_string(),
+                ));
             } else if report.ok() {
                 match &report.replay {
                     engramma_core::cell::Replay::Full => println!(
@@ -2229,7 +2483,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             // opens it — after the refusal above: a second server says so
             // before touching the cell
             let cell = open_cell(cli)?;
-            let cell_name = cli.cell.clone();
+            let cell_name = cli.cell_name().to_string();
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
@@ -2263,7 +2517,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 *no_open,
                 cli.json,
                 cell,
-                cli.cell.clone(),
+                cli.cell_name().to_string(),
             )
         }
         Command::Service { action } => match action {
@@ -2550,7 +2804,7 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
     match action {
         CellAction::List => {
             let dir = cells_dir(&root(cli));
-            let mut names: Vec<String> = Vec::new();
+            let mut entries: Vec<(String, engramma_core::CellKind)> = Vec::new();
             if dir.is_dir() {
                 for entry in std::fs::read_dir(&dir)? {
                     let entry = entry?;
@@ -2568,21 +2822,33 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
                     if p.extension().is_some_and(|e| e == "sqlite")
                         && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
                     {
-                        names.push(stem.to_string());
+                        let kind = Cell::open_as_is(&p)
+                            .and_then(|c| c.kind())
+                            .unwrap_or(engramma_core::CellKind::Memory);
+                        entries.push((stem.to_string(), kind));
                     }
                 }
             }
-            names.sort();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
             if cli.json {
-                print_json(&serde_json::json!({ "cells": names }));
+                let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+                let kinds: serde_json::Map<String, serde_json::Value> = entries
+                    .iter()
+                    .map(|(n, k)| (n.clone(), serde_json::Value::String(k.as_str().into())))
+                    .collect();
+                print_json(&serde_json::json!({
+                    "cells": names,
+                    "kinds": kinds,
+                }));
             } else {
-                for n in names {
-                    println!("{n}");
+                let width = entries.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+                for (n, kind) in &entries {
+                    println!("{n:<width$}  {}", kind.as_str());
                 }
             }
             Ok(())
         }
-        CellAction::Create { name } => {
+        CellAction::Create { name, documents } => {
             // v0.4.3 (P0.1): the snapshot-shaped name is reserved — a cell
             // called `x-snap-7` would be indistinguishable from a snapshot
             // of `x` (its file would ride with x's drop, `cell list` could
@@ -2634,8 +2900,24 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
                 .map_err(|e| CliError::internal(e.to_string()))?;
             let grants = grantscli::open_root_grants(&r, &key)?;
             let judge = grants.handle.as_judge();
-            engramma_core::RootCells::new(&r, judge).create(&path, name, USER_AT_CLI)?;
-            report_ok(cli, "created", name);
+            let cells = engramma_core::RootCells::new(&r, judge);
+            let kind = if *documents {
+                cells.create_documents(&path, name, USER_AT_CLI)?;
+                engramma_core::CellKind::Documents
+            } else {
+                cells.create(&path, name, USER_AT_CLI)?;
+                engramma_core::CellKind::Memory
+            };
+            if cli.json {
+                print_json(&serde_json::json!({
+                    "ok": name,
+                    "kind": kind.as_str(),
+                }));
+            } else if *documents {
+                println!("created: {name} (documents)");
+            } else {
+                println!("created: {name}");
+            }
             Ok(())
         }
         CellAction::Drop { name, reason } => {
@@ -3545,7 +3827,7 @@ fn run_conflicts(cli: &Cli, action: &Option<ConflictsAction>) -> Result<(), CliE
                 .map_err(|e| CliError::internal(e.to_string()))?;
             if cli.json {
                 let arr: Vec<serde_json::Value> = rows.iter().map(conflict_json).collect();
-                print_json(&serde_json::json!({ "cell": cli.cell, "conflicts": arr }));
+                print_json(&serde_json::json!({ "cell": cli.cell_name(), "conflicts": arr }));
             } else {
                 if rows.is_empty() {
                     println!("no conflict copies");
@@ -3710,7 +3992,7 @@ fn run_proposals(
             })?;
             if cli.json {
                 let arr: Vec<serde_json::Value> = rows.iter().map(proposal_json).collect();
-                print_json(&serde_json::json!({ "cell": cli.cell, "proposals": arr }));
+                print_json(&serde_json::json!({ "cell": cli.cell_name(), "proposals": arr }));
             } else {
                 if rows.is_empty() {
                     println!("the queue is empty");
@@ -3973,7 +4255,7 @@ fn run_decisions(
     })?;
     if cli.json {
         let arr: Vec<serde_json::Value> = rows.iter().map(decision_json).collect();
-        print_json(&serde_json::json!({ "cell": cli.cell, "decisions": arr }));
+        print_json(&serde_json::json!({ "cell": cli.cell_name(), "decisions": arr }));
     } else {
         if rows.is_empty() {
             println!("no decisions");
@@ -4450,7 +4732,7 @@ fn run_policy(cli: &Cli, action: &PolicyAction) -> Result<(), CliError> {
             let policy = cell.policy_of().map_err(CliError::from)?;
             if cli.json {
                 print_json(&serde_json::json!({
-                    "cell": cli.cell,
+                    "cell": cli.cell_name(),
                     "set": cell.policy().map_err(CliError::from)?.is_some(),
                     "policy": policy_json(&policy),
                 }));

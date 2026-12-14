@@ -64,11 +64,10 @@ use engramma_sync::protocol::{self, PROTOCOL_VERSION, connect};
 use engramma_sync::relay::RelayChoice;
 use engramma_sync::serve::PeerAddr;
 
-/// The old rules' ALPN — what a v0.6.24 device still speaks (it holds no
-/// projection of the grants and derives every operation as written: rules
-/// 12 against rules 13 derive different states from the same operations,
-/// and must refuse each other).
-const V12_ALPN: &[u8] = b"engramma/sync/12";
+/// The old rules' ALPN — what a v0.7.0–v0.7.6 device speaks (it does not
+/// know `document` or `passage` note types or `Documents` cells: rules 13
+/// against rules 14 must refuse each other before any operation moves).
+const V13_ALPN: &[u8] = b"engramma/sync/13";
 
 fn unhex32(s: &str) -> [u8; 32] {
     let mut out = [0_u8; 32];
@@ -80,25 +79,25 @@ fn unhex32(s: &str) -> [u8; 32] {
     out
 }
 
-/// Two endpoints on loopback, one per rules version: the v13 dialer
-/// against a v12 answerer. The handshake dies at the ALPN, the error is
+/// Two endpoints on loopback, one per rules version: the v14 dialer
+/// against a v13 answerer. The handshake dies at the ALPN, the error is
 /// `PeerOutdated` naming the device, and not one frame moved.
 #[tokio::test]
 async fn a_peer_of_the_old_rules_is_refused_before_any_exchange() {
     assert_eq!(
         protocol::ALPN,
-        b"engramma/sync/13",
-        "this build speaks rules 13"
+        b"engramma/sync/14",
+        "this build speaks rules 14"
     );
-    assert_eq!(PROTOCOL_VERSION, 13);
+    assert_eq!(PROTOCOL_VERSION, 14);
 
     let key_old = DeviceKey::from_seed([7_u8; 32]);
     let key_new = DeviceKey::from_seed([9_u8; 32]);
-    // the OLD rules' endpoint: the ALPN of the v0.6.23 era, nothing else
+    // the OLD rules' endpoint: the ALPN of the v0.7.0–v0.7.6 era, nothing else
     let ep_old = engramma_sync::relay::bind(
         &key_old,
         "127.0.0.1:0",
-        V12_ALPN,
+        V13_ALPN,
         &RelayChoice::Disabled,
     )
     .await
@@ -128,7 +127,7 @@ async fn a_peer_of_the_old_rules_is_refused_before_any_exchange() {
 
     // the protocol's own connect: the handshake dies at the ALPN
     let refused = connect(&ep_new, old_addr.clone()).await;
-    assert!(refused.is_err(), "a v12 answerer refuses a v13 dialer");
+    assert!(refused.is_err(), "a v13 answerer refuses a v14 dialer");
 
     // the service's dial says WHO: PeerOutdated names the device
     let peer = PeerAddr {
