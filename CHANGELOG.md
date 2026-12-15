@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - PDF text extraction now respects clipped cells and indexes detected labels
   with their values separately. Reprocess existing PDFs to apply the fix.
 
+sync-rules: 14
+
 ## [0.7.7-beta.2] - 2026-12-15
 
 ### Changed
