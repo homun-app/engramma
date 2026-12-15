@@ -77,7 +77,7 @@ La riga va nel corpo della release di GitHub, scritta dal processo di
 release PRIMA di pubblicarla: l'aggiornamento automatico della versione
 precedente la legge dalle note già al primo controllo.
 
-## Verifica macOS prima del tag (0.7.7-beta.2)
+## Verifica macOS prima del tag (0.7.7-beta.3)
 
 Usare un checkout pulito su Apple Silicon del commit esatto da pubblicare.
 Con Node della versione in `app/.nvmrc` eseguire `scripts/check-macos.sh`.

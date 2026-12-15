@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.7-beta.3] - 2026-12-15
+
+### Added
+
+- Choose **Reprocess** in Documents to rebuild the search index from a saved
+  original, including offline web snapshots. The document keeps its ID and
+  title. Links to replaced passages can change. Manual corrections block
+  reprocessing to protect your edits.
+- Preview detected PDF fields beside the original, filter them, and switch to
+  Edit to correct individual passages. Drag to pan above 100% zoom.
+
+### Fixed
+
+- PDF text extraction now respects clipped cells and indexes detected labels
+  with their values separately. Reprocess existing PDFs to apply the fix.
+
 ## [0.7.7-beta.2] - 2026-12-15
 
 ### Changed
