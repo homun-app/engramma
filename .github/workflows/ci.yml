@@ -32,8 +32,8 @@
 # gate's.
 #
 # Linux is the hosted release gate. The release commit must also pass
-# scripts/check-macos.sh on Apple Silicon. Hosted Macs are for the weekly
-# run and manual diagnostics. Windows and Intel Macs stay exploratory.
+# scripts/check-macos.sh on Apple Silicon. Mac checks run locally only.
+# Windows checks stay exploratory.
 #
 # workflow_dispatch takes a `cold` input: with it, every job SKIPS
 # rust-cache and builds from an empty target — the rehearsal of a first
@@ -59,7 +59,7 @@ on:
     paths-ignore:
       - "docs/**"
       - "*.md"
-  # the exploratory jobs (macos-15-intel, windows-latest) run here and on
+  # the exploratory jobs (windows-latest) run here and on
   # workflow_dispatch only, never on push
   schedule:
     - cron: "0 3 * * 1" # weekly, Mondays 03:00 UTC
@@ -116,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
+        os: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -147,33 +147,14 @@ jobs:
       - run: cargo test --workspace --locked --no-run
 
   test:
-    name: test (${{ matrix.os }}${{ matrix.part != 'all' && format(', {0}', matrix.part) || '' }})
-    strategy:
-      fail-fast: false
-      # ubuntu-24.04-arm is the Linux gate (what scripts/linux.sh ran in
-      # Docker, on the runner now); macOS joins weekly and on demand.
-      # v0.7.7: macOS runs in two parts side by side — engramma-core
-      # alone, and the rest of the workspace. One `cargo test` runs the
-      # test binaries one after another, and the green macOS runs of
-      # 0.7.6 already took 40 minutes (core 17, cli 6-11, the build
-      # 4-9); with the documents' suites the run after #23 hit the cap.
-      # Two parts keep each under it without raising the ceiling.
-      matrix: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"include":[{"os":"ubuntu-24.04-arm","part":"all","args":"--workspace"},{"os":"macos-latest","part":"core","args":"-p engramma-core"},{"os":"macos-latest","part":"rest","args":"--workspace --exclude engramma-core"}]}' || '{"include":[{"os":"ubuntu-24.04-arm","part":"all","args":"--workspace"}]}') }}
-    runs-on: ${{ matrix.os }}
-    # 40, not 25: the suite alone measured 22-24 min on the macOS runner
-    # with a warm cache (45509102496) and 17 min on another day — and cold
-    # this job builds every dependency first (40 is the ceiling this repo
-    # allows; the cold rehearsal of v0.6.16 measured the real time).
+    name: test (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: inputs.cold != true
-        with:
-          # the two macOS parts build different sets: a cache each (the
-          # Linux gate keeps the key it had)
-          key: ${{ matrix.part != 'all' && matrix.part || '' }}
       - name: The builtin models are not in CI
         run: >-
           echo "::notice::builtin embedding models absent:
@@ -188,7 +169,7 @@ jobs:
           other branch"
       - run: cargo fetch --locked
       # every property runs, seed fixed (env above): a red is a regression
-      - run: cargo test ${{ matrix.args }} --locked
+      - run: cargo test --workspace --locked
 
   # the same suite on x86_64, after `warm` built the binaries (the slowest
   # runner of the three: cold it misses the 25-minute cap by seconds)
@@ -227,7 +208,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
+        os: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -365,7 +346,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     timeout-minutes: 25
@@ -385,7 +366,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     timeout-minutes: 25

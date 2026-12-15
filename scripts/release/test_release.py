@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Offline verification with a disposable signing key and a fake draft."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+import mac
+import publish
+
+TAG = "v1.2.3-beta.1"
+SHA = "a" * 40
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.private = self.root / "key"
+        self.key = self.root / "public"
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout",
+                        "-out", self.private], check=True)
+        subprocess.run(["openssl", "pkey", "-in", self.private, "-pubout", "-out", self.key], check=True)
+        (self.root / mac.ARCHIVE).write_bytes(b"test archive")
+        h = mac.digest(self.root / mac.ARCHIVE)
+        (self.root / mac.CHECKSUM).write_text(f"{h} *{mac.ARCHIVE}\n\n")
+        self.data = {
+            "announcement_tag": TAG, "releases": [{"app_version": TAG[1:]}],
+            "artifacts": {mac.ARCHIVE: {"checksums": {"sha256": h}, "target_triples": [mac.TRIPLE]},
+                          mac.CHECKSUM: {}},
+        }
+        self.sign()
+
+    def sign(self):
+        (self.root / mac.MANIFEST).write_text(json.dumps(self.data))
+        msg = mac.statement(self.root, TAG, SHA)
+        (self.root / mac.STATEMENT).write_bytes(msg)
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", self.private, "-out",
+                        self.root / mac.SIGNATURE], input=msg, check=True)
+
+    def verify(self, tag=TAG, sha=SHA):
+        mac.verify(self.root, tag, sha, self.key)
+
+    def test_signature_and_replay(self):
+        self.verify()
+        with self.assertRaises(SystemExit):
+            self.verify(sha="b" * 40)
+        with self.assertRaises(SystemExit):
+            self.verify(tag="v1.2.3")
+        with self.assertRaises(subprocess.CalledProcessError):
+            mac.verify(self.root, TAG, SHA)
+
+    def test_tampering(self):
+        for name in mac.FILES:
+            with self.subTest(name=name):
+                f = self.root / name
+                original = f.read_bytes()
+                f.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+                with self.assertRaises((SystemExit, subprocess.CalledProcessError)):
+                    self.verify()
+                f.write_bytes(original)
+
+    def test_signed_but_inconsistent(self):
+        self.data["artifacts"][mac.ARCHIVE]["checksums"]["sha256"] = "0" * 64
+        self.sign()
+        with self.assertRaises(SystemExit):
+            self.verify()
+
+    def test_resume_and_reject_unexpected_asset(self):
+        manifest = dict(self.data, announcement_github_body="sync-rules: 14",
+                        announcement_title="Test", announcement_is_prerelease=True)
+        items = dict(self.data["artifacts"])
+        for name in ["engramma-cli-installer.sh", "sha256.sum",
+                     "engramma-cli-aarch64-unknown-linux-gnu.tar.xz",
+                     "engramma-cli-x86_64-unknown-linux-gnu.tar.xz"]:
+            (self.root / name).write_bytes(b"fixture")
+            items[name] = {"checksums": {"sha256": mac.digest(self.root / name)}}
+        manifest["artifacts"] = items
+        (self.root / "dist-manifest.json").write_text(json.dumps(manifest))
+        def asset(name):
+            return dict(name=name, state="uploaded", digest="sha256:" + mac.digest(self.root / name))
+        assets = [asset(name) for name in (*mac.FILES, "sha256.sum")]
+        release = dict(id=1, assets=assets)
+        calls = []
+        def api(*args, **kwargs):
+            calls.append(args)
+            if args[0] == "release":
+                self.assertEqual(args[1], "upload")
+                self.assertNotIn(self.root / "sha256.sum", args)
+                assets.extend(asset(path.name) for path in args[5:])
+            else:
+                self.assertEqual(args[2], "PATCH")
+                self.assertFalse(json.loads(kwargs["input"])["draft"])
+        with patch.object(publish, "gh", api), patch.object(publish, "draft", return_value=release), \
+                patch.object(publish, "verify", lambda *a: self.verify()):
+            assets.append(asset("public"))
+            with self.assertRaises(SystemExit):
+                publish.complete(self.root, TAG, SHA, manifest)
+            self.assertFalse(calls)
+            assets.pop()
+            publish.complete(self.root, TAG, SHA, manifest)
+            self.assertEqual(len(calls), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

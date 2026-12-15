@@ -90,11 +90,9 @@ incorporati sono esclusi. Log e risultato restano in `target/macos-check/`.
 Subito prima del tag eseguire `scripts/check-macos.sh --check`. Se manca
 l'esito, il checkout è sporco o il commit è cambiato (anche per un merge),
 ripetere la verifica. Annotare SHA e durata nella verifica della release.
-Questo controllo è locale. GitHub non legge il file e un tag manuale lo
-può aggirare.
+La procedura per il tag è [release macOS](macos-release.md). Il Mac
+firma l'archivio e lo carica in bozza prima di inviare il tag. Il workflow
+si ferma se mancano la bozza o una firma valida per quel commit.
 
 La CI Linux arm64 resta sulle PR. Anche x86_64 è richiesto sulle PR
-`release/*` e su main. I test macOS ospitati restano settimanali e
-avviabili a mano. Il workflow Release verifica il piano sulle PR e solo
-il tag avvia le build di distribuzione sulle tre piattaforme, inclusa
-quella macOS, con checksum e attestazioni.
+`release/*` e su main. Le verifiche Mac si eseguono solo in locale.
