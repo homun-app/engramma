@@ -203,7 +203,7 @@ BT /F1 11 Tf 72 680 Td (Either party may terminate with thirty days notice.) Tj 
 
     assert_eq!(detect_mime(&path).unwrap(/* t */), MIME_PDF);
     let doc = read(&path, MIME_PDF).unwrap(/* t */);
-    assert_eq!(doc.reader, "pdf-text@1");
+    assert_eq!(doc.reader, "pdf-text@2");
     assert_eq!(doc.title.as_deref(), Some("Orion Service Agreement"));
     assert_eq!(doc.pages, Some(2));
     assert!(doc.pages_without_text.is_empty());
@@ -682,7 +682,7 @@ fn html_keeps_article_and_strips_navigation_menu_and_footer() {
 
     assert_eq!(detect_mime(&path).unwrap(/* t */), MIME_HTML);
     let doc = read(&path, MIME_HTML).unwrap(/* t */);
-    assert_eq!(doc.reader, "html-reader@1");
+    assert_eq!(doc.reader, "html-reader@2");
     assert_eq!(doc.title.as_deref(), Some("Orion Architecture Notes"));
     assert_eq!(doc.lang.as_deref(), Some("en"));
     assert_eq!(doc.pages, None);
@@ -833,4 +833,49 @@ fn html_short_fragment_fallback_and_read_document_json_round_trip() {
         read(&bad_pdf, MIME_PDF),
         Err(ReadError::Malformed(_))
     ));
+}
+
+#[test]
+fn pdf_pairs_aligned_form_fields_without_guessing_missing_values() {
+    let dir = temp_dir();
+    let path = dir.path().join("form.pdf");
+    let page = "BT /F1 10 Tf 72 720 Td (Net) Tj ET
+BT /F1 10 Tf 102 720 Td (Tax) Tj ET
+BT /F1 10 Tf 160 720 Td (Total) Tj ET
+BT /F1 10 Tf 72 708 Td (100) Tj ET
+BT /F1 10 Tf 102 708 Td (20) Tj ET
+BT /F1 10 Tf 160 708 Td (120) Tj ET";
+    for complete in [true, false] {
+        let input = if complete {
+            page.to_owned()
+        } else {
+            page.replace("BT /F1 10 Tf 102 708 Td (20) Tj ET", "")
+        };
+        fs::write(&path, build_pdf(None, &[&input])).unwrap(/* t */);
+        let doc = read(&path, MIME_PDF).unwrap(/* t */);
+        let fields: Vec<_> = doc.blocks.iter().map(|b| b.text.as_str()).collect();
+        if complete {
+            assert_eq!(fields, ["Net: 100", "Tax: 20", "Total: 120"]);
+        } else {
+            assert!(fields.iter().all(|s| !s.contains(':')), "{fields:?}");
+        }
+    }
+}
+
+#[test]
+fn html_preserves_visual_word_breaks() {
+    let dir = temp_dir();
+    let path = dir.path().join("page.html");
+    fs::write(&path, "<main><h1>Your team.<span>On your computer.</span><br>Offline.</h1><p><span>First</span><span>Second</span></p></main>").unwrap(/* t */);
+    let doc = read(&path, MIME_HTML).unwrap(/* t */);
+    let text = doc
+        .blocks
+        .iter()
+        .map(|b| b.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        text.contains("team. On your computer. Offline.") && text.contains("First Second"),
+        "{text}"
+    );
 }

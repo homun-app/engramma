@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Search notes and documents directly from Memory, or filter the passages of
+  one open document. Saved web pages have a reading view and numbered passages.
+- Document searches skip graph expansion by default to avoid unrelated passages
+  from the same file. Memory still uses one hop. Explicit CLI and MCP hop
+  settings continue to apply.
+- New imports keep aligned labels and numeric values together in compact PDF
+  forms and preserve more word boundaries on web pages. Existing documents
+  and manual corrections remain unchanged.
+
 ## [0.7.7-beta.1] - 2026-12-14
 
 For the beta developers — **your documents, cited page by page**: PDF,

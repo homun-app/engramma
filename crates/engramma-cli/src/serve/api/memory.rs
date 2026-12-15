@@ -675,6 +675,7 @@ async fn search(
 
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
         for (cell_name, cell) in &target_cells {
+            q.graph_hops = u8::from(cell.kind().map_err(ApiError::from)? == CellKind::Memory);
             let cell_hits = cell.search(&q).map_err(ApiError::from)?;
             for hit in cell_hits {
                 let cite = if hit.note.note_type == NoteType::Passage {

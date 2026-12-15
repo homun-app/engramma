@@ -16,7 +16,7 @@ use crate::{
     Anchor, Block, BlockKind, ReadDocument, ReadError, format_markdown_table, normalize_lang_tag,
 };
 
-const READER_ID: &str = "html-reader@1";
+const READER_ID: &str = "html-reader@2";
 /// Upper bound on parsed DOM nodes to prevent hostile HTML bombs.
 const MAX_DOM_ELEMENTS: usize = 50_000;
 
@@ -154,6 +154,28 @@ impl DomCollector {
     }
 
     fn visit_block_element(&mut self, node: &NodeRef<'_>, tag: &str) {
+        // Preserve word boundaries when the serializer flattens adjacent
+        // visual labels or a line break inside a heading.
+        if matches!(
+            tag,
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "figcaption" | "caption"
+        ) {
+            for part in node.descendants() {
+                if part.has_name("span")
+                    && part.prev_sibling().is_some_and(|s| {
+                        s.is_text() && s.text().ends_with(['.', '!', '?', '。', '！', '？'])
+                    })
+                {
+                    part.before_html(" ");
+                }
+                if part.has_name("br")
+                    || (part.has_name("span")
+                        && part.next_sibling().is_some_and(|s| s.has_name("span")))
+                {
+                    part.after_html(" ");
+                }
+            }
+        }
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 let level = tag.as_bytes()[1].saturating_sub(b'0').clamp(1, 6);

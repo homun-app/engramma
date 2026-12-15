@@ -85,6 +85,18 @@ describe('the Notes', () => {
     await waitFor(() => expect(document.title).toBe('Memory · engramma'));
   });
 
+  it('opens the combined search from Memory with the full query', async () => {
+    comeIn();
+    stubServer(memory());
+    router.go('/notes');
+    render(App);
+    const input = await screen.findByRole('searchbox');
+    await fireEvent.input(input, { target: { value: 'Tax & total' } });
+    await fireEvent.submit(screen.getByRole('search'));
+    await waitFor(() => expect(window.location.pathname).toBe('/search'));
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('Tax & total');
+  });
+
   it('the_filters_live_in_the_address', async () => {
     comeIn();
     const server = stubServer(memory());

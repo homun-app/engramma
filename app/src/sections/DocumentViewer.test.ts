@@ -89,6 +89,36 @@ describe('the Document Viewer', () => {
     setLang('en');
   });
 
+  it('reads saved web text without loading HTML and filters passages locally', async () => {
+    comeIn();
+    const id = noteId(801);
+    const server = stubServer([
+      [docsCellPath('docs', paths.document, { id }), {
+        cell: 'docs',
+        document: {
+          id, title: 'Example', source: 'https://example.org/', mime: 'text/html', kind: 'html',
+          hash: 'b'.repeat(64), size: 135, passages: 2, created_at: '2026-12-12T09:00:00Z',
+          reader: 'html-reader@2', added_from: 'url', pages_without_text: [], original_present: true,
+        },
+        summary: 'Example',
+        passages: ['Orion', 'Delta'].map((text, order) => ({
+          id: noteId(802 + order), order, text, corrected: false, has_history: false,
+          anchor: { primary: { order, locator: 'offset:' + order }, extra: [] },
+        })),
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    const field = await screen.findByRole('searchbox', { name: 'Find in document' });
+    expect(screen.queryByText(/offset:/)).toBeNull();
+    expect(screen.getByText('Saved page text')).toBeTruthy();
+    await fireEvent.input(field, { target: { value: 'DELTA' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    await fireEvent.input(field, { target: { value: 'unknown' } });
+    expect(screen.getByText('No passage contains this text.')).toBeTruthy();
+    expect(server.asked).not.toContain(docsCellPath('docs', paths.documentOriginal, { id }));
+  });
+
   it('lights the selected passage bounding box on the requested PDF page and syncs clicks both ways', async () => {
     comeIn();
     const docId = noteId(810);

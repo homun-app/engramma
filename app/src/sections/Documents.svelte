@@ -247,6 +247,7 @@
     if (res.pages_without_text.length > 0) {
       parts.push(tCount(res.pages_without_text.length, 'documents.add.ocr'));
     }
+    if (res.passages > 0) parts.push(t('documents.indexed'));
     return parts.join(' · ');
   }
 </script>

@@ -70,7 +70,7 @@ describe('the Home', () => {
     expect(screen.getByText('0 notes')).toBeTruthy();
     expect(screen.getByText('No proposal waits for you')).toBeTruthy();
     // the search is there all the same
-    expect(screen.getByRole('searchbox', { name: 'Search the memory' })).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Search memory and documents' })).toBeTruthy();
   });
 
   it('home_shows_waiting_proposals', async () => {
@@ -295,7 +295,7 @@ describe('the Home', () => {
     stubServer(memory());
     const first = show();
 
-    const box = screen.getByRole('searchbox', { name: 'Search the memory' });
+    const box = screen.getByRole('searchbox', { name: 'Search memory and documents' });
     await fireEvent.input(box, { target: { value: '  where does Claudio work? ' } });
     await fireEvent.submit(box.closest('form')!);
     expect(window.location.pathname).toBe('/search');
@@ -640,7 +640,7 @@ describe('the Home', () => {
     const said = await screen.findByRole('alert');
 
     // the focus is on the box of the search when the way out is pressed
-    const box = screen.getByRole('searchbox', { name: 'Search the memory' });
+    const box = screen.getByRole('searchbox', { name: 'Search memory and documents' });
     box.focus();
     await fireEvent.click(within(said).getByRole('button', { name: 'Try again' }));
 

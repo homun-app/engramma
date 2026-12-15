@@ -76,8 +76,24 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
         }
     }
     let mut out = Vec::with_capacity(bands.len());
-    for mut band in bands {
+    for band in &mut bands {
         band.sort_by(|a, b| a.x.total_cmp(&b.x));
+    }
+    for (row, band) in bands.iter().enumerate() {
+        // A tight header gutter can be narrower than a normal column gap.
+        // Confirm it against the start of a cell immediately underneath.
+        let mut starts = Vec::new();
+        if let Some(next) = bands.get(row + 1)
+            && next[0].y - band[0].y <= 1.8 * band[0].height
+            && next.iter().any(|g| g.ch.is_numeric())
+        {
+            starts.push(next[0].x);
+            for pair in next.windows(2) {
+                if pair[1].x - pair[0].x - pair[0].dx > 1.0 * pair[0].height {
+                    starts.push(pair[1].x);
+                }
+            }
+        }
         let mut text = String::new();
         let mut end_x = band[0].x;
         let mut prev_h = band[0].height;
@@ -120,7 +136,11 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
         for (i, g) in band.iter().enumerate() {
             let h = prev_h.max(g.height).max(1.0);
             let gap = g.x - end_x;
-            if i > 0 && gap > 1.5 * h {
+            let aligned = gap > 0.35 * h && starts.len() >= 2 && {
+                let j = starts.partition_point(|x| *x < g.x - 0.2 * h);
+                starts.get(j).is_some_and(|x| *x <= g.x + 0.2 * h)
+            };
+            if i > 0 && (gap > h || aligned) {
                 flush(
                     &mut out,
                     &mut text,
@@ -321,6 +341,43 @@ fn xycut_pdf(indices: &mut [usize], boxes: &[[f32; 4]], same_line_pt: f32, out: 
     top_down(indices, boxes, same_line_pt, out);
 }
 
+/// Recognise a compact row of labels followed by a row of aligned values.
+/// A missing cell or a shifted column prevents pairing the entire row.
+fn form_columns(lines: &[Line]) -> usize {
+    let h = lines[0].font_height.max(1.0);
+    let count = lines
+        .iter()
+        .take_while(|l| (l.y0 - lines[0].y0).abs() < 0.3 * h)
+        .count();
+    if count < 2 || lines.len() < count * 2 {
+        return 0;
+    }
+    let labels = &lines[..count];
+    let values = &lines[count..count * 2];
+    let dy = values[0].y0 - labels[0].y0;
+    if !(0.65 * h..=1.8 * h).contains(&dy)
+        || lines
+            .get(2 * count)
+            .is_some_and(|l| (l.y0 - values[0].y0).abs() < 0.3 * h)
+        || !values.iter().any(|v| v.text.chars().any(char::is_numeric))
+        || labels
+            .windows(2)
+            .chain(values.windows(2))
+            .any(|w| w[0].x1 >= w[1].x0)
+        || labels.iter().zip(values).any(|(l, v)| {
+            (v.x0 - l.x0).abs() > 0.25 * h
+                || (v.y0 - values[0].y0).abs() > 0.3 * h
+                || !l.text.chars().any(char::is_alphabetic)
+                || l.text.chars().any(char::is_numeric)
+                || l.text.len() > 100
+                || v.text.len() > 100
+        })
+    {
+        return 0;
+    }
+    count
+}
+
 /// Group ordered lines from one PDF page into paragraph, heading, and list-item
 /// blocks using vertical gaps, column jumps, and font-size ratios.
 #[must_use]
@@ -365,7 +422,32 @@ pub(crate) fn group_lines_into_blocks(lines: &[Line], body_font_height: f64) -> 
         cur.clear();
     };
 
-    for line in lines {
+    let mut remaining = lines;
+    while let Some((line, rest)) = remaining.split_first() {
+        // Test the whole row once. Never pair just its trailing cells.
+        if cur_lines
+            .last()
+            .is_none_or(|prev| (prev.y0 - line.y0).abs() > 0.3 * line.font_height)
+        {
+            let n = form_columns(remaining);
+            if n > 0 {
+                flush(&mut cur_lines, &mut blocks);
+                for (key, value) in remaining[..n].iter().zip(&remaining[n..2 * n]) {
+                    blocks.push(PageBlock {
+                        kind: BlockKind::Paragraph,
+                        text: format!("{}: {}", key.text.trim_end_matches(':'), value.text),
+                        heading_title: None,
+                        x0: key.x0.min(value.x0),
+                        x1: key.x1.max(value.x1),
+                        y0: key.y0.min(value.y0),
+                        y1: key.y1.max(value.y1),
+                    });
+                }
+                remaining = &remaining[2 * n..];
+                continue;
+            }
+        }
+        remaining = rest;
         if let Some(&prev) = cur_lines.last() {
             let start_new = should_break_block(&cur_lines, prev, line, body_h);
             if start_new {

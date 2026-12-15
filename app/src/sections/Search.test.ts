@@ -276,7 +276,7 @@ describe('the Search', () => {
     const again = within(said).getByRole('button', { name: 'Try again' }) as HTMLButtonElement;
     // pressed, and the focus moves on — to the box —, before the answer lands
     await fireEvent.click(again);
-    const box = screen.getByRole('searchbox', { name: 'Search the memory' });
+    const box = screen.getByRole('searchbox', { name: 'Search memory and documents' });
     box.focus();
 
     expect(await screen.findByRole('group', { name: /^Map of the memory\./ })).toBeTruthy();
@@ -397,7 +397,7 @@ describe('the Search', () => {
     const column = await screen.findByRole('complementary', { name: 'Notes with the tag orione' });
 
     // «Try again» is pressed with the focus on the box — outside the column
-    const box = screen.getByRole('searchbox', { name: 'Search the memory' });
+    const box = screen.getByRole('searchbox', { name: 'Search memory and documents' });
     box.focus();
     await fireEvent.click(within(column).getByRole('button', { name: 'Try again' }));
 
@@ -605,7 +605,7 @@ describe('the Search', () => {
     const server = stubServer(memory());
     router.go('/search');
     render(App);
-    const box = screen.getByRole('searchbox', { name: 'Search the memory' }) as HTMLInputElement;
+    const box = screen.getByRole('searchbox', { name: 'Search memory and documents' }) as HTMLInputElement;
 
     // on the real clock: the box waits a moment after the last letter
     await fireEvent.input(box, { target: { value: 'tea' } });
@@ -639,7 +639,7 @@ describe('the Search', () => {
     stubServer(memory());
     router.go(`/search?q=green+tea&at=${encodeURIComponent(AT)}`);
     render(App);
-    const box = (await screen.findByRole('searchbox', { name: 'Search the memory' })) as HTMLInputElement;
+    const box = (await screen.findByRole('searchbox', { name: 'Search memory and documents' })) as HTMLInputElement;
     await screen.findByRole('list', { name: 'The answer' });
     const day = encodeURIComponent(AT);
 
@@ -724,7 +724,7 @@ describe('the Search', () => {
     stubServer(memory());
     vi.useFakeTimers();
     const view = render(Search, { query: {} });
-    const box = screen.getByRole('searchbox', { name: 'Search the memory' }) as HTMLInputElement;
+    const box = screen.getByRole('searchbox', { name: 'Search memory and documents' }) as HTMLInputElement;
     const entries = window.history.length;
 
     await fireEvent.input(box, { target: { value: 'te' } });

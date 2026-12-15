@@ -158,7 +158,7 @@ the new note from `FILE`. Same required flags as `add`. JSON:
 `{"closed": OLD, "new": NEW}`.
 
 ### `search TEXT`
-Options: `--k` (default 10), `--hops 0-2` (default 1), `--as-of YYYY-MM-DD`,
+Options: `--k` (default 10), `--hops 0-2` (default 1 for memory, 0 for documents), `--as-of YYYY-MM-DD`,
 `--tag` (repeatable, children included), `--type` (repeatable),
 `--include-quarantined`, `--lang`.
 JSON:

@@ -3012,6 +3012,14 @@ async fn search_merges_memory_and_documents_cells_with_citations_in_multiple_lan
 
     let client = Client::enter(server.clone()).await;
 
+    let exact = client
+        .read(&format!("{API}/search?q=renewable"))
+        .await
+        .json();
+    let direct = exact["hits"].as_array().unwrap(/* t */);
+    assert_eq!(direct.len(), 1, "{exact}");
+    assert_eq!(direct[0]["note"]["id"], p1_id.to_string());
+
     // English query matches BOTH the memory note (`default`) and the passage (`docs`).
     let en_res = client.read(&format!("{API}/search?q=Orion%20tariff")).await;
     assert_eq!(en_res.status, StatusCode::OK, "{}", en_res.body);

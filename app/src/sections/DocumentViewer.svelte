@@ -87,6 +87,12 @@
   const historyButtons = $state<Record<string, HTMLButtonElement | undefined>>({});
 
   const originalUrl = $derived(detail ? docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }) : '');
+  let filterText = $state('');
+  const needle = $derived(filterText.trim().toLocaleLowerCase());
+  const isWeb = $derived(detail?.document.kind === 'html');
+  function matches(p: PassageOut): boolean {
+    return !needle || [p.section, p.text].some((s) => s?.toLocaleLowerCase().includes(needle));
+  }
   const isPdf = $derived(detail?.document.mime === 'application/pdf');
   const pageBoxes = $derived(detail ? boxesForPage(detail.passages, currentPage) : []);
 
@@ -115,6 +121,7 @@
     const docCell = cell;
     missing = null;
     if (!preserveSelection) {
+      filterText = '';
       askingForget = false;
       forgetError = null;
     }
@@ -516,6 +523,9 @@
         </span>
       {/if}
     </p>
+    {#if detail.passages.length}
+      <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
+    {/if}
   </header>
 
   {#if askingForget}
@@ -554,7 +564,14 @@
 
   <div class="viewer-grid">
     <section class="pane original-pane" aria-label={t('documents.viewer.original')}>
-      <h3>{t('documents.viewer.original')}</h3>
+      <h3>{isWeb ? t('documents.reader') : t('documents.viewer.original')}</h3>
+      {#if isWeb}
+        <article class="reader" dir="auto">
+          {#each detail.passages as passage (passage.id)}
+            <Markdown source={passage.text} level={4} />
+          {/each}
+        </article>
+      {/if}
       {#if !detail.document.original_present}
         <div class="empty">
           <p>{t('documents.missingOriginal')}</p>
@@ -571,7 +588,7 @@
         />
       {:else}
         <div class="download-box">
-          <p>{t('documents.viewer.noPreview')}</p>
+          {#if !isWeb}<p>{t('documents.viewer.noPreview')}</p>{/if}
           <a
             class="button-quiet"
             href={originalUrl}
@@ -588,13 +605,17 @@
       {#if detail.passages.length === 0}
         <p class="no-passages">{t('documents.viewer.passages.empty')}</p>
       {:else}
+        <input type="search" aria-label={t('documents.find')} placeholder={t('documents.find')} bind:value={filterText} disabled={editingPassageId !== null} />
+        {#if needle && !detail.passages.some(matches)}
+          <p role="status">{t('documents.none')}</p>
+        {/if}
         <ol class="passages" bind:this={passageList}>
           {#each detail.passages as passage, idx (passage.id)}
             {@const loc = anchorLocation(passage.anchor)}
             {@const isSelected = activePassageId === passage.id}
             {@const isEditing = editingPassageId === passage.id}
             {@const isHistoryOpen = historyPassageId === passage.id}
-            <li data-passage={passage.id} class:selected={isSelected} class:editing={isEditing}>
+            <li hidden={!matches(passage)} data-passage={passage.id} class:selected={isSelected} class:editing={isEditing}>
               <div class="passage-card">
                 <button
                   type="button"
@@ -603,7 +624,9 @@
                   onclick={() => selectPassage(passage)}
                 >
                   <div class="passage-meta">
-                    {#if loc}
+                    {#if isWeb}
+                      <span class="loc">{t('documents.number', { n: idx + 1 })}</span>
+                    {:else if loc}
                       <span class="loc">{loc}</span>
                     {/if}
                     {#if passage.section}
@@ -860,6 +883,18 @@
     font-weight: 600;
     color: var(--muted);
   }
+  .availability {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .reader {
+    overflow: auto;
+    max-height: 60vh;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+  }
+  .passages li[hidden] { display: none; }
   .download-box {
     display: flex;
     flex-direction: column;

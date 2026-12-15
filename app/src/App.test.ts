@@ -389,7 +389,7 @@ describe('the frame', () => {
     render(App);
 
     // no button under the mark: the entry was already there
-    expect(screen.queryByRole('button', { name: 'Search the memory (Command K or Control K)' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Search memory and documents (Command K or Control K)' })).toBeNull();
     expect(document.querySelector('.jump')).toBeNull();
     expect(within(rail()).queryByRole('button')).toBeNull();
 
@@ -662,7 +662,7 @@ describe('the frame', () => {
     await tick();
 
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Search');
-    expect((screen.getByRole('searchbox', { name: 'Search the memory' }) as HTMLInputElement).value).toBe('tea');
+    expect((screen.getByRole('searchbox', { name: 'Search memory and documents' }) as HTMLInputElement).value).toBe('tea');
 
     router.go('/notes/01M96HRA5HXVPK04EKHPX9ZKP4');
     await tick();

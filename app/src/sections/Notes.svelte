@@ -49,6 +49,7 @@
   import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { t, typeName, type Key } from '../i18n';
+  import SearchBox from '../components/SearchBox.svelte';
   import { address } from '../lib/address';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
@@ -272,6 +273,8 @@
 </script>
 
 <h1 tabindex="-1" bind:this={title}>{t('nav.notes')}</h1>
+
+<SearchBox onAsk={(question) => router.go(question ? address('/search', { q: question }) : '/search')} />
 
 <form class="filters" aria-label={t('notes.filters')} onsubmit={notSent}>
   <div class="field">

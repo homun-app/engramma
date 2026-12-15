@@ -908,7 +908,7 @@ struct SearchParams {
     /// returned, including superseded ones that were the truth then.
     #[serde(default)]
     as_of: Option<String>,
-    /// Graph expansion, 0-2 hops (default 1). Two hops answers questions like
+    /// Graph expansion, 0-2 hops (default 1 for memory, 0 for documents). Two hops answers questions like
     /// "where does the partner of Fabio work?".
     #[serde(default)]
     graph_hops: Option<u8>,
@@ -1009,6 +1009,9 @@ impl MemoryServer {
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
         for cell_name in &cell_names {
             let cell = self.cell(cell_name)?;
+            if p.graph_hops.is_none() {
+                q.graph_hops = u8::from(cell.kind().map_err(err)? == CellKind::Memory);
+            }
             let hits = match self.semantic_for(cell) {
                 Some(sem) => {
                     any_hybrid = true;

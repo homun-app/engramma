@@ -138,7 +138,7 @@ fn read_child_is_hidden_from_help_and_emits_valid_read_document_json() {
     );
     let doc: ReadDocument =
         serde_json::from_slice(&out.stdout).expect(/* t */ "valid ReadDocument JSON");
-    assert_eq!(doc.reader, "pdf-text@1");
+    assert_eq!(doc.reader, "pdf-text@2");
     assert_eq!(doc.title.as_deref(), Some("Orion Brief"));
     assert_eq!(doc.pages, Some(2));
     assert_eq!(doc.pages_without_text, vec![2]);
@@ -163,7 +163,7 @@ fn read_child_is_hidden_from_help_and_emits_valid_read_document_json() {
     assert!(out_html.status.success());
     let html_doc: ReadDocument =
         serde_json::from_slice(&out_html.stdout).expect(/* t */ "valid html ReadDocument");
-    assert_eq!(html_doc.reader, "html-reader@1");
+    assert_eq!(html_doc.reader, "html-reader@2");
     assert_eq!(html_doc.title.as_deref(), Some("Gaia Note"));
     assert!(
         html_doc

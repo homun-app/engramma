@@ -283,9 +283,9 @@ enum Command {
         strict: bool,
         #[arg(long, default_value = "10")]
         k: usize,
-        /// Graph expansion 0-2
-        #[arg(long, default_value = "1")]
-        hops: u8,
+        /// Graph expansion 0-2 (default: 1 for memory, 0 for documents)
+        #[arg(long)]
+        hops: Option<u8>,
         /// Valid at this date (YYYY-MM-DD)
         #[arg(long)]
         as_of: Option<String>,
@@ -1697,7 +1697,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 target_cells.push((primary_name, open_cell(cli)?));
             }
 
-            let mut q = Query::text(text).k(*k).graph_hops(*hops);
+            let mut q = Query::text(text).k(*k);
             q.filters.include_quarantined = *include_quarantined;
             if let Some(a) = as_of {
                 q.filters.as_of = Some(parse_as_of(a)?);
@@ -1745,6 +1745,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             )> = Vec::new();
 
             for (cell_name, cell) in &target_cells {
+                // Sibling passages share a source, not necessarily a topic.
+                q.graph_hops = match hops {
+                    Some(h) => *h,
+                    None if cell.kind()? == engramma_core::CellKind::Documents => 0,
+                    None => 1,
+                };
                 let ready_model = cell.models().ok().and_then(|ms| {
                     ms.into_iter()
                         .find(|m| m.state == engramma_core::ModelState::Ready)

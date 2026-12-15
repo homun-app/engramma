@@ -26,7 +26,7 @@ use hayro_interpret::{
 use crate::{Anchor, Block, ReadDocument, ReadError};
 use lines::{FontStyle, Glyph, Line, group_lines_into_blocks, lines_from_glyphs};
 
-const READER_ID: &str = "pdf-text@1";
+const READER_ID: &str = "pdf-text@2";
 
 struct GlyphExtractor {
     page_transform: Affine,
