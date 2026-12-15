@@ -888,6 +888,37 @@ fn passage_belongs_to_doc(passage: &Note, doc: &Note) -> bool {
         || target == sanitize_relation_target(doc_title)
 }
 
+pub(crate) fn check_snapshot(
+    conn: &rusqlite::Connection,
+    doc: &Note,
+    passages: &[Note],
+) -> Result<(), CellError> {
+    let sql = format!(
+        "SELECT n.frontmatter_json, n.body FROM notes n WHERE n.status='active' AND (n.type='passage' OR n.id='{}') AND {}",
+        doc.id,
+        bin::not_in_bin("n")
+    );
+    let expected: std::collections::HashMap<_, _> =
+        passages.iter().chain([doc]).map(|n| (n.id, n)).collect();
+    let mut matched = 0;
+    for n in load_notes_by_sql(conn, &sql)? {
+        if n.id == doc.id || passage_belongs_to_doc(&n, doc) {
+            if expected.get(&n.id).copied() != Some(&n) {
+                return Err(CellError::Invalid(
+                    "document changed during extraction".into(),
+                ));
+            }
+            matched += 1;
+        }
+    }
+    if matched != expected.len() {
+        return Err(CellError::Invalid(
+            "document changed during extraction".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn load_notes_by_sql(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Note>, CellError> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -1505,6 +1536,35 @@ mod tests {
         cell.put_notes(&[doc.clone(), passage.clone()], "user@cli")
             .unwrap(/* t */);
         (doc, passage)
+    }
+
+    #[test]
+    fn document_revision_retires_stale_passages_and_rejects_concurrent_changes() {
+        let dir = tempfile::tempdir().unwrap(/* test */);
+        let cell = Cell::create_documents(&dir.path().join("docs.sqlite"),"docs","user@app").unwrap(/* test */);
+        let (doc, passage) =
+            make_doc_and_passage(dir.path(), &cell, "Test.pdf", None, None, "Old text");
+        let doc = cell.get(&doc.id).unwrap(/* test */);
+        let before = cell.passages_of_document(&doc).unwrap(/* test */);
+        let mut retired = passage.clone();
+        retired.status = Status::Deleted;
+        let mut fresh = passage;
+        fresh.id = crate::id::new_ulid().unwrap(/* test */);
+        let batch = [retired, fresh.clone()];
+        cell.put_document_revision(&doc,&before,&batch,"user@app").unwrap(/* test */);
+        let after = cell.passages_of_document(&doc).unwrap(/* test */);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, fresh.id);
+        correct_passage(&cell,&fresh.id,"Manual edit","user@app").unwrap(/* test */);
+        let mut stale = fresh;
+        stale.status = Status::Deleted;
+        assert!(
+            cell.put_document_revision(&doc, &after, &[stale], "user@app")
+                .is_err()
+        );
+        assert!(is_corrected(
+            &cell.passages_of_document(&doc).unwrap(/* test */)[0]
+        ));
     }
 
     #[test]

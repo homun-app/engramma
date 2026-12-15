@@ -2795,6 +2795,30 @@ impl Cell {
     /// [`CellError::NotePurged`] for a note the set forgot;
     /// [`CellError::Db`] on SQL failure. Nothing is written on any of them.
     pub fn put_notes(&self, notes: &[Note], actor: &str) -> Result<PutReport, CellError> {
+        self.put_checked(notes, actor, None)
+    }
+
+    /// Commit a new extraction only if the document and its visible passages
+    /// still match the snapshot taken before starting the reader.
+    ///
+    /// # Errors
+    /// Fails on a concurrent change or any ordinary batch write error.
+    pub fn put_document_revision(
+        &self,
+        doc: &Note,
+        passages: &[Note],
+        notes: &[Note],
+        actor: &str,
+    ) -> Result<PutReport, CellError> {
+        self.put_checked(notes, actor, Some((doc, passages)))
+    }
+
+    fn put_checked(
+        &self,
+        notes: &[Note],
+        actor: &str,
+        snapshot: Option<(&Note, &[Note])>,
+    ) -> Result<PutReport, CellError> {
         let _guard = self
             .write_lock
             .lock()
@@ -2836,18 +2860,29 @@ impl Cell {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let judge = inner.judge.clone();
+        if let Some((doc, passages)) = snapshot {
+            crate::docs::check_snapshot(&tx, doc, passages)?;
+        }
         let mut appended: Vec<Op> = Vec::with_capacity(notes.len());
         for (note, minted) in notes.iter().zip(minted) {
+            let (kind, payload) = if snapshot.is_some() && note.status == crate::Status::Deleted {
+                (
+                    OpKind::DeleteNote,
+                    serde_json::json!({"id":note.id.to_string(),"updated_at":note.updated_at.to_db_string()}),
+                )
+            } else {
+                (OpKind::PutNote, serde_json::json!({"note":note.to_json()}))
+            };
             let (op, existed) = append_local_op(
                 &tx,
                 &mut inner.clock,
                 inner.signer.as_ref(),
                 judge.as_ref(),
                 LocalWrite {
-                    kind: OpKind::PutNote,
+                    kind,
                     note_id: Some(note.id),
                     actor,
-                    payload: serde_json::json!({ "note": note.to_json() }),
+                    payload,
                     hand: Hand::Surface,
                     cell: &inner.cell_name,
                 },

@@ -432,6 +432,27 @@ describe('the Document Viewer', () => {
     return current;
   }
 
+  it('reprocesses the saved original, refreshes the preview and protects edits', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), () => structuredClone(doc.current)],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [docsCellPath('docs', paths.documentReprocess, { id }), () => {
+        const first = (doc.current.passages as Record<string, unknown>[])[0]!;
+        first.text = 'Updated extraction';
+        first.corrected = true;
+        return doc.current.document as Record<string, unknown>;
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }));
+    expect(await screen.findByText('Updated extraction')).toBeTruthy();
+    expect((await screen.findByRole('button', { name: 'Reprocess' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('separates PDF labels and values, keeping the value intact and the other passages accessible', async () => {
     comeIn();
     const id = noteId(801);
@@ -446,6 +467,9 @@ describe('the Document Viewer', () => {
     ]);
     render(DocumentViewer, { params: { id }, query: {} });
     const toggle = await screen.findByRole('checkbox', { name: 'Show detected fields only (1)' });
+    expect(screen.queryByRole('button', { name: 'Correct passage 1' })).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('button', { name: 'Correct passage 1' })).toBeTruthy();
     expect(screen.getByText('Reference')).toBeTruthy();
     expect(screen.getByText('X: 123').tagName).toBe('STRONG');
     await fireEvent.click(toggle);

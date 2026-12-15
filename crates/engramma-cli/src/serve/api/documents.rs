@@ -66,6 +66,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         )
         .routes(routes!(document, document_rename, document_forget))
         .routes(routes!(document_original))
+        .routes(routes!(document_reprocess))
         .routes(routes!(passage_correct))
 }
 
@@ -828,6 +829,44 @@ async fn document_forget(
     })
     .await?;
     ok(&outcome)
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReprocessBody {}
+
+#[utoipa::path(
+    post, path="/api/v1/cells/{cell}/documents/{id}/reprocess", operation_id="document_reprocess",
+    summary="Rebuild passages from the saved original without fetching a URL",
+    params(("cell"=String,Path,description=THE_CELL),("id"=String,Path,description="Document id")),
+    request_body = ReprocessBody,
+    responses((status=OK,description="Reprocessed document",body=DocumentSummaryOut),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Unavailable original, corrected passages or invalid document",body=ApiErrorOut),
+    (status=NOT_FOUND,description="Unknown document",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str()
+)]
+async fn document_reprocess(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<DocIdPath>,
+    Json(_body): Json<ReprocessBody>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell = the_cell.cell.clone();
+    let name = the_cell.name.clone();
+    let out = blocking(move || -> Result<DocumentSummaryOut, ApiError> {
+        ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+        let id = resolve_doc_id(&cell, &path.id)?;
+        Ok(ingest::reprocess(&root, &cell, id, APP_ACTOR)
+            .map_err(ApiError::from)?
+            .into())
+    })
+    .await?;
+    state.embed.schedule_cell(the_cell.name, the_cell.cell);
+    ok(&out)
 }
 
 /// `PATCH /api/v1/cells/{cell}/documents/{id}`: rename a document's display

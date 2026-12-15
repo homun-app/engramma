@@ -1345,6 +1345,107 @@
         }
       }
     },
+    "/api/v1/cells/{cell}/documents/{id}/reprocess": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Rebuild passages from the saved original without fetching a URL",
+        "operationId": "document_reprocess",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReprocessBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reprocessed document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSummaryOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unavailable original, corrected passages or invalid document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cells/{cell}/islands": {
       "get": {
         "tags": [
@@ -5350,6 +5451,10 @@
             "example": "Orion Charter"
           }
         },
+        "additionalProperties": false
+      },
+      "ReprocessBody": {
+        "type": "object",
         "additionalProperties": false
       },
       "RestoreBody": {

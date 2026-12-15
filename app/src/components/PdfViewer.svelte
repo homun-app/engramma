@@ -389,8 +389,8 @@
     height: 100%;
   }
   .box {
-    fill: color-mix(in srgb, var(--blue) 8%, transparent);
-    stroke: color-mix(in srgb, var(--blue) 35%, transparent);
+    fill: transparent;
+    stroke: transparent;
     stroke-width: 0.002;
     cursor: pointer;
     transition: fill 120ms ease, stroke 120ms ease;

@@ -1,4 +1,13 @@
 {
+  "documents.reprocess": "Rielabora",
+  "documents.processing": "Rielaborazione in corso…",
+  "documents.sameCount": "Estrazione aggiornata. Il numero di passaggi è invariato.",
+  "documents.processed": "Estrazione aggiornata. Passaggi da {before} a {after}.",
+  "documents.processFailed": "Rielaborazione non riuscita.",
+  "documents.protected": "Rielaborazione disattivata per proteggere le correzioni manuali.",
+  "documents.extracted": "Testo estratto",
+  "documents.preview": "Anteprima",
+  "documents.edit": "Modifica",
   "documents.fields": "Mostra solo i campi rilevati ({n})",
   "notes.unified": "Cerca in memoria e nei documenti",
   "documents.indexed": "Passaggi disponibili in Ricerca. L’importazione non crea ricordi.",
