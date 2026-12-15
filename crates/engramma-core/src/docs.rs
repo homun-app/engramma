@@ -1540,7 +1540,7 @@ mod tests {
 
     #[test]
     fn document_revision_retires_stale_passages_and_rejects_concurrent_changes() {
-        let dir = tempfile::tempdir().unwrap(/* test */);
+        let dir = tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test */);
         let cell = Cell::create_documents(&dir.path().join("docs.sqlite"),"docs","user@app").unwrap(/* test */);
         let (doc, passage) =
             make_doc_and_passage(dir.path(), &cell, "Test.pdf", None, None, "Old text");
