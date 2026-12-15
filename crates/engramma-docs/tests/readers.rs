@@ -956,3 +956,88 @@ fn invoice_keeps_blank_discount_wrapped_description_and_totals_separate() {
     );
     assert!(passages.iter().any(|p| p.text.contains("255,00")));
 }
+
+#[test]
+fn invoice_centered_heading_and_numbered_bilingual_rows() {
+    let dir = temp_dir();
+    let path = dir.path().join("translated.pdf");
+    let mut stream = String::new();
+    for (x, y, t) in [
+        (150, 740, "Descrizione"),
+        (440, 740, "Importo"),
+        (30, 720, "Assistenza"),
+        (456, 720, "15,00"),
+        (30, 650, "No Products"),
+        (270, 650, "Units"),
+        (390, 650, "Unit Price"),
+        (30, 638, "N. Prodotti"),
+        (270, 638, "Unita"),
+        (390, 638, "Prezzo unitario"),
+        (30, 618, "1"),
+        (48, 618, "Training"),
+        (282, 618, "2"),
+        (408, 618, "35,00"),
+        (48, 606, "online"),
+        (30, 586, "2"),
+        (48, 586, "Setup"),
+        (282, 586, "1"),
+        (408, 586, "80,00"),
+    ] {
+        writeln!(stream,"BT /F1 10 Tf {x} {y} Td ({t}) Tj ET").unwrap(/* test */);
+    }
+    fs::write(&path,build_pdf(None,&[&stream])).unwrap(/* test */);
+    let doc = read(&path,MIME_PDF).unwrap(/* test */);
+    let tables: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Table)
+        .collect();
+    assert_eq!(tables.len(), 2);
+    assert!(tables[0].text.contains("| Assistenza | 15,00 |"));
+    assert!(tables[1].text.contains("Unit Price / Prezzo unitario"));
+    assert!(tables[1].text.contains("| 1 Training online | 2 | 35,00 |"));
+    assert!(tables[1].text.contains("| 2 Setup | 1 | 80,00 |"));
+}
+
+#[test]
+fn utility_period_columns_and_stacked_tax_heading() {
+    let dir = temp_dir();
+    let path = dir.path().join("utility.pdf");
+    let mut stream = String::new();
+    for (x, y, t) in [
+        (420, 707, "Cod."),
+        (510, 707, "Totale"),
+        (30, 700, "Energia"),
+        (170, 700, "dal"),
+        (235, 700, "al"),
+        (310, 700, "Prezzo Unitario"),
+        (420, 693, "IVA"),
+        (510, 693, "Importo"),
+        (30, 680, "Consumo"),
+        (170, 680, "01/01/2026"),
+        (235, 680, "31/01/2026"),
+        (310, 680, "0,25"),
+        (420, 680, "10"),
+        (510, 680, "25,00"),
+        (30, 660, "Rettifica"),
+        (170, 660, "01/02/2026"),
+        (235, 660, "28/02/2026"),
+        (310, 660, "0,30"),
+        (420, 660, "10"),
+    ] {
+        writeln!(stream,"BT /F1 10 Tf {x} {y} Td ({t}) Tj ET").unwrap(/* test */);
+    }
+    fs::write(&path,build_pdf(None,&[&stream])).unwrap(/* test */);
+    let doc = read(&path,MIME_PDF).unwrap(/* test */);
+    let table = doc
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::Table)
+        .expect("period table");
+    assert!(table.text.contains("Cod. IVA | Totale Importo"));
+    assert!(
+        table
+            .text
+            .contains("| Rettifica | 01/02/2026 | 28/02/2026 | 0,30 | 10 |  |")
+    );
+}

@@ -386,6 +386,17 @@ fn form_columns(lines: &[Line]) -> usize {
     count
 }
 
+fn is_invoice_date(s: &str) -> bool {
+    s.len() == 10
+        && s.bytes().enumerate().all(|(i, b)| {
+            if i == 2 || i == 5 {
+                b == b'/'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+}
+
 /// Invoice rows may already have been reordered as columns by XY-cut. Recover
 /// baselines first, then use the header's geometry to leave missing cells blank.
 fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
@@ -395,7 +406,7 @@ fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
     for i in ids {
         if let Some(row) = rows.last_mut() {
             let first = &lines[row[0]];
-            if lines[i].y0 - first.y0 <= first.font_height * 0.4 {
+            if lines[i].y0 - first.y0 <= first.font_height.min(lines[i].font_height) * 0.50 {
                 row.push(i);
                 continue;
             }
@@ -411,21 +422,30 @@ fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
         if r < next || !(2..=16).contains(&header.len()) {
             continue;
         }
-        let headers: Vec<_> = header.iter().map(|&i| &lines[i]).collect();
+        let mut headers: Vec<_> = header.iter().map(|&i| lines[i].clone()).collect();
         let names: Vec<_> = headers.iter().map(|l| l.text.to_lowercase()).collect();
-        let Some(desc) = names.iter().position(|s| {
-            [
-                "descrizion",
-                "description",
-                "articolo",
-                "prodotto",
-                "service",
-                "item",
-                "prestazione",
-            ]
-            .iter()
-            .any(|w| s.starts_with(w))
-        }) else {
+        let period = names.windows(2).any(|w| w[0] == "dal" && w[1] == "al")
+            && names.iter().any(|n| n.starts_with("prezzo unitario"));
+        let desc = if period {
+            0
+        } else if let Some(idx) = names.iter().position(|name| {
+            name.split_whitespace().any(|word| {
+                [
+                    "descrizion",
+                    "description",
+                    "articolo",
+                    "prodott",
+                    "product",
+                    "service",
+                    "item",
+                    "prestazione",
+                ]
+                .iter()
+                .any(|w| word.starts_with(w))
+            })
+        }) {
+            idx
+        } else {
             continue;
         };
         if !names.iter().any(|s| {
@@ -440,6 +460,7 @@ fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
                 "quantit",
                 "q.t",
                 "unit cost",
+                "unit price",
                 "costo",
             ]
             .iter()
@@ -451,37 +472,93 @@ fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
         let mut y = headers[0].y0;
         let mut data: Vec<Vec<String>> = Vec::new();
         let mut used = header.clone();
-        for row in &rows[r + 1..] {
+        let mut start_row = r + 1;
+        // A utility bill can place two stacked labels beside a centred header.
+        if period && r > next && r + 1 < rows.len() {
+            let upper = &rows[r - 1];
+            let lower = &rows[r + 1];
+            let right = headers[headers.len() - 1].x1;
+            if upper.len() == 2
+                && lower.len() == 2
+                && y - lines[upper[0]].y0 < h
+                && lines[lower[0]].y0 - y < h
+                && lines[upper[0]].x0 > right
+                && lines[lower[0]].x0 > right
+                && upper
+                    .iter()
+                    .zip(lower)
+                    .all(|(&a, &b)| (lines[a].x0 - lines[b].x0).abs() < h)
+                && lines[lower[1]].text.eq_ignore_ascii_case("importo")
+            {
+                for (&a, &b) in upper.iter().zip(lower) {
+                    let mut l = lines[a].clone();
+                    l.text = format!("{} {}", l.text, lines[b].text);
+                    headers.push(l);
+                }
+                used.extend(upper);
+                used.extend(lower);
+                start_row += 1;
+            }
+        }
+        // Keep both languages when a translated header shares the same columns.
+        if let Some(other) = rows.get(start_row)
+            && other.len() == headers.len()
+            && lines[other[0]].y0 - y < 1.8 * h
+            && other
+                .iter()
+                .any(|&i| lines[i].text.to_lowercase().starts_with("prezzo unitario"))
+            && names.iter().any(|s| s.starts_with("unit price"))
+            && other
+                .iter()
+                .zip(&headers)
+                .all(|(&i, l)| (lines[i].x1 - l.x1).abs().min((lines[i].x0 - l.x0).abs()) < 2. * h)
+        {
+            for (l, &i) in headers.iter_mut().zip(other) {
+                if l.text != lines[i].text {
+                    l.text.push_str(" / ");
+                    l.text.push_str(&lines[i].text);
+                }
+            }
+            used.extend(other);
+            start_row += 1;
+            y = lines[other[0]].y0;
+        }
+        let mut description_x = headers[desc].x0;
+        for row in &rows[start_row..] {
             let first = &lines[row[0]];
-            if first.y0 - y > 3.2 * h || row.len() > header.len() {
+            if first.y0 - y > 3.2 * h {
                 break;
             }
             let label = first.text.to_lowercase();
-            if [
-                "totale",
-                "total",
-                "subtotal",
-                "subtotale",
-                "iva",
-                "vat",
-                "imponibile",
-                "saldo",
-                "tax",
-                "netto",
-                "amount due",
-            ]
-            .iter()
-            .any(|s| {
-                label == *s
-                    || label
-                        .strip_prefix(s)
-                        .is_some_and(|tail| tail.starts_with([' ', ':']))
-            }) {
+            // A wrapped billing-period description can end with a single
+            // accounting term, without any adjacent amounts.
+            if !(period && row.len() == 1 && !label.contains(' '))
+                && [
+                    "totale",
+                    "total",
+                    "subtotal",
+                    "subtotale",
+                    "iva",
+                    "vat",
+                    "imponibile",
+                    "saldo",
+                    "tax",
+                    "netto",
+                    "amount due",
+                ]
+                .iter()
+                .any(|s| {
+                    label == *s
+                        || label
+                            .strip_prefix(s)
+                            .is_some_and(|tail| tail.starts_with([' ', ':']))
+                })
+            {
                 break;
             }
             if row.len() == 1 {
                 if let Some(last) = data.last_mut()
-                    && (first.x0 - headers[desc].x0).abs() < h
+                    && (first.x0 - description_x).abs() < h
                     && first.y0 - y <= 1.55 * h
                     && !first.text.ends_with(':')
                 {
@@ -491,12 +568,49 @@ fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
                     break;
                 }
             } else {
-                let mut values = vec![String::new(); header.len()];
+                let mut cells: Vec<_> = row.iter().map(|&i| lines[i].clone()).collect();
+                // Some layouts put the line number and product under one heading.
+                if desc == 0
+                    && cells.len() == headers.len() + 1
+                    && cells[0]
+                        .text
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || c == '.')
+                    && cells[1].x1 < headers[1].x0
+                    && cells[1].x0 - cells[0].x1 < 3. * h
+                {
+                    let number = cells.remove(0);
+                    cells[0].text = format!("{} {}", number.text, cells[0].text);
+                }
+                // A start date can touch the preceding description. Only split
+                // a full date at the expected column, followed by another date.
+                if period
+                    && headers[1].text.eq_ignore_ascii_case("dal")
+                    && cells[0].x1 > headers[1].x0
+                    && (cells[1].x0 - headers[2].x0).abs() < h
+                    && is_invoice_date(&cells[1].text)
+                    && let Some((title, date)) = cells[0].text.rsplit_once(' ')
+                    && is_invoice_date(date)
+                {
+                    let mut from = headers[1].clone();
+                    from.text = date.to_string();
+                    cells[0].text = title.to_string();
+                    cells.insert(1, from);
+                }
+                if cells.len() > headers.len() {
+                    break;
+                }
+                let mut values = vec![String::new(); headers.len()];
                 let mut start = 0;
-                for (pos, &i) in row.iter().enumerate() {
-                    let line = &lines[i];
-                    let end = header.len() - (row.len() - pos);
+                for (pos, line) in cells.iter().enumerate() {
+                    let end = headers.len() - (cells.len() - pos);
                     let distance = |j: usize| {
+                        if j == desc
+                            && (j == 0 || line.x0 >= headers[j - 1].x1)
+                            && headers.get(j + 1).is_none_or(|next| line.x1 <= next.x0 + h)
+                        {
+                            return 0.;
+                        }
                         (line.x0 - headers[j].x0)
                             .abs()
                             .min((line.x1 - headers[j].x1).abs())
@@ -509,10 +623,13 @@ fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
                     if distance(col) > 4. * h {
                         break;
                     }
+                    if col == desc {
+                        description_x = line.x0;
+                    }
                     values[col] = line.text.clone();
                     start = col + 1;
                 }
-                if values.iter().filter(|v| !v.is_empty()).count() != row.len()
+                if values.iter().filter(|v| !v.is_empty()).count() != cells.len()
                     || values[desc].is_empty()
                     || !values
                         .iter()
@@ -551,7 +668,7 @@ fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
             text.push_str(" |");
         };
         push(headers.iter().map(|l| l.text.as_str()).collect());
-        push(vec!["---"; header.len()]);
+        push(vec!["---"; headers.len()]);
         for row in &data {
             push(row.iter().map(String::as_str).collect());
         }
