@@ -5021,7 +5021,7 @@ fn a_broken_model_folder_is_named_in_warnings() {
 
 /// The sixteen person-only routes: the nine writes plus the seven document
 /// routes (stage 1 / v077b: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 16] = [
+const ONLY_THE_PERSON: [(&str, &str); 17] = [
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
@@ -5036,6 +5036,7 @@ const ONLY_THE_PERSON: [(&str, &str); 16] = [
     ("GET", "/api/v1/cells/{cell}/documents/{id}"),
     ("PATCH", "/api/v1/cells/{cell}/documents/{id}"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}/original"),
+    ("POST", "/api/v1/cells/{cell}/documents/{id}/reprocess"),
     ("DELETE", "/api/v1/cells/{cell}/documents/{id}"),
     ("PUT", "/api/v1/cells/{cell}/documents/{id}/passages/{pid}"),
 ];
@@ -5459,6 +5460,16 @@ fn serve_documents_post_file_and_url_original_sandbox_search_and_delete() {
     let file_doc_id = up_json["id"].as_str().unwrap(/* t */).to_string();
     let file_hash = up_json["hash"].as_str().unwrap(/* t */).to_string();
 
+    let reread = format!("/api/v1/cells/docs/documents/{file_doc_id}/reprocess");
+    let detail_path = format!("/api/v1/cells/docs/documents/{file_doc_id}");
+    let before = app.get(&detail_path).json();
+    for _ in 0..2 {
+        let result = app.write(&reread, "{}");
+        assert_eq!(result.status, 200, "{}", result.body);
+        assert_eq!(result.json()["id"], file_doc_id);
+        assert_eq!(app.get(&detail_path).json()["passages"], before["passages"]);
+    }
+
     // Capabilities now report the newly created `docs` cell.
     let caps = app.get("/api/v1/capabilities").json();
     assert_eq!(caps["documents_cells"], serde_json::json!(["docs"]));
@@ -5493,6 +5504,13 @@ fn serve_documents_post_file_and_url_original_sandbox_search_and_delete() {
     assert_eq!(url_json["added_from"], "url", "{url_json}");
     assert_eq!(url_json["title"], "Wartungshandbuch Orion", "{url_json}");
     let url_doc_id = url_json["id"].as_str().unwrap(/* t */).to_string();
+
+    // The local HTTP server has stopped. Reprocessing uses the saved snapshot.
+    let cached = app.write(
+        &format!("/api/v1/cells/docs/documents/{url_doc_id}/reprocess"),
+        "{}",
+    );
+    assert_eq!(cached.status, 200, "{}", cached.body);
 
     // 4. GET list and detail on `docs`; unknown cell stays 404.
     let listed = app.get("/api/v1/cells/docs/documents");
@@ -5542,6 +5560,20 @@ fn serve_documents_post_file_and_url_original_sandbox_search_and_delete() {
             && h["cell"] == "docs"
             && h["cite"]["document_id"] == url_doc_id),
         "{de_search}"
+    );
+
+    // A person's corrections block replacement even when the API is called directly.
+    let pid = before["passages"][0]["id"].as_str().unwrap(/* test */);
+    let corrected = app.put(
+        &format!("{detail_path}/passages/{pid}"),
+        r#"{"body":"Manually verified text"}"#,
+    );
+    assert_eq!(corrected.status, 200, "{}", corrected.body);
+    let guarded = app.write(&reread, "{}");
+    assert_eq!(guarded.status, 400, "{}", guarded.body);
+    assert_eq!(
+        app.get(&detail_path).json()["passages"][0]["text"],
+        "Manually verified text"
     );
 
     // 6. DELETE forgets the document, its passages, and its unreferenced blob.

@@ -361,8 +361,8 @@ mod tests {
                 .iter()
                 .filter(|(_, _, class)| matches!(class, Class::Person))
                 .count(),
-            16,
-            "the nine memory/grants writes plus the seven document routes"
+            17,
+            "the nine memory/grants writes plus the eight document routes"
         );
         assert_eq!(
             Class::Person.as_str(),

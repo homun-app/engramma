@@ -88,12 +88,30 @@
 
   const originalUrl = $derived(detail ? docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }) : '');
   let filterText = $state('');
+  let processing = $state(false);
+  let processMessage = $state('');
+  let processError = $state('');
+  let editMode = $state(false);
+  const protectedEdits = $derived(detail?.passages.some((p) => p.corrected));
+  let onlyFields = $state(false);
+  const fields = $derived(detail?.passages.filter(isField).length ?? 0);
+  function isField(p: PassageOut): boolean {
+    return p.anchor?.primary.locator?.startsWith('field:') === true && p.anchor.primary.page != null;
+  }
+  function fieldParts(p: PassageOut): { key: string; value: string } | null {
+    if (!isField(p)) return null;
+    const split = p.text.indexOf(': ');
+    if (split <= 0 || !p.text.slice(split + 2).trim()) return null;
+    return { key: p.text.slice(0, split), value: p.text.slice(split + 2) };
+  }
   const needle = $derived(filterText.trim().toLocaleLowerCase());
   const isWeb = $derived(detail?.document.kind === 'html');
   function matches(p: PassageOut): boolean {
+    if (onlyFields && !isField(p)) return false;
     return !needle || [p.section, p.text].some((s) => s?.toLocaleLowerCase().includes(needle));
   }
   const isPdf = $derived(detail?.document.mime === 'application/pdf');
+  const preview = $derived(isPdf && fields > 0 && !editMode);
   const pageBoxes = $derived(detail ? boxesForPage(detail.passages, currentPage) : []);
 
   function parsePageParam(raw: string | undefined): number | null {
@@ -122,6 +140,7 @@
     missing = null;
     if (!preserveSelection) {
       filterText = '';
+      onlyFields = false;
       askingForget = false;
       forgetError = null;
     }
@@ -156,6 +175,9 @@
   $effect(() => {
     void id;
     void cell;
+    processing = false;
+    processMessage = processError = '';
+    editMode = false;
     renamingTitle = false;
     renameError = null;
     editingPassageId = null;
@@ -212,6 +234,11 @@
   }
 
   function selectFromPdf(passageId: string): void {
+    const passage = detail?.passages.find((p) => p.id === passageId);
+    if (passage && !matches(passage)) {
+      if (!isField(passage)) onlyFields = false;
+      if (!matches(passage)) filterText = '';
+    }
     activePassageId = passageId;
     syncAddress(currentPage, passageId);
     void scrollPassageIntoView(passageId);
@@ -395,6 +422,29 @@
 
   // --- Forget document ------------------------------------------------------
 
+  async function reprocess(): Promise<void> {
+    if (!detail || processing || protectedEdits) return;
+    const request = requests.begin('reprocess');
+    const before = detail.passages.length;
+    processing = true;
+    processMessage = processError = '';
+    try {
+      const updated = await api.send('POST', docsCellPath(cell, paths.documentReprocess, { id: detail.document.id }), {}, { signal: request.signal, timeoutMs: 180000 });
+      if (request.signal.aborted) return;
+      historyPassageId = activePassageId = null;
+      editMode = false;
+      syncAddress(1, null);
+      await readDocument();
+      if (!request.signal.aborted) processMessage = before === updated.passages
+        ? t('documents.sameCount')
+        : t('documents.processed', { before, after: updated.passages });
+    } catch (error) {
+      if (!request.signal.aborted) processError = t('documents.processFailed') + (error instanceof Error ? ' ' + error.message : '');
+    } finally {
+      if (!request.signal.aborted) processing = false;
+    }
+  }
+
   async function confirmForget(): Promise<void> {
     if (!detail || forgetting) return;
     forgetting = true;
@@ -420,10 +470,15 @@
 <nav class="crumb-bar" aria-label={t('documents.viewer.all')}>
   <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
   {#if detail}
+    {#if detail.document.original_present}
+      <button type="button" class="button" disabled={processing || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
+        {processing ? t('documents.processing') : t('documents.reprocess')}
+      </button>
+    {/if}
     <button
       type="button"
       class="button-quiet"
-      disabled={askingForget || forgetting}
+      disabled={processing || askingForget || forgetting}
       onclick={() => {
         askingForget = true;
         forgetError = null;
@@ -499,6 +554,7 @@
           class="icon-btn"
           aria-label={t('documents.viewer.rename.ask')}
           title={t('documents.viewer.rename.ask')}
+          disabled={processing}
           bind:this={renameBtn}
           onclick={() => void startRename()}
         >
@@ -526,6 +582,9 @@
     {#if detail.passages.length}
       <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
     {/if}
+    {#if protectedEdits}<p class="availability">{t('documents.protected')}</p>{/if}
+    {#if processMessage}<p role="status">{processMessage}</p>{/if}
+    {#if processError}<p class="failed" role="alert">{processError}</p>{/if}
   </header>
 
   {#if askingForget}
@@ -562,7 +621,7 @@
     </section>
   {/if}
 
-  <div class="viewer-grid">
+  <div class="viewer-grid" inert={processing}>
     <section class="pane original-pane" aria-label={t('documents.viewer.original')}>
       <h3>{isWeb ? t('documents.reader') : t('documents.viewer.original')}</h3>
       {#if isWeb}
@@ -601,17 +660,32 @@
     </section>
 
     <section class="pane passages-pane" aria-label={t('documents.viewer.passages')}>
-      <h3>{t('documents.viewer.passages')}</h3>
+      {#if isPdf && fields > 0}
+        <div class="mode-bar">
+          <h3>{t('documents.extracted')}</h3>
+          <button type="button" class="button-quiet" aria-pressed={preview} disabled={!!editingPassageId || !!historyPassageId} onclick={() => (editMode = false)}>{t('documents.preview')}</button>
+          <button type="button" class="button-quiet" aria-pressed={editMode} onclick={() => (editMode = true)}>{t('documents.edit')}</button>
+        </div>
+      {:else}
+        <h3>{t('documents.viewer.passages')}</h3>
+      {/if}
       {#if detail.passages.length === 0}
         <p class="no-passages">{t('documents.viewer.passages.empty')}</p>
       {:else}
+        {#if fields > 0}
+          <label class="fields-filter">
+            <input type="checkbox" bind:checked={onlyFields} disabled={editingPassageId !== null} />
+            {t('documents.fields', { n: fields })}
+          </label>
+        {/if}
         <input type="search" aria-label={t('documents.find')} placeholder={t('documents.find')} bind:value={filterText} disabled={editingPassageId !== null} />
         {#if needle && !detail.passages.some(matches)}
           <p role="status">{t('documents.none')}</p>
         {/if}
-        <ol class="passages" bind:this={passageList}>
+        <ol class="passages" class:preview bind:this={passageList}>
           {#each detail.passages as passage, idx (passage.id)}
             {@const loc = anchorLocation(passage.anchor)}
+            {@const field = fieldParts(passage)}
             {@const isSelected = activePassageId === passage.id}
             {@const isEditing = editingPassageId === passage.id}
             {@const isHistoryOpen = historyPassageId === passage.id}
@@ -623,7 +697,7 @@
                   aria-current={isSelected ? 'true' : undefined}
                   onclick={() => selectPassage(passage)}
                 >
-                  <div class="passage-meta">
+                  <div class="passage-meta" hidden={preview}>
                     {#if isWeb}
                       <span class="loc">{t('documents.number', { n: idx + 1 })}</span>
                     {:else if loc}
@@ -635,7 +709,14 @@
                   </div>
                   {#if !isEditing}
                     <div class="passage-body" dir="auto">
-                      <Markdown source={passage.text} level={4} />
+                      {#if field}
+                        <div class="field-pair">
+                          <span class="field-key" dir="auto">{field.key}</span>
+                          <strong dir="auto">{field.value}</strong>
+                        </div>
+                      {:else}
+                        <Markdown source={passage.text} level={4} />
+                      {/if}
                     </div>
                   {/if}
                 </button>
@@ -680,7 +761,7 @@
                     </div>
                   </div>
                 {:else}
-                  <div class="passage-footer">
+                  <div class="passage-footer" hidden={preview}>
                     <div class="passage-badges">
                       {#if passage.corrected}
                         <span class="corrected-label">{t('documents.viewer.correctedByYou')}</span>
@@ -748,6 +829,7 @@
     flex-wrap: wrap;
   }
   .back {
+    margin-right: auto;
     color: var(--link);
     text-decoration: none;
     font-size: 13px;
@@ -976,6 +1058,41 @@
   }
   .sec {
     overflow-wrap: anywhere;
+  }
+  .mode-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .mode-bar h3 { margin-right: auto; }
+  .mode-bar [aria-pressed="true"] { background: var(--accent-soft); color: var(--link); }
+  .preview { gap: 0; background: var(--surface); padding: 8px; }
+  .preview .passage-card { border: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
+  .preview .passage-btn { padding: 10px 12px; }
+  .preview .passage-body { width: 100%; }
+  .preview .field-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; }
+  .preview .field-pair strong { text-align: end; }
+  .preview [hidden] { display: none; }
+  .fields-filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .field-pair {
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .field-key {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .field-pair strong {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
   }
   .passage-body {
     min-width: 0;

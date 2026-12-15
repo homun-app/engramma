@@ -1263,6 +1263,7 @@ const WRITES: &[&str] = &[
     "put_note",
     // v0.6.21 (F3): the lot — a write, `put_note`'s contract
     "put_notes",
+    "put_document_revision",
     "patch_note",
     "set_status",
     "supersede",

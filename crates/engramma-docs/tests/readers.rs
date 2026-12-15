@@ -203,7 +203,7 @@ BT /F1 11 Tf 72 680 Td (Either party may terminate with thirty days notice.) Tj 
 
     assert_eq!(detect_mime(&path).unwrap(/* t */), MIME_PDF);
     let doc = read(&path, MIME_PDF).unwrap(/* t */);
-    assert_eq!(doc.reader, "pdf-text@2");
+    assert_eq!(doc.reader, "pdf-text@3");
     assert_eq!(doc.title.as_deref(), Some("Orion Service Agreement"));
     assert_eq!(doc.pages, Some(2));
     assert!(doc.pages_without_text.is_empty());
@@ -878,4 +878,43 @@ fn html_preserves_visual_word_breaks() {
         text.contains("team. On your computer. Offline.") && text.contains("First Second"),
         "{text}"
     );
+}
+
+#[test]
+fn clipped_form_ignores_overflow_and_keeps_each_pair_with_its_own_box() {
+    let dir = temp_dir();
+    let path = dir.path().join("fields.pdf");
+    // Interleaved drawing order. The middle column is blank. The overflow
+    // below the header shares a baseline with the actual value.
+    let stream = "q 50 710 70 12 re W n BT /F1 10 Tf 52 713 Td (Office:) Tj ET Q
+q 120 710 70 12 re W n BT /F1 10 Tf 122 713 Td (Optional:) Tj ET Q
+q 190 710 70 12 re W n BT /F1 10 Tf 192 713 Td (Reference) Tj 0 -12 Td (HIDDEN) Tj ET Q
+q 190 698 70 12 re W n BT /F2 10 Tf 192 701 Td (XY123) Tj ET Q
+q 50 698 70 12 re W n BT /F2 10 Tf 52 701 Td (North) Tj ET Q
+q 50 686 210 12 re W n BT /F1 10 Tf 52 689 Td (Owner: Example) Tj ET Q
+BT /F1 10 Tf 52 660 Td (Visible below clips) Tj ET";
+    fs::write(&path, build_pdf(None, &[stream])).unwrap(/* t */);
+    let doc = read(&path, MIME_PDF).unwrap(/* t */);
+    let passages = chunk(&doc, 300);
+    assert!(!passages.iter().any(|p| p.text.contains("HIDDEN")));
+    assert!(
+        passages
+            .iter()
+            .any(|p| p.text.contains("Visible below clips"))
+    );
+    for expected in ["Reference: XY123", "Office: North", "Owner: Example"] {
+        let p = passages
+            .iter()
+            .find(|p| p.text == expected)
+            .unwrap_or_else(|| panic!("missing {expected}: {passages:?}"));
+        assert_eq!(p.anchors.len(), 1);
+        assert!(
+            p.anchor
+                .locator
+                .as_deref()
+                .is_some_and(|s| s.starts_with("field:"))
+        );
+        assert!(p.anchor.bbox.is_some());
+    }
+    assert!(!passages.iter().any(|p| p.text.contains("Optional: XY123")));
 }

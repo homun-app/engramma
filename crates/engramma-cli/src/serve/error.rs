@@ -741,7 +741,7 @@ mod tests {
             "every operation was walked: the rows of the table, the way in and the mint"
         );
         assert_eq!(
-            refusals, 169,
+            refusals, 174,
             "every refusal the annotations declare — to recount: the 4xx and \
              5xx `(status = …)` of the seven files of routes"
         );

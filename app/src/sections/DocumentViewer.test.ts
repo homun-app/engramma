@@ -243,6 +243,19 @@ describe('the Document Viewer', () => {
     const widthAt100 = pdfRenderWidths[pdfRenderWidths.length - 1]!;
 
     await fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    const viewport = sheet.parentElement!;
+    const box = sheet.querySelector<SVGRectElement>('rect')!;
+    box.setPointerCapture = vi.fn();
+    const pointer = { pointerId: 7, isPrimary: true, pointerType: 'mouse', button: 0 };
+    await fireEvent.pointerDown(box, { ...pointer, clientX: 120, clientY: 100 });
+    await fireEvent.pointerMove(box, { ...pointer, clientX: 118, clientY: 99 });
+    expect(viewport.scrollLeft).toBe(0);
+    await fireEvent.pointerMove(box, { ...pointer, clientX: 70, clientY: 60 });
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([50, 40]);
+    await fireEvent.pointerCancel(box, pointer);
+    await fireEvent.pointerMove(box, { ...pointer, clientX: 30, clientY: 20 });
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([50, 40]);
+    expect(viewport.classList.contains('dragging')).toBe(false);
     expect(sheet.dataset.zoom).toBe('125');
     expect(fitBtn.getAttribute('aria-pressed')).toBe('false');
     await waitFor(() => expect(pdfRenderWidths[pdfRenderWidths.length - 1]!).toBeGreaterThan(widthAt100));
@@ -431,6 +444,52 @@ describe('the Document Viewer', () => {
     };
     return current;
   }
+
+  it('reprocesses the saved original, refreshes the preview and protects edits', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), () => structuredClone(doc.current)],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [docsCellPath('docs', paths.documentReprocess, { id }), () => {
+        const first = (doc.current.passages as Record<string, unknown>[])[0]!;
+        first.text = 'Updated extraction';
+        first.corrected = true;
+        return doc.current.document as Record<string, unknown>;
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Reprocess' }));
+    expect(await screen.findByText('Updated extraction')).toBeTruthy();
+    expect((await screen.findByRole('button', { name: 'Reprocess' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('separates PDF labels and values, keeping the value intact and the other passages accessible', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const passages = doc.current.passages as { text: string; anchor: { primary: { locator: string } } }[];
+    passages[0]!.text = 'Reference: X: 123';
+    passages[0]!.anchor.primary.locator = 'field:0';
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), doc.current],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    const toggle = await screen.findByRole('checkbox', { name: 'Show detected fields only (1)' });
+    expect(screen.queryByRole('button', { name: 'Correct passage 1' })).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('button', { name: 'Correct passage 1' })).toBeTruthy();
+    expect(screen.getByText('Reference')).toBeTruthy();
+    expect(screen.getByText('X: 123').tagName).toBe('STRONG');
+    await fireEvent.click(toggle);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    await fireEvent.click(toggle);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
 
   it('corrects a passage in place: the editor opens with the focus and the original lit, Esc cancels, saving marks it «Corrected by you»', async () => {
     comeIn();

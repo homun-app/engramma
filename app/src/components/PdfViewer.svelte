@@ -219,6 +219,37 @@
     zoomIndex = FIT_WIDTH_INDEX;
   }
 
+  let pan: { id: number; x: number; y: number; left: number; top: number } | null = null;
+  let dragging = $state(false);
+  let dragged = false;
+
+  function startPan(event: PointerEvent): void {
+    // Let the browser handle touch scrolling and pinch gestures.
+    if (!event.isPrimary || event.button !== 0) return;
+    dragged = false;
+    const view = viewportEl;
+    if (event.pointerType === 'touch' || !view || zoomPct <= 100 || !(event.target instanceof Element)) return;
+    // Capture on the original target so a stationary click still selects a box.
+    event.target.setPointerCapture(event.pointerId);
+    pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: view.scrollLeft, top: view.scrollTop };
+  }
+
+  function movePan(event: PointerEvent): void {
+    if (!pan || pan.id !== event.pointerId || !viewportEl) return;
+    const dx = event.clientX - pan.x;
+    const dy = event.clientY - pan.y;
+    if (!dragging && Math.hypot(dx, dy) < 5) return;
+    dragging = dragged = true;
+    viewportEl.scrollLeft = pan.left - dx;
+    viewportEl.scrollTop = pan.top - dy;
+  }
+
+  function endPan(event: PointerEvent): void {
+    if (pan?.id !== event.pointerId) return;
+    pan = null;
+    dragging = false;
+  }
+
   function boxKey(event: KeyboardEvent, passageId: string): void {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -271,8 +302,15 @@
     <p class="pdf-note" role="status">{t('documents.viewer.pdfLoading')}</p>
   {/if}
 
-  <div class="viewport" bind:this={viewportEl}>
-    <div class="sheet" data-page={clampedPage} data-zoom={zoomPct}>
+  <div class="viewport" class:zoomed={zoomPct > 100} class:dragging bind:this={viewportEl}>
+    <div class="sheet" data-page={clampedPage} data-zoom={zoomPct}
+      role="presentation"
+      onpointerdown={startPan}
+      onpointermove={movePan}
+      onpointerup={endPan}
+      onpointercancel={endPan}
+      onlostpointercapture={endPan}
+    >
       <canvas class="page-canvas" bind:this={canvas}></canvas>
       <svg
         class="overlay"
@@ -293,7 +331,9 @@
             role="button"
             tabindex="0"
             aria-label={t('documents.viewer.selectPassage', { n: box.order + 1 })}
-            onclick={() => onSelectPassage(box.passageId)}
+            onclick={(event) => {
+              if (!dragged || event.detail === 0) onSelectPassage(box.passageId);
+            }}
             onkeydown={(event) => boxKey(event, box.passageId)}
           />
         {/each}
@@ -351,6 +391,12 @@
     border-radius: var(--radius);
     background: var(--surface);
   }
+  .viewport.zoomed {
+    max-height: 72vh;
+    user-select: none;
+  }
+  .zoomed .sheet, .zoomed .box { cursor: grab; }
+  .dragging .sheet, .dragging .box { cursor: grabbing; }
   .sheet {
     position: relative;
     width: 100%;
@@ -389,8 +435,8 @@
     height: 100%;
   }
   .box {
-    fill: color-mix(in srgb, var(--blue) 8%, transparent);
-    stroke: color-mix(in srgb, var(--blue) 35%, transparent);
+    fill: transparent;
+    stroke: transparent;
     stroke-width: 0.002;
     cursor: pointer;
     transition: fill 120ms ease, stroke 120ms ease;

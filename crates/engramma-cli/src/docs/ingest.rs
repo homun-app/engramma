@@ -399,6 +399,7 @@ fn ingest_from_disk(
 
     // 5. Build `document` + all `passage` notes and commit in ONE `put_notes`.
     let notes = build_document_and_passages(
+        engramma_core::id::new_ulid().map_err(CliError::from)?,
         &title,
         full_title.as_deref(),
         source,
@@ -481,8 +482,99 @@ pub fn embed_docs_cell(
     Ok(report.map(|r| (r.done, r.remaining)))
 }
 
+/// Reread only the stored bytes. Keep unchanged passage IDs and retire stale
+/// passages in the same transaction that publishes the replacement index.
+pub(crate) fn reprocess(
+    root: &Path,
+    cell: &Cell,
+    id: Ulid,
+    actor: &str,
+) -> Result<DocumentSummary, CliError> {
+    let doc = cell.get(&id)?;
+    if doc.note_type != NoteType::Document || doc.status != Status::Active {
+        return Err(CliError::usage("expected an active document"));
+    }
+    let old = cell.passages_of_document(&doc)?;
+    if old.iter().any(is_corrected) {
+        return Err(CliError::usage("document has manual corrections"));
+    }
+    let meta = document_summary(root, &doc, old.len());
+    if !meta.original_present {
+        return Err(CliError::usage("original unavailable"));
+    }
+    let path = blob_path(root, &meta.hash);
+    let (hash, size) = hash_file(&path).map_err(blob_error_to_cli)?;
+    if hash != meta.hash || size != meta.size {
+        return Err(CliError::usage("original integrity check failed"));
+    }
+    let read =
+        read_isolated(&path, &meta.mime, ReadLimits::default()).map_err(read_error_to_cli)?;
+    let tok = load_standalone_tokenizer(root);
+    let drafts = chunk_with(&read, DEFAULT_MAX_TOKENS, |s: &str| {
+        tok.as_ref()
+            .map_or_else(|| engramma_docs::estimate_tokens(s), |t| t.count(s))
+    });
+    if drafts.is_empty() && !old.is_empty() {
+        return Err(CliError::usage(
+            "no text extracted; existing passages retained",
+        ));
+    }
+    let mut fresh = build_document_and_passages(
+        id,
+        &meta.title,
+        meta.full_title.as_deref(),
+        &meta.source,
+        &meta.added_from,
+        &meta.mime,
+        &blobs::BlobRef { hash, size },
+        &read,
+        &drafts,
+    )?
+    .into_iter();
+    let generated = fresh
+        .next()
+        .ok_or_else(|| CliError::internal("missing document"))?;
+    let mut revised = doc.clone();
+    revised.body = generated.body;
+    revised.lang = generated.lang;
+    let derived = |k: &str| matches!(k, "x-reader" | "x-pages-without-text" | "x-blob");
+    revised.extensions.retain(|(k, _)| !derived(k));
+    revised
+        .extensions
+        .extend(generated.extensions.into_iter().filter(|(k, _)| derived(k)));
+    let mut batch = Vec::new();
+    for (i, p) in fresh.enumerate() {
+        if old.get(i).is_some_and(|o| {
+            parse_anchor_meta(o) == parse_anchor_meta(&p)
+                && parse_section(o) == parse_section(&p)
+                && strip_relations_section(&o.body) == strip_relations_section(&p.body)
+        }) {
+            continue;
+        }
+        batch.push(p);
+        if let Some(o) = old.get(i) {
+            batch.push(o.clone());
+        }
+    }
+    batch.extend(old.iter().skip(drafts.len()).cloned());
+    let previous: HashSet<_> = old.iter().map(|o| o.id).collect();
+    for note in &mut batch {
+        if previous.contains(&note.id) {
+            note.status = Status::Deleted;
+            note.updated_at = generated.updated_at;
+        }
+    }
+    if !batch.is_empty() || revised.to_json() != doc.to_json() {
+        revised.updated_at = generated.updated_at;
+        batch.push(revised.clone());
+        cell.put_document_revision(&doc, &old, &batch, actor)?;
+    }
+    Ok(document_summary(root, &revised, drafts.len()))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_document_and_passages(
+    doc_id: Ulid,
     title: &str,
     full_title: Option<&str>,
     source: &str,
@@ -494,7 +586,7 @@ fn build_document_and_passages(
 ) -> Result<Vec<Note>, CliError> {
     let now_dt = OffsetDateTime::now_utc();
     let now = At(now_dt.replace_nanosecond(0).unwrap_or(now_dt));
-    let doc_id = engramma_core::id::new_ulid().map_err(CliError::from)?;
+
     let lang = read_doc.lang.as_deref().and_then(|l| Lang::parse(l).ok());
 
     let mut blob_fields = vec![
