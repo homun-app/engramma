@@ -88,7 +88,7 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
 
 ## Status — a developer preview
 
-**Version `0.7.7-beta.3`.** A developer preview of the CLI, the MCP
+**Version `0.7.7-beta.4`.** A developer preview of the CLI, the MCP
 server and the app. The engine is stable enough to trust with real notes: the
 [data promise](#the-data-promise) is written down line by line, each line
 with the test that proves it.
@@ -120,7 +120,7 @@ that downloads the versioned release installer, runs it, then starts
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.3/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.4/engramma-cli-installer.sh | sh
 engramma setup
 ```
 
@@ -134,7 +134,7 @@ keeping; you decide with `engramma proposals` or on the local page
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.3/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.4/engramma-cli-installer.sh | sh
 ```
 
 This command installs **only** the `engramma` binary; run `engramma setup`
@@ -162,7 +162,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.7.8 is out (you have 0.7.7-beta.3) — run: engramma self update
+engramma 0.7.8 is out (you have 0.7.7-beta.4) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
