@@ -12,6 +12,11 @@ scripts/check-macos.sh --check
 [[ $(node -v) == "v$(cat app/.nvmrc)" ]] || fail "Use Node from app/.nvmrc"
 [[ $(dist --version) == "cargo-dist 0.34.0" ]] || fail "Expected cargo-dist 0.34.0"
 [[ $(awk '/^## \[[0-9]/ {print $2; exit}' CHANGELOG.md) == "[${tag#v}]" ]] || fail "Check the changelog"
+# Catch missing updater metadata before staging a draft or pushing a tag.
+rules=$(awk '/^pub const DERIVED_RULES: u32 = / { sub(/;$/, "", $NF); print $NF }' crates/engramma-core/src/cell/material.rs)
+[[ "$rules" =~ ^[0-9]+$ ]] || fail "Cannot determine sync rules"
+declared=$(awk '/^## \[[0-9]/ { section++ } section == 1 && /^sync-rules:/ { print }' CHANGELOG.md)
+[[ "$declared" == "sync-rules: $rules" ]] || fail "Expected sync-rules: $rules in the current release notes"
 swift scripts/release/sign-macos.swift public | cmp - scripts/release/macos.pem
 export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2
 folder="$CARGO_TARGET_DIR/mac-releases/$tag/$sha"
