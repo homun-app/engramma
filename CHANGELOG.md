@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.7-beta.2] - 2026-12-15
+
 ### Changed
 
 - Search notes and documents directly from Memory, or filter the passages of
@@ -16,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - New imports keep aligned labels and numeric values together in compact PDF
   forms and preserve more word boundaries on web pages. Existing documents
   and manual corrections remain unchanged.
+
+sync-rules: 14
 
 ## [0.7.7-beta.1] - 2026-12-14
 
