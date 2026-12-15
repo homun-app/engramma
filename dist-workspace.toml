@@ -4,7 +4,7 @@
 # its own Cargo.toml (libraries, the Node addon, the bench). The
 # generated workflow is `.github/workflows/release.yml`, committed as
 # `dist generate` writes it: hand edits go through this file and
-# `dist generate`, never into the yaml — with ONE exception, below.
+# `dist generate`, never into the yaml — with the release handoff described below.
 [workspace]
 members = ["cargo:."]
 
@@ -20,12 +20,7 @@ ci = "github"
 installers = ["shell"]
 # Target platforms to build apps for (Rust target-triple syntax).
 #
-# Windows and macOS Intel are NOT here on purpose: their ci.yml jobs
-# (`clippy-exotic`, `test-exotic` on macos-15-intel and windows-latest)
-# are non-blocking and only run on the weekly schedule — the engine does
-# not compile on Windows yet (Unix-only APIs in engramma-sync and
-# engramma-mcp). They enter this list when their ci.yml jobs turn green
-# AND blocking.
+# Only Apple Silicon and the two Linux architectures ship today.
 targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 # Where to host releases
 hosting = "github"
@@ -33,12 +28,11 @@ hosting = "github"
 github-repository = "homun-app/engramma"
 # The checksum of every artifact
 checksum = "sha256"
-# Signed provenance from GitHub's own attestation service: no secrets of
-# ours in the repo, artifact attestations on every release file
+# Actions attests Linux archives. The Mac signs its own release statement.
 github-attestations = true
 # The default (the binary lands in cargo's bin, next to `cargo install`)
 install-path = "CARGO_HOME"
-# Plan on every PR. Only tags allocate the three packaging runners.
+# Plan on every PR. Only tags allocate the two Linux packaging runners.
 pr-run-mode = "plan"
 # v0.7.1: the steps that build the interface of the app (`app/`) before
 # the release build — build.rs of engramma-cli bakes `app/dist/` into the
@@ -46,8 +40,8 @@ pr-run-mode = "plan"
 # `.github/workflows/`; `dist generate` renders the steps of that file
 # into release.yml (never edited by hand). A list of GitHub steps.
 github-build-setup = "../build-setup.yml"
-# Keep paths-ignore on pull_request in release.yml when regenerating CI.
-# The generated workflow checks pr_run_mode before building artifacts.
+# Preserve paths-ignore, the Linux-only matrix, verified Mac input and
+# draft publication in release.yml on upgrades. See docs/macos-release.md.
 allow-dirty = ["ci"]
 
 # The arm64 Linux target builds on the NATIVE arm runner, not in cross.
