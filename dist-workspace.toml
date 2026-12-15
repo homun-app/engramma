@@ -38,30 +38,16 @@ checksum = "sha256"
 github-attestations = true
 # The default (the binary lands in cargo's bin, next to `cargo install`)
 install-path = "CARGO_HOME"
-# On the release pull request the workflow builds EVERYTHING and uploads
-# the artifacts to the run, without publishing anything: the proof of the
-# three targets rides the release PR itself (other PRs: see the second
-# hand edit below)
-pr-run-mode = "upload"
+# Plan on every PR. Only tags allocate the three packaging runners.
+pr-run-mode = "plan"
 # v0.7.1: the steps that build the interface of the app (`app/`) before
 # the release build — build.rs of engramma-cli bakes `app/dist/` into the
 # binary, so the release carries the interface. The path is relative to
 # `.github/workflows/`; `dist generate` renders the steps of that file
 # into release.yml (never edited by hand). A list of GitHub steps.
 github-build-setup = "../build-setup.yml"
-# The two hand edits of release.yml — dist has no setting for either, so
-# "ci" is allowed dirty and dist no longer rewrites or checks the yaml:
-# 1. `paths-ignore` under `pull_request` (docs/** and the .md files at
-#    the root, the same list as ci.yml), so a pull request of docs alone
-#    does not build the three targets;
-# 2. (v0.7.6) the `if:` of `build-local-artifacts` ends with
-#    `&& (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))`:
-#    an ordinary pull request runs `plan` alone, and only the release PR
-#    builds the three targets — the same rule as the full matrix of ci.yml.
-#    pr-run-mode = "plan" would do it for EVERY pull request, the release
-#    PR included, and lose the proof above.
-# On an upgrade of cargo-dist: take this line out, run `dist generate`,
-# put both edits back, put this line back.
+# Keep paths-ignore on pull_request in release.yml when regenerating CI.
+# The generated workflow checks pr_run_mode before building artifacts.
 allow-dirty = ["ci"]
 
 # The arm64 Linux target builds on the NATIVE arm runner, not in cross.

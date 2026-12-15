@@ -31,16 +31,9 @@
 # (scripts/caccia.sh) keeps RANDOM seeds: the search is its job, not the
 # gate's.
 #
-# The blocking matrix is what Engramma ships on: Linux arm64 (the gate that
-# scripts/linux.sh ran in Docker), macOS arm64, Linux x86_64, and the JS
-# contract on two of them. `macos-15-intel` and `windows-latest` are
-# exploratory (continue-on-error): what falls there and why is written in
-# REPORT.md, and the engine is not corrected for them in a phase that does
-# not touch it. On push they only queue and cancel — they cancelled whole
-# green runs in v0.6.15/16 — so they run only on the weekly schedule and on
-# workflow_dispatch. The x86_64 runner is the slowest of the three: the
-# `warm` job builds the test binaries once so `test (ubuntu-latest)` fits
-# under the 25-minute cap (its first cold run missed it by seconds).
+# Linux is the hosted release gate. The release commit must also pass
+# scripts/check-macos.sh on Apple Silicon. Hosted Macs are for the weekly
+# run and manual diagnostics. Windows and Intel Macs stay exploratory.
 #
 # workflow_dispatch takes a `cold` input: with it, every job SKIPS
 # rust-cache and builds from an empty target — the rehearsal of a first
@@ -48,18 +41,8 @@
 # (v0.6.16 measured the JS contract miss the 25-minute cap exactly that
 # way). Every blocking job must fit its timeout-minutes cold.
 
-# v0.7.6: a pull request runs the Linux arm64 gate alone — rustfmt,
-# clippy, cargo deny, the app job, the suite and the JS contract, all on
-# ubuntu-24.04-arm. The macOS runner and the x86_64 suite (with its `warm`
-# job) run where a release is decided: on the release PR (a head branch
-# `release/*`), on every push to `main` (so a merge that breaks macOS is
-# seen before the release, not at it), and on workflow_dispatch. Why: the
-# PR's signal waits for its slowest job, the full matrix costs six suites
-# per PR, and the macOS side is the one the developer runs locally before
-# opening the PR. No required check names a macOS job (the rulesets of
-# `main` protect only against deletion and force pushes), so a skipped
-# job never blocks a merge. One condition says "full matrix" everywhere:
-#   github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
+# Linux arm64 runs on every PR. Release PRs and main also run x86_64.
+# The separate Release workflow plans on PRs and packages on tags.
 
 name: ci
 
@@ -133,7 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -168,14 +151,14 @@ jobs:
     strategy:
       fail-fast: false
       # ubuntu-24.04-arm is the Linux gate (what scripts/linux.sh ran in
-      # Docker, on the runner now); macOS joins it outside the PRs.
+      # Docker, on the runner now); macOS joins weekly and on demand.
       # v0.7.7: macOS runs in two parts side by side — engramma-core
       # alone, and the rest of the workspace. One `cargo test` runs the
       # test binaries one after another, and the green macOS runs of
       # 0.7.6 already took 40 minutes (core 17, cli 6-11, the build
       # 4-9); with the documents' suites the run after #23 hit the cap.
       # Two parts keep each under it without raising the ceiling.
-      matrix: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '{"include":[{"os":"ubuntu-24.04-arm","part":"all","args":"--workspace"},{"os":"macos-latest","part":"core","args":"-p engramma-core"},{"os":"macos-latest","part":"rest","args":"--workspace --exclude engramma-core"}]}' || '{"include":[{"os":"ubuntu-24.04-arm","part":"all","args":"--workspace"}]}') }}
+      matrix: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"include":[{"os":"ubuntu-24.04-arm","part":"all","args":"--workspace"},{"os":"macos-latest","part":"core","args":"-p engramma-core"},{"os":"macos-latest","part":"rest","args":"--workspace --exclude engramma-core"}]}' || '{"include":[{"os":"ubuntu-24.04-arm","part":"all","args":"--workspace"}]}') }}
     runs-on: ${{ matrix.os }}
     # 40, not 25: the suite alone measured 22-24 min on the macOS runner
     # with a warm cache (45509102496) and 17 min on another day — and cold
@@ -244,7 +227,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:

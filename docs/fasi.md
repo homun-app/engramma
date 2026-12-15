@@ -76,3 +76,25 @@ più che dispositivi che smettono di parlarsi).
 La riga va nel corpo della release di GitHub, scritta dal processo di
 release PRIMA di pubblicarla: l'aggiornamento automatico della versione
 precedente la legge dalle note già al primo controllo.
+
+## Verifica macOS prima del tag (0.7.7-beta.2)
+
+Usare un checkout pulito su Apple Silicon del commit esatto da pubblicare.
+Con Node della versione in `app/.nvmrc` eseguire `scripts/check-macos.sh`.
+Con fnm si può usare `fnm exec --using="$(cat app/.nvmrc)" bash scripts/check-macos.sh`.
+La verifica costruisce l'app, esegue Clippy e i test dell'intero workspace
+con seme e numero di casi della CI, poi compila CLI e addon in release e
+verifica il contratto JS. Come nella CI, i test dipendenti dai modelli
+incorporati sono esclusi. Log e risultato restano in `target/macos-check/`.
+
+Subito prima del tag eseguire `scripts/check-macos.sh --check`. Se manca
+l'esito, il checkout è sporco o il commit è cambiato (anche per un merge),
+ripetere la verifica. Annotare SHA e durata nella verifica della release.
+Questo controllo è locale. GitHub non legge il file e un tag manuale lo
+può aggirare.
+
+La CI Linux arm64 resta sulle PR. Anche x86_64 è richiesto sulle PR
+`release/*` e su main. I test macOS ospitati restano settimanali e
+avviabili a mano. Il workflow Release verifica il piano sulle PR e solo
+il tag avvia le build di distribuzione sulle tre piattaforme, inclusa
+quella macOS, con checksum e attestazioni.
