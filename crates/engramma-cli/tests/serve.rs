@@ -5021,7 +5021,7 @@ fn a_broken_model_folder_is_named_in_warnings() {
 
 /// The sixteen person-only routes: the nine writes plus the seven document
 /// routes (stage 1 / v077b: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 17] = [
+const ONLY_THE_PERSON: [(&str, &str); 18] = [
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
@@ -5037,6 +5037,7 @@ const ONLY_THE_PERSON: [(&str, &str); 17] = [
     ("PATCH", "/api/v1/cells/{cell}/documents/{id}"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}/original"),
     ("POST", "/api/v1/cells/{cell}/documents/{id}/reprocess"),
+    ("PUT", "/api/v1/cells/{cell}/documents/{id}/page"),
     ("DELETE", "/api/v1/cells/{cell}/documents/{id}"),
     ("PUT", "/api/v1/cells/{cell}/documents/{id}/passages/{pid}"),
 ];

@@ -466,6 +466,47 @@ describe('the Document Viewer', () => {
     expect((await screen.findByRole('button', { name: 'Reprocess' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('edits an invoice cell and text in one page request and keeps the original on cancel', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const passages = doc.current.passages as { id: string; text: string; anchor: { primary: { page: number; locator: string } } }[];
+    const first = passages[0]!;
+    const second = passages[1]!;
+    first.text = '| Description | Amount |\n| --- | --- |\n| Office | 100 |';
+    first.anchor.primary.locator = 'table:0';
+    second.anchor.primary.page = 1;
+    let writes = 0;
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), doc.current],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [docsCellPath('docs', paths.documentPage, { id }), (call) => {
+        writes++;
+        const body = first.text.replace('100', '125');
+        expect(call.method).toBe('PUT');
+        expect(call.body).toEqual({ page: 1, edits: [
+          { id: first.id, original: first.text, body },
+          { id: second.id, original: second.text, body: 'Notes' },
+        ] });
+        return [{ ...first, text: body, corrected: true }, { ...second, text: 'Notes', corrected: true }];
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    const editPage = await screen.findByRole('button', { name: /Edit page/ });
+    await fireEvent.click(editPage);
+    await fireEvent.input(screen.getByLabelText('Row 2, column 2'), { target: { value: '999' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('100')).toBeTruthy();
+    expect(writes).toBe(0);
+    await fireEvent.click(screen.getByRole('button', { name: /Edit page/ }));
+    await fireEvent.input(screen.getByLabelText('Row 2, column 2'), { target: { value: '125' } });
+    await fireEvent.input(screen.getByLabelText('Correct passage 2'), { target: { value: 'Notes' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save page' }));
+    expect(await screen.findByText('125')).toBeTruthy();
+    expect(writes).toBe(1);
+  });
+
   it('separates PDF labels and values, keeping the value intact and the other passages accessible', async () => {
     comeIn();
     const id = noteId(801);
@@ -481,7 +522,7 @@ describe('the Document Viewer', () => {
     render(DocumentViewer, { params: { id }, query: {} });
     const toggle = await screen.findByRole('checkbox', { name: 'Show detected fields only (1)' });
     expect(screen.queryByRole('button', { name: 'Correct passage 1' })).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Passages' }));
     expect(screen.getByRole('button', { name: 'Correct passage 1' })).toBeTruthy();
     expect(screen.getByText('Reference')).toBeTruthy();
     expect(screen.getByText('X: 123').tagName).toBe('STRONG');

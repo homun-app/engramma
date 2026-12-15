@@ -26,7 +26,7 @@ use hayro_interpret::{
 use crate::{Anchor, Block, ReadDocument, ReadError};
 use lines::{FontStyle, Glyph, Line, group_lines_into_blocks, lines_from_glyphs};
 
-const READER_ID: &str = "pdf-text@3";
+const READER_ID: &str = "pdf-text@4";
 
 struct GlyphExtractor {
     page_transform: Affine,
@@ -202,7 +202,11 @@ pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadErro
                 anchor: Anchor {
                     page: Some(page_num),
                     bbox,
-                    locator: (pb.kind == crate::BlockKind::Field).then(|| format!("field:{order}")),
+                    locator: match pb.kind {
+                        crate::BlockKind::Field => Some(format!("field:{order}")),
+                        crate::BlockKind::Table => Some(format!("table:{order}")),
+                        _ => None,
+                    },
                     order,
                 },
                 section: current_section.clone(),

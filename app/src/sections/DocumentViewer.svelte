@@ -16,6 +16,8 @@
   import Icon from '../components/Icon.svelte';
   import Markdown from '../components/Markdown.svelte';
   import NoteStory from '../components/NoteStory.svelte';
+  import InvoiceTable from '../components/InvoiceTable.svelte';
+  import { invoiceRows, invoiceText } from '../lib/invoice';
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
@@ -111,7 +113,52 @@
     return !needle || [p.section, p.text].some((s) => s?.toLocaleLowerCase().includes(needle));
   }
   const isPdf = $derived(detail?.document.mime === 'application/pdf');
-  const preview = $derived(isPdf && fields > 0 && !editMode);
+  function tableOf(p: PassageOut) {
+    return p.anchor?.primary.locator?.startsWith('table:') ? invoiceRows(p.text) : null;
+  }
+  const structured = $derived(isPdf && (fields > 0 || detail?.passages.some((p) => tableOf(p))));
+  const preview = $derived(structured && !editMode);
+  type Draft = { passage: PassageOut; text: string; rows: string[][] | null; shared: boolean };
+  let drafts = $state<Draft[]>([]);
+  let draftPage = $state(0);
+  let pageBusy = $state(false);
+  let pageError = $state('');
+  const pageItems = $derived(detail?.passages.filter((p) => p.anchor && [p.anchor.primary, ...p.anchor.extra].some((a) => a.page === currentPage)) ?? []);
+  const changes = $derived(drafts.flatMap((d) => {
+    const body = d.rows ? invoiceText(d.rows) : d.text;
+    return d.shared || body === d.passage.text ? [] : [{ id: d.passage.id, original: d.passage.text, body }];
+  }));
+
+  function beginPage() {
+    draftPage = currentPage;
+    processMessage = processError = pageError = '';
+    drafts = pageItems.map((p) => ({
+      passage: p, text: p.text, rows: tableOf(p),
+      shared: !p.anchor || [p.anchor.primary, ...p.anchor.extra].some((a) => a.page !== currentPage),
+    }));
+  }
+
+  async function savePage() {
+    if (!detail || !changes.length || pageBusy) return;
+    const request = requests.begin('page-save');
+    pageBusy = true;
+    pageError = '';
+    try {
+      const updated = await api.send('PUT', docsCellPath(cell, paths.documentPage, { id: detail.document.id }),
+        { page: draftPage, edits: changes }, { signal: request.signal });
+      if (request.signal.aborted) return;
+      const byId = new Map(updated.map((p) => [p.id, p]));
+      detail = { ...detail, passages: detail.passages.map((p) => byId.get(p.id) ?? p) };
+      filterText = '';
+      onlyFields = editMode = false;
+      drafts = [];
+      processMessage = t('documents.pageSaved');
+    } catch (error) {
+      if (!request.signal.aborted) pageError = t('documents.pageError') + (error instanceof Error ? ' ' + error.message : '');
+    } finally {
+      if (!request.signal.aborted) pageBusy = false;
+    }
+  }
   const pageBoxes = $derived(detail ? boxesForPage(detail.passages, currentPage) : []);
 
   function parsePageParam(raw: string | undefined): number | null {
@@ -175,6 +222,8 @@
   $effect(() => {
     void id;
     void cell;
+    drafts = [];
+    pageBusy = false;
     processing = false;
     processMessage = processError = '';
     editMode = false;
@@ -195,7 +244,7 @@
     const current = detail;
     const qPage = query.page;
     const qPassage = query.passage;
-    if (!current || current.document.id !== id) return;
+    if (!current || current.document.id !== id || drafts.length) return;
     void qPage;
     void qPassage;
     applyQuerySelection(current);
@@ -471,14 +520,14 @@
   <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
   {#if detail}
     {#if detail.document.original_present}
-      <button type="button" class="button" disabled={processing || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
+      <button type="button" class="button" disabled={!!drafts.length || processing || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
         {processing ? t('documents.processing') : t('documents.reprocess')}
       </button>
     {/if}
     <button
       type="button"
       class="button-quiet"
-      disabled={processing || askingForget || forgetting}
+      disabled={!!drafts.length || processing || askingForget || forgetting}
       onclick={() => {
         askingForget = true;
         forgetError = null;
@@ -554,7 +603,7 @@
           class="icon-btn"
           aria-label={t('documents.viewer.rename.ask')}
           title={t('documents.viewer.rename.ask')}
-          disabled={processing}
+          disabled={processing || !!drafts.length}
           bind:this={renameBtn}
           onclick={() => void startRename()}
         >
@@ -638,6 +687,7 @@
       {:else if isPdf}
         <PdfViewer
           url={originalUrl}
+          locked={!!drafts.length}
           page={currentPage}
           totalPages={detail.document.pages ?? null}
           boxes={pageBoxes}
@@ -660,15 +710,42 @@
     </section>
 
     <section class="pane passages-pane" aria-label={t('documents.viewer.passages')}>
-      {#if isPdf && fields > 0}
+      {#if drafts.length}
         <div class="mode-bar">
-          <h3>{t('documents.extracted')}</h3>
-          <button type="button" class="button-quiet" aria-pressed={preview} disabled={!!editingPassageId || !!historyPassageId} onclick={() => (editMode = false)}>{t('documents.preview')}</button>
-          <button type="button" class="button-quiet" aria-pressed={editMode} onclick={() => (editMode = true)}>{t('documents.edit')}</button>
+          <h3>{t('documents.pageNo', { n: draftPage })}</h3>
+          <button type="button" class="button-quiet" disabled={pageBusy} onclick={() => (drafts = [])}>{t('action.cancel')}</button>
+          <button type="button" class="button" disabled={pageBusy || !changes.length} onclick={savePage}>{t('documents.savePage')}</button>
         </div>
+        {#if pageError}<p class="failed" role="alert">{pageError}</p>{/if}
+        <ol class="passages page-editor" bind:this={passageList} inert={pageBusy}>
+          {#each drafts as d, i (d.passage.id)}
+            <li data-passage={d.passage.id} class:selected={activePassageId === d.passage.id}
+                onfocusin={() => (activePassageId = d.passage.id)}>
+              {#if d.shared}
+                <p>{t('documents.sharedPage')}</p>
+                <Markdown source={d.text} level={4} />
+              {:else if d.rows}
+                <InvoiceTable rows={d.rows} editing change={(r, c, value) => { d.rows![r]![c] = value; }} />
+              {:else}
+                <textarea class="passage-textarea" aria-label={t('documents.viewer.correct.aria', { n: i + 1 })}
+                  rows={Math.min(18, d.text.split('\n').length + 1)} bind:value={d.text}></textarea>
+              {/if}
+            </li>
+          {/each}
+        </ol>
       {:else}
-        <h3>{t('documents.viewer.passages')}</h3>
-      {/if}
+      <div class="mode-bar">
+        <h3>{structured ? t('documents.extracted') : t('documents.viewer.passages')}</h3>
+        {#if structured}
+          <button type="button" class="button-quiet" aria-pressed={preview} disabled={!!editingPassageId || !!historyPassageId} onclick={() => (editMode = false)}>{t('documents.preview')}</button>
+          <button type="button" class="button-quiet" aria-pressed={editMode} onclick={() => (editMode = true)}>{t('documents.viewer.passages')}</button>
+        {/if}
+        {#if isPdf && pageItems.length}
+          <button type="button" class="button" disabled={askingForget || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={beginPage}>
+            {t('documents.editPage')} · {currentPage}
+          </button>
+        {/if}
+      </div>
       {#if detail.passages.length === 0}
         <p class="no-passages">{t('documents.viewer.passages.empty')}</p>
       {:else}
@@ -686,6 +763,7 @@
           {#each detail.passages as passage, idx (passage.id)}
             {@const loc = anchorLocation(passage.anchor)}
             {@const field = fieldParts(passage)}
+            {@const rows = tableOf(passage)}
             {@const isSelected = activePassageId === passage.id}
             {@const isEditing = editingPassageId === passage.id}
             {@const isHistoryOpen = historyPassageId === passage.id}
@@ -709,7 +787,9 @@
                   </div>
                   {#if !isEditing}
                     <div class="passage-body" dir="auto">
-                      {#if field}
+                      {#if rows}
+                        <InvoiceTable {rows} />
+                      {:else if field}
                         <div class="field-pair">
                           <span class="field-key" dir="auto">{field.key}</span>
                           <strong dir="auto">{field.value}</strong>
@@ -815,6 +895,7 @@
             </li>
           {/each}
         </ol>
+      {/if}
       {/if}
     </section>
   </div>
@@ -1059,6 +1140,8 @@
   .sec {
     overflow-wrap: anywhere;
   }
+  .page-editor li { min-width: 0; padding: 6px; border-left: 3px solid transparent; }
+  .page-editor li.selected { border-color: var(--blue); background: var(--accent-soft); }
   .mode-bar {
     display: flex;
     align-items: center;
@@ -1095,6 +1178,7 @@
     font-weight: 600;
   }
   .passage-body {
+    max-width: 100%;
     min-width: 0;
   }
   .passage-footer {

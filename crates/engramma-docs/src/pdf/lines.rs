@@ -386,6 +386,196 @@ fn form_columns(lines: &[Line]) -> usize {
     count
 }
 
+/// Invoice rows may already have been reordered as columns by XY-cut. Recover
+/// baselines first, then use the header's geometry to leave missing cells blank.
+fn invoice_tables(lines: &[Line]) -> Vec<(Vec<usize>, PageBlock)> {
+    let mut ids: Vec<_> = (0..lines.len()).collect();
+    ids.sort_by(|&a, &b| lines[a].y0.total_cmp(&lines[b].y0));
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for i in ids {
+        if let Some(row) = rows.last_mut() {
+            let first = &lines[row[0]];
+            if lines[i].y0 - first.y0 <= first.font_height * 0.4 {
+                row.push(i);
+                continue;
+            }
+        }
+        rows.push(vec![i]);
+    }
+    for row in &mut rows {
+        row.sort_by(|&a, &b| lines[a].x0.total_cmp(&lines[b].x0));
+    }
+    let mut found = Vec::new();
+    let mut next = 0;
+    for (r, header) in rows.iter().enumerate() {
+        if r < next || !(2..=16).contains(&header.len()) {
+            continue;
+        }
+        let headers: Vec<_> = header.iter().map(|&i| &lines[i]).collect();
+        let names: Vec<_> = headers.iter().map(|l| l.text.to_lowercase()).collect();
+        let Some(desc) = names.iter().position(|s| {
+            [
+                "descrizion",
+                "description",
+                "articolo",
+                "prodotto",
+                "service",
+                "item",
+                "prestazione",
+            ]
+            .iter()
+            .any(|w| s.starts_with(w))
+        }) else {
+            continue;
+        };
+        if !names.iter().any(|s| {
+            [
+                "importo",
+                "prezzo",
+                "amount",
+                "price",
+                "totale",
+                "total",
+                "qty",
+                "quantit",
+                "q.t",
+                "unit cost",
+                "costo",
+            ]
+            .iter()
+            .any(|w| s.starts_with(w))
+        }) {
+            continue;
+        }
+        let h = headers[0].font_height.max(1.);
+        let mut y = headers[0].y0;
+        let mut data: Vec<Vec<String>> = Vec::new();
+        let mut used = header.clone();
+        for row in &rows[r + 1..] {
+            let first = &lines[row[0]];
+            if first.y0 - y > 3.2 * h || row.len() > header.len() {
+                break;
+            }
+            let label = first.text.to_lowercase();
+            if [
+                "totale",
+                "total",
+                "subtotal",
+                "subtotale",
+                "iva",
+                "vat",
+                "imponibile",
+                "saldo",
+                "tax",
+                "netto",
+                "amount due",
+            ]
+            .iter()
+            .any(|s| {
+                label == *s
+                    || label
+                        .strip_prefix(s)
+                        .is_some_and(|tail| tail.starts_with([' ', ':']))
+            }) {
+                break;
+            }
+            if row.len() == 1 {
+                if let Some(last) = data.last_mut()
+                    && (first.x0 - headers[desc].x0).abs() < h
+                    && first.y0 - y <= 1.55 * h
+                    && !first.text.ends_with(':')
+                {
+                    last[desc].push(' ');
+                    last[desc].push_str(&first.text);
+                } else {
+                    break;
+                }
+            } else {
+                let mut values = vec![String::new(); header.len()];
+                let mut start = 0;
+                for (pos, &i) in row.iter().enumerate() {
+                    let line = &lines[i];
+                    let end = header.len() - (row.len() - pos);
+                    let distance = |j: usize| {
+                        (line.x0 - headers[j].x0)
+                            .abs()
+                            .min((line.x1 - headers[j].x1).abs())
+                    };
+                    let Some(col) =
+                        (start..=end).min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+                    else {
+                        break;
+                    };
+                    if distance(col) > 4. * h {
+                        break;
+                    }
+                    values[col] = line.text.clone();
+                    start = col + 1;
+                }
+                if values.iter().filter(|v| !v.is_empty()).count() != row.len()
+                    || values[desc].is_empty()
+                    || !values
+                        .iter()
+                        .enumerate()
+                        .any(|(i, v)| i != desc && v.chars().any(|c| c.is_ascii_digit()))
+                {
+                    break;
+                }
+                data.push(values);
+            }
+            y = first.y0;
+            used.extend(row);
+        }
+        if data.is_empty() {
+            continue;
+        }
+        next = r
+            + 1
+            + rows[r + 1..]
+                .iter()
+                .take_while(|row| lines[row[0]].y0 <= y)
+                .count();
+        let mut text = String::new();
+        let mut push = |cells: Vec<&str>| {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str("| ");
+            text.push_str(
+                &cells
+                    .iter()
+                    .map(|s| s.replace('\\', "\\\\").replace('|', "\\|"))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            );
+            text.push_str(" |");
+        };
+        push(headers.iter().map(|l| l.text.as_str()).collect());
+        push(vec!["---"; header.len()]);
+        for row in &data {
+            push(row.iter().map(String::as_str).collect());
+        }
+        let mut block = PageBlock {
+            kind: BlockKind::Table,
+            text,
+            heading_title: None,
+            x0: f64::MAX,
+            y0: f64::MAX,
+            x1: f64::MIN,
+            y1: f64::MIN,
+        };
+        for &i in &used {
+            let l = &lines[i];
+            block.x0 = block.x0.min(l.x0);
+            block.y0 = block.y0.min(l.y0);
+            block.x1 = block.x1.max(l.x1);
+            block.y1 = block.y1.max(l.y1);
+        }
+        found.push((used, block));
+    }
+    found
+}
+
 /// A short clip rectangle is a stronger boundary than reading order.
 /// Match only single-line cells sharing the same horizontal edge.
 /// An empty cell must never shift the remaining values to the left.
@@ -457,6 +647,34 @@ fn clipped_fields(lines: &[Line]) -> (Vec<Option<PageBlock>>, Vec<bool>) {
 /// blocks using vertical gaps, column jumps, and font-size ratios.
 #[must_use]
 pub(crate) fn group_lines_into_blocks(lines: &[Line], body_font_height: f64) -> Vec<PageBlock> {
+    let mut blocks = Vec::new();
+    let tables = invoice_tables(lines);
+    if !tables.is_empty() {
+        let mut taken = vec![false; lines.len()];
+        for (used, _) in &tables {
+            for &i in used {
+                taken[i] = true;
+            }
+        }
+        let mut bands = vec![Vec::new(); tables.len() + 1];
+        for (i, line) in lines.iter().enumerate() {
+            if !taken[i] {
+                let band = tables.partition_point(|(_, t)| t.y0 <= line.y0);
+                bands[band].push(line.clone());
+            }
+        }
+        let mut tables = tables.into_iter();
+        for band in bands {
+            blocks.extend(group_plain_lines(&band, body_font_height));
+            if let Some((_, table)) = tables.next() {
+                blocks.push(table);
+            }
+        }
+        return blocks;
+    }
+    group_plain_lines(lines, body_font_height)
+}
+fn group_plain_lines(lines: &[Line], body_font_height: f64) -> Vec<PageBlock> {
     if lines.is_empty() {
         return Vec::new();
     }

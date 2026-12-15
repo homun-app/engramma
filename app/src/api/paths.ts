@@ -132,6 +132,7 @@ export const paths = {
   // the documents, under a documents cell
   documents: '/api/v1/cells/{cell}/documents',
   document: '/api/v1/cells/{cell}/documents/{id}',
+  documentPage: '/api/v1/cells/{cell}/documents/{id}/page',
   documentReprocess: '/api/v1/cells/{cell}/documents/{id}/reprocess',
   documentOriginal: '/api/v1/cells/{cell}/documents/{id}/original',
   documentPassage: '/api/v1/cells/{cell}/documents/{id}/passages/{pid}',

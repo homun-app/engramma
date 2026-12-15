@@ -203,7 +203,7 @@ BT /F1 11 Tf 72 680 Td (Either party may terminate with thirty days notice.) Tj 
 
     assert_eq!(detect_mime(&path).unwrap(/* t */), MIME_PDF);
     let doc = read(&path, MIME_PDF).unwrap(/* t */);
-    assert_eq!(doc.reader, "pdf-text@3");
+    assert_eq!(doc.reader, "pdf-text@4");
     assert_eq!(doc.title.as_deref(), Some("Orion Service Agreement"));
     assert_eq!(doc.pages, Some(2));
     assert!(doc.pages_without_text.is_empty());
@@ -917,4 +917,42 @@ BT /F1 10 Tf 52 660 Td (Visible below clips) Tj ET";
         assert!(p.anchor.bbox.is_some());
     }
     assert!(!passages.iter().any(|p| p.text.contains("Optional: XY123")));
+}
+
+#[test]
+fn invoice_keeps_blank_discount_wrapped_description_and_totals_separate() {
+    let dir = temp_dir();
+    let path = dir.path().join("invoice.pdf");
+    let mut stream = String::new();
+    for (y, cells) in [
+        (760, ["Fattura", "", "", ""]),
+        (710, ["Descrizione", "Quantita", "Sconto", "Importo"]),
+        (690, ["Servizio", "2", "10%", "180,00"]),
+        (677, ["di assistenza", "", "", ""]),
+        (655, ["Licenza", "1", "", "75,00"]),
+        (630, ["Totale", "", "", "255,00"]),
+    ] {
+        for (x, v) in [40, 250, 350, 460].into_iter().zip(cells) {
+            if !v.is_empty() {
+                stream.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({v}) Tj ET\n"));
+            }
+        }
+    }
+    fs::write(&path,build_pdf(None,&[&stream])).unwrap(/* test */);
+    let doc = read(&path,MIME_PDF).unwrap(/* test */);
+    let passages = chunk(&doc, 300);
+    let table = passages
+        .iter()
+        .find(|p| {
+            p.anchor
+                .locator
+                .as_deref()
+                .is_some_and(|s| s.starts_with("table:"))
+        })
+        .expect("invoice table");
+    assert_eq!(
+        table.text,
+        "| Descrizione | Quantita | Sconto | Importo |\n| --- | --- | --- | --- |\n| Servizio di assistenza | 2 | 10% | 180,00 |\n| Licenza | 1 |  | 75,00 |"
+    );
+    assert!(passages.iter().any(|p| p.text.contains("255,00")));
 }

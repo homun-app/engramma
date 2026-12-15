@@ -18,6 +18,7 @@
     url: string;
     /** 1-based page number currently shown. */
     page: number;
+    locked?: boolean;
     /** Total page count from metadata (refined once PDF.js opens the file). */
     totalPages?: number | null;
     /** Normalised [0..1] passage bounding boxes lying on `page`. */
@@ -33,6 +34,7 @@
   let {
     url,
     page,
+    locked = false,
     totalPages = null,
     boxes,
     activePassageId,
@@ -261,13 +263,13 @@
 <div class="pdf-viewer">
   <div class="toolbar">
     <div class="pager-controls">
-      <button type="button" class="button-quiet" disabled={clampedPage <= 1} onclick={goPrev}>
+      <button type="button" class="button-quiet" disabled={locked || clampedPage <= 1} onclick={goPrev}>
         {t('documents.viewer.pagePrev')}
       </button>
       <span class="pager" aria-live="polite">
         {t('documents.viewer.page', { n: clampedPage, total: pageCount })}
       </span>
-      <button type="button" class="button-quiet" disabled={clampedPage >= pageCount} onclick={goNext}>
+      <button type="button" class="button-quiet" disabled={locked || clampedPage >= pageCount} onclick={goNext}>
         {t('documents.viewer.pageNext')}
       </button>
     </div>
