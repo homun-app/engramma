@@ -71,7 +71,7 @@ where
 
     for unit in units {
         match unit.kind {
-            BlockKind::Slide => {
+            BlockKind::Field | BlockKind::Slide => {
                 builder.flush(&mut out);
                 if count_tokens(&unit.text) <= max_tokens {
                     emit_single(&unit, unit.text.clone(), 0..unit.text.len(), &mut out);

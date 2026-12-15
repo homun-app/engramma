@@ -9,6 +9,8 @@
 //! paragraph blocks with normalised page bounding boxes.
 
 use crate::BlockKind;
+use hayro_interpret::kurbo::Rect;
+use std::collections::HashMap;
 
 /// Font identity and stroke style of a glyph or line, used to check that
 /// consecutive heading lines share the same typographic style.
@@ -21,6 +23,7 @@ pub(crate) struct FontStyle {
 /// One positioned glyph on a PDF page (origin at top-left, in points).
 #[derive(Clone, Debug)]
 pub(crate) struct Glyph {
+    pub cell: Option<Rect>,
     pub x: f64,
     pub y: f64,
     pub dx: f64,
@@ -34,6 +37,7 @@ pub(crate) struct Glyph {
 /// One reconstructed line segment on a PDF page (origin at top-left, in points).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Line {
+    cell: Option<Rect>,
     pub text: String,
     pub x0: f64,
     pub y0: f64,
@@ -109,7 +113,8 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
                      x0: f64,
                      y0: f64,
                      x1: f64,
-                     y1: f64| {
+                     y1: f64,
+                     cell: Option<Rect>| {
             let clean = text.trim().to_string();
             if !clean.is_empty() {
                 heights.sort_by(f64::total_cmp);
@@ -120,6 +125,7 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
                 let font_style = dominant_font_style(styles);
                 out.push(Line {
                     text: clean,
+                    cell,
                     x0,
                     y0,
                     x1,
@@ -140,7 +146,7 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
                 let j = starts.partition_point(|x| *x < g.x - 0.2 * h);
                 starts.get(j).is_some_and(|x| *x <= g.x + 0.2 * h)
             };
-            if i > 0 && (gap > h || aligned) {
+            if i > 0 && (gap > h || aligned || band[i - 1].cell != g.cell) {
                 flush(
                     &mut out,
                     &mut text,
@@ -150,6 +156,7 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
                     y0,
                     x1,
                     y1,
+                    band[i - 1].cell,
                 );
                 x0 = f64::MAX;
                 x1 = f64::MIN;
@@ -179,6 +186,7 @@ pub(crate) fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<Line> {
             y0,
             x1,
             y1,
+            band[band.len() - 1].cell,
         );
     }
     order_pdf_lines(out)
@@ -378,6 +386,73 @@ fn form_columns(lines: &[Line]) -> usize {
     count
 }
 
+/// A short clip rectangle is a stronger boundary than reading order.
+/// Match only single-line cells sharing the same horizontal edge.
+/// An empty cell must never shift the remaining values to the left.
+fn clipped_fields(lines: &[Line]) -> (Vec<Option<PageBlock>>, Vec<bool>) {
+    let edge = |r: Rect, y: f64| [r.x0, r.x1, y].map(|v| (v * 10.0).round() as i64);
+    let mut starts = HashMap::new();
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(cell) = line.cell {
+            starts
+                .entry(edge(cell, cell.y0))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(i));
+        }
+    }
+    let mut fields = vec![None; lines.len()];
+    let mut consumed = vec![false; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        let Some(cell) = line.cell else { continue };
+        if consumed[i] || starts.get(&edge(cell, cell.y0)) != Some(&Some(i)) {
+            continue;
+        }
+        let text = line.text.trim();
+        let label = text.trim_end_matches(':').trim();
+        if !label.chars().any(char::is_alphabetic) {
+            continue;
+        }
+        let mut field = PageBlock {
+            kind: BlockKind::Field,
+            text: text.to_owned(),
+            heading_title: None,
+            x0: line.x0,
+            x1: line.x1,
+            y0: line.y0,
+            y1: line.y1,
+        };
+        if let Some((key, value)) = text.split_once(": ")
+            && !value.trim().is_empty()
+            && key.chars().any(char::is_alphabetic)
+            && key.len() <= 64
+        {
+            fields[i] = Some(field);
+            continue;
+        }
+        let Some(&Some(j)) = starts.get(&edge(cell, cell.y1)) else {
+            continue;
+        };
+        let value = &lines[j];
+        if j <= i
+            || consumed[j]
+            || value.text.ends_with(':')
+            || value.text.contains(": ")
+            || label.chars().any(char::is_numeric)
+            || label.len() > 80
+            || (!text.ends_with(':') && line.font_style == value.font_style)
+        {
+            continue;
+        }
+        field.text = format!("{label}: {}", value.text);
+        field.x0 = field.x0.min(value.x0);
+        field.x1 = field.x1.max(value.x1);
+        field.y1 = field.y1.max(value.y1);
+        fields[i] = Some(field);
+        consumed[j] = true;
+    }
+    (fields, consumed)
+}
+
 /// Group ordered lines from one PDF page into paragraph, heading, and list-item
 /// blocks using vertical gaps, column jumps, and font-size ratios.
 #[must_use]
@@ -422,19 +497,31 @@ pub(crate) fn group_lines_into_blocks(lines: &[Line], body_font_height: f64) -> 
         cur.clear();
     };
 
+    let (mut fields, consumed) = clipped_fields(lines);
     let mut remaining = lines;
     while let Some((line, rest)) = remaining.split_first() {
+        let i = lines.len() - remaining.len();
+        if let Some(field) = fields[i].take() {
+            flush(&mut cur_lines, &mut blocks);
+            blocks.push(field);
+            remaining = rest;
+            continue;
+        }
+        if consumed[i] {
+            remaining = rest;
+            continue;
+        }
         // Test the whole row once. Never pair just its trailing cells.
         if cur_lines
             .last()
             .is_none_or(|prev| (prev.y0 - line.y0).abs() > 0.3 * line.font_height)
         {
             let n = form_columns(remaining);
-            if n > 0 {
+            if n > 0 && remaining[..2 * n].iter().all(|l| l.cell.is_none()) {
                 flush(&mut cur_lines, &mut blocks);
                 for (key, value) in remaining[..n].iter().zip(&remaining[n..2 * n]) {
                     blocks.push(PageBlock {
-                        kind: BlockKind::Paragraph,
+                        kind: BlockKind::Field,
                         text: format!("{}: {}", key.text.trim_end_matches(':'), value.text),
                         heading_title: None,
                         x0: key.x0.min(value.x0),
@@ -570,6 +657,7 @@ mod tests {
 
     fn glyph(x: f64, y: f64, ch: char) -> Glyph {
         Glyph {
+            cell: None,
             x,
             y,
             dx: 5.0,
@@ -624,6 +712,7 @@ mod tests {
     fn groups_heading_paragraphs_and_dehyphenates() {
         let lines = vec![
             Line {
+                cell: None,
                 text: "Termination".into(),
                 x0: 50.0,
                 y0: 50.0,
@@ -636,6 +725,7 @@ mod tests {
                 },
             },
             Line {
+                cell: None,
                 text: "Either party may termi-".into(),
                 x0: 50.0,
                 y0: 85.0,
@@ -645,6 +735,7 @@ mod tests {
                 font_style: FontStyle::default(),
             },
             Line {
+                cell: None,
                 text: "nate this agreement.".into(),
                 x0: 50.0,
                 y0: 98.0,
@@ -654,6 +745,7 @@ mod tests {
                 font_style: FontStyle::default(),
             },
             Line {
+                cell: None,
                 text: "• Notice must be written.".into(),
                 x0: 50.0,
                 y0: 125.0,
@@ -689,6 +781,7 @@ mod tests {
         let merged = group_lines_into_blocks(
             &[
                 Line {
+                    cell: None,
                     text: "Quantized Side Tuning: Fast and Memory-Efficient Tuning of".into(),
                     x0: 72.0,
                     y0: 60.0,
@@ -698,6 +791,7 @@ mod tests {
                     font_style: bold,
                 },
                 Line {
+                    cell: None,
                     text: "Quantized Large Language Models".into(),
                     x0: 175.0,
                     y0: 84.0,
@@ -722,6 +816,7 @@ mod tests {
         let diff_style = group_lines_into_blocks(
             &[
                 Line {
+                    cell: None,
                     text: "Main Title".into(),
                     x0: 72.0,
                     y0: 60.0,
@@ -731,6 +826,7 @@ mod tests {
                     font_style: bold,
                 },
                 Line {
+                    cell: None,
                     text: "Subtitle Line".into(),
                     x0: 72.0,
                     y0: 82.0,
@@ -748,6 +844,7 @@ mod tests {
         let diff_size = group_lines_into_blocks(
             &[
                 Line {
+                    cell: None,
                     text: "Main Title".into(),
                     x0: 72.0,
                     y0: 60.0,
@@ -757,6 +854,7 @@ mod tests {
                     font_style: bold,
                 },
                 Line {
+                    cell: None,
                     text: "Section Heading".into(),
                     x0: 72.0,
                     y0: 84.0,
@@ -774,6 +872,7 @@ mod tests {
         let large_gap = group_lines_into_blocks(
             &[
                 Line {
+                    cell: None,
                     text: "First Heading".into(),
                     x0: 72.0,
                     y0: 60.0,
@@ -783,6 +882,7 @@ mod tests {
                     font_style: bold,
                 },
                 Line {
+                    cell: None,
                     text: "Second Heading".into(),
                     x0: 72.0,
                     y0: 110.0,

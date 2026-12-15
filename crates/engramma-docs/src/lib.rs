@@ -53,6 +53,8 @@ pub enum BlockKind {
     Paragraph,
     /// Bullet or numbered list item.
     ListItem,
+    /// An identified form field with its own citation and value.
+    Field,
     /// Markdown table.
     Table,
     /// Single presentation slide (text plus speaker notes).

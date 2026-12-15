@@ -432,6 +432,28 @@ describe('the Document Viewer', () => {
     return current;
   }
 
+  it('separates PDF labels and values, keeping the value intact and the other passages accessible', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const passages = doc.current.passages as { text: string; anchor: { primary: { locator: string } } }[];
+    passages[0]!.text = 'Reference: X: 123';
+    passages[0]!.anchor.primary.locator = 'field:0';
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), doc.current],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    const toggle = await screen.findByRole('checkbox', { name: 'Show detected fields only (1)' });
+    expect(screen.getByText('Reference')).toBeTruthy();
+    expect(screen.getByText('X: 123').tagName).toBe('STRONG');
+    await fireEvent.click(toggle);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    await fireEvent.click(toggle);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+
   it('corrects a passage in place: the editor opens with the focus and the original lit, Esc cancels, saving marks it «Corrected by you»', async () => {
     comeIn();
     const docId = noteId(830);

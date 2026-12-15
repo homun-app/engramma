@@ -1,4 +1,5 @@
 {
+  "documents.fields": "Mostra solo i campi rilevati ({n})",
   "notes.unified": "Cerca in memoria e nei documenti",
   "documents.indexed": "Passaggi disponibili in Ricerca. L’importazione non crea ricordi.",
   "documents.reader": "Testo della pagina salvata",

@@ -88,9 +88,21 @@
 
   const originalUrl = $derived(detail ? docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }) : '');
   let filterText = $state('');
+  let onlyFields = $state(false);
+  const fields = $derived(detail?.passages.filter(isField).length ?? 0);
+  function isField(p: PassageOut): boolean {
+    return p.anchor?.primary.locator?.startsWith('field:') === true && p.anchor.primary.page != null;
+  }
+  function fieldParts(p: PassageOut): { key: string; value: string } | null {
+    if (!isField(p)) return null;
+    const split = p.text.indexOf(': ');
+    if (split <= 0 || !p.text.slice(split + 2).trim()) return null;
+    return { key: p.text.slice(0, split), value: p.text.slice(split + 2) };
+  }
   const needle = $derived(filterText.trim().toLocaleLowerCase());
   const isWeb = $derived(detail?.document.kind === 'html');
   function matches(p: PassageOut): boolean {
+    if (onlyFields && !isField(p)) return false;
     return !needle || [p.section, p.text].some((s) => s?.toLocaleLowerCase().includes(needle));
   }
   const isPdf = $derived(detail?.document.mime === 'application/pdf');
@@ -122,6 +134,7 @@
     missing = null;
     if (!preserveSelection) {
       filterText = '';
+      onlyFields = false;
       askingForget = false;
       forgetError = null;
     }
@@ -212,6 +225,11 @@
   }
 
   function selectFromPdf(passageId: string): void {
+    const passage = detail?.passages.find((p) => p.id === passageId);
+    if (passage && !matches(passage)) {
+      if (!isField(passage)) onlyFields = false;
+      if (!matches(passage)) filterText = '';
+    }
     activePassageId = passageId;
     syncAddress(currentPage, passageId);
     void scrollPassageIntoView(passageId);
@@ -605,6 +623,12 @@
       {#if detail.passages.length === 0}
         <p class="no-passages">{t('documents.viewer.passages.empty')}</p>
       {:else}
+        {#if fields > 0}
+          <label class="fields-filter">
+            <input type="checkbox" bind:checked={onlyFields} disabled={editingPassageId !== null} />
+            {t('documents.fields', { n: fields })}
+          </label>
+        {/if}
         <input type="search" aria-label={t('documents.find')} placeholder={t('documents.find')} bind:value={filterText} disabled={editingPassageId !== null} />
         {#if needle && !detail.passages.some(matches)}
           <p role="status">{t('documents.none')}</p>
@@ -612,6 +636,7 @@
         <ol class="passages" bind:this={passageList}>
           {#each detail.passages as passage, idx (passage.id)}
             {@const loc = anchorLocation(passage.anchor)}
+            {@const field = fieldParts(passage)}
             {@const isSelected = activePassageId === passage.id}
             {@const isEditing = editingPassageId === passage.id}
             {@const isHistoryOpen = historyPassageId === passage.id}
@@ -635,7 +660,14 @@
                   </div>
                   {#if !isEditing}
                     <div class="passage-body" dir="auto">
-                      <Markdown source={passage.text} level={4} />
+                      {#if field}
+                        <div class="field-pair">
+                          <span class="field-key" dir="auto">{field.key}</span>
+                          <strong dir="auto">{field.value}</strong>
+                        </div>
+                      {:else}
+                        <Markdown source={passage.text} level={4} />
+                      {/if}
                     </div>
                   {/if}
                 </button>
@@ -976,6 +1008,26 @@
   }
   .sec {
     overflow-wrap: anywhere;
+  }
+  .fields-filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .field-pair {
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .field-key {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .field-pair strong {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
   }
   .passage-body {
     min-width: 0;

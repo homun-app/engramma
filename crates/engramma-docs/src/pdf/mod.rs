@@ -26,16 +26,30 @@ use hayro_interpret::{
 use crate::{Anchor, Block, ReadDocument, ReadError};
 use lines::{FontStyle, Glyph, Line, group_lines_into_blocks, lines_from_glyphs};
 
-const READER_ID: &str = "pdf-text@2";
+const READER_ID: &str = "pdf-text@3";
 
 struct GlyphExtractor {
     page_transform: Affine,
     glyphs: Vec<Glyph>,
+    clips: Vec<Option<Rect>>,
 }
 
 impl Device<'_> for GlyphExtractor {
     fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
-    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {
+        self.clips.push(self.clips.last().copied().flatten());
+    }
+
+    fn push_clip_rect(&mut self, rect: &Rect) {
+        let bounds = self.page_transform.transform_rect_bbox(*rect);
+        let clipped = self
+            .clips
+            .last()
+            .copied()
+            .flatten()
+            .map_or(bounds, |outer| outer.intersect(bounds));
+        self.clips.push(Some(clipped));
+    }
     fn push_transparency_group(
         &mut self,
         _: f32,
@@ -45,7 +59,9 @@ impl Device<'_> for GlyphExtractor {
         _: bool,
     ) {
     }
-    fn pop_clip(&mut self) {}
+    fn pop_clip(&mut self) {
+        self.clips.pop();
+    }
     fn pop_transparency_group(&mut self) {}
     fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
 
@@ -77,6 +93,13 @@ impl Device<'_> for GlyphExtractor {
             let font_style = FontStyle { font_key, stroked };
             let height = (scale_y * 1000.0).max(1.0);
             let adv_pt = adv * scale_x;
+            // Many forms draw overflow text outside the visible cell.
+            // Test the centre of the glyph before merging nearby baselines.
+            let centre = transform * Point::new(adv * 0.5, 300.0);
+            let clip = self.clips.last().copied().flatten();
+            if clip.is_some_and(|r| !r.contains(centre)) {
+                continue;
+            }
             let (chars, mapped): (Vec<char>, bool) = match glyph.as_unicode() {
                 Some(BfString::Char(c)) => (vec![c], true),
                 Some(BfString::String(s)) => (s.chars().collect(), true),
@@ -92,6 +115,7 @@ impl Device<'_> for GlyphExtractor {
                     ch,
                     font_style,
                     mapped,
+                    cell: clip.filter(|r| r.height() <= 1.8 * height),
                 });
             }
         }
@@ -141,6 +165,7 @@ pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadErro
         let mut extractor = GlyphExtractor {
             page_transform,
             glyphs: Vec::new(),
+            clips: Vec::new(),
         };
         interpret_page(page, &mut ctx, &mut extractor);
 
@@ -177,7 +202,7 @@ pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadErro
                 anchor: Anchor {
                     page: Some(page_num),
                     bbox,
-                    locator: None,
+                    locator: (pb.kind == crate::BlockKind::Field).then(|| format!("field:{order}")),
                     order,
                 },
                 section: current_section.clone(),

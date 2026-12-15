@@ -1,4 +1,5 @@
 {
+  "documents.fields": "Show detected fields only ({n})",
   "notes.unified": "Search memory and documents",
   "documents.indexed": "Passages are available in Search. Importing does not create memories.",
   "documents.reader": "Saved page text",
