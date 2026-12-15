@@ -243,6 +243,19 @@ describe('the Document Viewer', () => {
     const widthAt100 = pdfRenderWidths[pdfRenderWidths.length - 1]!;
 
     await fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    const viewport = sheet.parentElement!;
+    const box = sheet.querySelector<SVGRectElement>('rect')!;
+    box.setPointerCapture = vi.fn();
+    const pointer = { pointerId: 7, isPrimary: true, pointerType: 'mouse', button: 0 };
+    await fireEvent.pointerDown(box, { ...pointer, clientX: 120, clientY: 100 });
+    await fireEvent.pointerMove(box, { ...pointer, clientX: 118, clientY: 99 });
+    expect(viewport.scrollLeft).toBe(0);
+    await fireEvent.pointerMove(box, { ...pointer, clientX: 70, clientY: 60 });
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([50, 40]);
+    await fireEvent.pointerCancel(box, pointer);
+    await fireEvent.pointerMove(box, { ...pointer, clientX: 30, clientY: 20 });
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([50, 40]);
+    expect(viewport.classList.contains('dragging')).toBe(false);
     expect(sheet.dataset.zoom).toBe('125');
     expect(fitBtn.getAttribute('aria-pressed')).toBe('false');
     await waitFor(() => expect(pdfRenderWidths[pdfRenderWidths.length - 1]!).toBeGreaterThan(widthAt100));
