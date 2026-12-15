@@ -68,6 +68,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(document_original))
         .routes(routes!(document_reprocess))
         .routes(routes!(passage_correct))
+        .routes(routes!(page_correct).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
 }
 
 // ---------------------------------------------------------------------------
@@ -866,6 +867,75 @@ async fn document_reprocess(
     })
     .await?;
     state.embed.schedule_cell(the_cell.name, the_cell.cell);
+    ok(&out)
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PageEdit {
+    id: String,
+    original: String,
+    body: String,
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PageCorrection {
+    page: u32,
+    edits: Vec<PageEdit>,
+}
+
+#[utoipa::path(
+    put, path="/api/v1/cells/{cell}/documents/{id}/page", operation_id="page_correct",
+    summary="Correct multiple passages on one PDF page atomically",
+    params(("cell"=String,Path,description=THE_CELL),("id"=String,Path,description="Document id")),
+    request_body=PageCorrection,
+    responses((status=OK,description="Changed passages",body=[PassageOut]),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Invalid or stale page edits",body=ApiErrorOut),
+    (status=NOT_FOUND,description="Unknown document",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str()
+)]
+async fn page_correct(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<DocIdPath>,
+    Json(body): Json<PageCorrection>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell = the_cell.cell.clone();
+    let out = blocking(move || -> Result<Vec<PassageOut>, ApiError> {
+        let id = resolve_doc_id(&cell, &path.id)?;
+        let edits = body
+            .edits
+            .into_iter()
+            .map(|e| {
+                Ok((
+                    e.id.parse::<Ulid>()
+                        .map_err(|_| ApiError::bad_request("invalid passage id"))?,
+                    e.original,
+                    e.body,
+                ))
+            })
+            .collect::<Result<Vec<_>, ApiError>>()?;
+        let tok = ingest::load_standalone_tokenizer(&root);
+        let changed =
+            engramma_core::docs::correct_page(&cell, id, body.page, &edits, APP_ACTOR, |s| {
+                tok.as_ref()
+                    .map_or_else(|| engramma_docs::estimate_tokens(s), |t| t.count(s))
+            })
+            .map_err(docs_write_error)?;
+        Ok(changed
+            .iter()
+            .map(|n| ingest::passage_view_of(n, true).into())
+            .collect())
+    })
+    .await?;
+    if !out.is_empty() {
+        state.embed.schedule_cell(the_cell.name, the_cell.cell);
+    }
     ok(&out)
 }
 

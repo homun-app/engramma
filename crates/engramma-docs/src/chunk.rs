@@ -91,6 +91,10 @@ where
                     emit_oversized_unit(&unit, max_tokens, &count_tokens, &mut out);
                 }
             }
+            BlockKind::Table if unit.first_page.is_some() => {
+                builder.flush(&mut out);
+                emit_table_unit(&unit, max_tokens, &count_tokens, &mut out);
+            }
             BlockKind::Table => {
                 if count_tokens(&unit.text) > max_tokens {
                     builder.flush(&mut out);

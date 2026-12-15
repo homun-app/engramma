@@ -659,6 +659,24 @@ where
         )));
     }
 
+    let outcome = prepare_correction(existing, new_body, count_tokens)?;
+    if outcome.unchanged {
+        return Ok(outcome);
+    }
+    let updated = outcome.note;
+    cell.put_note(&updated, actor)?;
+    let saved = cell.get(id)?;
+    Ok(CorrectionOutcome {
+        note: saved,
+        unchanged: false,
+    })
+}
+
+fn prepare_correction(
+    existing: Note,
+    new_body: &str,
+    count_tokens: impl Fn(&str) -> usize,
+) -> Result<CorrectionOutcome, CellError> {
     let normalized = new_body.replace("\r\n", "\n").replace('\r', "\n");
     let trimmed = normalized.trim();
     if trimmed.is_empty() {
@@ -691,12 +709,65 @@ where
     updated.updated_at = now_utc_at();
     set_corrected(&mut updated.extensions, true);
 
-    cell.put_note(&updated, actor)?;
-    let saved = cell.get(id)?;
     Ok(CorrectionOutcome {
-        note: saved,
+        note: updated,
         unchanged: false,
     })
+}
+
+/// Correct a PDF page atomically, retaining passage IDs, history and anchors.
+/// Each tuple is (passage ID, original visible text, replacement).
+///
+/// # Errors
+/// Reject stale edits, duplicate IDs and passages outside this page.
+pub fn correct_page(
+    cell: &Cell,
+    doc_id: Ulid,
+    page: u32,
+    edits: &[(Ulid, String, String)],
+    actor: &str,
+    count_tokens: impl Fn(&str) -> usize,
+) -> Result<Vec<Note>, CellError> {
+    ensure_human_actor(actor, "correct a page")?;
+    ensure_documents_cell(cell, "correct a page")?;
+    let doc = cell.get(&doc_id)?;
+    if doc.note_type != NoteType::Document
+        || doc.status != Status::Active
+        || page == 0
+        || edits.is_empty()
+        || !parse_blob_meta(&doc)
+            .is_some_and(|b| b.mime == "application/pdf" && b.pages.is_some_and(|n| page <= n))
+    {
+        return Err(CellError::Invalid("expected a PDF page and edits".into()));
+    }
+    let old = cell.passages_of_document(&doc)?;
+    let mut available: std::collections::HashMap<_, _> = old.iter().map(|n| (n.id, n)).collect();
+    let mut batch = Vec::new();
+    for (id, original, text) in edits {
+        let n = available
+            .remove(id)
+            .ok_or_else(|| CellError::Invalid("unknown or repeated passage".into()))?;
+        if !parse_anchor_meta(n).is_some_and(|a| {
+            a.primary.page == Some(page) && a.extra.iter().all(|x| x.page == Some(page))
+        }) {
+            return Err(CellError::Invalid(
+                "passage outside the selected page".into(),
+            ));
+        }
+        if strip_relations_section(&n.body) != *original {
+            return Err(CellError::Invalid(
+                "passage changed since opening this page".into(),
+            ));
+        }
+        let outcome = prepare_correction(n.clone(), text, &count_tokens)?;
+        if !outcome.unchanged {
+            batch.push(outcome.note);
+        }
+    }
+    if !batch.is_empty() {
+        cell.put_document_revision(&doc, &old, &batch, actor)?;
+    }
+    Ok(batch)
 }
 
 /// Rename a `document` note in a documents cell, writing a new version via
@@ -1536,6 +1607,37 @@ mod tests {
         cell.put_notes(&[doc.clone(), passage.clone()], "user@cli")
             .unwrap(/* t */);
         (doc, passage)
+    }
+
+    #[test]
+    fn page_corrections_are_atomic_and_reject_stale_or_wrong_page_edits() {
+        let dir = tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* test */);
+        let cell = Cell::create_documents(&dir.path().join("docs.sqlite"),"docs","user@app").unwrap(/* test */);
+        let (doc, first) =
+            make_doc_and_passage(dir.path(), &cell, "Invoice.pdf", None, None, "Old text");
+        let mut second = first.clone();
+        second.id = crate::id::new_ulid().unwrap(/* test */);
+        cell.put_note(&second,"user@app").unwrap(/* test */);
+        let mut edits = vec![
+            (first.id, "Old text".into(), "Updated title".into()),
+            (second.id, "Old text".into(), String::new()),
+        ];
+        let save = |page, edits: &[(Ulid, String, String)]| {
+            correct_page(&cell, doc.id, page, edits, "user@app", str::len)
+        };
+        assert!(save(2, &edits).is_err());
+        assert!(!is_corrected(&cell.get(&first.id).unwrap(/* test */)));
+        edits[1].2 = "Updated table".into();
+        assert!(save(1, &edits).is_err());
+        assert_eq!(save(2,&edits).unwrap(/* test */).len(), 2);
+        assert!(save(2, &edits).is_err());
+        for (id, _, text) in edits {
+            let saved = cell.get(&id).unwrap(/* test */);
+            assert_eq!(strip_relations_section(&saved.body), text);
+            assert!(is_corrected(&saved));
+            assert_eq!(parse_anchor_meta(&saved), parse_anchor_meta(&first));
+            assert!(!cell.history(&id).unwrap(/* test */).is_empty());
+        }
     }
 
     #[test]

@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.7-beta.4] - 2026-12-15
+
+### Added
+
+- Reprocess text-based invoices to detect aligned item tables with Italian
+  or English headers. Review the extracted rows next to the original PDF.
+- Use **Edit page** to correct text and table cells together. **Save page**
+  updates search and retains passage history. Passages spanning multiple
+  pages remain available through individual correction.
+- Invoice extraction handles centred labels, bilingual column headings,
+  numbered products and stacked billing-period headers. Review the extracted
+  amounts against the PDF before using them.
+
+sync-rules: 14
+
 ## [0.7.7-beta.3] - 2026-12-15
 
 ### Added

@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<script lang="ts">
+  import { t } from '../i18n';
+  let { rows, editing = false, change }: {
+    rows: string[][];
+    editing?: boolean;
+    change?: (row: number, col: number, value: string) => void;
+  } = $props();
+</script>
+
+{#snippet cell(value: string, r: number, c: number)}
+  {#if editing}
+    <input aria-label={t('documents.invoiceCell', { row: r + 1, col: c + 1 })} {value}
+      oninput={(e) => change?.(r, c, e.currentTarget.value)} />
+  {:else}
+    {value}
+  {/if}
+{/snippet}
+
+<div class="table-scroll">
+  <table>
+    <thead><tr>
+      {#each rows[0] ?? [] as value, c (c)}
+        <th scope="col">{@render cell(value, 0, c)}</th>
+      {/each}
+    </tr></thead>
+    <tbody>
+      {#each rows.slice(1) as row, r (r)}
+        <tr>
+          {#each row as value, c (c)}
+            <td class:number={/\d/.test(value) && !/[a-z]{4}/i.test(value)}>{@render cell(value, r + 1, c)}</td>
+          {/each}
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .table-scroll { overflow-x: auto; max-width: 100%; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+  th, td { padding: 8px; border-bottom: 1px solid var(--line); min-width: 5ch; }
+  th { background: var(--hover); font-weight: 600; }
+  td.number { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  input { width: 100%; min-width: 8ch; font: inherit; color: inherit; text-align: inherit; }
+  :first-child > input { min-width: 15ch; }
+</style>

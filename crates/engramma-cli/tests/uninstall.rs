@@ -9,6 +9,8 @@
 mod common;
 #[path = "common/connect_machine.rs"]
 mod machine;
+#[path = "common/update_server.rs"]
+mod server;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -35,7 +37,7 @@ fn installed(m: &Machine) -> (PathBuf, PathBuf) {
             "provider": {"source": "cargo-dist", "version": "0.34.0"},
             "source": {"app_name": "engramma-cli", "name": "engramma", "owner": "homun-app",
                        "release_type": "github"},
-            "version": "0.7.7-beta.3",
+            "version": "0.7.7-beta.4",
             "modify_path": false,
         }))
         .unwrap(/* t */),
@@ -237,10 +239,17 @@ fn the_aliases_run_the_self_commands() {
     let alias = m.run(&["uninstall", "--yes"]);
     let self_ = m.run(&["self", "uninstall", "--yes"]);
     assert_eq!(alias.status.code(), self_.status.code(), "uninstall alias");
-    // `update --check` is `self update --check` — both fail the same way
-    let alias = m.run(&["update", "--check"]);
-    let self_ = m.run(&["self", "update", "--check"]);
+    // Exercise both spellings against the same local response. Two live
+    // GitHub requests can return different statuses during a release.
+    let server = server::Server::start(server::Mode::List(vec![server::Release::new(&format!(
+        "v{}",
+        env!("CARGO_PKG_VERSION")
+    ))]));
+    let alias = m.update_run(&server.api(), &["update", "--check"], &[]);
+    let self_ = m.update_run(&server.api(), &["self", "update", "--check"], &[]);
+    assert_eq!(alias.status.code(), Some(0), "update alias");
     assert_eq!(alias.status.code(), self_.status.code(), "update alias");
+    assert_eq!(alias.stdout, self_.stdout, "update output");
     // neither appears in `--help`
     let help = words(&m.ok(&["--help"]));
     assert!(

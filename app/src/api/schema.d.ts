@@ -210,6 +210,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cells/{cell}/documents/{id}/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Correct multiple passages on one PDF page atomically */
+        put: operations["page_correct"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cells/{cell}/documents/{id}/passages/{pid}": {
         parameters: {
             query?: never;
@@ -1484,6 +1501,16 @@ export interface components {
             proposals_pending: number;
             /** @description One element per day from `since` to today, UTC days, ascending. */
             proposals_per_day: components["schemas"]["DayOut"][];
+        };
+        PageCorrection: {
+            edits: components["schemas"]["PageEdit"][];
+            /** Format: int32 */
+            page: number;
+        };
+        PageEdit: {
+            body: string;
+            id: string;
+            original: string;
         };
         /** @description What `PUT /api/v1/cells/{cell}/documents/{id}/passages/{pid}` answers. */
         PassageCorrectedOut: {
@@ -2851,6 +2878,80 @@ export interface operations {
                 };
             };
             /** @description Another cell, no such document, or the original blob is not on this device. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    page_correct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description Document id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageCorrection"];
+            };
+        };
+        responses: {
+            /** @description Changed passages */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassageOut"][];
+                };
+            };
+            /** @description Invalid or stale page edits */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Unknown document */
             404: {
                 headers: {
                     [name: string]: unknown;
