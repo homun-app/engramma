@@ -167,7 +167,8 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
             Structure::Lines => grid::recognize(img, w, h, &accepted, &texts, &ids),
             Structure::Slanet => {
                 let bytes = super::components::structure_model(dir).context("SLANet_plus")?;
-                slanet::infer(bytes, img, w, h)?.and_then(|g| g.assign(&accepted, &texts, &ids))
+                slanet::infer(bytes, img, w, h)?
+                    .and_then(|g| g.assign(&accepted, &texts, &ids, &rows))
             }
         };
         eprintln!("grid_us={}", start.elapsed().as_micros());

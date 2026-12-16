@@ -45,3 +45,34 @@ export function readGrid(text: string) {
   const rows = invoiceRows(lines.join('\n'));
   return rows && gridText(rows, headers) === text ? { rows, headers } : null;
 }
+
+// A grouped heading with a vertical label beside it needs a second header row.
+export function suggestedHeaders(rows: string[][]) {
+  return rows.length > 2 && rows[0]!.includes('←') && rows[1]!.includes('↑') ? 2 : 1;
+}
+
+// Only collapse straight runs. Keep ambiguous arrows and cross-section spans visible.
+export function gridSpans(rows: string[][], headers: number) {
+  const layout = rows.map(row => row.map(() => ({ rowspan: 1, colspan: 1 })));
+  for (const [r, row] of rows.entries()) {
+    for (const [c, value] of row.entries()) {
+      if (value === '↑' || value === '←') continue;
+      let end = c + 1;
+      while (row[end] === '←') end++;
+      let bottom = r + 1;
+      while (bottom !== headers && rows[bottom]?.[c] === '↑') bottom++;
+      if (bottom > r + 1 && end > c + 1) continue;
+      const cell = layout[r]![c]!;
+      cell.colspan = end - c;
+      cell.rowspan = bottom - r;
+      for (let x = c + 1; x < end; x++) layout[r]![x]!.colspan = 0;
+      for (let y = r + 1; y < bottom; y++) layout[y]![c]!.rowspan = 0;
+    }
+  }
+  return layout;
+}
+
+// A vertical span touching the first row makes its removal ambiguous.
+export function emptyFirstRow(rows: string[][]) {
+  return rows.length > 2 && rows[0]!.every(v => v === '' || v === '←') && !rows[1]!.includes('↑');
+}

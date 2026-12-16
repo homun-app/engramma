@@ -17,7 +17,8 @@
   import Markdown from '../components/Markdown.svelte';
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
-  import { invoiceRows, invoiceText, gridText, readGrid } from '../lib/invoice';
+  import GridEditor from '../components/GridEditor.svelte';
+  import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
   import { browserFast } from '../lib/browserFast';
   import type { Region } from '../lib/region';
   import PdfViewer from '../components/PdfViewer.svelte';
@@ -121,7 +122,7 @@
   }
   const structured = $derived(isPdf && (fields > 0 || detail?.passages.some((p) => tableOf(p))));
   const preview = $derived(structured && !editMode);
-  type Draft = { passage: PassageOut; text: string; rows: string[][] | null; shared: boolean };
+  type Draft = { passage: PassageOut; text: string; rows: string[][] | null; headers?: number; shared: boolean };
   let drafts = $state<Draft[]>([]);
   let draftPage = $state(0);
   let pageBusy = $state(false);
@@ -180,6 +181,7 @@
           result.text = await browserFast((n, signal) => currentViewer.raster(n, signal, result.region as Region | undefined), page, request.signal);
           if (request.signal.aborted) return;
         }
+        if (result.grid) headers = suggestedHeaders(result.grid);
         pending.push(result);
       }
     } catch (error) {
@@ -240,15 +242,19 @@
   const kind = $derived(detail?.document.page_kinds?.[currentPage - 1]);
   const pageItems = $derived(detail?.passages.filter((p) => p.anchor && [p.anchor.primary, ...p.anchor.extra].some((a) => a.page === currentPage)) ?? []);
   const changes = $derived(drafts.flatMap((d) => {
-    const body = d.rows ? invoiceText(d.rows) : d.text;
+    const body = d.rows ? gridText(d.rows, d.headers ?? 1) : d.text;
     return d.shared || body === d.passage.text ? [] : [{ id: d.passage.id, original: d.passage.text, body }];
   }));
+
+  function savedGrid(p: PassageOut) {
+    return p.anchor?.primary.locator?.startsWith('ocr:') && p.anchor.primary.bbox ? readGrid(p.text) : null;
+  }
 
   function beginPage() {
     draftPage = currentPage;
     processMessage = processError = pageError = '';
     drafts = pageItems.map((p) => ({
-      passage: p, text: p.text, rows: tableOf(p),
+      passage: p, text: p.text, rows: tableOf(p), ...savedGrid(p),
       shared: !p.anchor || [p.anchor.primary, ...p.anchor.extra].some((a) => a.page !== currentPage),
     }));
   }
@@ -885,13 +891,8 @@
         <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
         {#if selecting || hasOcr || kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
         {#if pending[0].grid}
-          <label>{tableRequested === 'slanet' ? 'SLANet_plus' : t('documents.ocr.grid')} · {t('documents.ocr.headers')}
-            <select bind:value={headers} disabled={accepting}>
-              {#each pending[0].grid.keys() as n (n)}<option value={n}>{n}</option>{/each}
-            </select>
-          </label>
-          <p>{t('documents.ocr.spans')}</p>
-          <InvoiceTable rows={pending[0].grid} {headers} editing={!accepting}
+          <strong>{tableRequested === 'slanet' ? 'SLANet_plus' : t('documents.ocr.grid')}</strong>
+          <GridEditor bind:rows={pending[0].grid} bind:headers disabled={accepting}
             change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
           <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>
         {:else}
@@ -925,6 +926,9 @@
               {#if d.shared}
                 <p>{t('documents.sharedPage')}</p>
                 <Markdown source={d.text} level={4} />
+              {:else if d.rows && d.headers !== undefined}
+                <GridEditor bind:rows={d.rows} bind:headers={d.headers}
+                  change={(r,c,v) => { d.rows![r]![c] = v; }} />
               {:else if d.rows}
                 <InvoiceTable rows={d.rows} editing change={(r, c, value) => { d.rows![r]![c] = value; }} />
               {:else}
@@ -989,9 +993,9 @@
                   {#if !isEditing}
                     <div class="passage-body" dir="auto">
                       {#if passage.anchor?.primary.locator?.startsWith('ocr:')}
-                        {@const grid = passage.anchor.primary.bbox ? readGrid(passage.text) : null}
+                        {@const grid = savedGrid(passage)}
                         {#if grid}
-                          <InvoiceTable rows={grid.rows} headers={grid.headers} />
+                          <InvoiceTable rows={grid.rows} headers={grid.headers} merge />
                         {:else}
                           <span class="ocr-text">{passage.text}</span>
                         {/if}

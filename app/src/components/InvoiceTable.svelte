@@ -1,12 +1,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
   import { t } from '../i18n';
-  let { rows, editing = false, headers = 1, change }: {
+  import { gridSpans } from '../lib/invoice';
+  let { rows, merge = false, editing = false, headers = 1, change }: {
     rows: string[][];
+    merge?: boolean;
     editing?: boolean;
     headers?: number;
     change?: (row: number, col: number, value: string) => void;
   } = $props();
+  const spans = $derived(merge ? gridSpans(rows, headers) : null);
 </script>
 
 {#snippet cell(value: string, r: number, c: number)}
@@ -24,7 +27,10 @@
       {#each rows.slice(0, headers) as row, r (r)}
         <tr>
           {#each row as value, c (c)}
-            <th scope="col">{@render cell(value, r, c)}</th>
+            {@const span = spans?.[r]?.[c]}
+            {#if !span || (span.rowspan && span.colspan)}
+              <th rowspan={span?.rowspan} colspan={span?.colspan} scope="col">{@render cell(value, r, c)}</th>
+            {/if}
           {/each}
         </tr>
       {/each}
@@ -33,7 +39,10 @@
       {#each rows.slice(headers) as row, r (r)}
         <tr>
           {#each row as value, c (c)}
-            <td class:number={/\d/.test(value) && !/[a-z]{4}/i.test(value)}>{@render cell(value, r + headers, c)}</td>
+            {@const span = spans?.[r + headers]?.[c]}
+            {#if !span || (span.rowspan && span.colspan)}
+              <td rowspan={span?.rowspan} colspan={span?.colspan} class:number={/\d/.test(value) && !/[a-z]{4}/i.test(value)}>{@render cell(value, r + headers, c)}</td>
+            {/if}
           {/each}
         </tr>
       {/each}

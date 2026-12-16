@@ -1382,7 +1382,7 @@ async fn ocr_preview(
             && components::structure_model(&components::directory(&root)?).is_none()
         {
             return Err(ApiError::bad_request(
-                "Missing or damaged SLANet_plus (ocr-fast-v1/sla.onnx)",
+                "Missing or damaged SLANet_plus. Check Settings → Local OCR.",
             ));
         }
         let text = if browser {

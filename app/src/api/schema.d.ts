@@ -1525,7 +1525,7 @@ export interface components {
             notes: components["schemas"]["NoteOut"][];
         };
         /** @enum {string} */
-        OcrAction: "verify" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
+        OcrAction: "verify" | "installslanet" | "removeslanet" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
         OcrPage: {
             browser?: boolean | null;
             grid?: string[][] | null;
@@ -1564,6 +1564,8 @@ export interface components {
             pressure?: boolean | null;
             /** Format: int64 */
             ram_mib?: number | null;
+            slanet: boolean;
+            slanet_managed: boolean;
             tesseract: boolean;
             threads: number;
         };

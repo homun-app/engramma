@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Gestione di SLANet_plus e revisione
+
+16 dicembre 2026, da 6e36838. [Fase 6](docs/report/ocr-plus.md).
+Installazione e riparazione esplicite, verifica e rimozione offline senza cambiare
+motore. Anteprima delle unioni, proposta di intestazione e Modifica pagina per
+le griglie OCR salvate. Su Unioni due griglie errate lasciano posto al testo
+da rivedere. Iodio richiede ancora correzione manuale.
+
 ## OCR locale · Struttura delle tabelle
 
 16 dicembre 2026, da 612c3b8. [Integrazione e verifiche](docs/report/ocr-structure.md).

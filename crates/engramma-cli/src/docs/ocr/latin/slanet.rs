@@ -156,7 +156,11 @@ impl Grid {
         boxes: &[Quad],
         texts: &[String],
         order: &[usize],
+        lines: &[usize],
     ) -> Option<Vec<Vec<String>>> {
+        // Flattening distinct Latin lines can silently move a value to another label.
+        // Leave multiline content in the plain text draft for review.
+        let mut assigned = std::collections::BTreeMap::new();
         for &i in order {
             let [x, y, u, v] = bounds(boxes[i].iter().copied());
             let score = |cell: &Cell| {
@@ -171,6 +175,12 @@ impl Grid {
                 a.total_cmp(&b).then_with(|| e.total_cmp(&d))
             })?;
             if score(best).0 <= 0. || matches!(texts[i].trim(), "↑" | "←") {
+                return None;
+            }
+            if assigned
+                .insert((best.row, best.col), lines[i])
+                .is_some_and(|line| line != lines[i])
+            {
                 return None;
             }
             let value = &mut self.rows[best.row][best.col];
@@ -191,4 +201,23 @@ fn spans_and_invalid_sequences() {
     assert_eq!(g.rows[1], ["↑", "", ""]);
     assert!(decode(&ids[..13], &points, 100).is_none());
     assert!(decode(&ids, &points[..60], 100).is_none());
+}
+
+#[test]
+fn keep_words_on_one_line_but_never_flatten_two_lines() {
+    let grid = || Grid {
+        rows: vec![vec![String::new()]],
+        cells: vec![Cell {
+            row: 0,
+            col: 0,
+            bounds: [0., 0., 100., 100.],
+        }],
+    };
+    let boxes = [[[1., 1.], [10., 1.], [10., 10.], [1., 10.]]; 2];
+    let words = ["North".to_owned(), "Port".to_owned()];
+    assert_eq!(
+        grid().assign(&boxes, &words, &[0, 1], &[0, 0]).unwrap()[0][0],
+        "North Port"
+    );
+    assert!(grid().assign(&boxes, &words, &[0, 1], &[0, 1]).is_none());
 }

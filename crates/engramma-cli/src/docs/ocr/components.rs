@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Fixed, content-pinned browser provider. Never manage system packages.
+//! Fixed, content-pinned OCR components. Never manage system packages.
 use super::{CliError, Fast, Path, executable};
 use ring::digest::{SHA256, digest};
 use std::{
@@ -49,14 +49,16 @@ const LATIN: [Asset; 2] = [
         url: "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
     },
 ];
+const SLANET: Asset = Asset {
+    name: "sla.onnx",
+    size: 7782138,
+    sha: "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da",
+    url: "https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/inference.onnx",
+};
+const SLANET_OBJECT: &str = "https://us.aws.cdn.hf.co/xet-bridge-us/6a155284b9ac2c3e706e7932/c56ca8284fe4fc7929f65513fa245b24153a261b758d55b1c32ed84c70ca32f6";
+
 pub(crate) fn structure_model(dir: &Path) -> Option<Vec<u8>> {
-    Asset {
-        name: "sla.onnx",
-        size: 7782138,
-        sha: "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da",
-        url: "",
-    }
-    .read(dir)
+    SLANET.read(dir)
 }
 pub(super) fn latin_model(dir: &Path, recognition: bool) -> Option<Vec<u8>> {
     LATIN[usize::from(recognition)].read(dir)
@@ -98,16 +100,21 @@ impl Asset {
                 .map_err(|_| CliError::usage(format!("Download failed ({})", self.name)))
         };
         let mut response = fetch(self.url)?;
-        // No arbitrary redirects. ModelScope signs an expiring URL for the pinned object.
-        if response.status().is_redirection() && self.url.starts_with("https://www.modelscope.cn/")
-        {
-            let hash = self.sha;
-            let path = format!(
-                "https://cdn-lfs-cn-1.modelscope.cn/prod/lfs-objects/{}/{}/{}",
-                &hash[..2],
-                &hash[2..4],
-                &hash[4..]
-            );
+        // No arbitrary redirects. ModelScope and Hugging Face sign expiring URLs for the pinned object.
+        if response.status().is_redirection() {
+            let path = if self.url == SLANET.url {
+                SLANET_OBJECT.to_owned()
+            } else if self.url.starts_with("https://www.modelscope.cn/") {
+                let hash = self.sha;
+                format!(
+                    "https://cdn-lfs-cn-1.modelscope.cn/prod/lfs-objects/{}/{}/{}",
+                    &hash[..2],
+                    &hash[2..4],
+                    &hash[4..]
+                )
+            } else {
+                return Err(CliError::usage("Unexpected redirect"));
+            };
             let location = response
                 .headers()
                 .get("location")
@@ -115,6 +122,9 @@ impl Asset {
                 .filter(|url| url.split('?').next() == Some(path.as_str()))
                 .ok_or_else(|| CliError::usage("Unexpected model host or object"))?;
             response = fetch(location)?;
+        }
+        if response.status() != 200 {
+            return Err(CliError::usage("Unexpected model response"));
         }
         let mut bytes = Vec::new();
         response
@@ -142,6 +152,8 @@ pub(super) fn system_enabled() -> bool {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum OcrAction {
     Verify,
+    InstallSlanet,
+    RemoveSlanet,
     InstallLatin,
     Latin,
     RemoveLatin,
@@ -155,6 +167,8 @@ pub(crate) enum OcrAction {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(crate) struct OcrStatus {
     mode: String,
+    slanet: bool,
+    slanet_managed: bool,
     latin_detector: bool,
     latin_recognizer: bool,
     latin_managed: bool,
@@ -324,23 +338,25 @@ fn manage_locked(root: &Path, action: OcrAction) -> Result<OcrStatus, CliError> 
     let dir = directory(root)?;
     if action != Verify {
         fs::create_dir_all(&dir)?;
-        let files: &[Asset] = if matches!(action, InstallLatin | Latin | RemoveLatin) {
-            &LATIN
-        } else {
-            &FILES
+        let files: &[Asset] = match action {
+            InstallSlanet | RemoveSlanet => std::slice::from_ref(&SLANET),
+            InstallLatin | Latin | RemoveLatin => &LATIN,
+            _ => &FILES,
         };
         if matches!(action, InstallLatin | Latin) && !available("pdftoppm") {
             return Err(CliError::usage("Missing pdftoppm"));
         }
-        if matches!(action, Install | InstallLatin) {
+        if matches!(action, Install | InstallLatin | InstallSlanet) {
             for file in files {
                 if file.read(&dir).is_none() {
                     save(&dir, file.name, &file.download()?)?;
                 }
             }
         }
-        if matches!(action, Install | Browser | InstallLatin | Latin)
-            && files.iter().any(|f| f.read(&dir).is_none())
+        if matches!(
+            action,
+            Install | Browser | InstallLatin | Latin | InstallSlanet
+        ) && files.iter().any(|f| f.read(&dir).is_none())
         {
             return Err(CliError::usage("Incomplete OCR installation"));
         }
@@ -350,6 +366,7 @@ fn manage_locked(root: &Path, action: OcrAction) -> Result<OcrStatus, CliError> 
             return Err(CliError::usage("Missing system OCR components"));
         }
         let change = match action {
+            InstallSlanet | RemoveSlanet => false,
             Remove => matches!(mode(&dir).as_deref(), Ok("browser")),
             RemoveLatin => matches!(mode(&dir).as_deref(), Ok("latin")),
             _ => true,
@@ -366,7 +383,7 @@ fn manage_locked(root: &Path, action: OcrAction) -> Result<OcrStatus, CliError> 
                 },
             )?;
         }
-        if matches!(action, Remove | RemoveLatin) {
+        if matches!(action, Remove | RemoveLatin | RemoveSlanet) {
             for file in files {
                 if let Err(e) = fs::remove_file(dir.join(file.name))
                     && e.kind() != std::io::ErrorKind::NotFound
@@ -380,6 +397,8 @@ fn manage_locked(root: &Path, action: OcrAction) -> Result<OcrStatus, CliError> 
     let [ita, eng] = languages(&dir);
     Ok(OcrStatus {
         mode: mode(&dir).unwrap_or_else(|_| "invalid".into()),
+        slanet: structure_model(&dir).is_some(),
+        slanet_managed: dir.join(SLANET.name).symlink_metadata().is_ok(),
         latin_detector: LATIN[0].read(&dir).is_some(),
         latin_recognizer: LATIN[1].read(&dir).is_some(),
         latin_managed: LATIN.iter().any(|f| dir.join(f.name).exists()),
@@ -415,6 +434,29 @@ mod tests {
         assert!(!manage_locked(root, OcrAction::Remove).unwrap().managed);
         assert!(dir.join("other").exists());
     }
+    #[test]
+    fn slanet_is_optional_and_removal_preserves_mode_and_siblings() {
+        use OcrAction::*;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = directory(root).unwrap();
+        assert!(!manage_locked(root, Verify).unwrap().slanet_managed);
+        assert!(!dir.exists());
+        manage_locked(root, Disable).unwrap();
+        for mode in ["off", "latin", "browser", "native"] {
+            save(&dir, "mode", mode.as_bytes()).unwrap();
+            save(&dir, SLANET.name, &vec![0; SLANET.size as usize]).unwrap();
+            save(&dir, LATIN[0].name, b"latin").unwrap();
+            save(&dir, FILES[0].name, b"fast").unwrap();
+            let s = manage_locked(root, Verify).unwrap();
+            assert!(s.slanet_managed && !s.slanet);
+            assert!(asset(root, SLANET.name).is_err());
+            let s = manage_locked(root, RemoveSlanet).unwrap();
+            assert!(!s.slanet_managed && !s.slanet && s.latin_managed && s.managed);
+            assert_eq!(s.mode, mode);
+        }
+    }
+
     #[test]
     fn latin_is_independent() {
         let tmp = tempfile::tempdir().unwrap();

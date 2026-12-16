@@ -5472,6 +5472,8 @@
         "type": "string",
         "enum": [
           "verify",
+          "installslanet",
+          "removeslanet",
           "installlatin",
           "latin",
           "removelatin",
@@ -5594,6 +5596,8 @@
         "type": "object",
         "required": [
           "mode",
+          "slanet",
+          "slanet_managed",
           "latin_detector",
           "latin_recognizer",
           "latin_managed",
@@ -5658,6 +5662,12 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "slanet": {
+            "type": "boolean"
+          },
+          "slanet_managed": {
+            "type": "boolean"
           },
           "tesseract": {
             "type": "boolean"

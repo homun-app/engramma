@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'vitest';
-import { gridText, readGrid } from './invoice';
+import { emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
 
 test('preserves empty slots, span directions, pipes and header depth', () => {
   const rows = [['A|B', '←'], ['C', ''], ['↑', '009']];
@@ -8,4 +8,23 @@ test('preserves empty slots, span directions, pipes and header depth', () => {
     expect(readGrid(gridText(rows, headers))).toEqual({ rows, headers });
   }
   expect(readGrid('a | b')).toBeNull();
+});
+
+test('suggests grouped headers and respects the reviewed section boundary', () => {
+  const rows = [['Area', 'Month', '←'], ['↑', 'May', 'June'], ['East', '11', '']];
+  expect(suggestedHeaders(rows)).toBe(2);
+  expect(suggestedHeaders(rows.slice(1))).toBe(1);
+  const spans = gridSpans(rows, 2);
+  expect(spans[0]).toEqual([{ rowspan: 2, colspan: 1 }, { rowspan: 1, colspan: 2 }, { rowspan: 1, colspan: 0 }]);
+  expect(spans[1]![0]!.rowspan).toBe(0);
+  expect(gridSpans(rows, 1)[1]![0]!.rowspan).toBe(1);
+  expect(gridSpans([['A', '←'], ['↑', 'B']], 0).flat().every(s => s.rowspan === 1 && s.colspan === 1)).toBe(true);
+});
+
+test('only offers removal of a blank first row without downward spans', () => {
+  const data = [['Port', 'Time'], ['Genoa', '12']];
+  expect(emptyFirstRow([['', '←'], ...data])).toBe(true);
+  expect(emptyFirstRow([['A', '←'], ...data])).toBe(false);
+  expect(emptyFirstRow([['', ''], ['↑', 'Time'], ...data])).toBe(false);
+  expect(emptyFirstRow([['', ''], data[0]!])).toBe(false);
 });

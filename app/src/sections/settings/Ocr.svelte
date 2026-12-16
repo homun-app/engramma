@@ -38,7 +38,7 @@
 <p>{t('ocr.intro')}</p>
 <div class="actions">
   <button type="button" class="button-quiet" disabled={!!busy} onclick={() => manage('verify')}>{t('ocr.verify')}</button>
-  {#if busy}<span role="status">{t(busy === 'install' || busy === 'installlatin' ? 'ocr.downloading' : 'ocr.busy')}</span>{/if}
+  {#if busy}<span role="status">{t(busy.startsWith('install') ? 'ocr.downloading' : 'ocr.busy')}</span>{/if}
 </div>
 {#if error}<p role="alert">{error}</p>{/if}
 {#if status}
@@ -84,6 +84,22 @@
         {/if}
         {#if status.latin_managed}
           <button type="button" class="button-quiet" disabled={!!busy} onclick={() => manage('removelatin')}>{t('ocr.latinRemove')}</button>
+        {/if}
+      </div>
+    </div>
+    <div>
+      <h3>SLANet_plus</h3>
+      <p>{t('ocr.plusPackage')}</p>
+      <ul>
+        <li>SHA-256 · {t(status.slanet ? 'ocr.verified' : status.slanet_managed ? 'ocr.damaged' : 'ocr.absent')}</li>
+        {#if !latin || !status.poppler || status.mode !== 'latin'}<li>{t('ocr.plusNeedsLatin')}</li>{/if}
+      </ul>
+      <div class="actions">
+        {#if !status.slanet}
+          <button type="button" class="button" disabled={!!busy} onclick={() => manage('installslanet')}>{t(status.slanet_managed ? 'ocr.plusRepair' : 'ocr.plusInstall')}</button>
+        {/if}
+        {#if status.slanet_managed}
+          <button type="button" class="button-quiet" disabled={!!busy} onclick={() => manage('removeslanet')}>{t('ocr.plusRemove')}</button>
         {/if}
       </div>
     </div>
