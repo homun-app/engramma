@@ -130,9 +130,11 @@ fn layout(
                 // A digit in the header alone can also occur in prose.
                 // Require a repeated value opposite the stacked labels.
                 let value = usize::from(touches_left(x, u));
-                if !rest
+                let mut pairs = rest
                     .iter()
-                    .all(|row| numeric_pair(&texts[row[value]], &texts[row[1 - value]]))
+                    .map(|row| (texts[row[value]].as_str(), texts[row[1 - value]].as_str()));
+                if !pairs.clone().all(|(v, l)| numeric_pair(v, l))
+                    && !euro_column(&texts[*head], &mut pairs)
                 {
                     return false;
                 }
@@ -441,6 +443,42 @@ pub(super) fn paired(
 // value may be exposed by splitting a label, never by moving a number.
 pub(super) fn numeric_pairs(rows: &[Vec<String>]) -> bool {
     rows.len() >= 4 && (0..2).any(|c| rows[1..].iter().all(|r| numeric_pair(&r[c], &r[1 - c])))
+}
+
+// Evidence for the three-fragment exception only. Compare spelling
+// across the entire column without parsing or rewriting the amounts.
+fn euro_column<'a>(header: &str, pairs: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+    if !header.eq_ignore_ascii_case("euro") && !header.eq_ignore_ascii_case("eur") && header != "€"
+    {
+        return false;
+    }
+    let mut format = None;
+    for (value, label) in pairs {
+        let prefix = value.starts_with('€');
+        let suffix = value.ends_with('€');
+        let amount = value
+            .strip_prefix('€')
+            .or_else(|| value.strip_suffix('€'))
+            .unwrap_or(value);
+        let Some((whole, cents)) = amount.rsplit_once([',', '.']) else {
+            return false;
+        };
+        let decimal = amount.as_bytes()[whole.len()];
+        let grouping = if decimal == b',' { '.' } else { ',' };
+        let mut groups = whole.split(grouping).peekable();
+        let first = groups.next().unwrap();
+        let style = (decimal, prefix, suffix);
+        if cents.len() != 2
+            || !cents.bytes().all(|c| c.is_ascii_digit())
+            || !numeric_pair(first, label)
+            || (groups.peek().is_some() && first.len() > 3)
+            || !groups.all(|g| g.len() == 3 && g.bytes().all(|c| c.is_ascii_digit()))
+            || format.replace(style).is_some_and(|old| old != style)
+        {
+            return false;
+        }
+    }
+    format.is_some()
 }
 
 fn numeric_pair(value: &str, label: &str) -> bool {
@@ -823,6 +861,17 @@ fn three_stacked_labels_need_one_shared_band_and_regular_outer_gaps() {
     };
     let prose = ["Page 7", "A", "B", "C", "D", "go", "E", "to", "F", "sea"].map(String::from);
     assert!(read_with(&prose, 27, 26, 0, 300).is_none());
+    let mut prices =
+        ["Euro", "A", "B", "C", "D", "7,48", "E", "3,69", "F", "5,21"].map(String::from);
+    let grid = read_with(&prices, 27, 26, 0, 300).unwrap();
+    assert_eq!(grid[4..], [["D", "7,48"], ["E", "3,69"], ["F", "5,21"]]);
+    assert!(!numeric_pairs(&grid[3..]));
+    for bad in [
+        "3.69", "369", "3,6", "3,69€", "3,690", "03/06/26", "A3,69", "3.69,00", "3,6O", "1.",
+    ] {
+        prices[7] = bad.into();
+        assert!(read_with(&prices, 27, 26, 0, 300).is_none(), "{bad}");
+    }
     let read = |a, b, x, last| read_with(&texts, a, b, x, last);
     for (a, b) in [(27, 26), (27, 30), (100, 27)] {
         let grid = read(a, b, 0, 300).unwrap();
@@ -833,4 +882,17 @@ fn three_stacked_labels_need_one_shared_band_and_regular_outer_gaps() {
     assert!(read(27, 27, 100, 300).is_none());
     assert!(read(27, 121, 0, 300).is_none());
     assert!(read(27, 27, 0, 321).is_none());
+}
+
+#[test]
+fn amounts_need_a_currency_heading_and_consistent_notation() {
+    for values in [
+        ["€1.234,56", "€0,00", "€12,34"],
+        ["1,234.56€", "0.00€", "12.34€"],
+    ] {
+        let pairs = values.into_iter().map(|v| (v, "Label"));
+        assert!(euro_column("EUR", pairs.clone()));
+        assert!(!euro_column("Section 7", pairs.clone()));
+        assert!(!euro_column("Euro", pairs.chain([("0.00€", "123")])));
+    }
 }

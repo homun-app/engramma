@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Prezzi in euro
+
+[Prove e limiti](docs/report/ocr-prices.md). Su Prezzi p. 2 la griglia
+facoltativa separa Cedro, Olmo e Pino e conserva 7,48, 3,69 e 5,21.
+Sedici nuove proposte sui 40 ritagli, due richiedono di unire Riso
+e nero. Numerata senza griglie su quattro, 395 risultati invariati.
+Date brevi e importi possono avere la stessa forma.
+
 ## OCR locale · Tre voci senza valore
 
 [Prove e limiti](docs/report/ocr-triples.md). Riscontro p. 5 propone

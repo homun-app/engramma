@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Review three stacked labels above consistently formatted euro
+  amounts in selected OCR tables. Keep the original decimal marks,
+  digit grouping and currency symbols in the draft.
 - Review three stacked labels with missing values in two-column OCR
   tables. Keep them separate or join either or both adjacent lines.
 - Review stacked labels in tilted OCR tables when deskewing aligns

@@ -393,8 +393,14 @@ their pitch. Offer separate rows for explicit review. See
 [stacked fragments](report/ocr-stacked.md).
 For three fragments, both internal breaks can be short. Require a
 common horizontal overlap, distinct consecutive detector levels and a
-column of integer values opposite alphabetic labels in every following
-pair. At least one internal gap must be below 30% for this exception.
+column of integers or consistently formatted euro amounts opposite
+labels containing letters in every following pair. The euro option
+requires a Euro, EUR or € heading and two decimal digits. The decimal
+mark and position of any attached € must agree across the column.
+Grouping is optional in blocks of three using the opposite separator.
+Check short dates and codes manually. The initial text stays selected
+and the draft preserves the recognized strings. See [prices](report/ocr-prices.md).
+At least one internal gap must be below 30% for this exception.
 Both must be positive and at most 120%. Review either boundary
 independently. See [three labels](report/ocr-triples.md).
 When the page pitch fails for stacked fragments, retry in detector
