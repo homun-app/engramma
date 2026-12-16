@@ -4,13 +4,15 @@
   import { navigate } from '../router.svelte';
 
   type Page = { name: string; group: string; page: number; expected: string; source: string; queries: string[] };
-  type Reading = { tables?: number; extraTables?: number; controls?: number; tableFP?: number; linked?: number; values?: number; structure?: number; header?: number; numeric?: boolean; cells?: number; total?: number; full?: boolean | number; added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
+  type Reading = { layout?: string[]; tables?: number; extraTables?: number; controls?: number; tableFP?: number; linked?: number; values?: number; structure?: number; header?: number; numeric?: boolean; cells?: number; total?: number; full?: boolean | number; added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
   type Engine = {
     model: string; controlled?: number[]; cold: number; warm: number; median: number; cpu: number; rss: number;
     reads: Reading[]; stats: Record<string, Record<string, number>>;
   };
   const names: Record<string, string> = {
     tessdata_fast: 'Tesseract Fast', tessdata: 'Tesseract standard', tessdata_best: 'Tesseract Best',
+    sla: 'Selezione · SLANet_plus', ruling: 'Selezione · separatori',
+    auto_sla: 'Localizzatore · SLANet_plus', heron_sla: 'Heron · SLANet_plus',
     localized: 'Latin · localizzatore', selected: 'Latin · selezione ideale',
     separatori: 'Latin · separatori', tatr: 'Latin · Table Transformer',
     tract_direct: 'DB · Python diretto', tract_db: 'DB · Rust', tract_trunc: 'Rust · troncamento',
@@ -28,7 +30,7 @@
     linear: 'Bilineare', white: 'Bordo bianco', resize: 'Ridimensionamento Rust', db: 'DB · espansione diretta',
   };
   type Sample = { at: string; cpu: number; available: number; swap: number; disk: number; pressure: number; swapOut: number };
-  const results: { sample?: Sample; advice?: string; sampling?: Sampling[]; pages: Page[]; engines: Engine[] } = $derived(JSON.parse(data));
+  const results: { trials?: number; roi?: { model: string; stats: Record<string, number>; drafts: string[] }[]; sample?: Sample; advice?: string; sampling?: Sampling[]; pages: Page[]; engines: Engine[] } = $derived(JSON.parse(data));
   const regions = $derived(!!results.engines[0]?.stats.Regioni);
   const matrices = $derived(regions || !!results.engines[0]?.stats.Matrici);
   const geometry = $derived(!!results.engines[0]?.stats.Griglie);
@@ -49,7 +51,10 @@
 <section lang="it" aria-label="Confronto motori OCR">
   <h2>Confronto motori OCR</h2>
   {#if geometry || matrices}
-    {#if regions}
+    {#if results.engines[0]?.stats.Unioni}
+      <p>Unioni contiene dieci pagine nuove. Sviluppo e Regioni sono già note. La selezione simula i rettangoli ideali. Il localizzatore e Heron decidono in automatico. Le due righe Latin senza nome del modello di struttura usano Table Transformer.</p>
+      <small>Il giudizio «mantieni» riguarda il testo OCR. Una citazione può aprire una tabella con celle spostate. Le unioni sono misurate prima della conversione in Markdown, che le mostra come spazi vuoti.</small>
+    {:else if regions}
       <p>Sviluppo riprende Matrici. Regioni contiene dieci pagine nuove. Il localizzatore cerca le tabelle. La selezione ideale simula chi indica tutte e sole le tabelle con i riquadri esatti. Entrambi usano Table Transformer dopo Latin.</p>
     {:else if matrices}
       <p>Quattro pagine di sviluppo da Griglie. Matrici contiene otto tabelle nuove e due moduli chiave-valore. Le tre varianti Latin condividono il testo OCR. Cambia la ricostruzione delle celle.</p>
@@ -70,7 +75,7 @@
           {#if e.controlled}<tr><th>{engineName(e.model)}</th>{#each e.controlled as value, i (i)}<td>{value}</td>{/each}</tr>{/if}
         {/each}</tbody>
       </table></div>
-      <small>Mediane di tre processi sulla stessa fattura, rilevamento incluso. Il simulatore usa i picchi del lotto completo di {results.pages.length} pagine.</small>
+      <small>{results.trials === 1 ? 'Un solo processo per profilo sotto il 50% di CPU di sistema. Repliche interrotte per carico elevato.' : 'Mediane di tre processi.'} Stessa fattura, rilevamento incluso. Il simulatore usa i picchi del lotto completo di {results.pages.length} pagine.</small>
     </details>
   {:else if replay}
     <p>Latin · replay su CPU. Poligoni congelati per le varianti di ritaglio. Solo DB ricalcola i poligoni dalle mappe salvate. Prova contiene le 12 pagine di validazione. Nessun invio remoto.</p>
@@ -117,6 +122,19 @@
       {#each Object.keys(results.engines[0]?.stats ?? {}) as g (g)}<option value={g}>{g === 'Nuovi' && results.engines[0]?.stats.Collaudo ? 'Nuovi (serie precedente)' : g}</option>{/each}
     </select>
   </label>
+  {#if results.roi && group === 'Unioni' && page}
+    <details>
+      <summary>Prova esplorativa · rettangolo intero</summary>
+      <p>Dopo la validazione abbiamo mantenuto anche i bordi della regione. Le altre tabelle del confronto usano il ritaglio sui testi. Questa prova separata non è indicizzata.</p>
+      <div><table>
+        <thead><tr><th>Metodo</th><th>Griglie esatte</th><th>Intestazioni</th><th>Tabelle complete</th><th>Valori</th><th>Moduli scambiati</th><th>Passaggi p. {page.page}</th></tr></thead>
+        <tbody>{#each results.roi as trial (trial.model)}
+          {@const s = trial.stats}
+          <tr><th>{engineName(trial.model)}</th><td>{s.structure}/{s.tables}</td><td>{s.header}/{s.tables}</td><td>{s.full}/{s.tables}</td><td>{s.linked}/{s.values}</td><td>{s.tableFP}/{s.controls}</td><td><pre>{trial.drafts[page.page-1]}</pre></td></tr>
+        {/each}</tbody>
+      </table></div>
+    </details>
+  {/if}
   {#if matrices}
     <h3>Struttura delle tabelle</h3>
     <div><table>
@@ -172,6 +190,7 @@
           <tr><th><a href={documentAddress(r.target, { page: page.page })} onclick={navigate}>{engineName(e.model)}</a></th>
             <td><pre>{r.raw || '—'}</pre></td><td>{r.action}
               {#if regions}
+                {#each r.layout ?? [] as description, i (i)}<small>Tabella {i+1} · {description}</small>{/each}
                 {#if r.controls}<small>Moduli scambiati per tabelle {r.tableFP}/{r.controls}</small>{/if}
                 {#if r.extraTables}<small>Tabelle in eccesso {r.extraTables}</small>{/if}
                 {#if r.tables}<small>Griglie {r.structure}/{r.tables} · intestazioni {r.header}/{r.tables} · valori associati {r.linked}/{r.values}</small>

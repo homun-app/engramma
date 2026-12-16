@@ -1,6 +1,7 @@
 """Route OCR tokens once, preserving unmatched text on the page."""
 
 import json
+import os
 
 import cv2
 from diretto import structure
@@ -8,7 +9,11 @@ from separatori import assemble, transformer
 
 
 def router(model, home):
-    if model == "localized":
+    if model == "heron_sla":
+        from slanet import heron
+
+        detect = heron()
+    elif model in ("localized", "auto_sla"):
         detect = transformer(detect=True)
     else:
         path = home / "selection.json"
@@ -16,7 +21,7 @@ def router(model, home):
 
     def route(image, lines, infer, fallback):
         img = cv2.imread(image, cv2.IMREAD_GRAYSCALE)
-        if model == "localized":
+        if model in ("localized", "auto_sla", "heron_sla"):
             boxes = detect(img)
         elif selection is not None:
             boxes = selection[image]
@@ -24,12 +29,19 @@ def router(model, home):
             # Standard invoice used by the resource probes.
             assert len(json.loads((home / "cases.json").read_text())) <= 2
             boxes = [[0, 0, 1, 1]]
-        return split(img, lines, boxes, infer)
+        return split(
+            img,
+            lines,
+            boxes,
+            infer,
+            model.endswith("sla"),
+            os.getenv("OCR_ROI_CROP") == "1",
+        )
 
     return route
 
 
-def split(img, lines, boxes, infer):
+def split(img, lines, boxes, infer, direct=False, roi=False):
     drafts, tables = [], []
     for box in boxes:
         inside, rest = [], []
@@ -45,7 +57,7 @@ def split(img, lines, boxes, infer):
             if leave:
                 rest.append(leave)
         lines = rest
-        parts, meta = assemble(img, inside, infer, [])
+        parts, meta = assemble(img, inside, infer, [], direct, box if roi else None)
         drafts.extend(parts)
         if meta:
             tables.append(dict(meta, drafts=parts, region=box))

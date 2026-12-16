@@ -37,6 +37,8 @@ def score(ref, read):
     for i, j in read.get("spans", []):
         if not actual[i][j]:
             actual[i][j] = "*"
+    for i, j in read.get("vertical", []):
+        actual[i][j] = "^"
     if not expected:
         return {"tableFP": int(bool(actual)), "controls": 1}
     pairs = [(a, b) for x, y in zip(actual, expected) for a, b in zip(x, y)]
@@ -127,12 +129,28 @@ def multiple(refs, read):
     return sums
 
 
+def crop_comparison(batch, refs, pages):
+    result = []
+    for model in ("selected", "ruling", "sla", "auto_sla", "heron_sla"):
+        lines = (batch / "lab.roi" / (model + ".jsonl")).read_text().splitlines()
+        sums = Counter()
+        drafts = []
+        for ref, read, page in zip(refs, map(json.loads, lines[1:]), pages, strict=True):
+            assert read["raw"] == page["raw"]
+            sums.update(multiple(ref, read))
+            drafts.append("\n".join(t for t, _ in read["drafts"]))
+        result.append(dict(model=model, stats=sums, drafts=drafts))
+        print("ROI", model, sums)
+    return result
+
+
 def decorate(batch, lab):
 
     data = json.loads((lab / "results.json").read_text())
     refs = json.loads((batch / "refs.json").read_text())
     trials = [r.split() for r in (batch / "quiet.log").read_text().splitlines()]
     peaks = {}
+    data["trials"] = 1 if (batch / "single-round").exists() else 3
     for e in data["engines"]:
         model = e["model"]
         accepted = [
@@ -140,7 +158,7 @@ def decorate(batch, lab):
             for r in trials
             if r[0] == model and float(r[6]) <= 50
         ]
-        assert len(accepted) == 3 and min(r[0] for r in accepted) > 0
+        assert len(accepted) == data["trials"] and min(r[0] for r in accepted) > 0
         e["controlled"] = [round(statistics.median(col), 3) for col in zip(*accepted)]
         peaks[model] = e["rss"]
         reads = list(
@@ -161,6 +179,13 @@ def decorate(batch, lab):
                 multiple(ref, raw) if isinstance(ref, list) else score(ref, raw)
             )
             if isinstance(ref, list):
+                if "Unioni" in e["stats"] and "grids" in raw:
+                    r["layout"] = [
+                        f"{g['heads']} righe di intestazione · "
+                        f"{len(g['spans'])} posizioni unite in orizzontale · "
+                        f"{len(g.get('vertical', []))} in verticale"
+                        for g in raw["grids"]
+                    ]
                 r.pop("grids", None)
                 r.pop("regions", None)
                 if not scores[-1]["controls"]:
@@ -180,6 +205,9 @@ def decorate(batch, lab):
             if g != "Tutti":
                 print(model, g, s)
         print(e["controlled"], e["rss"], e["cpu"])
+    if (batch / "lab.roi").exists():
+        n = sum(p["group"] == "Unioni" for p in data["pages"])
+        data["roi"] = crop_comparison(batch, refs[-n:], data["engines"][0]["reads"][-n:])
     sample = snapshot()
     data.update(sample=sample, advice=advise(sample, peaks))
     (lab / "results.json").write_text(json.dumps(data, ensure_ascii=False))

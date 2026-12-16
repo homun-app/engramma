@@ -61,7 +61,9 @@ def transformer(audit=None, detect=False):
     options = rt.SessionOptions()
     options.intra_op_num_threads = options.inter_op_num_threads = 1
     session = rt.InferenceSession(
-        "detection.onnx" if detect else "structure.onnx", options, providers=["CPUExecutionProvider"]
+        "detection.onnx" if detect else "structure.onnx",
+        options,
+        providers=["CPUExecutionProvider"],
     )
 
     def infer(image):
@@ -78,8 +80,9 @@ def transformer(audit=None, detect=False):
 
         if detect:
             return sorted(
-                np.clip([x-a/2, y-b/2, x+a/2, y+b/2], 0, 1).tolist()
-                for (x,y,a,b), s in zip(boxes[0], prob) if s[0] > .5
+                np.clip([x - a / 2, y - b / 2, x + a / 2, y + b / 2], 0, 1).tolist()
+                for (x, y, a, b), s in zip(boxes[0], prob)
+                if s[0] > 0.5
             )
 
         def intervals(label, axis):
@@ -128,7 +131,7 @@ def reconstruct(image, lines, infer, fallback):
     return assemble(img, lines, infer, fallback)
 
 
-def assemble(img, lines, infer, fallback):
+def assemble(img, lines, infer, fallback, direct=False, region=None):
     h, w = img.shape
     tokens = [t for line in lines for t in line]
     if not tokens:
@@ -137,7 +140,37 @@ def assemble(img, lines, infer, fallback):
     top = max(0, int(min(t[2] for t in tokens) * h) - 90)
     right = int(max(t[3] for t in tokens) * w) + 90
     bottom = int(max(t[4] for t in tokens) * h) + 90
-    grid = infer(img[top:bottom, left:right] if infer != visual else img[top:bottom])
+    if region is not None:
+        a, b, c, d = region
+        left, top = max(0, int(a * w)), max(0, int(b * h))
+        right, bottom = int(np.ceil(c * w)) + 1, int(np.ceil(d * h)) + 1
+    if direct:
+        result = infer(img[top:bottom, left:right], tokens, left, top, w, h)
+        if result is not None:
+            rows, heads, box, boxes = result
+            return markdown(
+                [["" if v in ("*", "^") else v for v in row] for row in rows], box
+            ), dict(
+                heads=heads,
+                cellBoxes=boxes,
+                spans=[
+                    (i, j)
+                    for i, row in enumerate(rows)
+                    for j, v in enumerate(row)
+                    if v == "*"
+                ],
+                vertical=[
+                    (i, j)
+                    for i, row in enumerate(rows)
+                    for j, v in enumerate(row)
+                    if v == "^"
+                ],
+            )
+        grid = None
+    else:
+        grid = infer(
+            img[top:bottom, left:right] if infer != visual else img[top:bottom]
+        )
     if infer == visual:
         left = 0
     if grid is None:
@@ -161,6 +194,10 @@ def assemble(img, lines, infer, fallback):
     corners = np.float32([[[x, y] for x in (xs[0], xs[-1]) for y in (ys[0], ys[-1])]])
     pts = cv2.perspectiveTransform(corners, np.linalg.inv(matrix))[0] / [w, h]
     box = np.clip(np.r_[pts.min(0), pts.max(0)], 0, 1).tolist()
+    return markdown(cells, box), {"spans": spans, "heads": heads}
+
+
+def markdown(cells, box):
     md = ["| " + " | ".join(row) + " |" for row in cells]
     md.insert(1, "| " + " | ".join(["---"] * len(cells[0])) + " |")
-    return [("\n".join(md), box)], {"spans": spans, "heads": heads}
+    return [("\n".join(md), box)]

@@ -25,6 +25,8 @@ def run(*args, data=None):
 
 
 def cli(*args):
+    if args[0] == "search":
+        return json.loads(subprocess.check_output([binary, "--root", root, "--json", *args], stderr=subprocess.PIPE, timeout=30))
     return json.loads(run(binary, "--root", root, "--json", *args))
 
 

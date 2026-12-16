@@ -72,6 +72,12 @@ if os.getenv("OCR_REGIONS") == "1":
     MODELS = ["tract_rows", "localized", "selected", "tessdata_fast"]
 
 
+if os.getenv("OCR_SPANS") == "1":
+    MODELS = ["tract_rows", "selected", "ruling", "sla", "localized", "auto_sla", "heron_sla", "tessdata_fast"]
+
+STRUCTURE = ("separatori", "tatr", "selected", "localized", "ruling", "sla", "auto_sla", "heron_sla")
+
+
 def inputs(old, progressive):
     cases = []
     for r in json.loads((old / "results.json").read_text()):
@@ -198,11 +204,17 @@ def worker(model, replay=None, audit=None, started=None):
             path=str(Path(model).resolve()), lang="ita+eng", psm=6, oem=1
         )
     else:
-        if model in ("separatori", "tatr", "selected", "localized"):
+        if model in STRUCTURE:
             from db import engine as aligned
             from separatori import reconstruct, transformer, visual
-            infer = visual if model == "separatori" else transformer(audit)
-            if model in ("selected", "localized"):
+            if model.endswith("sla"):
+                from slanet import slanet
+                infer = slanet()
+            elif model == "ruling":
+                infer = lambda crop: visual(crop)
+            else:
+                infer = visual if model == "separatori" else transformer(audit)
+            if model not in ("separatori", "tatr"):
                 from regioni import router
                 reconstruct = router(model, home)
             api = aligned("tract_rows")
@@ -213,7 +225,7 @@ def worker(model, replay=None, audit=None, started=None):
         else:
             from pp import engine
 
-        if model not in ("separatori", "tatr", "selected", "localized"):
+        if model not in STRUCTURE:
             api = replay or engine(model)
         if model == "tract_retry":
             from ritagli import supplement
@@ -260,7 +272,7 @@ def worker(model, replay=None, audit=None, started=None):
                         extra = {"added": added}
             drafts = structure(lines, rot)
             layout = {}
-            if model in ("separatori", "tatr", "selected", "localized"):
+            if model in STRUCTURE:
                 assert not rot
                 drafts, layout = reconstruct(image, lines, infer, drafts)
             raw = "\n".join(" ".join(t[0] for t in line) for line in lines)

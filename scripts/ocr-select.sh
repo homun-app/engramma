@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 batch=$(cd "$1" && pwd -P)
-[[ "$batch" == "$PWD"/target/lab.* && -f "$batch/Regioni.pdf" ]]
+[[ "$batch" == "$PWD"/target/lab.* && ( -f "$batch/Regioni.pdf" || -f "$batch/Unioni.pdf" ) ]]
 src=$PWD/crates/engramma-docs/tests/ocr
 trial=$(mktemp -d "$PWD/target/lab.XXXXXX")
 echo "Prova $trial. Trascina un rettangolo per tabella, Spazio conferma, Esc termina."

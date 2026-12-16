@@ -19,7 +19,12 @@ def repeat(folder):
     assert Path(case[0]).name == "scansione.pdf"
     for order in [MODELS, MODELS[::-1], MODELS[3:] + MODELS[:3]]:
         for model in order:
-            for attempt in range(6):
+            spans = os.getenv("OCR_SPANS") == "1"
+            for attempt in range(20 if spans else 6):
+                if spans:
+                    for _ in range(3):
+                        if psutil.cpu_percent(0.5) < 46:
+                            break
                 with tempfile.TemporaryDirectory(dir=folder.parent, prefix="lab.") as tmp:
                     home = Path(tmp)
                     (home / "cases.json").write_text(json.dumps([case, case]))

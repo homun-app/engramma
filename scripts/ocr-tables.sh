@@ -14,6 +14,15 @@ lab=$(mktemp -d "$repo/target/lab.XXXXXX")
 echo "Batch $batch  RTen $audit  App $lab"
 (cd "$models" && shasum -a 256 -c "$src/models.sha256")
 (cd "$models" && echo 'c11f4033da75e9c4d41c403ef356e89caa0a37a7d111b55461e7d5ba856bb6b6  structure.onnx' | shasum -a 256 -c -)
+if [[ ${OCR_SPANS:-0} == 1 ]]; then
+  export OCR_REGIONS=1
+  regions=$(cd "${2:-target/lab.VvEWbr}" && pwd -P)
+  (cd "$models" && shasum -a 256 -c - <<'EOF'
+7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da  sla.onnx
+59c81a3a2923042d85034ffc487f8f47e4854117e879aef89b2b9f728fb4922a  heron.onnx
+EOF
+  )
+fi
 if [[ ${OCR_REGIONS:-0} == 1 ]]; then
   matrices=$(cd "${2:-target/lab.GVHeK9}" && pwd -P)
   (cd "$models" && echo 'ffb22794497a7092ad949bca248f22ff860fb457e6402986e09f6023b6e91c88  detection.onnx' | shasum -a 256 -c -)
@@ -43,7 +52,10 @@ seed=$(python3 -c 'import json,sys; print(next(m["executable"] for m in map(json
   offline() {
     HOME="$1" sandbox-exec -p '(version 1)(allow default)(deny network*)' "$py" "${@:2}"
   }
-  if [[ ${OCR_REGIONS:-0} == 1 ]]; then
+  if [[ ${OCR_SPANS:-0} == 1 ]]; then
+    offline "$batch" "$src/pagine_regioni.py" "$regions" --spans
+    engines=(tract_rows selected ruling sla localized auto_sla heron_sla tessdata_fast)
+  elif [[ ${OCR_REGIONS:-0} == 1 ]]; then
     offline "$batch" "$src/pagine_regioni.py" "$matrices"
     engines=(tract_rows localized selected tessdata_fast)
   else
@@ -53,6 +65,15 @@ seed=$(python3 -c 'import json,sys; print(next(m["executable"] for m in map(json
   for m in "${engines[@]}"; do
     offline "$batch" "$src/motori.py" "$m" "$("$py" -c 'import time;print(time.time())')"
   done
+  if [[ ${OCR_SPANS:-0} == 1 ]]; then
+    roi=$batch/lab.roi
+    mkdir "$roi"
+    cp "$batch/selection.json" "$roi"
+    "$py" -c 'import json,sys; print(json.dumps([c for c in json.load(open(sys.argv[1])) if c[-1]=="Unioni"]))' "$batch/cases.json" >"$roi/cases.json"
+    for m in selected ruling sla auto_sla heron_sla; do
+      OCR_ROI_CROP=1 offline "$roi" "$src/motori.py" "$m" "$(date +%s)"
+    done
+  fi
   offline "$lab" "$src/valuta.py" "$bin" "$seed" motori "$batch"
   "$py" "$src/ripeti.py" "$old" | tee "$batch/quiet.log"
   offline "$batch" "$src/topologia.py" "$batch" "$lab" | tee "$batch/report.log"
@@ -64,7 +85,7 @@ seed=$(python3 -c 'import json,sys; print(next(m["executable"] for m in map(json
   fi
   "$py" "$src/viewer.py" "$bin" "$old" | tee "$batch/viewer.log"
   "$py" "$src/percorso.py" "$bin" "$seed" | tee "$batch/path.log"
-  for n in 200 320 512; do
+  for n in 200 320 400 512; do
     OCR_MAX_MIB=$n "$py" "$src/percorso.py" "$bin" "$seed" | tee "$batch/limit$n.log"
   done
 )

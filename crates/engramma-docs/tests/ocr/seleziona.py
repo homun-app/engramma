@@ -1,4 +1,4 @@
-"""Optional explicit ROI trial on a generated Regioni page, without labels."""
+"""Optional explicit ROI trial on a generated Regioni or Unioni page, without labels."""
 
 import json
 import sys
@@ -24,16 +24,19 @@ def trial(batch, page, choose=cv2.selectROIs):
     home = Path.home()
     assert home.name.startswith("lab.") and not (home / "cases.json").exists()
     assert batch.name.startswith("lab.") and 1 <= page <= 10
+    pdf = batch / ("Unioni.pdf" if (batch / "Unioni.pdf").exists() else "Regioni.pdf")
     image = str(batch / f"r-{page:02}.png")
     boxes = select(cv2.imread(image), choose)
     cv2.destroyAllWindows()
     (home / "selection.json").write_text(json.dumps({image: boxes}))
-    (home / "cases.json").write_text(
-        json.dumps([[str(batch / "Regioni.pdf"), page, image, 0]])
-    )
-    worker("selected", started=time.time())
-    for text, box in json.loads((home / "selected.jsonl").read_text())["drafts"]:
-        print(text, box)
+    (home / "cases.json").write_text(json.dumps([[str(pdf), page, image, 0]]))
+    for model in (
+        ("selected", "ruling", "sla") if pdf.stem == "Unioni" else ("selected",)
+    ):
+        print(model)
+        worker(model, started=time.time())
+        for text, box in json.loads((home / (model + ".jsonl")).read_text())["drafts"]:
+            print(text, box)
 
 
 if __name__ == "__main__":

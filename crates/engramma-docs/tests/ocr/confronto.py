@@ -94,7 +94,7 @@ def evaluate(folder, run, cli, ingest, seed, cer):
                 "expected": s,
                 "group": group,
                 "source": originals[Path(src)]["document"]["id"],
-                "queries": ([r.split()[0] for r in s.splitlines()] if group in ("Matrici", "Regioni") or (group == "Sviluppo" and Path(src).stem == "Matrici") else queries(s)),
+                "queries": ([r.split()[0] for r in s.splitlines()] if group in ("Matrici", "Regioni", "Unioni") or (group == "Sviluppo" and Path(src).stem == "Matrici") else queries(s)),
                 "ink": ink,
             }
         )
@@ -135,8 +135,18 @@ def evaluate(folder, run, cli, ingest, seed, cer):
             name
         ).read_bytes()
     hits = {}
+    def search(q):
+        try:
+            return cli("search", q, "--mode", "text", "--k", "300")["hits"]
+        except subprocess.CalledProcessError as exc:
+            # Italian stopword in Unioni. Keep the failed query in the denominator.
+            if exc.returncode != 4 or b"query has no usable terms" not in (exc.stderr or b""):
+                raise
+            print("Rejected query", q, flush=True)
+            return []
+
     for q in sorted({q for page in pages for q in page["queries"]}):
-        for h in cli("search", q, "--mode", "text", "--k", "300")["hits"]:
+        for h in search(q):
             c = h.get("cite")
             if (
                 c

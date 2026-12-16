@@ -32,29 +32,64 @@ PAGES = [
 ]
 
 
-def render(page, index):
+CHECK = [
+    [("grid", "Museo Visite Incassi;Opale 357 6248;Onice 128 3751;Berillo 463 8136")],
+    [("form", "Tessera 417;Ufficio Prato;Stato Attivo;Rinnovo 2028")],
+    [("complex", "Reparto Turni *;^ Alba Sera;Taglio 37 26;Forno 82 59")],
+    [("bare", "Tratta Minuti;Biella 175;Asti 284;Cuneo 391")],
+    [
+        ("grid", "Classe Voce Costo;Legni Acero 792;^ Pino 145;Metalli Rame 681"),
+        ("plainform", "Socio 981;Sede Lodi;Piano 31"),
+    ],
+    [("plainform", "Autore Lucia;Opera Alba;Anno 1974")],
+    [
+        ("form", "Domanda 482;Revisore Luca;Unita 79"),
+        ("bare", "Attrezzo Ore;Pinza 163;Lima 259"),
+    ],
+    [("grid", "Tipo Entrate Uscite;Cacao 71 _;Miele 43 12;Pepe 18 24")],
+    [
+        ("grid", "Corso Posti;Danza 48;Canto 67"),
+        ("grid", "Sala File Sedie;Blu 25 391;Verde 18 254"),
+    ],
+    [("tilt", "Isola Ospiti Notti;Elba 173 528;Capri 142 695;Procida 267 781")],
+]
+
+
+def render(page, index, check=False):
     image = Image.new("RGB", (1500, 2100), "white")
     draw = ImageDraw.Draw(image)
-    font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Verdana.ttf", 43)
-    text = ["Riepilogo del deposito"]
+    face = "Georgia" if check else "Verdana"
+    font = ImageFont.truetype(f"/System/Library/Fonts/Supplemental/{face}.ttf", 43)
+    origin = 95 if check else 150
+    text = ["Bollettino annuale" if check else "Riepilogo del deposito"]
     draw.text((130, 120), text[0], font=font, fill="black")
     refs = []
-    for y, (kind, content) in zip([380, 1220], page):
+    for y, (kind, content) in zip([520, 1340] if check else [380, 1220], page):
         rows = [r.split() for r in content.split(";")]
-        width, height = 1200 // len(rows[0]), 158
+        width, height = 1200 // len(rows[0]), 127 if check else 158
         for i, row in enumerate(rows):
-            text.append(" ".join(v for v in row if v not in ("*", "^")))
+            text.append(" ".join(v for v in row if v not in ("*", "^", "_")))
             for j, v in enumerate(row):
                 if v in ("*", "^"):
                     continue
-                x, t = 150 + width * j, y + height * i
+                x, t = origin + width * j, y + height * i
                 dx = width * (1 + (row[j + 1 : j + 2] == ["*"]))
                 dy = height * (1 + (i + 1 < len(rows) and rows[i + 1][j] == "^"))
                 if kind not in ("bare", "plainform"):
-                    draw.rectangle((x, t, x + dx, t + dy), outline="#304659", width=4)
-                draw.text((x + 38, t + dy // 2 - 28), v, font=font, fill="black")
+                    draw.rectangle(
+                        (x, t, x + dx, t + dy),
+                        outline="#638073" if check else "#304659",
+                        width=4,
+                    )
+                draw.text(
+                    (x + 38, t + dy // 2 - 28),
+                    "" if v == "_" else v,
+                    font=font,
+                    fill="black",
+                )
         end = y + height * len(rows)
         corners = np.float32([[150, y], [1350, y], [1350, end], [150, end]])
+        corners[:, 0] += origin - 150
         if kind == "tilt":
             dest = corners + np.float32([[50, 70], [-18, -20], [-75, 49], [35, -26]])
             image = Image.fromarray(
@@ -77,22 +112,23 @@ def render(page, index):
     return image, refs, "\n".join(text)
 
 
-def prepare(old):
+def prepare(old, check=False):
     home = Path.home()
     assert home.name.startswith("lab.") and not (home / "Regioni.pdf").exists()
-    cases, refs = [
-        json.loads((old / f).read_text())[4:] for f in ("cases.json", "refs.json")
-    ]
-    refs = [[r] for r in refs]
-    for c in cases:
-        c[-1] = "Sviluppo"
+    cases, refs = [json.loads((old / f).read_text()) for f in ("cases.json", "refs.json")]
+    if not check:
+        cases = cases[4:]
+        refs = [[r] for r in refs[4:]]
+        for c in cases:
+            c[-1] = "Sviluppo"
     images = []
-    pdf = home / "Regioni.pdf"
-    for i, page in enumerate(PAGES, 1):
-        image, labels, text = render(page, i)
+    pdf = home / ("Unioni.pdf" if check else "Regioni.pdf")
+    assert not pdf.exists()
+    for i, page in enumerate(CHECK if check else PAGES, 1):
+        image, labels, text = render(page, i, check)
         images.append(image)
         refs.append(labels)
-        cases.append([str(pdf), i, str(home / f"r-{i:02}.png"), 0, text, "Regioni"])
+        cases.append([str(pdf), i, str(home / f"r-{i:02}.png"), 0, text, pdf.stem])
     images[0].save(
         pdf,
         title="",
@@ -111,4 +147,4 @@ def prepare(old):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]))
+    prepare(Path(sys.argv[1]), "--spans" in sys.argv)

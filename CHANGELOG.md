@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare SLANet_plus, Table Transformer and visual separators in the
+  isolated OCR preview. Inspect merged cells, Heron detections and the
+  effect of keeping the entire selected rectangle on synthetic pages.
+
 - Compare automatic table localization with simulated explicit regions
   on mixed synthetic pages. Inspect citations and false positives in
   the isolated preview and try manual rectangles in a separate local lab.
