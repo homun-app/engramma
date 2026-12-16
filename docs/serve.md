@@ -360,12 +360,14 @@ A table preview with a grid includes `grid_source`. The values are `lines`
 columns) and `sparse` (line spacing). For `sparse`, each proposed row is a group.
 Split each cell on newlines, preserving intermediate empty strings. Align
 the parts by line index, padding shorter columns at the end with empty
-parts. The group can instead be read as one row by joining each cell’s
-nonempty parts with a space. Keep the choice local to that group.
+parts. Users can start a row at any internal line boundary. For each
+contiguous run, join nonempty parts within each column with spaces.
+Preserve empty columns. Key edits by group and exact range of source
+lines, independent of the displayed row number.
 The app starts with plain text selected. It retains separate edits for
 each interpretation until review ends. Omit both `grid` and `grid_source`
 from PUT. Only submit reviewed text. See the
-[examples and limitations](report/ocr-groups.md).
+[examples and limitations](report/ocr-boundaries.md).
 
 ## The routes, and who each is for
 

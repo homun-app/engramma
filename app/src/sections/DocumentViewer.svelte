@@ -18,7 +18,7 @@
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
   import GridEditor from '../components/GridEditor.svelte';
-  import { spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
+  import { groupRows, spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
   import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
   import { browserFast } from '../lib/browserFast';
   import type { Region } from '../lib/region';
@@ -145,9 +145,9 @@
   let groups = $state<SpacingGroups>([]);
   let headerDepths: Record<string, number> = {};
 
-  function toggleRows(index: number) {
+  function toggleRows(index: number, gap?: number) {
     if (!pending[0]?.grid || accepting) return;
-    const next = toggleGroup(groups, index, headers, headerDepths);
+    const next = toggleGroup(groups, index, headers, headerDepths, gap);
     pending[0].grid = next.rows;
     headers = next.headers;
   }
@@ -923,16 +923,27 @@
             <p class="ocr-warn">{t('documents.ocr.reviewSparse')}</p>
             {#each groups as group, i (i)}
               {@const ambiguous = group.separate.length > 1}
-              {#if ambiguous || (!useGrid && group.joined.some(v => !v.trim() || /\s/.test(v)))}
+              {#if ambiguous || (!useGrid && groupRows(group)[0]!.some(v => !v.trim() || /\s/.test(v)))}
                 <div class="row-choice" role="group" aria-label={t('documents.ocr.group', { n: i + 1 })}>
                   <div aria-live="polite">
-                    {#each group.split ? group.separate : [group.joined] as row, line (line)}
+                    {#each groupRows(group) as row, line (line)}
                       <div>{row.map(v => v.trim() || '□').join(' | ')}</div>
                     {/each}
                   </div>
                   {#if useGrid && ambiguous}
                     <button type="button" class="button-quiet" disabled={accepting}
-                      onclick={() => toggleRows(i)}>{group.split ? t('documents.ocr.join') : t('documents.ocr.separate')}</button>
+                      onclick={() => toggleRows(i)}>{group.cuts.every(Boolean) ? t('documents.ocr.join') : t('documents.ocr.separate')}</button>
+                    {#if group.cuts.length > 1}
+                      <div class="line-cuts">
+                        {#each group.cuts as cut, gap (gap)}
+                          <label>
+                            <input type="checkbox" disabled={accepting} checked={cut}
+                              onchange={() => toggleRows(i, gap)} />
+                            {t('documents.ocr.breakBefore', { line: group.separate[gap + 1]!.map(v => v || '□').join(' | ') })}
+                          </label>
+                        {/each}
+                      </div>
+                    {/if}
                   {/if}
                 </div>
               {/if}
@@ -1299,6 +1310,7 @@
     color: var(--muted);
     font-size: 13px;
   }
+  .line-cuts { flex-basis: 100%; display: grid; gap: 4px; overflow-wrap: anywhere; }
   .row-choice {
     display: flex;
     flex-wrap: wrap;

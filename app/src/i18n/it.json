@@ -6,6 +6,7 @@
   "documents.ocr.sourceAligned": "Griglia dalle colonne allineate. Verifica se manca un’intestazione vuota.",
   "documents.ocr.sourceSparse": "Griglia proposta dalle distanze tra le righe",
   "documents.ocr.group": "Gruppo {n}",
+  "documents.ocr.breakBefore": "Nuova riga prima di «{line}»",
   "documents.ocr.reviewSparse": "Confronta ogni gruppo con l’originale. □ indica una cella vuota. Nella griglia puoi separare le voci. Ogni versione conserva le sue modifiche.",
   "documents.ocr.useGrid": "Usa la griglia. Se la casella è vuota, salvi solo il testo.",
   "documents.ocr.initials": "Controlla «{labels}» sull’originale. Una elle minuscola potrebbe essere una i maiuscola.",

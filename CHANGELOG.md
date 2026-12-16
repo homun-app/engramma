@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Start a new row at any line inside a proposed OCR group. Corrections
+  follow the same source lines when surrounding rows change.
 - Choose which groups of closely spaced OCR lines to join in the same
   table. Review cells spanning three or more lines and switch between
   interpretations without losing edits elsewhere in the draft.

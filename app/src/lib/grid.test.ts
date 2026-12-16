@@ -72,3 +72,22 @@ test('aligns staggered continuation columns with the correct physical line', () 
   expect(selectedRows(groups)).toEqual([['South Point', 'City of Light', '86']]);
   expect(groups[0]!.separate).toEqual([['South', 'City', '86'], ['', 'of', ''], ['Point', 'Light', '']]);
 });
+
+test('keeps edits on the same physical interval across partial splits', () => {
+  const groups = spacingGroups([['Pane\nnero\nRiso\nrosso', '964'], ['Sale', '682']]);
+  const depths = {};
+  const change = (gap: number, headers = 0) => toggleGroup(groups, 0, headers, depths, gap);
+  const half = change(1);
+  expect(half.rows).toEqual([['Pane nero', '964'], ['Riso rosso', ''], ['Sale', '682']]);
+  half.rows[1]![0] = 'Riso corretto';
+  expect(change(0, 2).rows[2]).toEqual(['Riso corretto', '']);
+  expect(change(1).rows[1]).toEqual(['nero Riso rosso', '']);
+  change(0);
+  expect(change(1)).toEqual({ rows: half.rows, headers: 2 });
+  expect(selectedRows(groups)[1]).toEqual(['Riso corretto', '']);
+});
+
+test('maps blanks by physical line even when joining only the last two lines', () => {
+  const groups = spacingGroups([['A\n\nB', 'X\nY\nZ', '42']]);
+  expect(toggleGroup(groups, 0, 0, {}, 0).rows).toEqual([['A', 'X', '42'], ['B', 'Y Z', '']]);
+});

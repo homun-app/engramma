@@ -6,6 +6,7 @@
   "documents.ocr.sourceAligned": "Grid from aligned columns. Check for a missing blank heading.",
   "documents.ocr.sourceSparse": "Suggested grid from line spacing",
   "documents.ocr.group": "Group {n}",
+  "documents.ocr.breakBefore": "Start a new row before “{line}”",
   "documents.ocr.reviewSparse": "Check each group against the original. □ marks an empty cell. You can separate entries in the grid. Each version keeps its edits.",
   "documents.ocr.useGrid": "Use the grid. Leave unchecked to save only text.",
   "documents.ocr.initials": "Check “{labels}” against the original. A lowercase L could be an uppercase i.",

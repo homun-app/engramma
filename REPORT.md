@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Unioni tra singole linee
+
+16 dicembre 2026, da b1120a2. [Fase 10](docs/report/ocr-boundaries.md).
+In Confini una continuazione e una voce distinta convivono nello stesso
+gruppo. Con una scelta interna per pagina si ricostruiscono 3/3 tabelle,
+12 valori e quattro celle vuote. Verificate correzioni, ricerca e citazioni.
+Resta disponibile il testo semplice. Nessun cambio al riconoscimento.
+
 ## OCR locale · Scelte per gruppo
 
 16 dicembre 2026, da d164a86. [Fase 9](docs/report/ocr-groups.md).

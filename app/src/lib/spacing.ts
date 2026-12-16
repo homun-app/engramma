@@ -1,31 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Each group owns its edits. Recompose by reference so toggling another
-// group never resets these cells, even when the displayed row index shifts.
+// Physical OCR lines stay immutable. Edits belong to the exact interval
+// [start, end) within a group, independent of its position in the editor.
+function combine(lines: string[][]) {
+  return lines[0]!.map((_, c) => lines.map(line => line[c]).filter(Boolean).join(' '));
+}
+
 export function spacingGroups(rows: string[][]) {
   return rows.map(row => {
     const parts = row.map(value => value.split('\n'));
     const height = Math.max(...parts.map(column => column.length));
     const separate = Array.from({ length: height }, (_, i) =>
       parts.map(column => column[i] ?? ''));
-    const joined = parts.map(column => column.filter(Boolean).join(' '));
-    return { joined, separate, split: false };
+    const key = '0-' + height;
+    const edits: Record<string, string[]> = { [key]: combine(separate) };
+    return { separate, cuts: Array<boolean>(height - 1).fill(false), edits, keys: [key] };
   });
 }
 
 export type SpacingGroups = ReturnType<typeof spacingGroups>;
 
+export function groupRows(group: SpacingGroups[number]) {
+  return group.keys.map(key => group.edits[key]!);
+}
+
 export function selectedRows(groups: SpacingGroups) {
-  return groups.flatMap(group => group.split ? group.separate : [group.joined]);
+  return groups.flatMap(groupRows);
 }
 
 export function toggleGroup(groups: SpacingGroups, index: number, headers: number,
-                            depths: Record<string, number>) {
-  // Remember only visited header settings, never copies of whole grids.
-  const layout = () => groups.map(group => Number(group.split)).join('');
+                            depths: Record<string, number>, gap?: number) {
+  const layout = () => groups.flatMap(group => group.cuts).map(Number).join('');
   depths[layout()] = headers;
   const group = groups[index]!;
-  group.split = !group.split;
+  if (gap === undefined) group.cuts.fill(!group.cuts.every(Boolean));
+  else group.cuts[gap] = !group.cuts[gap];
+
+  let start = 0;
+  const keys = [];
+  for (let end = 1; end <= group.separate.length; end++) {
+    if (end < group.separate.length && !group.cuts[end - 1]) continue;
+    const key = start + '-' + end;
+    group.edits[key] ??= combine(group.separate.slice(start, end));
+    keys.push(key);
+    start = end;
+  }
+  group.keys = keys;
   const rows = selectedRows(groups);
   return { rows, headers: depths[layout()] ?? Math.min(headers, rows.length - 1) };
 }
