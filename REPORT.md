@@ -3,6 +3,13 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Selezione di tabelle
+
+16 dicembre 2026, da 62906bf. [Percorso, coordinate e costi](docs/report/ocr-selection.md).
+Riquadro modificabile nel lettore, testo revisionabile e ricerca con citazione
+sulla selezione. Fast nativo, Fast browser e Latin. La struttura delle celle
+rimane separata. Nessun nuovo modello o servizio.
+
 ## OCR locale · Latin facoltativo
 
 16 dicembre 2026, da 93f5b45. [Percorso reale, fonti e misure](docs/report/ocr-latin.md).

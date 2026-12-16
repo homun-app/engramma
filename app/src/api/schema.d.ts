@@ -200,7 +200,7 @@ export interface paths {
         get?: never;
         /** Index one reviewed OCR page without replacing native text */
         put: operations["ocr_accept"];
-        /** Recognize a scanned PDF page locally without saving */
+        /** Recognize a scanned PDF page or selected PDF region locally without saving */
         post: operations["ocr_preview"];
         delete?: never;
         options?: never;
@@ -1532,12 +1532,16 @@ export interface components {
             latin?: boolean | null;
             /** Format: int32 */
             page: number;
+            /** @description Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1. */
+            region?: number[] | null;
             text: string;
         };
         OcrRequest: {
             hash: string;
             /** Format: int32 */
             page: number;
+            /** @description Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1. */
+            region?: number[] | null;
         };
         OcrSetup: {
             action: components["schemas"]["OcrAction"];
@@ -3012,7 +3016,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Recognize a scanned PDF page locally without saving */
+            /** @description Recognize a scanned PDF page or selected PDF region locally without saving */
             200: {
                 headers: {
                     [name: string]: unknown;

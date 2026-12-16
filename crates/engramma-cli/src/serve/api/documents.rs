@@ -1309,6 +1309,9 @@ mod tests {
 #[derive(serde::Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct OcrRequest {
+    /// Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<[f64; 4]>,
     page: u32,
     hash: String,
 }
@@ -1316,6 +1319,9 @@ struct OcrRequest {
 #[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct OcrPage {
+    /// Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<[f64; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     browser: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1327,10 +1333,10 @@ struct OcrPage {
 
 #[utoipa::path(
     post, path="/api/v1/cells/{cell}/documents/{id}/ocr", operation_id="ocr_preview",
-    summary="Recognize a scanned PDF page locally without saving",
+    summary="Recognize a scanned PDF page or selected PDF region locally without saving",
     params(("cell"=String,Path,description=THE_CELL),("id"=String,Path,description="Document id")),
     request_body = OcrRequest,
-    responses((status=OK,description="Recognize a scanned PDF page locally without saving",body=OcrPage),
+    responses((status=OK,description="Recognize a scanned PDF page or selected PDF region locally without saving",body=OcrPage),
     (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
     (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
     (status=BAD_REQUEST,description="Invalid page, unavailable engine or duplicate OCR",body=ApiErrorOut),
@@ -1359,16 +1365,24 @@ async fn ocr_preview(
         let _permit = permit;
         ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
         let id = resolve_doc_id(&cell, &path.id)?;
-        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash)?;
+        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash, body.region)?;
         let mode = components::selected(&root)?;
         let browser = mode == "browser";
         let latin = mode == "latin";
         let text = if browser {
             String::new()
         } else {
-            crate::docs::ocr::preview(&root, latin, &source.path, body.page, &cancel)?
+            crate::docs::ocr::preview(
+                &root,
+                latin,
+                &source.path,
+                body.page,
+                source.region,
+                &cancel,
+            )?
         };
         Ok(OcrPage {
+            region: source.region,
             browser: browser.then_some(true),
             latin: latin.then_some(true),
             page: body.page,
@@ -1407,7 +1421,7 @@ async fn ocr_accept(
     let out = blocking(move || -> Result<DocumentSummaryOut, ApiError> {
         ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
         let id = resolve_doc_id(&cell, &path.id)?;
-        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash)?;
+        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash, body.region)?;
         source.accept(&cell, &body.text, APP_ACTOR, body.latin.unwrap_or(false))?;
         Ok(ingest::document_summary_of(&root, &cell, &cell.get(&id)?)?.into())
     })

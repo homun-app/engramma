@@ -13,7 +13,14 @@
   import { t } from '../i18n';
   import type { PageBox } from '../lib/documents';
 
+  import RegionEditor from './RegionEditor.svelte';
+  import { pixels, type Region } from '../lib/region';
+
   interface Props {
+    selecting?: boolean;
+    frozen?: boolean;
+    region?: Region | null;
+    cancelSelection?: () => void;
     /** Same-origin URL of the original PDF (`/api/v1/cells/{cell}/documents/{id}/original`). */
     url: string;
     /** 1-based page number currently shown. */
@@ -35,6 +42,10 @@
     url,
     page,
     locked = false,
+    selecting = false,
+    frozen = false,
+    region = $bindable(null),
+    cancelSelection = () => {},
     totalPages = null,
     boxes,
     activePassageId,
@@ -59,16 +70,17 @@
   let loadController: AbortController | null = null;
 
   /** A separate raster, independent of zoom, highlights and screen density. */
-  export async function raster(n: number, signal: AbortSignal): Promise<ArrayBuffer> {
+  export async function raster(n: number, signal: AbortSignal, bounds?: Region): Promise<ArrayBuffer> {
     if (!pdfDoc || loadedUrl !== url) throw new Error(t('documents.viewer.pdfError'));
     const sheet = await pdfDoc.getPage(n);
     signal.throwIfAborted();
     const base = sheet.getViewport({ scale: 1 });
     const viewport = sheet.getViewport({ scale: 2100 / Math.max(base.width, base.height) });
     const surface = document.createElement('canvas');
-    surface.width = Math.ceil(viewport.width);
-    surface.height = Math.ceil(viewport.height);
-    const task = sheet.render({ canvas: surface, viewport });
+    const [left,top,right,bottom] = pixels(bounds ?? [0,0,1,1], Math.ceil(viewport.width), Math.ceil(viewport.height));
+    surface.width = right-left;
+    surface.height = bottom-top;
+    const task = sheet.render({ canvas: surface, viewport, transform: [1,0,0,1,-left,-top] });
     const stop = () => task.cancel();
     signal.addEventListener('abort', stop);
     try {
@@ -146,6 +158,9 @@
     }
   }
 
+  let generation = 0;
+  let renderedPage = $state(0);
+
   async function renderPage(
     doc: PDFDocumentProxy,
     pageNum: number,
@@ -153,12 +168,15 @@
     widthPx: number,
     zoomPercent: number,
   ): Promise<void> {
+    const version = ++generation;
+    renderedPage = 0;
     if (activeRender) {
       activeRender.cancel();
       activeRender = null;
     }
     try {
       const pdfPage = await doc.getPage(pageNum);
+      if (version !== generation || doc !== pdfDoc) return;
       const baseViewport = pdfPage.getViewport({ scale: 1 });
       const columnWidth = Math.max(320, widthPx || viewportEl?.clientWidth || 640);
       const targetWidth = Math.max(240, columnWidth * (zoomPercent / 100));
@@ -176,11 +194,12 @@
       });
       activeRender = task;
       await task.promise;
+      if (version === generation) renderedPage = pageNum;
     } catch (err) {
       if (err instanceof Error && err.name === 'RenderingCancelledException') return;
       error = err instanceof Error ? err.message : t('documents.viewer.pdfError');
     } finally {
-      activeRender = null;
+      if (version === generation) activeRender = null;
     }
   }
 
@@ -250,6 +269,7 @@
   let dragged = false;
 
   function startPan(event: PointerEvent): void {
+    if (selecting && !frozen) return;
     // Let the browser handle touch scrolling and pinch gestures.
     if (!event.isPrimary || event.button !== 0) return;
     dragged = false;
@@ -338,6 +358,11 @@
       onlostpointercapture={endPan}
     >
       <canvas class="page-canvas" bind:this={canvas}></canvas>
+      {#if selecting}
+        {#if renderedPage === page && loadedUrl === url && !loading && !error}
+          <RegionEditor bind:region {frozen} cancel={cancelSelection}/>
+        {/if}
+      {:else}
       <svg
         class="overlay"
         viewBox="0 0 1 1"
@@ -364,6 +389,7 @@
           />
         {/each}
       </svg>
+      {/if}
     </div>
   </div>
 </div>

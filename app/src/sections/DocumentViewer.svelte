@@ -19,6 +19,7 @@
   import InvoiceTable from '../components/InvoiceTable.svelte';
   import { invoiceRows, invoiceText } from '../lib/invoice';
   import { browserFast } from '../lib/browserFast';
+  import type { Region } from '../lib/region';
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
@@ -125,16 +126,23 @@
   let draftPage = $state(0);
   let pageBusy = $state(false);
   let pageError = $state('');
-  const recognized = $derived(new Set(detail?.passages.flatMap(p => {
+  const hasOcr = $derived(detail?.passages.some(p => p.anchor?.primary.locator?.startsWith('ocr:')));
+  const fullPages = $derived(new Set(detail?.passages.flatMap(p => {
     const a = p.anchor?.primary;
-    return a?.page && a.locator?.startsWith('ocr:') ? [a.page] : [];
+    return a?.page && !a.bbox && a.locator?.startsWith('ocr:') ? [a.page] : [];
   })));
-  const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !recognized.has(n)));
+  let selecting = $state(false);
+  let region = $state<Region | null>(null);
+  function closeSelection() {
+    selecting = false;
+    region = null;
+  }
+  const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !fullPages.has(n)));
   let pending = $state<components['schemas']['OcrPage'][]>([]);
   let progress = $state<{ page: number; index: number; total: number } | null>(null);
   let accepting = $state(false);
   const reviewing = $derived(!!progress || !!pending.length || accepting);
-  const locked = $derived(!!drafts.length || reviewing);
+  const locked = $derived(!!drafts.length || reviewing || selecting);
   let viewer = $state<ReturnType<typeof PdfViewer>>();
   const ocrPath = $derived(docsCellPath(cell, paths.documentOcr, { id }));
 
@@ -151,8 +159,8 @@
     processError = processMessage = '';
   }
 
-  async function recognize(pages: number[]) {
-    if (!detail || locked || processing) return;
+  async function recognize(pages: number[], bounds?: Region) {
+    if (!detail || reviewing || drafts.length || processing || selecting !== !!bounds) return;
     const request = requests.begin('ocr');
     const hash = detail.document.hash;
     processError = processMessage = '';
@@ -160,11 +168,12 @@
       for (const [i, page] of pages.entries()) {
         progress = { page, index: i + 1, total: pages.length };
         showScan(page);
-        const result = await api.send('POST', ocrPath, { page, hash }, { signal: request.signal, timeoutMs: 135000, unreachable: false });
+        const result = await api.send('POST', ocrPath, { page, hash, ...(bounds ? {region: bounds} : {}) }, { signal: request.signal, timeoutMs: 135000, unreachable: false });
         if (request.signal.aborted) return;
         if (result.browser) {
-          if (!viewer) throw new Error(t('documents.viewer.pdfError'));
-          result.text = await browserFast(viewer.raster, page, request.signal);
+          const currentViewer = viewer;
+          if (!currentViewer) throw new Error(t('documents.viewer.pdfError'));
+          result.text = await browserFast((n, signal) => currentViewer.raster(n, signal, result.region as Region | undefined), page, request.signal);
           if (request.signal.aborted) return;
         }
         pending.push(result);
@@ -195,12 +204,14 @@
       if (request.signal.aborted) return;
       filterText = '';
       onlyFields = false;
+      const previous = new Set(detail?.passages.map(p => p.id));
+      closeSelection();
       await readDocument(true);
       if (request.signal.aborted) return;
       processMessage = t('documents.ocr.saved', { n: result.page });
       nextScan();
       if (!pending.length) {
-        const saved = detail?.passages.find(p => p.anchor?.primary.page === result.page && p.anchor.primary.locator?.startsWith('ocr:'));
+        const saved = detail?.passages.find(p => !previous.has(p.id) && p.anchor?.primary.page === result.page && p.anchor.primary.locator?.startsWith('ocr:'));
         if (saved) {
           selectPassage(saved);
           void scrollPassageIntoView(saved.id);
@@ -313,6 +324,7 @@
   $effect(() => {
     void id;
     void cell;
+    closeSelection();
     drafts = [];
     pending = [];
     progress = null;
@@ -566,7 +578,7 @@
   // --- Forget document ------------------------------------------------------
 
   async function reprocess(): Promise<void> {
-    if (!detail || processing || protectedEdits || recognized.size || locked) return;
+    if (!detail || processing || protectedEdits || hasOcr || locked) return;
     const request = requests.begin('reprocess');
     const before = detail.passages.length;
     processing = true;
@@ -614,7 +626,7 @@
   <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
   {#if detail}
     {#if detail.document.original_present}
-      <button type="button" class="button" disabled={locked || processing || !!recognized.size || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
+      <button type="button" class="button" disabled={locked || processing || !!hasOcr || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
         {processing ? t('documents.processing') : t('documents.reprocess')}
       </button>
     {/if}
@@ -726,7 +738,7 @@
       <div class="assessment">
         <span aria-live="polite">
           <strong>{t('documents.pageNo', { n: currentPage })}</strong> ·
-          {#if recognized.has(currentPage)}{t('documents.ocr.done')}
+          {#if fullPages.has(currentPage)}{t('documents.ocr.done')}
           {:else if kind === 'scan'}{t('documents.scan')}
           {:else if kind === 'marginal'}{t('documents.marginal')}
           {:else if kind === 'digital'}{t('documents.digital')}
@@ -749,20 +761,22 @@
     {#if detail.passages.length}
       <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
     {/if}
-    {#if isPdf && detail.document.original_present && candidates.length && !reviewing}
+    {#if isPdf && detail.document.original_present && !reviewing && !selecting}
       <div class="mode-bar">
         <span>OCR · {t('documents.ocr.local')}</span>
+        <button type="button" class="button-quiet" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
+          onclick={() => { selecting = true; processMessage = processError = ''; }}>{t('documents.ocr.select')}</button>
         {#if candidates.includes(currentPage)}
           <button type="button" class="button" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
             onclick={() => recognize([currentPage])}>{t('documents.ocr.start')}</button>
         {/if}
-        {#if candidates.length > 1 || !candidates.includes(currentPage)}
+        {#if candidates.length > 1 || (candidates.length && !candidates.includes(currentPage))}
           <button type="button" class="button-quiet" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
             onclick={() => recognize(candidates)}>{t('documents.ocr.all', { n: candidates.length })}</button>
         {/if}
       </div>
     {/if}
-    {#if recognized.size}<p class="availability">{t('documents.ocr.protected')}</p>{/if}
+    {#if hasOcr}<p class="availability">{t('documents.ocr.protected')}</p>{/if}
     {#if protectedEdits}<p class="availability">{t('documents.protected')}</p>{/if}
     {#if processMessage}<p role="status">{processMessage}</p>{/if}
     {#if processError}<p class="failed" role="alert">{processError}</p>{/if}
@@ -818,6 +832,7 @@
         </div>
       {:else if isPdf}
         <PdfViewer bind:this={viewer}
+          {selecting} bind:region frozen={reviewing} cancelSelection={closeSelection}
           url={originalUrl}
           {locked}
           page={currentPage}
@@ -851,16 +866,23 @@
       {:else if pending[0]}
         <div class="mode-bar">
           <h3>{t('documents.ocr.review', { n: pending[0].page })}</h3>
-          <button type="button" class="button-quiet" disabled={accepting} onclick={nextScan}>{t('documents.ocr.discard')}</button>
+          <button type="button" class="button-quiet" disabled={accepting} onclick={nextScan}>{selecting ? t('documents.ocr.retry') : t('documents.ocr.discard')}</button>
           <button type="button" class="button" disabled={accepting || !pending[0].text.trim()} onclick={acceptScan}>{t('documents.ocr.accept')}</button>
         </div>
         <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
-        {#if kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
+        {#if selecting || hasOcr || kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
         <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.text')}
           placeholder={t('documents.ocr.empty')} bind:value={pending[0].text}></textarea>
         {#if pending.length > 1}
           <button type="button" class="button-quiet" disabled={accepting} onclick={cancelOcr}>{t('documents.ocr.stop', { n: pending.length })}</button>
         {/if}
+      {:else if selecting}
+        <h3>{t('documents.ocr.select')} · {t('documents.pageNo', {n:currentPage})}</h3>
+        <p>{t('documents.ocr.guide')}</p>
+        <div class="mode-bar">
+          <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region)}>{t('documents.ocr.readRegion')}</button>
+          <button type="button" class="button-quiet" onclick={closeSelection}>{t('action.cancel')}</button>
+        </div>
       {:else if drafts.length}
         <div class="mode-bar">
           <h3>{t('documents.pageNo', { n: draftPage })}</h3>

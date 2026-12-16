@@ -5657,6 +5657,29 @@ fn serve_documents_ocr_adds_only_reviewed_scans() {
     assert!(passages.iter().any(|p| p["text"] == "Revisione Quarzo479"
         && p["anchor"]["primary"]["page"] == 2
         && p["anchor"]["primary"]["locator"] == "ocr:fast"));
+
+    let region = |page: u32, bounds: [f64; 4]| {
+        app.put(
+            &ocr,
+            &serde_json::json!({
+                "page":page,"hash":hash,"region":bounds,"text":"Selected table"
+            })
+            .to_string(),
+        )
+    };
+    let bounds = [0.1, 0.2, 0.9, 0.4];
+    assert_eq!(region(1, [0., 0., 1.1, 1.]).status, 400);
+    assert_eq!(region(6, bounds).status, 400);
+    assert_eq!(region(1, bounds).status, 200);
+    assert_eq!(region(4, bounds).status, 200);
+    assert_eq!(region(4, bounds).status, 400);
+    assert_eq!(region(4, [0.1, 0.5, 0.9, 0.8]).status, 200);
+    let revised = app.get(&path).json();
+    let added = revised["passages"].as_array().unwrap();
+    assert!(passages.iter().all(|p| added.contains(p)));
+    assert_eq!(added.len(), passages.len() + 3);
+    assert!(added.iter().any(|p| p["anchor"]["primary"]["page"] == 4
+        && p["anchor"]["primary"]["bbox"] == serde_json::json!(bounds)));
 }
 
 #[test]

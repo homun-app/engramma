@@ -451,6 +451,28 @@ describe('the Document Viewer', () => {
     return current;
   }
 
+  it('protects accepted regions while keeping the full scan available', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const meta = doc.current.document as Record<string, unknown>;
+    meta.page_kinds = ['scan', 'digital'];
+    const pages = doc.current.passages as { anchor: { primary: { locator: string } } }[];
+    pages[0]!.anchor.primary.locator = 'ocr:latin';
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), doc.current],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    expect(await screen.findByRole('button', { name: 'Recognize text' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Reprocess' }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Select table' }));
+    expect((screen.getByRole('button', { name: 'Recognize selection' }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Select table' })).toBeTruthy();
+  });
+
   it('cancels the scan queue and keeps the original usable without local OCR', async () => {
     comeIn();
     const id = noteId(801);
@@ -493,7 +515,7 @@ describe('the Document Viewer', () => {
     const doc = correctableDocument(id, noteId(802), noteId(803));
     const meta = doc.current.document as Record<string, unknown>;
     meta.page_kinds = ['scan', 'digital'];
-    const pages = doc.current.passages as { text: string; anchor: { primary: { locator: string } } }[];
+    const pages = doc.current.passages as { text: string; anchor: { primary: { locator: string; bbox: number[] | null } } }[];
     const methods: string[] = [];
     stubServer([
       [docsCellPath('docs', paths.document, { id }), () => structuredClone(doc.current)],
@@ -508,6 +530,7 @@ describe('the Document Viewer', () => {
         expect(call.body).toEqual({ ...page, ...source, text: 'Invoice 43' });
         pages[0]!.text = 'Invoice 43';
         pages[0]!.anchor.primary.locator = 'ocr:' + engine;
+        pages[0]!.anchor.primary.bbox = null; // Full-page OCR has no region.
         return meta;
       }],
       ...memory(),
@@ -591,7 +614,7 @@ describe('the Document Viewer', () => {
     comeIn();
     const id = noteId(801);
     const doc = correctableDocument(id, noteId(802), noteId(803));
-    const passages = doc.current.passages as { text: string; anchor: { primary: { locator: string } } }[];
+    const passages = doc.current.passages as { text: string; anchor: { primary: { locator: string; bbox: number[] | null } } }[];
     passages[0]!.text = 'Reference: X: 123';
     passages[0]!.anchor.primary.locator = 'field:0';
     stubServer([

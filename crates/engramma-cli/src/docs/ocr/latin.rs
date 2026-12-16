@@ -94,20 +94,7 @@ impl Plan {
     }
 }
 
-// Only the binary 8-bit PGM emitted by our pdftoppm invocation.
-fn pgm(bytes: &[u8]) -> TractResult<(usize, usize, &[u8])> {
-    let mut lines = bytes.splitn(4, |b| *b == b'\n');
-    ensure!(lines.next() == Some(b"P5".as_slice()));
-    let (w, h) = std::str::from_utf8(lines.next().context("size")?)?
-        .split_once(' ')
-        .context("dimensions")?;
-    let (w, h) = (w.parse::<usize>()?, h.parse::<usize>()?);
-    ensure!((1..=2100).contains(&w) && (1..=2100).contains(&h));
-    ensure!(lines.next() == Some(b"255".as_slice()));
-    let data = lines.next().context("pixels")?;
-    ensure!(data.len() == w * h);
-    Ok((w, h, data))
-}
+use super::pgm;
 
 fn read_page(dir: &Path, bytes: &[u8]) -> TractResult<String> {
     let (w, h, img) = pgm(bytes)?;

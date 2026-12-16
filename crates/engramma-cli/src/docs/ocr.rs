@@ -129,6 +129,7 @@ pub(crate) fn preview(
     latin: bool,
     pdf: &Path,
     page: u32,
+    region: Option<[f64; 4]>,
     cancel: &CancellationToken,
 ) -> Result<String, CliError> {
     if !components::system_enabled() {
@@ -141,22 +142,27 @@ pub(crate) fn preview(
             },
             pdf,
             page,
+            region,
             cancel,
         );
     }
     let engine = Fast::installed(root)?;
-    recognize_page(&engine, pdf, page, cancel)
+    recognize_page(&engine, pdf, page, region, cancel)
 }
 
 fn recognize_page(
     engine: &dyn Recognizer,
     pdf: &Path,
     page: u32,
+    region: Option<[f64; 4]>,
     cancel: &CancellationToken,
 ) -> Result<String, CliError> {
     let tmp = tempfile::tempdir()?;
     let n = page.to_string();
     let mut cmd = Command::new(executable("pdftoppm"));
+    if region.is_some() {
+        cmd.arg("-cropbox");
+    }
     cmd.args([
         "-f",
         &n,
@@ -170,12 +176,76 @@ fn recognize_page(
     .arg(pdf.canonicalize()?)
     .arg(tmp.path().join("page"));
     run(cmd, cancel)?;
-    engine.recognize(&tmp.path().join("page.pgm"), cancel)
+    let path = tmp.path().join("page.pgm");
+    if let Some(bounds) = region {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)?
+            .take(4_411_000)
+            .read_to_end(&mut bytes)?;
+        std::fs::write(&path, crop_region(&bytes, bounds)?)?;
+    }
+    engine.recognize(&path, cancel)
+}
+
+pub(super) fn validate_region(bounds: [f64; 4]) -> Result<[f64; 4], CliError> {
+    let [x, y, r, b] = engramma_core::docs::round_bbox(bounds);
+    if !bounds.iter().all(|v| (0.0..=1.0).contains(v)) || x >= r || y >= b {
+        return Err(CliError::usage("Invalid OCR region"));
+    }
+    Ok([x, y, r, b])
+}
+
+// Only the binary 8-bit PGM emitted by our pdftoppm invocation.
+fn pgm(bytes: &[u8]) -> anyhow::Result<(usize, usize, &[u8])> {
+    use anyhow::{Context, ensure};
+    let mut lines = bytes.splitn(4, |b| *b == b'\n');
+    ensure!(lines.next() == Some(b"P5".as_slice()));
+    let (w, h) = std::str::from_utf8(lines.next().context("size")?)?
+        .split_once(' ')
+        .context("dimensions")?;
+    let (w, h) = (w.parse::<usize>()?, h.parse::<usize>()?);
+    ensure!((1..=2100).contains(&w) && (1..=2100).contains(&h));
+    ensure!(lines.next() == Some(b"255".as_slice()));
+    let data = lines.next().context("pixels")?;
+    ensure!(data.len() == w * h);
+    Ok((w, h, data))
+}
+
+// Keep the entire selection, including whitespace and borders. Poppler has
+// already applied CropBox and Rotate. Use the actual raster dimensions.
+fn crop_region(bytes: &[u8], [x, y, r, b]: [f64; 4]) -> Result<Vec<u8>, CliError> {
+    let (w, h, pixels) = pgm(bytes).map_err(|_| CliError::usage("Invalid OCR raster"))?;
+    let left = (x * w as f64).floor() as usize;
+    let top = (y * h as f64).floor() as usize;
+    let right = (r * w as f64).ceil() as usize;
+    let bottom = (b * h as f64).ceil() as usize;
+    let mut out = format!("P5\n{} {}\n255\n", right - left, bottom - top).into_bytes();
+    for row in pixels.chunks_exact(w).take(bottom).skip(top) {
+        out.extend_from_slice(&row[left..right]);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn region_keeps_outer_pixels_and_rejects_bad_bounds() {
+        let pgm = b"P5\n4 3\n255\nabcdefghijkl";
+        assert_eq!(
+            crop_region(pgm, [0.3, 0.4, 0.7, 1.]).unwrap(),
+            b"P5\n2 2\n255\nfgjk"
+        );
+        for bad in [
+            [-0.1, 0., 1., 1.],
+            [0., 0., 1., 1.1],
+            [0.2, 0., 0.1, 1.],
+            [0., 0., 1., 0.00001],
+        ] {
+            assert!(validate_region(bad).is_err());
+        }
+    }
     #[test]
     fn unrelated_language_files_are_not_fast() {
         let dir = tempfile::tempdir().unwrap();
@@ -190,7 +260,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let pdf =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../engramma-docs/tests/ocr/scansione.pdf");
-        let text = preview(home.path(), false, &pdf, 1, &CancellationToken::new()).unwrap();
+        let text = preview(home.path(), false, &pdf, 1, None, &CancellationToken::new()).unwrap();
         assert!(text.contains("NUVOLA742") && text.contains("13,90"));
     }
 

@@ -739,6 +739,7 @@ fn ocr_page(p: &Note) -> Option<u32> {
 }
 
 pub(crate) struct OcrSource {
+    pub region: Option<[f64; 4]>,
     doc: Note,
     passages: Vec<Note>,
     pub path: std::path::PathBuf,
@@ -751,6 +752,7 @@ pub(crate) fn ocr_source(
     id: Ulid,
     page: u32,
     expected: &str,
+    region: Option<[f64; 4]>,
 ) -> Result<OcrSource, CliError> {
     let doc = cell.get(&id)?;
     let meta = document_summary(root, &doc, 0);
@@ -761,24 +763,29 @@ pub(crate) fn ocr_source(
         || meta.hash != expected
         || page == 0
         || page > meta.pages.unwrap_or(0)
-        || !meta
-            .page_kinds
-            .get((page - 1) as usize)
-            .is_some_and(|k| k.suggests_ocr())
+        || region.is_none()
+            && !meta
+                .page_kinds
+                .get((page - 1) as usize)
+                .is_some_and(|k| k.suggests_ocr())
     {
         return Err(CliError::usage(
             "Expected a scan or marginal page of the saved PDF",
         ));
     }
     let passages = cell.passages_of_document(&doc)?;
-    if passages.iter().any(|p| ocr_page(p) == Some(page)) {
-        return Err(CliError::usage("OCR already saved for this page"));
+    let region = region.map(super::ocr::validate_region).transpose()?;
+    if passages.iter().any(|p| {
+        ocr_page(p) == Some(page) && parse_anchor_meta(p).is_some_and(|a| a.primary.bbox == region)
+    }) {
+        return Err(CliError::usage("OCR already saved for this page or region"));
     }
     let path = blob_path(root, &meta.hash);
     if hash_file(&path).map_err(blob_error_to_cli)? != (meta.hash, meta.size) {
         return Err(CliError::usage("original integrity check failed"));
     }
     Ok(OcrSource {
+        region,
         doc,
         passages,
         path,
@@ -812,7 +819,7 @@ impl OcrSource {
         } = self;
         let anchor = Anchor {
             page: Some(page),
-            bbox: None,
+            bbox: self.region,
             locator: Some(locator.into()),
             order: 0,
         };

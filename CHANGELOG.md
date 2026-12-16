@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Select a table on a PDF page, adjust its bounds and review its text
+  with local Fast or Latin. Search results highlight the accepted region.
+  Cell structure is not inferred.
+
 - Choose optional PP-OCRv5 Latin in Local OCR settings. Install, verify,
   repair or remove its models separately from Fast. Recognize PDF scans
   offline on CPU with system pdftoppm and Rust, review drafts and search
