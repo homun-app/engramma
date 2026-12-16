@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from 'vitest';
+import { initialReading, reviewedPage } from './ocrReview';
+
+const draft = {
+  page: 4, hash: 'test', region: [0.05, 0.15, 0.86, 0.68], latin: true,
+  text: 'initial', column_text: 'left\n\nright', open_border: true,
+  grid_source: 'aligned' as const, grid: [['A', 'B'], ['C', 'D']],
+};
+
+test('a column alternative or sparse proposal starts in plain text', () => {
+  expect(initialReading(draft)).toBe('text');
+  expect(initialReading({ ...draft, column_text: null })).toBe('grid');
+  expect(initialReading({ ...draft, column_text: null, grid_source: 'sparse' })).toBe('text');
+});
+
+test('only the selected draft is sent with the original citation', () => {
+  const { page, hash, region, latin } = draft;
+  const edited = { ...draft, column_text: 'edited', text: 'plain' };
+  expect(reviewedPage(edited, 'columns', 1)).toEqual({ page, hash, region, latin, text: 'edited' });
+  expect(reviewedPage(edited, 'text', 1).text).toBe('plain');
+  expect(reviewedPage(edited, 'grid', 1).text).not.toMatch(/plain|edited/);
+  expect(reviewedPage({ ...edited, column_text: '' }, 'columns', 1).text).toBe('');
+});

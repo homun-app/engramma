@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One CPU worker per page. Only parse verified in-memory model bytes.
 mod aligned;
+mod columns;
 mod crop;
 mod db;
 mod grid;
@@ -165,6 +166,7 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
     }
     if let Some(engine) = table {
         let start = std::time::Instant::now();
+        let mut column_text = None;
         let grid = match engine {
             Structure::Lines => grid::recognize(img, w, h, &accepted, &texts, &ids)
                 .map(|r| (r, super::GridSource::Lines)),
@@ -172,6 +174,9 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
                 let bytes = super::components::structure_model(dir).context("SLANet_plus")?;
                 let prediction = slanet::infer(bytes, img, w, h)?;
                 let ruled = grid::recognize(img, w, h, &accepted, &texts, &ids);
+                if ruled.is_none() {
+                    column_text = columns::read(&accepted, &texts);
+                }
                 // Closed edges independently locate the span even if Plus
                 // emitted a ragged sequence or a phantom heading.
                 if ruled.as_ref().is_some_and(|r| {
@@ -183,7 +188,12 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
                     && prediction.as_ref().is_some_and(|p| p.narrow())
                     && sparse::possible_prose(&texts)
                 {
-                    None
+                    // Only offer the extra grid alongside a column reading
+                    // when every physical line independently supports a pair.
+                    column_text
+                        .as_ref()
+                        .and_then(|_| aligned::recover(2, &accepted, &texts, &ids, &rows))
+                        .map(|r| (r, super::GridSource::Aligned))
                 } else {
                     prediction.and_then(|g| g.review(&accepted, &texts, &ids, &rows, || ruled))
                 }
@@ -196,6 +206,7 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
             grid,
             source,
             grid::open_border(img, w, h),
+            column_text,
         ))?);
     }
     Ok(result)

@@ -5507,6 +5507,12 @@
               "null"
             ]
           },
+          "column_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "grid": {
             "type": [
               "array",

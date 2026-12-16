@@ -32,6 +32,12 @@ def readings(folder):
                 yield borders, page, (78, 310, right - 78, 1120)
 
 
+    columns = folder / "Colonne.pdf"
+    if columns.exists():
+        for page in range(1, 5):
+            for right in (1288, 1360):
+                yield columns, page, (78, 310, right - 78, 1120)
+
     vertical = folder / "Verticali.pdf"
     if vertical.exists():
         for page in range(1, 7):
@@ -60,9 +66,9 @@ def check(binary, models, folder):
                 [binary, "--latin-child", models, base.with_suffix(".pgm"), "--slanet"],
                 env=env,
             )
-            text, grid, source, open_border = json.loads(result)
+            text, grid, source, open_border, column_text = json.loads(result)
             print(json.dumps(dict(pdf=pdf.name, page=page, box=box, text=text,
-                                  grid=grid, open_border=open_border, source=source)))
+                                  grid=grid, column_text=column_text, open_border=open_border, source=source)))
 
 
 if __name__ == "__main__":

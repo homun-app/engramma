@@ -18,9 +18,9 @@ def check(binary, models, pdf, crop):
             for engine in ("--grid", "--slanet"):
                 result = subprocess.check_output(
                     [binary, "--latin-child", models, crop.with_suffix(".pgm"), engine], env=env)
-                text, grid, source, hint = json.loads(result)
+                text, grid, source, hint, column_text = json.loads(result)
                 print(json.dumps(dict(page=page, right=right, engine=engine, text=text,
-                                      grid=grid, source=source, open_border=hint)))
+                                      grid=grid, column_text=column_text, source=source, open_border=hint)))
                 if baseline is None:
                     baseline = text
                 assert baseline and text == baseline

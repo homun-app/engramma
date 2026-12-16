@@ -3,6 +3,13 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Lettura per colonne
+
+[Scelta e misure](docs/report/ocr-columns.md). Su Bordi, sei griglie
+descrittive recuperate a richiesta. Quattro prose lette nell'ordine
+giusto per colonne. Colonne aggiunge quattro pagine indipendenti.
+Resta una riga spezzata su «15 aprile B54» con il margine stretto.
+
 ## OCR locale · Bordi tagliati
 
 [Diagnosi e misure](docs/report/ocr-borders.md). Il lettore suggerisce

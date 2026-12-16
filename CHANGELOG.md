@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Offer a separate column reading for suitable two-column Latin Plus
+  selections. Keep the initial text selected and retain independent
+  edits to text, columns and any candidate grid until confirmation.
+
 - Suggest widening a table selection when several rules reach an open
   edge. Keep the selected region and citation under user control.
 - Recover reviewable OCR pairs when Plus drops one row or splits an

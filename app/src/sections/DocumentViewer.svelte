@@ -17,6 +17,7 @@
   import Markdown from '../components/Markdown.svelte';
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
+  import { initialReading, reviewedPage, type Reading } from '../lib/ocrReview';
   import GridEditor from '../components/GridEditor.svelte';
   import { groupRows, spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
   import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
@@ -152,7 +153,8 @@
     headers = next.headers;
   }
 
-  let useGrid = $state(true);
+  let reading = $state<Reading>('text');
+  const useGrid = $derived(reading === 'grid');
   let pending = $state<components['schemas']['OcrPage'][]>([]);
   let progress = $state<{ page: number; index: number; total: number } | null>(null);
   let accepting = $state(false);
@@ -179,7 +181,7 @@
     tableRequested = table;
     groups = [];
     headerDepths = {};
-    useGrid = true;
+    reading = 'text';
     headers = 1;
     const request = requests.begin('ocr');
     const hash = detail.document.hash;
@@ -198,8 +200,8 @@
         }
         if (result.grid) {
           headers = suggestedHeaders(result.grid);
-          useGrid = result.grid_source !== 'sparse';
-          if (!useGrid) {
+          reading = initialReading(result);
+          if (result.grid_source === 'sparse') {
             groups = spacingGroups(result.grid);
             result.grid = selectedRows(groups);
           }
@@ -223,17 +225,12 @@
 
   const canAccept = $derived(useGrid && pending[0]?.grid
     ? pending[0].grid.flat().some(v => v.trim() && !['←', '↑'].includes(v.trim()))
-    : !!pending[0]?.text.trim());
+    : !!(reading === 'columns' ? pending[0]?.column_text : pending[0]?.text)?.trim());
 
   async function acceptScan() {
     const draft = pending[0];
     if (!draft || !canAccept) return;
-    const { grid, ...result } = draft;
-    delete result.grid_source;
-    delete result.open_border;
-    if (grid && useGrid) {
-      result.text = gridText(grid, headers);
-    }
+    const result = reviewedPage(draft, reading, headers);
     if (!result?.text.trim() || accepting || progress) return;
     const request = requests.begin('ocr');
     accepting = true;
@@ -917,7 +914,18 @@
         {#if pending[0].open_border}
           <p class="ocr-warn" role="status">{t('documents.ocr.openBorder')}</p>
         {/if}
-        {#if pending[0].grid}
+        {#if pending[0].column_text != null}
+          <fieldset disabled={accepting}>
+            <legend>{t('documents.ocr.order')}</legend>
+            <p>{t('documents.ocr.orderHint')}</p>
+            <label><input type="radio" bind:group={reading} value="text" /> {t('documents.ocr.originalOrder')}</label>
+            <label><input type="radio" bind:group={reading} value="columns" /> {t('documents.ocr.byColumn')}</label>
+            {#if pending[0].grid}
+              <label><input type="radio" bind:group={reading} value="grid" /> {t('documents.ocr.gridOrder')}</label>
+            {/if}
+          </fieldset>
+        {/if}
+        {#if pending[0].grid && (useGrid || pending[0].column_text == null)}
           {@const source = pending[0].grid_source}
           <strong>{source === 'lines' ? t('documents.ocr.sourceLines')
             : source === 'aligned' ? t('documents.ocr.sourceAligned')
@@ -953,12 +961,18 @@
               {/if}
             {/each}
           {/if}
-          <label><input type="checkbox" disabled={accepting} bind:checked={useGrid} /> {t('documents.ocr.useGrid')}</label>
+          {#if pending[0].column_text == null}
+            <label><input type="checkbox" disabled={accepting} checked={useGrid}
+              onchange={e => reading = e.currentTarget.checked ? 'grid' : 'text'} /> {t('documents.ocr.useGrid')}</label>
+          {/if}
         {/if}
         {#if useGrid && pending[0].grid}
           <GridEditor allowDrop={!groups.length} bind:rows={pending[0].grid} bind:headers disabled={accepting}
             change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
           <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>
+        {:else if reading === 'columns' && pending[0].column_text != null}
+          <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.byColumn')}
+            bind:value={pending[0].column_text}></textarea>
         {:else}
         {#if tableRequested && !pending[0].grid}<p class="ocr-warn">{t('documents.ocr.noGrid')}</p>{/if}
         <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.text')}
