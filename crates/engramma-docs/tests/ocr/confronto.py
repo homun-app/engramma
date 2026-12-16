@@ -94,7 +94,7 @@ def evaluate(folder, run, cli, ingest, seed, cer):
                 "expected": s,
                 "group": group,
                 "source": originals[Path(src)]["document"]["id"],
-                "queries": queries(s),
+                "queries": ([r.split()[0] for r in s.splitlines()] if group == "Matrici" else queries(s)),
                 "ink": ink,
             }
         )

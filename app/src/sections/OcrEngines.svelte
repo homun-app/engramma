@@ -4,13 +4,14 @@
   import { navigate } from '../router.svelte';
 
   type Page = { name: string; group: string; page: number; expected: string; source: string; queries: string[] };
-  type Reading = { numeric?: boolean; cells?: number; total?: number; full?: boolean; added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
+  type Reading = { tableFP?: number; linked?: number; values?: number; structure?: number; header?: number; numeric?: boolean; cells?: number; total?: number; full?: boolean; added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
   type Engine = {
     model: string; controlled?: number[]; cold: number; warm: number; median: number; cpu: number; rss: number;
     reads: Reading[]; stats: Record<string, Record<string, number>>;
   };
   const names: Record<string, string> = {
     tessdata_fast: 'Tesseract Fast', tessdata: 'Tesseract standard', tessdata_best: 'Tesseract Best',
+    separatori: 'Latin · separatori', tatr: 'Latin · Table Transformer',
     tract_direct: 'DB · Python diretto', tract_db: 'DB · Rust', tract_trunc: 'Rust · troncamento',
     tract_pca: 'Rust · asse principale', tract_rows: 'Rust · righe allineate',
     tract_crop: 'Latin · ritagli Rust', tract_retry: 'Latin + Tiny selettivo',
@@ -27,6 +28,7 @@
   };
   type Sample = { at: string; cpu: number; available: number; swap: number; disk: number; pressure: number; swapOut: number };
   const results: { sample?: Sample; advice?: string; sampling?: Sampling[]; pages: Page[]; engines: Engine[] } = $derived(JSON.parse(data));
+  const matrices = $derived(!!results.engines[0]?.stats.Matrici);
   const geometry = $derived(!!results.engines[0]?.stats.Griglie);
   const replay = $derived(geometry || results.engines[0]?.model === 'frozen_crop');
   function engineName(model: string) {
@@ -38,14 +40,18 @@
   const pages = $derived(results.pages.filter(p => group === 'Tutti' || p.group === group));
   const page = $derived(results.pages[index]);
   let budget = $state<number | undefined>();
-  const profiles = $derived([geometry ? 'tract_rows' : 'tract_crop', 'tessdata_fast'].map(id => results.engines.find(e => e.model === id)));
+  const profiles = $derived([geometry || matrices ? 'tract_rows' : 'tract_crop', 'tessdata_fast'].map(id => results.engines.find(e => e.model === id)));
   const suggested = $derived(profiles.find(e => e && budget != null && e.rss <= budget));
 </script>
 
 <section lang="it" aria-label="Confronto motori OCR">
   <h2>Confronto motori OCR</h2>
-  {#if geometry}
+  {#if geometry || matrices}
+    {#if matrices}
+      <p>Quattro pagine di sviluppo da Griglie. Matrici contiene otto tabelle nuove e due moduli chiave-valore. Le tre varianti Latin condividono il testo OCR. Cambia la ricostruzione delle celle.</p>
+    {:else}
     <p>218 pagine già esaminate e 12 nuove in Griglie. Le varianti Latin usano le stesse mappe del rilevatore. Fast legge le immagini originali. Il riallineamento cambia solo il raggruppamento delle righe.</p>
+    {/if}
     <details>
       <summary>Risorse e profilo locale</summary>
       <p><strong>{results.advice}</strong></p>
@@ -60,7 +66,7 @@
           {#if e.controlled}<tr><th>{engineName(e.model)}</th>{#each e.controlled as value, i (i)}<td>{value}</td>{/each}</tr>{/if}
         {/each}</tbody>
       </table></div>
-      <small>Mediane di tre processi sulla stessa fattura, rilevamento incluso. Il simulatore usa i picchi del lotto completo di 230 pagine.</small>
+      <small>Mediane di tre processi sulla stessa fattura, rilevamento incluso. Il simulatore usa i picchi del lotto completo di {results.pages.length} pagine.</small>
     </details>
   {:else if replay}
     <p>Latin · replay su CPU. Poligoni congelati per le varianti di ritaglio. Solo DB ricalcola i poligoni dalle mappe salvate. Prova contiene le 12 pagine di validazione. Nessun invio remoto.</p>
@@ -88,7 +94,7 @@
     <p>Collaudo separato su 12 pagine sintetiche. ORT indica ONNX Runtime. I due runtime condividono ritagli e ricostruzione delle tabelle. Nessun invio remoto.</p>
   {/if}
   {/if}
-  {#if geometry || (!replay && results.engines[0]?.stats.Prova)}
+  {#if matrices || geometry || (!replay && results.engines[0]?.stats.Prova)}
     <details>
       <summary>Simula la scelta del profilo locale</summary>
       <label>Memoria riservata al solo processo OCR (MiB)
@@ -107,6 +113,18 @@
       {#each Object.keys(results.engines[0]?.stats ?? {}) as g (g)}<option value={g}>{g === 'Nuovi' && results.engines[0]?.stats.Collaudo ? 'Nuovi (serie precedente)' : g}</option>{/each}
     </select>
   </label>
+  {#if matrices}
+    <h3>Struttura delle tabelle</h3>
+    <div><table>
+      <thead><tr><th>Metodo</th><th>Griglie esatte</th><th>Adiacenze corrette / proposte / attese</th><th>Intestazioni</th><th>Valori nella riga e colonna giuste</th><th>Moduli scambiati per tabelle</th><th>Tabelle assenti</th></tr></thead>
+      <tbody>{#each results.engines as e (e.model)}
+        {@const s = e.stats[group]}
+        {#if s}<tr><th>{engineName(e.model)}</th><td>{s.structure}/{s.tables}</td><td>{s.adj} / {s.pred} / {s.edges}</td><td>{s.header}/{s.tables}</td><td>{s.linked}/{s.values}</td><td>{s.controls ? s.tableFP + '/' + s.controls : '—'}</td><td>{s.tableFN}/{s.tables}</td></tr>{/if}
+      {/each}</tbody>
+    </table></div>
+    <small>La griglia comprende le unioni. Le copie Markdown mostrano uno spazio vuoto nella colonna coperta. I valori sono verificati per nome della riga anche quando manca il titolo. I controlli usano risposte note solo nel laboratorio.</small>
+    <h3>Testo, ricerca e contenuto</h3>
+  {/if}
   <div>
     <table>
       <thead><tr><th>Motore</th><th>Esatti</th><th>CER</th><th>Silenziosi</th><th>Numeri esatti</th><th>Errori numerici silenziosi</th><th>FP</th><th>FN</th><th>Revisioni</th><th>Citazioni</th><th>Celle</th><th>Tabelle esatte</th><th>IoU</th></tr></thead>
@@ -115,14 +133,14 @@
           {@const s = e.stats[group]}
           {#if s}
             <tr><th>{engineName(e.model)}</th><td>{s.exact}/{s.n}</td><td>{s.cer}%</td><td>{s.silent}</td>
-              <td>{s.num}/{s.nums}</td><td>{s.silentNum}</td><td>{s.fp}/{s.neg}</td><td>{s.fn}/{s.n}</td><td>{s.review}</td>
+              <td>{s.num}/{s.nums}</td><td>{s.silentNum}</td><td>{s.neg ? s.fp + '/' + s.neg : '—'}</td><td>{s.fn}/{s.n}</td><td>{s.review}</td>
               <td>{s.hits}/{s.queries}</td><td>{s.total ? s.cells + '/' + s.total : '—'}</td><td>{s.total ? s.full : '—'}</td><td>{s.iou == null ? '—' : s.iou + '%'}</td></tr>
           {/if}
         {/each}
       </tbody>
     </table>
   </div>
-  <small>Simulazione con soglia comune, confidenze non calibrate. Silenziosi = pagine positive errate mantenute. FP = negativi mantenuti. FN = positivi scartati. IoU sulle righe con riferimento visivo. Ricerca su tutte le letture.</small>
+  <small>Simulazione con soglia comune, confidenze non calibrate. Silenziosi = pagine positive errate mantenute. FP = negativi mantenuti. FN = positivi scartati. {#if matrices}FP testo senza controlli negativi. IoU sul riquadro delle otto tabelle di Matrici, zero se assenti.{:else}IoU sulle righe con riferimento visivo.{/if} Ricerca su tutte le letture.</small>
   {#if !replay}
   <details>
     <summary>Tempi e risorse sull’intera prova</summary>
@@ -149,6 +167,8 @@
         {#if r}
           <tr><th><a href={documentAddress(r.target, { page: page.page })} onclick={navigate}>{engineName(e.model)}</a></th>
             <td><pre>{r.raw || '—'}</pre></td><td>{r.action}
+              {#if r.tableFP != null}<small>{r.tableFP ? 'Modulo scambiato per tabella' : 'Modulo senza tabella'}</small>{/if}
+              {#if r.values}<small>Griglia {r.structure ? 'esatta' : 'errata o assente'} · intestazione {r.header ? 'esatta' : 'errata o assente'} · valori associati {r.linked}/{r.values}</small>{/if}
               {#if r.numeric != null}<small>Sequenza numerica {r.numeric ? 'esatta' : 'diversa'}</small>{/if}
               {#if r.total}<small>Celle {r.cells}/{r.total} · tabella {r.full ? 'esatta' : 'incompleta o errata'}</small>{/if}
               {#if r.added != null}<small>Seconda detection Tiny · celle aggiunte {r.added}</small>{/if}

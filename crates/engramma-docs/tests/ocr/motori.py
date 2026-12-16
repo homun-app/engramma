@@ -64,6 +64,10 @@ if os.getenv("OCR_DB") == "1":
     MODELS = ["tract_direct", "tract_db", "tract_trunc", "tract_pca", "tract_rows", "tessdata_fast"]
 
 
+if os.getenv("OCR_TABLES") == "1":
+    MODELS = ["tract_rows", "separatori", "tatr", "tessdata_fast"]
+
+
 def inputs(old, progressive):
     cases = []
     for r in json.loads((old / "results.json").read_text()):
@@ -180,7 +184,7 @@ def words(out, w, h):
         )
 
 
-def worker(model, replay=None):
+def worker(model, replay=None, audit=None):
     from PIL import Image
 
     if model.startswith("tess"):
@@ -190,14 +194,20 @@ def worker(model, replay=None):
             path=str(Path(model).resolve()), lang="ita+eng", psm=6, oem=1
         )
     else:
-        if model in ("tract_direct", "tract_db", "tract_pca", "tract_trunc", "tract_rows"):
+        if model in ("separatori", "tatr"):
+            from db import engine as aligned
+            from separatori import reconstruct, transformer, visual
+            infer = visual if model == "separatori" else transformer(audit)
+            api = aligned("tract_rows")
+        elif model in ("tract_direct", "tract_db", "tract_pca", "tract_trunc", "tract_rows"):
             from db import engine
         elif model.startswith(("tract_", "ort_")):
             from shared import engine
         else:
             from pp import engine
 
-        api = replay or engine(model)
+        if model not in ("separatori", "tatr"):
+            api = replay or engine(model)
         if model == "tract_retry":
             from ritagli import supplement
 
@@ -242,18 +252,22 @@ def worker(model, replay=None):
                     if added is not None:
                         extra = {"added": added}
             drafts = structure(lines, rot)
+            layout = {}
+            if model in ("separatori", "tatr"):
+                assert not rot
+                drafts, layout = reconstruct(image, lines, infer, drafts)
             raw = "\n".join(" ".join(t[0] for t in line) for line in lines)
             print(
                 json.dumps(
                     {
                         "raw": raw,
                         "drafts": drafts,
-                        **extra,
+                        **extra, **layout,
                         "action": "rivedi" if extra else proposal(tokens)["action"],
                         "ms": round(1000 * (time.monotonic() - start), 1),
                         "cpu": time.process_time(),
                         "rss": resource.getrusage(0).ru_maxrss / 2**20,
-                        "startup": 0 if replay else time.time() - float(sys.argv[2]),
+                        "startup": 0 if replay or audit else time.time() - float(sys.argv[2]),
                     }
                 ),
                 file=f,

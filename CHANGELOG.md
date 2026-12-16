@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare OCR row alignment, visual separators and quantized Table Transformer
+  in the isolated lab. Show structure, adjacency, headers, row assignments
+  and false table detections alongside searchable citations. Check RTen
+  and ONNX Runtime on identical tensors.
+
 - Compare Rust DB geometry, principal axes and row alignment on frozen OCR
   maps in the isolated lab. Show numeric and table errors on individual
   pages, controlled timings and a local resource snapshot.

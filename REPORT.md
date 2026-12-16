@@ -3,6 +3,20 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Struttura delle tabelle
+
+16 dicembre 2026, da 4821608. [Confronto, ricerca e limiti](docs/report/ocr-tables.md).
+Quattro pagine note per sviluppo e dieci nuove Matrici. A parità di lettura
+Latin, nelle otto tabelle nuove le righe associano 22/36 valori, i separatori
+24 e Table Transformer 36. Tabelle complete 2, 4 e 5. Moduli scambiati per
+tabelle 0, 1 e 2 su due. Il modello non distingue i moduli e i separatori
+recuperano l'unione. RTen e ORT danno la stessa struttura ma coordinate
+diverse. Fast resta il riferimento per i consumi. Nessun automatismo.
+
+Nell'app di prova aprire Documenti → Confronto motori OCR → Matrici →
+Latin · separatori → Menta e controllare il prezzo 32,81. A p. 10 confrontare
+il modulo con l'originale. Nessuna modifica all'estrazione ordinaria.
+
 ## OCR locale · Geometria DB in Rust
 
 16 dicembre 2026, da edcb401. [Ricerca, prove e risorse](docs/report/ocr-db.md).
