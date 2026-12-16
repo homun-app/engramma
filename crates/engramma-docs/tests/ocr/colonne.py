@@ -36,9 +36,12 @@ def score(record):
     print(record["page"], record["box"], mode, end=" ")
     if mode == "grid":
         pairs = list(map(list, zip(left, right, strict=True)))
+        assert (record["aligned_grid"] or grid) == pairs
+        assert bool(record["aligned_grid"]) == (grid != pairs)
         print("initial_rows", record["text"].splitlines() == [" ".join(r) for r in pairs],
               "exact_grid", grid == pairs, "data_pairs", sum(row in grid for row in pairs[1:]))
     else:
+        assert record["aligned_grid"] is None
         print("initial_order", initial == expected.split(), "false_grid_available", bool(grid))
     assert record["column_text"] == expected, "missing or reordered OCR fragment"
 

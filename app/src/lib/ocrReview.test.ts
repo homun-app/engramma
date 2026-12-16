@@ -22,3 +22,14 @@ test('only the selected draft is sent with the original citation', () => {
   expect(reviewedPage(edited, 'grid', 1).text).not.toMatch(/plain|edited/);
   expect(reviewedPage({ ...edited, column_text: '' }, 'columns', 1).text).toBe('');
 });
+
+test('aligned pairs have independent headers and never send the other drafts', () => {
+  const conflict = { ...draft, grid_source: 'slanet' as const,
+    aligned_grid: [['Date', 'Status'], ['April', 'Open']] };
+  expect(initialReading(conflict)).toBe('text');
+  const result = reviewedPage(conflict, 'aligned', 0);
+  expect(result.text).toContain('April');
+  expect(result.text.split('\n')[0]).toContain('---');
+  expect(result).not.toHaveProperty('aligned_grid');
+  expect(reviewedPage(conflict, 'grid', 1).text).not.toContain('April');
+});

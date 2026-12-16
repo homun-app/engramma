@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- When a two-column SLANet_plus proposal disagrees with complete Latin
+  line pairs, review either grid with independent edits and header counts.
+  The initial text stays selected until you choose a reading.
+
 - Offer a separate column reading for suitable two-column Latin Plus
   selections. Keep the initial text selected and retain independent
   edits to text, columns and any candidate grid until confirmation.

@@ -31,6 +31,8 @@
   "documents.ocr.readRegion": "Riconosci selezione",
   "documents.ocr.order": "Come vuoi leggere la selezione?",
   "documents.ocr.originalOrder": "Testo iniziale",
+  "documents.ocr.conflict": "SLANet_plus e le righe lette da Latin raggruppano il testo in modo diverso. Confronta le due griglie con l’originale, soprattutto le celle unite. Ogni bozza conserva le sue modifiche fino alla conferma.",
+  "documents.ocr.pairs": "Griglia per righe Latin",
   "documents.ocr.gridOrder": "Usa la griglia",
   "documents.ocr.byColumn": "Per colonne",
   "documents.ocr.orderHint": "Controlla se le colonne sono indipendenti o se le voci sulla stessa riga sono collegate. Le modifiche restano separate fino alla conferma.",

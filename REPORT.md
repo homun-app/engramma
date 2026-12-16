@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Conflitti fra Plus e righe Latin
+
+[Diagnosi e misure](docs/report/ocr-conflicts.md). Due griglie indipendenti
+quando Plus e le coppie fisiche divergono. Colonne 4/4 e 16/16 associazioni
+con scelta esplicita, Conflitti da 9 a 10 griglie esatte su 12, nessun
+avviso sulle sei letture con vere unioni. Restano due righe incomplete
+da studiare. Invariati i campi precedenti delle 141 prove.
+
 ## OCR locale · Lettura per colonne
 
 [Scelta e misure](docs/report/ocr-columns.md). Su Bordi, sei griglie

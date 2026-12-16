@@ -142,6 +142,7 @@
   }
   const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !fullPages.has(n)));
   let tableRequested = $state<components['schemas']['Structure']>();
+  let alignedHeaders = $state(1);
   let headers = $state(1);
   let groups = $state<SpacingGroups>([]);
   let headerDepths: Record<string, number> = {};
@@ -200,6 +201,7 @@
         }
         if (result.grid) {
           headers = suggestedHeaders(result.grid);
+          if (result.aligned_grid) alignedHeaders = suggestedHeaders(result.aligned_grid);
           reading = initialReading(result);
           if (result.grid_source === 'sparse') {
             groups = spacingGroups(result.grid);
@@ -223,14 +225,15 @@
     if (pending[0]) showScan(pending[0].page);
   }
 
-  const canAccept = $derived(useGrid && pending[0]?.grid
-    ? pending[0].grid.flat().some(v => v.trim() && !['←', '↑'].includes(v.trim()))
+  const activeGrid = $derived(reading === 'aligned' ? pending[0]?.aligned_grid : useGrid ? pending[0]?.grid : null);
+  const canAccept = $derived(activeGrid
+    ? activeGrid.flat().some(v => v.trim() && !['←', '↑'].includes(v.trim()))
     : !!(reading === 'columns' ? pending[0]?.column_text : pending[0]?.text)?.trim());
 
   async function acceptScan() {
     const draft = pending[0];
     if (!draft || !canAccept) return;
-    const result = reviewedPage(draft, reading, headers);
+    const result = reviewedPage(draft, reading, reading === 'aligned' ? alignedHeaders : headers);
     if (!result?.text.trim() || accepting || progress) return;
     const request = requests.begin('ocr');
     accepting = true;
@@ -917,11 +920,18 @@
         {#if pending[0].column_text != null}
           <fieldset disabled={accepting}>
             <legend>{t('documents.ocr.order')}</legend>
-            <p>{t('documents.ocr.orderHint')}</p>
+            {#if pending[0].aligned_grid}
+              <p class="ocr-warn" role="status">{t('documents.ocr.conflict')}</p>
+            {:else}
+              <p>{t('documents.ocr.orderHint')}</p>
+            {/if}
             <label><input type="radio" bind:group={reading} value="text" /> {t('documents.ocr.originalOrder')}</label>
             <label><input type="radio" bind:group={reading} value="columns" /> {t('documents.ocr.byColumn')}</label>
             {#if pending[0].grid}
-              <label><input type="radio" bind:group={reading} value="grid" /> {t('documents.ocr.gridOrder')}</label>
+              <label><input type="radio" bind:group={reading} value="grid" /> {pending[0].aligned_grid ? 'SLANet_plus' : t('documents.ocr.gridOrder')}</label>
+              {#if pending[0].aligned_grid}
+                <label><input type="radio" bind:group={reading} value="aligned" /> {t('documents.ocr.pairs')}</label>
+              {/if}
             {/if}
           </fieldset>
         {/if}
@@ -966,7 +976,10 @@
               onchange={e => reading = e.currentTarget.checked ? 'grid' : 'text'} /> {t('documents.ocr.useGrid')}</label>
           {/if}
         {/if}
-        {#if useGrid && pending[0].grid}
+        {#if reading === 'aligned' && pending[0].aligned_grid}
+          <GridEditor bind:rows={pending[0].aligned_grid} bind:headers={alignedHeaders} disabled={accepting}
+            change={(r,c,v) => { pending[0]!.aligned_grid![r]![c] = v; }} />
+        {:else if useGrid && pending[0].grid}
           <GridEditor allowDrop={!groups.length} bind:rows={pending[0].grid} bind:headers disabled={accepting}
             change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
           <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>

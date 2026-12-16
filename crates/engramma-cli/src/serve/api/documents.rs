@@ -1322,6 +1322,8 @@ struct OcrRequest {
 #[serde(deny_unknown_fields)]
 struct OcrPage {
     #[serde(skip_serializing_if = "Option::is_none")]
+    aligned_grid: Option<Vec<Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     column_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     open_border: Option<bool>,
@@ -1404,13 +1406,15 @@ async fn ocr_preview(
                 &cancel,
             )?
         };
-        let (text, grid, grid_source, open_border, column_text) = if body.table.is_some() {
-            serde_json::from_str(&text)
-                .map_err(|_| ApiError::bad_request("Invalid table response"))?
-        } else {
-            (text, None, None, false, None)
-        };
+        let (text, grid, grid_source, open_border, column_text, aligned_grid) =
+            if body.table.is_some() {
+                serde_json::from_str(&text)
+                    .map_err(|_| ApiError::bad_request("Invalid table response"))?
+            } else {
+                (text, None, None, false, None, None)
+            };
         Ok(OcrPage {
+            aligned_grid,
             column_text,
             open_border: open_border.then_some(true),
             grid_source,
@@ -1447,7 +1451,8 @@ async fn ocr_accept(
     Params(path): Params<DocIdPath>,
     Json(body): Json<OcrPage>,
 ) -> Result<Response, ApiError> {
-    if body.column_text.is_some()
+    if body.aligned_grid.is_some()
+        || body.column_text.is_some()
         || body.open_border.is_some()
         || body.grid.is_some()
         || body.grid_source.is_some()

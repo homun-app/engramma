@@ -63,9 +63,9 @@ def check(pdf, refs, out, binary, models, engine):
                                 "-W", str(a-x+2*margin), "-H", str(b-y+2*margin), pdf, base], check=True)
                 result = subprocess.run([binary, "--latin-child", models, base.with_suffix(".pgm"),
                                          engine], capture_output=True, check=True)
-                text, grid, source, open_border, column_text = json.loads(result.stdout)
+                text, grid, source, open_border, column_text, aligned_grid = json.loads(result.stdout)
                 print(json.dumps(dict(case=base.name, margin=margin, expected=expected,
-                                      headers=item["heads"], text=text, grid=grid, column_text=column_text, open_border=open_border, source=source,
+                                      headers=item["heads"], text=text, grid=grid, aligned_grid=aligned_grid, column_text=column_text, open_border=open_border, source=source,
                                       metrics=score(expected, grid),
                                       time=result.stderr.decode().strip()), ensure_ascii=False), flush=True)
 

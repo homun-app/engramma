@@ -31,6 +31,8 @@
   "documents.ocr.readRegion": "Recognize selection",
   "documents.ocr.order": "How should the selection be read?",
   "documents.ocr.originalOrder": "Initial text",
+  "documents.ocr.conflict": "SLANet_plus and the lines read by Latin group text differently. Compare both grids with the original, especially merged cells. Each draft keeps its edits until confirmation.",
+  "documents.ocr.pairs": "Grid by Latin lines",
   "documents.ocr.gridOrder": "Use the grid",
   "documents.ocr.byColumn": "By column",
   "documents.ocr.orderHint": "Check whether the columns are independent or entries on the same row belong together. Edits stay separate until confirmation.",

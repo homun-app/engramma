@@ -5507,6 +5507,18 @@
               "null"
             ]
           },
+          "aligned_grid": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
           "column_text": {
             "type": [
               "string",

@@ -199,6 +199,16 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
                 }
             }
         };
+        // A plausible assignment can still split a physical pair. Keep
+        // both readings, only on open layouts with two distinct bands.
+        let aligned_grid = match &grid {
+            Some((model, super::GridSource::Slanet))
+                if column_text.is_some() && model[0].len() == 2 =>
+            {
+                aligned::recover(2, &accepted, &texts, &ids, &rows).filter(|pairs| pairs != model)
+            }
+            _ => None,
+        };
         eprintln!("grid_us={}", start.elapsed().as_micros());
         let (grid, source) = grid.unzip();
         return Ok(serde_json::to_string(&(
@@ -207,6 +217,7 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
             source,
             grid::open_border(img, w, h),
             column_text,
+            aligned_grid,
         ))?);
     }
     Ok(result)

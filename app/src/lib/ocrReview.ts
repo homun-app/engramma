@@ -3,7 +3,7 @@ import type { components } from '../api/schema';
 import { gridText } from './invoice';
 
 type Draft = components['schemas']['OcrPage'];
-export type Reading = 'text' | 'columns' | 'grid';
+export type Reading = 'text' | 'columns' | 'grid' | 'aligned';
 
 export function initialReading(draft: Draft): Reading {
   return draft.grid && draft.grid_source !== 'sparse' && draft.column_text == null ? 'grid' : 'text';
@@ -11,8 +11,9 @@ export function initialReading(draft: Draft): Reading {
 
 export function reviewedPage(draft: Draft, reading: Reading, headers: number) {
   const { page, region, browser, latin, hash } = draft;
+  const grid = reading === 'aligned' ? draft.aligned_grid : draft.grid;
   const text = reading === 'columns' ? draft.column_text ?? ''
-    : reading === 'grid' ? (draft.grid ? gridText(draft.grid, headers) : '')
+    : reading === 'grid' || reading === 'aligned' ? (grid ? gridText(grid, headers) : '')
     : draft.text;
   return { page, region, browser, latin, hash, text };
 }

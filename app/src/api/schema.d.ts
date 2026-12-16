@@ -1530,6 +1530,7 @@ export interface components {
         OcrAction: "verify" | "installslanet" | "removeslanet" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
         OcrPage: {
             browser?: boolean | null;
+            aligned_grid?: string[][] | null;
             column_text?: string | null;
             grid?: string[][] | null;
             grid_source?: components["schemas"]["GridSource"] | null;
