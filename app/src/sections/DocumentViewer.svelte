@@ -18,7 +18,8 @@
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
   import GridEditor from '../components/GridEditor.svelte';
-  import { spacingDrafts, invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
+  import { spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
+  import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
   import { browserFast } from '../lib/browserFast';
   import type { Region } from '../lib/region';
   import PdfViewer from '../components/PdfViewer.svelte';
@@ -141,9 +142,16 @@
   const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !fullPages.has(n)));
   let tableRequested = $state<components['schemas']['Structure']>();
   let headers = $state(1);
-  let alternative = $state<string[][] | null>(null);
-  let joined = $state(true);
-  let otherHeaders = $state(1);
+  let groups = $state<SpacingGroups>([]);
+  let headerDepths: Record<string, number> = {};
+
+  function toggleRows(index: number) {
+    if (!pending[0]?.grid || accepting) return;
+    const next = toggleGroup(groups, index, headers, headerDepths);
+    pending[0].grid = next.rows;
+    headers = next.headers;
+  }
+
   let useGrid = $state(true);
   let pending = $state<components['schemas']['OcrPage'][]>([]);
   let progress = $state<{ page: number; index: number; total: number } | null>(null);
@@ -169,8 +177,8 @@
   async function recognize(pages: number[], bounds?: Region, table?: components['schemas']['Structure']) {
     if (!detail || reviewing || drafts.length || processing || selecting !== !!bounds) return;
     tableRequested = table;
-    alternative = null;
-    joined = true;
+    groups = [];
+    headerDepths = {};
     useGrid = true;
     headers = 1;
     const request = requests.begin('ocr');
@@ -192,10 +200,8 @@
           headers = suggestedHeaders(result.grid);
           useGrid = result.grid_source !== 'sparse';
           if (!useGrid) {
-            const drafts = spacingDrafts(result.grid);
-            result.grid = drafts.joined;
-            alternative = drafts.separate;
-            otherHeaders = headers;
+            groups = spacingGroups(result.grid);
+            result.grid = selectedRows(groups);
           }
         }
         pending.push(result);
@@ -915,26 +921,27 @@
             : t('documents.ocr.sourcePlus')} · Latin</strong>
           {#if source === 'sparse'}
             <p class="ocr-warn">{t('documents.ocr.reviewSparse')}</p>
-            {#if useGrid && alternative}
-              <button type="button" class="button-quiet" disabled={accepting} onclick={() => {
-                if (!alternative || !pending[0]?.grid) return;
-                [pending[0].grid, alternative] = [alternative, pending[0].grid];
-                [headers, otherHeaders] = [otherHeaders, headers];
-                joined = !joined;
-              }}>{joined ? t('documents.ocr.separate') : t('documents.ocr.join')}</button>
-            {/if}
-            <ul>
-              {#each pending[0].grid as row, i (i)}
-                {#if row.some(v => !v.trim() || /\s/.test(v))}
-                  <li>{i + 1} · {row.map(v => v.trim() || '□').join(' | ')}</li>
-                {/if}
-              {/each}
-            </ul>
+            {#each groups as group, i (i)}
+              {@const ambiguous = group.separate.length > 1}
+              {#if ambiguous || (!useGrid && group.joined.some(v => !v.trim() || /\s/.test(v)))}
+                <div class="row-choice" role="group" aria-label={t('documents.ocr.group', { n: i + 1 })}>
+                  <div aria-live="polite">
+                    {#each group.split ? group.separate : [group.joined] as row, line (line)}
+                      <div>{row.map(v => v.trim() || '□').join(' | ')}</div>
+                    {/each}
+                  </div>
+                  {#if useGrid && ambiguous}
+                    <button type="button" class="button-quiet" disabled={accepting}
+                      onclick={() => toggleRows(i)}>{group.split ? t('documents.ocr.join') : t('documents.ocr.separate')}</button>
+                  {/if}
+                </div>
+              {/if}
+            {/each}
           {/if}
           <label><input type="checkbox" disabled={accepting} bind:checked={useGrid} /> {t('documents.ocr.useGrid')}</label>
         {/if}
         {#if useGrid && pending[0].grid}
-          <GridEditor bind:rows={pending[0].grid} bind:headers disabled={accepting}
+          <GridEditor allowDrop={!groups.length} bind:rows={pending[0].grid} bind:headers disabled={accepting}
             change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
           <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>
         {:else}
@@ -1291,6 +1298,17 @@
   .forget-panel p {
     color: var(--muted);
     font-size: 13px;
+  }
+  .row-choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
   .viewer-grid {
     display: grid;

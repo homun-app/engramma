@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Scelte per gruppo
+
+16 dicembre 2026, da d164a86. [Fase 9](docs/report/ocr-groups.md).
+In Gruppi tre tabelle su tre richiedono scelte opposte nella stessa pagina.
+Con revisione locale si conservano le celle su tre linee e i tre record
+incompleti, fino alla ricerca con citazione. Un ritaglio asimmetrico
+aggiuntivo su sei conserva solo il testo. Unioni e Porti invariati.
+
 ## OCR locale · Righe senza bordi
 
 16 dicembre 2026, da 0851715. [Fase 8](docs/report/ocr-spacing.md).

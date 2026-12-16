@@ -357,13 +357,15 @@ only the selected draft on acceptance. See [examples and limits](report/ocr-mult
 
 A table preview with a grid includes `grid_source`. The values are `lines`
 (closed borders), `slanet` (model assignment), `aligned` (dense aligned
-columns) and `sparse` (line spacing). For `sparse`, a newline inside a cell
-marks one possible continuation. In the separate version, put the second
-parts on a new row and leave the other columns blank. In the joined version,
-replace each newline with a space. The app starts with plain text selected
-and keeps edits to the three versions independent. Omit both `grid` and
-`grid_source` from PUT. Only submit reviewed text. See
-[borderless examples and limitations](report/ocr-spacing.md).
+columns) and `sparse` (line spacing). For `sparse`, each proposed row is a group.
+Split each cell on newlines, preserving intermediate empty strings. Align
+the parts by line index, padding shorter columns at the end with empty
+parts. The group can instead be read as one row by joining each cell’s
+nonempty parts with a space. Keep the choice local to that group.
+The app starts with plain text selected. It retains separate edits for
+each interpretation until review ends. Omit both `grid` and `grid_source`
+from PUT. Only submit reviewed text. See the
+[examples and limitations](report/ocr-groups.md).
 
 ## The routes, and who each is for
 

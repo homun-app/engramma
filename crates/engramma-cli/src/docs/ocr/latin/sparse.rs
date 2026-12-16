@@ -43,10 +43,11 @@ pub(super) fn recover(
     let mut result: Vec<Vec<String>> = vec![];
     let mut previous = center(rows[0]) - pitch;
     let mut wrapped = false;
+    let mut depth = 0;
     if assigned.is_some_and(|grid| grid.len() != rows.len()) {
         return None;
     }
-    for row in rows {
+    for (line, row) in rows.into_iter().enumerate() {
         let gap = (center(row) - previous) / pitch;
         previous = center(row);
         let join = gap < 0.65;
@@ -71,12 +72,13 @@ pub(super) fn recover(
             }
             values[c] = text.to_owned();
         }
-        // A single continuation per group keeps both interpretations reversible.
+        // Compare physical anchors before attaching any continuations.
+        if line < 2 && assigned.is_some_and(|grid| grid[line] != values) {
+            return None;
+        }
         if join {
             let last = result.last_mut()?;
-            if last.iter().any(|s| s.contains('\n')) {
-                return None;
-            }
+            depth += 1;
             for (cell, extra) in last.iter_mut().zip(values) {
                 if extra.is_empty() {
                     continue;
@@ -84,23 +86,30 @@ pub(super) fn recover(
                 if cell.is_empty() || !extra.chars().any(char::is_alphabetic) {
                     return None;
                 }
-                cell.push('\n');
+                // Pad skipped lines only when this column resumes. Trailing
+                // blanks are implicit, so a number remains a plain number.
+                for _ in cell.matches('\n').count()..depth {
+                    cell.push('\n');
+                }
                 cell.push_str(&extra);
             }
             wrapped = true;
         } else {
+            depth = 0;
             result.push(values);
         }
     }
     // A shifted row is plausible only if each column still has exactly the
     // same sequence. Reject changed headings, spans and moved columns.
     if let Some(grid) = assigned
-        && (grid[..2] != result[..2]
-            || (0..width).any(|c| {
-                let model = grid.iter().map(|r| r[c].as_str()).filter(|v| !v.is_empty());
-                let proposed = result.iter().flat_map(|r| r[c].lines());
-                !model.eq(proposed)
-            }))
+        && (0..width).any(|c| {
+            let model = grid.iter().map(|r| r[c].as_str()).filter(|v| !v.is_empty());
+            let proposed = result
+                .iter()
+                .flat_map(|r| r[c].lines())
+                .filter(|v| !v.is_empty());
+            !model.eq(proposed)
+        })
     {
         return None;
     }
@@ -129,6 +138,26 @@ fn distinguishes_wrapping_in_either_column_from_missing_values() {
             }
         );
         assert_eq!(rows[2], ["East", ""]);
+        let mut model = vec![
+            vec!["A".into(), "B".into()],
+            vec!["North".into(), "West".into()],
+            vec![String::new(); 2],
+            vec!["East".into(), String::new()],
+        ];
+        model[2][column] = "Port".into();
+        let assigned = |m: &[Vec<String>]| {
+            recover(
+                2,
+                &boxes,
+                &texts,
+                &[0, 1, 2, 3, 4, 5],
+                &[0, 0, 1, 1, 2, 3],
+                Some(m),
+            )
+        };
+        assert_eq!(assigned(&model), Some(rows));
+        model[1].swap(0, 1);
+        assert!(assigned(&model).is_none());
         texts[4] = "123".into();
         assert!(check(&boxes, &texts).is_none());
         texts[4] = "Port".into();
@@ -172,4 +201,46 @@ fn respects_model_spans_and_ambiguous_spacing() {
     assert!(check(172, &grid).is_none());
     grid[3][1] = "↑".into();
     assert!(check(150, &grid).is_none());
+}
+
+#[test]
+fn three_lines_keep_empty_intermediate_slots_and_a_second_group() {
+    let points = [
+        (0, 0),
+        (1, 0),
+        (2, 0),
+        (0, 100),
+        (1, 100),
+        (2, 100),
+        (0, 200),
+        (1, 200),
+        (2, 200),
+        (1, 250),
+        (0, 300),
+        (1, 300),
+        (0, 400),
+        (2, 400),
+        (0, 450),
+    ];
+    let boxes = points.map(|(x, y)| {
+        let (x, y) = ((x * 100) as f64, y as f64);
+        [[x, y], [x + 40., y], [x + 40., y + 30.], [x, y + 30.]]
+    });
+    let text = [
+        "A", "B", "C", "East", "Port", "54", "South", "City", "86", "of", "Point", "Light", "West",
+        "39", "North",
+    ]
+    .map(String::from);
+    let order: Vec<_> = (0..points.len()).collect();
+    let rows = recover(
+        3,
+        &boxes,
+        &text,
+        &order,
+        &[0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 4, 4, 5, 5, 6],
+        None,
+    )
+    .unwrap();
+    assert_eq!(rows[2], ["South\n\nPoint", "City\nof\nLight", "86"]);
+    assert_eq!(rows[3], ["West\nNorth", "", "39"]);
 }

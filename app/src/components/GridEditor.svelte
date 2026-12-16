@@ -3,10 +3,11 @@
   import { t } from '../i18n';
   import { checkInitials, emptyFirstRow } from '../lib/invoice';
   import InvoiceTable from './InvoiceTable.svelte';
-  let { rows = $bindable(), headers = $bindable(), disabled = false, change }: {
+  let { rows = $bindable(), headers = $bindable(), disabled = false, allowDrop = true, change }: {
     rows: string[][];
     headers: number;
     disabled?: boolean;
+    allowDrop?: boolean;
     change: (row: number, col: number, value: string) => void;
   } = $props();
   const initials = $derived(checkInitials(rows, headers));
@@ -16,7 +17,7 @@
   <p role="status">{t('documents.ocr.initials', { labels: initials.join(', ') })}</p>
 {/if}
 
-{#if emptyFirstRow(rows)}
+{#if allowDrop && emptyFirstRow(rows)}
   <button type="button" class="button-quiet" {disabled} onclick={() => {
     rows = rows.slice(1);
     headers = Math.min(headers, rows.length - 1);

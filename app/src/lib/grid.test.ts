@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'vitest';
-import { spacingDrafts, checkInitials, emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
+import { spacingGroups, selectedRows, toggleGroup } from './spacing';
+import { checkInitials, emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
 
 test('preserves empty slots, span directions, pipes and header depth', () => {
   const rows = [['A|B', '←'], ['C', ''], ['↑', '009']];
@@ -39,10 +40,35 @@ test('flags ambiguous initials only among capitalized body labels', () => {
 
 test('keeps independent interpretations of close lines and preserves blank columns', () => {
   const original = [['Porto\nSanto', 'Sala\nverde', '159'], ['Aceri', '', '']];
-  const { joined, separate } = spacingDrafts(original);
+  const groups = spacingGroups(original);
+  const joined = selectedRows(groups);
+  const { rows: separate } = toggleGroup(groups, 0, 0, {});
   expect(joined[0]).toEqual(['Porto Santo', 'Sala verde', '159']);
   expect(separate[1]).toEqual(['Santo', 'verde', '']);
   separate[0]![0] = 'Nord';
   expect(joined[0]![0]).toBe('Porto Santo');
   expect(original[0]![0]).toBe('Porto\nSanto');
+});
+
+test('keeps edits and header settings when a neighbouring group changes size', () => {
+  const groups = spacingGroups([['Town', 'Count'], ['San\nPietro\nTerme', '438'], ['Bari\nLecce', '296']]);
+  const depths = {};
+  const initial = selectedRows(groups);
+  initial[1]![0] = 'Corrected';
+  const mixed = toggleGroup(groups, 2, 1, depths);
+  mixed.rows[3]![0] = 'Lecce Sud';
+  expect(mixed.rows.slice(1)).toEqual([['Corrected', '438'], ['Bari', '296'], ['Lecce Sud', '']]);
+  const split = toggleGroup(groups, 1, 2, depths);
+  expect(split.rows[3]).toEqual(['Terme', '']);
+  expect(split.rows[5]).toEqual(['Lecce Sud', '']);
+  split.rows[2]![0] = 'Peter';
+  expect(toggleGroup(groups, 1, 5, depths)).toEqual({ rows: mixed.rows, headers: 2 });
+  expect(toggleGroup(groups, 1, 2, depths).rows[2]).toEqual(['Peter', '']);
+  expect(toggleGroup(groups, 2, 5, depths).headers).toBe(4);
+});
+
+test('aligns staggered continuation columns with the correct physical line', () => {
+  const groups = spacingGroups([['South\n\nPoint', 'City\nof\nLight', '86']]);
+  expect(selectedRows(groups)).toEqual([['South Point', 'City of Light', '86']]);
+  expect(groups[0]!.separate).toEqual([['South', 'City', '86'], ['', 'of', ''], ['Point', 'Light', '']]);
 });

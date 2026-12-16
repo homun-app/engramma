@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Choose which groups of closely spaced OCR lines to join in the same
+  table. Review cells spanning three or more lines and switch between
+  interpretations without losing edits elsewhere in the draft.
+
 - Show how each OCR grid was built. When line spacing suggests a possible
   continuation in a borderless table, review joined and separate rows
   independently. Plain text stays selected until you choose the grid.
