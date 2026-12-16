@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Review staggered OCR rows when deskewing separates two cells that
+  overlap on the page. The reader keeps the initial text selected.
 - Compare separate and paired readings for offset cells in open two-column
   OCR tables with a leading blank. Review short continuations independently.
 

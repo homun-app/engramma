@@ -52,16 +52,13 @@ def score(check):
         exact = expected in grids
         physical = list(map(list, rows)) in grids
         if check:
+            assert physical, (name, page, grids)
+            if not joins:
+                assert exact
+            if name == "Brevi.pdf" and page in (5, 6):
+                assert not r["aligned_grid"]
             if name == "Brevi.pdf" and page == 8:
-                # A known abstention. Preserve all words for review.
-                assert not grids and r["column_text"]
-                assert all(v in r["text"] for row in rows for v in row if v)
-            else:
-                assert physical, (name, page, grids)
-                if not joins:
-                    assert exact
-                if name == "Brevi.pdf" and page in (5, 6):
-                    assert not r["aligned_grid"]
+                assert r["column_text"] and "723\nTram" in r["text"]
         print(name, page, r["box"][2], r["source"], exact, physical, grids)
         seen.add((name, page, tuple(r["box"])))
     assert seen == {(name, page, (78, 310, w, 1120))

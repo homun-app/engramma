@@ -228,6 +228,10 @@ pub(super) fn same_level((a, b): (f64, f64), (c, d): (f64, f64)) -> bool {
 /// Group recognized boxes independently of detection. Only the grouping frame
 /// is rotated. Source coordinates remain unchanged for crops and citations.
 pub(super) fn rows(boxes: &[Quad], table: bool) -> Vec<usize> {
+    group_rows(boxes, table, &projected_spans(boxes))
+}
+
+pub(super) fn projected_spans(boxes: &[Quad]) -> Vec<(f64, f64)> {
     let mut angles: Vec<_> = boxes
         .iter()
         .map(|q| (q[1][1] - q[0][1]).atan2(q[1][0] - q[0][0]))
@@ -239,7 +243,7 @@ pub(super) fn rows(boxes: &[Quad], table: bool) -> Vec<usize> {
         0.
     };
     let (b, a) = angle.sin_cos();
-    let spans: Vec<_> = boxes
+    boxes
         .iter()
         .map(|q| {
             let ys = q.map(|[x, y]| a * y - b * x);
@@ -248,7 +252,10 @@ pub(super) fn rows(boxes: &[Quad], table: bool) -> Vec<usize> {
                 ys.into_iter().fold(f64::NEG_INFINITY, f64::max),
             )
         })
-        .collect();
+        .collect()
+}
+
+fn group_rows(boxes: &[Quad], table: bool, spans: &[(f64, f64)]) -> Vec<usize> {
     let mut indices: Vec<_> = (0..boxes.len()).collect();
     indices.sort_by(|&i, &j| spans[i].0.total_cmp(&spans[j].0));
     let mut result = vec![0; boxes.len()];

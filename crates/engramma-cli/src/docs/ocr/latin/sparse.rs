@@ -78,7 +78,7 @@ fn layout(
     // A missing first cell leaves no reliable starting pair for wrapping.
     // Use two independent intervals only to expose *separate* lines.
     // Keep the original regular-pitch test available for all layouts.
-    let supported_pitch = || {
+    let supported_pitch = |center: &dyn Fn(&[usize]) -> f64| {
         if rows[0].len() != 1 {
             return false;
         }
@@ -93,11 +93,37 @@ fn layout(
                 (min..=1.2).contains(&ratio)
             })
     };
+    // DB may separate two boxes only after deskew. Retry the entire
+    // pitch check in that same frame, never mix distances across frames.
+    // Require one complementary pair and a fully paired reference run.
+    let projected_pitch = || {
+        let [_, [a], [b], rest @ ..] = rows.as_slice() else {
+            return false;
+        };
+        if rest.len() < 3 || rest.iter().any(|r| r.len() != 2) {
+            return false;
+        }
+        let [x, y, u, v] = rect(*a);
+        let [l, t, r, d] = rect(*b);
+        let touches_left = |x: f64, u: f64| x < bands[0].1 && u > bands[0].0;
+        if y.max(t) >= v.min(d) || touches_left(x, u) == touches_left(l, r) {
+            return false;
+        }
+        let spans = super::db::projected_spans(boxes);
+        spans[*a].1 <= spans[*b].0
+            && supported_pitch(&|row| {
+                row.iter()
+                    .map(|&i| (spans[i].0 + spans[i].1) / 2.)
+                    .sum::<f64>()
+                    / row.len() as f64
+            })
+    };
     if physical_only
         && !rows
             .windows(2)
             .all(|pair| (0.8..=1.2).contains(&((center(pair[1]) - center(pair[0])) / pitch)))
-        && !supported_pitch()
+        && !supported_pitch(&center)
+        && !projected_pitch()
     {
         return None;
     }
@@ -611,4 +637,38 @@ fn staggered_pair_preserves_vertical_order_and_other_values() {
     assert_eq!(grid[2], ["", "52"]);
     assert_eq!(grid[3], ["A", "11"]);
     assert_eq!(check(-21, 0).unwrap()[1], ["", "52"]);
+}
+
+#[test]
+fn retry_pitch_only_for_complementary_db_split() {
+    let texts = ["Line", "73", "Tram", "A", "11", "B", "12", "C", "13"].map(String::from);
+    let read = |slope: f64, column: f64, last: f64| {
+        let boxes = [
+            (0., 0.),
+            (column, 100.),
+            (0., 127.),
+            (400., 227.),
+            (0., 227.),
+            (400., 327.),
+            (0., 327.),
+            (400., last),
+            (0., last),
+        ]
+        .map(|(x, y)| {
+            [
+                [x, y],
+                [x + 40., y + slope],
+                [x + 40., y + 32. + slope],
+                [x, y + 32.],
+            ]
+        });
+        let lines = super::db::rows(&boxes, true);
+        incomplete(&boxes, &texts, &[0, 1, 2, 4, 3, 6, 5, 8, 7], &lines)
+    };
+    let grid = read(1., 400., 427.).unwrap();
+    assert_eq!(grid[1], ["", "73"]);
+    assert_eq!(grid[2], ["Tram", ""]);
+    assert!(read(1., 400., 490.).is_none());
+    assert!(read(1., 0., 427.).is_none());
+    assert!(read(0., 400., 427.).is_none());
 }

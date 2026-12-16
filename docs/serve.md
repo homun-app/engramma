@@ -381,6 +381,10 @@ three consecutive pairs can establish the pitch instead. Only partial
 lines may follow shorter gaps, down to 30% of that pitch. If a single
 pair looks staggered after grouping, compare the separate and paired
 readings as described in [short gaps](report/ocr-short.md).
+If deskewing separates two overlapping fragments in opposite columns
+after a leading blank, the reader can offer separate rows when the same
+pitch checks pass in the detector frame. Three complete pairs must
+follow. See [offsets](report/ocr-offsets.md).
 Skip this recovery for a clipped
 frame. If Plus abstains, the proposal is returned as `grid` with source
 `aligned`. If it disagrees with a two-column model grid, keep both.

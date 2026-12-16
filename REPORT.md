@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Passo e compensazione angolare
+
+[Prove e misure](docs/report/ocr-offsets.md). Brevi p. 8 offre ora
+una griglia da rivedere a entrambi i margini. Per associare Tram a 723
+si toglie una spunta. Brevi 10/16 esatte disponibili, da 14 a 16/16
+con revisione. Sui nuovi controlli 14/16 come prima, due astensioni
+per vuoti nella stessa colonna. Nessuna modifica automatica.
+
 ## OCR locale · Primo vuoto e distanze brevi
 
 [Prove e misure](docs/report/ocr-short.md). Su Distanze la griglia con
