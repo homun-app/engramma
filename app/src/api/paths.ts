@@ -151,6 +151,8 @@ export const paths = {
   // the settings
   reviewers: '/api/v1/reviewers',
   models: '/api/v1/models',
+  ocr: '/api/v1/ocr',
+  ocrAsset: '/api/v1/ocr/assets/{file}',
 } satisfies Record<string, ApiPath>;
 
 /**

@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Componenti e risorse
+
+16 dicembre 2026, da f6c55dd. [Installazione, prove e costi](docs/report/ocr-components.md).
+Impostazioni → OCR locale. Verifica e scelta tra Fast di sistema, Fast
+installabile con PDF.js e WebAssembly, oppure OCR disattivato. Installazione
+e riparazione solo su richiesta. Provata rimozione conservando testi e
+citazioni. Fast nativo rimane il riferimento. Minimi hardware aperti.
+
 ## OCR locale · Fast nell'app
 
 16 dicembre 2026, da 45e1303. [Percorso, limiti e prove](docs/report/ocr-fast.md).

@@ -283,8 +283,7 @@ file — and for nothing else at the first open —, answered `200` as
 first open is empty. A browser that asked for `/favicon.ico` by its own
 would get the `404` of the last row: no build writes that file.
 
-**The CSP does not move.** The fence closes the files of the app as it
-closes every answer, with the API's own policy:
+**The app page CSP** also applies to ordinary API responses.
 
 ```
 default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'
@@ -297,6 +296,11 @@ external stylesheet, no inline script, no `<style>`, no `style=`
 attribute, and the text of a note enters the page as text, never as
 markup. A test of the binary holds the built page to it
 (`crates/engramma-cli/tests/app_ui.rs`).
+
+Only the optional, hash-verified OCR worker response permits
+`script-src 'wasm-unsafe-eval'`. Its `default-src 'none'` blocks network
+connections. The app passes a raster and verified local language bytes to
+the worker by transfer. Original downloads keep their sandbox.
 
 **What the first version has, and what it has not.** The Home shows the
 memory from far — the map by type and by tag —, the first proposals that
@@ -321,8 +325,17 @@ memory with other people is **not in this version** — `engramma vault` is a
 Markdown view of the notes, and `engramma sync` is between the devices of one
 person. Documents are served in the **Documents** section (list, drag-and-drop
 or URL upload, PDF viewer with self-hosted `pdfjs-dist` worker and bounding-box
-overlays, download link for Office/HTML, and Forget with preview); OCR for
-scanned pages and fact extraction come in later stages.
+overlays, download link for Office/HTML, Forget with preview and optional on-demand OCR). Fact extraction is pending.
+
+**Settings → Local OCR** checks this server and the current browser on request.
+System Fast uses installed Tesseract, pdftoppm and matching Fast ita+eng data.
+Set `ENGRAMMA_NO_SYSTEM_OCR=1` to exclude system programs. Browser Fast uses
+PDF.js and a local WebAssembly SIMD worker with Web Locks. Only an explicit
+install or repair asks jsDelivr and GitHub for fixed component files. No
+document data travels with those requests. Installation is scoped to
+`<root>/ocr-fast-v1`, independent of the embedding model directory. Removing
+an active browser package turns recognition off. Neither operation modifies
+documents or passages. See [measurements and limitations](report/ocr-components.md).
 
 ## The routes, and who each is for
 
@@ -379,7 +392,9 @@ operation in the document:
 | PATCH | `/api/v1/cells/{cell}/documents/{id}` | **person** | rename a document's display title (`{"title":"…"}`) signed `user@app`, keeping `full_title` and the original blob intact and returning `{unchanged, document, note}` |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/page` | **person** | Send `{"page":1,"edits":[{"id":"<passage ULID>","original":"Previous text","body":"Corrected text"}]}` to correct a PDF page atomically. Returns the changed passages. Stale text, duplicate IDs and passages outside the page reject the whole request. Use individual correction for passages spanning multiple pages. |
 | POST | `/api/v1/cells/{cell}/documents/{id}/reprocess` | **person** | Send `{}` to rebuild passages from the saved original, including offline web snapshots. Returns the updated document summary. Keeps the document ID, title and original. Changed passages get new IDs. Manual corrections and approved OCR block replacement. |
-| POST | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send `{"page":1,"hash":"<original blob hash>"}` to preview one eligible PDF page with local Fast. Returns `{page,hash,text}` without indexing. |
+| POST | `/api/v1/ocr` | **person** | Send `{"action":"verify"}` for component and resource status. Other actions are `install` (download missing or damaged files and activate), `browser`, `native`, `disable` and `remove`. |
+| GET | `/api/v1/ocr/assets/{file}` | **person** | When browser Fast is selected, serve the verified worker `core.js` or model `ita.traineddata` or `eng.traineddata`. No network fallback. |
+| POST | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send `{"page":1,"hash":"<original blob hash>"}` to preview one eligible PDF page with local Fast. Returns `{page,hash,text}` without indexing. With browser Fast, `browser:true` and empty text indicate that the app must run the worker on the validated page before review. |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send the reviewed `{page,hash,text}` to append page passages atomically. Returns the updated document summary. A second acceptance for the same page is rejected. |
 | GET | `/api/v1/cells/{cell}/documents/{id}/original` | **person** | the immutable original bytes with its canonical `Content-Type`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` (`404 original not on this device` when absent locally) |
 | DELETE | `/api/v1/cells/{cell}/documents/{id}` | **person** | purge the document and its passages, and collect the blob if unreferenced across every documents cell |

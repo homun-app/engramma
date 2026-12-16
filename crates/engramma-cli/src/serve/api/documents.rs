@@ -68,6 +68,8 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(document_original))
         .routes(routes!(document_reprocess))
         .routes(routes!(ocr_preview, ocr_accept))
+        .routes(routes!(ocr_manage))
+        .routes(routes!(ocr_asset))
         .routes(routes!(passage_correct))
         .routes(routes!(page_correct).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
 }
@@ -1314,6 +1316,8 @@ struct OcrRequest {
 #[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct OcrPage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser: Option<bool>,
     page: u32,
     hash: String,
     text: String,
@@ -1354,8 +1358,14 @@ async fn ocr_preview(
         ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
         let id = resolve_doc_id(&cell, &path.id)?;
         let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash)?;
-        let text = crate::docs::ocr::preview(&root, &source.path, body.page, &cancel)?;
+        let browser = components::browser(&root)?;
+        let text = if browser {
+            String::new()
+        } else {
+            crate::docs::ocr::preview(&root, &source.path, body.page, &cancel)?
+        };
         Ok(OcrPage {
+            browser: browser.then_some(true),
             page: body.page,
             hash: body.hash,
             text,
@@ -1399,4 +1409,59 @@ async fn ocr_accept(
     .await?;
     state.embed.schedule_cell(the_cell.name, the_cell.cell);
     ok(&out)
+}
+
+use crate::docs::ocr::components::{self, OcrAction, OcrStatus};
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct OcrSetup {
+    action: OcrAction,
+}
+
+#[utoipa::path(post,path="/api/v1/ocr",operation_id="ocr_manage",
+summary="Check or manage optional Fast components",request_body=OcrSetup,
+responses((status=OK,description="Check or manage optional Fast components",body=OcrStatus),
+(status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+(status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+(status=BAD_REQUEST,description="Component unavailable",body=ApiErrorOut),
+(status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn ocr_manage(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(OcrSetup { action }): Json<OcrSetup>,
+) -> Result<Response, ApiError> {
+    ok(&blocking(move || components::manage(&state.root, action)).await?)
+}
+#[derive(serde::Deserialize)]
+struct AssetPath {
+    file: String,
+}
+#[utoipa::path(get,path="/api/v1/ocr/assets/{file}",operation_id="ocr_asset",
+summary="Read a verified local Fast component",params(("file"=String,Path,description="Pinned worker or language file")),
+responses((status=OK,description="Read a verified local Fast component",content((Vec<u8>="application/octet-stream"),(String="text/javascript"))),
+(status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+(status=FORBIDDEN,description=FOREIGN_HOST,body=ApiErrorOut),
+(status=BAD_REQUEST,description="Component unavailable",body=ApiErrorOut),
+(status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn ocr_asset(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Params(path): Params<AssetPath>,
+) -> Result<Response, ApiError> {
+    let worker = path.file == "core.js";
+    let mut data = blocking(move || components::asset(&state.root, &path.file)).await?;
+    if worker {
+        data.extend_from_slice(include_bytes!("fast-worker.js"));
+        const WORKER_CSP: &str = concat!(
+            "default-src 'none'; script-src 'wasm-unsafe-eval'; ",
+            "frame-ancestors 'none'; base-uri 'none'"
+        );
+        let headers = [
+            (header::CONTENT_TYPE, "text/javascript"),
+            (header::CONTENT_SECURITY_POLICY, WORKER_CSP),
+        ];
+        return Ok((headers, data).into_response());
+    }
+    Ok(data.into_response())
 }

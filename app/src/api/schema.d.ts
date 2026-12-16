@@ -623,6 +623,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ocr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check or manage optional Fast components */
+        post: operations["ocr_manage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ocr/assets/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a verified local Fast component */
+        get: operations["ocr_asset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/openapi.json": {
         parameters: {
             query?: never;
@@ -1490,7 +1524,10 @@ export interface components {
             next_cursor?: string | null;
             notes: components["schemas"]["NoteOut"][];
         };
+        /** @enum {string} */
+        OcrAction: "verify" | "install" | "browser" | "native" | "disable" | "remove";
         OcrPage: {
+            browser?: boolean | null;
             hash: string;
             /** Format: int32 */
             page: number;
@@ -1500,6 +1537,25 @@ export interface components {
             hash: string;
             /** Format: int32 */
             page: number;
+        };
+        OcrSetup: {
+            action: components["schemas"]["OcrAction"];
+        };
+        OcrStatus: {
+            core: boolean;
+            eng: boolean;
+            /** Format: int64 */
+            free_mib?: number | null;
+            ita: boolean;
+            managed: boolean;
+            mode: string;
+            native_languages: boolean;
+            poppler: boolean;
+            pressure?: boolean | null;
+            /** Format: int64 */
+            ram_mib?: number | null;
+            tesseract: boolean;
+            threads: number;
         };
         /** @description The steps a depth left out. */
         OmittedOut: {
@@ -4493,6 +4549,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_manage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OcrSetup"];
+            };
+        };
+        responses: {
+            /** @description Check or manage optional Fast components */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OcrStatus"];
+                };
+            };
+            /** @description Component unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Pinned worker or language file */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read a verified local Fast component */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                    "text/javascript": string;
+                };
+            };
+            /** @description Component unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
             /** @description No live session: open the address `engramma app` prints. */

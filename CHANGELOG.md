@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Check local OCR components and system resources in Settings. Install,
+  repair or remove optional browser Fast with Italian and English models,
+  switch to system Fast or turn recognition off. Saved text stays searchable.
+
 - Recognize scanned PDF pages on demand with locally installed Tesseract
   Fast and Poppler. Review, edit or discard each draft alongside the PDF.
   Search approved text with page citations while preserving native passages

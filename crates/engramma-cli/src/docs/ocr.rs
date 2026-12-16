@@ -17,6 +17,8 @@ pub(super) const MAX_TEXT: usize = 128 * 1024;
 pub(super) const LOCATOR: &str = "ocr:fast";
 pub(super) const SECTION: &str = "OCR · Tesseract Fast";
 
+pub(crate) mod components;
+
 trait Recognizer {
     fn recognize(&self, image: &Path, cancel: &CancellationToken) -> Result<String, CliError>;
 }
@@ -37,44 +39,24 @@ fn executable(name: &str) -> PathBuf {
 }
 
 fn fast_data(dir: &Path) -> bool {
-    use ring::digest::{SHA256, digest};
-    [
-        (
-            "ita",
-            "b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827",
-        ),
-        (
-            "eng",
-            "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
-        ),
-    ]
-    .iter()
-    .all(|(lang, hash)| {
-        let file = dir.join(format!("{lang}.traineddata"));
-        file.metadata().is_ok_and(|m| m.len() <= 5_000_000)
-            && std::fs::read(file).is_ok_and(|bytes| {
-                digest(&SHA256, &bytes)
-                    .as_ref()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-                    == *hash
-            })
-    })
+    components::languages(dir).iter().all(|v| *v)
 }
 
 impl Fast {
     fn installed(root: &Path) -> Result<Self, CliError> {
-        let data = [
-            root.join("models/tessdata_fast"),
-            "/opt/homebrew/share/tessdata".into(),
-            "/usr/local/share/tessdata".into(),
-            "/usr/share/tesseract-ocr/5/tessdata".into(),
-            "/usr/share/tessdata".into(),
-        ]
-        .into_iter()
-        .find(|p| fast_data(p))
-        .ok_or_else(|| CliError::usage("Missing Tesseract Fast ita+eng models"))?;
+        let mut dirs = vec![root.join("models/tessdata_fast")];
+        if components::system_enabled() {
+            dirs.extend([
+                "/opt/homebrew/share/tessdata".into(),
+                "/usr/local/share/tessdata".into(),
+                "/usr/share/tesseract-ocr/5/tessdata".into(),
+                "/usr/share/tessdata".into(),
+            ]);
+        }
+        let data = dirs
+            .into_iter()
+            .find(|p| fast_data(p))
+            .ok_or_else(|| CliError::usage("Missing Tesseract Fast ita+eng models"))?;
         Ok(Self { data })
     }
 }
@@ -136,6 +118,9 @@ pub(crate) fn preview(
     page: u32,
     cancel: &CancellationToken,
 ) -> Result<String, CliError> {
+    if !components::system_enabled() {
+        return Err(CliError::usage("System OCR disabled"));
+    }
     let engine = Fast::installed(root)?;
     recognize_page(&engine, pdf, page, cancel)
 }

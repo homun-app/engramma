@@ -82,6 +82,26 @@ describe('Settings', () => {
     document.documentElement.removeAttribute('data-theme');
   });
 
+  it('only checks OCR on request and offers repair without downloading on its own', async () => {
+    comeIn();
+    const path = apiPath(paths.ocr);
+    const server = stubServer([
+      [path, { mode: 'browser', core: true, ita: false, eng: true, managed: true,
+        native_languages: false, tesseract: false, poppler: false, threads: 2, pressure: true }],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/settings');
+    render(App);
+    const verify = await screen.findByRole('button', { name: 'Check components and resources' });
+    expect(times(server, path)).toBe(0);
+    await fireEvent.click(verify);
+    expect(await screen.findByText(/Memory pressure detected/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Repair and enable Fast' })).toBeTruthy();
+    expect(sent(server, path)).toEqual({ action: 'verify' });
+    expect(times(server, path)).toBe(1);
+  });
+
   it('language_switch_persists', async () => {
     comeIn();
     stubServer(memory());

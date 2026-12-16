@@ -3373,6 +3373,159 @@
         }
       }
     },
+    "/api/v1/ocr": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Check or manage optional Fast components",
+        "operationId": "ocr_manage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OcrSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Check or manage optional Fast components",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OcrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Component unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ocr/assets/{file}": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Read a verified local Fast component",
+        "operationId": "ocr_asset",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "description": "Pinned worker or language file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read a verified local Fast component",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              },
+              "text/javascript": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Component unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "tags": [
@@ -5315,6 +5468,17 @@
           }
         }
       },
+      "OcrAction": {
+        "type": "string",
+        "enum": [
+          "verify",
+          "install",
+          "browser",
+          "native",
+          "disable",
+          "remove"
+        ]
+      },
       "OcrPage": {
         "type": "object",
         "required": [
@@ -5323,6 +5487,12 @@
           "text"
         ],
         "properties": {
+          "browser": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "hash": {
             "type": "string"
           },
@@ -5354,6 +5524,84 @@
           }
         },
         "additionalProperties": false
+      },
+      "OcrSetup": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/OcrAction"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OcrStatus": {
+        "type": "object",
+        "required": [
+          "mode",
+          "core",
+          "ita",
+          "eng",
+          "managed",
+          "tesseract",
+          "poppler",
+          "native_languages",
+          "threads"
+        ],
+        "properties": {
+          "core": {
+            "type": "boolean"
+          },
+          "eng": {
+            "type": "boolean"
+          },
+          "free_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "ita": {
+            "type": "boolean"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "native_languages": {
+            "type": "boolean"
+          },
+          "poppler": {
+            "type": "boolean"
+          },
+          "pressure": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ram_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "tesseract": {
+            "type": "boolean"
+          },
+          "threads": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       },
       "OmittedOut": {
         "type": "object",

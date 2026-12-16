@@ -34,6 +34,7 @@
   import type { PageProps } from '../sections';
   import Appearance from './settings/Appearance.svelte';
   import Models from './settings/Models.svelte';
+  import Ocr from './settings/Ocr.svelte';
   import Policy from './settings/Policy.svelte';
   import Reviewers from './settings/Reviewers.svelte';
 
@@ -133,6 +134,13 @@
   <h2 id="settings-models">{t('settings.models.title')}</h2>
   <Models {served} {models} answered={reads.models.answered} />
 </section>
+
+{#if served}
+  <section class="part" aria-labelledby="settings-ocr">
+    <h2 id="settings-ocr">{t('ocr.title')}</h2>
+    <Ocr />
+  </section>
+{/if}
 
 <section class="part" aria-labelledby="settings-appearance">
   <h2 id="settings-appearance">{t('settings.appearance')}</h2>

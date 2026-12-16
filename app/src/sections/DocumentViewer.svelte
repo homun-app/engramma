@@ -18,6 +18,7 @@
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
   import { invoiceRows, invoiceText } from '../lib/invoice';
+  import { browserFast } from '../lib/browserFast';
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
@@ -134,6 +135,7 @@
   let accepting = $state(false);
   const reviewing = $derived(!!progress || !!pending.length || accepting);
   const locked = $derived(!!drafts.length || reviewing);
+  let viewer = $state<ReturnType<typeof PdfViewer>>();
   const ocrPath = $derived(docsCellPath(cell, paths.documentOcr, { id }));
 
   function showScan(page: number) {
@@ -160,6 +162,11 @@
         showScan(page);
         const result = await api.send('POST', ocrPath, { page, hash }, { signal: request.signal, timeoutMs: 135000, unreachable: false });
         if (request.signal.aborted) return;
+        if (result.browser) {
+          if (!viewer) throw new Error(t('documents.viewer.pdfError'));
+          result.text = await browserFast(viewer.raster, page, request.signal);
+          if (request.signal.aborted) return;
+        }
         pending.push(result);
       }
     } catch (error) {
@@ -810,7 +817,7 @@
           <p>{t('documents.missingOriginal')}</p>
         </div>
       {:else if isPdf}
-        <PdfViewer
+        <PdfViewer bind:this={viewer}
           url={originalUrl}
           {locked}
           page={currentPage}

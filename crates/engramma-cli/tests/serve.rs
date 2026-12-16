@@ -5019,9 +5019,11 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // its class; each documented route is live; the document is behind the session
 // ---------------------------------------------------------------------------
 
-/// The twenty person-only routes: the nine writes plus the eleven document
+/// The person-only routes: nine writes, two OCR and eleven document
 /// routes (stage 1 / v077b: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 20] = [
+const ONLY_THE_PERSON: [(&str, &str); 22] = [
+    ("POST", "/api/v1/ocr"),
+    ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
@@ -5048,6 +5050,7 @@ const ONLY_THE_PERSON: [(&str, &str); 20] = [
 /// `{id}`, `{pid}`, and `{op}` a well-formed ULID that names nothing.
 fn asked(path: &str) -> String {
     path.replace("{cell}", "default")
+        .replace("{file}", "core.js")
         .replace("{id}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
         .replace("{pid}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
         .replace("{op}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
@@ -5171,19 +5174,16 @@ fn person_routes_are_exactly_these() {
         .map(|(method, path)| ((*method).to_string(), (*path).to_string()))
         .collect();
     nine.sort();
-    assert_eq!(
-        person, nine,
-        "the Person rows of the table are the nine writes"
-    );
+    assert_eq!(person, nine, "the Person rows match the expected routes");
 
     // every write and every document route is the person's alone; other reads are not
     for (method, path, class) in CLASSES {
         let write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
-        let docs_route = path.contains("/documents");
+        let docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
         assert_eq!(
             matches!(class, Class::Person),
             write || docs_route,
-            "{method} {path}: writes and document routes are the person's alone, other reads are not"
+            "{method} {path}: writes, document and OCR routes are the person's alone, other reads are not"
         );
         assert!(path.starts_with("/api/v1/"), "{path}: under the API");
     }
@@ -5650,4 +5650,29 @@ fn serve_documents_ocr_adds_only_reviewed_scans() {
     assert!(passages.iter().any(|p| p["text"] == "Revisione Quarzo479"
         && p["anchor"]["primary"]["page"] == 2
         && p["anchor"]["primary"]["locator"] == "ocr:fast"));
+}
+
+#[test]
+fn serve_documents_ocr_settings_are_local_and_explicit() {
+    let stage = prepared();
+    let server = Server::start(&stage, "serve", &[]);
+    let app = App::enter(&server);
+    let path = "/api/v1/ocr";
+    let status = app.write(path, r#"{"action":"verify"}"#).json();
+    assert_eq!(status["managed"], false);
+    assert_eq!(app.write(path, r#"{"action":"browser"}"#).status, 400);
+    assert_eq!(
+        app.write(path, r#"{"action":"install","url":"other"}"#)
+            .status,
+        400
+    );
+    assert_eq!(
+        app.write(path, r#"{"action":"disable"}"#).json()["mode"],
+        "off"
+    );
+    assert_eq!(app.get("/api/v1/ocr/assets/core.js").status, 400);
+    assert_eq!(
+        app.write(path, r#"{"action":"remove"}"#).json()["mode"],
+        "off"
+    );
 }

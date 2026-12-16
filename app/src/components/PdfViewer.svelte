@@ -58,6 +58,30 @@
   let activeRender: RenderTask | null = null;
   let loadController: AbortController | null = null;
 
+  /** A separate raster, independent of zoom, highlights and screen density. */
+  export async function raster(n: number, signal: AbortSignal): Promise<ArrayBuffer> {
+    if (!pdfDoc || loadedUrl !== url) throw new Error(t('documents.viewer.pdfError'));
+    const sheet = await pdfDoc.getPage(n);
+    signal.throwIfAborted();
+    const base = sheet.getViewport({ scale: 1 });
+    const viewport = sheet.getViewport({ scale: 2100 / Math.max(base.width, base.height) });
+    const surface = document.createElement('canvas');
+    surface.width = Math.ceil(viewport.width);
+    surface.height = Math.ceil(viewport.height);
+    const task = sheet.render({ canvas: surface, viewport });
+    const stop = () => task.cancel();
+    signal.addEventListener('abort', stop);
+    try {
+      await task.promise;
+      return await new Promise<ArrayBuffer>((resolve, reject) => {
+        surface.toBlob(blob => blob ? resolve(blob.arrayBuffer()) : reject(new Error(t('documents.viewer.pdfError'))));
+      });
+    } finally {
+      signal.removeEventListener('abort', stop);
+      surface.width = surface.height = 0;
+    }
+  }
+
   const pageCount = $derived(numPages ?? totalPages ?? 1);
   const clampedPage = $derived(Math.min(Math.max(1, page), Math.max(1, pageCount)));
   const zoomPct = $derived(ZOOM_STEPS[zoomIndex]!);
