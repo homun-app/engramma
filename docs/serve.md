@@ -372,14 +372,18 @@ This alternative comes with `column_text`. Show the conflict, start with
 `text`, and submit only the chosen reading in `text`. PUT rejects a
 non-null `aligned_grid`. See [conflicts](report/ocr-conflicts.md).
 
-An open two-column layout with three or more complete pairs, including
-the first two, can also suggest rows with blank slots. Each line must
+An open two-column layout with three or more complete pairs anywhere
+can also suggest rows with blank slots, even on the first line. Each line must
 fall within 20% of the initial pitch. Skip this recovery for a clipped
 frame. If Plus abstains, the proposal is returned as `grid` with source
 `aligned`. If it disagrees with a two-column model grid, keep both.
 An empty string marks an unassigned slot. A missing value and a wrapped
 label can look identical. In the reader, eligible partial rows start
-separate and can be joined explicitly. See [blank slots](report/ocr-blanks.md).
+separate. A run can include the preceding complete pair unless it is
+the first row. Within a run, join all or toggle individual boundaries.
+Edits belong to the exact interval as for sparse groups. Exclude grids
+with spans or embedded line breaks from these controls.
+See [blank slots](report/ocr-blanks.md) and [runs](report/ocr-partial.md).
 
 A Plus preview can include `column_text` with or without a grid. This
 alternative reads down the left column, inserts a blank line and reads

@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Righe parziali consecutive
+
+[Revisione e misure](docs/report/ocr-partial.md). Le prime righe possono
+avere celle vuote. Si può unire una sequenza o scegliere ogni confine.
+Parziali passa da 4 a 8 griglie esatte disponibili su 12, poi 12/12
+con revisione. Invariate 165 letture precedenti. Su Vuoti p. 3 a 1360
+scegliere le righe Latin per tenere separati Lucca e 463.
+
 ## OCR locale · Vuoti e continuazioni
 
 [Diagnosi e misure](docs/report/ocr-blanks.md). Conflitti 12/12 con

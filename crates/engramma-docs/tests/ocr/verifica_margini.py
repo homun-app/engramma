@@ -17,6 +17,11 @@ def crops():
 
 
 def readings(folder):
+    partial = folder / "Parziali.pdf"
+    if partial.exists():
+        for page in range(1, 7):
+            for right in (1288, 1360):
+                yield partial, page, (78, 310, right - 78, 1120)
     for name in ("Gruppi", "Confini"):
         for box in crops():
             yield folder / (name + ".pdf"), 1, box

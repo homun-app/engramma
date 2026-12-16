@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Review consecutive partial OCR rows together or one boundary at a time.
+  Latin can now suggest a blank in the first row of a two-column table.
+
 - Review missing values in open two-column OCR tables. Compare Latin
   rows with Plus, leave a slot blank or join a continuation explicitly.
   Switching back restores edits for each layout.

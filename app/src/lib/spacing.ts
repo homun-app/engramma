@@ -54,15 +54,19 @@ export function toggleGroup(groups: SpacingGroups, index: number, headers: numbe
 // separately, keeping the physical rows selected until the user joins them.
 export function incompleteGroups(rows: string[][]): SpacingGroups {
   if (rows.some(row => row.length !== 2 || row.some(v => /[\n↑←]/.test(v)))) return [];
-  const groups = spacingGroups(rows);
-  for (let i = rows.length - 1; i >= 2; i--) {
-    const row = rows[i]!;
-    if (row.filter(Boolean).length !== 1 || !rows[i - 1]!.every(Boolean)) continue;
-    const separate = [rows[i - 1]!, row];
-    groups.splice(i - 1, 2, {
-      separate, cuts: [true], keys: ['0-1', '1-2'],
-      edits: { '0-1': [...separate[0]!], '1-2': [...row] },
-    });
+  const groups: SpacingGroups = [];
+  for (let start = 0; start < rows.length;) {
+    // Protect a complete first row (often the header). A leading
+    // fragment can still be reviewed with other leading fragments.
+    let end = start + 1;
+    if (start > 0 || !rows[start]!.every(Boolean)) {
+      while (end < rows.length && rows[end]!.filter(Boolean).length === 1) end++;
+    }
+    const separate = rows.slice(start, end);
+    const keys = separate.map((_, i) => i + '-' + (i + 1));
+    const edits = Object.fromEntries(keys.map((key, i) => [key, [...separate[i]!]]));
+    groups.push({ separate, cuts: Array<boolean>(keys.length - 1).fill(true), keys, edits });
+    start = end;
   }
   return groups.length < rows.length ? groups : [];
 }

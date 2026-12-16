@@ -108,3 +108,22 @@ test('keeps regular blanks until joined and preserves edits in both readings', (
   expect(incompleteGroups([...rows, ['↑', '53']])).toEqual([]);
   expect(incompleteGroups([['A', 'B'], ['Bay', '']])).toEqual([]);
 });
+
+test('reviews consecutive blanks by boundary, retaining each interval independently', () => {
+  const rows = [['A', 'B'], ['Prato', '182'], ['Lucca', ''], ['', '463'], ['Siena', '735']];
+  const groups = incompleteGroups(rows);
+  expect(selectedRows(groups)).toEqual(rows);
+  const depths = {};
+  const pair = toggleGroup(groups, 1, 1, depths, 1);
+  expect(pair.rows[2]).toEqual(['Lucca', '463']);
+  pair.rows[2]![0] = 'Edited';
+  expect(toggleGroup(groups, 1, 1, depths, 0).rows[1]).toEqual(['Prato Lucca', '182 463']);
+  expect(toggleGroup(groups, 1, 1, depths).rows).toEqual(rows);
+  expect(toggleGroup(groups, 1, 1, depths, 1).rows[2]).toEqual(['Edited', '463']);
+  expect(rows[2]).toEqual(['Lucca', '']);
+});
+
+test('allows a leading run of fragments without absorbing the next complete pair', () => {
+  const groups = incompleteGroups([['West', ''], ['Bay', ''], ['', '84'], ['East', '42']]);
+  expect(toggleGroup(groups, 0, 0, {}).rows).toEqual([['West Bay', '84'], ['East', '42']]);
+});

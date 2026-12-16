@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A review-only proposal. Infer column bands and ordinary line pitch
-//! from two complete rows. Never synthesize spans or fill missing values.
+//! from physical lines and complete pairs. Never synthesize spans or fill missing values.
 use super::{db::Quad, slanet::bounds};
 
 pub(super) fn recover(
@@ -38,7 +38,7 @@ fn layout(
     regular_only: bool,
 ) -> Option<Vec<Vec<String>>> {
     let rows: Vec<_> = order.chunk_by(|&a, &b| lines[a] == lines[b]).collect();
-    if !(4..=64).contains(&rows.len()) || width < 2 || rows[..2].iter().any(|r| r.len() != width) {
+    if !(4..=64).contains(&rows.len()) || width < 2 {
         return None;
     }
     if regular_only {
@@ -46,6 +46,9 @@ fn layout(
         if pairs < 3 || pairs == rows.len() {
             return None;
         }
+    } else if rows[..2].iter().any(|r| r.len() != width) {
+        // Only the regular layout checks every gap against the first.
+        return None;
     }
     let rect = |i: usize| bounds(boxes[i].iter().copied());
     let mut bands = vec![(f64::INFINITY, f64::NEG_INFINITY); width];
@@ -450,4 +453,30 @@ fn isolated_lines_need_regular_spacing_and_a_single_column() {
     assert!(read(0, 150).is_none());
     assert!(read(0, 170).is_none());
     assert!(read(50, 200).is_none());
+}
+
+#[test]
+fn regular_blanks_can_precede_the_complete_anchors() {
+    let boxes = [
+        (100, 0),
+        (0, 100),
+        (0, 200),
+        (100, 200),
+        (0, 300),
+        (100, 300),
+        (0, 400),
+        (100, 400),
+    ]
+    .map(|(x, y)| {
+        let (x, y) = (x as f64, y as f64);
+        [[x, y], [x + 40., y], [x + 40., y + 30.], [x, y + 30.]]
+    });
+    let text = ["11", "Bay", "A", "12", "B", "13", "C", "14"].map(String::from);
+    let order = [0, 1, 2, 3, 4, 5, 6, 7];
+    let lines = [0, 1, 2, 2, 3, 3, 4, 4];
+    let grid = incomplete(&boxes, &text, &order, &lines).unwrap();
+    assert_eq!(grid[0], ["", "11"]);
+    assert_eq!(grid[1], ["Bay", ""]);
+    assert!(incomplete(&boxes, &text, &order[..6], &lines).is_none());
+    assert!(recover(2, &boxes, &text, &order, &lines, None).is_none());
 }
