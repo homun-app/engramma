@@ -29,6 +29,7 @@
   "documents.ocr.previewGrid": "Anteprima delle unioni",
   "documents.ocr.noGrid": "Griglia assente, incompleta o con più righe di testo nella stessa cella. Regola i margini o accetta solo il testo.",
   "documents.ocr.readRegion": "Riconosci selezione",
+  "documents.ocr.openBorder": "Alcune linee arrivano al limite della selezione. Se manca un bordo della tabella, scarta la bozza, amplia la selezione e riprova.",
   "documents.ocr.retry": "Scarta bozza e modifica selezione",
   "documents.ocr.start": "Riconosci testo",
   "documents.ocr.all": "Riconosci tutte le scansioni ({n})",

@@ -5538,6 +5538,12 @@
               "null"
             ]
           },
+          "open_border": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "page": {
             "type": "integer",
             "format": "int32",

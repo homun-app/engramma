@@ -170,3 +170,55 @@ fn joins_empty_and_clipped() {
     pixels[5 * 160..6 * 160].fill(255);
     assert!(recognize(&pixels, 160, 160, &boxes, &values, &[0, 1]).is_none());
 }
+
+// A clipped frame leaves several parallel rules running into the crop.
+// Look only inside the selection. A continuous perpendicular rule at the
+// boundary counts as a visible frame, even when only one pixel remains.
+pub(super) fn open_border(pixels: &[u8], w: usize, h: usize) -> bool {
+    let image = Raster { pixels, w, h };
+    [false, true].into_iter().any(|vertical| {
+        let (n, len) = if vertical { (w, h) } else { (h, w) };
+        let reach = 40.max(len / 5);
+        if len < reach {
+            return false;
+        }
+        [false, true].into_iter().any(|end| {
+            let at = |i| if end { len - 1 - i } else { i };
+            let mut last = None;
+            let mut rules = 0;
+            let mut continuous = 0;
+            for k in 0..n {
+                if !image.ink(vertical, k, at(0)) {
+                    continuous = 0;
+                    continue;
+                }
+                continuous += 1;
+                if continuous >= 40.max(n / 5) {
+                    return false;
+                }
+                if last.is_none_or(|prev| k - prev >= 16)
+                    && (1..reach).all(|i| image.ink(vertical, k, at(i)))
+                {
+                    rules += 1;
+                    last = Some(k);
+                }
+            }
+            rules >= 3
+        })
+    })
+}
+
+#[test]
+fn three_rules_must_reach_an_open_edge() {
+    let mut image = vec![255; 120 * 100];
+    for y in [10, 45, 90] {
+        image[y * 120 + 10..(y + 1) * 120].fill(0);
+    }
+    assert!(open_border(&image, 120, 100));
+    image[90 * 120 + 119] = 255;
+    assert!(!open_border(&image, 120, 100));
+    for y in 10..=90 {
+        image[y * 120 + 119] = 0;
+    }
+    assert!(!open_border(&image, 120, 100));
+}

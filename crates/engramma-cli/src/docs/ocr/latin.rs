@@ -191,7 +191,12 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
         };
         eprintln!("grid_us={}", start.elapsed().as_micros());
         let (grid, source) = grid.unzip();
-        return Ok(serde_json::to_string(&(result, grid, source))?);
+        return Ok(serde_json::to_string(&(
+            result,
+            grid,
+            source,
+            grid::open_border(img, w, h),
+        ))?);
     }
     Ok(result)
 }

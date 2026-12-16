@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Suggest widening a table selection when several rules reach an open
+  edge. Keep the selected region and citation under user control.
 - Recover reviewable OCR pairs when Plus drops one row or splits an
   aligned value across a vertical span. Prefer closed two-column spans
   and suppress likely parallel prose. Text stays selected for spacing

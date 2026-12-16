@@ -365,6 +365,12 @@ phrases without numbers can suppress a two-column suggestion. The worker
 keeps the selection and runs OCR once. See [margin checks](report/ocr-margins.md)
 and [vertical spans](report/ocr-vertical.md).
 
+A table preview may include `open_border: true` even without a grid.
+Several rules reach an open edge of the selected raster. Suggest checking
+the border and optionally adjusting the selection manually. This flag
+does not change the region and must be omitted from PUT.
+See [examples and limitations](report/ocr-borders.md).
+
 A table preview with a grid includes `grid_source`. The values are `lines`
 (closed borders), `slanet` (model assignment), `aligned` (dense aligned
 columns) and `sparse` (line spacing). For `sparse`, each proposed row is a group.

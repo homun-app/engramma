@@ -25,6 +25,13 @@ def readings(folder):
                     (78, 310, 1210, 1120), (124, 220, 1240, 1240)]:
             yield folder / "Margini.pdf", page, box
 
+    borders = folder / "Bordi.pdf"
+    if borders.exists():
+        for page in range(1, 7):
+            for right in (1288, 1360):
+                yield borders, page, (78, 310, right - 78, 1120)
+
+
     vertical = folder / "Verticali.pdf"
     if vertical.exists():
         for page in range(1, 7):
@@ -53,9 +60,9 @@ def check(binary, models, folder):
                 [binary, "--latin-child", models, base.with_suffix(".pgm"), "--slanet"],
                 env=env,
             )
-            text, grid, source = json.loads(result)
+            text, grid, source, open_border = json.loads(result)
             print(json.dumps(dict(pdf=pdf.name, page=page, box=box, text=text,
-                                  grid=grid, source=source)))
+                                  grid=grid, open_border=open_border, source=source)))
 
 
 if __name__ == "__main__":

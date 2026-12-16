@@ -230,6 +230,7 @@
     if (!draft || !canAccept) return;
     const { grid, ...result } = draft;
     delete result.grid_source;
+    delete result.open_border;
     if (grid && useGrid) {
       result.text = gridText(grid, headers);
     }
@@ -913,6 +914,9 @@
         </div>
         <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
         {#if selecting || hasOcr || kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
+        {#if pending[0].open_border}
+          <p class="ocr-warn" role="status">{t('documents.ocr.openBorder')}</p>
+        {/if}
         {#if pending[0].grid}
           {@const source = pending[0].grid_source}
           <strong>{source === 'lines' ? t('documents.ocr.sourceLines')

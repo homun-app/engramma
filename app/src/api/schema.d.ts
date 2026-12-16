@@ -1534,6 +1534,7 @@ export interface components {
             grid_source?: components["schemas"]["GridSource"] | null;
             hash: string;
             latin?: boolean | null;
+            open_border?: boolean | null;
             /** Format: int32 */
             page: number;
             /** @description Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1. */

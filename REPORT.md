@@ -3,6 +3,15 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Bordi tagliati
+
+[Diagnosi e misure](docs/report/ocr-borders.md). Il lettore suggerisce
+di ampliare a mano la selezione se più linee raggiungono il limite.
+Verticali pp. 1–2, a x1301 tornano sei righe esatte. A x1288 Plus
+prevede a p. 2 una testa a tre colonne su un corpo a due.
+Bordi aggiunge sei esempi. Restano quattro false griglie su prosa
+con numeri e sei astensioni su tabelle descrittive senza chiusura.
+
 ## OCR locale · Righe mancanti ed estensioni verticali
 
 16 dicembre 2026, da db2cba9. [Fase 12](docs/report/ocr-vertical.md).

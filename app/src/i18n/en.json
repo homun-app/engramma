@@ -29,6 +29,7 @@
   "documents.ocr.previewGrid": "Preview merged cells",
   "documents.ocr.noGrid": "Missing or incomplete grid, or multiple text lines in one cell. Adjust the margins or accept text only.",
   "documents.ocr.readRegion": "Recognize selection",
+  "documents.ocr.openBorder": "Some lines reach the edge of the selection. If a table border is missing, discard the draft, widen the selection and try again.",
   "documents.ocr.retry": "Discard draft and adjust selection",
   "documents.ocr.start": "Recognize text",
   "documents.ocr.all": "Recognize all scans ({n})",
