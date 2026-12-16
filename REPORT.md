@@ -3,6 +3,15 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Passo su righe inclinate
+
+[Diagnosi e misure](docs/report/ocr-angles.md). Riscontro p. 3 ora
+propone Lago e Verde ai due margini. Togliendo una spunta si ottiene
+Lago Verde senza valore. A p. 4 Riva e Foce restano separate. La
+compensazione deve migliorare ogni coppia completa e rispettare il
+passo su tutta la sequenza. Riscontro da 10 a 12/14 con revisione,
+8/14 direttamente disponibili. Restano i tre vuoti di p. 5.
+
 ## OCR locale · Due voci nella stessa colonna
 
 [Diagnosi e misure](docs/report/ocr-stacked.md). Verifica p. 4 recuperata

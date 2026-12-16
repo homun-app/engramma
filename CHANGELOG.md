@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Review stacked labels in tilted OCR tables when deskewing aligns
+  every complete pair more closely. Joining the labels remains optional.
 - Review two closely spaced labels in one OCR column when both values
   are missing. Keep separate rows or join them before saving.
 - Review staggered OCR rows when deskewing separates two cells that

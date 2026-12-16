@@ -30,13 +30,13 @@ RESERVE = [
 SETS = {"Vicine.pdf": SERIES, "Riscontro.pdf": RESERVE}
 
 
-def score(check):
+def score(check, sets, abstentions):
     seen = set()
     for r in map(json.loads, sys.stdin):
         name, page = r["pdf"], r["page"]
-        if name not in SETS:
+        if name not in sets:
             continue
-        _, rows, joins, _ = SETS[name][page - 1]
+        gaps, rows, joins, _ = sets[name][page - 1]
         physical = list(map(list, rows))
         expected = []
         for i, row in enumerate(physical):
@@ -49,22 +49,22 @@ def score(check):
         exact = expected in grids
         reviewed = exact or (bool(joins) and physical in grids)
         if check:
-            if joins is None or (name == "Riscontro.pdf" and page in (3, 5)):
-                # Known abstentions on slope and triple blanks. Prose stays text.
-                assert not grids
+            if gaps is not None:
                 assert r["text"] == "\n".join(" ".join(filter(None, row)) for row in rows)
+            if joins is None or (name, page) in abstentions:
+                assert not grids
             else:
                 assert reviewed and len(grids) == 1, (name, page, grids)
         print(name, page, r["box"][2], int(exact), int(reviewed), len(grids))
 
     assert seen == {(name, page, (78, 310, w, 1120))
-                    for name, cases in SETS.items()
+                    for name, cases in sets.items()
                     for page in range(1, len(cases) + 1) for w in (1210, 1282)}
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "score":
-        score("--check" in sys.argv)
+        score("--check" in sys.argv, SETS, {("Riscontro.pdf", 5)})
     else:
         for name, cases in SETS.items():
             save(Path(sys.argv[1]) / name, [page_image(*case) for case in cases])

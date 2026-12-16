@@ -106,35 +106,46 @@ fn layout(
         let [l, t, r, d] = rect(*b);
         let touches_left = |x: f64, u: f64| x < bands[0].1 && u > bands[0].0;
         let spans = super::db::projected_spans(boxes);
+        let projected = |row: &[usize]| {
+            row.iter()
+                .map(|&i| (spans[i].0 + spans[i].1) / 2.)
+                .sum::<f64>()
+                / row.len() as f64
+        };
         if touches_left(x, u) == touches_left(l, r) {
-            // Stacked in one column, opposite the header. Check ordinary
-            // pitch up to the first fragment and from the second onward.
-            // DB, not an arbitrary fraction of pitch, separates the two.
             let [h, _, k, _] = rect(*head);
-            let step = center(rest[1]) - center(rest[0]);
-            return step > 0.
-                && touches_left(x, u) != touches_left(h, k)
-                && x.max(l) < u.min(r)
-                && !super::db::same_level(spans[*a], spans[*b])
-                && rows.windows(2).enumerate().all(|(i, pair)| {
-                    let ratio = (center(pair[1]) - center(pair[0])) / step;
-                    if i == 1 {
-                        ratio > 0. && ratio < 0.3
-                    } else {
-                        (0.8..=1.2).contains(&ratio)
-                    }
-                });
+            if touches_left(x, u) == touches_left(h, k)
+                || x.max(l) >= u.min(r)
+                || super::db::same_level(spans[*a], spans[*b])
+            {
+                return false;
+            }
+            // Only the internal break can be short. Measure the anchor
+            // and every gap in one frame, never selecting gaps individually.
+            let stacked_pitch = |at: &dyn Fn(&[usize]) -> f64| {
+                let step = at(rest[1]) - at(rest[0]);
+                step > 0.
+                    && rows.windows(2).enumerate().all(|(i, pair)| {
+                        let ratio = (at(pair[1]) - at(pair[0])) / step;
+                        if i == 1 {
+                            ratio > 0. && ratio < 0.3
+                        } else {
+                            (0.8..=1.2).contains(&ratio)
+                        }
+                    })
+            };
+            // A noisy angle can also move an isolated header. Require
+            // independent support from both cells of every complete row.
+            return stacked_pitch(&center)
+                || (rest.iter().all(|row| {
+                    let (left, right) = row.split_at(1);
+                    (projected(left) - projected(right)).abs()
+                        < (center(left) - center(right)).abs()
+                }) && stacked_pitch(&projected));
         }
         // Opposite columns may separate only after deskew. Retry all
         // pitch checks in the same frame.
-        y.max(t) < v.min(d)
-            && spans[*a].1 <= spans[*b].0
-            && supported_pitch(&|row| {
-                row.iter()
-                    .map(|&i| (spans[i].0 + spans[i].1) / 2.)
-                    .sum::<f64>()
-                    / row.len() as f64
-            })
+        y.max(t) < v.min(d) && spans[*a].1 <= spans[*b].0 && supported_pitch(&projected)
     };
     if physical_only
         && !rows
@@ -719,4 +730,38 @@ fn stacked_slot_needs_opposite_header_and_regular_outer_gaps() {
     assert!(read(0, 0, 27, 427).is_none());
     assert!(read(100, 0, 19, 427).is_none());
     assert!(read(100, 0, 27, 490).is_none());
+}
+
+#[test]
+fn stacked_retry_needs_consistent_slope_and_full_pitch() {
+    let texts = ["Count", "Lake", "Green", "A", "11", "B", "12", "C", "13"].map(String::from);
+    let read = |slope: f64, shift: f64, last: f64| {
+        let boxes = [
+            (400., -25.),
+            (0., 100.),
+            (0., 127.),
+            (0., 227.),
+            (400., 227. + shift),
+            (0., 327.),
+            (400., 327. + shift),
+            (0., last),
+            (400., last + shift),
+        ]
+        .map(|(x, y)| {
+            [
+                [x, y],
+                [x + 40., y + slope],
+                [x + 40., y + 40. + slope],
+                [x, y + 40.],
+            ]
+        });
+        let lines = super::db::rows(&boxes, true);
+        incomplete(&boxes, &texts, &[0, 1, 2, 3, 4, 5, 6, 7, 8], &lines)
+    };
+    assert!(read(-2.5, 0., 427.).is_none());
+    assert!(read(-2.5, -25., 450.).is_none());
+    assert!(read(0., -25., 427.).is_none());
+    let grid = read(-2.5, -25., 427.).unwrap();
+    assert_eq!(grid[1], ["Lake", ""]);
+    assert_eq!(grid[2], ["Green", ""]);
 }

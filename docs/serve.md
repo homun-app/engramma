@@ -391,6 +391,10 @@ must overlap horizontally and occupy distinct detector levels. Three
 or more complete rows must follow, with all outer gaps within 20% of
 their pitch. Offer separate rows for explicit review. See
 [stacked fragments](report/ocr-stacked.md).
+When the page pitch fails for stacked fragments, retry in detector
+coordinates only if the vertical offset decreases within every complete
+pair. Recompute the reference pitch and all gaps together. This does
+not rotate the selection or the citation. See [tilted rows](report/ocr-angles.md).
 Skip this recovery for a clipped
 frame. If Plus abstains, the proposal is returned as `grid` with source
 `aligned`. If it disagrees with a two-column model grid, keep both.
