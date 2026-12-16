@@ -3,6 +3,22 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Geometria DB in Rust
+
+16 dicembre 2026, da edcb401. [Ricerca, prove e risorse](docs/report/ocr-db.md).
+Rust riproduce 484/486 riquadri del diretto Python, gli altri due entro
+un pixel. Sulle 218 pagine note restano 218/242 citazioni. Il riallineamento
+delle righe recupera una tabella nota e due oblique nelle 12 nuove pagine
+Griglie, senza cambiare i ritagli. In totale 17/23 tabelle, 250/289 celle,
+240/264 citazioni, otto errori numerici silenziosi e sei revisioni.
+La tabella di due colonne resta interpretata come coppie chiave-valore.
+
+In Documenti → Confronto motori OCR scegliere Griglie p. 2 → Rust · righe
+allineate → Rovere. Confrontare anche Prova p. 11 → Bronzo. Il laboratorio
+mostra una proposta locale datata e mantiene il simulatore manuale. Fast
+resta il riferimento per i consumi. Nessun minimo stabilito, motore
+applicato o invio. Estrazione e correzioni ordinarie invariate.
+
 ## OCR locale · Ritagli prospettici e tabelle
 
 16 dicembre 2026, da be2ece3. [Ricerca, geometria e misure](docs/report/ocr-crops.md).

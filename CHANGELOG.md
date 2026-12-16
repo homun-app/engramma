@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare Rust DB geometry, principal axes and row alignment on frozen OCR
+  maps in the isolated lab. Show numeric and table errors on individual
+  pages, controlled timings and a local resource snapshot.
+
 - Replay frozen OCR crops with a Rust perspective sampler and compare
   detector geometry, selective Tiny retries and memory budgets in the
   isolated document lab.

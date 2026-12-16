@@ -60,6 +60,10 @@ if os.getenv("OCR_RUNTIME") == "1":
         ]
 
 
+if os.getenv("OCR_DB") == "1":
+    MODELS = ["tract_direct", "tract_db", "tract_trunc", "tract_pca", "tract_rows", "tessdata_fast"]
+
+
 def inputs(old, progressive):
     cases = []
     for r in json.loads((old / "results.json").read_text()):
@@ -186,7 +190,9 @@ def worker(model, replay=None):
             path=str(Path(model).resolve()), lang="ita+eng", psm=6, oem=1
         )
     else:
-        if model.startswith(("tract_", "ort_")):
+        if model in ("tract_direct", "tract_db", "tract_pca", "tract_trunc", "tract_rows"):
+            from db import engine
+        elif model.startswith(("tract_", "ort_")):
             from shared import engine
         else:
             from pp import engine
@@ -210,8 +216,14 @@ def worker(model, replay=None):
                 out = api(image)
                 lines = []
                 if out.txts:
-                    for word, score in words(out, w, h):
+                    groups = getattr(out, "groups", None)
+                    if groups:
+                        lines = [[] for _ in range(max(groups) + 1)]
+                    for idx, (word, score) in enumerate(words(out, w, h)):
                         tokens.append((word[0], score * 100, word[4] - word[2]))
+                        if groups:
+                            lines[groups[idx]].append(word)
+                            continue
                         if (
                             not lines
                             or word[2] >= lines[-1][0][4]

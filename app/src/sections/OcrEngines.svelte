@@ -4,13 +4,15 @@
   import { navigate } from '../router.svelte';
 
   type Page = { name: string; group: string; page: number; expected: string; source: string; queries: string[] };
-  type Reading = { added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
+  type Reading = { numeric?: boolean; cells?: number; total?: number; full?: boolean; added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
   type Engine = {
-    model: string; cold: number; warm: number; median: number; cpu: number; rss: number;
+    model: string; controlled?: number[]; cold: number; warm: number; median: number; cpu: number; rss: number;
     reads: Reading[]; stats: Record<string, Record<string, number>>;
   };
   const names: Record<string, string> = {
     tessdata_fast: 'Tesseract Fast', tessdata: 'Tesseract standard', tessdata_best: 'Tesseract Best',
+    tract_direct: 'DB · Python diretto', tract_db: 'DB · Rust', tract_trunc: 'Rust · troncamento',
+    tract_pca: 'Rust · asse principale', tract_rows: 'Rust · righe allineate',
     tract_crop: 'Latin · ritagli Rust', tract_retry: 'Latin + Tiny selettivo',
     tract_mix: 'Tiny → Latin 960 · tract',
     tract_tiny: 'Tiny 960 · tract', ort_tiny: 'Tiny 960 · ORT',
@@ -23,8 +25,10 @@
     crop: 'Rust rispetto a OpenCV', float: 'Coordinate continue', nearest: 'Dimensioni arrotondate',
     linear: 'Bilineare', white: 'Bordo bianco', resize: 'Ridimensionamento Rust', db: 'DB · espansione diretta',
   };
-  const results: { sampling?: Sampling[]; pages: Page[]; engines: Engine[] } = $derived(JSON.parse(data));
-  const replay = $derived(results.engines[0]?.model === 'frozen_crop');
+  type Sample = { at: string; cpu: number; available: number; swap: number; disk: number; pressure: number; swapOut: number };
+  const results: { sample?: Sample; advice?: string; sampling?: Sampling[]; pages: Page[]; engines: Engine[] } = $derived(JSON.parse(data));
+  const geometry = $derived(!!results.engines[0]?.stats.Griglie);
+  const replay = $derived(geometry || results.engines[0]?.model === 'frozen_crop');
   function engineName(model: string) {
     if (model === 'frozen_crop') return 'Base Rust';
     return names[model] ?? labels[model.replace(/^frozen_/, '')] ?? model;
@@ -34,13 +38,31 @@
   const pages = $derived(results.pages.filter(p => group === 'Tutti' || p.group === group));
   const page = $derived(results.pages[index]);
   let budget = $state<number | undefined>();
-  const profiles = $derived(['tract_crop', 'tessdata_fast'].map(id => results.engines.find(e => e.model === id)));
+  const profiles = $derived([geometry ? 'tract_rows' : 'tract_crop', 'tessdata_fast'].map(id => results.engines.find(e => e.model === id)));
   const suggested = $derived(profiles.find(e => e && budget != null && e.rss <= budget));
 </script>
 
 <section lang="it" aria-label="Confronto motori OCR">
   <h2>Confronto motori OCR</h2>
-  {#if replay}
+  {#if geometry}
+    <p>218 pagine già esaminate e 12 nuove in Griglie. Le varianti Latin usano le stesse mappe del rilevatore. Fast legge le immagini originali. Il riallineamento cambia solo il raggruppamento delle righe.</p>
+    <details>
+      <summary>Risorse e profilo locale</summary>
+      <p><strong>{results.advice}</strong></p>
+      {#if results.sample}
+        {@const m = results.sample}
+        <p>Rilevazione locale del {m.at} · CPU occupata {m.cpu}% · {m.available} MiB disponibili · {m.swap} MiB di swap in uso · {m.disk} MiB liberi su disco.</p>
+      {/if}
+      <small>Fotografia del laboratorio Mac, senza aggiornamento in tempo reale. Con pressione normale, CPU fino al 50%, almeno 1 GiB su disco e nessuna nuova scrittura in swap, la prova riserva 1 GiB e il doppio del picco del lotto. Margini sperimentali. Puoi scegliere Fast, Latin o continuare senza OCR. Nessun profilo applicato, API disattivate.</small>
+      <div><table>
+        <thead><tr><th>Profilo</th><th>Freddo ms</th><th>Seconda ms</th><th>Terza ms</th><th>CPU s</th><th>Picco MiB</th></tr></thead>
+        <tbody>{#each results.engines as e (e.model)}
+          {#if e.controlled}<tr><th>{engineName(e.model)}</th>{#each e.controlled as value, i (i)}<td>{value}</td>{/each}</tr>{/if}
+        {/each}</tbody>
+      </table></div>
+      <small>Mediane di tre processi sulla stessa fattura, rilevamento incluso. Il simulatore usa i picchi del lotto completo di 230 pagine.</small>
+    </details>
+  {:else if replay}
     <p>Latin · replay su CPU. Poligoni congelati per le varianti di ritaglio. Solo DB ricalcola i poligoni dalle mappe salvate. Prova contiene le 12 pagine di validazione. Nessun invio remoto.</p>
   {:else}
   <p>Misure locali su CPU · Tesseract, PP-OCRv5 e PP-OCRv6 · 960 indica il lato massimo del rilevatore in pixel.</p>
@@ -60,6 +82,13 @@
         <small>Pixel confrontati dopo il ridimensionamento solo a parità di formato. Le ultime tre colonne contano pagine cambiate. I passaggi includono le coordinate.</small>
       </details>
     {/if}
+  {:else if results.engines[0]?.stats.Riserva}
+    <p>Riserva contiene le 12 nuove pagine di verifica. Gli altri campioni sono già stati esaminati. Tiny → Latin usa il rilevatore v6 e il riconoscitore v5. Nessun invio remoto.</p>
+  {:else if results.engines[0]?.stats.Collaudo}
+    <p>Collaudo separato su 12 pagine sintetiche. ORT indica ONNX Runtime. I due runtime condividono ritagli e ricostruzione delle tabelle. Nessun invio remoto.</p>
+  {/if}
+  {/if}
+  {#if geometry || (!replay && results.engines[0]?.stats.Prova)}
     <details>
       <summary>Simula la scelta del profilo locale</summary>
       <label>Memoria riservata al solo processo OCR (MiB)
@@ -72,11 +101,6 @@
       </p>
       <small>Simulazione sui picchi di questo lotto. A parità di budget privilegia Latin per le citazioni, poi Fast per i consumi. Nessun requisito minimo stabilito. La scelta resta manuale. Nessuna API attiva o trasmissione.</small>
     </details>
-  {:else if results.engines[0]?.stats.Riserva}
-    <p>Riserva contiene le 12 nuove pagine di verifica. Gli altri campioni sono già stati esaminati. Tiny → Latin usa il rilevatore v6 e il riconoscitore v5. Nessun invio remoto.</p>
-  {:else if results.engines[0]?.stats.Collaudo}
-    <p>Collaudo separato su 12 pagine sintetiche. ORT indica ONNX Runtime. I due runtime condividono ritagli e ricostruzione delle tabelle. Nessun invio remoto.</p>
-  {/if}
   {/if}
   <label>Campione
     <select bind:value={group} onchange={e => index = results.pages.findIndex(p => e.currentTarget.value === 'Tutti' || p.group === e.currentTarget.value)}>
@@ -125,6 +149,8 @@
         {#if r}
           <tr><th><a href={documentAddress(r.target, { page: page.page })} onclick={navigate}>{engineName(e.model)}</a></th>
             <td><pre>{r.raw || '—'}</pre></td><td>{r.action}
+              {#if r.numeric != null}<small>Sequenza numerica {r.numeric ? 'esatta' : 'diversa'}</small>{/if}
+              {#if r.total}<small>Celle {r.cells}/{r.total} · tabella {r.full ? 'esatta' : 'incompleta o errata'}</small>{/if}
               {#if r.added != null}<small>Seconda detection Tiny · celle aggiunte {r.added}</small>{/if}
               <small>{#if !replay}{r.ms} ms · {/if}{r.cer == null ? 'controllo' : 'CER ' + r.cer + '%'}</small></td>
             <td>{#each page.queries as q (q)}
@@ -134,6 +160,7 @@
         {/if}
       {/each}</tbody>
     </table></div>
+    {#if geometry}<small>Il confronto di numeri e celle usa le risposte attese, disponibili solo nel laboratorio. La decisione simulata usa esclusivamente i segnali OCR.</small>{/if}
     <small>Risultati statici. Rielaborando le copie si perdono i passaggi sperimentali.</small>
   {/if}
 </section>

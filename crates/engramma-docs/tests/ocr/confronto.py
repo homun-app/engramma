@@ -76,6 +76,7 @@ def evaluate(folder, run, cli, ingest, seed, cer):
             and (
                 (group == "Nuovi" and p % 2)
                 or group in ("Collaudo", "Riserva")
+                or group == "Griglie"
                 or (group == "Prova" and p <= 6)
             )
         ):
@@ -83,7 +84,7 @@ def evaluate(folder, run, cli, ingest, seed, cer):
             ink = [
                 z / n
                 for z, n in zip(
-                    im.point(lambda v: 255 if v < 128 else 0).getbbox(), im.size * 2
+                    im.point(lambda v: 255 if v < (70 if group == "Griglie" else 128) else 0).getbbox(), im.size * 2
                 )
             ]
         pages.append(

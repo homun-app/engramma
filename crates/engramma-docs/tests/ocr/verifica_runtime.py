@@ -15,7 +15,9 @@ def audit(folder):
     crop = "Prova" in data["engines"][0]["stats"]
     if crop:
         validation = "Prova"
-    assert len(pages) == (218 if crop else 206 if hybrid else 194)
+    if "Griglie" in data["engines"][0]["stats"]:
+        validation = "Griglie"
+    assert len(pages) == {"Griglie": 230, "Prova": 218, "Riserva": 206, "Collaudo": 194}[validation]
     assert [p["group"] for p in pages if p["group"] == validation] == [validation] * 12
     assert all(p["group"] == validation for p in pages[-12:])
     models = {e["model"]: e for e in data["engines"]}
