@@ -35,6 +35,9 @@ if os.getenv("OCR_RUNTIME") == "1":
         "tessdata_best",
     ]
 
+    if os.getenv("OCR_HYBRID") == "1":
+        MODELS = ["tract_mix", "tract_latin", "tract_tiny", "tessdata_fast", "tessdata_best"]
+
 
 def inputs(old, progressive):
     cases = []
@@ -135,6 +138,8 @@ def inputs(old, progressive):
         from verifica import holdout
 
         cases.extend(holdout())
+        if "tract_mix" in MODELS:
+            cases.extend(holdout(independent=True))
     (home / "cases.json").write_text(json.dumps(cases))
 
 

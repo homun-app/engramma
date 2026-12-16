@@ -3,6 +3,16 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Tiny e Latin
+
+16 dicembre 2026, da 186da8d. [Regressione, ibrido, Rust e misure con visore](docs/report/ocr-hybrid.md).
+Le due citazioni perse dipendono dalle scale di detection e ritaglio.
+In Documenti → Confronto motori OCR scegliere Collaudo p. 11, Tiny → Latin,
+Gesso. Verificare anche Riserva p. 11, Faggio. Su 206 pagine l'ibrido
+recupera più tabelle di Latin (14 contro 11) ma perde cinque citazioni
+e lascia passare due errori numerici in più. Nessun motore scelto.
+Solo laboratorio, estrazione e correzioni invariate.
+
 ## OCR locale · Runtime e ritagli
 
 16 dicembre 2026, da 8754f82. [Ricerca aggiornata, API facoltative e prove](docs/report/ocr-runtime.md).

@@ -11,6 +11,7 @@
   };
   const names: Record<string, string> = {
     tessdata_fast: 'Tesseract Fast', tessdata: 'Tesseract standard', tessdata_best: 'Tesseract Best',
+    tract_mix: 'Tiny → Latin 960 · tract',
     tract_tiny: 'Tiny 960 · tract', ort_tiny: 'Tiny 960 · ORT',
     tract_latin: 'v5 Latin 960 · tract', ort_latin: 'v5 Latin 960 · ORT',
     mobile: 'PP-OCRv5 Latin 960', tiny960: 'Tiny 960', small: 'Small 960', medium: 'Medium 960', tiny: 'Tiny predefinito',
@@ -26,7 +27,9 @@
 <section lang="it" aria-label="Confronto motori OCR">
   <h2>Confronto motori OCR</h2>
   <p>Misure locali su CPU · Tesseract, PP-OCRv5 e PP-OCRv6 · 960 indica il lato massimo del rilevatore in pixel.</p>
-  {#if results.engines[0]?.stats.Collaudo}
+  {#if results.engines[0]?.stats.Riserva}
+    <p>Riserva contiene le 12 nuove pagine di verifica. Gli altri campioni sono già stati esaminati. Tiny → Latin usa il rilevatore v6 e il riconoscitore v5. Nessun invio remoto.</p>
+  {:else if results.engines[0]?.stats.Collaudo}
     <p>Collaudo separato su 12 pagine sintetiche. ORT indica ONNX Runtime. I due runtime condividono ritagli e ricostruzione delle tabelle. Nessun invio remoto.</p>
   {/if}
   <label>Campione

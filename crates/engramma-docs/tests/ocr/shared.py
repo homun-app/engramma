@@ -73,12 +73,13 @@ def engine(model):
     run = (rust_backend if model.startswith("tract") else ort_backend)(
         model.endswith("tiny")
     )
+    detect = rust_backend(True) if model == "tract_mix" else run
     resize = DetPreProcess(960, "max").resize
     polygons = DBPostProcess(box_thresh=0.5, unclip_ratio=1.6, use_dilation=True)
 
     def read(path):
         image = cv2.imread(path)
-        boxes, _ = polygons(run(resize(image)), image.shape[:2])
+        boxes, _ = polygons(detect(resize(image)), image.shape[:2])
         result = SimpleNamespace(boxes=[], txts=[], scores=[])
         for box in TextDetector.sorted_boxes(boxes):
             crop = get_rotate_crop_image(image, box.copy())

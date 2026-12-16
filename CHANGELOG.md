@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare the Tiny detector with Latin recognition on isolated OCR copies.
+  Add a separate validation set and replay table layout in Rust.
+
 - Compare tract-onnx and ONNX Runtime with shared OCR crops in the isolated
   lab. Show a separate validation sample, silent numeric errors and exact
   table counts alongside links to cited passages.

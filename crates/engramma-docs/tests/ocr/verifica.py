@@ -22,12 +22,33 @@ SAMPLES = [
 ]
 
 
-def holdout():
+RESERVE = [
+    "Tè freddo 49,38",
+    "Codice BOREA631",
+    "007214",
+    "Ritiro 17/09/28",
+    "Voce Sacchi Netto\nPomice 4 15,28\nGrafite 13 76,54\nTalco 1 08,91\nOssidiana 26 54,03",
+    "",
+    "Cittadella 3845",
+    "Più 58,07",
+    "952406",
+    "Scalo AURA295",
+    "Voce Colli Costo\nFaggio 5 17,36\nAbete 21 86,93\nFrassino 7 04,82\nNoce 3 21,59",
+    "",
+]
+
+
+def holdout(independent=False):
+    samples = RESERVE if independent else SAMPLES
+    name = "Riserva" if independent else "Collaudo"
+    prefix = "reserve" if independent else "hold"
     folder = Path.home()
-    path = folder / "Collaudo.pdf"
+    path = folder / f"{name}.pdf"
     images = []
-    for i, text in enumerate(SAMPLES):
+    for i, text in enumerate(samples):
         font = "Verdana" if i < 6 else "Trebuchet MS"
+        if independent:
+            font = "Times New Roman" if i < 6 else "Tahoma"
         cmd = [
             "magick",
             "-size",
@@ -36,7 +57,7 @@ def holdout():
             "-font",
             f"/System/Library/Fonts/Supplemental/{font}.ttf",
             "-pointsize",
-            "45",
+            "41" if independent else "45",
         ]
         if not text:
             cmd += [
@@ -47,24 +68,32 @@ def holdout():
                 "-strokewidth",
                 "6",
                 "-draw",
-                "rectangle 320,510 1150,770 line 320,640 1150,640"
+                "polygon 215,410 940,380 950,920 305,890 215,410"
+                if independent and i < 6
+                else "line 110,140 1210,1320 line 115,175 1190,1350"
+                if independent
+                else "rectangle 320,510 1150,770 line 320,640 1150,640"
                 if i < 6
                 else "ellipse 650,750 250,160 0,360",
             ]
         for j, line in enumerate(text.splitlines()):
             for x, cell in zip(
-                [165, 710, 1110],
+                [260, 690, 1010] if independent else [165, 710, 1110],
                 line.split() if j or text.startswith("Voce ") else [line],
             ):
-                cmd += ["-annotate", f"+{x}+{510 + j * 155}", cell]
+                cmd += [
+                    "-annotate",
+                    f"+{x}+{(740 + j * 103) if independent else (510 + j * 155)}",
+                    cell,
+                ]
         if i >= 6:
             cmd += ["-resize", "24%", "-blur", "0x0.72", "-resize", "1500x2100!"]
         images.append(
             check_output(cmd + ["-colorspace", "Gray", "-quality", "75", "jpg:-"])
         )
     genera.pdf(path, [genera.scan] * len(images), images)
-    check_output(["pdftoppm", "-scale-to", "2100", "-png", path, folder / "hold"])
+    check_output(["pdftoppm", "-scale-to", "2100", "-png", path, folder / prefix])
     return [
-        [str(path), i, str(folder / f"hold-{i:02}.png"), 0, s, "Collaudo"]
-        for i, s in enumerate(SAMPLES, 1)
+        [str(path), i, str(folder / f"{prefix}-{i:02}.png"), 0, s, name]
+        for i, s in enumerate(samples, 1)
     ]

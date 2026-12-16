@@ -75,3 +75,12 @@ class EngineMetrics(unittest.TestCase):
         self.assertEqual(
             table(TABLE, [(text.replace(" 17 ", "  "), None)]), (11, 12, False)
         )
+
+    def test_reserve_is_distinct_and_has_two_five_row_tables(self):
+        from verifica import RESERVE, SAMPLES
+        from confronto import queries
+
+        self.assertEqual(len(RESERVE), 12)
+        self.assertEqual(set(RESERVE) & set(SAMPLES), {""})
+        self.assertEqual(sum(len(queries(s)) for s in RESERVE), 18)
+        self.assertEqual(sum(table(s, [])[1] for s in RESERVE), 30)

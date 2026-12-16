@@ -10,7 +10,11 @@ from confronto import summary
 def audit(folder):
     data = json.loads((folder / "metrics.json").read_text())
     pages = data["pages"]
-    assert len(pages) == 194 and sum(p["group"] == "Collaudo" for p in pages) == 12
+    hybrid = any(e["model"] == "tract_mix" for e in data["engines"])
+    validation = "Riserva" if hybrid else "Collaudo"
+    assert len(pages) == (206 if hybrid else 194)
+    assert [p["group"] for p in pages if p["group"] == validation] == [validation] * 12
+    assert all(p["group"] == validation for p in pages[-12:])
     models = {e["model"]: e for e in data["engines"]}
     for name, engine in models.items():
         pairs = list(zip(pages, engine["reads"], strict=True))
@@ -18,7 +22,9 @@ def audit(folder):
             subset = [(p, r) for p, r in pairs if group in ("Tutti", p["group"])]
             assert summary(subset) == stats
         print(name, "regression", summary(pairs[:-12]))
-        print(name, "holdout", engine["stats"]["Collaudo"])
+        print(name, "holdout", engine["stats"][validation])
+    if hybrid:
+        return
     for model in ["tiny", "latin"]:
         left, right = [models[prefix + model]["reads"] for prefix in ("tract_", "ort_")]
         for field in ("raw", "action", "drafts", "cite"):
