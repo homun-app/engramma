@@ -3,6 +3,69 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Secondo tentativo
+
+16 dicembre 2026, da 4f5d0cc. Laboratorio isolato su macOS con Tesseract
+5.5.2 ita+eng. In Documenti scegliere sbiadita.pdf o numeri-degradati.pdf,
+poi Secondo tentativo. Espandere una variante per vedere il grezzo,
+la proposta, i passaggi e le citazioni. Ogni prova ha una copia TSV-R1
+… TSV-R4 distinta anche se produce rumore. Misure statiche, non rielaborare
+le copie. L’estrazione ordinaria e le correzioni rimangono invariate.
+
+### Senza riferimento
+
+Riprovare solo se il primo TSV è vuoto. Se anche il secondo è vuoto,
+astenersi. Se appare testo, proporre revisione senza accettarlo in automatico.
+Sulle pagine già lette conservare la proposta iniziale, compresa la revisione
+della rosa. Le prove forzate misurano il rischio di sostituire quel testo.
+Nessun voto tra varianti. Punteggio e altezza restano segnali sperimentali.
+
+### Con riferimento
+
+13 controlli sintetici, quattro tentativi ciascuno, 52 copie.
+Il conteggio iniziale di 26 pagine distinte non cambia. Riutilizziamo
+il rendering orientato. Tempi aggiuntivi per pagina (mediana su 13)
+e massimo RSS per singolo processo, inclusa la trasformazione, esclusi
+import, ricerca e interfaccia. Una sola esecuzione per variante.
+
+| Variante | Larice | 407215 | Negativi rumorosi (nuovi) | Brevi pulite esatte | ms | MiB |
+|---|---|---|---:|---:|---:|---:|
+| Riga PSM 7 | de hie | or | 3/6 (2) | 5/5 | 310 | 103,9 |
+| Contrasto PSM 6 | vuoto | vuoto | 3/6 (0) | 5/5 | 490 | 137,6 |
+| 2× PSM 6 | sar io | vuoto | 3/6 (0) | 4/5 | 1792 | 594,6 |
+| Contrasto e nitidezza PSM 7 | Stor fp | ij 4 | 3/6 (2) | 5/5 | 1334 | 161,8 |
+
+TSV identici in due esecuzioni. Costi del secondo ciclo, con altri test
+in parallelo durante parte della prova. Valori indicativi.
+
+- Rumore = qualunque testo, simboli inclusi. Nuovo = su bianca, diagramma
+  o foglio sporco, prima vuoti. PSM 7 inventa un trattino e un uguale su
+  bianca e sporco, con e senza filtro. Diagramma sempre vuoto.
+- Nessun recupero esatto. Con la regola prudente zero falsi positivi
+  accettati e due mancate trascrizioni su due. Distinguere le astensioni
+  dalle revisioni. Su 26 pagine, applicando la sola riga singola ai cinque
+  vuoti, avremmo 17 mantenute, 8 revisioni, una astensione negativa e zero
+  astensioni positive, ma nessuna nuova lettura corretta. Col contrasto
+  restano le due astensioni positive, con l’ingrandimento una.
+- Usando invece le vecchie soglie su ogni prova forzata, il granito
+  ingrandito passerebbe grazie a «if» (76,1). Anche il 7 pulito diventa
+  «Li» (93,4). Con nitidezza il solo «4» (94,2) fa passare «ij 4».
+  Una parola plausibile non garantisce né presenza né fedeltà del testo.
+- Ricerca testuale verificata per documento e pagina, non solo per
+  termine. Larice e 407215 trovano le copie pulite, mai quelle degradate.
+  «hie» e «ij» portano a passaggi errati di pagina 1. Il secondo è
+  strutturato come «ij: 4». «or» da solo viene escluso dalla ricerca
+  perché privo di termini utilizzabili. Nessuna citazione non implica
+  assenza di testo. I link riguardano solo le query provate.
+
+Ripetere con `fnm exec --using=24 scripts/ocr-lab.sh` e poi
+`python3 -B crates/engramma-docs/tests/ocr/recupero.py < LAB/results.json`
+sostituendo LAB con la directory stampata. Opzioni esatte in recupero.py.
+Non abilitare il recupero automatico sulla base di questi dati. Prossima
+prova proposta, variare gradualmente sfocatura, risoluzione e contrasto
+su testi nuovi e misurare quando la seconda lettura è utile. Restano
+fotografie reali, livelli parziali, motore e distribuzione.
+
 ## OCR locale · Quando astenersi
 
 16 dicembre 2026, da 8ca5aab. **Un TSV vuoto non distingue una pagina

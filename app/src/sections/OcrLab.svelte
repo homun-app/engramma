@@ -16,6 +16,10 @@
     name: string; page: number; mode: number; kind: string;
     source: string; before: string; expected?: string; render?: number; renderMem?: number;
     direct: Result & {
+      retries?: (Result & {
+        label: string; decision: 'primo' | 'rivedi' | 'astieni';
+        proposal: { peak: number; eligible: number; both: number };
+      })[];
       proposal?: {
         action: 'mantieni' | 'rivedi' | 'astieni';
         eligible: number; strong: number; small: number; both: number;
@@ -141,6 +145,43 @@
             (trial.expected ? 'pagina conservata, verificare la trascrizione' : 'testo spurio accettato')}</p>
       </section>
     {/if}
+    {#if direct.retries}
+      <section aria-label="Recupero OCR">
+        <h3>Secondo tentativo · confronto tra strategie</h3>
+        <p>Solo il laboratorio indicizza ogni prova su una copia separata.
+          Le proposte usano il testo grezzo senza consultare i valori attesi.</p>
+        <div class="columns">
+          <div>
+            <h4>Primo risultato · TSV</h4>
+            <pre>{direct.raw || 'Nessun testo'}</pre>
+            <p>{direct.ms} ms / {direct.rss} MiB · orientamento incluso</p>
+          </div>
+          <div>
+            <h4>Con riferimento · testo atteso</h4>
+            <pre>{trial.expected || 'Nessun testo'}</pre>
+          </div>
+        </div>
+        {#key trial}
+          {#each direct.retries as retry, i (retry.label)}
+            <details open={i === 0}>
+              <summary>{retry.label} · {retry.decision === 'primo' ? 'Conserva la proposta iniziale' :
+                retry.decision === 'rivedi' ? 'Revisione manuale' : 'Astensione'}</summary>
+              <p>{retry.decision === 'primo' ? 'Il primo TSV contiene già testo. Prova forzata solo per confronto.' :
+                retry.decision === 'rivedi' ? 'Solo il secondo tentativo produce testo. Serve conferma prima di usarlo.' :
+                'Entrambi i tentativi sono vuoti. Una scansione illeggibile resta possibile.'}</p>
+              <pre>{retry.raw || 'Nessun testo'}</pre>
+              {#if retry.proposal.eligible}
+                <p>Punteggio massimo alfanumerico {retry.proposal.peak.toLocaleString('it-IT')} ·
+                  riquadri che rispettano entrambe le soglie sperimentali (≥ 70 e altezza ≤ 10%) · {retry.proposal.both}.
+                  Questi segnali da soli non confermano la lettura.</p>
+              {/if}
+              {@render result(retry, 'Apri copia del secondo tentativo')}
+            </details>
+          {/each}
+        {/key}
+        <small>Costo aggiuntivo per variante, preparazione inclusa. Si riusa la pagina orientata.</small>
+      </section>
+    {/if}
     {#if direct.checks}
       <p>Una tabella per pagina, senza sconti o imposte aggiuntive. Solo nel TSV segnaliamo
         punteggi sotto 70/100 per valori identificabili una sola volta. Il punteggio non è
@@ -182,6 +223,7 @@
   section { border: 1px solid currentColor; border-radius: 12px; padding: 1rem; margin-block: 1rem; }
   .warnings { border-inline-start: 3px solid #c88621; padding-inline-start: 1.5rem; }
   h2 { margin: 0; }
+  summary { cursor: pointer; padding-block: .5rem; }
   select { max-width: 100%; font: inherit; }
   .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .75rem; }
   a { margin-inline-end: .5rem; }

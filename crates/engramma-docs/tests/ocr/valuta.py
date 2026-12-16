@@ -8,6 +8,7 @@ import sys
 import time
 
 import ricevuta
+from recupero import retries
 from controlli import check
 from diretto import recognize
 from genera import base, pdf, rows, scan
@@ -217,6 +218,13 @@ def direct(paths, results):
             data["error"] = cer(r["expected"], data["raw"])
             if path.stem in CONTROLS:
                 data.pop("scores")
+                data["retries"] = []
+                for i, (retry, passages) in enumerate(retries(f"6-{path.stem}-1", data, measure)):
+                    copy = Path(f"TSV-R{i+1}-" + path.name)
+                    copy.write_bytes(path.read_bytes() + f"% retry {i+1}\n".encode())
+                    manifest[copy.name] = {1: passages}
+                    retry.update(copy=copy.name, error=cer(r["expected"], retry["raw"]))
+                    data["retries"].append(retry)
             degrees = {"scansione": 0, "ruotata": 90, "capovolta": 180, "sinistra": 270}.get(path.stem)
             if degrees is not None:
                 assert data["rotate"] == (-degrees) % 360
@@ -235,6 +243,9 @@ def direct(paths, results):
             if r["name"] == path.name:
                 r.setdefault("direct", {}).update(target=doc["document"]["id"],
                                                    after=page_text(doc, r["page"]))
+                for retry in r["direct"].get("retries", []):
+                    second = ingest(Path(retry["copy"]))
+                    retry.update(target=second["document"]["id"], after=page_text(second, 1))
                 if accounting(r):
                     diagnose(r["direct"], doc, r["page"])
 
@@ -247,10 +258,10 @@ def main():
     direct(paths, results)
     for name in ("capovolta", "sinistra", "ruotata", "foto", "prospettiva", "ricevuta-foto", "ricevuta-obliqua"):
         results.extend(evaluate(Path(name+".pdf"), 1))
-    for query in ("NUVOLA742", "Ginestra", "Quaderno", "13,90", "Larice", "Cedro", "23,00", *ricevuta.QUERIES, "Olmo"):
+    for query in ("NUVOLA742", "Ginestra", "Quaderno", "13,90", "Larice", "407215", "hie", "ij", "Cedro", "23,00", *ricevuta.QUERIES, "Olmo"):
         hits = cli("search", query, "--mode", "text", "--k", "50")["hits"]
         for r in results:
-            for variant in (r, r.get("direct", {})):
+            for variant in (r, r.get("direct", {}), *r.get("direct", {}).get("retries", [])):
                 for h in hits:
                     cite = h.get("cite")
                     if (cite and cite["document_id"] == variant.get("target") and cite["page"] == r["page"]
