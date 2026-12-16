@@ -252,6 +252,9 @@ def direct(paths, results):
 
 def main():
     run(binary, "--root", root, "init")
+    if sys.argv[3:] == ["progressiva"]:
+        from progressiva import evaluate_series
+        return evaluate_series(run, measure, ingest, cli, sys.argv[2])
     fixtures()
     paths = [base/"scansione.pdf", base/"misto.pdf", *sorted(Path.cwd().glob("*.pdf"))]
     results = [r for p in paths for r in evaluate(p)]

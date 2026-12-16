@@ -18,12 +18,15 @@ for i, row in enumerate(rows):
 def stream(data, attrs=b""):
     return b"<< "+attrs+b" /Length %d >>\nstream\n"%len(data)+data+b"\nendstream"
 def pdf(name, pages, jpg):
-    refs = " ".join(f"{5+2*i} 0 R" for i in range(len(pages)))
+    images = jpg if isinstance(jpg, list) else [jpg]
+    assert len(images) in (1, len(pages))
+    first = 4 + len(images)
+    refs = " ".join(f"{first+2*i} 0 R" for i in range(len(pages)))
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>",f"<< /Type /Pages /Kids [{refs}] /Count {len(pages)} >>".encode(),
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-               stream(jpg,b"/Type /XObject /Subtype /Image /Width 1500 /Height 2100 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode")]
-    for page in pages:
-        objects += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 840] /Resources << /Font << /F 3 0 R >> /XObject << /I 4 0 R >> >> /Contents %d 0 R >>"%(len(objects)+2),stream(page)]
+               *[stream(image,b"/Type /XObject /Subtype /Image /Width 1500 /Height 2100 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode") for image in images]]
+    for i, page in enumerate(pages):
+        objects += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 840] /Resources << /Font << /F 3 0 R >> /XObject << /I %d 0 R >> >> /Contents %d 0 R >>"%(4+i%len(images), len(objects)+2),stream(page)]
     out = b"%PDF-1.4\n"
     xref = b"0000000000 65535 f \n"
     for i, obj in enumerate(objects,1):

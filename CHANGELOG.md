@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare OCR across progressive resolution, blur, contrast and JPEG
+  changes in the isolated lab, with separate validation samples,
+  proposed decisions and page-specific citations.
+
 - Compare four OCR retries on separate synthetic lab copies, with raw
   text, proposed decisions, costs and links to matching passages.
 

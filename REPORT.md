@@ -3,6 +3,111 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Degradazione progressiva
+
+16 dicembre 2026, da cad94bb. Su macOS eseguire
+`fnm exec --using=24 scripts/ocr-lab.sh progressiva`. Il comando senza
+argomenti conserva il laboratorio precedente. HOME e archivio nuovi,
+rete negata durante generazione, OCR, indicizzazione e ricerca. Solo per
+il browser si avvia il server locale. In Documenti scegliere campione e
+fattore. Il livello apre la scansione, il testo apre la copia TSV e la
+citazione porta al passaggio. Misure statiche, non rielaborare le copie.
+Per ripetere i conteggi usare
+`python3 -B crates/engramma-docs/tests/ocr/progressiva.py < target/lab.XXXXXX/results.json`.
+
+### Protocollo
+
+Otto PDF con 17 pagine ciascuno, base contata una volta. Sviluppo con
+Glicine, 582904, Porto 318 e granito. Verifica separata con Quercia,
+736152, Faro 926 e rosa. Griglia, strategia e regole identiche fissate
+prima di leggere i risultati. La separazione riguarda i contenuti di
+questa prova. Rosa e granito erano già noti dal laboratorio precedente.
+Le pagine sono varianti correlate, con un solo font Menlo a 38 px e
+una sola posizione. Non stimano la frequenza degli errori su dati reali.
+
+Raster in grigio 1500 × 2100, JPEG qualità 95. Ogni volta si riparte
+dalla sorgente e si varia un solo fattore. Riduzione al 50/25/15/8%
+per lato e ritorno alla dimensione iniziale, sfocatura gaussiana σ
+1/2/4/6 px, contrasto residuo nominale 30/10/3/1% miscelando bianco,
+qualità JPEG 60/25/10/2. Rendering comune con pdftoppm. Tesseract ita+eng,
+PSM 6 poi auto-level e unsharp 0x4+3+0 con PSM 7, scelto per le righe
+singole. Nessuna stima di orientamento. Due copie per serie, anche per
+risultati vuoti o errati. Nessun aggiornamento del lettore ordinario.
+
+### Proposta senza riferimento
+
+Con testo al primo tentativo vale la decisione iniziale. Mantenere se
+almeno un token con lettere o cifre ha confidenza ≥ 70 e altezza ≤ 10%
+della pagina, rivedere se almeno un criterio è soddisfatto, altrimenti
+astenersi. Solo dopo un vuoto riprovare e inviare ogni nuovo testo in
+revisione. Due vuoti comportano astensione. Si forza comunque il secondo
+tentativo per misurare il rischio di sostituzione. Le soglie restano
+sperimentali. La simulazione non filtra l'indice del laboratorio.
+
+### Misure con riferimento
+
+Esattezza sensibile a maiuscole e cifre, con parole TSV unite da uno
+spazio. Recupero se solo il secondo è esatto, peggioramento se solo
+il primo è esatto. FP e FN di presenza sono rispettivamente negativi
+mantenuti e positivi scartati. Revisioni separate. Anche un positivo
+mantenuto può contenere errori. Ricerca testuale dell'intera stringa
+attesa tra i primi 50 risultati con documento, pagina e sottostringa
+nel corpo del passaggio, ignorando le maiuscole. Nessuna query sui
+negativi, per i quali si conta qualsiasi testo grezzo.
+
+Primo tentativo, letture esatte su tre per livello. Base 3/3 in entrambi.
+
+| Fattore da L1 a L4 | Sviluppo | Verifica |
+|---|---|---|
+| Risoluzione | 3, 3, 2, 0 | 3, 3, 1, 0 |
+| Sfocatura | 3, 3, 2, 0 | 3, 3, 1, 0 |
+| Contrasto | 3, 3, 3, 3 | 3, 3, 3, 3 |
+| Qualità JPEG | 3, 3, 3, 3 | 3, 3, 3, 3 |
+
+Nessun limite trovato per contrasto o JPEG isolati entro la griglia.
+Per le altre due serie tutti i positivi sono esatti fino al 25% o σ 2,
+nessuno all'8% o σ 6. Non sono soglie operative.
+
+Con σ 6 Glicine ricompare dopo il vuoto, mentre Quercia passa da COZZA
+a Quercia. Solo il primo caso attiverebbe il tentativo aggiuntivo.
+Con σ 4 si recuperano 582904, 736152 e Faro 926 dopo il vuoto. Al 15%
+invece Porto 318 diventa Porto 335 e 736152 viene letto due volte
+come 736132 con confidenze 89,0 e 90,7. L'accordo tra tentativi non
+protegge da questo errore. Il secondo perde anche 736152 a contrasto
+1% e aggiunge un punto a Faro con contrasto 3% o JPEG 2.
+
+| Conteggio | Sviluppo | Verifica |
+|---|---:|---:|
+| Esatti primo → secondo su 51 | 43 → 43 | 41 → 41 |
+| Recuperati / peggiorati forzando | 2 / 2 | 3 / 3 |
+| Recuperati tra gli 8 primi vuoti | 2 | 2 |
+| Negativi rumorosi primo → secondo su 17 (nuovi) | 16 → 4 (1) | 17 → 1 (0) |
+| FP / FN di presenza | 6 / 3 | 1 / 4 |
+| Revisioni positive / negative | 6 / 11 | 5 / 15 |
+| Errori tra i positivi mantenuti | 0/42 | 1/42 |
+
+I falsi positivi derivano dal primo passaggio, compresa la rosa a
+σ 4. Il nuovo rumore del secondo sul granito va in revisione. Queste
+varianti usano JPEG 95 e rendering propri, quindi anche la base può
+differire dai controlli precedenti.
+
+| Mediana ms / massimo MiB per processo | Sviluppo | Verifica |
+|---|---:|---:|
+| Rendering | 203,5 / 31,7 | 509,5 / 31,7 |
+| Primo | 277 / 103,5 | 844 / 107 |
+| Secondo con trasformazione | 1197,5 / 209,6 | 2770,5 / 161,8 |
+
+Una misura per pagina, tre pagine in parallelo e altri test e build in
+corso. Le differenze di tempo tra gruppi risentono del carico. RSS
+massimo del singolo processo, esclusi import, ricerca e interfaccia.
+
+Tutte e sole le trascrizioni esatte hanno restituito una citazione
+verificata, 43/51 per ciascun tentativo in sviluppo e 41/51 per ciascuno
+in verifica. I passaggi cambiano tra i tentativi. I risultati non
+giustificano una sostituzione automatica. Prima di ampliare il criterio
+di recupero servono nuovi controlli indipendenti. Restano aperti scatti
+reali, deduplicazione dei livelli parziali, motore e distribuzione.
+
 ## OCR locale · Secondo tentativo
 
 16 dicembre 2026, da 4f5d0cc. Laboratorio isolato su macOS con Tesseract
