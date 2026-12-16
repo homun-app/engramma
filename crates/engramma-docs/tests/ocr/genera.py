@@ -14,10 +14,10 @@ rows = [
 args = ["magick", "-size", "1500x2100", "xc:white", "-font", "/System/Library/Fonts/Menlo.ttc", "-pointsize", "50"]
 for i, row in enumerate(rows):
     args += ["-annotate", f"+100+{180+i*120}", row]
-jpg = subprocess.check_output(args+["-colorspace","Gray","jpg:-"])
+
 def stream(data, attrs=b""):
     return b"<< "+attrs+b" /Length %d >>\nstream\n"%len(data)+data+b"\nendstream"
-def pdf(name, pages):
+def pdf(name, pages, jpg):
     refs = " ".join(f"{5+2*i} 0 R" for i in range(len(pages)))
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>",f"<< /Type /Pages /Kids [{refs}] /Count {len(pages)} >>".encode(),
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
@@ -33,5 +33,7 @@ def pdf(name, pages):
     out += b"xref\n0 %d\n"%n+xref+b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"%(n,len(out))
     (base/name).write_bytes(out)
 scan = b"q 600 0 0 840 0 0 cm /I Do Q"
-pdf("scansione.pdf",[scan])
-pdf("misto.pdf",[b"BT /F 14 Tf 50 740 Td (Controllo digitale Larice) Tj ET",scan,b"",scan+b" BT /F 10 Tf 290 15 Td (4) Tj ET", b"BT /F 14 Tf 340 700 Td (23,00) Tj 1 0 0 1 40 700 Tm (Prezzo) Tj ET"])
+if __name__ == "__main__":
+    jpg = subprocess.check_output(args+["-colorspace","Gray","jpg:-"])
+    pdf("scansione.pdf",[scan], jpg)
+    pdf("misto.pdf",[b"BT /F 14 Tf 50 740 Td (Controllo digitale Larice) Tj ET",scan,b"",scan+b" BT /F 10 Tf 290 15 Td (4) Tj ET", b"BT /F 14 Tf 340 700 Td (23,00) Tj 1 0 0 1 40 700 Tm (Prezzo) Tj ET"], jpg)

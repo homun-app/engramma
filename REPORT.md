@@ -3,6 +3,84 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Laboratorio Tesseract
+
+16 dicembre 2026, da f300639. **Tenere aperta la scelta del motore.**
+La prova separa gli errori di riconoscimento dalla perdita di struttura
+quando il lettore rilegge un PDF con testo invisibile. Nessuna modifica
+all’import normale, alla rielaborazione o alle correzioni.
+
+### Ripetere su macOS
+
+Con Node 24, dipendenze app installate e cache Cargo pronta, eseguire
+`scripts/ocr-lab.sh` da solo (ricompila app/dist e CLI, poi ripristina
+la build normale). Richiede Python 3, ImageMagick 7, Poppler, Tesseract
+con ita, eng, osd e configurazioni txt/pdf. Usare il comando serve stampato
+e aprire Documenti. Solo la build di prova contiene VITE_OCR_LAB, con i
+risultati statici di target/lab.*/results.json. Scegliere pagina e modalità,
+aprire originale o copia. Cercare NUVOLA742 in memoria. I link e le misure
+si riferiscono all’archivio iniziale, anche dopo modifiche nel lettore.
+
+HOME nuova, aggiornamenti ed embedding disattivati. sandbox-exec nega la
+rete a generazione, OCR, CLI, import e ricerca, inclusi i processi figli.
+Modelli già presenti, nessun download. Browser verificato separatamente
+su loopback. Non è un test di installazione su Mac pulito. Solo esempi
+controllati, timeout di 30 s per comando, nessun limite rigido di memoria
+o isolamento dei file. Non usare questo script con documenti esterni.
+
+### Risultati
+
+8 PDF, 12 pagine, 8 candidate e 3 ripetizioni in modalità automatica.
+Poppler a 2100 px sul lato lungo. Tesseract 5.5.2 ita+eng. CER calcolato
+con distanza di Levenshtein sul testo grezzo, spazi normalizzati, maiuscole
+significative. Le inserzioni possono portarlo oltre il 100%. Quattro query
+testuali con k=50, controllo dell’id documento e della pagina primaria
+citata per NUVOLA742, Ginestra, Quaderno e 13,90. Non misura il ranking.
+
+| Caso | Blocco unico (PSM 6) | Automatico con orientamento (PSM 1) |
+|---|---|---|
+| Pulita, misto pp. 2 e 4, degradata | CER 0%, 4/4 su ognuna | — |
+| Prospettiva simulata | 0,8%, solo 13,90 | 52,4%, solo Quaderno |
+| Ruotata di 90° | 221%, 0/4 | 0%, 0/4, lettere separate al rientro |
+| Foto senza testo (rosa di ImageMagick ingrandita) | Testo spurio | Vuota |
+| Bianca raster | Vuota | — |
+
+Quattro occorrenze della stessa fattura restituiscono le due righe
+Quaderno 2 12,40 e Matita 1 1,50 come tabella e il totale 13,90.
+Cliente e Codice sono separati dai valori, zero campi strutturati.
+Un solo formato, degrado simulato con riduzione, sfocatura e JPEG.
+Il controllo fotografico è una miniatura, serve un campione più vario.
+
+Nel misto vengono sostituite solo 2 e 4 nella copia. Larice resta a p. 1,
+la 3 bianca è esclusa, 23,00 resta a p. 5. Cambiano i confini dei passaggi
+nella copia. Larice si unisce al titolo successivo e 13,90 cita pp. 4–5
+con «4 Prezzo». Il livello invisibile incompleto Cedro è classificato
+digitale e resta ricercabile, ma nasconde la necessità di OCR. Confrontati
+byte dei blob e testi degli originali prima e dopo.
+
+### Costi e distribuzione
+
+Mac Apple Silicon, singola esecuzione per caso, processi sequenziali,
+tempo reale e picco RSS da /usr/bin/time -l, inclusi avvio e scrittura
+TXT/PDF. Nella prova mostrata in app PSM 6 impiega 207–527 ms e 88–104 MiB,
+PSM 1 254–347 ms e 156–169 MiB su tre casi diversi. Rendering separato
+150–1334 ms e 32–42 MiB. Esclusi import e ricerca. Cache OS non svuotate.
+Ripetizione a HOME vuota con stessi esiti testuali. PSM 6 186–881 ms,
+PSM 1 523–732 ms, picco 171 MiB, rendering fino a 2242 ms. Campione
+insufficiente per una stima stabile.
+
+Installazione Homebrew locale, ingombri su disco arrotondati. Tesseract
+33 MiB (LICENSE Apache 2.0), Poppler 26.02 32 MiB (COPYING GPL v2),
+tesseract-lang 654 MiB. File ita 2,6 MiB, eng 3,9 MiB, osd 10 MiB.
+Non sommare ai pacchetti che già li contengono. Librerie transitive escluse.
+ImageMagick serve per i campioni. Prima di distribuire verificare licenze
+di modelli e dipendenze, firma, dimensioni e alternativa per il rendering.
+Nessuno di questi pacchetti è aggiunto all’app.
+
+Prossima prova proposta con parole e coordinate TSV, rotazione esplicita
+e confronto delle citazioni con il PDF intermedio, soprattutto su ruotata
+e prospettiva. Mantenere separati i risultati fino alla scelta di Fabio.
+
 ## OCR locale · Riconoscimento delle pagine PDF
 
 16 dicembre 2026, base f8412ad. Il lettore pdf-text@5 misura la copertura

@@ -8,6 +8,7 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import OcrLab from './OcrLab.svelte';
   import Failed from '../components/Failed.svelte';
   import { ApiError, UPLOAD_TIMEOUT_MS, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
@@ -253,6 +254,10 @@
 </script>
 
 <h1 tabindex="-1" bind:this={title}>{section ? t(`nav.${section.id}`) : t('documents.title')}</h1>
+
+{#if import.meta.env.VITE_OCR_LAB}
+  <OcrLab data={import.meta.env.VITE_OCR_LAB} />
+{/if}
 
 <section
   class="docs-page"

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Local macOS OCR evaluation script and an opt-in Documents comparison
+  view for synthetic fixtures, with text, citations, timing and memory.
+
 - Review possible scans in the PDF viewer. Jump to each candidate and see
   why OCR might help, including pages with just a digital footer. Reprocess
   earlier imports without manual corrections to get the assessment. This
