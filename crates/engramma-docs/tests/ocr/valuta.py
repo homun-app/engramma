@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 
+import ricevuta
 from diretto import recognize
 from genera import base, pdf, rows, scan
 
@@ -62,6 +63,7 @@ def cer(expected, actual):
 
 
 def fixtures():
+    ricevuta.generate(run)
     image = run("pdftoppm", "-singlefile", "-scale-to", "2100", "-png", base/"scansione.pdf")
     for name, options in {
         "bianca": ["-fill", "white", "-colorize", "100%"],
@@ -97,7 +99,7 @@ def evaluate(path, mode=6):
         result = dict(mode=mode, name=path.name, page=n, kind=kind, source=before["document"]["id"],
                       before=page_text(before, n))
         results.append(result)
-        if kind not in ("scan", "marginal") and path.stem != "livello":
+        if kind not in ("scan", "marginal") and path.stem not in ("livello", "ricevuta-livello"):
             run("pdfseparate", "-f", str(n), "-l", str(n), path, f"{mode}-{path.stem}-%d.pdf")
             continue
         render, render_mem = measure("pdftoppm", "-singlefile", "-scale-to", "2100",
@@ -105,6 +107,8 @@ def evaluate(path, mode=6):
         ms, rss = measure("tesseract", part+".png", part, "-l", "ita+eng", "--psm", str(mode), "txt", "pdf")
         raw = Path(part+".txt").read_text().strip()
         expected = "" if path.stem in ("bianca", "foto") else "\n".join(rows)
+        if path.stem.startswith("ricevuta"):
+            expected = ricevuta.EXPECTED
         if path.stem == "misto" and n == 4:
             expected += "\n4"
         result.update(raw=raw, expected=expected, error=cer(expected, raw), ms=ms,
@@ -122,16 +126,19 @@ def evaluate(path, mode=6):
     return results
 
 
-def ink_score(part, words, degrees):
-    """Compare TSV to ink in independent Menlo fixture cells, in source pixels."""
+def ink_score(part, words, degrees, receipt=False):
+    """Compare TSV to ink in independent fixture cells, in source pixels."""
     pixels = run("magick", part+".png", "-threshold", "50%", "-depth", "8", "gray:-")
     assert len(pixels) == 1500*2100
     scores = []
     cells = [(i, m) for i, row in enumerate(rows) for m in re.finditer(r"\S+", row)]
-    assert len(cells) == len(words)
-    for (i, match), (_, box) in zip(cells, words):
-        x, y = 100+30*match.start()-10, 125+i*120
-        w, h = 30*len(match[0])+20, 80
+    windows = [(100+30*m.start()-10, 125+i*120, 30*len(m[0])+20, 80) for i, m in cells]
+    if receipt:
+        windows = [(x-10, y-65, min(285 if len(row) == 4 else 450, 1510-x), 90)
+                   for row, y in zip(ricevuta.LINES, ricevuta.BASELINES)
+                   for x in ricevuta.positions(row)]
+    assert len(windows) == len(words)
+    for (x, y, w, h), (_, box) in zip(windows, words):
         if degrees == 180:
             x, y = 1500-x-w, 2100-y-h
         elif degrees in (90, 270):
@@ -172,6 +179,8 @@ def direct(paths, results):
             if degrees is not None:
                 assert data["rotate"] == (-degrees) % 360
                 data["ink"] = ink_score(f"6-{path.stem}-1", data["words"], degrees)
+            if path.stem == "ricevuta":
+                data["ink"] = ink_score("6-ricevuta-1", data["words"], 0, receipt=True)
             manifest[title][r["page"]] = drafts
             r["direct"] = data
     Path("drafts.json").write_text(json.dumps(manifest))
@@ -192,15 +201,16 @@ def main():
     paths = [base/"scansione.pdf", base/"misto.pdf", *sorted(Path.cwd().glob("*.pdf"))]
     results = [r for p in paths for r in evaluate(p)]
     direct(paths, results)
-    for name in ("capovolta", "sinistra", "ruotata", "foto", "prospettiva"):
+    for name in ("capovolta", "sinistra", "ruotata", "foto", "prospettiva", "ricevuta-foto", "ricevuta-obliqua"):
         results.extend(evaluate(Path(name+".pdf"), 1))
-    for query in ("NUVOLA742", "Ginestra", "Quaderno", "13,90", "Larice", "Cedro", "23,00"):
+    for query in ("NUVOLA742", "Ginestra", "Quaderno", "13,90", "Larice", "Cedro", "23,00", *ricevuta.QUERIES, "Olmo"):
         hits = cli("search", query, "--mode", "text", "--k", "50")["hits"]
         for r in results:
             for variant in (r, r.get("direct", {})):
                 for h in hits:
                     cite = h.get("cite")
-                    if cite and cite["document_id"] == variant.get("target") and cite["page"] == r["page"]:
+                    if (cite and cite["document_id"] == variant.get("target") and cite["page"] == r["page"]
+                            and query.casefold() in h["note"]["body"].split("## Relations")[0].casefold()):
                         variant.setdefault("queries", {})[query] = h["note"]["id"]
                         break
     for r in results:
@@ -208,7 +218,10 @@ def main():
             r["direct"] = next(t["direct"] for t in results if t["name"] == r["name"] and t["mode"] == 6)
         if r.get("expected"):
             for variant in (r, r["direct"]):
-                variant["errors"] = cell_errors(variant["after"])
+                if r["name"].startswith("ricevuta"):
+                    variant.update(ricevuta.assess(variant["after"], r["name"] == "ricevuta-livello.pdf"))
+                else:
+                    variant["errors"] = cell_errors(variant["after"])
     Path("results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
     assert results[0]["error"] == 0 and "NUVOLA742" in results[0]["queries"]
     assert [r["page"] for r in results[1:6] if "raw" in r] == [2, 4]
@@ -226,6 +239,13 @@ def main():
     for r in results:
         t = r["direct"]
         if not r.get("expected"):
+            continue
+        if r["name"] == "ricevuta.pdf":
+            assert t["ink"][1] > 90 and not t["errors"], t
+            assert set(ricevuta.QUERIES) <= t["queries"].keys()
+        if r["name"] == "ricevuta-livello.pdf":
+            assert "Olmo" in r["before"] and "Olmo" in t["queries"]
+        if r["name"].startswith("ricevuta"):
             continue
         if "ink" in t:
             assert t["ink"][0] > 90

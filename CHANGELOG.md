@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Extend the isolated OCR lab with a four-column receipt, simulated
+  camera views, partial text overlap and checks for missing rows,
+  quantities, prices, dates and exact text in cited passages.
+
 - Compare direct Tesseract TSV with intermediate PDFs in the isolated OCR
   lab, including rotation, word boxes, table checks and passage links.
 

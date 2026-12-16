@@ -3,6 +3,68 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Secondo formato, ricevuta
+
+16 dicembre 2026, da 6e1e2a3. **La ricerca del totale riesce anche
+quando manca una riga intera.** Motore e distribuzione ancora aperti.
+
+Ripetere su macOS con `fnm exec --using=24 scripts/ocr-lab.sh` e i
+prerequisiti del laboratorio sotto, inclusi Arial e configurazione tsv.
+Test veloci con `python3 -B -m unittest discover -s crates/engramma-docs/tests/ocr`.
+In Documenti scegliere ricevuta.pdf e aprire Vaso nella colonna TSV.
+Poi confrontare ricevuta-foto.pdf, ricevuta-obliqua.pdf e ricevuta-livello.pdf.
+Misure e link statici al primo import. Non rielaborare le copie di prova.
+
+14 originali sintetici, 18 pagine, 15 sottoposte a OCR e altre 7 prove
+PDF automatiche. Aggiunta una ricevuta Arial con quattro campi e tabella
+di 16 celle, tre articoli con quantità, prezzi unitari e importi.
+Due simulazioni da una sola pagina con prospettiva, gradiente di luce,
+riduzione, sfocatura e JPEG. Mancano scatti reali. Livello invisibile
+con codice ripetuto e metadato esclusivo. OCR forzato solo nel laboratorio.
+
+CER sul grezzo visibile. Sui passaggi, coppie etichetta e valore adiacenti
+anche tra blocchi, ordine delle otto etichette, celle per posizione,
+righe attese se la struttura salta. Le presenze numeriche contano valori
+esatti trovati una sola volta, indipendentemente dalla riga. Ricerca
+testuale nei primi 50 risultati con documento, pagina primaria e ora
+anche sottostringa nel corpo del passaggio, ignorando maiuscole e relazioni.
+Sei prove per ricevuta (LAGUNA583, 17/09/2026, Borea, Vaso, Piatto, 158,50)
+più Olmo per il livello invisibile.
+
+| Blocco unico | CER entrambi | Citazioni PDF / TSV | Quantità esatte | Prezzi e importi di riga esatti |
+|---|---|---|---|---|
+| Pulita | 0% | 6 / 6 | 3 su 3 | 6 su 6 |
+| Foto simulata | 14,7% | 5 / 5 | 2 su 3 | 3 su 6 |
+| Obliqua | 48,7% | 2 / 3 | 1 su 3 | 0 su 6 |
+| Livello | 0% | 6 / 7 incluso Olmo | 3 su 3 | 6 su 6 |
+
+Sulla pulita, entrambi recuperano le 16 celle. Nel PDF le prime tre
+etichette precedono tutti i valori. Il TSV conserva le quattro coppie
+e l'ordine. Sulla prima foto manca Vaso, Piatto vale 0,99 invece di
+36,90 ma il totale resta 158,50. Sull'obliqua il TSV scambia Tazza
+per l'intestazione e la data resta cercabile senza l'etichetta Data.
+PDF automatico sulle due foto con CER 96% e 100%. Livello parziale
+classificato digitale. PDF perde Olmo, TSV lo conserva duplicando
+Ricevuta e LAGUNA583. Bianco raster vuoto, rosa ancora con testo spurio
+in blocco unico. Nessun filtro introdotto.
+
+Riquadri TSV sulla pulita, 24 parole. Stesso metodo sui pixel della
+fattura con finestre indipendenti per le colonne in carattere proporzionale.
+IoU media 97,2%, minima 69%. Sulle foto solo sovrapposizione visiva.
+L'evidenziazione nel lettore riguarda il passaggio, anche l'intera tabella.
+
+Quattro ricevute PSM 6 su macOS con rete negata e modelli locali.
+Rendering 632–1295 ms, PDF 566–1397 ms e 91,9–94,7 MiB, TSV con OSD
+574–956 ms e 126,3–131,1 MiB. Picco per processo, esclusi import e
+ricerca. Singolo giro con carico variabile, anche compilazioni in parallelo.
+Nessuna conclusione sulla velocità relativa. Byte e testi degli originali
+ricontrollati. Nessun cambio a import normale, correzioni o rielaborazione.
+
+Prossima prova proposta nel laboratorio, rilevare incoerenze aritmetiche
+e righe perse senza correggere automaticamente. Controllare anche le due
+quantità errate della fattura, dove manca il prezzo unitario. Restano
+aperti scatti reali, astensione e fusione dei livelli parziali.
+
 ## OCR locale · Parole TSV e orientamento
 
 16 dicembre 2026, da 34f292a. **Il TSV merita un secondo campione.**

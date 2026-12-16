@@ -5,7 +5,8 @@
 
   type Result = {
     target: string; after: string; raw?: string; error?: number | null;
-    ms?: number; rss?: number; queries?: Record<string, string>; errors?: string[];
+    ms?: number; rss?: number; queries?: Record<string, string>; errors?: string[]; order?: boolean;
+    quantities?: number; amounts?: number;
   };
   type Trial = Result & {
     name: string; page: number; mode: number; kind: string;
@@ -20,6 +21,7 @@
   let index = $state(0);
   const trial = $derived(trials[index]);
   const direct = $derived(trial?.direct);
+  const receipt = $derived(trial?.name.startsWith('ricevuta'));
   let boxes = $state(true);
 </script>
 
@@ -32,7 +34,17 @@
       <details><summary>Testo grezzo</summary><pre>{row.raw || '—'}</pre></details>
     {/if}
     <pre>{row.after || '—'}</pre>
-    {#if row.errors}<p>{row.errors.join(' · ') || 'Tabella corretta (9 celle)'}</p>{/if}
+    {#if row.order !== undefined}
+      <p>Valori presenti una sola volta · quantità {row.quantities}/3 · prezzi e importi di riga {row.amounts}/6</p>
+      <p>Ordine delle etichette · {row.order ? 'corretto' : 'da verificare'}</p>
+    {/if}
+    {#if row.errors}
+      {#if row.errors.length}
+        <ul>{#each row.errors as error, i (i)}<li>{error}</li>{/each}</ul>
+      {:else}
+        <p>{receipt ? 'Campi e tabella corretti (16 celle)' : 'Tabella corretta (9 celle)'}</p>
+      {/if}
+    {/if}
     <strong>Citazioni</strong>
     {#each Object.entries(row.queries ?? {}) as [term, passage] (term)}
       <a href={documentAddress(row.target, { page: trial?.page, passage })} onclick={navigate}>{term}</a>
@@ -53,6 +65,15 @@
         {/each}
       </select>
     </label>
+    {#if receipt}
+      <p>Ricevuta sintetica · cerca LAGUNA583, 17/09/2026, Borea, Vaso, Piatto e 158,50.
+        {#if trial.name === 'ricevuta-livello.pdf'}
+          Il livello invisibile ripete LAGUNA583 e aggiunge Olmo. Entrambi sono attesi una sola volta.
+        {:else if trial.name !== 'ricevuta.pdf'}
+          Foto simulata con prospettiva, illuminazione irregolare e compressione.
+        {/if}
+      </p>
+    {/if}
     {#if trial.raw !== undefined}
       <p>Rendering {trial.render} ms / {trial.renderMem} MiB · TSV con blocco unico ·
         {direct.confidence == null ? 'Orientamento ignoto, nessuna rotazione' : 'Correzione oraria ' + direct.rotate + '° · confidenza OSD ' + direct.confidence}</p>
