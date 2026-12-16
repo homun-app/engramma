@@ -6,6 +6,10 @@
   type Result = {
     target: string; after: string; raw?: string; error?: number | null;
     ms?: number; rss?: number; queries?: Record<string, string>; errors?: string[]; order?: boolean;
+    checks?: {
+      alerts: { kind: string; message: string }[];
+      table: string | null; total: string | null; unit: boolean | null; sum: string | null;
+    };
     quantities?: number; amounts?: number;
   };
   type Trial = Result & {
@@ -34,6 +38,30 @@
       <details><summary>Testo grezzo</summary><pre>{row.raw || '—'}</pre></details>
     {/if}
     <pre>{row.after || '—'}</pre>
+    {#if row.checks}
+      {@const checks = row.checks}
+      <h4>Controlli senza valori attesi</h4>
+      {#if checks.alerts.length}
+        <ul class="warnings">
+          {#each checks.alerts as alert, i (i)}
+            <li>{alert.message}</li>
+          {/each}
+        </ul>
+      {:else}
+        <p>Nessuna anomalia rilevata nei controlli eseguiti.</p>
+      {/if}
+      {#if checks.unit === false}
+        <p>Senza prezzi unitari il calcolo non verifica le quantità.</p>
+      {/if}
+      {#if checks.sum === null}<p>Somma non verificabile.</p>{:else}<p>Somma degli importi letti · {checks.sum}</p>{/if}
+      {#if checks.table}
+        <a href={documentAddress(row.target, { page: trial?.page, passage: checks.table })} onclick={navigate}>Apri tabella</a>
+      {/if}
+      {#if checks.total}
+        <a href={documentAddress(row.target, { page: trial?.page, passage: checks.total })} onclick={navigate}>Apri totale</a>
+      {/if}
+      <h4>Confronto con i valori attesi</h4>
+    {/if}
     {#if row.order !== undefined}
       <p>Valori presenti una sola volta · quantità {row.quantities}/3 · prezzi e importi di riga {row.amounts}/6</p>
       <p>Ordine delle etichette · {row.order ? 'corretto' : 'da verificare'}</p>
@@ -81,6 +109,11 @@
     {:else}
       <p>Pagina esclusa dall’OCR · {trial.kind}</p>
     {/if}
+    {#if direct.checks}
+      <p>Una tabella per pagina, senza sconti o imposte aggiuntive. Solo nel TSV segnaliamo
+        punteggi sotto 70/100 per valori identificabili una sola volta. Il punteggio non è
+        una probabilità. I controlli lasciano invariato il testo.</p>
+    {/if}
     <div class="columns">
       {@render result(trial, 'PDF intermedio')}
       {@render result(direct, 'TSV diretto')}
@@ -115,6 +148,7 @@
 
 <style>
   section { border: 1px solid currentColor; border-radius: 12px; padding: 1rem; margin-block: 1rem; }
+  .warnings { border-inline-start: 3px solid #c88621; padding-inline-start: 1.5rem; }
   h2 { margin: 0; }
   select { max-width: 100%; font: inherit; }
   .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .75rem; }

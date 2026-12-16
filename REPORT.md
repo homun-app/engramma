@@ -3,6 +3,54 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Errori silenziosi
+
+16 dicembre 2026, da cc55d07. Ripetere con il comando e i prerequisiti
+della sezione successiva. In Documenti scegliere ricevuta-foto.pdf,
+Blocco unico, TSV diretto. Apri tabella e Apri totale portano ai passaggi
+del primo import. Nessuna correzione automatica. Per una riga persa
+non esiste un passaggio da evidenziare, confrontare con l’originale.
+
+### Senza valori attesi
+
+Sui passaggi PDF e TSV delle pagine contabili, una tabella Markdown
+con una delle due intestazioni note, quantità intere positive, denaro
+con virgola e due decimali, nessun altro addebito o sconto. Calcoli in
+centesimi. Se struttura, importi o totale non sono leggibili non si
+confronta una somma parziale. Un totale coerente non prova completezza.
+Solo TSV, punteggio parola sotto 70 su 100 nei campi numerici quando il
+token è univoco nella pagina OCR. Soglia esplorativa scelta dopo aver
+visto i casi, senza calibrazione. Non è la confidenza di orientamento.
+
+### Riscontro sui valori noti
+
+14 originali sintetici, 18 pagine. 13 pagine contabili distinte,
+senza ricontare il TSV quando cambia la modalità PDF.
+
+| Caso TSV | Segnale senza riferimento | Riscontro con riferimento |
+|---|---|---|
+| 8 pagine senza errori nelle verifiche dei valori attesi | 0 falsi allarmi | 7 fatture e ricevuta pulita |
+| Ricevuta con livello | Nessun allarme numerico | Codice duplicato |
+| Foto simulata | 18 × 2,05 = 36,90 contro 0,99 (punteggio 0), somma 39,99 contro 158,50 | Manca Vaso, Piatto errato |
+| Obliqua | Intestazione e totale illeggibili | Tazza presa come intestazione |
+| Capovolta | Matita 4, punteggio 48,2 | Quantità 1 |
+| Fattura con livello | Quaderno È, formato e punteggio 65,4 | Quantità 2 |
+
+Il PDF intermedio a blocco unico sulla foto ha cinque colonne e Piatto
+fuori tabella. Segnalata la struttura, nessun prodotto calcolato.
+Ricevuta pulita senza avvisi aritmetici anche nel PDF, benché l’ordine
+dei campi sia sbagliato. Nelle due fatture errate la somma resta 13,90.
+Senza prezzi unitari un intero plausibile ad alta confidenza sfugge.
+Una parola corretta con punteggio basso può generare un falso allarme.
+Test sintetici anche per queste eventualità. Campione piccolo con
+trasformazioni delle stesse due pagine, nessuna stima su documenti reali.
+
+Laboratorio macOS isolato con rete negata durante la misura, originali
+ricontrollati. Nessun cambio al lettore ordinario o alle modifiche manuali.
+Prossima prova proposta, astensione su immagini senza testo con controlli
+positivi a testo scarso. Restano scatti reali, livelli parziali, motore
+e distribuzione da valutare.
+
 ## OCR locale · Secondo formato, ricevuta
 
 16 dicembre 2026, da 6e1e2a3. **La ricerca del totale riesce anche

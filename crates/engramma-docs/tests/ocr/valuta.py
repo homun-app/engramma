@@ -8,6 +8,7 @@ import sys
 import time
 
 import ricevuta
+from controlli import check
 from diretto import recognize
 from genera import base, pdf, rows, scan
 
@@ -83,10 +84,17 @@ def fixtures():
     pdf(Path.cwd()/"livello.pdf", [scan+b" BT /F 18 Tf 3 Tr 45 470 Td (Livello incompleto Cedro) Tj ET"], jpg)
 
 
+def page_passages(detail, number):
+    return [p for p in detail["passages"]
+            if any(a["page"] == number for a in [p["anchor"]["primary"], *p["anchor"]["extra"]])]
+
+
 def page_text(detail, number):
-    return "\n".join(p["text"] for p in detail["passages"]
-                     if any(a["page"] == number for a in
-                            [p["anchor"]["primary"], *p["anchor"]["extra"]]))
+    return "\n".join(p["text"] for p in page_passages(detail, number))
+
+
+def diagnose(result, doc, page):
+    result["checks"] = check(page_passages(doc, page), result.pop("scores", None))
 
 
 def evaluate(path, mode=6):
@@ -123,6 +131,8 @@ def evaluate(path, mode=6):
         after = ingest(copy)
     for r in results:
         r.update(target=after["document"]["id"], after=page_text(after, r["page"]))
+        if r.get("expected"):
+            diagnose(r, after, r["page"])
     return results
 
 
@@ -193,6 +203,8 @@ def direct(paths, results):
             if r["name"] == path.name:
                 r.setdefault("direct", {}).update(target=doc["document"]["id"],
                                                    after=page_text(doc, r["page"]))
+                if r.get("expected"):
+                    diagnose(r["direct"], doc, r["page"])
 
 
 def main():
@@ -241,6 +253,7 @@ def main():
         if not r.get("expected"):
             continue
         if r["name"] == "ricevuta.pdf":
+            assert not t["checks"]["alerts"] and not r["checks"]["alerts"]
             assert t["ink"][1] > 90 and not t["errors"], t
             assert set(ricevuta.QUERIES) <= t["queries"].keys()
         if r["name"] == "ricevuta-livello.pdf":

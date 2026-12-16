@@ -62,6 +62,8 @@ def assess(text, partial):
         errors.append("Tabella assente o incompleta")
         for row in TABLE[1:]:
             if not any(tuple(tokens[i:i+4]) == row for i in range(len(tokens))):
+                if row[0] not in tokens:
+                    errors.append("Articolo non trovato · " + row[0])
                 errors.append("Riga attesa · " + " ".join(row))
     else:
         for expected, row in zip(TABLE, rows):

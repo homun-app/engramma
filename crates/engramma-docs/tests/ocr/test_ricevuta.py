@@ -29,6 +29,7 @@ class ReceiptTest(unittest.TestCase):
         photo = "\n".join(line for line in indexed().splitlines() if "Vaso" not in line)
         score = assess(photo.replace("36,90", "0,99"), False)
         self.assertEqual((score["quantities"], score["amounts"]), (2, 3))
+        self.assertIn("Articolo non trovato · Vaso", score["errors"])
         self.assertIn("Riga attesa · Vaso 7 11,80 82,60", score["errors"])
         self.assertIn("Riga attesa · Piatto 18 2,05 36,90", score["errors"])
         self.assertFalse(score["order"])

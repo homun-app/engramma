@@ -16,7 +16,12 @@ class DirectTest(unittest.TestCase):
 5 1 1 1 1 1 100 50 100 50 95 Nome
 5 1 1 1 1 2 500 50 100 50 95 Ada
 5 1 1 2 1 1 100 150 100 50 95 Fine"""
-        lines = parse(tsv.replace(" ", "\t"))
+        scores = {}
+        lines = parse(tsv.replace(" ", "\t"), scores)
+        self.assertEqual(scores["Ada"], 95)
+        scores = {}
+        parse(tsv.replace("Fine", "Ada").replace(" ", "\t"), scores)
+        self.assertIsNone(scores["Ada"])
         self.assertEqual(structure(lines, 90), [
             ("Nome: Ada", [.1, .4, .2, .9]), ("Fine", [.3, .8, .4, .9])])
 

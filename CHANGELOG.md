@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Show arithmetic discrepancies, unreadable tables and low TSV word scores
+  in the isolated OCR lab. Link to the indexed table and total and separate
+  these checks from comparisons with known synthetic values.
+
 - Extend the isolated OCR lab with a four-column receipt, simulated
   camera views, partial text overlap and checks for missing rows,
   quantities, prices, dates and exact text in cited passages.

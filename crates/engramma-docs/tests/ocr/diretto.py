@@ -13,15 +13,18 @@ def original(box, rotate):
     return [round(x, 4) for x in (a, b, c, d)]
 
 
-def parse(tsv):
+def parse(tsv, scores=None):
     lines = {}
     for row in tsv.splitlines()[1:]:
-        level, page, block, para, line, _, x, y, w, h, _, text = row.split("\t", 11)
+        level, page, block, para, line, _, x, y, w, h, score, text = row.split("\t", 11)
         if level == "1":
             width, height = int(w), int(h)
         if level != "5" or not text.strip():
             continue
         x, y, w, h = map(int, (x, y, w, h))
+        if scores is not None:
+            token = text.strip()
+            scores[token] = float(score) if token not in scores else None
         lines.setdefault((page, block, para, line), []).append(
             (text.strip(), x/width, y/height, (x+w)/width, (y+h)/height))
     return list(lines.values())
@@ -85,8 +88,9 @@ def recognize(part, measure, run):
         costs.append(measure("magick", image, "-rotate", str(rotate), stem+".png"))
         image = stem+".png"
     costs.append(measure("tesseract", image, stem, "-l", "ita+eng", "--psm", "6", "tsv"))
-    lines = parse(Path(stem+".tsv").read_text())
+    scores = {}
+    lines = parse(Path(stem+".tsv").read_text(), scores)
     words = [(w[0], original(w[1:], rotate)) for line in lines for w in line]
     return dict(raw="\n".join(" ".join(w[0] for w in line) for line in lines),
-                words=words, preview=preview, rotate=rotate, confidence=confidence,
+                scores=scores, words=words, preview=preview, rotate=rotate, confidence=confidence,
                 ms=sum(c[0] for c in costs), rss=max(c[1] for c in costs)), structure(lines, rotate)
