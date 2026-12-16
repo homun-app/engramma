@@ -68,6 +68,10 @@ if os.getenv("OCR_TABLES") == "1":
     MODELS = ["tract_rows", "separatori", "tatr", "tessdata_fast"]
 
 
+if os.getenv("OCR_REGIONS") == "1":
+    MODELS = ["tract_rows", "localized", "selected", "tessdata_fast"]
+
+
 def inputs(old, progressive):
     cases = []
     for r in json.loads((old / "results.json").read_text()):
@@ -184,7 +188,7 @@ def words(out, w, h):
         )
 
 
-def worker(model, replay=None, audit=None):
+def worker(model, replay=None, audit=None, started=None):
     from PIL import Image
 
     if model.startswith("tess"):
@@ -194,10 +198,13 @@ def worker(model, replay=None, audit=None):
             path=str(Path(model).resolve()), lang="ita+eng", psm=6, oem=1
         )
     else:
-        if model in ("separatori", "tatr"):
+        if model in ("separatori", "tatr", "selected", "localized"):
             from db import engine as aligned
             from separatori import reconstruct, transformer, visual
             infer = visual if model == "separatori" else transformer(audit)
+            if model in ("selected", "localized"):
+                from regioni import router
+                reconstruct = router(model, home)
             api = aligned("tract_rows")
         elif model in ("tract_direct", "tract_db", "tract_pca", "tract_trunc", "tract_rows"):
             from db import engine
@@ -206,7 +213,7 @@ def worker(model, replay=None, audit=None):
         else:
             from pp import engine
 
-        if model not in ("separatori", "tatr"):
+        if model not in ("separatori", "tatr", "selected", "localized"):
             api = replay or engine(model)
         if model == "tract_retry":
             from ritagli import supplement
@@ -253,7 +260,7 @@ def worker(model, replay=None, audit=None):
                         extra = {"added": added}
             drafts = structure(lines, rot)
             layout = {}
-            if model in ("separatori", "tatr"):
+            if model in ("separatori", "tatr", "selected", "localized"):
                 assert not rot
                 drafts, layout = reconstruct(image, lines, infer, drafts)
             raw = "\n".join(" ".join(t[0] for t in line) for line in lines)
@@ -267,7 +274,7 @@ def worker(model, replay=None, audit=None):
                         "ms": round(1000 * (time.monotonic() - start), 1),
                         "cpu": time.process_time(),
                         "rss": resource.getrusage(0).ru_maxrss / 2**20,
-                        "startup": 0 if replay or audit else time.time() - float(sys.argv[2]),
+                        "startup": 0 if replay or audit else time.time() - (started or float(sys.argv[2])),
                     }
                 ),
                 file=f,

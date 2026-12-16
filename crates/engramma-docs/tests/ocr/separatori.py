@@ -55,18 +55,18 @@ def visual(image):
     return xs, ys, spans, matrix, 1
 
 
-def transformer(audit=None):
+def transformer(audit=None, detect=False):
     import onnxruntime as rt
 
     options = rt.SessionOptions()
     options.intra_op_num_threads = options.inter_op_num_threads = 1
     session = rt.InferenceSession(
-        "structure.onnx", options, providers=["CPUExecutionProvider"]
+        "detection.onnx" if detect else "structure.onnx", options, providers=["CPUExecutionProvider"]
     )
 
     def infer(image):
         h, w = image.shape
-        scale = min(800 / min(h, w), 1000 / max(h, w))
+        scale = min(800 / min(h, w), (800 if detect else 1000) / max(h, w))
         rgb = cv2.resize(image, (int(w * scale), int(h * scale)))[:, :, None] / 255.0
         data = (rgb - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]
         tensor = data.transpose(2, 0, 1)[None].astype("f")
@@ -75,6 +75,12 @@ def transformer(audit=None):
             logits, boxes = audit(tensor, logits, boxes)
         prob = np.exp(logits[0] - logits[0].max(axis=1, keepdims=True))
         prob /= prob.sum(axis=1, keepdims=True)
+
+        if detect:
+            return sorted(
+                np.clip([x-a/2, y-b/2, x+a/2, y+b/2], 0, 1).tolist()
+                for (x,y,a,b), s in zip(boxes[0], prob) if s[0] > .5
+            )
 
         def intervals(label, axis):
             vals = sorted(
@@ -119,6 +125,10 @@ def transformer(audit=None):
 
 def reconstruct(image, lines, infer, fallback):
     img = cv2.imread(image, cv2.IMREAD_GRAYSCALE)
+    return assemble(img, lines, infer, fallback)
+
+
+def assemble(img, lines, infer, fallback):
     h, w = img.shape
     tokens = [t for line in lines for t in line]
     if not tokens:

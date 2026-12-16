@@ -14,6 +14,10 @@ lab=$(mktemp -d "$repo/target/lab.XXXXXX")
 echo "Batch $batch  RTen $audit  App $lab"
 (cd "$models" && shasum -a 256 -c "$src/models.sha256")
 (cd "$models" && echo 'c11f4033da75e9c4d41c403ef356e89caa0a37a7d111b55461e7d5ba856bb6b6  structure.onnx' | shasum -a 256 -c -)
+if [[ ${OCR_REGIONS:-0} == 1 ]]; then
+  matrices=$(cd "${2:-target/lab.GVHeK9}" && pwd -P)
+  (cd "$models" && echo 'ffb22794497a7092ad949bca248f22ff860fb457e6402986e09f6023b6e91c88  detection.onnx' | shasum -a 256 -c -)
+fi
 mkdir -p "$audit/probe/src"
 cp "$src/tatr.rs" "$audit/probe/src/main.rs"
 cat >"$audit/probe/Cargo.toml" <<'EOF'
@@ -39,15 +43,25 @@ seed=$(python3 -c 'import json,sys; print(next(m["executable"] for m in map(json
   offline() {
     HOME="$1" sandbox-exec -p '(version 1)(allow default)(deny network*)' "$py" "${@:2}"
   }
-  offline "$batch" "$src/matrici.py" "$old"
-  for m in tract_rows separatori tatr tessdata_fast; do
+  if [[ ${OCR_REGIONS:-0} == 1 ]]; then
+    offline "$batch" "$src/pagine_regioni.py" "$matrices"
+    engines=(tract_rows localized selected tessdata_fast)
+  else
+    offline "$batch" "$src/matrici.py" "$old"
+    engines=(tract_rows separatori tatr tessdata_fast)
+  fi
+  for m in "${engines[@]}"; do
     offline "$batch" "$src/motori.py" "$m" "$("$py" -c 'import time;print(time.time())')"
   done
   offline "$lab" "$src/valuta.py" "$bin" "$seed" motori "$batch"
   "$py" "$src/ripeti.py" "$old" | tee "$batch/quiet.log"
   offline "$batch" "$src/topologia.py" "$batch" "$lab" | tee "$batch/report.log"
   cp "$batch/cases.json" "$audit"
-  offline "$audit" "$src/verifica_tatr.py" "$CARGO_TARGET_DIR/release/engramma-tatr-probe" | tee "$audit/log"
+  if [[ ${OCR_REGIONS:-0} == 1 ]]; then
+    offline "$audit" "$src/audit_regioni.py" "$CARGO_TARGET_DIR/release/engramma-tatr-probe" "$batch" | tee "$audit/log"
+  else
+    offline "$audit" "$src/verifica_tatr.py" "$CARGO_TARGET_DIR/release/engramma-tatr-probe" | tee "$audit/log"
+  fi
   "$py" "$src/viewer.py" "$bin" "$old" | tee "$batch/viewer.log"
   "$py" "$src/percorso.py" "$bin" "$seed" | tee "$batch/path.log"
   for n in 200 320 512; do

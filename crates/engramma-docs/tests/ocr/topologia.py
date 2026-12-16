@@ -16,7 +16,9 @@ def adjacency(rows):
     for i, row in enumerate(rows):
         for j, c in enumerate(row):
             key = i, j
-            nodes[key] = nodes[i, j - 1] if c == "*" else key
+            nodes[key] = (
+                nodes[i, j - 1] if c == "*" else nodes[i - 1, j] if c == "^" else key
+            )
             for other in ((i - 1, j), (i, j - 1)):
                 if other in nodes and nodes[other] != nodes[key]:
                     edges.add((nodes[other], nodes[key]))
@@ -41,7 +43,7 @@ def score(ref, read):
     edges, truth = adjacency(actual), adjacency(expected)
 
     def shape(rows):
-        return [[v == "*" for v in row] for row in rows]
+        return [[v if v in ("*", "^") else "" for v in row] for row in rows]
 
     def values(rows):
         return Counter(
@@ -51,6 +53,7 @@ def score(ref, read):
             if j and numbers(v)
         )
 
+    heads = ref.get("heads", 1)
     matches = values(actual) & values(expected)
     return {
         "tables": 1,
@@ -60,10 +63,12 @@ def score(ref, read):
         "pred": len(edges),
         "edges": len(truth),
         "header": int(
-            bool(actual) and actual[0] == expected[0] and read.get("heads", 1) == 1
+            bool(actual)
+            and actual[:heads] == expected[:heads]
+            and read.get("heads", 1) == heads
         ),
-        "cells": sum(a == b and b != "*" for a, b in pairs),
-        "total": sum(c != "*" for r in expected for c in r),
+        "cells": sum(a == b and b not in ("*", "^") for a, b in pairs),
+        "total": sum(c not in ("*", "^") for r in expected for c in r),
         "full": int(len(tables) == 1 and actual == expected),
         "linked": sum(matches.values()),
         "values": sum(values(expected).values()),
@@ -73,7 +78,57 @@ def score(ref, read):
     }
 
 
+def multiple(refs, read):
+    grids = read.get(
+        "grids",
+        [
+            {"drafts": [(t, b)], "region": b}
+            for t, b in read["drafts"]
+            if t.startswith("| ")
+        ],
+    )
+    tables = [ref for ref in refs if ref["rows"]]
+    forms = [ref for ref in refs if not ref["rows"]]
+    sums = Counter(controls=len(forms), tableFP=0, extraTables=len(grids))
+
+    # One-to-one matching, highest IoU first, including ties on duplicate proposals.
+    def match(boxes):
+        pairs = sorted(
+            (iou(ref["box"], b), i, j)
+            for i, ref in enumerate(tables)
+            for j, b in enumerate(boxes)
+        )
+        result = {}
+        for overlap, i, j in reversed(pairs):
+            if overlap >= 0.5 and i not in result and j not in result.values():
+                result[i] = j
+        return result
+
+    regions = read.get("regions", [g["region"] for g in grids])
+    hits = match(regions)
+    sums.update(
+        regionFN=len(tables) - len(hits),
+        regionFP=len(regions) - len(hits),
+        regionIoU=sum(iou(tables[i]["box"], regions[j]) for i, j in hits.items()),
+    )
+    found = match([g["region"] for g in grids])
+    sums["extraTables"] -= len(found)
+    for i, ref in enumerate(tables):
+        sums.update(score(ref, grids[found[i]] if i in found else {"drafts": []}))
+    for ref in forms:
+        x, y, right, bottom = ref["box"]
+        sums["formIoU"] += int(any(iou(ref["box"], g["region"]) >= 0.5 for g in grids))
+        sums["tableFP"] += int(
+            any(
+                x <= (a + c) / 2 <= right and y <= (b + d) / 2 <= bottom
+                for a, b, c, d in (g["region"] for g in grids)
+            )
+        )
+    return sums
+
+
 def decorate(batch, lab):
+
     data = json.loads((lab / "results.json").read_text())
     refs = json.loads((batch / "refs.json").read_text())
     trials = [r.split() for r in (batch / "quiet.log").read_text().splitlines()]
@@ -102,7 +157,14 @@ def decorate(batch, lab):
         ):
             if model != "tessdata_fast":
                 assert (r["raw"], r["action"]) == (base["raw"], base["action"])
-            scores.append(score(ref, raw))
+            scores.append(
+                multiple(ref, raw) if isinstance(ref, list) else score(ref, raw)
+            )
+            if isinstance(ref, list):
+                r.pop("grids", None)
+                r.pop("regions", None)
+                if not scores[-1]["controls"]:
+                    r.pop("tableFP", None)
             r.update(scores[-1], numeric=numbers(p["expected"]) == numbers(r["raw"]))
         for g, s in e["stats"].items():
             sums = Counter()
@@ -111,7 +173,9 @@ def decorate(batch, lab):
                     sums.update(sc)
             s.update(sums)
             s["iou"] = (
-                round(sums["overlap"] / sums["tables"], 1) if g == "Matrici" else None
+                round(sums["overlap"] / sums["tables"], 1)
+                if (g == "Matrici" or isinstance(refs[0], list)) and sums["tables"]
+                else None
             )
             if g != "Tutti":
                 print(model, g, s)

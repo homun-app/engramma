@@ -39,3 +39,56 @@ class Topology(unittest.TestCase):
     def test_controls(self):
         self.assertEqual(score({"rows": []}, self.read)["tableFP"], 1)
         self.assertEqual(score(self.ref, {"drafts": []})["tableFN"], 1)
+
+
+class Regions(unittest.TestCase):
+    def test_vertical_merge(self):
+        self.assertEqual(len(adjacency([["A", "B"], ["^", "C"]])), 3)
+        ref = dict(rows=[["A", "B"], ["^", "C"]], heads=2, box=None)
+        result = score(ref, {"drafts": [("| A | B |\n|  | C |", [])]})
+        self.assertEqual(
+            (result["header"], result["structure"], result["total"]), (0, 0, 3)
+        )
+
+    def test_match_once_and_count_form(self):
+        from topologia import multiple
+
+        a, b = [0, 0, 1, 0.4], [0, 0.5, 1, 1]
+        table = "| A | B |\n| X | 12 |"
+        ref = dict(rows=[["A", "B"], ["X", "12"]], box=a)
+        s = multiple(
+            [ref, dict(rows=[], box=b)],
+            dict(drafts=[(table, a), (table, a), (table, b)]),
+        )
+        self.assertEqual(
+            (s["full"], s["linked"], s["extraTables"], s["tableFP"]), (1, 1, 2, 1)
+        )
+
+    def test_no_loss_with_overlapping_regions(self):
+        import numpy as np
+        from regioni import split
+
+        tokens = [("A", 0, 0, 0.2, 0.2), ("B", 0.7, 0.7, 0.9, 0.9)]
+        drafts, _ = split(
+            np.zeros((40, 40)), [tokens], [[0, 0, 0.5, 0.5]] * 2, lambda _: None
+        )
+        self.assertEqual([s for s, _ in drafts], ["A", "B"])
+
+    def test_explicit_region(self):
+        import numpy as np
+        from seleziona import select
+
+        page = np.zeros((2100, 1500, 3), dtype="uint8")
+        self.assertEqual(select(page, lambda *_: []), [])
+        self.assertEqual(
+            select(page, lambda *_: [(50, 70, 400, 350)]), [[0.1, 0.1, 0.9, 0.6]]
+        )
+
+    def test_narrow_form_grid(self):
+        from topologia import multiple
+
+        result = multiple(
+            [dict(rows=[], box=[0, 0, 1, 1])],
+            dict(drafts=[("| A | B |", [0.1, 0.1, 0.4, 0.4])]),
+        )
+        self.assertEqual((result["formIoU"], result["tableFP"]), (0, 1))

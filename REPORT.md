@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Regioni e moduli
+
+16 dicembre 2026, da 5715e2e. [Ricerca e misure](docs/report/ocr-regions.md).
+250 pagine sintetiche viste. Nelle dieci nuove, Latin recupera 57/57
+citazioni. Localizzatore 3/9 tabelle complete, 22/32 valori associati,
+griglie in tutti e quattro i moduli. Selezione ideale simulata 4/9,
+27/32 e zero moduli. Nessuna modifica all'estrazione ordinaria.
+
 ## OCR locale · Struttura delle tabelle
 
 16 dicembre 2026, da 4821608. [Confronto, ricerca e limiti](docs/report/ocr-tables.md).

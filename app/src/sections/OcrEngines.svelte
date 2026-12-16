@@ -4,13 +4,14 @@
   import { navigate } from '../router.svelte';
 
   type Page = { name: string; group: string; page: number; expected: string; source: string; queries: string[] };
-  type Reading = { tableFP?: number; linked?: number; values?: number; structure?: number; header?: number; numeric?: boolean; cells?: number; total?: number; full?: boolean; added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
+  type Reading = { tables?: number; extraTables?: number; controls?: number; tableFP?: number; linked?: number; values?: number; structure?: number; header?: number; numeric?: boolean; cells?: number; total?: number; full?: boolean | number; added?: number; raw: string; action: string; ms: number; target: string; cite: Record<string, string>; cer: number | null };
   type Engine = {
     model: string; controlled?: number[]; cold: number; warm: number; median: number; cpu: number; rss: number;
     reads: Reading[]; stats: Record<string, Record<string, number>>;
   };
   const names: Record<string, string> = {
     tessdata_fast: 'Tesseract Fast', tessdata: 'Tesseract standard', tessdata_best: 'Tesseract Best',
+    localized: 'Latin · localizzatore', selected: 'Latin · selezione ideale',
     separatori: 'Latin · separatori', tatr: 'Latin · Table Transformer',
     tract_direct: 'DB · Python diretto', tract_db: 'DB · Rust', tract_trunc: 'Rust · troncamento',
     tract_pca: 'Rust · asse principale', tract_rows: 'Rust · righe allineate',
@@ -28,7 +29,8 @@
   };
   type Sample = { at: string; cpu: number; available: number; swap: number; disk: number; pressure: number; swapOut: number };
   const results: { sample?: Sample; advice?: string; sampling?: Sampling[]; pages: Page[]; engines: Engine[] } = $derived(JSON.parse(data));
-  const matrices = $derived(!!results.engines[0]?.stats.Matrici);
+  const regions = $derived(!!results.engines[0]?.stats.Regioni);
+  const matrices = $derived(regions || !!results.engines[0]?.stats.Matrici);
   const geometry = $derived(!!results.engines[0]?.stats.Griglie);
   const replay = $derived(geometry || results.engines[0]?.model === 'frozen_crop');
   function engineName(model: string) {
@@ -47,7 +49,9 @@
 <section lang="it" aria-label="Confronto motori OCR">
   <h2>Confronto motori OCR</h2>
   {#if geometry || matrices}
-    {#if matrices}
+    {#if regions}
+      <p>Sviluppo riprende Matrici. Regioni contiene dieci pagine nuove. Il localizzatore cerca le tabelle. La selezione ideale simula chi indica tutte e sole le tabelle con i riquadri esatti. Entrambi usano Table Transformer dopo Latin.</p>
+    {:else if matrices}
       <p>Quattro pagine di sviluppo da Griglie. Matrici contiene otto tabelle nuove e due moduli chiave-valore. Le tre varianti Latin condividono il testo OCR. Cambia la ricostruzione delle celle.</p>
     {:else}
     <p>218 pagine già esaminate e 12 nuove in Griglie. Le varianti Latin usano le stesse mappe del rilevatore. Fast legge le immagini originali. Il riallineamento cambia solo il raggruppamento delle righe.</p>
@@ -116,10 +120,10 @@
   {#if matrices}
     <h3>Struttura delle tabelle</h3>
     <div><table>
-      <thead><tr><th>Metodo</th><th>Griglie esatte</th><th>Adiacenze corrette / proposte / attese</th><th>Intestazioni</th><th>Valori nella riga e colonna giuste</th><th>Moduli scambiati per tabelle</th><th>Tabelle assenti</th></tr></thead>
+      <thead><tr><th>Metodo</th><th>Griglie esatte</th><th>Adiacenze corrette / proposte / attese</th><th>Intestazioni</th><th>Valori nella riga e colonna giuste</th><th>Moduli scambiati per tabelle</th><th>Tabelle senza riscontro</th>{#if regions}<th>Tabelle in eccesso</th>{/if}</tr></thead>
       <tbody>{#each results.engines as e (e.model)}
         {@const s = e.stats[group]}
-        {#if s}<tr><th>{engineName(e.model)}</th><td>{s.structure}/{s.tables}</td><td>{s.adj} / {s.pred} / {s.edges}</td><td>{s.header}/{s.tables}</td><td>{s.linked}/{s.values}</td><td>{s.controls ? s.tableFP + '/' + s.controls : '—'}</td><td>{s.tableFN}/{s.tables}</td></tr>{/if}
+        {#if s}<tr><th>{engineName(e.model)}</th><td>{s.structure}/{s.tables}</td><td>{s.adj} / {s.pred} / {s.edges}</td><td>{s.header}/{s.tables}</td><td>{s.linked}/{s.values}</td><td>{s.controls ? s.tableFP + '/' + s.controls : '—'}</td><td>{s.tableFN}/{s.tables}</td>{#if regions}<td>{s.extraTables}</td>{/if}</tr>{/if}
       {/each}</tbody>
     </table></div>
     <small>La griglia comprende le unioni. Le copie Markdown mostrano uno spazio vuoto nella colonna coperta. I valori sono verificati per nome della riga anche quando manca il titolo. I controlli usano risposte note solo nel laboratorio.</small>
@@ -140,7 +144,7 @@
       </tbody>
     </table>
   </div>
-  <small>Simulazione con soglia comune, confidenze non calibrate. Silenziosi = pagine positive errate mantenute. FP = negativi mantenuti. FN = positivi scartati. {#if matrices}FP testo senza controlli negativi. IoU sul riquadro delle otto tabelle di Matrici, zero se assenti.{:else}IoU sulle righe con riferimento visivo.{/if} Ricerca su tutte le letture.</small>
+  <small>Simulazione con soglia comune, confidenze non calibrate. Silenziosi = pagine positive errate mantenute. FP = negativi mantenuti. FN = positivi scartati. {#if regions}Un modulo conta se contiene il centro di una griglia proposta. Abbinamento delle tabelle uno a uno con IoU almeno 50%. IoU media dei passaggi, zero per tabelle senza riscontro. Una posizione imprecisa può contare sia come mancanza sia come eccesso.{:else if matrices}FP testo senza controlli negativi. IoU sul riquadro delle otto tabelle di Matrici, zero se assenti.{:else}IoU sulle righe con riferimento visivo.{/if} Ricerca su tutte le letture.</small>
   {#if !replay}
   <details>
     <summary>Tempi e risorse sull’intera prova</summary>
@@ -167,10 +171,17 @@
         {#if r}
           <tr><th><a href={documentAddress(r.target, { page: page.page })} onclick={navigate}>{engineName(e.model)}</a></th>
             <td><pre>{r.raw || '—'}</pre></td><td>{r.action}
+              {#if regions}
+                {#if r.controls}<small>Moduli scambiati per tabelle {r.tableFP}/{r.controls}</small>{/if}
+                {#if r.extraTables}<small>Tabelle in eccesso {r.extraTables}</small>{/if}
+                {#if r.tables}<small>Griglie {r.structure}/{r.tables} · intestazioni {r.header}/{r.tables} · valori associati {r.linked}/{r.values}</small>
+                  <small>Celle {r.cells}/{r.total} · tabelle esatte {r.full}/{r.tables}</small>{/if}
+              {:else}
               {#if r.tableFP != null}<small>{r.tableFP ? 'Modulo scambiato per tabella' : 'Modulo senza tabella'}</small>{/if}
               {#if r.values}<small>Griglia {r.structure ? 'esatta' : 'errata o assente'} · intestazione {r.header ? 'esatta' : 'errata o assente'} · valori associati {r.linked}/{r.values}</small>{/if}
-              {#if r.numeric != null}<small>Sequenza numerica {r.numeric ? 'esatta' : 'diversa'}</small>{/if}
               {#if r.total}<small>Celle {r.cells}/{r.total} · tabella {r.full ? 'esatta' : 'incompleta o errata'}</small>{/if}
+              {/if}
+              {#if r.numeric != null}<small>Sequenza numerica {r.numeric ? 'esatta' : 'diversa'}</small>{/if}
               {#if r.added != null}<small>Seconda detection Tiny · celle aggiunte {r.added}</small>{/if}
               <small>{#if !replay}{r.ms} ms · {/if}{r.cer == null ? 'controllo' : 'CER ' + r.cer + '%'}</small></td>
             <td>{#each page.queries as q (q)}
