@@ -1259,6 +1259,9 @@ pub(crate) fn print_json(v: &serde_json::Value) {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--latin-child")) {
+        return docs::ocr::latin::child();
+    }
     // v0.7.0.1: the client of the updater brought rustls a second provider
     // of cryptography (aws-lc-rs) next to `ring`, the one this binary always
     // spoke — and a rustls with two cannot pick one on its own. `ring` is

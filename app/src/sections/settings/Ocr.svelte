@@ -38,13 +38,14 @@
 <p>{t('ocr.intro')}</p>
 <div class="actions">
   <button type="button" class="button-quiet" disabled={!!busy} onclick={() => manage('verify')}>{t('ocr.verify')}</button>
-  {#if busy}<span role="status">{t(busy === 'install' ? 'ocr.downloading' : 'ocr.busy')}</span>{/if}
+  {#if busy}<span role="status">{t(busy === 'install' || busy === 'installlatin' ? 'ocr.downloading' : 'ocr.busy')}</span>{/if}
 </div>
 {#if error}<p role="alert">{error}</p>{/if}
 {#if status}
   {@const native = status.tesseract && status.poppler && status.native_languages}
   {@const complete = status.core && status.ita && status.eng}
-  <p role="status"><strong>{t(status.mode === 'invalid' ? 'ocr.error' : status.mode === 'off' ? 'ocr.off' : status.mode === 'browser'
+  {@const latin = status.latin_detector && status.latin_recognizer}
+  <p role="status"><strong>{t(status.mode === 'latin' ? latin && status.poppler ? 'ocr.latinActive' : 'ocr.latinMissing' : status.mode === 'invalid' ? 'ocr.error' : status.mode === 'off' ? 'ocr.off' : status.mode === 'browser'
     ? complete && supported ? 'ocr.active' : 'ocr.incomplete'
     : native ? 'ocr.system' : 'ocr.unavailable')}</strong></p>
   <div class="grid">
@@ -68,6 +69,25 @@
       </div>
     </div>
     <div>
+      <h3>Latin · PP-OCRv5</h3>
+      <p>{t('ocr.latinPackage')}</p>
+      <ul>
+        <li>Poppler (pdftoppm) · {check(status.poppler)}</li>
+        <li>{t('ocr.detector')} · {check(status.latin_detector)}</li>
+        <li>{t('ocr.recognizer')} · {check(status.latin_recognizer)}</li>
+      </ul>
+      <div class="actions">
+        {#if !latin}
+          <button type="button" class="button" disabled={!!busy || !status.poppler} onclick={() => manage('installlatin')}>{t(status.latin_managed ? 'ocr.latinRepair' : 'ocr.latinInstall')}</button>
+        {:else if status.mode !== 'latin'}
+          <button type="button" class="button" disabled={!!busy || !status.poppler} onclick={() => manage('latin')}>{t('ocr.latinUse')}</button>
+        {/if}
+        {#if status.latin_managed}
+          <button type="button" class="button-quiet" disabled={!!busy} onclick={() => manage('removelatin')}>{t('ocr.latinRemove')}</button>
+        {/if}
+      </div>
+    </div>
+    <div>
       <h3>{t('ocr.native')}</h3>
       <p>{t('ocr.external')}</p>
       <ul>
@@ -82,7 +102,7 @@
   </div>
   <p>{t('ocr.hardware', { cpu: status.threads, ram: status.ram_mib ?? '—', disk: status.free_mib ?? '—' })}</p>
   <p>{t(status.pressure == null ? 'ocr.unknown' : status.pressure ? 'ocr.pressure' : 'ocr.normal')}
-    {t(status.free_mib != null && status.free_mib < 11 ? 'ocr.disk' : status.pressure || status.threads < 3 ? 'ocr.wait' : 'ocr.try')}</p>
+    {t(status.free_mib != null && status.free_mib < 13 ? 'ocr.disk' : status.pressure || status.threads < 3 ? 'ocr.wait' : 'ocr.try')}</p>
   {#if status.mode !== 'off'}
     <button type="button" class="button-quiet" disabled={!!busy} onclick={() => manage('disable')}>{t('ocr.disable')}</button>
   {/if}

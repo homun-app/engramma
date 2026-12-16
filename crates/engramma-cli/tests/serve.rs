@@ -5635,7 +5635,9 @@ fn serve_documents_ocr_adds_only_reviewed_scans() {
     let accepted = save(2, hash, "Revisione Quarzo479");
     assert_eq!(accepted.status, 200, "{}", accepted.body);
     assert_eq!(save(2, hash, "duplicate").status, 400);
-    assert_eq!(save(4, hash, "Margine").status, 200);
+    let latin = serde_json::json!({"page":4,"hash":hash,"text":"Margine","latin":true});
+    assert_eq!(app.put(&ocr, &latin.to_string()).status, 200);
+    assert_eq!(save(4, hash, "duplicate").status, 400);
     assert_eq!(app.write(&format!("{path}/reprocess"), "{}").status, 400);
     let after = app.get(&path).json();
     assert_eq!(after["document"]["hash"], *hash);
@@ -5646,6 +5648,11 @@ fn serve_documents_ocr_adds_only_reviewed_scans() {
     assert_eq!(
         passages.len(),
         before["passages"].as_array().unwrap().len() + 2
+    );
+    assert!(
+        passages
+            .iter()
+            .any(|p| p["text"] == "Margine" && p["anchor"]["primary"]["locator"] == "ocr:latin")
     );
     assert!(passages.iter().any(|p| p["text"] == "Revisione Quarzo479"
         && p["anchor"]["primary"]["page"] == 2

@@ -486,7 +486,8 @@ describe('the Document Viewer', () => {
     expect(calls).toBe(2);
   });
 
-  it('keeps Fast previews out of the index until the edited page is accepted', async () => {
+  it.each(['fast', 'latin'])('keeps %s previews out of the index until the edited page is accepted', async engine => {
+    const source = engine === 'latin' ? { latin: true } : {};
     comeIn();
     const id = noteId(801);
     const doc = correctableDocument(id, noteId(802), noteId(803));
@@ -502,11 +503,11 @@ describe('the Document Viewer', () => {
         const page = { page: 1, hash: meta.hash };
         if (call.method === 'POST') {
           expect(call.body).toEqual(page);
-          return { ...page, text: 'Invoice 42' };
+          return { ...page, ...source, text: 'Invoice 42' };
         }
-        expect(call.body).toEqual({ ...page, text: 'Invoice 43' });
+        expect(call.body).toEqual({ ...page, ...source, text: 'Invoice 43' });
         pages[0]!.text = 'Invoice 43';
-        pages[0]!.anchor.primary.locator = 'ocr:fast';
+        pages[0]!.anchor.primary.locator = 'ocr:' + engine;
         return meta;
       }],
       ...memory(),

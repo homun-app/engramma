@@ -12,6 +12,7 @@ name = "engramma"
 path = "src/main.rs"
 
 [dependencies]
+tract-onnx.workspace = true
 engramma-embed.workspace = true
 engramma-core.workspace = true
 engramma-docs.workspace = true

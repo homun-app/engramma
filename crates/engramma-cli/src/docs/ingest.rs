@@ -788,7 +788,18 @@ pub(crate) fn ocr_source(
 
 impl OcrSource {
     /// Append only. The transaction verifies the complete document snapshot.
-    pub(crate) fn accept(self, cell: &Cell, text: &str, actor: &str) -> Result<(), CliError> {
+    pub(crate) fn accept(
+        self,
+        cell: &Cell,
+        text: &str,
+        actor: &str,
+        latin: bool,
+    ) -> Result<(), CliError> {
+        let (locator, section) = if latin {
+            ("ocr:latin", "OCR · PP-OCRv5 Latin")
+        } else {
+            ("ocr:fast", "OCR · Tesseract Fast")
+        };
         let text = text.trim();
         if text.is_empty() || text.len() > super::ocr::MAX_TEXT || text.contains('\0') {
             return Err(CliError::usage("Invalid OCR page text"));
@@ -802,7 +813,7 @@ impl OcrSource {
         let anchor = Anchor {
             page: Some(page),
             bbox: None,
-            locator: Some(super::ocr::LOCATOR.into()),
+            locator: Some(locator.into()),
             order: 0,
         };
         let read = ReadDocument {
@@ -813,11 +824,11 @@ impl OcrSource {
                 kind: engramma_docs::BlockKind::Paragraph,
                 text: text.into(),
                 anchor,
-                section: Some(super::ocr::SECTION.into()),
+                section: Some(section.into()),
             }],
             pages_without_text: vec![],
             page_kinds: vec![],
-            reader: super::ocr::LOCATOR.into(),
+            reader: locator.into(),
         };
         let mut drafts = chunk_with(&read, DEFAULT_MAX_TOKENS, engramma_docs::estimate_tokens);
         let mut order = passages

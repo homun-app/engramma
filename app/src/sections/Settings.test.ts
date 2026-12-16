@@ -98,6 +98,7 @@ describe('Settings', () => {
     await fireEvent.click(verify);
     expect(await screen.findByText(/Memory pressure detected/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Repair and enable Fast' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Download and enable Latin' }) as HTMLButtonElement).disabled).toBe(true);
     expect(sent(server, path)).toEqual({ action: 'verify' });
     expect(times(server, path)).toBe(1);
   });

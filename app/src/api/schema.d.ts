@@ -632,7 +632,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check or manage optional Fast components */
+        /** Check or manage optional OCR components */
         post: operations["ocr_manage"];
         delete?: never;
         options?: never;
@@ -1525,10 +1525,11 @@ export interface components {
             notes: components["schemas"]["NoteOut"][];
         };
         /** @enum {string} */
-        OcrAction: "verify" | "install" | "browser" | "native" | "disable" | "remove";
+        OcrAction: "verify" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
         OcrPage: {
             browser?: boolean | null;
             hash: string;
+            latin?: boolean | null;
             /** Format: int32 */
             page: number;
             text: string;
@@ -1547,6 +1548,9 @@ export interface components {
             /** Format: int64 */
             free_mib?: number | null;
             ita: boolean;
+            latin_detector: boolean;
+            latin_managed: boolean;
+            latin_recognizer: boolean;
             managed: boolean;
             mode: string;
             native_languages: boolean;
@@ -4593,7 +4597,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Check or manage optional Fast components */
+            /** @description Check or manage optional OCR components */
             200: {
                 headers: {
                     [name: string]: unknown;

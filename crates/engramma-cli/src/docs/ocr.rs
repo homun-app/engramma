@@ -14,9 +14,21 @@ use crate::output::CliError;
 
 pub(super) const MAX_TEXT: usize = 128 * 1024;
 
-pub(super) const LOCATOR: &str = "ocr:fast";
-pub(super) const SECTION: &str = "OCR · Tesseract Fast";
+pub(crate) mod latin;
 
+struct Latin {
+    dir: PathBuf,
+}
+impl Recognizer for Latin {
+    fn recognize(&self, image: &Path, cancel: &CancellationToken) -> Result<String, CliError> {
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.arg("--latin-child")
+            .arg(&self.dir)
+            .arg(image)
+            .env("RAYON_NUM_THREADS", "1");
+        run(cmd, cancel)
+    }
+}
 pub(crate) mod components;
 
 trait Recognizer {
@@ -114,12 +126,23 @@ fn run(mut cmd: Command, cancel: &CancellationToken) -> Result<String, CliError>
 
 pub(crate) fn preview(
     root: &Path,
+    latin: bool,
     pdf: &Path,
     page: u32,
     cancel: &CancellationToken,
 ) -> Result<String, CliError> {
     if !components::system_enabled() {
         return Err(CliError::usage("System OCR disabled"));
+    }
+    if latin {
+        return recognize_page(
+            &Latin {
+                dir: components::directory(root)?,
+            },
+            pdf,
+            page,
+            cancel,
+        );
     }
     let engine = Fast::installed(root)?;
     recognize_page(&engine, pdf, page, cancel)
@@ -167,7 +190,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let pdf =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../engramma-docs/tests/ocr/scansione.pdf");
-        let text = preview(home.path(), &pdf, 1, &CancellationToken::new()).unwrap();
+        let text = preview(home.path(), false, &pdf, 1, &CancellationToken::new()).unwrap();
         assert!(text.contains("NUVOLA742") && text.contains("13,90"));
     }
 

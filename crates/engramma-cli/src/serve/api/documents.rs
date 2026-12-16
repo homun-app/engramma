@@ -1318,6 +1318,8 @@ struct OcrRequest {
 struct OcrPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     browser: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latin: Option<bool>,
     page: u32,
     hash: String,
     text: String,
@@ -1358,14 +1360,17 @@ async fn ocr_preview(
         ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
         let id = resolve_doc_id(&cell, &path.id)?;
         let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash)?;
-        let browser = components::browser(&root)?;
+        let mode = components::selected(&root)?;
+        let browser = mode == "browser";
+        let latin = mode == "latin";
         let text = if browser {
             String::new()
         } else {
-            crate::docs::ocr::preview(&root, &source.path, body.page, &cancel)?
+            crate::docs::ocr::preview(&root, latin, &source.path, body.page, &cancel)?
         };
         Ok(OcrPage {
             browser: browser.then_some(true),
+            latin: latin.then_some(true),
             page: body.page,
             hash: body.hash,
             text,
@@ -1403,7 +1408,7 @@ async fn ocr_accept(
         ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
         let id = resolve_doc_id(&cell, &path.id)?;
         let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash)?;
-        source.accept(&cell, &body.text, APP_ACTOR)?;
+        source.accept(&cell, &body.text, APP_ACTOR, body.latin.unwrap_or(false))?;
         Ok(ingest::document_summary_of(&root, &cell, &cell.get(&id)?)?.into())
     })
     .await?;
@@ -1420,8 +1425,8 @@ struct OcrSetup {
 }
 
 #[utoipa::path(post,path="/api/v1/ocr",operation_id="ocr_manage",
-summary="Check or manage optional Fast components",request_body=OcrSetup,
-responses((status=OK,description="Check or manage optional Fast components",body=OcrStatus),
+summary="Check or manage optional OCR components",request_body=OcrSetup,
+responses((status=OK,description="Check or manage optional OCR components",body=OcrStatus),
 (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
 (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
 (status=BAD_REQUEST,description="Component unavailable",body=ApiErrorOut),

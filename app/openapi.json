@@ -3378,7 +3378,7 @@
         "tags": [
           "person"
         ],
-        "summary": "Check or manage optional Fast components",
+        "summary": "Check or manage optional OCR components",
         "operationId": "ocr_manage",
         "requestBody": {
           "content": {
@@ -3392,7 +3392,7 @@
         },
         "responses": {
           "200": {
-            "description": "Check or manage optional Fast components",
+            "description": "Check or manage optional OCR components",
             "content": {
               "application/json": {
                 "schema": {
@@ -5472,6 +5472,9 @@
         "type": "string",
         "enum": [
           "verify",
+          "installlatin",
+          "latin",
+          "removelatin",
           "install",
           "browser",
           "native",
@@ -5495,6 +5498,12 @@
           },
           "hash": {
             "type": "string"
+          },
+          "latin": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "page": {
             "type": "integer",
@@ -5541,6 +5550,9 @@
         "type": "object",
         "required": [
           "mode",
+          "latin_detector",
+          "latin_recognizer",
+          "latin_managed",
           "core",
           "ita",
           "eng",
@@ -5566,6 +5578,15 @@
             "minimum": 0
           },
           "ita": {
+            "type": "boolean"
+          },
+          "latin_detector": {
+            "type": "boolean"
+          },
+          "latin_managed": {
+            "type": "boolean"
+          },
+          "latin_recognizer": {
             "type": "boolean"
           },
           "managed": {

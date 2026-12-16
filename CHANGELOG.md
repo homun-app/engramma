@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Choose optional PP-OCRv5 Latin in Local OCR settings. Install, verify,
+  repair or remove its models separately from Fast. Recognize PDF scans
+  offline on CPU with system pdftoppm and Rust, review drafts and search
+  approved passages with page citations.
+
 - Check local OCR components and system resources in Settings. Install,
   repair or remove optional browser Fast with Italian and English models,
   switch to system Fast or turn recognition off. Saved text stays searchable.

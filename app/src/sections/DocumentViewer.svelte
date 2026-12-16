@@ -200,7 +200,7 @@
       processMessage = t('documents.ocr.saved', { n: result.page });
       nextScan();
       if (!pending.length) {
-        const saved = detail?.passages.find(p => p.anchor?.primary.page === result.page && p.anchor.primary.locator === 'ocr:fast');
+        const saved = detail?.passages.find(p => p.anchor?.primary.page === result.page && p.anchor.primary.locator?.startsWith('ocr:'));
         if (saved) {
           selectPassage(saved);
           void scrollPassageIntoView(saved.id);
@@ -751,7 +751,7 @@
     {/if}
     {#if isPdf && detail.document.original_present && candidates.length && !reviewing}
       <div class="mode-bar">
-        <span>Tesseract Fast · {t('documents.ocr.local')}</span>
+        <span>OCR · {t('documents.ocr.local')}</span>
         {#if candidates.includes(currentPage)}
           <button type="button" class="button" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
             onclick={() => recognize([currentPage])}>{t('documents.ocr.start')}</button>
@@ -854,7 +854,7 @@
           <button type="button" class="button-quiet" disabled={accepting} onclick={nextScan}>{t('documents.ocr.discard')}</button>
           <button type="button" class="button" disabled={accepting || !pending[0].text.trim()} onclick={acceptScan}>{t('documents.ocr.accept')}</button>
         </div>
-        <p>{t('documents.ocr.notice')}</p>
+        <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
         {#if kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
         <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.text')}
           placeholder={t('documents.ocr.empty')} bind:value={pending[0].text}></textarea>

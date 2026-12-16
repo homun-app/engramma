@@ -35,6 +35,23 @@ const FILES: [Asset; 3] = [
     },
 ];
 
+const LATIN: [Asset; 2] = [
+    Asset {
+        name: "ch_PP-OCRv5_det_mobile.onnx",
+        size: 4819576,
+        sha: "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
+        url: "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
+    },
+    Asset {
+        name: "latin_PP-OCRv5_rec_mobile.onnx",
+        size: 7904513,
+        sha: "b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a",
+        url: "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
+    },
+];
+pub(super) fn latin_model(dir: &Path, recognition: bool) -> Option<Vec<u8>> {
+    LATIN[usize::from(recognition)].read(dir)
+}
 impl Asset {
     fn valid(&self, bytes: &[u8]) -> bool {
         bytes.len() as u64 == self.size
@@ -62,13 +79,34 @@ impl Asset {
     }
 
     fn download(&self) -> Result<Vec<u8>, CliError> {
-        let response = ureq::get(self.url)
-            .config()
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(40)))
-            .build()
-            .call()
-            .map_err(|_| CliError::usage(format!("Download failed ({})", self.name)))?;
+        let fetch = |url: &str| {
+            ureq::get(url)
+                .config()
+                .max_redirects(0)
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build()
+                .call()
+                .map_err(|_| CliError::usage(format!("Download failed ({})", self.name)))
+        };
+        let mut response = fetch(self.url)?;
+        // No arbitrary redirects. ModelScope signs an expiring URL for the pinned object.
+        if response.status().is_redirection() && self.url.starts_with("https://www.modelscope.cn/")
+        {
+            let hash = self.sha;
+            let path = format!(
+                "https://cdn-lfs-cn-1.modelscope.cn/prod/lfs-objects/{}/{}/{}",
+                &hash[..2],
+                &hash[2..4],
+                &hash[4..]
+            );
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .filter(|url| url.split('?').next() == Some(path.as_str()))
+                .ok_or_else(|| CliError::usage("Unexpected model host or object"))?;
+            response = fetch(location)?;
+        }
         let mut bytes = Vec::new();
         response
             .into_body()
@@ -95,6 +133,9 @@ pub(super) fn system_enabled() -> bool {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum OcrAction {
     Verify,
+    InstallLatin,
+    Latin,
+    RemoveLatin,
     Install,
     Browser,
     Native,
@@ -105,6 +146,9 @@ pub(crate) enum OcrAction {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(crate) struct OcrStatus {
     mode: String,
+    latin_detector: bool,
+    latin_recognizer: bool,
+    latin_managed: bool,
     core: bool,
     ita: bool,
     eng: bool,
@@ -209,7 +253,7 @@ fn available(name: &str) -> bool {
         .any(|p| test(&p.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))))
 }
 
-fn directory(root: &Path) -> Result<std::path::PathBuf, CliError> {
+pub(super) fn directory(root: &Path) -> Result<std::path::PathBuf, CliError> {
     let dir = root.join("ocr-fast-v1");
     if dir.is_symlink() {
         return Err(CliError::usage("Invalid OCR directory"));
@@ -227,22 +271,21 @@ fn mode(dir: &Path) -> Result<String, CliError> {
     let mut value = String::new();
     fs::File::open(path)?.take(8).read_to_string(&mut value)?;
     match value.as_str() {
-        "browser" | "native" | "off" => Ok(value),
+        "latin" | "browser" | "native" | "off" => Ok(value),
         _ => Err(CliError::usage("Invalid OCR preference")),
     }
 }
 
-pub(crate) fn browser(root: &Path) -> Result<bool, CliError> {
+pub(crate) fn selected(root: &Path) -> Result<String, CliError> {
     match mode(&directory(root)?)?.as_str() {
-        "browser" => Ok(true),
-        "native" => Ok(false),
+        s @ ("browser" | "native" | "latin") => Ok(s.into()),
         _ => Err(CliError::usage("OCR disabled")),
     }
 }
 
 pub(crate) fn asset(root: &Path, name: &str) -> Result<Vec<u8>, CliError> {
     let dir = directory(root)?;
-    if browser(root)?
+    if selected(root)? == "browser"
         && let Some(data) = FILES
             .iter()
             .find(|f| f.name == name)
@@ -261,22 +304,35 @@ fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), CliError> {
 }
 
 pub(crate) fn manage(root: &Path, action: OcrAction) -> Result<OcrStatus, CliError> {
-    use OcrAction::*;
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK
         .try_lock()
         .map_err(|_| CliError::usage("OCR setup busy"))?;
+    manage_locked(root, action)
+}
+fn manage_locked(root: &Path, action: OcrAction) -> Result<OcrStatus, CliError> {
+    use OcrAction::*;
     let dir = directory(root)?;
     if action != Verify {
         fs::create_dir_all(&dir)?;
-        if action == Install {
-            for file in &FILES {
+        let files: &[Asset] = if matches!(action, InstallLatin | Latin | RemoveLatin) {
+            &LATIN
+        } else {
+            &FILES
+        };
+        if matches!(action, InstallLatin | Latin) && !available("pdftoppm") {
+            return Err(CliError::usage("Missing pdftoppm"));
+        }
+        if matches!(action, Install | InstallLatin) {
+            for file in files {
                 if file.read(&dir).is_none() {
                     save(&dir, file.name, &file.download()?)?;
                 }
             }
         }
-        if matches!(action, Install | Browser) && FILES.iter().any(|f| f.read(&dir).is_none()) {
+        if matches!(action, Install | Browser | InstallLatin | Latin)
+            && files.iter().any(|f| f.read(&dir).is_none())
+        {
             return Err(CliError::usage("Incomplete OCR installation"));
         }
         if action == Native
@@ -284,19 +340,25 @@ pub(crate) fn manage(root: &Path, action: OcrAction) -> Result<OcrStatus, CliErr
         {
             return Err(CliError::usage("Missing system OCR components"));
         }
-        if action != Remove || !matches!(mode(&dir).as_deref(), Ok("off" | "native")) {
+        let change = match action {
+            Remove => matches!(mode(&dir).as_deref(), Ok("browser")),
+            RemoveLatin => matches!(mode(&dir).as_deref(), Ok("latin")),
+            _ => true,
+        };
+        if change {
             save(
                 &dir,
                 "mode",
                 match action {
                     Install | Browser => b"browser",
                     Native => b"native",
+                    InstallLatin | Latin => b"latin",
                     _ => b"off",
                 },
             )?;
         }
-        if action == Remove {
-            for file in &FILES {
+        if matches!(action, Remove | RemoveLatin) {
+            for file in files {
                 if let Err(e) = fs::remove_file(dir.join(file.name))
                     && e.kind() != std::io::ErrorKind::NotFound
                 {
@@ -309,6 +371,9 @@ pub(crate) fn manage(root: &Path, action: OcrAction) -> Result<OcrStatus, CliErr
     let [ita, eng] = languages(&dir);
     Ok(OcrStatus {
         mode: mode(&dir).unwrap_or_else(|_| "invalid".into()),
+        latin_detector: LATIN[0].read(&dir).is_some(),
+        latin_recognizer: LATIN[1].read(&dir).is_some(),
+        latin_managed: LATIN.iter().any(|f| dir.join(f.name).exists()),
         core: FILES[0].read(&dir).is_some(),
         ita,
         eng,
@@ -330,16 +395,33 @@ mod tests {
     fn partial_never_activates_and_removal_is_scoped() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        assert!(!manage(root, OcrAction::Verify).unwrap().managed);
-        manage(root, OcrAction::Disable).unwrap();
+        assert!(!manage_locked(root, OcrAction::Verify).unwrap().managed);
+        manage_locked(root, OcrAction::Disable).unwrap();
         let dir = directory(root).unwrap();
         fs::write(dir.join("core.js"), vec![0; FILES[0].size as usize]).unwrap();
         fs::write(dir.join("other"), "safe").unwrap();
-        assert!(manage(root, OcrAction::Browser).is_err());
-        assert!(browser(root).is_err());
+        assert!(manage_locked(root, OcrAction::Browser).is_err());
+        assert!(selected(root).is_err());
         assert!(asset(root, "../other").is_err());
-        assert!(!manage(root, OcrAction::Remove).unwrap().managed);
+        assert!(!manage_locked(root, OcrAction::Remove).unwrap().managed);
         assert!(dir.join("other").exists());
+    }
+    #[test]
+    fn latin_is_independent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        manage_locked(root, OcrAction::Disable).unwrap();
+        let dir = directory(root).unwrap();
+        save(&dir, "mode", b"latin").unwrap();
+        save(&dir, LATIN[0].name, b"bad").unwrap();
+        assert!(manage_locked(root, OcrAction::Latin).is_err());
+        assert!(asset(root, LATIN[0].name).is_err());
+        let s = manage_locked(root, OcrAction::Remove).unwrap();
+        assert_eq!(s.mode, "latin");
+        assert!(s.latin_managed && !s.latin_detector);
+        let s = manage_locked(root, OcrAction::RemoveLatin).unwrap();
+        assert!(!s.latin_managed);
+        assert_eq!(s.mode, "off");
     }
     #[cfg(unix)]
     #[test]
@@ -347,6 +429,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::os::unix::fs::symlink(root, directory(root).unwrap()).unwrap();
-        assert!(manage(root, OcrAction::Remove).is_err());
+        assert!(manage_locked(root, OcrAction::Remove).is_err());
     }
 }

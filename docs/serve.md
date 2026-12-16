@@ -334,7 +334,11 @@ PDF.js and a local WebAssembly SIMD worker with Web Locks. Only an explicit
 install or repair asks jsDelivr and GitHub for fixed component files. No
 document data travels with those requests. Installation is scoped to
 `<root>/ocr-fast-v1`, independent of the embedding model directory. Removing
-an active browser package turns recognition off. Neither operation modifies
+the active package turns recognition off. Removing the other package preserves the selection.
+Optional Latin uses system pdftoppm and a separate Rust CPU process per page.
+Only installation or repair contacts ModelScope for two fixed PP-OCRv5 ONNX files
+(12.1 MiB, SHA-256 verified). The files share the same directory as browser Fast
+and are never served to the browser. See [Latin](report/ocr-latin.md). Package changes never modify
 documents or passages. See [measurements and limitations](report/ocr-components.md).
 
 ## The routes, and who each is for
@@ -392,10 +396,10 @@ operation in the document:
 | PATCH | `/api/v1/cells/{cell}/documents/{id}` | **person** | rename a document's display title (`{"title":"…"}`) signed `user@app`, keeping `full_title` and the original blob intact and returning `{unchanged, document, note}` |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/page` | **person** | Send `{"page":1,"edits":[{"id":"<passage ULID>","original":"Previous text","body":"Corrected text"}]}` to correct a PDF page atomically. Returns the changed passages. Stale text, duplicate IDs and passages outside the page reject the whole request. Use individual correction for passages spanning multiple pages. |
 | POST | `/api/v1/cells/{cell}/documents/{id}/reprocess` | **person** | Send `{}` to rebuild passages from the saved original, including offline web snapshots. Returns the updated document summary. Keeps the document ID, title and original. Changed passages get new IDs. Manual corrections and approved OCR block replacement. |
-| POST | `/api/v1/ocr` | **person** | Send `{"action":"verify"}` for component and resource status. Other actions are `install` (download missing or damaged files and activate), `browser`, `native`, `disable` and `remove`. |
+| POST | `/api/v1/ocr` | **person** | Send `{"action":"verify"}` for component and resource status. Latin uses `installlatin` (install or repair and activate), `latin` (select installed models), `removelatin`. Check `latin_detector`, `latin_recognizer`, `latin_managed` and `poppler`. Other actions are `install` (download missing or damaged files and activate), `browser`, `native`, `disable` and `remove`. |
 | GET | `/api/v1/ocr/assets/{file}` | **person** | When browser Fast is selected, serve the verified worker `core.js` or model `ita.traineddata` or `eng.traineddata`. No network fallback. |
-| POST | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send `{"page":1,"hash":"<original blob hash>"}` to preview one eligible PDF page with local Fast. Returns `{page,hash,text}` without indexing. With browser Fast, `browser:true` and empty text indicate that the app must run the worker on the validated page before review. |
-| PUT | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send the reviewed `{page,hash,text}` to append page passages atomically. Returns the updated document summary. A second acceptance for the same page is rejected. |
+| POST | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send `{"page":1,"hash":"<original blob hash>"}` to preview one eligible PDF page with the selected engine. Returns `{page,hash,text}` without indexing. Latin adds `latin:true`. With browser Fast, `browser:true` and empty text indicate that the app must run the worker on the validated page before review. |
+| PUT | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send the reviewed `{page,hash,text}` to append page passages atomically. Echo `latin:true` for Latin drafts to label the source even after a preference change. The label is user-supplied. Returns the updated document summary. A second acceptance for the same page is rejected. |
 | GET | `/api/v1/cells/{cell}/documents/{id}/original` | **person** | the immutable original bytes with its canonical `Content-Type`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` (`404 original not on this device` when absent locally) |
 | DELETE | `/api/v1/cells/{cell}/documents/{id}` | **person** | purge the document and its passages, and collect the blob if unreferenced across every documents cell |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/passages/{pid}` | **person** | correct a passage's extracted text (`{"body":"…"}`) as a new version signed `user@app` with `x-corrected: true` (same id, anchor, section, and `part_of`), reindexing and scheduling background embedding, returning `{unchanged, passage, note}` |
