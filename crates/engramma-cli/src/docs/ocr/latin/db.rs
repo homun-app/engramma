@@ -221,6 +221,10 @@ pub(super) fn detect(pred: &[f32], w: usize, h: usize, dw: usize, dh: usize) -> 
     boxes
 }
 
+pub(super) fn same_level((a, b): (f64, f64), (c, d): (f64, f64)) -> bool {
+    b.min(d) - a.max(c) >= (b - a).min(d - c) * 0.5
+}
+
 /// Group recognized boxes independently of detection. Only the grouping frame
 /// is rotated. Source coordinates remain unchanged for crops and citations.
 pub(super) fn rows(boxes: &[Quad], table: bool) -> Vec<usize> {
@@ -255,9 +259,7 @@ pub(super) fn rows(boxes: &[Quad], table: bool) -> Vec<usize> {
         // Padding can make wrapped words touch. Require horizontal overlap
         // too, so sloping headers in different columns remain on one line.
         let stacked = |&j: &usize| {
-            let (top, bottom) = spans[j];
-            let overlap = hi.min(bottom) - lo.max(top);
-            if overlap >= (hi - lo).min(bottom - top) * 0.5 {
+            if same_level(spans[i], spans[j]) {
                 return false;
             }
             let left = |k: usize| boxes[k][0][0].min(boxes[k][3][0]);

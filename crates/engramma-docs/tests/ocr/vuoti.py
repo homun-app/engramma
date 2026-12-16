@@ -14,12 +14,14 @@ CASES = [
 ]
 
 
-def render(offset, lines):
+def render(offset, lines, gaps=()):
     im = Image.new("L", (1500, 2100), 255)
     pen = ImageDraw.Draw(im)
     face = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 42)
+    y = 436
     for i, row in enumerate(lines):
-        y = 436 + 164 * i - (164 - offset if offset and i >= 2 else 0)
+        if i:
+            y += gaps[i - 1] if i <= len(gaps) else (offset if offset and i == 2 else 164)
         for x, value in zip((211, 823), row):
             pen.text((x, y), value, 0, face, anchor="lm")
     return im

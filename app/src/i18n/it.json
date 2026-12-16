@@ -31,6 +31,7 @@
   "documents.ocr.readRegion": "Riconosci selezione",
   "documents.ocr.order": "Come vuoi leggere la selezione?",
   "documents.ocr.originalOrder": "Testo iniziale",
+  "documents.ocr.offset": "Due celle sfalsate potrebbero appartenere a righe diverse. Confronta le due griglie con l’originale. Ogni bozza conserva le modifiche fino alla conferma.",
   "documents.ocr.conflict": "SLANet_plus e le righe lette da Latin raggruppano il testo in modo diverso. Confronta le due griglie con l’originale, soprattutto le celle unite. Ogni bozza conserva le sue modifiche fino alla conferma.",
   "documents.ocr.emptyCheck": "Verifica le celle vuote sull’originale. Il testo accanto potrebbe continuare la riga precedente o appartenere a una riga senza valore.",
   "documents.ocr.pairs": "Griglia per righe Latin",

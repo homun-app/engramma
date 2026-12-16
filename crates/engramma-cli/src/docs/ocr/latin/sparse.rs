@@ -35,19 +35,19 @@ fn layout(
     order: &[usize],
     lines: &[usize],
     assigned: Option<&[Vec<String>]>,
-    regular_only: bool,
+    physical_only: bool,
 ) -> Option<Vec<Vec<String>>> {
     let rows: Vec<_> = order.chunk_by(|&a, &b| lines[a] == lines[b]).collect();
     if !(4..=64).contains(&rows.len()) || width < 2 {
         return None;
     }
-    if regular_only {
+    if physical_only {
         let pairs = rows.iter().filter(|row| row.len() == 2).count();
         if pairs < 3 || pairs == rows.len() {
             return None;
         }
     } else if rows[..2].iter().any(|r| r.len() != width) {
-        // Only the regular layout checks every gap against the first.
+        // Automatic grouping needs two complete starting rows.
         return None;
     }
     let rect = |i: usize| bounds(boxes[i].iter().copied());
@@ -75,6 +75,32 @@ fn layout(
     if pitch <= 0. {
         return None;
     }
+    // A missing first cell leaves no reliable starting pair for wrapping.
+    // Use two independent intervals only to expose *separate* lines.
+    // Keep the original regular-pitch test available for all layouts.
+    let supported_pitch = || {
+        if rows[0].len() != 1 {
+            return false;
+        }
+        let Some(anchor) = rows.windows(3).find(|run| run.iter().all(|r| r.len() == 2)) else {
+            return false;
+        };
+        let step = center(anchor[1]) - center(anchor[0]);
+        step > 0.
+            && rows.windows(2).all(|pair| {
+                let ratio = (center(pair[1]) - center(pair[0])) / step;
+                let min = if pair[1].len() == 1 { 0.3 } else { 0.8 };
+                (min..=1.2).contains(&ratio)
+            })
+    };
+    if physical_only
+        && !rows
+            .windows(2)
+            .all(|pair| (0.8..=1.2).contains(&((center(pair[1]) - center(pair[0])) / pitch)))
+        && !supported_pitch()
+    {
+        return None;
+    }
     let mut result: Vec<Vec<String>> = vec![];
     let mut previous = center(rows[0]) - pitch;
     let mut wrapped = false;
@@ -85,11 +111,11 @@ fn layout(
     for (line, row) in rows.into_iter().enumerate() {
         let gap = (center(row) - previous) / pitch;
         previous = center(row);
-        if regular_only && !(0.8..=1.2).contains(&gap) {
-            return None;
-        }
-        let join = gap < 0.65;
-        if !(0.3..=1.5).contains(&gap) || (0.65..0.8).contains(&gap) || (join && row.len() >= width)
+        let join = !physical_only && gap < 0.65;
+        if !physical_only
+            && (!(0.3..=1.5).contains(&gap)
+                || (0.65..0.8).contains(&gap)
+                || (join && row.len() >= width))
         {
             return None;
         }
@@ -151,7 +177,7 @@ fn layout(
     {
         return None;
     }
-    ((regular_only || wrapped) && result.len() >= 3).then_some(result)
+    ((physical_only || wrapped) && result.len() >= 3).then_some(result)
 }
 
 #[test]
@@ -479,4 +505,110 @@ fn regular_blanks_can_precede_the_complete_anchors() {
     assert_eq!(grid[1], ["Bay", ""]);
     assert!(incomplete(&boxes, &text, &order[..6], &lines).is_none());
     assert!(recover(2, &boxes, &text, &order, &lines, None).is_none());
+}
+
+#[test]
+fn short_partial_lines_need_a_leading_blank_and_independent_pitch() {
+    let texts = ["Count", "Bay", "52", "A", "11", "B", "12", "C", "13"].map(String::from);
+    let read = |gap, last| {
+        let boxes = [
+            (1, 0),
+            (0, 100),
+            (1, 100 + gap),
+            (0, 200 + gap),
+            (1, 200 + gap),
+            (0, 300 + gap),
+            (1, 300 + gap),
+            (0, last + gap),
+            (1, last + gap),
+        ]
+        .map(|(x, y)| {
+            let (x, y) = ((x * 100) as f64, y as f64);
+            [[x, y], [x + 40., y], [x + 40., y + 30.], [x, y + 30.]]
+        });
+        incomplete(
+            &boxes,
+            &texts,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8],
+            &[0, 1, 2, 3, 3, 4, 4, 5, 5],
+        )
+    };
+    for gap in [30, 45, 70] {
+        let grid = read(gap, 400).unwrap();
+        assert_eq!(grid[1], ["Bay", ""]);
+        assert_eq!(grid[2], ["", "52"]);
+    }
+    assert!(read(29, 400).is_none());
+    assert!(read(45, 470).is_none());
+}
+
+// Both readings agree, but padding can make two offset words in different
+// columns touch. Keep their shared row and offer one reversible split.
+// Only consider a leading blank followed by complete physical pairs.
+pub(super) fn staggered(
+    mut grid: Vec<Vec<String>>,
+    boxes: &[Quad],
+    order: &[usize],
+    lines: &[usize],
+) -> Option<Vec<Vec<String>>> {
+    use super::db::same_level;
+    if grid.len() < 5 || !grid[0].iter().any(String::is_empty) {
+        return None;
+    }
+    // Measure against the page axes used for the pitch above. A global
+    // tilt would offset multiple pairs, in which case we abstain.
+    let span = |i: usize| {
+        let [_, top, _, bottom] = bounds(boxes[i].iter().copied());
+        (top, bottom)
+    };
+    let mut split = None;
+    for (i, row) in order
+        .chunk_by(|&a, &b| lines[a] == lines[b])
+        .enumerate()
+        .skip(1)
+    {
+        let &[a, b] = row else { return None };
+        if !same_level(span(a), span(b)) && split.replace((i, span(a).0 > span(b).0)).is_some() {
+            return None;
+        }
+    }
+    let (i, right_first) = split?;
+    let later = usize::from(!right_first);
+    let mut extra = vec![String::new(); 2];
+    extra[later] = std::mem::take(&mut grid[i][later]);
+    grid.insert(i + 1, extra);
+    Some(grid)
+}
+
+#[test]
+fn staggered_pair_preserves_vertical_order_and_other_values() {
+    let check = |offset, second| {
+        let boxes = [
+            (1, 0),
+            (0, 100),
+            (1, 100 + offset),
+            (0, 200),
+            (1, 200 + second),
+            (0, 300),
+            (1, 300),
+            (0, 400),
+            (1, 400),
+        ]
+        .map(|(x, y)| {
+            let (x, y) = ((x * 100) as f64, y as f64);
+            [[x, y], [x + 40., y], [x + 40., y + 40.], [x, y + 40.]]
+        });
+        let lines = [0, 1, 1, 2, 2, 3, 3, 4, 4];
+        let order = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let texts = ["Count", "Bay", "52", "A", "11", "B", "12", "C", "13"].map(String::from);
+        let grid = incomplete(&boxes, &texts, &order, &lines)?;
+        staggered(grid, &boxes, &order, &lines)
+    };
+    assert!(check(20, 0).is_none());
+    assert!(check(21, 21).is_none());
+    let grid = check(21, 0).unwrap();
+    assert_eq!(grid[1], ["Bay", ""]);
+    assert_eq!(grid[2], ["", "52"]);
+    assert_eq!(grid[3], ["A", "11"]);
+    assert_eq!(check(-21, 0).unwrap()[1], ["", "52"]);
 }

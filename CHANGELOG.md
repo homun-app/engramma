@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare separate and paired readings for offset cells in open two-column
+  OCR tables with a leading blank. Review short continuations independently.
+
 - Review consecutive partial OCR rows together or one boundary at a time.
   Latin can now suggest a blank in the first row of a two-column table.
 

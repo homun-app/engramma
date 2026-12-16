@@ -366,15 +366,22 @@ keeps the selection and runs OCR once. See [margin checks](report/ocr-margins.md
 and [vertical spans](report/ocr-vertical.md).
 
 An optional `aligned_grid` in a Plus preview indicates disagreement
-between a two-column `slanet` grid and physical Latin rows.
+between a two-column `slanet` grid and physical Latin rows. With source
+`aligned`, it can also flag a single offset pair in a Latin grid.
+Only label the primary grid SLANet_plus if its source is `slanet`.
 Keep the original `grid`, both header counts and all edits independent.
 This alternative comes with `column_text`. Show the conflict, start with
 `text`, and submit only the chosen reading in `text`. PUT rejects a
 non-null `aligned_grid`. See [conflicts](report/ocr-conflicts.md).
 
 An open two-column layout with three or more complete pairs anywhere
-can also suggest rows with blank slots, even on the first line. Each line must
-fall within 20% of the initial pitch. Skip this recovery for a clipped
+can also suggest rows with blank slots, even on the first line. Normally each
+gap must fall within 20% of the initial pitch. With a leading blank,
+three consecutive pairs can establish the pitch instead. Only partial
+lines may follow shorter gaps, down to 30% of that pitch. If a single
+pair looks staggered after grouping, compare the separate and paired
+readings as described in [short gaps](report/ocr-short.md).
+Skip this recovery for a clipped
 frame. If Plus abstains, the proposal is returned as `grid` with source
 `aligned`. If it disagrees with a two-column model grid, keep both.
 An empty string marks an unassigned slot. A missing value and a wrapped

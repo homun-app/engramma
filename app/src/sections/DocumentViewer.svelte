@@ -933,7 +933,7 @@
           <fieldset disabled={accepting}>
             <legend>{t('documents.ocr.order')}</legend>
             {#if pending[0].aligned_grid}
-              <p class="ocr-warn" role="status">{t('documents.ocr.conflict')}</p>
+              <p class="ocr-warn" role="status">{pending[0].grid_source === 'aligned' ? t('documents.ocr.offset') : t('documents.ocr.conflict')}</p>
             {:else}
               <p>{t('documents.ocr.orderHint')}</p>
             {/if}
@@ -943,7 +943,7 @@
             <label><input type="radio" bind:group={reading} value="text" /> {t('documents.ocr.originalOrder')}</label>
             <label><input type="radio" bind:group={reading} value="columns" /> {t('documents.ocr.byColumn')}</label>
             {#if pending[0].grid}
-              <label><input type="radio" bind:group={reading} value="grid" /> {pending[0].aligned_grid ? 'SLANet_plus' : t('documents.ocr.gridOrder')}</label>
+              <label><input type="radio" bind:group={reading} value="grid" /> {pending[0].aligned_grid && pending[0].grid_source === 'slanet' ? 'SLANet_plus' : t('documents.ocr.gridOrder')}</label>
               {#if pending[0].aligned_grid}
                 <label><input type="radio" bind:group={reading} value="aligned" /> {t('documents.ocr.pairs')}</label>
               {/if}

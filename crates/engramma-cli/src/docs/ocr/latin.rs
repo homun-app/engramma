@@ -209,20 +209,28 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
             }
             sparse::incomplete(&accepted, &texts, &ids, &rows)
         };
-        let aligned_grid = match &grid {
-            Some((model, super::GridSource::Slanet))
-                if column_text.is_some() && model[0].len() == 2 =>
-            {
-                aligned::recover(2, &accepted, &texts, &ids, &rows)
-                    .or_else(incomplete)
-                    .filter(|pairs| pairs != model)
-            }
-            _ => None,
-        };
         let grid = grid.or_else(|| {
             column_text.as_ref()?;
             incomplete().map(|rows| (rows, super::GridSource::Aligned))
         });
+        let aligned_grid = match &grid {
+            Some((model, super::GridSource::Slanet | super::GridSource::Aligned))
+                if column_text.is_some() && model[0].len() == 2 =>
+            {
+                aligned::recover(2, &accepted, &texts, &ids, &rows)
+                    .or_else(incomplete)
+                    .and_then(|pairs| {
+                        if &pairs != model {
+                            Some(pairs)
+                        } else if !open_border {
+                            sparse::staggered(pairs, &accepted, &ids, &rows)
+                        } else {
+                            None
+                        }
+                    })
+            }
+            _ => None,
+        };
         eprintln!("grid_us={}", start.elapsed().as_micros());
         let (grid, source) = grid.unzip();
         return Ok(serde_json::to_string(&(

@@ -17,6 +17,12 @@ def crops():
 
 
 def readings(folder):
+    for name, count in (("Distanze", 7), ("Brevi", 8)):
+        pdf = folder / (name + ".pdf")
+        if pdf.exists():
+            for page in range(1, count + 1):
+                for right in (1288, 1360):
+                    yield pdf, page, (78, 310, right - 78, 1120)
     partial = folder / "Parziali.pdf"
     if partial.exists():
         for page in range(1, 7):

@@ -127,3 +127,15 @@ test('allows a leading run of fragments without absorbing the next complete pair
   const groups = incompleteGroups([['West', ''], ['Bay', ''], ['', '84'], ['East', '42']]);
   expect(toggleGroup(groups, 0, 0, {}).rows).toEqual([['West Bay', '84'], ['East', '42']]);
 });
+
+test('keeps an offset pair separate through edits and a header change', () => {
+  const rows = [['', 'Value'], ['Deer', ''], ['', '256'], ['Hare', '693']];
+  const groups = incompleteGroups(rows);
+  const depths = {};
+  const pair = toggleGroup(groups, 0, 1, depths, 1);
+  expect(pair.rows[1]).toEqual(['Deer', '256']);
+  pair.rows[1]![0] = 'Edited';
+  expect(toggleGroup(groups, 0, 0, depths, 1)).toEqual({ rows, headers: 1 });
+  expect(toggleGroup(groups, 0, 1, depths, 1)).toEqual({ rows: pair.rows, headers: 0 });
+  expect(rows[1]).toEqual(['Deer', '']);
+});

@@ -3,6 +3,13 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Primo vuoto e distanze brevi
+
+[Prove e misure](docs/report/ocr-short.md). Su Distanze la griglia con
+Cervo senza valore e 256 senza nome è disponibile in 14 ritagli su 14,
+prima in due. Su Brevi 10/16, 14/16 con revisione. A pagina 8 restano
+testo e colonne. Nessuna unione automatica nella nuova proposta.
+
 ## OCR locale · Righe parziali consecutive
 
 [Revisione e misure](docs/report/ocr-partial.md). Le prime righe possono
