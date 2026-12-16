@@ -1282,6 +1282,8 @@ export interface components {
             /** @description The tools linked to the root, each as `grants tools --json` writes it. */
             tools: components["schemas"]["ToolOut"][];
         };
+        /** @enum {string} */
+        GridSource: "lines" | "slanet" | "aligned" | "sparse";
         /** @description One island — a type or a tag — and the living notes sitting in it. */
         GroupOut: {
             /** Format: int64 */
@@ -1529,6 +1531,7 @@ export interface components {
         OcrPage: {
             browser?: boolean | null;
             grid?: string[][] | null;
+            grid_source?: components["schemas"]["GridSource"] | null;
             hash: string;
             latin?: boolean | null;
             /** Format: int32 */

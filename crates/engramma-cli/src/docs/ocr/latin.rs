@@ -5,6 +5,7 @@ mod crop;
 mod db;
 mod grid;
 mod slanet;
+mod sparse;
 use super::Structure;
 use std::{io::Read, path::Path, process::ExitCode, sync::Arc};
 use tract_onnx::prelude::*;
@@ -165,7 +166,8 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
     if let Some(engine) = table {
         let start = std::time::Instant::now();
         let grid = match engine {
-            Structure::Lines => grid::recognize(img, w, h, &accepted, &texts, &ids),
+            Structure::Lines => grid::recognize(img, w, h, &accepted, &texts, &ids)
+                .map(|r| (r, super::GridSource::Lines)),
             Structure::Slanet => {
                 let bytes = super::components::structure_model(dir).context("SLANet_plus")?;
                 slanet::infer(bytes, img, w, h)?.and_then(|g| {
@@ -176,7 +178,8 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
             }
         };
         eprintln!("grid_us={}", start.elapsed().as_micros());
-        return Ok(serde_json::to_string(&(result, grid))?);
+        let (grid, source) = grid.unzip();
+        return Ok(serde_json::to_string(&(result, grid, source))?);
     }
     Ok(result)
 }

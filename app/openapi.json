@@ -4964,6 +4964,15 @@
           }
         }
       },
+      "GridSource": {
+        "type": "string",
+        "enum": [
+          "lines",
+          "slanet",
+          "aligned",
+          "sparse"
+        ]
+      },
       "GroupOut": {
         "type": "object",
         "description": "One island — a type or a tag — and the living notes sitting in it.",
@@ -5509,6 +5518,16 @@
                 "type": "string"
               }
             }
+          },
+          "grid_source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GridSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "hash": {
             "type": "string"

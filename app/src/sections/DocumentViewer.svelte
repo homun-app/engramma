@@ -18,7 +18,7 @@
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
   import GridEditor from '../components/GridEditor.svelte';
-  import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
+  import { spacingDrafts, invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
   import { browserFast } from '../lib/browserFast';
   import type { Region } from '../lib/region';
   import PdfViewer from '../components/PdfViewer.svelte';
@@ -141,6 +141,9 @@
   const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !fullPages.has(n)));
   let tableRequested = $state<components['schemas']['Structure']>();
   let headers = $state(1);
+  let alternative = $state<string[][] | null>(null);
+  let joined = $state(true);
+  let otherHeaders = $state(1);
   let useGrid = $state(true);
   let pending = $state<components['schemas']['OcrPage'][]>([]);
   let progress = $state<{ page: number; index: number; total: number } | null>(null);
@@ -166,6 +169,8 @@
   async function recognize(pages: number[], bounds?: Region, table?: components['schemas']['Structure']) {
     if (!detail || reviewing || drafts.length || processing || selecting !== !!bounds) return;
     tableRequested = table;
+    alternative = null;
+    joined = true;
     useGrid = true;
     headers = 1;
     const request = requests.begin('ocr');
@@ -183,7 +188,16 @@
           result.text = await browserFast((n, signal) => currentViewer.raster(n, signal, result.region as Region | undefined), page, request.signal);
           if (request.signal.aborted) return;
         }
-        if (result.grid) headers = suggestedHeaders(result.grid);
+        if (result.grid) {
+          headers = suggestedHeaders(result.grid);
+          useGrid = result.grid_source !== 'sparse';
+          if (!useGrid) {
+            const drafts = spacingDrafts(result.grid);
+            result.grid = drafts.joined;
+            alternative = drafts.separate;
+            otherHeaders = headers;
+          }
+        }
         pending.push(result);
       }
     } catch (error) {
@@ -209,6 +223,7 @@
     const draft = pending[0];
     if (!draft || !canAccept) return;
     const { grid, ...result } = draft;
+    delete result.grid_source;
     if (grid && useGrid) {
       result.text = gridText(grid, headers);
     }
@@ -893,7 +908,29 @@
         <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
         {#if selecting || hasOcr || kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
         {#if pending[0].grid}
-          <strong>{tableRequested === 'slanet' ? 'SLANet_plus + Latin' : t('documents.ocr.grid')}</strong>
+          {@const source = pending[0].grid_source}
+          <strong>{source === 'lines' ? t('documents.ocr.sourceLines')
+            : source === 'aligned' ? t('documents.ocr.sourceAligned')
+            : source === 'sparse' ? t('documents.ocr.sourceSparse')
+            : t('documents.ocr.sourcePlus')} · Latin</strong>
+          {#if source === 'sparse'}
+            <p class="ocr-warn">{t('documents.ocr.reviewSparse')}</p>
+            {#if useGrid && alternative}
+              <button type="button" class="button-quiet" disabled={accepting} onclick={() => {
+                if (!alternative || !pending[0]?.grid) return;
+                [pending[0].grid, alternative] = [alternative, pending[0].grid];
+                [headers, otherHeaders] = [otherHeaders, headers];
+                joined = !joined;
+              }}>{joined ? t('documents.ocr.separate') : t('documents.ocr.join')}</button>
+            {/if}
+            <ul>
+              {#each pending[0].grid as row, i (i)}
+                {#if row.some(v => !v.trim() || /\s/.test(v))}
+                  <li>{i + 1} · {row.map(v => v.trim() || '□').join(' | ')}</li>
+                {/if}
+              {/each}
+            </ul>
+          {/if}
           <label><input type="checkbox" disabled={accepting} bind:checked={useGrid} /> {t('documents.ocr.useGrid')}</label>
         {/if}
         {#if useGrid && pending[0].grid}

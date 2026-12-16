@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Show how each OCR grid was built. When line spacing suggests a possible
+  continuation in a borderless table, review joined and separate rows
+  independently. Plain text stays selected until you choose the grid.
+
 - Install, verify, repair or remove optional SLANet_plus in Local OCR settings
   without switching engines. Preview merged cells, review suggested header depth,
   remove an empty leading row and edit saved OCR grids through Edit page.

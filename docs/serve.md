@@ -355,6 +355,16 @@ one space-separated value. Check the proposed associations before saving.
 The app keeps grid and plain text edits separate while reviewing and sends
 only the selected draft on acceptance. See [examples and limits](report/ocr-multiline.md).
 
+A table preview with a grid includes `grid_source`. The values are `lines`
+(closed borders), `slanet` (model assignment), `aligned` (dense aligned
+columns) and `sparse` (line spacing). For `sparse`, a newline inside a cell
+marks one possible continuation. In the separate version, put the second
+parts on a new row and leave the other columns blank. In the joined version,
+replace each newline with a space. The app starts with plain text selected
+and keeps edits to the three versions independent. Omit both `grid` and
+`grid_source` from PUT. Only submit reviewed text. See
+[borderless examples and limitations](report/ocr-spacing.md).
+
 ## The routes, and who each is for
 
 Under `/api/v1`, every operation carries a **class**, the tag of the

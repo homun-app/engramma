@@ -83,3 +83,16 @@ export function checkInitials(rows: string[][], headers: number) {
   if (labels.filter(label => /^\p{Lu}\p{Ll}/u.test(label)).length < 2) return [];
   return labels.filter(label => /^l\p{Ll}/u.test(label));
 }
+
+// Sparse OCR uses one newline to mark a possible continuation per cell.
+// Keep both editable versions independent of the original text draft.
+export function spacingDrafts(rows: string[][]) {
+  const joined = rows.map(row => row.map(value => value.replaceAll('\n', ' ')));
+  const separate = rows.flatMap(row => {
+    const parts = row.map(value => value.split('\n'));
+    const first = parts.map(values => values[0] ?? '');
+    const next = parts.map(values => values[1] ?? '');
+    return next.some(Boolean) ? [first, next] : [first];
+  });
+  return { joined, separate };
+}

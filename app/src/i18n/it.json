@@ -1,5 +1,12 @@
 {
-  "documents.ocr.useGrid": "Usa la griglia. Deseleziona per correggere e salvare solo il testo.",
+  "documents.ocr.separate": "Mantieni le righe separate",
+  "documents.ocr.join": "Unisci le righe vicine",
+  "documents.ocr.sourceLines": "Griglia dai bordi visibili",
+  "documents.ocr.sourcePlus": "Griglia stimata da SLANet_plus",
+  "documents.ocr.sourceAligned": "Griglia dalle colonne allineate. Verifica se manca un’intestazione vuota.",
+  "documents.ocr.sourceSparse": "Griglia proposta dalle distanze tra le righe",
+  "documents.ocr.reviewSparse": "Controlla le parole unite e i vuoti (□) sull’originale. Una seconda linea potrebbe essere una voce separata.",
+  "documents.ocr.useGrid": "Usa la griglia. Se la casella è vuota, salvi solo il testo.",
   "documents.ocr.initials": "Controlla «{labels}» sull’originale. Una elle minuscola potrebbe essere una i maiuscola.",
   "documents.ocr.original.one": "{n} possibile scansione nell’originale",
   "documents.ocr.original.other": "{n} possibili scansioni nell’originale",

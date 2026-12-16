@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pinned SLANet_plus ONNX export. Decode token IDs, never interpret HTML.
+use super::super::GridSource;
 use super::{crop, db::Quad};
 use anyhow::{Context, Result, ensure};
 use rten_tensor::{AsView, Tensor};
@@ -158,18 +159,35 @@ impl Grid {
         order: &[usize],
         lines: &[usize],
         ruled: impl FnOnce() -> Option<Vec<Vec<String>>>,
-    ) -> Option<Vec<Vec<String>>> {
+    ) -> Option<(Vec<Vec<String>>, GridSource)> {
         let width = self.rows[0].len();
         let assigned = self.assign(boxes, texts, order, lines);
         // An empty spanning heading can be a model artifact on borderless tables.
         if let Some(rows) = &assigned
             && !(rows[0][0].is_empty() && rows[0][1..].iter().all(|v| v == "←"))
         {
-            return assigned;
+            if rows.iter().flatten().any(String::is_empty)
+                && let Some(proposal) =
+                    super::sparse::recover(width, boxes, texts, order, lines, Some(rows))
+            {
+                return Some(match ruled() {
+                    Some(grid) => (grid, GridSource::Lines),
+                    None => (proposal, GridSource::Sparse),
+                });
+            }
+            return assigned.map(|r| (r, GridSource::Slanet));
         }
         ruled()
-            .or_else(|| super::aligned::recover(width, boxes, texts, order, lines))
-            .or(assigned)
+            .map(|r| (r, GridSource::Lines))
+            .or_else(|| {
+                super::aligned::recover(width, boxes, texts, order, lines)
+                    .map(|r| (r, GridSource::Aligned))
+            })
+            .or_else(|| assigned.map(|r| (r, GridSource::Slanet)))
+            .or_else(|| {
+                super::sparse::recover(width, boxes, texts, order, lines, None)
+                    .map(|r| (r, GridSource::Sparse))
+            })
     }
 
     fn assign(

@@ -22,6 +22,15 @@ pub(crate) enum Structure {
     Lines,
     Slanet,
 }
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum GridSource {
+    Lines,
+    Slanet,
+    Aligned,
+    Sparse,
+}
+
 struct Latin {
     table: Option<Structure>,
     dir: PathBuf,

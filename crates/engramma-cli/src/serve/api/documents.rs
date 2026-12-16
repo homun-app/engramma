@@ -1323,6 +1323,8 @@ struct OcrRequest {
 struct OcrPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     grid: Option<Vec<Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid_source: Option<crate::docs::ocr::GridSource>,
     /// Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1.
     #[serde(skip_serializing_if = "Option::is_none")]
     region: Option<[f64; 4]>,
@@ -1398,13 +1400,14 @@ async fn ocr_preview(
                 &cancel,
             )?
         };
-        let (text, grid) = if body.table.is_some() {
+        let (text, grid, grid_source) = if body.table.is_some() {
             serde_json::from_str(&text)
                 .map_err(|_| ApiError::bad_request("Invalid table response"))?
         } else {
-            (text, None)
+            (text, None, None)
         };
         Ok(OcrPage {
+            grid_source,
             grid,
             region: source.region,
             browser: browser.then_some(true),
@@ -1438,7 +1441,7 @@ async fn ocr_accept(
     Params(path): Params<DocIdPath>,
     Json(body): Json<OcrPage>,
 ) -> Result<Response, ApiError> {
-    if body.grid.is_some() {
+    if body.grid.is_some() || body.grid_source.is_some() {
         return Err(ApiError::bad_request(
             "Submit reviewed table text without the preview grid",
         ));

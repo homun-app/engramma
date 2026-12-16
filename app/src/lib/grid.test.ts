@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'vitest';
-import { checkInitials, emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
+import { spacingDrafts, checkInitials, emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
 
 test('preserves empty slots, span directions, pipes and header depth', () => {
   const rows = [['A|B', '←'], ['C', ''], ['↑', '009']];
@@ -35,4 +35,14 @@ test('flags ambiguous initials only among capitalized body labels', () => {
   expect(checkInitials(rows, 2)).toEqual([]);
   rows[2] = ['Iodio'];
   expect(checkInitials(rows, 1)).toEqual([]);
+});
+
+test('keeps independent interpretations of close lines and preserves blank columns', () => {
+  const original = [['Porto\nSanto', 'Sala\nverde', '159'], ['Aceri', '', '']];
+  const { joined, separate } = spacingDrafts(original);
+  expect(joined[0]).toEqual(['Porto Santo', 'Sala verde', '159']);
+  expect(separate[1]).toEqual(['Santo', 'verde', '']);
+  separate[0]![0] = 'Nord';
+  expect(joined[0]![0]).toBe('Porto Santo');
+  expect(original[0]![0]).toBe('Porto\nSanto');
 });

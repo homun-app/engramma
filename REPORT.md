@@ -3,6 +3,15 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Righe senza bordi
+
+16 dicembre 2026, da 0851715. [Fase 8](docs/report/ocr-spacing.md).
+Multilinea p. 3 recupera Trasporto locale, 892 e il vuoto di Verifica.
+Provenienza in anteprima. Con distanze ambigue si parte dal testo e si
+possono confrontare due griglie indipendenti. Turni richiede una scelta
+diversa sulle due pagine a parità di distanze. Unioni 9/9 e 35/35 nei
+tre margini, Porti 4/4. Nessuna modifica ai dati già indicizzati.
+
 ## OCR locale · Celle multilinea e assegnazione
 
 16 dicembre 2026, da 099b230. [Fase 7](docs/report/ocr-multiline.md).
