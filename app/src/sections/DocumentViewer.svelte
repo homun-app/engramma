@@ -17,7 +17,7 @@
   import Markdown from '../components/Markdown.svelte';
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
-  import { invoiceRows, invoiceText } from '../lib/invoice';
+  import { invoiceRows, invoiceText, gridText, readGrid } from '../lib/invoice';
   import { browserFast } from '../lib/browserFast';
   import type { Region } from '../lib/region';
   import PdfViewer from '../components/PdfViewer.svelte';
@@ -138,6 +138,8 @@
     region = null;
   }
   const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !fullPages.has(n)));
+  let tableRequested = $state<components['schemas']['Structure']>();
+  let headers = $state(1);
   let pending = $state<components['schemas']['OcrPage'][]>([]);
   let progress = $state<{ page: number; index: number; total: number } | null>(null);
   let accepting = $state(false);
@@ -159,8 +161,10 @@
     processError = processMessage = '';
   }
 
-  async function recognize(pages: number[], bounds?: Region) {
+  async function recognize(pages: number[], bounds?: Region, table?: components['schemas']['Structure']) {
     if (!detail || reviewing || drafts.length || processing || selecting !== !!bounds) return;
+    tableRequested = table;
+    headers = 1;
     const request = requests.begin('ocr');
     const hash = detail.document.hash;
     processError = processMessage = '';
@@ -168,7 +172,7 @@
       for (const [i, page] of pages.entries()) {
         progress = { page, index: i + 1, total: pages.length };
         showScan(page);
-        const result = await api.send('POST', ocrPath, { page, hash, ...(bounds ? {region: bounds} : {}) }, { signal: request.signal, timeoutMs: 135000, unreachable: false });
+        const result = await api.send('POST', ocrPath, { page, hash, ...(table ? { table } : {}), ...(bounds ? {region: bounds} : {}) }, { signal: request.signal, timeoutMs: 135000, unreachable: false });
         if (request.signal.aborted) return;
         if (result.browser) {
           const currentViewer = viewer;
@@ -193,8 +197,17 @@
     if (pending[0]) showScan(pending[0].page);
   }
 
+  const canAccept = $derived(pending[0]?.grid
+    ? pending[0].grid.flat().some(v => v.trim() && !['←', '↑'].includes(v.trim()))
+    : !!pending[0]?.text.trim());
+
   async function acceptScan() {
-    const result = pending[0];
+    const draft = pending[0];
+    if (!draft || !canAccept) return;
+    const { grid, ...result } = draft;
+    if (grid) {
+      result.text = gridText(grid, headers);
+    }
     if (!result?.text.trim() || accepting || progress) return;
     const request = requests.begin('ocr');
     accepting = true;
@@ -867,12 +880,25 @@
         <div class="mode-bar">
           <h3>{t('documents.ocr.review', { n: pending[0].page })}</h3>
           <button type="button" class="button-quiet" disabled={accepting} onclick={nextScan}>{selecting ? t('documents.ocr.retry') : t('documents.ocr.discard')}</button>
-          <button type="button" class="button" disabled={accepting || !pending[0].text.trim()} onclick={acceptScan}>{t('documents.ocr.accept')}</button>
+          <button type="button" class="button" disabled={accepting || !canAccept} onclick={acceptScan}>{t('documents.ocr.accept')}</button>
         </div>
         <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
         {#if selecting || hasOcr || kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
+        {#if pending[0].grid}
+          <label>{tableRequested === 'slanet' ? 'SLANet_plus' : t('documents.ocr.grid')} · {t('documents.ocr.headers')}
+            <select bind:value={headers} disabled={accepting}>
+              {#each pending[0].grid.keys() as n (n)}<option value={n}>{n}</option>{/each}
+            </select>
+          </label>
+          <p>{t('documents.ocr.spans')}</p>
+          <InvoiceTable rows={pending[0].grid} {headers} editing={!accepting}
+            change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
+          <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>
+        {:else}
+        {#if tableRequested}<p class="ocr-warn">{t('documents.ocr.noGrid')}</p>{/if}
         <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.text')}
           placeholder={t('documents.ocr.empty')} bind:value={pending[0].text}></textarea>
+        {/if}
         {#if pending.length > 1}
           <button type="button" class="button-quiet" disabled={accepting} onclick={cancelOcr}>{t('documents.ocr.stop', { n: pending.length })}</button>
         {/if}
@@ -881,6 +907,8 @@
         <p>{t('documents.ocr.guide')}</p>
         <div class="mode-bar">
           <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region)}>{t('documents.ocr.readRegion')}</button>
+          <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region, 'lines')}>{t('documents.ocr.grid')}</button>
+          <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region, 'slanet')}>SLANet_plus (Latin)</button>
           <button type="button" class="button-quiet" onclick={closeSelection}>{t('action.cancel')}</button>
         </div>
       {:else if drafts.length}
@@ -961,7 +989,12 @@
                   {#if !isEditing}
                     <div class="passage-body" dir="auto">
                       {#if passage.anchor?.primary.locator?.startsWith('ocr:')}
-                        <span class="ocr-text">{passage.text}</span>
+                        {@const grid = passage.anchor.primary.bbox ? readGrid(passage.text) : null}
+                        {#if grid}
+                          <InvoiceTable rows={grid.rows} headers={grid.headers} />
+                        {:else}
+                          <span class="ocr-text">{passage.text}</span>
+                        {/if}
                       {:else if rows}
                         <InvoiceTable {rows} />
                       {:else if field}

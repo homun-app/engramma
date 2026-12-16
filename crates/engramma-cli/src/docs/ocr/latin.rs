@@ -2,6 +2,9 @@
 //! One CPU worker per page. Only parse verified in-memory model bytes.
 mod crop;
 mod db;
+mod grid;
+mod slanet;
+use super::Structure;
 use std::{io::Read, path::Path, process::ExitCode, sync::Arc};
 use tract_onnx::prelude::*;
 type Shape = [usize; 4];
@@ -96,7 +99,7 @@ impl Plan {
 
 use super::pgm;
 
-fn read_page(dir: &Path, bytes: &[u8]) -> TractResult<String> {
+fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<String> {
     let (w, h, img) = pgm(bytes)?;
     let dim =
         |n: usize| ((30. * n as f64 / w.max(h) as f64).round_ties_even() as usize).max(1) * 32;
@@ -151,12 +154,24 @@ fn read_page(dir: &Path, bytes: &[u8]) -> TractResult<String> {
     });
     let mut last = None;
     let mut result = String::new();
-    for i in ids {
+    for &i in &ids {
         if !result.is_empty() {
             result.push(if last == Some(rows[i]) { ' ' } else { '\n' });
         }
         result.push_str(texts[i].trim());
         last = Some(rows[i]);
+    }
+    if let Some(engine) = table {
+        let start = std::time::Instant::now();
+        let grid = match engine {
+            Structure::Lines => grid::recognize(img, w, h, &accepted, &texts, &ids),
+            Structure::Slanet => {
+                let bytes = super::components::structure_model(dir).context("SLANet_plus")?;
+                slanet::infer(bytes, img, w, h)?.and_then(|g| g.assign(&accepted, &texts, &ids))
+            }
+        };
+        eprintln!("grid_us={}", start.elapsed().as_micros());
+        return Ok(serde_json::to_string(&(result, grid))?);
     }
     Ok(result)
 }
@@ -167,7 +182,15 @@ fn worker() -> TractResult<String> {
     std::fs::File::open(args.next().context("page")?)?
         .take(4_411_000)
         .read_to_end(&mut data)?;
-    read_page(Path::new(&dir), &data)
+    read_page(
+        Path::new(&dir),
+        &data,
+        match args.next().as_deref().and_then(|x| x.to_str()) {
+            Some("--grid") => Some(Structure::Lines),
+            Some("--slanet") => Some(Structure::Slanet),
+            _ => None,
+        },
+    )
 }
 pub(crate) fn child() -> ExitCode {
     match worker() {

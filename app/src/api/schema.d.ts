@@ -1528,6 +1528,7 @@ export interface components {
         OcrAction: "verify" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
         OcrPage: {
             browser?: boolean | null;
+            grid?: string[][] | null;
             hash: string;
             latin?: boolean | null;
             /** Format: int32 */
@@ -1542,6 +1543,7 @@ export interface components {
             page: number;
             /** @description Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1. */
             region?: number[] | null;
+            table?: components["schemas"]["Structure"] | null;
         };
         OcrSetup: {
             action: components["schemas"]["OcrAction"];
@@ -1926,6 +1928,8 @@ export interface components {
             /** @description `cli` or `file`: how connect writes this client. */
             via: string;
         };
+        /** @enum {string} */
+        Structure: "lines" | "slanet";
         /**
          * @description v0.7.1: one shared cell as `sync status --json` prints it — the head,
          *     the stable frontier, what is pending, the epoch, and what still holds

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Optional local table recognition for selected PDF regions with Latin. Choose
+  ruled lines or a separately provisioned SLANet_plus model, review cells,
+  spans and header rows, then search the accepted values with a region citation.
+
 - Select a table on a PDF page, adjust its bounds and review its text
   with local Fast or Latin. Search results highlight the accepted region.
   Cell structure is not inferred.

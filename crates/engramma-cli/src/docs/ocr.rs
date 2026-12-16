@@ -16,7 +16,14 @@ pub(super) const MAX_TEXT: usize = 128 * 1024;
 
 pub(crate) mod latin;
 
+#[derive(Clone, Copy, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Structure {
+    Lines,
+    Slanet,
+}
 struct Latin {
+    table: Option<Structure>,
     dir: PathBuf,
 }
 impl Recognizer for Latin {
@@ -25,7 +32,14 @@ impl Recognizer for Latin {
         cmd.arg("--latin-child")
             .arg(&self.dir)
             .arg(image)
-            .env("RAYON_NUM_THREADS", "1");
+            .env("RAYON_NUM_THREADS", "1")
+            .env("RTEN_NUM_THREADS", "1");
+        if let Some(engine) = self.table {
+            cmd.arg(match engine {
+                Structure::Lines => "--grid",
+                Structure::Slanet => "--slanet",
+            });
+        }
         run(cmd, cancel)
     }
 }
@@ -127,6 +141,7 @@ fn run(mut cmd: Command, cancel: &CancellationToken) -> Result<String, CliError>
 pub(crate) fn preview(
     root: &Path,
     latin: bool,
+    table: Option<Structure>,
     pdf: &Path,
     page: u32,
     region: Option<[f64; 4]>,
@@ -138,6 +153,7 @@ pub(crate) fn preview(
     if latin {
         return recognize_page(
             &Latin {
+                table,
                 dir: components::directory(root)?,
             },
             pdf,
@@ -260,7 +276,16 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let pdf =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../engramma-docs/tests/ocr/scansione.pdf");
-        let text = preview(home.path(), false, &pdf, 1, None, &CancellationToken::new()).unwrap();
+        let text = preview(
+            home.path(),
+            false,
+            None,
+            &pdf,
+            1,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap();
         assert!(text.contains("NUVOLA742") && text.contains("13,90"));
     }
 

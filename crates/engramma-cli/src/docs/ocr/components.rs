@@ -49,6 +49,15 @@ const LATIN: [Asset; 2] = [
         url: "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
     },
 ];
+pub(crate) fn structure_model(dir: &Path) -> Option<Vec<u8>> {
+    Asset {
+        name: "sla.onnx",
+        size: 7782138,
+        sha: "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da",
+        url: "",
+    }
+    .read(dir)
+}
 pub(super) fn latin_model(dir: &Path, recognition: bool) -> Option<Vec<u8>> {
     LATIN[usize::from(recognition)].read(dir)
 }
@@ -253,7 +262,7 @@ fn available(name: &str) -> bool {
         .any(|p| test(&p.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))))
 }
 
-pub(super) fn directory(root: &Path) -> Result<std::path::PathBuf, CliError> {
+pub(crate) fn directory(root: &Path) -> Result<std::path::PathBuf, CliError> {
     let dir = root.join("ocr-fast-v1");
     if dir.is_symlink() {
         return Err(CliError::usage("Invalid OCR directory"));

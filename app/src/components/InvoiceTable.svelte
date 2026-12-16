@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
   import { t } from '../i18n';
-  let { rows, editing = false, change }: {
+  let { rows, editing = false, headers = 1, change }: {
     rows: string[][];
     editing?: boolean;
+    headers?: number;
     change?: (row: number, col: number, value: string) => void;
   } = $props();
 </script>
@@ -19,16 +20,20 @@
 
 <div class="table-scroll">
   <table>
-    <thead><tr>
-      {#each rows[0] ?? [] as value, c (c)}
-        <th scope="col">{@render cell(value, 0, c)}</th>
-      {/each}
-    </tr></thead>
-    <tbody>
-      {#each rows.slice(1) as row, r (r)}
+    <thead>
+      {#each rows.slice(0, headers) as row, r (r)}
         <tr>
           {#each row as value, c (c)}
-            <td class:number={/\d/.test(value) && !/[a-z]{4}/i.test(value)}>{@render cell(value, r + 1, c)}</td>
+            <th scope="col">{@render cell(value, r, c)}</th>
+          {/each}
+        </tr>
+      {/each}
+    </thead>
+    <tbody>
+      {#each rows.slice(headers) as row, r (r)}
+        <tr>
+          {#each row as value, c (c)}
+            <td class:number={/\d/.test(value) && !/[a-z]{4}/i.test(value)}>{@render cell(value, r + headers, c)}</td>
           {/each}
         </tr>
       {/each}

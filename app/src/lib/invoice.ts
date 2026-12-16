@@ -27,3 +27,21 @@ export function invoiceText(rows: string[][]): string {
   lines.splice(1, 0, '| ' + rows[0]!.map(() => '---').join(' | ') + ' |');
   return lines.join('\n');
 }
+
+// OCR stores the separator after the reviewed header rows (zero is valid).
+export function gridText(rows: string[][], headers: number): string {
+  const lines = invoiceText(rows).split('\n');
+  const [separator] = lines.splice(1, 1);
+  lines.splice(headers, 0, separator!);
+  return lines.join('\n');
+}
+
+export function readGrid(text: string) {
+  const lines = text.split('\n');
+  const headers = lines.findIndex(line => /^\|(?: --- \|){2,}$/.test(line));
+  if (headers < 0 || headers >= lines.length - 1) return null;
+  const [separator] = lines.splice(headers, 1);
+  lines.splice(1, 0, separator!);
+  const rows = invoiceRows(lines.join('\n'));
+  return rows && gridText(rows, headers) === text ? { rows, headers } : null;
+}

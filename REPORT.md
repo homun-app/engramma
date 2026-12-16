@@ -3,6 +3,14 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Struttura delle tabelle
+
+16 dicembre 2026, da 612c3b8. [Integrazione e verifiche](docs/report/ocr-structure.md).
+Due percorsi facoltativi per Latin in Rust, separatori e SLANet_plus con RTen.
+Celle editabili, unioni semplici, intestazioni a scelta e ricerca con citazione
+del rettangolo. Fast e testo semplice restano disponibili. Pesi SLANet_plus
+da predisporre localmente. Restano aperti distribuzione, qualità e minimi.
+
 ## OCR locale · Selezione di tabelle
 
 16 dicembre 2026, da 62906bf. [Percorso, coordinate e costi](docs/report/ocr-selection.md).

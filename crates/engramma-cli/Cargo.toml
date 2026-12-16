@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 tract-onnx.workspace = true
+rten = "=0.28.0"
+rten-tensor = "=0.28.0"
 engramma-embed.workspace = true
 engramma-core.workspace = true
 engramma-docs.workspace = true

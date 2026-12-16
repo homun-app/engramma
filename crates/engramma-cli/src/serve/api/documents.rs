@@ -1309,6 +1309,8 @@ mod tests {
 #[derive(serde::Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct OcrRequest {
+    #[serde(default)]
+    table: Option<crate::docs::ocr::Structure>,
     /// Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1.
     #[serde(skip_serializing_if = "Option::is_none")]
     region: Option<[f64; 4]>,
@@ -1319,6 +1321,8 @@ struct OcrRequest {
 #[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct OcrPage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid: Option<Vec<Vec<String>>>,
     /// Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1.
     #[serde(skip_serializing_if = "Option::is_none")]
     region: Option<[f64; 4]>,
@@ -1369,19 +1373,39 @@ async fn ocr_preview(
         let mode = components::selected(&root)?;
         let browser = mode == "browser";
         let latin = mode == "latin";
+        if body.table.is_some() && (!latin || source.region.is_none()) {
+            return Err(ApiError::bad_request(
+                "Table recognition requires Latin and a selection",
+            ));
+        }
+        if matches!(body.table, Some(crate::docs::ocr::Structure::Slanet))
+            && components::structure_model(&components::directory(&root)?).is_none()
+        {
+            return Err(ApiError::bad_request(
+                "Missing or damaged SLANet_plus (ocr-fast-v1/sla.onnx)",
+            ));
+        }
         let text = if browser {
             String::new()
         } else {
             crate::docs::ocr::preview(
                 &root,
                 latin,
+                body.table,
                 &source.path,
                 body.page,
                 source.region,
                 &cancel,
             )?
         };
+        let (text, grid) = if body.table.is_some() {
+            serde_json::from_str(&text)
+                .map_err(|_| ApiError::bad_request("Invalid table response"))?
+        } else {
+            (text, None)
+        };
         Ok(OcrPage {
+            grid,
             region: source.region,
             browser: browser.then_some(true),
             latin: latin.then_some(true),
@@ -1414,6 +1438,11 @@ async fn ocr_accept(
     Params(path): Params<DocIdPath>,
     Json(body): Json<OcrPage>,
 ) -> Result<Response, ApiError> {
+    if body.grid.is_some() {
+        return Err(ApiError::bad_request(
+            "Submit reviewed table text without the preview grid",
+        ));
+    }
     let root = state.root.clone();
     let cell = the_cell.cell.clone();
     let name = the_cell.name.clone();
