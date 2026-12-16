@@ -359,12 +359,12 @@ fn docs_add_docx_creates_document_and_passages_once_and_deduplicates() {
 }
 
 #[test]
-fn docs_add_pdf_reports_ocr_pages_and_url_saves_html_snapshot() {
+fn docs_add_pdf_skips_vector_pages_and_url_saves_html_snapshot() {
     let dir = common::test_dir();
     let root = dir.path().join("root");
     let home = dir.path().join("home");
 
-    // PDF with 1 text page and 2 image-only pages needing OCR.
+    // PDF with 1 text page and 2 vector graphics.
     let pdf = dir.path().join("handbook.pdf");
     fs::write(
         &pdf,
@@ -383,10 +383,7 @@ fn docs_add_pdf_reports_ocr_pages_and_url_saves_html_snapshot() {
     assert!(out.contains("created documents cell: docs"), "{out}");
     assert!(out.contains("Orion Manual"), "{out}");
     assert!(out.contains("3 pages"), "{out}");
-    assert!(
-        out.contains("2 pages need OCR: coming in a later release"),
-        "{out}"
-    );
+    assert!(!out.contains("OCR"), "{out}");
 
     // Local HTTP URL snapshot (never external network).
     let html = "<!doctype html><html lang=\"en\"><head><title>Gaia Field Notes</title></head>\
@@ -802,4 +799,17 @@ fn docs_fix_and_rename_cli_text_file_stdin_json_show_and_multilingual_search() {
         fs::read(blob_path(&root, &en_hash)).unwrap(/* t */),
         blob_before
     );
+}
+
+#[test]
+fn docs_add_reports_scan_and_footer_but_skips_blank() {
+    let dir = common::test_dir();
+    let root = dir.path().join("root");
+    let home = dir.path().join("home");
+    let pdf = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../engramma-docs/tests/ocr/misto.pdf"
+    );
+    let out = run_ok(&root, &home, &["docs", "add", "--no-embed", pdf]);
+    assert!(out.contains("OCR candidates: 2, 4"), "{out}");
 }

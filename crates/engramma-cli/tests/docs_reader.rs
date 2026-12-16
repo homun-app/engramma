@@ -138,7 +138,7 @@ fn read_child_is_hidden_from_help_and_emits_valid_read_document_json() {
     );
     let doc: ReadDocument =
         serde_json::from_slice(&out.stdout).expect(/* t */ "valid ReadDocument JSON");
-    assert_eq!(doc.reader, "pdf-text@4");
+    assert_eq!(doc.reader, "pdf-text@5");
     assert_eq!(doc.title.as_deref(), Some("Orion Brief"));
     assert_eq!(doc.pages, Some(2));
     assert_eq!(doc.pages_without_text, vec![2]);

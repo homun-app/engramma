@@ -139,14 +139,15 @@ fn print_add_outcome(o: &AddOutcome, cell_name: &str) {
         "added: {} ({short}) — {pages_part}{} {passages_word}",
         o.title, o.passages
     );
-    let ocr_n = o.pages_without_text.len();
-    if ocr_n > 0 {
-        let verb = if ocr_n == 1 {
-            "page needs"
-        } else {
-            "pages need"
-        };
-        println!("  {ocr_n} {verb} OCR: coming in a later release");
+    let candidates: Vec<_> = o
+        .page_kinds
+        .iter()
+        .enumerate()
+        .filter(|(_, kind)| kind.suggests_ocr())
+        .map(|(i, _)| (i + 1).to_string())
+        .collect();
+    if !candidates.is_empty() {
+        println!("  OCR candidates: {}", candidates.join(", "));
     }
 }
 
@@ -250,15 +251,6 @@ pub(crate) fn run_show(cli: &Cli, id: &str) -> Result<(), CliError> {
     println!("  added: {} ({})", d.created_at, d.added_from);
     if !d.original_present {
         println!("  original: original not on this device");
-    }
-    if !d.pages_without_text.is_empty() {
-        let ocr_n = d.pages_without_text.len();
-        let verb = if ocr_n == 1 {
-            "page needs"
-        } else {
-            "pages need"
-        };
-        println!("  {ocr_n} {verb} OCR: coming in a later release");
     }
     if !detail.summary.is_empty() {
         println!();

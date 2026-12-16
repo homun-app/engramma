@@ -242,6 +242,7 @@ pub struct AddOutcome {
     pub pages: Option<u32>,
     pub passages: usize,
     pub pages_without_text: Vec<u32>,
+    pub page_kinds: Vec<engramma_docs::PageKind>,
     pub reader: String,
     pub added_from: String,
     pub duplicate: bool,
@@ -430,10 +431,18 @@ fn ingest_from_disk(
         pages: read_doc.pages,
         passages: passage_count,
         pages_without_text: read_doc.pages_without_text,
+        page_kinds: read_doc.page_kinds,
         reader: read_doc.reader,
         added_from: added_from.to_string(),
         duplicate: false,
     })
+}
+
+fn page_kinds(note: &Note) -> Vec<engramma_docs::PageKind> {
+    engramma_core::docs::extension(note, "x-pdf-page-kinds")
+        .and_then(YamlValue::as_str)
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default()
 }
 
 fn duplicate_outcome(cell: &Cell, existing: &Note, hash: &str) -> AddOutcome {
@@ -459,6 +468,7 @@ fn duplicate_outcome(cell: &Cell, existing: &Note, hash: &str) -> AddOutcome {
         pages: blob.and_then(|b| b.pages),
         passages,
         pages_without_text: parse_pages_without_text(existing),
+        page_kinds: page_kinds(existing),
         reader: parse_reader(existing).unwrap_or_default(),
         added_from: parse_added_from(existing).unwrap_or_else(|| "file".to_string()),
         duplicate: true,
@@ -537,7 +547,12 @@ pub(crate) fn reprocess(
     let mut revised = doc.clone();
     revised.body = generated.body;
     revised.lang = generated.lang;
-    let derived = |k: &str| matches!(k, "x-reader" | "x-pages-without-text" | "x-blob");
+    let derived = |k: &str| {
+        matches!(
+            k,
+            "x-pdf-page-kinds" | "x-reader" | "x-pages-without-text" | "x-blob"
+        )
+    };
     revised.extensions.retain(|(k, _)| !derived(k));
     revised
         .extensions
@@ -625,6 +640,11 @@ fn build_document_and_passages(
         ));
     }
 
+    if !read_doc.page_kinds.is_empty() {
+        let kinds = serde_json::to_string(&read_doc.page_kinds)
+            .map_err(|e| CliError::internal(e.to_string()))?;
+        doc_ext.push(("x-pdf-page-kinds".into(), YamlValue::Str(kinds)));
+    }
     let summary_body = build_document_summary(read_doc, drafts);
     let doc_note = Note {
         id: doc_id,
@@ -724,13 +744,15 @@ fn build_document_summary(read_doc: &ReadDocument, drafts: &[PassageDraft]) -> S
     if !sections.is_empty() {
         lines.push(format!("Sections: {}", sections.join(", ")));
     }
-    if !read_doc.pages_without_text.is_empty() {
-        let nums: Vec<String> = read_doc
-            .pages_without_text
-            .iter()
-            .map(u32::to_string)
-            .collect();
-        lines.push(format!("Pages needing OCR: {}", nums.join(", ")));
+    let nums: Vec<_> = read_doc
+        .page_kinds
+        .iter()
+        .enumerate()
+        .filter(|(_, kind)| kind.suggests_ocr())
+        .map(|(i, _)| (i + 1).to_string())
+        .collect();
+    if !nums.is_empty() {
+        lines.push(format!("OCR candidates: {}", nums.join(", ")));
     }
     let mut out = lines.join("\n");
     out.push('\n');
@@ -891,6 +913,7 @@ pub struct DocumentSummary {
     pub reader: String,
     pub added_from: String,
     pub pages_without_text: Vec<u32>,
+    pub page_kinds: Vec<engramma_docs::PageKind>,
     pub original_present: bool,
 }
 
@@ -1001,6 +1024,7 @@ fn document_summary(root: &Path, doc: &Note, passages: usize) -> DocumentSummary
         reader: parse_reader(doc).unwrap_or_default(),
         added_from: parse_added_from(doc).unwrap_or_else(|| "file".to_string()),
         pages_without_text: parse_pages_without_text(doc),
+        page_kinds: page_kinds(doc),
         original_present,
     }
 }

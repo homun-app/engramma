@@ -92,6 +92,25 @@ pub struct Block {
     pub section: Option<String>,
 }
 
+/// Structural evidence from the original PDF, independent of edited passages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PageKind {
+    Digital,
+    Scan,
+    Marginal,
+    Blank,
+    Graphic,
+}
+
+impl PageKind {
+    /// Large raster with absent or peripheral text. The image may also be a photo.
+    #[must_use]
+    pub fn suggests_ocr(self) -> bool {
+        matches!(self, Self::Scan | Self::Marginal)
+    }
+}
+
 /// Complete result of reading one document file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadDocument {
@@ -103,8 +122,11 @@ pub struct ReadDocument {
     pub pages: Option<u32>,
     /// Extracted blocks in reading order.
     pub blocks: Vec<Block>,
-    /// 1-based PDF pages with no text layer (candidates for stage-2 OCR).
+    /// 1-based PDF pages with no text layer.
     pub pages_without_text: Vec<u32>,
+    /// One assessment per PDF page, in order. Empty for other formats and old readers.
+    #[serde(default)]
+    pub page_kinds: Vec<PageKind>,
     /// Reader identifier and version (e.g. `"pdf-text@1"`, `"docx@1"`).
     pub reader: String,
 }

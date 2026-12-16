@@ -4176,6 +4176,7 @@
           "size",
           "passages",
           "pages_without_text",
+          "page_kinds",
           "reader",
           "added_from",
           "duplicate"
@@ -4211,6 +4212,13 @@
           },
           "mime": {
             "type": "string"
+          },
+          "page_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable."
           },
           "pages": {
             "type": [
@@ -4361,6 +4369,7 @@
           "reader",
           "added_from",
           "pages_without_text",
+          "page_kinds",
           "original_present"
         ],
         "properties": {
@@ -4395,6 +4404,13 @@
             "type": "boolean",
             "description": "Whether the original blob is stored on this device."
           },
+          "page_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable."
+          },
           "pages": {
             "type": [
               "integer",
@@ -4410,7 +4426,7 @@
               "format": "int32",
               "minimum": 0
             },
-            "description": "1-based page numbers without a text layer (waiting for OCR in stage 2)."
+            "description": "1-based page numbers without a text layer."
           },
           "passages": {
             "type": "integer",

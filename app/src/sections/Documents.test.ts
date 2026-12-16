@@ -48,6 +48,7 @@ describe('the Documents section', () => {
               reader: 'pdf-text@1',
               added_from: 'file',
               pages_without_text: [5, 6],
+              page_kinds: ['digital', 'digital', 'digital', 'marginal', 'scan', 'blank'],
               original_present: true,
             },
             {
@@ -79,7 +80,7 @@ describe('the Documents section', () => {
     expect(pdfLink.getAttribute('title')).toBe('Orion Contract.pdf');
     const pdfChip = screen.getByText('PDF');
     expect(pdfChip.classList.contains('doc-kind')).toBe(true);
-    expect(screen.getByText('2 pages need OCR (coming in a later release)')).toBeTruthy();
+    expect(screen.getByText('2 possible scans for OCR')).toBeTruthy();
 
     const docxLink = screen.getByRole('link', { name: 'Gaia Notes.docx' });
     expect(docxLink.getAttribute('href')).toBe(`/documents/${doc2}`);
@@ -157,6 +158,7 @@ describe('the Documents section', () => {
               pages: 4,
               passages: 7,
               pages_without_text: [4],
+              page_kinds: ['digital', 'digital', 'digital', 'scan'],
               reader: 'pdf-text@1',
               added_from: 'file',
               duplicate: false,
@@ -210,7 +212,7 @@ describe('the Documents section', () => {
 
     await waitFor(() => expect(receivedFiles).toEqual(['report.pdf']));
     expect(
-      await screen.findByText(/4 pages · 7 passages · 1 page needs OCR/),
+      await screen.findByText(/4 pages · 7 passages · 1 possible scan for OCR/),
     ).toBeTruthy();
 
     // Paste a URL and submit.

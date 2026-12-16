@@ -145,6 +145,7 @@ describe('the Document Viewer', () => {
             reader: 'pdf-text@1',
             added_from: 'file',
             pages_without_text: [],
+            page_kinds: ['digital', 'marginal'],
             original_present: true,
           },
           summary: 'Pages: 2\nPassages: 3',
@@ -269,6 +270,11 @@ describe('the Document Viewer', () => {
     expect(sheet.dataset.zoom).toBe('100');
     expect(fitBtn.getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector('.pdf-viewer [style]')).toBeNull();
+
+    expect(screen.getByText(/Extractable digital text/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(screen.getByText(/sparse text only in the margins/)).toBeTruthy();
   });
 
   it('shows a download link for non-PDF documents and executes Forget with CLI-style preview', async () => {

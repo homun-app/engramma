@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Review possible scans in the PDF viewer. Jump to each candidate and see
+  why OCR might help, including pages with just a digital footer. Reprocess
+  earlier imports without manual corrections to get the assessment. This
+  step does not run OCR.
+
 ## [0.7.7-beta.4] - 2026-12-15
 
 ### Added

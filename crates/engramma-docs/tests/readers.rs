@@ -203,7 +203,7 @@ BT /F1 11 Tf 72 680 Td (Either party may terminate with thirty days notice.) Tj 
 
     assert_eq!(detect_mime(&path).unwrap(/* t */), MIME_PDF);
     let doc = read(&path, MIME_PDF).unwrap(/* t */);
-    assert_eq!(doc.reader, "pdf-text@4");
+    assert_eq!(doc.reader, "pdf-text@5");
     assert_eq!(doc.title.as_deref(), Some("Orion Service Agreement"));
     assert_eq!(doc.pages, Some(2));
     assert!(doc.pages_without_text.is_empty());
@@ -268,6 +268,7 @@ fn pdf_page_without_text_goes_to_pages_without_text() {
     let doc = read(&path, MIME_PDF).unwrap(/* t */);
     assert_eq!(doc.pages, Some(3));
     assert_eq!(doc.pages_without_text, vec![2]);
+    assert_eq!(doc.page_kinds[1], engramma_docs::PageKind::Graphic);
     assert_eq!(doc.blocks.len(), 2);
     assert_eq!(doc.blocks[0].anchor.page, Some(1));
     assert_eq!(doc.blocks[1].anchor.page, Some(3));
@@ -1040,4 +1041,45 @@ fn utility_period_columns_and_stacked_tax_heading() {
             .text
             .contains("| Rettifica | 01/02/2026 | 28/02/2026 | 0,30 | 10 |  |")
     );
+}
+
+#[test]
+fn pdf_scan_assessment_keeps_digital_content() {
+    use engramma_docs::PageKind::*;
+    let mixed = read(Path::new("tests/ocr/misto.pdf"), MIME_PDF).unwrap();
+    assert_eq!(mixed.page_kinds, [Digital, Scan, Blank, Marginal, Digital]);
+    assert_eq!(mixed.pages_without_text, [2, 3]);
+    for (page, text) in [(1, "Larice"), (4, "4"), (5, "Prezzo"), (5, "23,00")] {
+        assert!(
+            mixed
+                .blocks
+                .iter()
+                .any(|b| b.anchor.page == Some(page) && b.text.contains(text))
+        );
+    }
+    let scan = read(Path::new("tests/ocr/scansione.pdf"), MIME_PDF).unwrap();
+    assert_eq!(scan.page_kinds, [Scan]);
+    assert!(scan.blocks.is_empty());
+}
+
+#[test]
+fn pdf_small_picture_and_central_text_are_not_ocr_candidates() {
+    // Change only fixed-width operands to preserve the synthetic PDF's xref.
+    let mut bytes = include_bytes!("ocr/misto.pdf").to_vec();
+    for (from, to) in [
+        ("600 0 0 840 0 0 cm", "100 0 0 140 0 0 cm"),
+        ("290 15 Td", "90 420 Td"),
+    ] {
+        let start = bytes
+            .windows(from.len())
+            .position(|w| w == from.as_bytes())
+            .unwrap();
+        bytes[start..start + from.len()].copy_from_slice(to.as_bytes());
+    }
+    let dir = temp_dir();
+    let path = dir.path().join("control.pdf");
+    fs::write(&path, bytes).unwrap();
+    let doc = read(&path, MIME_PDF).unwrap();
+    assert_eq!(doc.page_kinds[1], engramma_docs::PageKind::Graphic);
+    assert_eq!(doc.page_kinds[3], engramma_docs::PageKind::Digital);
 }

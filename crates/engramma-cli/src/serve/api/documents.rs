@@ -96,8 +96,11 @@ pub(super) struct DocumentSummaryOut {
     pub reader: String,
     /// `"file"` or `"url"`.
     pub added_from: String,
-    /// 1-based page numbers without a text layer (waiting for OCR in stage 2).
+    /// 1-based page numbers without a text layer.
     pub pages_without_text: Vec<u32>,
+    /// Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable.
+    #[schema(value_type = Vec<String>)]
+    pub page_kinds: Vec<engramma_docs::PageKind>,
     /// Whether the original blob is stored on this device.
     pub original_present: bool,
 }
@@ -119,6 +122,7 @@ impl From<DocumentSummary> for DocumentSummaryOut {
             reader: d.reader,
             added_from: d.added_from,
             pages_without_text: d.pages_without_text,
+            page_kinds: d.page_kinds,
             original_present: d.original_present,
         }
     }
@@ -158,6 +162,9 @@ struct DocumentAddedOut {
     pages: Option<u32>,
     passages: usize,
     pages_without_text: Vec<u32>,
+    /// Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable.
+    #[schema(value_type = Vec<String>)]
+    page_kinds: Vec<engramma_docs::PageKind>,
     reader: String,
     added_from: String,
     duplicate: bool,
@@ -180,6 +187,7 @@ impl DocumentAddedOut {
             pages: o.pages,
             passages: o.passages,
             pages_without_text: o.pages_without_text,
+            page_kinds: o.page_kinds,
             reader: o.reader,
             added_from: o.added_from,
             duplicate: o.duplicate,

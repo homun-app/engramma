@@ -3,6 +3,35 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Riconoscimento delle pagine PDF
+
+16 dicembre 2026, base f8412ad. Il lettore pdf-text@5 misura la copertura
+delle immagini raster durante la lettura dei glifi. Una griglia 16×16 conta
+ogni punto una volta, anche con immagini sovrapposte. La soglia iniziale è
+154 punti su 256. Con copertura sufficiente, suggerisce OCR in assenza di
+testo o con al massimo 64 caratteri nelle fasce superiore e inferiore del
+12%. Senza testo e senza segni grafici la pagina è classificata bianca.
+La grafica isolata resta distinta. Nessuna decodifica OCR né motore aggiunto.
+
+Il campo page_kinds segue l’ordine delle pagine ed è salvato in
+x-pdf-page-kinds. Per gli import precedenti è vuoto. Rielabora lo aggiorna
+solo quando consentito. pages_without_text resta l’elenco delle pagine senza
+testo estratto. Blocchi, passaggi e protezione delle correzioni invariati.
+
+Prova ripetibile con crates/engramma-docs/tests/ocr in Documenti.
+Su misto.pdf la beta indicava 2 e 3. Ora il visore suggerisce 2 e 4,
+spiega il numero digitale sulla 4 ed esclude la 3 bianca. La 1 e la 5
+sono digitali. Dopo Rielabora restano tre passaggi, incluso «4 Prezzo»
+a cavallo delle pagine 4 e 5. Su scansione.pdf suggerisce la pagina 1,
+zero passaggi. SHA-256 dei due originali e delle copie identici.
+
+Limiti da misurare su altri formati. Una foto o un foglio bianco acquisito
+come immagine può superare la soglia. Maschere, strisce sottili, ritagli
+complessi e scansioni parziali possono sfuggire. Il testo estraibile non
+garantisce che il livello testuale sia completo. Prima di scegliere il
+motore, confrontare qualità di testo, citazioni e tabelle, tempi, memoria,
+licenze, dimensioni dei pacchetti e avvio a rete disattivata.
+
 ## v0.7.1-b — l'app di Engramma, prima versione: le dieci sezioni, la mappa, la cornice presa una volta
 
 2026-12-09. Base: la fine della fase prima, `1fd2802` su `feat/v0.7.1-a-serve`; di lì nasce `feat/v0.7.1-app`. Fase

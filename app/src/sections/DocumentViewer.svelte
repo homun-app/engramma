@@ -26,6 +26,7 @@
   import { dayInWords, t, tCount } from '../i18n';
   import { documentAddress } from '../lib/address';
   import {
+    ocrPages,
     anchorLocation,
     boxesForPage,
     formatBytes,
@@ -123,6 +124,8 @@
   let draftPage = $state(0);
   let pageBusy = $state(false);
   let pageError = $state('');
+  const candidates = $derived(ocrPages(detail?.document.page_kinds));
+  const kind = $derived(detail?.document.page_kinds?.[currentPage - 1]);
   const pageItems = $derived(detail?.passages.filter((p) => p.anchor && [p.anchor.primary, ...p.anchor.extra].some((a) => a.page === currentPage)) ?? []);
   const changes = $derived(drafts.flatMap((d) => {
     const body = d.rows ? invoiceText(d.rows) : d.text;
@@ -622,12 +625,35 @@
       <span>{tCount(detail.passages.length, 'documents.add.passages')}</span>
       <span>{formatBytes(detail.document.size)}</span>
       <span>{dayInWords(detail.document.created_at)}</span>
-      {#if detail.document.pages_without_text.length > 0}
+      {#if candidates.length > 0}
         <span class="ocr-warn">
-          {tCount(detail.document.pages_without_text.length, 'documents.add.ocr')}
+          {tCount(candidates.length, 'documents.add.ocr')}
         </span>
       {/if}
     </p>
+    {#if isPdf && kind}
+      <div class="assessment">
+        <span aria-live="polite">
+          <strong>{t('documents.pageNo', { n: currentPage })}</strong> ·
+          {#if kind === 'scan'}{t('documents.scan')}
+          {:else if kind === 'marginal'}{t('documents.marginal')}
+          {:else if kind === 'digital'}{t('documents.digital')}
+          {:else if kind === 'blank'}{t('documents.blank')}
+          {:else}{t('documents.graphic')}{/if}
+        </span>
+        {#if candidates.length}
+          <div class="scan-links">
+            <span>{t('documents.reviewScans')}</span>
+            {#each candidates as n (n)}
+              <button type="button" class="button-quiet" aria-current={currentPage === n ? 'page' : undefined}
+                disabled={!!drafts.length} onclick={() => changePage(n)}>{t('documents.pageNo', { n })}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {:else if isPdf && !detail.document.page_kinds?.length}
+      <p class="availability">{t('documents.unassessed')}</p>
+    {/if}
     {#if detail.passages.length}
       <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
     {/if}
@@ -994,6 +1020,24 @@
     gap: 6px 14px;
     color: var(--muted);
     font-size: 12.5px;
+  }
+  .assessment {
+    font-size: 13px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+  }
+  .scan-links {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+  }
+  .scan-links [aria-current] {
+    background: var(--accent-soft);
+    color: var(--blue);
   }
   .ocr-warn {
     color: var(--warn);

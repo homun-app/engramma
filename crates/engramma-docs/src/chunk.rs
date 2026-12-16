@@ -680,6 +680,7 @@ mod tests {
             pages: Some(2),
             blocks,
             pages_without_text: Vec::new(),
+            page_kinds: Vec::new(),
             reader: "pdf-text@1".into(),
         }
     }
@@ -944,6 +945,7 @@ mod tests {
                 },
             ],
             pages_without_text: Vec::new(),
+            page_kinds: Vec::new(),
             reader: "pptx@1".into(),
         };
         let drafts = chunk(&doc, 400);

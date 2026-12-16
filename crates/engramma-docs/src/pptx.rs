@@ -91,6 +91,7 @@ pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadErro
         pages: Some(total_slides),
         blocks,
         pages_without_text: Vec::new(),
+        page_kinds: Vec::new(),
         reader: READER_ID.to_string(),
     })
 }

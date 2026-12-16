@@ -109,6 +109,7 @@ fn parse_html(html: &str, max_elements: usize) -> Result<ReadDocument, ReadError
         pages: None,
         blocks,
         pages_without_text: Vec::new(),
+        page_kinds: Vec::new(),
         reader: READER_ID.to_string(),
     })
 }

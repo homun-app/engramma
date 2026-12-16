@@ -1062,6 +1062,8 @@ export interface components {
             id: string;
             kind: string;
             mime: string;
+            /** @description Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable. */
+            page_kinds: string[];
             /** Format: int32 */
             pages?: number | null;
             pages_without_text: number[];
@@ -1124,9 +1126,11 @@ export interface components {
             mime: string;
             /** @description Whether the original blob is stored on this device. */
             original_present: boolean;
+            /** @description Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable. */
+            page_kinds: string[];
             /** Format: int32 */
             pages?: number | null;
-            /** @description 1-based page numbers without a text layer (waiting for OCR in stage 2). */
+            /** @description 1-based page numbers without a text layer. */
             pages_without_text: number[];
             passages: number;
             reader: string;

@@ -15,7 +15,7 @@
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
   import { documentAddress } from '../lib/address';
-  import { isHttpUrl, type DocumentSummaryOut } from '../lib/documents';
+  import { ocrPages, isHttpUrl, type DocumentSummaryOut } from '../lib/documents';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { navigate } from '../router.svelte';
@@ -244,8 +244,8 @@
     const parts: string[] = [];
     if (res.pages != null) parts.push(tCount(res.pages, 'documents.add.pages'));
     parts.push(tCount(res.passages, 'documents.add.passages'));
-    if (res.pages_without_text.length > 0) {
-      parts.push(tCount(res.pages_without_text.length, 'documents.add.ocr'));
+    if (ocrPages(res.page_kinds).length > 0) {
+      parts.push(tCount(ocrPages(res.page_kinds).length, 'documents.add.ocr'));
     }
     if (res.passages > 0) parts.push(t('documents.indexed'));
     return parts.join(' · ');
@@ -395,8 +395,8 @@
                         </svg>
                       </span>
                     {/if}
-                    {#if doc.pages_without_text.length > 0}
-                      <span class="ocr-note">{tCount(doc.pages_without_text.length, 'documents.add.ocr')}</span>
+                    {#if ocrPages(doc.page_kinds).length > 0}
+                      <span class="ocr-note">{tCount(ocrPages(doc.page_kinds).length, 'documents.add.ocr')}</span>
                     {/if}
                   </div>
                 </td>
