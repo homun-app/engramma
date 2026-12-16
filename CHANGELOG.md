@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare Tesseract, PP-OCRv5 Latin and PP-OCRv6 on isolated offline
+  lab copies, including resource use, table cells, silent errors and
+  links to cited passages. Add a separate tract-onnx parity probe.
+
 - Compare OCR across progressive resolution, blur, contrast and JPEG
   changes in the isolated lab, with separate validation samples,
   proposed decisions and page-specific citations.

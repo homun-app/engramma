@@ -3,6 +3,36 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Confronto tra motori
+
+16 dicembre 2026, da 8e5a6a3. [Ricerca, misure, limiti e riproduzione](docs/report/ocr-engines.md).
+Solo laboratorio. In Documenti scegliere campione e pagina, aprire originale,
+copia o citazione. Risultati statici. Nessun cambiamento a import, correzioni
+o rielaborazione. Archivi separati, blob e passaggi originali verificati.
+
+Sulle stesse 182 pagine per 8 configurazioni, PP-OCRv5 Latin 960 ottiene
+167/188 citazioni e Medium 960 166. Sui 16 positivi nuovi entrambi danno
+15 testi esatti, Small 14, Tiny 960 11 e i tre Tesseract 8 ciascuno.
+Medium e Small centrano 11/13 tabelle intere ma confondono O e zero
+in NUVOLA742 già sulla prima fattura. Sulla ricevuta fotografata simulata
+Tiny 960 ritrova Vaso e legge 36,90 per Piatto dove Fast produce 0,99.
+Tesseract Best e standard correggono il 736132 di Fast su Verifica-2 p. 4.
+Con la simulazione comune Best e standard lasciano passare 4 pagine con
+numeri errati contro 8 di v5 Latin e 10 di Medium. Nessuna confidenza
+calibrata. Non usare il numero di revisioni da solo per decidere.
+
+Fast ha il picco OCR più basso (142 MiB). Ridurre la detection Tiny
+porta il picco da 879 a 320 MiB. La prova separata fino alla citazione
+con interruzione a 512 MiB ferma Tiny base e Medium. Su una fattura
+tract-onnx esegue i sei grafi v6 con forme fisse e scarto massimo
+inferiore a 0,00028 rispetto a ORT. Restano da misurare la pipeline Rust
+e la distribuzione. Nessuna scelta definitiva.
+
+Proposta per la prossima fase, confrontare v5 Latin e Tiny 960 con
+Fast e Best su nuovi impaginati e scatti reali autorizzati. Provare
+il riuso di tract end-to-end con ritagli dinamici, dizionari e coordinate.
+Misurare a carico controllato, prima di combinare i motori o cambiare soglie.
+
 ## OCR locale · Degradazione progressiva
 
 16 dicembre 2026, da cad94bb. Su macOS eseguire

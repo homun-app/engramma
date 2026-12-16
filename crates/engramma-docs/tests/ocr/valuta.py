@@ -252,6 +252,9 @@ def direct(paths, results):
 
 def main():
     run(binary, "--root", root, "init")
+    if sys.argv[3:4] == ["motori"]:
+        from confronto import evaluate
+        return evaluate(Path(sys.argv[4]), run, cli, ingest, sys.argv[2], cer)
     if sys.argv[3:] == ["progressiva"]:
         from progressiva import evaluate_series
         return evaluate_series(run, measure, ingest, cli, sys.argv[2])
