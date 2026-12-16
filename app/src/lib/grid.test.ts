@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'vitest';
-import { spacingGroups, selectedRows, toggleGroup } from './spacing';
+import { incompleteGroups, spacingGroups, selectedRows, toggleGroup } from './spacing';
 import { checkInitials, emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
 
 test('preserves empty slots, span directions, pipes and header depth', () => {
@@ -90,4 +90,21 @@ test('keeps edits on the same physical interval across partial splits', () => {
 test('maps blanks by physical line even when joining only the last two lines', () => {
   const groups = spacingGroups([['A\n\nB', 'X\nY\nZ', '42']]);
   expect(toggleGroup(groups, 0, 0, {}, 0).rows).toEqual([['A', 'X', '42'], ['B', 'Y Z', '']]);
+});
+
+test('keeps regular blanks until joined and preserves edits in both readings', () => {
+  const rows = [['A', 'B'], ['North', '12'], ['Bay', ''], ['East', 'Port'], ['', 'Road']];
+  const groups = incompleteGroups(rows);
+  const original = selectedRows(groups);
+  expect(original).toEqual(rows);
+  original[2]![0] = 'Hill';
+  const depths = {};
+  const joined = toggleGroup(groups, 1, 1, depths);
+  expect(joined.rows[1]).toEqual(['North Bay', '12']);
+  joined.rows[1]![0] = 'Lake';
+  expect(toggleGroup(groups, 1, 0, depths)).toEqual({ rows: original, headers: 1 });
+  expect(toggleGroup(groups, 1, 1, depths).rows[1]![0]).toBe('Lake');
+  expect(toggleGroup(groups, 2, 0, depths).rows[2]).toEqual(['East', 'Port Road']);
+  expect(incompleteGroups([...rows, ['↑', '53']])).toEqual([]);
+  expect(incompleteGroups([['A', 'B'], ['Bay', '']])).toEqual([]);
 });

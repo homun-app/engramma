@@ -51,9 +51,9 @@ def score():
         kind, rows = CASES[r["page"] - 1]
         expected = list(map(list, rows))
         model, alternative = r["grid"], r["aligned_grid"]
-        # Regression after the first independent run. Never invent
-        # empty slots, split a real span or duplicate an identical grid.
-        if kind != "open" or any("" in row for row in rows) or model == expected:
+        # Regression after the first independent run. Preserve
+        # empty slots and real spans. Never duplicate an identical grid.
+        if kind != "open" or model == expected:
             assert alternative is None
         else:
             assert alternative == expected

@@ -3,6 +3,13 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Vuoti e continuazioni
+
+[Diagnosi e misure](docs/report/ocr-blanks.md). Conflitti 12/12 con
+scelta esplicita, 151 altre letture invariate. Su Vuoti 10/12 esatte
+prima di intervenire sulla struttura e 12/12 con revisione. A parità
+di spaziatura la persona decide se unire. Nessun nuovo modello.
+
 ## OCR locale · Conflitti fra Plus e righe Latin
 
 [Diagnosi e misure](docs/report/ocr-conflicts.md). Due griglie indipendenti

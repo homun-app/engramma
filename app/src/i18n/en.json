@@ -32,6 +32,7 @@
   "documents.ocr.order": "How should the selection be read?",
   "documents.ocr.originalOrder": "Initial text",
   "documents.ocr.conflict": "SLANet_plus and the lines read by Latin group text differently. Compare both grids with the original, especially merged cells. Each draft keeps its edits until confirmation.",
+  "documents.ocr.emptyCheck": "Check empty cells against the original. Adjacent text may continue the previous row or belong to a row with a missing value.",
   "documents.ocr.pairs": "Grid by Latin lines",
   "documents.ocr.gridOrder": "Use the grid",
   "documents.ocr.byColumn": "By column",

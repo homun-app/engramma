@@ -19,7 +19,7 @@
   import InvoiceTable from '../components/InvoiceTable.svelte';
   import { initialReading, reviewedPage, type Reading } from '../lib/ocrReview';
   import GridEditor from '../components/GridEditor.svelte';
-  import { groupRows, spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
+  import { incompleteGroups, groupRows, spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
   import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
   import { browserFast } from '../lib/browserFast';
   import type { Region } from '../lib/region';
@@ -149,6 +149,12 @@
 
   function toggleRows(index: number, gap?: number) {
     if (!pending[0]?.grid || accepting) return;
+    if (reading === 'aligned') {
+      const next = toggleGroup(groups, index, alignedHeaders, headerDepths, gap);
+      pending[0].aligned_grid = next.rows;
+      alignedHeaders = next.headers;
+      return;
+    }
     const next = toggleGroup(groups, index, headers, headerDepths, gap);
     pending[0].grid = next.rows;
     headers = next.headers;
@@ -206,6 +212,12 @@
           if (result.grid_source === 'sparse') {
             groups = spacingGroups(result.grid);
             result.grid = selectedRows(groups);
+          } else if (result.column_text && !result.open_border) {
+            groups = incompleteGroups(result.aligned_grid ?? result.grid);
+            if (groups.length) {
+              if (result.aligned_grid) result.aligned_grid = selectedRows(groups);
+              else result.grid = selectedRows(groups);
+            }
           }
         }
         pending.push(result);
@@ -925,6 +937,9 @@
             {:else}
               <p>{t('documents.ocr.orderHint')}</p>
             {/if}
+            {#if (pending[0].aligned_grid ?? pending[0].grid)?.some(row => row.includes(''))}
+              <p class="ocr-warn">{t('documents.ocr.emptyCheck')}</p>
+            {/if}
             <label><input type="radio" bind:group={reading} value="text" /> {t('documents.ocr.originalOrder')}</label>
             <label><input type="radio" bind:group={reading} value="columns" /> {t('documents.ocr.byColumn')}</label>
             {#if pending[0].grid}
@@ -941,18 +956,21 @@
             : source === 'aligned' ? t('documents.ocr.sourceAligned')
             : source === 'sparse' ? t('documents.ocr.sourceSparse')
             : t('documents.ocr.sourcePlus')} · Latin</strong>
-          {#if source === 'sparse'}
+        {/if}
+        {#if groups.length && (pending[0]?.aligned_grid ? reading === 'aligned' : useGrid || pending[0]?.column_text == null)}
+          {#if pending[0]?.grid_source === 'sparse'}
             <p class="ocr-warn">{t('documents.ocr.reviewSparse')}</p>
+          {/if}
             {#each groups as group, i (i)}
               {@const ambiguous = group.separate.length > 1}
-              {#if ambiguous || (!useGrid && groupRows(group)[0]!.some(v => !v.trim() || /\s/.test(v)))}
+              {#if ambiguous || (!activeGrid && groupRows(group)[0]!.some(v => !v.trim() || /\s/.test(v)))}
                 <div class="row-choice" role="group" aria-label={t('documents.ocr.group', { n: i + 1 })}>
                   <div aria-live="polite">
                     {#each groupRows(group) as row, line (line)}
                       <div>{row.map(v => v.trim() || '□').join(' | ')}</div>
                     {/each}
                   </div>
-                  {#if useGrid && ambiguous}
+                  {#if activeGrid && ambiguous}
                     <button type="button" class="button-quiet" disabled={accepting}
                       onclick={() => toggleRows(i)}>{group.cuts.every(Boolean) ? t('documents.ocr.join') : t('documents.ocr.separate')}</button>
                     {#if group.cuts.length > 1}
@@ -970,17 +988,16 @@
                 </div>
               {/if}
             {/each}
-          {/if}
-          {#if pending[0].column_text == null}
+        {/if}
+        {#if pending[0].grid && pending[0].column_text == null}
             <label><input type="checkbox" disabled={accepting} checked={useGrid}
               onchange={e => reading = e.currentTarget.checked ? 'grid' : 'text'} /> {t('documents.ocr.useGrid')}</label>
-          {/if}
         {/if}
         {#if reading === 'aligned' && pending[0].aligned_grid}
-          <GridEditor bind:rows={pending[0].aligned_grid} bind:headers={alignedHeaders} disabled={accepting}
+          <GridEditor allowDrop={!groups.length} bind:rows={pending[0].aligned_grid} bind:headers={alignedHeaders} disabled={accepting}
             change={(r,c,v) => { pending[0]!.aligned_grid![r]![c] = v; }} />
         {:else if useGrid && pending[0].grid}
-          <GridEditor allowDrop={!groups.length} bind:rows={pending[0].grid} bind:headers disabled={accepting}
+          <GridEditor allowDrop={!groups.length || !!pending[0].aligned_grid} bind:rows={pending[0].grid} bind:headers disabled={accepting}
             change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
           <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>
         {:else if reading === 'columns' && pending[0].column_text != null}

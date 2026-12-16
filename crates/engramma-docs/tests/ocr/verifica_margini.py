@@ -32,6 +32,12 @@ def readings(folder):
                 yield borders, page, (78, 310, right - 78, 1120)
 
 
+    blanks = folder / "Vuoti.pdf"
+    if blanks.exists():
+        for page in range(1, 7):
+            for right in (1288, 1360):
+                yield blanks, page, (78, 310, right - 78, 1120)
+
     conflicts = folder / "Conflitti.pdf"
     if conflicts.exists():
         for page in range(1, 7):

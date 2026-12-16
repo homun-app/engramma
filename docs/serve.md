@@ -366,11 +366,20 @@ keeps the selection and runs OCR once. See [margin checks](report/ocr-margins.md
 and [vertical spans](report/ocr-vertical.md).
 
 An optional `aligned_grid` in a Plus preview indicates disagreement
-between a two-column `slanet` grid and complete physical Latin pairs.
+between a two-column `slanet` grid and physical Latin rows.
 Keep the original `grid`, both header counts and all edits independent.
 This alternative comes with `column_text`. Show the conflict, start with
 `text`, and submit only the chosen reading in `text`. PUT rejects a
 non-null `aligned_grid`. See [conflicts](report/ocr-conflicts.md).
+
+An open two-column layout with three or more complete pairs, including
+the first two, can also suggest rows with blank slots. Each line must
+fall within 20% of the initial pitch. Skip this recovery for a clipped
+frame. If Plus abstains, the proposal is returned as `grid` with source
+`aligned`. If it disagrees with a two-column model grid, keep both.
+An empty string marks an unassigned slot. A missing value and a wrapped
+label can look identical. In the reader, eligible partial rows start
+separate and can be joined explicitly. See [blank slots](report/ocr-blanks.md).
 
 A Plus preview can include `column_text` with or without a grid. This
 alternative reads down the left column, inserts a blank line and reads
@@ -387,7 +396,7 @@ does not change the region and must be omitted from PUT.
 See [examples and limitations](report/ocr-borders.md).
 
 A table preview with a grid includes `grid_source`. The values are `lines`
-(closed borders), `slanet` (model assignment), `aligned` (dense aligned
+(closed borders), `slanet` (model assignment), `aligned` (aligned
 columns) and `sparse` (line spacing). For `sparse`, each proposed row is a group.
 Split each cell on newlines, preserving intermediate empty strings. Align
 the parts by line index, padding shorter columns at the end with empty

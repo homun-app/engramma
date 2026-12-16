@@ -11,9 +11,41 @@ pub(super) fn recover(
     lines: &[usize],
     assigned: Option<&[Vec<String>]>,
 ) -> Option<Vec<Vec<String>>> {
+    layout(width, boxes, texts, order, lines, assigned, false)
+}
+
+// Separate physical rows only. A shorter gap needs a wrapping decision,
+// which belongs to the existing multiline review.
+pub(super) fn incomplete(
+    boxes: &[Quad],
+    texts: &[String],
+    order: &[usize],
+    lines: &[usize],
+) -> Option<Vec<Vec<String>>> {
+    if possible_prose(texts) {
+        return None;
+    }
+    layout(2, boxes, texts, order, lines, None, true)
+}
+
+fn layout(
+    width: usize,
+    boxes: &[Quad],
+    texts: &[String],
+    order: &[usize],
+    lines: &[usize],
+    assigned: Option<&[Vec<String>]>,
+    regular_only: bool,
+) -> Option<Vec<Vec<String>>> {
     let rows: Vec<_> = order.chunk_by(|&a, &b| lines[a] == lines[b]).collect();
     if !(4..=64).contains(&rows.len()) || width < 2 || rows[..2].iter().any(|r| r.len() != width) {
         return None;
+    }
+    if regular_only {
+        let pairs = rows.iter().filter(|row| row.len() == 2).count();
+        if pairs < 3 || pairs == rows.len() {
+            return None;
+        }
     }
     let rect = |i: usize| bounds(boxes[i].iter().copied());
     let mut bands = vec![(f64::INFINITY, f64::NEG_INFINITY); width];
@@ -50,6 +82,9 @@ pub(super) fn recover(
     for (line, row) in rows.into_iter().enumerate() {
         let gap = (center(row) - previous) / pitch;
         previous = center(row);
+        if regular_only && !(0.8..=1.2).contains(&gap) {
+            return None;
+        }
         let join = gap < 0.65;
         if !(0.3..=1.5).contains(&gap) || (0.65..0.8).contains(&gap) || (join && row.len() >= width)
         {
@@ -113,7 +148,7 @@ pub(super) fn recover(
     {
         return None;
     }
-    (wrapped && result.len() >= 3).then_some(result)
+    ((regular_only || wrapped) && result.len() >= 3).then_some(result)
 }
 
 #[test]
@@ -385,4 +420,34 @@ fn paired_requires_agreement_on_lines_and_separate_stable_columns() {
     assert!(check(5, 0, 150).is_none());
     assert!(check(4, 45, 150).is_none());
     assert!(check(4, 0, 50).is_none());
+}
+
+#[test]
+fn isolated_lines_need_regular_spacing_and_a_single_column() {
+    let order = [0, 1, 2, 3, 4, 5, 6, 7];
+    let lines = [0, 0, 1, 1, 2, 3, 4, 4];
+    let texts = ["A", "B", "C", "D", "E", "F", "G", "H"].map(String::from);
+    let read = |x, y| {
+        let boxes = [
+            (0, 0),
+            (100, 0),
+            (0, 100),
+            (100, 100),
+            (x, y),
+            (100, 300),
+            (0, 400),
+            (100, 400),
+        ]
+        .map(|(x, y)| {
+            let (x, y) = (x as f64, y as f64);
+            [[x, y], [x + 40., y], [x + 40., y + 30.], [x, y + 30.]]
+        });
+        incomplete(&boxes, &texts, &order, &lines)
+    };
+    let grid = read(0, 200).unwrap();
+    assert_eq!(grid[2], ["E", ""]);
+    assert_eq!(grid[3], ["", "F"]);
+    assert!(read(0, 150).is_none());
+    assert!(read(0, 170).is_none());
+    assert!(read(50, 200).is_none());
 }

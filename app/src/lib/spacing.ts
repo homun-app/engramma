@@ -49,3 +49,20 @@ export function toggleGroup(groups: SpacingGroups, index: number, headers: numbe
   const rows = selectedRows(groups);
   return { rows, headers: depths[layout()] ?? Math.min(headers, rows.length - 1) };
 }
+
+// A blank next to a label may be deliberate. Offer the two interpretations
+// separately, keeping the physical rows selected until the user joins them.
+export function incompleteGroups(rows: string[][]): SpacingGroups {
+  if (rows.some(row => row.length !== 2 || row.some(v => /[\n↑←]/.test(v)))) return [];
+  const groups = spacingGroups(rows);
+  for (let i = rows.length - 1; i >= 2; i--) {
+    const row = rows[i]!;
+    if (row.filter(Boolean).length !== 1 || !rows[i - 1]!.every(Boolean)) continue;
+    const separate = [rows[i - 1]!, row];
+    groups.splice(i - 1, 2, {
+      separate, cuts: [true], keys: ['0-1', '1-2'],
+      edits: { '0-1': [...separate[0]!], '1-2': [...row] },
+    });
+  }
+  return groups.length < rows.length ? groups : [];
+}
