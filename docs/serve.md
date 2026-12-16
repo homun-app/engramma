@@ -391,6 +391,12 @@ must overlap horizontally and occupy distinct detector levels. Three
 or more complete rows must follow, with all outer gaps within 20% of
 their pitch. Offer separate rows for explicit review. See
 [stacked fragments](report/ocr-stacked.md).
+For three fragments, both internal breaks can be short. Require a
+common horizontal overlap, distinct consecutive detector levels and a
+column of integer values opposite alphabetic labels in every following
+pair. At least one internal gap must be below 30% for this exception.
+Both must be positive and at most 120%. Review either boundary
+independently. See [three labels](report/ocr-triples.md).
 When the page pitch fails for stacked fragments, retry in detector
 coordinates only if the vertical offset decreases within every complete
 pair. Recompute the reference pitch and all gaps together. This does

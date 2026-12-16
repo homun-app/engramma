@@ -3,6 +3,15 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Tre voci senza valore
+
+[Prove e limiti](docs/report/ocr-triples.md). Riscontro p. 5 propone
+Alba, Duna e Onda separate. Si può unire ciascuna coppia o tutte e tre
+le linee. Il testo resta preselezionato. Riscontro 10/14 e 14/14 con
+revisione, Pendenze 8/14 e 10/14, Terne 28/28, Incroci 6/14 e 14/14.
+Per evitare griglie sulla prosa numerata il nuovo recupero richiede
+una colonna di interi nelle coppie successive. Restano fuori i decimali.
+
 ## OCR locale · Passo su righe inclinate
 
 [Diagnosi e misure](docs/report/ocr-angles.md). Riscontro p. 3 ora

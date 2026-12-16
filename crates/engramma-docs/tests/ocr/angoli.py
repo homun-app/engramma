@@ -30,7 +30,7 @@ SETS = {"Angoli.pdf": SERIES, "Pendenze.pdf": CHECKS}
 
 if __name__ == "__main__":
     if sys.argv[1] == "score":
-        score("--check" in sys.argv, SETS, {("Pendenze.pdf", i) for i in (3, 4, 5)})
+        score("--check" in sys.argv, SETS, {("Pendenze.pdf", i) for i in (3, 4)})
     else:
         for name, cases in SETS.items():
             save(Path(sys.argv[1]) / name, [page_image(*case) for case in cases])

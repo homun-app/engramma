@@ -17,7 +17,8 @@ def crops():
 
 
 def readings(folder):
-    for name, count in (("Angoli", 14), ("Pendenze", 8), ("Vicine", 18),
+    for name, count in (("Terne", 14), ("Incroci", 8), ("Numerata", 2),
+                        ("Angoli", 14), ("Pendenze", 8), ("Vicine", 18),
                         ("Riscontro", 8), ("Scarti", 14), ("Verifica", 8),
                         ("Distanze", 7), ("Brevi", 8)):
         pdf = folder / (name + ".pdf")

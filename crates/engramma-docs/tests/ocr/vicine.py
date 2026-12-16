@@ -55,6 +55,11 @@ def score(check, sets, abstentions):
                 assert not grids
             else:
                 assert reviewed and len(grids) == 1, (name, page, grids)
+                if gaps and len(gaps) == 3:
+                    assert r["source"] == "aligned" and r["grid"] == physical
+                    assert r["column_text"] == "\n\n".join(
+                        "\n".join(filter(None, column)) for column in zip(*rows)
+                    )
         print(name, page, r["box"][2], int(exact), int(reviewed), len(grids))
 
     assert seen == {(name, page, (78, 310, w, 1120))
@@ -64,7 +69,7 @@ def score(check, sets, abstentions):
 
 if __name__ == "__main__":
     if sys.argv[1] == "score":
-        score("--check" in sys.argv, SETS, {("Riscontro.pdf", 5)})
+        score("--check" in sys.argv, SETS, set())
     else:
         for name, cases in SETS.items():
             save(Path(sys.argv[1]) / name, [page_image(*case) for case in cases])

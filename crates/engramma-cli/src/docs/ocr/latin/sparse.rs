@@ -93,11 +93,15 @@ fn layout(
                 (min..=1.2).contains(&ratio)
             })
     };
-    // A single ambiguous boundary between two partial lines. Only
+    // One or two ambiguous boundaries after a partial header. Only
     // propose physical rows, leaving the join to the reviewer.
-    let split_pair = || {
+    let split_fragments = || {
         let [[head], [a], [b], rest @ ..] = rows.as_slice() else {
             return false;
+        };
+        let (third, rest) = match rest {
+            [[c], tail @ ..] => (Some(*c), tail),
+            _ => (None, rest),
         };
         if rest.len() < 3 || rest.iter().any(|r| r.len() != 2) {
             return false;
@@ -120,19 +124,44 @@ fn layout(
             {
                 return false;
             }
-            // Only the internal break can be short. Measure the anchor
+            // Require a common horizontal intersection, not a chain
+            // of pairwise overlaps drifting into the other column.
+            if let Some(c) = third {
+                // A digit in the header alone can also occur in prose.
+                // Require a repeated value opposite the stacked labels.
+                let value = usize::from(touches_left(x, u));
+                if !rest
+                    .iter()
+                    .all(|row| numeric_pair(&texts[row[value]], &texts[row[1 - value]]))
+                {
+                    return false;
+                }
+                let [left, _, right, _] = rect(c);
+                if touches_left(left, right) != touches_left(x, u)
+                    || left.max(x).max(l) >= right.min(u).min(r)
+                    || super::db::same_level(spans[*b], spans[c])
+                {
+                    return false;
+                }
+            }
+            // Only internal breaks can be short. Measure the anchor
             // and every gap in one frame, never selecting gaps individually.
             let stacked_pitch = |at: &dyn Fn(&[usize]) -> f64| {
                 let step = at(rest[1]) - at(rest[0]);
-                step > 0.
-                    && rows.windows(2).enumerate().all(|(i, pair)| {
-                        let ratio = (at(pair[1]) - at(pair[0])) / step;
-                        if i == 1 {
-                            ratio > 0. && ratio < 0.3
-                        } else {
-                            (0.8..=1.2).contains(&ratio)
+                let internal = 1 + usize::from(third.is_some());
+                let mut short = false;
+                for (i, pair) in rows.windows(2).enumerate() {
+                    let ratio = (at(pair[1]) - at(pair[0])) / step;
+                    if (1..=internal).contains(&i) {
+                        if !(ratio > 0. && ratio <= 1.2) {
+                            return false;
                         }
-                    })
+                        short |= ratio < 0.3;
+                    } else if !(0.8..=1.2).contains(&ratio) {
+                        return false;
+                    }
+                }
+                step > 0. && short
             };
             // A noisy angle can also move an isolated header. Require
             // independent support from both cells of every complete row.
@@ -145,14 +174,17 @@ fn layout(
         }
         // Opposite columns may separate only after deskew. Retry all
         // pitch checks in the same frame.
-        y.max(t) < v.min(d) && spans[*a].1 <= spans[*b].0 && supported_pitch(&projected)
+        third.is_none()
+            && y.max(t) < v.min(d)
+            && spans[*a].1 <= spans[*b].0
+            && supported_pitch(&projected)
     };
     if physical_only
         && !rows
             .windows(2)
             .all(|pair| (0.8..=1.2).contains(&((center(pair[1]) - center(pair[0])) / pitch)))
         && !supported_pitch(&center)
-        && !split_pair()
+        && !split_fragments()
     {
         return None;
     }
@@ -408,14 +440,13 @@ pub(super) fn paired(
 // For conflicting structures require a repeated value column. A missing
 // value may be exposed by splitting a label, never by moving a number.
 pub(super) fn numeric_pairs(rows: &[Vec<String>]) -> bool {
-    rows.len() >= 4
-        && (0..2).any(|c| {
-            rows[1..].iter().all(|r| {
-                !r[c].is_empty()
-                    && r[c].bytes().all(|b| b.is_ascii_digit())
-                    && r[1 - c].chars().any(char::is_alphabetic)
-            })
-        })
+    rows.len() >= 4 && (0..2).any(|c| rows[1..].iter().all(|r| numeric_pair(&r[c], &r[1 - c])))
+}
+
+fn numeric_pair(value: &str, label: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|b| b.is_ascii_digit())
+        && label.chars().any(char::is_alphabetic)
 }
 
 // Repeated sentence fragments can form the same bands as table cells.
@@ -764,4 +795,42 @@ fn stacked_retry_needs_consistent_slope_and_full_pitch() {
     let grid = read(-2.5, -25., 427.).unwrap();
     assert_eq!(grid[1], ["Lake", ""]);
     assert_eq!(grid[2], ["Green", ""]);
+}
+
+#[test]
+fn three_stacked_labels_need_one_shared_band_and_regular_outer_gaps() {
+    let texts = ["Count", "A", "B", "C", "D", "11", "E", "12", "F", "13"].map(String::from);
+    let read_with = |texts: &[String], first, second, x, last| {
+        let end = 100 + first + second;
+        let boxes = [
+            (100, 0),
+            (0, 100),
+            (20, 100 + first),
+            (x, end),
+            (0, end + 100),
+            (100, end + 100),
+            (0, end + 200),
+            (100, end + 200),
+            (0, end + last),
+            (100, end + last),
+        ]
+        .map(|(x, y)| {
+            let (x, y) = (x as f64, y as f64);
+            [[x, y], [x + 40., y], [x + 40., y + 40.], [x, y + 40.]]
+        });
+        let lines = super::db::rows(&boxes, true);
+        incomplete(&boxes, texts, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], &lines)
+    };
+    let prose = ["Page 7", "A", "B", "C", "D", "go", "E", "to", "F", "sea"].map(String::from);
+    assert!(read_with(&prose, 27, 26, 0, 300).is_none());
+    let read = |a, b, x, last| read_with(&texts, a, b, x, last);
+    for (a, b) in [(27, 26), (27, 30), (100, 27)] {
+        let grid = read(a, b, 0, 300).unwrap();
+        assert_eq!(&grid[1..4], &[["A", ""], ["B", ""], ["C", ""]]);
+        assert_eq!(grid[4], ["D", "11"]);
+    }
+    assert!(read(27, 27, 40, 300).is_none());
+    assert!(read(27, 27, 100, 300).is_none());
+    assert!(read(27, 121, 0, 300).is_none());
+    assert!(read(27, 27, 0, 321).is_none());
 }
