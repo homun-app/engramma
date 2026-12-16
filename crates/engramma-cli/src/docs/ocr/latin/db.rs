@@ -223,13 +223,13 @@ pub(super) fn detect(pred: &[f32], w: usize, h: usize, dw: usize, dh: usize) -> 
 
 /// Group recognized boxes independently of detection. Only the grouping frame
 /// is rotated. Source coordinates remain unchanged for crops and citations.
-pub(super) fn rows(boxes: &[Quad], align: bool) -> Vec<usize> {
+pub(super) fn rows(boxes: &[Quad], table: bool) -> Vec<usize> {
     let mut angles: Vec<_> = boxes
         .iter()
         .map(|q| (q[1][1] - q[0][1]).atan2(q[1][0] - q[0][0]))
         .collect();
     angles.sort_by(f64::total_cmp);
-    let angle = if align && !angles.is_empty() {
+    let angle = if !angles.is_empty() {
         angles[angles.len() / 2]
     } else {
         0.
@@ -246,21 +246,33 @@ pub(super) fn rows(boxes: &[Quad], align: bool) -> Vec<usize> {
         })
         .collect();
     let mut indices: Vec<_> = (0..boxes.len()).collect();
-    if align {
-        indices.sort_by(|&i, &j| spans[i].0.total_cmp(&spans[j].0));
-    }
+    indices.sort_by(|&i, &j| spans[i].0.total_cmp(&spans[j].0));
     let mut result = vec![0; boxes.len()];
-    let mut first = None;
+    let mut current: Vec<usize> = Vec::new();
     let mut group = 0;
     for i in indices {
         let (lo, hi) = spans[i];
-        if let Some((top, bottom)) = first
-            && (lo >= bottom || hi <= top)
+        // Padding can make wrapped words touch. Require horizontal overlap
+        // too, so sloping headers in different columns remain on one line.
+        let stacked = |&j: &usize| {
+            let (top, bottom) = spans[j];
+            let overlap = hi.min(bottom) - lo.max(top);
+            if overlap >= (hi - lo).min(bottom - top) * 0.5 {
+                return false;
+            }
+            let left = |k: usize| boxes[k][0][0].min(boxes[k][3][0]);
+            let right = |k: usize| boxes[k][1][0].max(boxes[k][2][0]);
+            left(i).max(left(j)) < right(i).min(right(j))
+        };
+        if let Some(&first) = current.first()
+            && (lo >= spans[first].1
+                || hi <= spans[first].0
+                || (table && current.iter().any(stacked)))
         {
             group += 1;
-            first = None;
+            current.clear();
         }
-        first.get_or_insert((lo, hi));
+        current.push(i);
         result[i] = group;
     }
     result
@@ -311,4 +323,13 @@ mod tests {
         order(&mut q);
         assert_eq!(q.map(|p| p[0][0]), [10., 15., 30., 2.]);
     }
+}
+
+#[test]
+fn separate_wrapped_lines_despite_detector_padding() {
+    let rect = |x: f64, y: f64| [[x, y], [x + 40., y], [x + 40., y + 40.], [x, y + 40.]];
+    let boxes = [rect(0., 35.), rect(2., 0.), rect(100., 6.)];
+    assert_eq!(rows(&boxes, true), [1, 0, 0]);
+    assert_eq!(rows(&boxes, false), [0, 0, 0]);
+    assert_eq!(rows(&[rect(0., 35.), rect(100., 0.)], true), [0, 0]);
 }

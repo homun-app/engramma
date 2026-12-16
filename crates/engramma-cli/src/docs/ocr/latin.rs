@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One CPU worker per page. Only parse verified in-memory model bytes.
+mod aligned;
 mod crop;
 mod db;
 mod grid;
@@ -145,7 +146,7 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
             texts.push(text);
         }
     }
-    let rows = db::rows(&accepted, true);
+    let rows = db::rows(&accepted, table.is_some());
     let mut ids: Vec<_> = (0..texts.len()).collect();
     ids.sort_by(|&i, &j| {
         rows[i]
@@ -167,8 +168,11 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
             Structure::Lines => grid::recognize(img, w, h, &accepted, &texts, &ids),
             Structure::Slanet => {
                 let bytes = super::components::structure_model(dir).context("SLANet_plus")?;
-                slanet::infer(bytes, img, w, h)?
-                    .and_then(|g| g.assign(&accepted, &texts, &ids, &rows))
+                slanet::infer(bytes, img, w, h)?.and_then(|g| {
+                    g.review(&accepted, &texts, &ids, &rows, || {
+                        grid::recognize(img, w, h, &accepted, &texts, &ids)
+                    })
+                })
             }
         };
         eprintln!("grid_us={}", start.elapsed().as_micros());

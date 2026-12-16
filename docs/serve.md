@@ -347,6 +347,14 @@ Verification and removal work offline. Neither action nor installation changes
 the OCR engine. A previously copied `ocr-fast-v1/sla.onnx` is managed at the same
 path, including removal. See [structure settings and review](report/ocr-plus.md).
 
+For Latin table requests, line grouping also checks for stacked words.
+If Plus cannot assign the text or predicts an empty spanning heading,
+the worker first checks closed borders, then looks for complete aligned
+text rows of the predicted width. Wrapped lines inside a ruled cell become
+one space-separated value. Check the proposed associations before saving.
+The app keeps grid and plain text edits separate while reviewing and sends
+only the selected draft on acceptance. See [examples and limits](report/ocr-multiline.md).
+
 ## The routes, and who each is for
 
 Under `/api/v1`, every operation carries a **class**, the tag of the

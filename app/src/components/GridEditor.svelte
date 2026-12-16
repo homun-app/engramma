@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
   import { t } from '../i18n';
-  import { emptyFirstRow } from '../lib/invoice';
+  import { checkInitials, emptyFirstRow } from '../lib/invoice';
   import InvoiceTable from './InvoiceTable.svelte';
   let { rows = $bindable(), headers = $bindable(), disabled = false, change }: {
     rows: string[][];
@@ -9,7 +9,12 @@
     disabled?: boolean;
     change: (row: number, col: number, value: string) => void;
   } = $props();
+  const initials = $derived(checkInitials(rows, headers));
 </script>
+
+{#if initials.length}
+  <p role="status">{t('documents.ocr.initials', { labels: initials.join(', ') })}</p>
+{/if}
 
 {#if emptyFirstRow(rows)}
   <button type="button" class="button-quiet" {disabled} onclick={() => {

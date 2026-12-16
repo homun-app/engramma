@@ -54,7 +54,7 @@ pub(super) fn infer(bytes: Vec<u8>, gray: &[u8], w: usize, h: usize) -> Result<O
     Ok(decode(&ids, &points, side))
 }
 
-fn bounds(points: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
+pub(super) fn bounds(points: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
     let mut b = [
         f64::INFINITY,
         f64::INFINITY,
@@ -151,7 +151,28 @@ fn decode(ids: &[usize], points: &[f32], side: usize) -> Option<Grid> {
 }
 
 impl Grid {
-    pub(super) fn assign(
+    pub(super) fn review(
+        self,
+        boxes: &[Quad],
+        texts: &[String],
+        order: &[usize],
+        lines: &[usize],
+        ruled: impl FnOnce() -> Option<Vec<Vec<String>>>,
+    ) -> Option<Vec<Vec<String>>> {
+        let width = self.rows[0].len();
+        let assigned = self.assign(boxes, texts, order, lines);
+        // An empty spanning heading can be a model artifact on borderless tables.
+        if let Some(rows) = &assigned
+            && !(rows[0][0].is_empty() && rows[0][1..].iter().all(|v| v == "←"))
+        {
+            return assigned;
+        }
+        ruled()
+            .or_else(|| super::aligned::recover(width, boxes, texts, order, lines))
+            .or(assigned)
+    }
+
+    fn assign(
         mut self,
         boxes: &[Quad],
         texts: &[String],
@@ -159,7 +180,7 @@ impl Grid {
         lines: &[usize],
     ) -> Option<Vec<Vec<String>>> {
         // Flattening distinct Latin lines can silently move a value to another label.
-        // Leave multiline content in the plain text draft for review.
+        // Require independent evidence before proposing a grid.
         let mut assigned = std::collections::BTreeMap::new();
         for &i in order {
             let [x, y, u, v] = bounds(boxes[i].iter().copied());

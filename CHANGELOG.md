@@ -11,7 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Install, verify, repair or remove optional SLANet_plus in Local OCR settings
   without switching engines. Preview merged cells, review suggested header depth,
   remove an empty leading row and edit saved OCR grids through Edit page.
-  If Plus assigns distinct Latin lines to one cell, review the text instead.
+  Recover wrapped labels from closed cell borders and check aligned columns
+  when Plus conflicts with the text or adds a blank spanning heading.
+  Switch between editable text and grid drafts before accepting. Review
+  possible lowercase L / uppercase i confusion in capitalized labels.
 
 - Optional local table recognition for selected PDF regions with Latin. Choose
   ruled lines or a separately provisioned SLANet_plus model, review cells,

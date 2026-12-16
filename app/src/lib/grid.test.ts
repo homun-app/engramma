@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'vitest';
-import { emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
+import { checkInitials, emptyFirstRow, gridText, readGrid, gridSpans, suggestedHeaders } from './invoice';
 
 test('preserves empty slots, span directions, pipes and header depth', () => {
   const rows = [['A|B', '←'], ['C', ''], ['↑', '009']];
@@ -27,4 +27,12 @@ test('only offers removal of a blank first row without downward spans', () => {
   expect(emptyFirstRow([['A', '←'], ...data])).toBe(false);
   expect(emptyFirstRow([['', ''], ['↑', 'Time'], ...data])).toBe(false);
   expect(emptyFirstRow([['', ''], data[0]!])).toBe(false);
+});
+
+test('flags ambiguous initials only among capitalized body labels', () => {
+  const rows = [['Name'], ['Salt'], ['lodio'], ['Copper']];
+  expect(checkInitials(rows, 1)).toEqual(['lodio']);
+  expect(checkInitials(rows, 2)).toEqual([]);
+  rows[2] = ['Iodio'];
+  expect(checkInitials(rows, 1)).toEqual([]);
 });

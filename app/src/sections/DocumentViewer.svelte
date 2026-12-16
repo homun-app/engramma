@@ -141,6 +141,7 @@
   const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !fullPages.has(n)));
   let tableRequested = $state<components['schemas']['Structure']>();
   let headers = $state(1);
+  let useGrid = $state(true);
   let pending = $state<components['schemas']['OcrPage'][]>([]);
   let progress = $state<{ page: number; index: number; total: number } | null>(null);
   let accepting = $state(false);
@@ -165,6 +166,7 @@
   async function recognize(pages: number[], bounds?: Region, table?: components['schemas']['Structure']) {
     if (!detail || reviewing || drafts.length || processing || selecting !== !!bounds) return;
     tableRequested = table;
+    useGrid = true;
     headers = 1;
     const request = requests.begin('ocr');
     const hash = detail.document.hash;
@@ -199,7 +201,7 @@
     if (pending[0]) showScan(pending[0].page);
   }
 
-  const canAccept = $derived(pending[0]?.grid
+  const canAccept = $derived(useGrid && pending[0]?.grid
     ? pending[0].grid.flat().some(v => v.trim() && !['←', '↑'].includes(v.trim()))
     : !!pending[0]?.text.trim());
 
@@ -207,7 +209,7 @@
     const draft = pending[0];
     if (!draft || !canAccept) return;
     const { grid, ...result } = draft;
-    if (grid) {
+    if (grid && useGrid) {
       result.text = gridText(grid, headers);
     }
     if (!result?.text.trim() || accepting || progress) return;
@@ -891,12 +893,15 @@
         <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
         {#if selecting || hasOcr || kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
         {#if pending[0].grid}
-          <strong>{tableRequested === 'slanet' ? 'SLANet_plus' : t('documents.ocr.grid')}</strong>
+          <strong>{tableRequested === 'slanet' ? 'SLANet_plus + Latin' : t('documents.ocr.grid')}</strong>
+          <label><input type="checkbox" disabled={accepting} bind:checked={useGrid} /> {t('documents.ocr.useGrid')}</label>
+        {/if}
+        {#if useGrid && pending[0].grid}
           <GridEditor bind:rows={pending[0].grid} bind:headers disabled={accepting}
             change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
           <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>
         {:else}
-        {#if tableRequested}<p class="ocr-warn">{t('documents.ocr.noGrid')}</p>{/if}
+        {#if tableRequested && !pending[0].grid}<p class="ocr-warn">{t('documents.ocr.noGrid')}</p>{/if}
         <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.text')}
           placeholder={t('documents.ocr.empty')} bind:value={pending[0].text}></textarea>
         {/if}

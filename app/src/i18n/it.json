@@ -1,4 +1,6 @@
 {
+  "documents.ocr.useGrid": "Usa la griglia. Deseleziona per correggere e salvare solo il testo.",
+  "documents.ocr.initials": "Controlla «{labels}» sull’originale. Una elle minuscola potrebbe essere una i maiuscola.",
   "documents.ocr.original.one": "{n} possibile scansione nell’originale",
   "documents.ocr.original.other": "{n} possibili scansioni nell’originale",
   "documents.ocr.select": "Seleziona tabella",

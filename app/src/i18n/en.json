@@ -1,4 +1,6 @@
 {
+  "documents.ocr.useGrid": "Use the grid. Uncheck to edit and save just the text.",
+  "documents.ocr.initials": "Check “{labels}” against the original. A lowercase L could be an uppercase i.",
   "documents.ocr.original.one": "{n} possible scan in the original",
   "documents.ocr.original.other": "{n} possible scans in the original",
   "documents.ocr.select": "Select table",

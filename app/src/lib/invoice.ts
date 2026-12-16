@@ -76,3 +76,10 @@ export function gridSpans(rows: string[][], headers: number) {
 export function emptyFirstRow(rows: string[][]) {
   return rows.length > 2 && rows[0]!.every(v => v === '' || v === '←') && !rows[1]!.includes('↑');
 }
+
+// A lowercase l among capitalized labels may be a misread uppercase I.
+export function checkInitials(rows: string[][], headers: number) {
+  const labels = rows.slice(headers).map(row => row[0] ?? '');
+  if (labels.filter(label => /^\p{Lu}\p{Ll}/u.test(label)).length < 2) return [];
+  return labels.filter(label => /^l\p{Ll}/u.test(label));
+}

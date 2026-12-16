@@ -3,6 +3,15 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Celle multilinea e assegnazione
+
+16 dicembre 2026, da 099b230. [Fase 7](docs/report/ocr-multiline.md).
+Unioni con Plus, 9/9 tabelle complete e 35/35 valori per ciascun margine
+ideale, +40 e −16. Porti 4/4 senza riga aggiunta. Tre griglie multilinea
+con bordi corrette, una variante senza bordi resta testuale. Bozze griglia
+e testo selezionabili prima della conferma. Bacini richiede ancora la
+correzione manuale di lodio in Iodio, ora segnalato. Solo sintetici.
+
 ## OCR locale · Gestione di SLANet_plus e revisione
 
 16 dicembre 2026, da 6e36838. [Fase 6](docs/report/ocr-plus.md).
