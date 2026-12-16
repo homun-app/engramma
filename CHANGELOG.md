@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare tract-onnx and ONNX Runtime with shared OCR crops in the isolated
+  lab. Show a separate validation sample, silent numeric errors and exact
+  table counts alongside links to cited passages.
+
 - Compare Tesseract, PP-OCRv5 Latin and PP-OCRv6 on isolated offline
   lab copies, including resource use, table cells, silent errors and
   links to cited passages. Add a separate tract-onnx parity probe.

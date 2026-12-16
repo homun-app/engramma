@@ -1,6 +1,7 @@
 """Offline comparison on frozen lab raster inputs. Run from the models directory."""
 
 import json
+import os
 import resource
 import sys
 import time
@@ -22,6 +23,17 @@ MODELS = [
     "tiny",
     "mobile",
 ]
+
+
+if os.getenv("OCR_RUNTIME") == "1":
+    MODELS = [
+        "tract_tiny",
+        "ort_tiny",
+        "tessdata_fast",
+        "ort_latin",
+        "tract_latin",
+        "tessdata_best",
+    ]
 
 
 def inputs(old, progressive):
@@ -119,6 +131,10 @@ def inputs(old, progressive):
     assert len(cases) == 182 and all(
         Path(c[0]).exists() and Path(c[2]).exists() for c in cases
     )
+    if os.getenv("OCR_RUNTIME") == "1":
+        from verifica import holdout
+
+        cases.extend(holdout())
     (home / "cases.json").write_text(json.dumps(cases))
 
 
@@ -132,7 +148,10 @@ def worker(model):
             path=str(Path(model).resolve()), lang="ita+eng", psm=6, oem=1
         )
     else:
-        from pp import engine
+        if model.startswith(("tract_", "ort_")):
+            from shared import engine
+        else:
+            from pp import engine
 
         api = engine(model)
     cases = json.loads((home / "cases.json").read_text())

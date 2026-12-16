@@ -11,6 +11,8 @@
   };
   const names: Record<string, string> = {
     tessdata_fast: 'Tesseract Fast', tessdata: 'Tesseract standard', tessdata_best: 'Tesseract Best',
+    tract_tiny: 'Tiny 960 · tract', ort_tiny: 'Tiny 960 · ORT',
+    tract_latin: 'v5 Latin 960 · tract', ort_latin: 'v5 Latin 960 · ORT',
     mobile: 'PP-OCRv5 Latin 960', tiny960: 'Tiny 960', small: 'Small 960', medium: 'Medium 960', tiny: 'Tiny predefinito',
   };
   let { data }: { data: string } = $props();
@@ -24,27 +26,30 @@
 <section lang="it" aria-label="Confronto motori OCR">
   <h2>Confronto motori OCR</h2>
   <p>Misure locali su CPU · Tesseract, PP-OCRv5 e PP-OCRv6 · 960 indica il lato massimo del rilevatore in pixel.</p>
+  {#if results.engines[0]?.stats.Collaudo}
+    <p>Collaudo separato su 12 pagine sintetiche. ORT indica ONNX Runtime. I due runtime condividono ritagli e ricostruzione delle tabelle. Nessun invio remoto.</p>
+  {/if}
   <label>Campione
     <select bind:value={group} onchange={e => index = results.pages.findIndex(p => e.currentTarget.value === 'Tutti' || p.group === e.currentTarget.value)}>
-      {#each ['Tutti', 'Nuovi', 'Serie', 'Documenti'] as g (g)}<option>{g}</option>{/each}
+      {#each Object.keys(results.engines[0]?.stats ?? {}) as g (g)}<option value={g}>{g === 'Nuovi' && results.engines[0]?.stats.Collaudo ? 'Nuovi (serie precedente)' : g}</option>{/each}
     </select>
   </label>
   <div>
     <table>
-      <thead><tr><th>Motore</th><th>Esatti</th><th>CER</th><th>Silenziosi</th><th>Numeri esatti</th><th>FP</th><th>FN</th><th>Revisioni</th><th>Citazioni</th><th>Celle</th><th>IoU</th></tr></thead>
+      <thead><tr><th>Motore</th><th>Esatti</th><th>CER</th><th>Silenziosi</th><th>Numeri esatti</th><th>Errori numerici silenziosi</th><th>FP</th><th>FN</th><th>Revisioni</th><th>Citazioni</th><th>Celle</th><th>Tabelle esatte</th><th>IoU</th></tr></thead>
       <tbody>
         {#each results.engines as e (e.model)}
           {@const s = e.stats[group]}
           {#if s}
             <tr><th>{names[e.model]}</th><td>{s.exact}/{s.n}</td><td>{s.cer}%</td><td>{s.silent}</td>
-              <td>{s.num}/{s.nums}</td><td>{s.fp}/{s.neg}</td><td>{s.fn}/{s.n}</td><td>{s.review}</td>
-              <td>{s.hits}/{s.queries}</td><td>{s.total ? s.cells + '/' + s.total : '—'}</td><td>{s.iou == null ? '—' : s.iou + '%'}</td></tr>
+              <td>{s.num}/{s.nums}</td><td>{s.silentNum}</td><td>{s.fp}/{s.neg}</td><td>{s.fn}/{s.n}</td><td>{s.review}</td>
+              <td>{s.hits}/{s.queries}</td><td>{s.total ? s.cells + '/' + s.total : '—'}</td><td>{s.total ? s.full : '—'}</td><td>{s.iou == null ? '—' : s.iou + '%'}</td></tr>
           {/if}
         {/each}
       </tbody>
     </table>
   </div>
-  <small>Simulazione con soglia comune, confidenze non calibrate. Silenziosi = pagine positive errate mantenute. FP = negativi mantenuti. FN = positivi scartati. IoU su sei righe pulite. Ricerca su tutte le letture.</small>
+  <small>Simulazione con soglia comune, confidenze non calibrate. Silenziosi = pagine positive errate mantenute. FP = negativi mantenuti. FN = positivi scartati. IoU sulle righe con riferimento visivo. Ricerca su tutte le letture.</small>
   <details>
     <summary>Tempi e risorse sull’intera prova</summary>
     <div><table>

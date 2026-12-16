@@ -23,12 +23,16 @@ def queries(s):
         return ["NUVOLA742", "Ginestra", "Quaderno", "13,90"]
     if s.startswith("Ricevuta"):
         return list(ricevuta.QUERIES)
+    if s.startswith("Voce "):
+        return [r.split()[0] for r in s.splitlines()]
     return [line for line in s.splitlines() if len(line) > 1]
 
 
 def table(s, drafts):
     expected = (
-        ricevuta.TABLE
+        [r.split() for r in s.splitlines()]
+        if s.startswith("Voce ")
+        else ricevuta.TABLE
         if s.startswith("Ricevuta")
         else [r.split() for r in rows[3:6]]
         if s.startswith("Fattura")
@@ -66,7 +70,11 @@ def evaluate(folder, run, cli, ingest, seed, cer):
     pages = []
     for src, p, image, rot, s, group in cases:
         ink = None
-        if group == "Nuovi" and s and "\n" not in s and p % 2:
+        if (
+            s
+            and "\n" not in s
+            and ((group == "Nuovi" and p % 2) or group == "Collaudo")
+        ):
             im = Image.open(image).convert("L")
             ink = [
                 z / n
@@ -148,7 +156,7 @@ def evaluate(folder, run, cli, ingest, seed, cer):
                     if g in ("Tutti", p["group"])
                 ]
             )
-            for g in ["Tutti", "Serie", "Documenti", "Nuovi"]
+            for g in dict.fromkeys(["Tutti", *(p["group"] for p in pages)])
         }
         print(d["model"], d["stats"]["Tutti"])
     for path in sources:

@@ -3,6 +3,21 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Runtime e ritagli
+
+16 dicembre 2026, da 8754f82. [Ricerca aggiornata, API facoltative e prove](docs/report/ocr-runtime.md).
+Solo laboratorio. Sei configurazioni su 194 pagine ciascuna. A geometria
+comune tract e ORT coincidono per entrambi i modelli su testo, passaggi,
+decisioni e query citate. Picco worker Tiny 243 contro 318 MiB e Latin
+272 contro 382. Fast rimane il più leggero. Nessun requisito minimo fissato.
+
+In Documenti → Confronto motori OCR → Collaudo → p. 11 aprire Gesso.
+Tiny recupera la quantità che il detector v5 perde. Latin trova comunque
+16/16 citazioni nel collaudo. Sulle 182 pagine note scende da 167 a 165
+con entrambe le implementazioni. Provare separatamente preprocessing,
+batch e abbinamento Tiny con Latin prima di scegliere. Nessun invio remoto,
+nessuna modifica all'estrazione o alle correzioni.
+
 ## OCR locale · Confronto tra motori
 
 16 dicembre 2026, da 8e5a6a3. [Ricerca, misure, limiti e riproduzione](docs/report/ocr-engines.md).

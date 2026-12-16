@@ -62,3 +62,16 @@ class EngineMetrics(unittest.TestCase):
     def test_ink_iou(self):
         self.assertEqual(iou((0, 0, 1, 1), (0, 0, 0.5, 0.5)), 0.25)
         self.assertEqual(iou((0, 0, 0.5, 0.5), (0.5, 0.5, 1, 1)), 0)
+
+    def test_holdout_cells_preserve_missing_quantity(self):
+        from verifica import TABLE
+        from confronto import queries
+
+        self.assertEqual(queries(TABLE), ["Voce", "Sughero", "Canapa", "Zinco"])
+        text = "\n".join(
+            "| " + " | ".join(r.split()) + " |" for r in TABLE.splitlines()
+        )
+        self.assertEqual(table(TABLE, [(text, None)]), (12, 12, True))
+        self.assertEqual(
+            table(TABLE, [(text.replace(" 17 ", "  "), None)]), (11, 12, False)
+        )

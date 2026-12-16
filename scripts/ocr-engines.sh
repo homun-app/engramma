@@ -32,6 +32,9 @@ fi
 old=$(cd "$1" && pwd)
 series=$(cd "$2" && pwd)
 (cd "$models" && shasum -a 256 -c "$src/models.sha256")
+if [[ ${OCR_RUNTIME:-0} == 1 ]]; then
+  scripts/ocr-tract.sh --runtime
+fi
 normal
 batch=$(mktemp -d "$PWD/target/lab.XXXXXX")
 lab=$(mktemp -d "$PWD/target/lab.XXXXXX")
@@ -40,10 +43,11 @@ cargo test --offline -p engramma-cli --bin engramma --no-run --message-format=js
 seed=$(python3 -c 'import json,sys; print(next(m["executable"] for m in map(json.loads, sys.stdin) if m.get("executable") and m["target"]["name"] == "engramma"))' < "$batch/build")
 (
   cd "$models"
-  export OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+  export RAYON_NUM_THREADS=1 OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
   export ENGRAMMA_NO_UPDATE_CHECK=1 HOME="$batch"
   offline "$python" "$src/motori.py" prepare "$old" "$series"
   for model in $(offline "$python" "$src/motori.py" list); do
+    echo "$model $(uptime)"
     offline "$python" "$src/motori.py" "$model" "$("$python" -c 'import time; print(time.time())')"
   done
   "$python" "$src/percorso.py" "$bin" "$seed" | tee "$batch/path.log"

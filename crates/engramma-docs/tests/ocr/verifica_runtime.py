@@ -1,0 +1,38 @@
+"""Audit an already scored run without reusing reference labels for inference."""
+
+import json
+import sys
+from pathlib import Path
+
+from confronto import summary
+
+
+def audit(folder):
+    data = json.loads((folder / "metrics.json").read_text())
+    pages = data["pages"]
+    assert len(pages) == 194 and sum(p["group"] == "Collaudo" for p in pages) == 12
+    models = {e["model"]: e for e in data["engines"]}
+    for name, engine in models.items():
+        pairs = list(zip(pages, engine["reads"], strict=True))
+        for group, stats in engine["stats"].items():
+            subset = [(p, r) for p, r in pairs if group in ("Tutti", p["group"])]
+            assert summary(subset) == stats
+        print(name, "regression", summary(pairs[:-12]))
+        print(name, "holdout", engine["stats"]["Collaudo"])
+    for model in ["tiny", "latin"]:
+        left, right = [models[prefix + model]["reads"] for prefix in ("tract_", "ort_")]
+        for field in ("raw", "action", "drafts", "cite"):
+
+            def value(r, field=field):
+                return sorted(r["cite"]) if field == "cite" else r[field]
+
+            differences = [
+                (p["name"], p["page"])
+                for p, a, b in zip(pages, left, right, strict=True)
+                if value(a) != value(b)
+            ]
+            print(model, field, differences)
+
+
+if __name__ == "__main__":
+    audit(Path(sys.argv[1]))
