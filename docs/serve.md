@@ -355,6 +355,12 @@ one space-separated value. Check the proposed associations before saving.
 The app keeps grid and plain text edits separate while reviewing and sends
 only the selected draft on acceptance. See [examples and limits](report/ocr-multiline.md).
 
+If Plus predicts a single column throughout or only in the first row,
+the worker can offer a `sparse` draft when the physical line count agrees
+and repeated pairs establish two distinct columns. A conflicting vertical
+span can instead leave only text. This does not change the selected region,
+run OCR again or save anything. See [margin checks](report/ocr-margins.md).
+
 A table preview with a grid includes `grid_source`. The values are `lines`
 (closed borders), `slanet` (model assignment), `aligned` (dense aligned
 columns) and `sparse` (line spacing). For `sparse`, each proposed row is a group.

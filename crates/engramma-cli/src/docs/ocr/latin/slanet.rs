@@ -16,7 +16,12 @@ pub(super) struct Grid {
     cells: Vec<Cell>,
 }
 
-pub(super) fn infer(bytes: Vec<u8>, gray: &[u8], w: usize, h: usize) -> Result<Option<Grid>> {
+pub(super) enum Prediction {
+    Table(Grid),
+    Collapsed(usize),
+}
+
+pub(super) fn infer(bytes: Vec<u8>, gray: &[u8], w: usize, h: usize) -> Result<Option<Prediction>> {
     let side = w.max(h);
     let width = (w * SIDE / side).max(1);
     let height = (h * SIDE / side).max(1);
@@ -52,7 +57,9 @@ pub(super) fn infer(bytes: Vec<u8>, gray: &[u8], w: usize, h: usize) -> Result<O
         .chunks_exact(50)
         .map(|row| (0..50).max_by(|&a, &b| row[a].total_cmp(&row[b])).unwrap())
         .collect();
-    Ok(decode(&ids, &points, side))
+    Ok(decode(&ids, &points, side)
+        .map(Prediction::Table)
+        .or_else(|| collapsed_rows(&ids).map(Prediction::Collapsed)))
 }
 
 pub(super) fn bounds(points: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
@@ -151,7 +158,25 @@ fn decode(ids: &[usize], points: &[f32], side: usize) -> Option<Grid> {
     Some(Grid { rows, cells })
 }
 
-impl Grid {
+// Only a single cell per row, or a single heading above plain pairs.
+// Never reinterpret spans, truncated sequences or arbitrary decoder errors.
+fn collapsed_rows(ids: &[usize]) -> Option<usize> {
+    let mut rest = ids.strip_prefix(&[5, 48, 6])?;
+    let pair = [5, 48, 48, 6];
+    let row: &[usize] = if rest.starts_with(&pair) {
+        &pair
+    } else {
+        &[5, 48, 6]
+    };
+    let mut count = 1;
+    while let Some(tail) = rest.strip_prefix(row) {
+        count += 1;
+        rest = tail;
+    }
+    ((4..=64).contains(&count) && rest.first() == Some(&49)).then_some(count)
+}
+
+impl Prediction {
     pub(super) fn review(
         self,
         boxes: &[Quad],
@@ -160,12 +185,28 @@ impl Grid {
         lines: &[usize],
         ruled: impl FnOnce() -> Option<Vec<Vec<String>>>,
     ) -> Option<(Vec<Vec<String>>, GridSource)> {
-        let width = self.rows[0].len();
-        let assigned = self.assign(boxes, texts, order, lines);
+        let grid = match self {
+            Self::Table(grid) => grid,
+            Self::Collapsed(count) => {
+                let proposal = super::sparse::paired(count, boxes, texts, order, lines)?;
+                return ruled().is_none().then_some((proposal, GridSource::Sparse));
+            }
+        };
+        let width = grid.rows[0].len();
+        let assigned = grid.assign(boxes, texts, order, lines);
         // An empty spanning heading can be a model artifact on borderless tables.
         if let Some(rows) = &assigned
             && !(rows[0][0].is_empty() && rows[0][1..].iter().all(|v| v == "←"))
         {
+            // A vertical span can displace a value onto a continuation.
+            // If physical pairs contradict it, don't guess which is right.
+            if width == 2
+                && rows.iter().flatten().any(|v| v == "↑")
+                && super::sparse::paired(rows.len(), boxes, texts, order, lines).is_some()
+                && splits_pair(rows, texts, order, lines)
+            {
+                return None;
+            }
             if rows.iter().flatten().any(String::is_empty)
                 && let Some(proposal) =
                     super::sparse::recover(width, boxes, texts, order, lines, Some(rows))
@@ -189,7 +230,22 @@ impl Grid {
                     .map(|r| (r, GridSource::Sparse))
             })
     }
+}
 
+fn splits_pair(rows: &[Vec<String>], texts: &[String], order: &[usize], lines: &[usize]) -> bool {
+    order
+        .chunk_by(|&a, &b| lines[a] == lines[b])
+        .zip(rows)
+        .any(|(line, row)| {
+            line.len() == 2
+                && line
+                    .iter()
+                    .zip(row)
+                    .any(|(&i, cell)| texts[i].trim() != cell)
+        })
+}
+
+impl Grid {
     fn assign(
         mut self,
         boxes: &[Quad],
@@ -259,4 +315,59 @@ fn keep_words_on_one_line_but_never_flatten_two_lines() {
         "North Port"
     );
     assert!(grid().assign(&boxes, &words, &[0, 1], &[0, 1]).is_none());
+}
+
+#[test]
+fn collapsed_requires_complete_uniform_body_without_spans() {
+    for row in [&[5, 48, 6][..], &[5, 48, 48, 6]] {
+        let mut ids = vec![5, 48, 6];
+        ids.extend(row.repeat(3));
+        assert_eq!(collapsed_rows(&ids), None);
+        ids.push(49);
+        assert_eq!(collapsed_rows(&ids), Some(4));
+        ids[4] = 7;
+        assert_eq!(collapsed_rows(&ids), None);
+    }
+}
+
+#[test]
+fn abstain_when_a_span_separates_a_physical_pair() {
+    let texts = ["Code", "Lake", "63", "Lake", "Blue", "87", "West"].map(String::from);
+    let boxes = [
+        (0, 0),
+        (150, 0),
+        (0, 100),
+        (150, 100),
+        (150, 150),
+        (0, 250),
+        (150, 250),
+    ]
+    .map(|(x, y)| {
+        let (x, y) = (x as f64, y as f64);
+        [[x, y], [x + 40., y], [x + 40., y + 30.], [x, y + 30.]]
+    });
+    let mut rows = vec![vec![String::new(); 2]; 4];
+    rows[3][0] = "↑".into();
+    let cells = boxes
+        .iter()
+        .zip([0, 0, 1, 1, 2, 2, 3])
+        .zip([0, 1, 0, 1, 1, 0, 1])
+        .map(|((b, row), col)| Cell {
+            row,
+            col,
+            bounds: bounds(b.iter().copied()),
+        })
+        .collect();
+    let prediction = Prediction::Table(Grid { rows, cells });
+    assert!(
+        prediction
+            .review(
+                &boxes,
+                &texts,
+                &[0, 1, 2, 3, 4, 5, 6],
+                &[0, 0, 1, 1, 2, 3, 3],
+                || None
+            )
+            .is_none()
+    );
 }

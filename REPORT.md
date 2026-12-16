@@ -3,6 +3,17 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Margini delle selezioni
+
+16 dicembre 2026, da 3f104b7. [Fase 11](docs/report/ocr-margins.md).
+Su Gruppi e Confini p. 1 il margine superiore cambia le colonne previste
+da Plus a testo invariato. Con due colonne allineate e conteggi concordi
+le griglie rivedibili passano da 18 a 31 su 32 selezioni correlate.
+Testo preselezionato. In Margini p. 2 un'estensione spostava 276 da Como
+a Maggiore. Ora quel ritaglio mantiene il solo testo. Porti 4/4 rotazioni
+e Unioni 9/9 con 35/35 valori per ciascuno dei tre margini.
+Picco aggregato su Confini 1033 MiB, requisiti minimi ancora aperti.
+
 ## OCR locale · Unioni tra singole linee
 
 16 dicembre 2026, da b1120a2. [Fase 10](docs/report/ocr-boundaries.md).

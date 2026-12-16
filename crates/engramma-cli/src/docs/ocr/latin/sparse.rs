@@ -244,3 +244,71 @@ fn three_lines_keep_empty_intermediate_slots_and_a_second_group() {
     assert_eq!(rows[2], ["South\n\nPoint", "City\nof\nLight", "86"]);
     assert_eq!(rows[3], ["West\nNorth", "", "39"]);
 }
+
+// Without model column boundaries require repeated independent anchors.
+// Each column must share a vertical axis across all complete lines, with
+// a gutter at least one text height wide between the two bands.
+pub(super) fn paired(
+    count: usize,
+    boxes: &[Quad],
+    texts: &[String],
+    order: &[usize],
+    lines: &[usize],
+) -> Option<Vec<Vec<String>>> {
+    let rows: Vec<_> = order.chunk_by(|&a, &b| lines[a] == lines[b]).collect();
+    if rows.len() != count || rows.last()?.len() != 2 || rows.iter().any(|r| r.len() > 2) {
+        return None;
+    }
+    let mut axes = [(f64::NEG_INFINITY, f64::INFINITY); 2];
+    let (mut left, mut right, mut height) = (f64::NEG_INFINITY, f64::INFINITY, 0_f64);
+    let mut anchors = 0;
+    for row in rows.iter().filter(|r| r.len() == 2) {
+        anchors += 1;
+        for (c, &i) in row.iter().enumerate() {
+            let [x, y, u, v] = bounds(boxes[i].iter().copied());
+            axes[c].0 = axes[c].0.max(x);
+            axes[c].1 = axes[c].1.min(u);
+            height = height.max(v - y);
+            if c == 0 {
+                left = left.max(u);
+            } else {
+                right = right.min(x);
+            }
+        }
+    }
+    if anchors < 3 || right - left < height || axes.iter().any(|(x, u)| x >= u) {
+        return None;
+    }
+    recover(2, boxes, texts, order, lines, None)
+}
+
+#[test]
+fn paired_requires_agreement_on_lines_and_separate_stable_columns() {
+    let texts = ["Name", "Count", "North", "52", "West", "South", "94"].map(String::from);
+    let check = |count, offset, gap| {
+        let boxes = [
+            (0, 0),
+            (gap, 0),
+            (0, 100),
+            (gap, 100),
+            (0, 150),
+            (offset, 250),
+            (gap, 250),
+        ]
+        .map(|(x, y)| {
+            let (x, y) = (x as f64, y as f64);
+            [[x, y], [x + 40., y], [x + 40., y + 30.], [x, y + 30.]]
+        });
+        paired(
+            count,
+            &boxes,
+            &texts,
+            &[0, 1, 2, 3, 4, 5, 6],
+            &[0, 0, 1, 1, 2, 3, 3],
+        )
+    };
+    assert_eq!(check(4, 0, 150).unwrap()[1], ["North\nWest", "52"]);
+    assert!(check(5, 0, 150).is_none());
+    assert!(check(4, 45, 150).is_none());
+    assert!(check(4, 0, 50).is_none());
+}
