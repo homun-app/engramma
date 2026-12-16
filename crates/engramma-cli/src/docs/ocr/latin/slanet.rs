@@ -177,6 +177,13 @@ fn collapsed_rows(ids: &[usize]) -> Option<usize> {
 }
 
 impl Prediction {
+    pub(super) fn narrow(&self) -> bool {
+        match self {
+            Self::Table(grid) => grid.rows[0].len() == 2,
+            Self::Collapsed(_) => true,
+        }
+    }
+
     pub(super) fn review(
         self,
         boxes: &[Quad],
@@ -202,10 +209,12 @@ impl Prediction {
             // If physical pairs contradict it, don't guess which is right.
             if width == 2
                 && rows.iter().flatten().any(|v| v == "↑")
-                && super::sparse::paired(rows.len(), boxes, texts, order, lines).is_some()
+                && let Some(proposal) =
+                    super::sparse::paired(rows.len(), boxes, texts, order, lines)
                 && splits_pair(rows, texts, order, lines)
             {
-                return None;
+                return (super::sparse::numeric_pairs(&proposal) && ruled().is_none())
+                    .then_some((proposal, GridSource::Sparse));
             }
             if rows.iter().flatten().any(String::is_empty)
                 && let Some(proposal) =

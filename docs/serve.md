@@ -356,10 +356,14 @@ The app keeps grid and plain text edits separate while reviewing and sends
 only the selected draft on acceptance. See [examples and limits](report/ocr-multiline.md).
 
 If Plus predicts a single column throughout or only in the first row,
-the worker can offer a `sparse` draft when the physical line count agrees
-and repeated pairs establish two distinct columns. A conflicting vertical
-span can instead leave only text. This does not change the selected region,
-run OCR again or save anything. See [margin checks](report/ocr-margins.md).
+repeated pairs can support a `sparse` draft. With one fewer predicted row
+or a vertical span that splits a physical pair, recovery also requires at
+least three data rows with a consistent integer column and alphabetic labels.
+Plain text stays selected. Closed two-column grids with vertical spans take
+precedence over model geometry. Without a closed grid, runs of multiword
+phrases without numbers can suppress a two-column suggestion. The worker
+keeps the selection and runs OCR once. See [margin checks](report/ocr-margins.md)
+and [vertical spans](report/ocr-vertical.md).
 
 A table preview with a grid includes `grid_source`. The values are `lines`
 (closed borders), `slanet` (model assignment), `aligned` (dense aligned

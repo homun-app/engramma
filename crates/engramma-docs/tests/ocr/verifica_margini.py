@@ -25,6 +25,20 @@ def readings(folder):
                     (78, 310, 1210, 1120), (124, 220, 1240, 1240)]:
             yield folder / "Margini.pdf", page, box
 
+    vertical = folder / "Verticali.pdf"
+    if vertical.exists():
+        for page in range(1, 7):
+            for box in [(145, 350, 1260, 1072), (38, 290, 1300, 1190),
+                        (78, 310, 1210, 1120), (124, 220, 1240, 1240)]:
+                yield vertical, page, box
+        for name, page, edges in [("Gruppi", 1, (145, 290, 1338, 1422)),
+                                  ("Margini", 2, (145, 350, 1405, 1422))]:
+            for edge, change in itertools.product(range(4), (-1, 1)):
+                adjusted = list(edges)
+                adjusted[edge] += change
+                x, y, right, bottom = adjusted
+                yield folder / (name + ".pdf"), page, (x, y, right - x, bottom - y)
+
 
 def check(binary, models, folder):
     env = dict(os.environ, RAYON_NUM_THREADS="1", RTEN_NUM_THREADS="1")

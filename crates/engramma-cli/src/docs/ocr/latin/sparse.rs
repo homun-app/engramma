@@ -256,7 +256,10 @@ pub(super) fn paired(
     lines: &[usize],
 ) -> Option<Vec<Vec<String>>> {
     let rows: Vec<_> = order.chunk_by(|&a, &b| lines[a] == lines[b]).collect();
-    if rows.len() != count || rows.last()?.len() != 2 || rows.iter().any(|r| r.len() > 2) {
+    if !(count..=count + 1).contains(&rows.len())
+        || rows.last()?.len() != 2
+        || rows.iter().any(|r| r.len() > 2)
+    {
         return None;
     }
     let mut axes = [(f64::NEG_INFINITY, f64::INFINITY); 2];
@@ -279,7 +282,78 @@ pub(super) fn paired(
     if anchors < 3 || right - left < height || axes.iter().any(|(x, u)| x >= u) {
         return None;
     }
-    recover(2, boxes, texts, order, lines, None)
+    let proposal = recover(2, boxes, texts, order, lines, None)?;
+    (rows.len() == count || numeric_pairs(&proposal)).then_some(proposal)
+}
+
+// For conflicting structures require a repeated value column. A missing
+// value may be exposed by splitting a label, never by moving a number.
+pub(super) fn numeric_pairs(rows: &[Vec<String>]) -> bool {
+    rows.len() >= 4
+        && (0..2).any(|c| {
+            rows[1..].iter().all(|r| {
+                !r[c].is_empty()
+                    && r[c].bytes().all(|b| b.is_ascii_digit())
+                    && r[1 - c].chars().any(char::is_alphabetic)
+            })
+        })
+}
+
+// Repeated sentence fragments can form the same bands as table cells.
+// Abstain on long runs of phrases without numeric evidence.
+pub(super) fn possible_prose(texts: &[String]) -> bool {
+    texts.len() >= 8
+        && !texts.iter().any(|s| s.chars().any(char::is_numeric))
+        && texts
+            .iter()
+            .filter(|s| s.split_whitespace().nth(1).is_some())
+            .count()
+            * 4
+            >= texts.len() * 3
+}
+
+#[test]
+fn conflicting_count_requires_three_numeric_anchors_and_only_one_missing_row() {
+    let boxes = [
+        (0, 0),
+        (150, 0),
+        (0, 100),
+        (150, 100),
+        (0, 150),
+        (0, 250),
+        (150, 250),
+        (0, 350),
+        (150, 350),
+    ]
+    .map(|(x, y)| {
+        let (x, y) = (x as f64, y as f64);
+        [[x, y], [x + 40., y], [x + 40., y + 30.], [x, y + 30.]]
+    });
+    let mut text = [
+        "Name", "Km", "Port", "29", "Bay", "East", "84", "North", "71",
+    ]
+    .map(String::from);
+    let check = |n, t: &[String]| {
+        paired(
+            n,
+            &boxes,
+            t,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8],
+            &[0, 0, 1, 1, 2, 3, 3, 4, 4],
+        )
+    };
+    assert_eq!(check(4, &text).unwrap()[3], ["North", "71"]);
+    assert!(check(3, &text).is_none());
+    text[6] = "Bay".into();
+    assert!(check(4, &text).is_none());
+}
+
+#[test]
+fn repeated_phrases_can_be_parallel_prose() {
+    let mut phrases = vec!["a little".to_owned(); 9];
+    assert!(possible_prose(&phrases));
+    phrases[1] = "54".into();
+    assert!(!possible_prose(&phrases));
 }
 
 #[test]

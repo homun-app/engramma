@@ -170,11 +170,23 @@ fn read_page(dir: &Path, bytes: &[u8], table: Option<Structure>) -> TractResult<
                 .map(|r| (r, super::GridSource::Lines)),
             Structure::Slanet => {
                 let bytes = super::components::structure_model(dir).context("SLANet_plus")?;
-                slanet::infer(bytes, img, w, h)?.and_then(|g| {
-                    g.review(&accepted, &texts, &ids, &rows, || {
-                        grid::recognize(img, w, h, &accepted, &texts, &ids)
-                    })
-                })
+                let prediction = slanet::infer(bytes, img, w, h)?;
+                let ruled = grid::recognize(img, w, h, &accepted, &texts, &ids);
+                // Closed edges independently locate the span even if Plus
+                // emitted a ragged sequence or a phantom heading.
+                if ruled.as_ref().is_some_and(|r| {
+                    r.iter()
+                        .any(|row| row.len() == 2 && row.iter().any(|v| v == "↑"))
+                }) {
+                    ruled.map(|r| (r, super::GridSource::Lines))
+                } else if ruled.is_none()
+                    && prediction.as_ref().is_some_and(|p| p.narrow())
+                    && sparse::possible_prose(&texts)
+                {
+                    None
+                } else {
+                    prediction.and_then(|g| g.review(&accepted, &texts, &ids, &rows, || ruled))
+                }
             }
         };
         eprintln!("grid_us={}", start.elapsed().as_micros());

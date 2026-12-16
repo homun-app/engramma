@@ -3,6 +3,16 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Righe mancanti ed estensioni verticali
+
+16 dicembre 2026, da db2cba9. [Fase 12](docs/report/ocr-vertical.md).
+Plus perde la riga di Roma 513, ancora presente nel testo Latin.
+Gruppi e Confini 32/32 proposte, Margini conserva 276 con Como.
+Testo preselezionato per le alternative basate sulle distanze.
+Verticali 10/12 strutture esatte e nessuna griglia su 12 ritagli di prosa.
+Due limiti col bordo destro tagliato. Porti 4/4 rotazioni e Unioni
+9/9 con 35/35 valori per margine. Picco aggregato su Gruppi 1034 MiB.
+
 ## OCR locale · Margini delle selezioni
 
 16 dicembre 2026, da 3f104b7. [Fase 11](docs/report/ocr-margins.md).

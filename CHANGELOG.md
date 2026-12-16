@@ -8,9 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Recover reviewable OCR pairs when Plus drops one row or splits an
+  aligned value across a vertical span. Prefer closed two-column spans
+  and suppress likely parallel prose. Text stays selected for spacing
+  suggestions.
 - Recover a reviewable two-column grid when selection margins cause
-  SLANet_plus to miss a column. Keep plain text selected. Fall back to
-  text when a vertical span conflicts with strongly aligned row pairs.
+  SLANet_plus to miss a column. Keep plain text selected.
 - Start a new row at any line inside a proposed OCR group. Corrections
   follow the same source lines when surrounding rows change.
 - Choose which groups of closely spaced OCR lines to join in the same
