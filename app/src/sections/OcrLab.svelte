@@ -16,6 +16,11 @@
     name: string; page: number; mode: number; kind: string;
     source: string; before: string; expected?: string; render?: number; renderMem?: number;
     direct: Result & {
+      proposal?: {
+        action: 'mantieni' | 'rivedi' | 'astieni';
+        eligible: number; strong: number; small: number; both: number;
+        peak: number; minHeight: number;
+      };
       preview?: string; words?: [string, [number, number, number, number]][]; rotate?: number;
       confidence?: number | null; ink?: number[];
     };
@@ -108,6 +113,33 @@
       {#if trial.kind === 'digital'}<p>OCR forzato per la prova. Solo la copia TSV conserva anche il livello incompleto.</p>{/if}
     {:else}
       <p>Pagina esclusa dall’OCR · {trial.kind}</p>
+    {/if}
+    {#if direct.proposal}
+      {@const decision = direct.proposal}
+      <section aria-label="Astensione TSV">
+        <h3>Proposta TSV · {decision.action === 'mantieni' ? 'Mantieni il testo' :
+          decision.action === 'rivedi' ? 'Revisione manuale' : 'Astieniti dall’indicizzazione OCR'}</h3>
+        <p>Senza riferimento · Riquadri con lettere o cifre · {decision.eligible}.
+          {#if decision.eligible}
+            Punteggio ≥ 70 · {decision.strong} (massimo {decision.peak.toLocaleString('it-IT')}).
+            Altezza ≤ 10% della pagina orientata · {decision.small} (minima {decision.minHeight.toLocaleString('it-IT')}%).
+            Riquadri che soddisfano entrambi i criteri · {decision.both}.
+          {:else if direct.raw}
+            Solo simboli.
+          {:else}
+            Nessun testo riconosciuto. La pagina potrebbe essere illeggibile.
+          {/if}
+        </p>
+        <small>Basta un riquadro con entrambi i segnali per mantenere il testo.
+          Se i segnali sono separati o ne compare uno solo, proponiamo la revisione.
+          Soglie sperimentali. La simulazione lascia invariati i passaggi.</small>
+        <h4>Testo riconosciuto · TSV</h4>
+        <pre>{direct.raw || '—'}</pre>
+        <p>Con riferimento · {trial.expected ? 'testo presente' : 'immagine senza testo'} ·
+          {decision.action === 'rivedi' ? 'da verificare' :
+            decision.action === 'astieni' ? (trial.expected ? 'rischio di perdere testo valido' : 'astensione corretta') :
+            (trial.expected ? 'pagina conservata, verificare la trascrizione' : 'testo spurio accettato')}</p>
+      </section>
     {/if}
     {#if direct.checks}
       <p>Una tabella per pagina, senza sconti o imposte aggiuntive. Solo nel TSV segnaliamo

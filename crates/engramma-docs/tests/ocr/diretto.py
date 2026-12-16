@@ -1,4 +1,5 @@
-"""Direct TSV experiment on the synthetic invoices only."""
+"""Direct TSV experiment on the lab fixtures only."""
+from astensione import proposal
 from pathlib import Path
 import re
 import subprocess
@@ -13,7 +14,7 @@ def original(box, rotate):
     return [round(x, 4) for x in (a, b, c, d)]
 
 
-def parse(tsv, scores=None):
+def parse(tsv, scores=None, tokens=None):
     lines = {}
     for row in tsv.splitlines()[1:]:
         level, page, block, para, line, _, x, y, w, h, score, text = row.split("\t", 11)
@@ -22,6 +23,8 @@ def parse(tsv, scores=None):
         if level != "5" or not text.strip():
             continue
         x, y, w, h = map(int, (x, y, w, h))
+        if tokens is not None:
+            tokens.append((text.strip(), float(score), h/height))
         if scores is not None:
             token = text.strip()
             scores[token] = float(score) if token not in scores else None
@@ -89,8 +92,9 @@ def recognize(part, measure, run):
         image = stem+".png"
     costs.append(measure("tesseract", image, stem, "-l", "ita+eng", "--psm", "6", "tsv"))
     scores = {}
-    lines = parse(Path(stem+".tsv").read_text(), scores)
+    tokens = []
+    lines = parse(Path(stem+".tsv").read_text(), scores, tokens)
     words = [(w[0], original(w[1:], rotate)) for line in lines for w in line]
     return dict(raw="\n".join(" ".join(w[0] for w in line) for line in lines),
-                scores=scores, words=words, preview=preview, rotate=rotate, confidence=confidence,
+                proposal=proposal(tokens), scores=scores, words=words, preview=preview, rotate=rotate, confidence=confidence,
                 ms=sum(c[0] for c in costs), rss=max(c[1] for c in costs)), structure(lines, rotate)

@@ -3,6 +3,59 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Quando astenersi
+
+16 dicembre 2026, da 8ca5aab. **Un TSV vuoto non distingue una pagina
+bianca da una scansione illeggibile.** Nessun filtro attivato. In Documenti
+scegliere foto.pdf, poi rosa-dettaglio.pdf, cifra.pdf, grande.pdf e
+sbiadita.pdf. La proposta riguarda solo l’OCR. Testo grezzo, riquadri,
+originale e passaggi rimangono consultabili anche quando propone di astenersi.
+
+### Senza riferimento
+
+Per ogni occorrenza TSV con almeno una lettera o cifra, dopo la rotazione,
+consideriamo punteggio parola ≥ 70 e altezza ≤ 10% della pagina. Basta un
+riquadro che soddisfi entrambi per proporre di mantenere la pagina. Se
+compare almeno un segnale ma mai insieme all’altro, revisione manuale.
+Altrimenti astensione. Parametri esplorativi, nessuna calibrazione.
+Simboli isolati esclusi dal calcolo, anche se potenzialmente utili.
+Una parola convincente può far passare il rumore del resto della pagina.
+
+### Con riferimento
+
+25 originali, 29 pagine, 26 sottoposte a OCR. Per il TSV contiamo una
+sola volta ogni pagina anche quando ripetiamo il PDF in modalità automatica.
+Positivo significa pagina con testo, indipendentemente dal CER.
+
+| Atteso | Mantieni | Revisione | Astensione |
+|---|---:|---:|---:|
+| Senza testo | 0 | 3 | 3 |
+| Testo breve | 4 | 1 | 2 |
+| Fatture e ricevute | 13 | 0 | 0 |
+
+- La rosa produce anche simboli sopra 79 ma il massimo alfanumerico è
+  43,1. Nel ritaglio la t spuria arriva a 73,7 e occupa il 47,8% in altezza.
+  Entrambe e il granito richiedono revisione. Bianca raster, foglio sporco
+  e diagramma non producono testo.
+- Passano Larice, Saldo pagato, 407215 e 7. Il 42 corretto ha punteggio
+  91 ma altezza 14,86%, quindi va in revisione. Larice sbiadito e 407215
+  degradato sfuggono già al motore. La fattura degradata passa.
+- Solo punteggio accetterebbe 18/20 positive e 1/6 negative. Solo altezza
+  17/20 e 3/6. Insieme, zero falsi positivi accettati e due falsi negativi
+  per astensione, quattro revisioni separate. Scartare anche i dubbi
+  perderebbe una terza positiva. Nessuna trascrizione corretta scartata
+  dalle sole astensioni. Gli errori contabili già noti restano.
+- Campione sintetico con risorse ImageMagick, due viste della stessa rosa.
+  Nessuna stima su scatti reali. Motore e distribuzione ancora aperti.
+
+Ripetere su macOS con `fnm exec --using=24 scripts/ocr-lab.sh` (prerequisiti
+sotto). Nella directory del repository, sostituire LAB con il percorso
+stampato e usare `python3 crates/engramma-docs/tests/ocr/astensione.py < LAB/results.json`.
+Misure statiche con rete negata, verifica dei blob e dei testi originali.
+Nessuna modifica ai PDF digitali, alle correzioni o alla ricerca ordinaria.
+Prossima prova proposta, recuperare le due scansioni vuote e misurare
+quanto rumore ricompare sui negativi. Restano scatti reali e livelli parziali.
+
 ## OCR locale · Errori silenziosi
 
 16 dicembre 2026, da cc55d07. Ripetere con il comando e i prerequisiti

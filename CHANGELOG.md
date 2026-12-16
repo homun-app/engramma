@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Preview TSV page retention, review and abstention in the isolated OCR
+  lab with text-free images and sparse scans. Keep all raw output available.
+
 - Show arithmetic discrepancies, unreadable tables and low TSV word scores
   in the isolated OCR lab. Link to the indexed table and total and separate
   these checks from comparisons with known synthetic values.

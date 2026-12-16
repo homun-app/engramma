@@ -63,12 +63,42 @@ def cer(expected, actual):
     return round(100 * costs[-1] / len(a), 1)
 
 
+# Label and rendering instructions are never passed to the TSV decision.
+CONTROLS = {
+    "bianca": ("", ["xc:white"]),
+    "foto": ("", ["rose:", "-resize", "1500x2100!"]),
+    "rosa-dettaglio": ("", ["rose:", "-crop", "32x32+14+6", "+repage", "-resize", "1500x2100!"]),
+    "granito": ("", ["granite:", "-resize", "1500x2100!"]),
+    "diagramma": ("", ["xc:white", "-stroke", "black", "-strokewidth", "6", "-fill", "none",
+                       "-draw", "rectangle 200,400 1300,1600 circle 750,1000 750,600 line 200,400 1300,1600"]),
+    "foglio-sporco": ("", ["gradient:white-gray85", "-fill", "gray45",
+                           "-draw", "circle 400,500 405,505 circle 600,700 608,708 line 75,0 75,2000"]),
+}
+for name, text, size, effects in [
+    ("parola", "Larice", 55, []),
+    ("breve", "Saldo pagato", 42, []),
+    ("numeri", "407215", 52, []),
+    ("cifra", "7", 52, []),
+    ("grande", "42", 420, []),
+    ("sbiadita", "Larice", 38, ["-resize", "20%", "-blur", "0x1", "-resize", "1500x2100!",
+                                  "-fill", "white", "-colorize", "75%", "-quality", "20"]),
+    ("numeri-degradati", "407215", 45, ["-resize", "16%", "-blur", "0x1", "-resize", "1500x2100!", "-quality", "20"]),
+]:
+    CONTROLS[name] = (text, ["xc:white", "-font", "/System/Library/Fonts/Menlo.ttc",
+                             "-pointsize", str(size), "-annotate", "+200+800", text, *effects])
+
+
+def accounting(result):
+    return bool(result.get("expected")) and Path(result["name"]).stem not in CONTROLS
+
+
 def fixtures():
+    for name, (_, options) in CONTROLS.items():
+        jpg = run("magick", "-size", "1500x2100", *options, "-colorspace", "Gray", "jpg:-")
+        pdf(Path.cwd()/f"{name}.pdf", [scan], jpg)
     ricevuta.generate(run)
     image = run("pdftoppm", "-singlefile", "-scale-to", "2100", "-png", base/"scansione.pdf")
     for name, options in {
-        "bianca": ["-fill", "white", "-colorize", "100%"],
-        "foto": ["rose:", "-delete", "0", "-resize", "1500x2100!"],
         "ruotata": ["-rotate", "90", "-resize", "1500x2100", "-gravity", "center",
                     "-background", "white", "-extent", "1500x2100"],
         "capovolta": ["-rotate", "180"],
@@ -114,7 +144,7 @@ def evaluate(path, mode=6):
                                      "-f", str(n), "-l", str(n), "-png", path, part)
         ms, rss = measure("tesseract", part+".png", part, "-l", "ita+eng", "--psm", str(mode), "txt", "pdf")
         raw = Path(part+".txt").read_text().strip()
-        expected = "" if path.stem in ("bianca", "foto") else "\n".join(rows)
+        expected = CONTROLS[path.stem][0] if path.stem in CONTROLS else "\n".join(rows)
         if path.stem.startswith("ricevuta"):
             expected = ricevuta.EXPECTED
         if path.stem == "misto" and n == 4:
@@ -131,7 +161,7 @@ def evaluate(path, mode=6):
         after = ingest(copy)
     for r in results:
         r.update(target=after["document"]["id"], after=page_text(after, r["page"]))
-        if r.get("expected"):
+        if accounting(r):
             diagnose(r, after, r["page"])
     return results
 
@@ -185,6 +215,8 @@ def direct(paths, results):
                 continue
             data, drafts = recognize(f'6-{path.stem}-{r["page"]}', measure, run)
             data["error"] = cer(r["expected"], data["raw"])
+            if path.stem in CONTROLS:
+                data.pop("scores")
             degrees = {"scansione": 0, "ruotata": 90, "capovolta": 180, "sinistra": 270}.get(path.stem)
             if degrees is not None:
                 assert data["rotate"] == (-degrees) % 360
@@ -203,7 +235,7 @@ def direct(paths, results):
             if r["name"] == path.name:
                 r.setdefault("direct", {}).update(target=doc["document"]["id"],
                                                    after=page_text(doc, r["page"]))
-                if r.get("expected"):
+                if accounting(r):
                     diagnose(r["direct"], doc, r["page"])
 
 
@@ -228,13 +260,15 @@ def main():
     for r in results:
         if r["mode"] == 1:
             r["direct"] = next(t["direct"] for t in results if t["name"] == r["name"] and t["mode"] == 6)
-        if r.get("expected"):
+        if accounting(r):
             for variant in (r, r["direct"]):
                 if r["name"].startswith("ricevuta"):
                     variant.update(ricevuta.assess(variant["after"], r["name"] == "ricevuta-livello.pdf"))
                 else:
                     variant["errors"] = cell_errors(variant["after"])
     Path("results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
+    assert all(any(r["name"] == name+".pdf" and "proposal" in r["direct"] for r in results)
+               for name in CONTROLS)
     assert results[0]["error"] == 0 and "NUVOLA742" in results[0]["queries"]
     assert [r["page"] for r in results[1:6] if "raw" in r] == [2, 4]
     assert "Larice" in results[1]["queries"] and "23,00" in results[5]["after"]
@@ -250,7 +284,7 @@ def main():
                    for r in results if r["name"] == p.name)
     for r in results:
         t = r["direct"]
-        if not r.get("expected"):
+        if not accounting(r):
             continue
         if r["name"] == "ricevuta.pdf":
             assert not t["checks"]["alerts"] and not r["checks"]["alerts"]
