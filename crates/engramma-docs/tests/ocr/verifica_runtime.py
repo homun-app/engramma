@@ -12,7 +12,10 @@ def audit(folder):
     pages = data["pages"]
     hybrid = any(e["model"] == "tract_mix" for e in data["engines"])
     validation = "Riserva" if hybrid else "Collaudo"
-    assert len(pages) == (206 if hybrid else 194)
+    crop = "Prova" in data["engines"][0]["stats"]
+    if crop:
+        validation = "Prova"
+    assert len(pages) == (218 if crop else 206 if hybrid else 194)
     assert [p["group"] for p in pages if p["group"] == validation] == [validation] * 12
     assert all(p["group"] == validation for p in pages[-12:])
     models = {e["model"]: e for e in data["engines"]}
@@ -23,7 +26,7 @@ def audit(folder):
             assert summary(subset) == stats
         print(name, "regression", summary(pairs[:-12]))
         print(name, "holdout", engine["stats"][validation])
-    if hybrid:
+    if hybrid or crop:
         return
     for model in ["tiny", "latin"]:
         left, right = [models[prefix + model]["reads"] for prefix in ("tract_", "ort_")]

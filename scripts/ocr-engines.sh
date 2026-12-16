@@ -32,8 +32,10 @@ fi
 old=$(cd "$1" && pwd)
 series=$(cd "$2" && pwd)
 (cd "$models" && shasum -a 256 -c "$src/models.sha256")
+if [[ ${OCR_CROP:-0} == 1 ]]; then export OCR_RUNTIME=1; fi
 if [[ ${OCR_RUNTIME:-0} == 1 ]]; then
   scripts/ocr-tract.sh --runtime
+  if [[ ${OCR_CROP:-0} == 1 ]]; then scripts/ocr-crop.sh; fi
 fi
 normal
 batch=$(mktemp -d "$PWD/target/lab.XXXXXX")
@@ -46,13 +48,27 @@ seed=$(python3 -c 'import json,sys; print(next(m["executable"] for m in map(json
   export RAYON_NUM_THREADS=1 OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
   export ENGRAMMA_NO_UPDATE_CHECK=1 HOME="$batch"
   offline "$python" "$src/motori.py" prepare "$old" "$series"
+  if [[ ${OCR_CROP:-0} == 1 ]]; then
+    offline "$python" "$src/freeze.py"
+  fi
   for model in $(offline "$python" "$src/motori.py" list); do
     echo "$model $(uptime)"
     offline "$python" "$src/motori.py" "$model" "$("$python" -c 'import time; print(time.time())')"
   done
   "$python" "$src/percorso.py" "$bin" "$seed" | tee "$batch/path.log"
   OCR_MAX_MIB=512 "$python" "$src/percorso.py" "$bin" "$seed" | tee "$batch/low.log"
+  if [[ ${OCR_CROP:-0} == 1 ]]; then
+    offline "$python" "$src/replay_crop.py" | tee "$batch/pixels.log"
+    offline "$python" "$src/geometry.py" | tee "$batch/geometry.log"
+    replay=$(mktemp -d "${batch%/*}/lab.XXXXXX")
+    echo "Replay $replay"
+    (export HOME="$replay" OCR_REPLAY=1
+     offline "$python" "$src/valuta.py" "$bin" "$seed" motori "$batch")
+  fi
   export HOME="$lab"
   offline "$python" "$src/valuta.py" "$bin" "$seed" motori "$batch"
+  if [[ ${OCR_CROP:-0} == 1 ]]; then
+    offline "$python" "$src/crop_summary.py" "$batch" "$lab"
+  fi
 )
 preview

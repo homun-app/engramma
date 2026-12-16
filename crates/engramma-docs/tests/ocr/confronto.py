@@ -73,7 +73,11 @@ def evaluate(folder, run, cli, ingest, seed, cer):
         if (
             s
             and "\n" not in s
-            and ((group == "Nuovi" and p % 2) or group in ("Collaudo", "Riserva"))
+            and (
+                (group == "Nuovi" and p % 2)
+                or group in ("Collaudo", "Riserva")
+                or (group == "Prova" and p <= 6)
+            )
         ):
             im = Image.open(image).convert("L")
             ink = [

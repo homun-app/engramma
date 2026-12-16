@@ -38,10 +38,28 @@ RESERVE = [
 ]
 
 
-def holdout(independent=False):
+BLIND = [
+    "Santità 270,09",
+    "Faro DUNA347",
+    "041836",
+    "Consegna 23/11/29",
+    "Voce Pacchi Lire\nLino 3 55,61\nIuta 12 70,38\nSeta 7 04,69\nRafia 8 26,14\nCotone 46 95,83",
+    "",
+    "Oblò 031,78",
+    "Porto NEMBO625",
+    "631702",
+    "Ora 15,47",
+    "Voce Metri Spesa\nBronzo 6 07,83\nOttone 81 63,26\nFerro 1 11,24\nStagno 2 82,79\nPiombo 14 43,57",
+    "",
+]
+
+
+def holdout(independent=False, blind=False):
     samples = RESERVE if independent else SAMPLES
     name = "Riserva" if independent else "Collaudo"
     prefix = "reserve" if independent else "hold"
+    if blind:
+        samples, name, prefix = BLIND, "Prova", "blind"
     folder = Path.home()
     path = folder / f"{name}.pdf"
     images = []
@@ -49,6 +67,8 @@ def holdout(independent=False):
         font = "Verdana" if i < 6 else "Trebuchet MS"
         if independent:
             font = "Times New Roman" if i < 6 else "Tahoma"
+        if blind:
+            font = "Courier New" if i < 6 else "Arial Narrow"
         cmd = [
             "magick",
             "-size",
@@ -59,7 +79,20 @@ def holdout(independent=False):
             "-pointsize",
             "41" if independent else "45",
         ]
-        if not text:
+        if blind and not text:
+            cmd += [
+                "-fill",
+                "none",
+                "-stroke",
+                "gray45",
+                "-strokewidth",
+                "8",
+                "-draw",
+                "arc 40,180 790,560 30,270"
+                if i < 6
+                else "polyline 111,311 870,812 450,425",
+            ]
+        elif not text:
             cmd += [
                 "-stroke",
                 "gray40",
@@ -78,12 +111,16 @@ def holdout(independent=False):
             ]
         for j, line in enumerate(text.splitlines()):
             for x, cell in zip(
-                [260, 690, 1010] if independent else [165, 710, 1110],
+                [8, 510, 890]
+                if blind
+                else [260, 690, 1010]
+                if independent
+                else [165, 710, 1110],
                 line.split() if j or text.startswith("Voce ") else [line],
             ):
                 cmd += [
                     "-annotate",
-                    f"+{x}+{(740 + j * 103) if independent else (510 + j * 155)}",
+                    f"+{x}+{(405 + j * 87) if blind else (740 + j * 103) if independent else (510 + j * 155)}",
                     cell,
                 ]
         if i >= 6:

@@ -73,16 +73,24 @@ def engine(model):
     run = (rust_backend if model.startswith("tract") else ort_backend)(
         model.endswith("tiny")
     )
-    detect = rust_backend(True) if model == "tract_mix" else run
+    detect = (
+        rust_backend(True) if model in ("tract_mix", "tract_crop_tiny_det") else run
+    )
     resize = DetPreProcess(960, "max").resize
     polygons = DBPostProcess(box_thresh=0.5, unclip_ratio=1.6, use_dilation=True)
+
+    rust = model in ("tract_crop", "tract_retry", "tract_crop_tiny_det")
+    if rust:
+        from ritagli import crop as warp
 
     def read(path):
         image = cv2.imread(path)
         boxes, _ = polygons(detect(resize(image)), image.shape[:2])
         result = SimpleNamespace(boxes=[], txts=[], scores=[])
         for box in TextDetector.sorted_boxes(boxes):
-            crop = get_rotate_crop_image(image, box.copy())
+            crop = (
+                warp(image, box) if rust else get_rotate_crop_image(image, box.copy())
+            )
             h, w = crop.shape[:2]
             width = (48 * w + h - 1) // h
             text, score = run(cv2.resize(crop, (width, 48)), max(320, width))

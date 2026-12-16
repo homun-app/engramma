@@ -3,6 +3,21 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Ritagli prospettici e tabelle
+
+16 dicembre 2026, da be2ece3. [Ricerca, geometria e misure](docs/report/ocr-crops.md).
+218 pagine, comprese 12 nuove. Su 486 ritagli Rust mantiene le 218/242
+citazioni di Latin. Cinque trascrizioni diverse, tutte sui negativi.
+Tiny selettivo recupera Gesso e Ferro ma introduce anche un errore
+numerico sulla prospettiva. 19 revisioni contro 7, sequenze corrette
+invariate. L'espansione DB diretta porta da 11 a 13 tabelle su 19.
+Le due in più sono rotazioni della stessa fattura. Nessuna scelta definitiva.
+
+In Documenti → Confronto motori OCR provare il simulatore di memoria,
+Collaudo p. 11 → Gesso e Prova p. 11 → Ferro. Nel replay confrontare
+Base Rust e DB. Originali, estrazione e correzioni ordinarie invariati.
+Nessun invio, nessun minimo hardware stabilito.
+
 ## OCR locale · Tiny e Latin
 
 16 dicembre 2026, da 186da8d. [Regressione, ibrido, Rust e misure con visore](docs/report/ocr-hybrid.md).

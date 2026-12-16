@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Replay frozen OCR crops with a Rust perspective sampler and compare
+  detector geometry, selective Tiny retries and memory budgets in the
+  isolated document lab.
+
 - Compare the Tiny detector with Latin recognition on isolated OCR copies.
   Add a separate validation set and replay table layout in Rust.
 

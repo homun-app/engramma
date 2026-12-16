@@ -36,7 +36,28 @@ if os.getenv("OCR_RUNTIME") == "1":
     ]
 
     if os.getenv("OCR_HYBRID") == "1":
-        MODELS = ["tract_mix", "tract_latin", "tract_tiny", "tessdata_fast", "tessdata_best"]
+        MODELS = [
+            "tract_mix",
+            "tract_latin",
+            "tract_tiny",
+            "tessdata_fast",
+            "tessdata_best",
+        ]
+
+    if os.getenv("OCR_CROP") == "1":
+        MODELS = [
+            "tract_latin",
+            "tract_crop",
+            "tract_retry",
+            "tessdata_fast",
+            "tessdata_best",
+        ]
+
+    if os.getenv("OCR_REPLAY") == "1":
+        MODELS = [
+            "frozen_" + mode
+            for mode in ("crop", "float", "nearest", "linear", "white", "resize", "db")
+        ]
 
 
 def inputs(old, progressive):
@@ -138,12 +159,24 @@ def inputs(old, progressive):
         from verifica import holdout
 
         cases.extend(holdout())
-        if "tract_mix" in MODELS:
+        if "tract_mix" in MODELS or "tract_crop" in MODELS:
             cases.extend(holdout(independent=True))
+        if "tract_crop" in MODELS:
+            cases.extend(holdout(blind=True))
     (home / "cases.json").write_text(json.dumps(cases))
 
 
-def worker(model):
+def words(out, w, h):
+    for box, txt, score in zip(out.boxes, out.txts, out.scores):
+        x, y = box.min(axis=0)
+        a, b = box.max(axis=0)
+        yield (
+            (txt, float(x) / w, float(y) / h, float(a) / w, float(b) / h),
+            float(score),
+        )
+
+
+def worker(model, replay=None):
     from PIL import Image
 
     if model.startswith("tess"):
@@ -158,12 +191,17 @@ def worker(model):
         else:
             from pp import engine
 
-        api = engine(model)
+        api = replay or engine(model)
+        if model == "tract_retry":
+            from ritagli import supplement
+
+            second = engine("tract_crop_tiny_det")
     cases = json.loads((home / "cases.json").read_text())
     with (home / (model + ".jsonl")).open("w") as f:
         for _, _, image, rot, *_ in [cases[0], *cases] if len(cases) > 1 else cases:
             start = time.monotonic()
             tokens = []
+            extra = {}
             if model.startswith("tess"):
                 api.SetImageFile(image)
                 lines = parse("header\n" + api.GetTSVText(0), tokens=tokens)
@@ -171,22 +209,26 @@ def worker(model):
                 w, h = Image.open(image).size
                 out = api(image)
                 lines = []
-                for box, txt, score in zip(
-                    out.boxes if out.txts else [], out.txts or [], out.scores or []
-                ):
-                    x, y = box.min(axis=0)
-                    a, b = box.max(axis=0)
-                    word = (txt, float(x) / w, float(y) / h, float(a) / w, float(b) / h)
-                    tokens.append((txt, float(score) * 100, word[4] - word[2]))
-                    if (
-                        not lines
-                        or word[2] >= lines[-1][0][4]
-                        or word[4] <= lines[-1][0][2]
-                    ):
-                        lines.append([])
-                    lines[-1].append(word)
+                if out.txts:
+                    for word, score in words(out, w, h):
+                        tokens.append((word[0], score * 100, word[4] - word[2]))
+                        if (
+                            not lines
+                            or word[2] >= lines[-1][0][4]
+                            or word[4] <= lines[-1][0][2]
+                        ):
+                            lines.append([])
+                        lines[-1].append(word)
                 for line in lines:
                     line.sort(key=lambda word: word[1])
+                if model == "tract_retry":
+                    added = supplement(
+                        lines,
+                        tokens,
+                        lambda image=image, w=w, h=h: list(words(second(image), w, h)),
+                    )
+                    if added is not None:
+                        extra = {"added": added}
             drafts = structure(lines, rot)
             raw = "\n".join(" ".join(t[0] for t in line) for line in lines)
             print(
@@ -194,11 +236,12 @@ def worker(model):
                     {
                         "raw": raw,
                         "drafts": drafts,
-                        "action": proposal(tokens)["action"],
+                        **extra,
+                        "action": "rivedi" if extra else proposal(tokens)["action"],
                         "ms": round(1000 * (time.monotonic() - start), 1),
                         "cpu": time.process_time(),
                         "rss": resource.getrusage(0).ru_maxrss / 2**20,
-                        "startup": time.time() - float(sys.argv[2]),
+                        "startup": 0 if replay else time.time() - float(sys.argv[2]),
                     }
                 ),
                 file=f,
