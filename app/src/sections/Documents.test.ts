@@ -80,7 +80,7 @@ describe('the Documents section', () => {
     expect(pdfLink.getAttribute('title')).toBe('Orion Contract.pdf');
     const pdfChip = screen.getByText('PDF');
     expect(pdfChip.classList.contains('doc-kind')).toBe(true);
-    expect(screen.getByText('2 possible scans for OCR')).toBeTruthy();
+    expect(screen.getByText('2 possible scans in the original')).toBeTruthy();
 
     const docxLink = screen.getByRole('link', { name: 'Gaia Notes.docx' });
     expect(docxLink.getAttribute('href')).toBe(`/documents/${doc2}`);

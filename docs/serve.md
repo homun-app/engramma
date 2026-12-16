@@ -378,12 +378,14 @@ operation in the document:
 | GET | `/api/v1/cells/{cell}/documents/{id}` | **person** | a document with its passages in reading order and whether its blob is shared |
 | PATCH | `/api/v1/cells/{cell}/documents/{id}` | **person** | rename a document's display title (`{"title":"…"}`) signed `user@app`, keeping `full_title` and the original blob intact and returning `{unchanged, document, note}` |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/page` | **person** | Send `{"page":1,"edits":[{"id":"<passage ULID>","original":"Previous text","body":"Corrected text"}]}` to correct a PDF page atomically. Returns the changed passages. Stale text, duplicate IDs and passages outside the page reject the whole request. Use individual correction for passages spanning multiple pages. |
-| POST | `/api/v1/cells/{cell}/documents/{id}/reprocess` | **person** | Send `{}` to rebuild passages from the saved original, including offline web snapshots. Returns the updated document summary. Keeps the document ID, title and original. Changed passages get new IDs. Manual corrections block replacement. |
+| POST | `/api/v1/cells/{cell}/documents/{id}/reprocess` | **person** | Send `{}` to rebuild passages from the saved original, including offline web snapshots. Returns the updated document summary. Keeps the document ID, title and original. Changed passages get new IDs. Manual corrections and approved OCR block replacement. |
+| POST | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send `{"page":1,"hash":"<original blob hash>"}` to preview one eligible PDF page with local Fast. Returns `{page,hash,text}` without indexing. |
+| PUT | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send the reviewed `{page,hash,text}` to append page passages atomically. Returns the updated document summary. A second acceptance for the same page is rejected. |
 | GET | `/api/v1/cells/{cell}/documents/{id}/original` | **person** | the immutable original bytes with its canonical `Content-Type`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` (`404 original not on this device` when absent locally) |
 | DELETE | `/api/v1/cells/{cell}/documents/{id}` | **person** | purge the document and its passages, and collect the blob if unreferenced across every documents cell |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/passages/{pid}` | **person** | correct a passage's extracted text (`{"body":"…"}`) as a new version signed `user@app` with `x-corrected: true` (same id, anchor, section, and `part_of`), reindexing and scheduling background embedding, returning `{unchanged, passage, note}` |
 
-The sixteen **person** routes are the nine memory/grants writes plus the seven
+The twenty **person** routes are the nine memory/grants writes plus the eleven
 document routes (no tool access on documents routes in this stage). Every path
 parameter `{cell}` addresses either the primary `--cell` or any `Documents`
 cell of the root (any other name — including other memory cells — is `404`);

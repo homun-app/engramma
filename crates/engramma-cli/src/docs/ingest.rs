@@ -505,6 +505,9 @@ pub(crate) fn reprocess(
         return Err(CliError::usage("expected an active document"));
     }
     let old = cell.passages_of_document(&doc)?;
+    if old.iter().any(|p| ocr_page(p).is_some()) {
+        return Err(CliError::usage("document has reviewed OCR passages"));
+    }
     if old.iter().any(is_corrected) {
         return Err(CliError::usage("document has manual corrections"));
     }
@@ -665,14 +668,25 @@ fn build_document_and_passages(
         extensions: doc_ext,
     };
 
+    let mut notes = vec![doc_note];
+    notes.extend(passage_notes(doc_id, title, source, lang, now, drafts)?);
+    Ok(notes)
+}
+
+fn passage_notes(
+    doc_id: Ulid,
+    title: &str,
+    source: &str,
+    lang: Option<Lang>,
+    now: At,
+    drafts: &[PassageDraft],
+) -> Result<Vec<Note>, CliError> {
     let rel_target = {
         let s = sanitize_relation_target(title);
         if s.is_empty() { doc_id.to_string() } else { s }
     };
 
-    let mut notes = Vec::with_capacity(1 + drafts.len());
-    notes.push(doc_note);
-
+    let mut notes = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let passage_id = engramma_core::id::new_ulid().map_err(CliError::from)?;
         let safe_text = sanitize_passage_body(&draft.text);
@@ -717,6 +731,126 @@ fn build_document_and_passages(
     }
 
     Ok(notes)
+}
+
+fn ocr_page(p: &Note) -> Option<u32> {
+    let a = parse_anchor_meta(p)?.primary;
+    a.locator.as_deref()?.starts_with("ocr:").then_some(a.page?)
+}
+
+pub(crate) struct OcrSource {
+    doc: Note,
+    passages: Vec<Note>,
+    pub path: std::path::PathBuf,
+    page: u32,
+}
+
+pub(crate) fn ocr_source(
+    root: &Path,
+    cell: &Cell,
+    id: Ulid,
+    page: u32,
+    expected: &str,
+) -> Result<OcrSource, CliError> {
+    let doc = cell.get(&id)?;
+    let meta = document_summary(root, &doc, 0);
+    if doc.note_type != NoteType::Document
+        || doc.status != Status::Active
+        || meta.mime != MIME_PDF
+        || !meta.original_present
+        || meta.hash != expected
+        || page == 0
+        || page > meta.pages.unwrap_or(0)
+        || !meta
+            .page_kinds
+            .get((page - 1) as usize)
+            .is_some_and(|k| k.suggests_ocr())
+    {
+        return Err(CliError::usage(
+            "Expected a scan or marginal page of the saved PDF",
+        ));
+    }
+    let passages = cell.passages_of_document(&doc)?;
+    if passages.iter().any(|p| ocr_page(p) == Some(page)) {
+        return Err(CliError::usage("OCR already saved for this page"));
+    }
+    let path = blob_path(root, &meta.hash);
+    if hash_file(&path).map_err(blob_error_to_cli)? != (meta.hash, meta.size) {
+        return Err(CliError::usage("original integrity check failed"));
+    }
+    Ok(OcrSource {
+        doc,
+        passages,
+        path,
+        page,
+    })
+}
+
+impl OcrSource {
+    /// Append only. The transaction verifies the complete document snapshot.
+    pub(crate) fn accept(self, cell: &Cell, text: &str, actor: &str) -> Result<(), CliError> {
+        let text = text.trim();
+        if text.is_empty() || text.len() > super::ocr::MAX_TEXT || text.contains('\0') {
+            return Err(CliError::usage("Invalid OCR page text"));
+        }
+        let Self {
+            doc,
+            passages,
+            page,
+            ..
+        } = self;
+        let anchor = Anchor {
+            page: Some(page),
+            bbox: None,
+            locator: Some(super::ocr::LOCATOR.into()),
+            order: 0,
+        };
+        let read = ReadDocument {
+            title: None,
+            lang: None,
+            pages: Some(1),
+            blocks: vec![engramma_docs::Block {
+                kind: engramma_docs::BlockKind::Paragraph,
+                text: text.into(),
+                anchor,
+                section: Some(super::ocr::SECTION.into()),
+            }],
+            pages_without_text: vec![],
+            page_kinds: vec![],
+            reader: super::ocr::LOCATOR.into(),
+        };
+        let mut drafts = chunk_with(&read, DEFAULT_MAX_TOKENS, engramma_docs::estimate_tokens);
+        let mut order = passages
+            .iter()
+            .filter_map(parse_anchor_meta)
+            .map(|a| a.primary.order)
+            .max();
+        for draft in &mut drafts {
+            let next = match order {
+                None => 0,
+                Some(n) => n
+                    .checked_add(1)
+                    .ok_or_else(|| CliError::usage("Too many passages"))?,
+            };
+            draft.anchor.order = next;
+            draft.anchors[0].order = next;
+            order = Some(next);
+        }
+        let now = OffsetDateTime::now_utc();
+        let notes = passage_notes(
+            doc.id,
+            doc.display_title(),
+            &doc.source,
+            doc.lang,
+            At(now.replace_nanosecond(0).unwrap_or(now)),
+            &drafts,
+        )?;
+        if notes.is_empty() {
+            return Err(CliError::usage("Empty OCR page"));
+        }
+        cell.put_document_revision(&doc, &passages, &notes, actor)?;
+        Ok(())
+    }
 }
 
 fn build_document_summary(read_doc: &ReadDocument, drafts: &[PassageDraft]) -> String {
@@ -990,10 +1124,13 @@ pub fn show_document(root: &Path, cell: &Cell, id_input: &str) -> Result<Documen
     let passages = cell.passages_of_document(&doc)?;
     let with_history = cell.notes_with_history()?;
     let summary = document_summary(root, &doc, passages.len());
-    let views: Vec<PassageView> = passages
+    let mut views: Vec<PassageView> = passages
         .iter()
         .map(|p| passage_view_of(p, with_history.contains(&p.id)))
         .collect();
+    if passages.iter().any(|p| ocr_page(p).is_some()) {
+        views.sort_by_key(|p| p.anchor.as_ref().and_then(|a| a.primary.page));
+    }
     Ok(DocumentDetail {
         document: summary,
         summary: doc.body.trim_end().to_string(),

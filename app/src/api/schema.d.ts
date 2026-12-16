@@ -190,6 +190,24 @@ export interface paths {
         patch: operations["document_rename"];
         trace?: never;
     };
+    "/api/v1/cells/{cell}/documents/{id}/ocr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Index one reviewed OCR page without replacing native text */
+        put: operations["ocr_accept"];
+        /** Recognize a scanned PDF page locally without saving */
+        post: operations["ocr_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cells/{cell}/documents/{id}/original": {
         parameters: {
             query?: never;
@@ -1471,6 +1489,17 @@ export interface components {
         NotesOut: {
             next_cursor?: string | null;
             notes: components["schemas"]["NoteOut"][];
+        };
+        OcrPage: {
+            hash: string;
+            /** Format: int32 */
+            page: number;
+            text: string;
+        };
+        OcrRequest: {
+            hash: string;
+            /** Format: int32 */
+            page: number;
         };
         /** @description The steps a depth left out. */
         OmittedOut: {
@@ -2813,6 +2842,154 @@ export interface operations {
             };
             /** @description `NOTE_PURGED`: the document was forgotten and cannot be renamed. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description Document id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OcrPage"];
+            };
+        };
+        responses: {
+            /** @description Index one reviewed OCR page without replacing native text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentSummaryOut"];
+                };
+            };
+            /** @description Invalid page, unavailable engine or duplicate OCR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Unknown document */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description Document id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OcrRequest"];
+            };
+        };
+        responses: {
+            /** @description Recognize a scanned PDF page locally without saving */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OcrPage"];
+                };
+            };
+            /** @description Invalid page, unavailable engine or duplicate OCR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Unknown document */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

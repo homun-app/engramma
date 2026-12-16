@@ -67,6 +67,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(document, document_rename, document_forget))
         .routes(routes!(document_original))
         .routes(routes!(document_reprocess))
+        .routes(routes!(ocr_preview, ocr_accept))
         .routes(routes!(passage_correct))
         .routes(routes!(page_correct).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
 }
@@ -1301,4 +1302,101 @@ mod tests {
             "Orion Guide.html"
         );
     }
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct OcrRequest {
+    page: u32,
+    hash: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct OcrPage {
+    page: u32,
+    hash: String,
+    text: String,
+}
+
+#[utoipa::path(
+    post, path="/api/v1/cells/{cell}/documents/{id}/ocr", operation_id="ocr_preview",
+    summary="Recognize a scanned PDF page locally without saving",
+    params(("cell"=String,Path,description=THE_CELL),("id"=String,Path,description="Document id")),
+    request_body = OcrRequest,
+    responses((status=OK,description="Recognize a scanned PDF page locally without saving",body=OcrPage),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Invalid page, unavailable engine or duplicate OCR",body=ApiErrorOut),
+    (status=NOT_FOUND,description="Unknown document",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str()
+)]
+async fn ocr_preview(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<DocIdPath>,
+    Json(body): Json<OcrRequest>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell = the_cell.cell.clone();
+    let name = the_cell.name.clone();
+    // A cancelled request can still be reaping its process group. Hold the
+    // permit in the worker until cleanup, and allow a quick restart to wait.
+    static SLOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let permit = tokio::time::timeout(std::time::Duration::from_secs(5), SLOT.lock())
+        .await
+        .map_err(|_| ApiError::bad_request("OCR busy"))?;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let _guard = cancel.clone().drop_guard();
+    let out = blocking(move || -> Result<OcrPage, ApiError> {
+        let _permit = permit;
+        ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+        let id = resolve_doc_id(&cell, &path.id)?;
+        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash)?;
+        let text = crate::docs::ocr::preview(&root, &source.path, body.page, &cancel)?;
+        Ok(OcrPage {
+            page: body.page,
+            hash: body.hash,
+            text,
+        })
+    })
+    .await?;
+
+    ok(&out)
+}
+
+#[utoipa::path(
+    put, path="/api/v1/cells/{cell}/documents/{id}/ocr", operation_id="ocr_accept",
+    summary="Index one reviewed OCR page without replacing native text",
+    params(("cell"=String,Path,description=THE_CELL),("id"=String,Path,description="Document id")),
+    request_body = OcrPage,
+    responses((status=OK,description="Index one reviewed OCR page without replacing native text",body=DocumentSummaryOut),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Invalid page, unavailable engine or duplicate OCR",body=ApiErrorOut),
+    (status=NOT_FOUND,description="Unknown document",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str()
+)]
+async fn ocr_accept(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<DocIdPath>,
+    Json(body): Json<OcrPage>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell = the_cell.cell.clone();
+    let name = the_cell.name.clone();
+
+    let out = blocking(move || -> Result<DocumentSummaryOut, ApiError> {
+        ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+        let id = resolve_doc_id(&cell, &path.id)?;
+        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash)?;
+        source.accept(&cell, &body.text, APP_ACTOR)?;
+        Ok(ingest::document_summary_of(&root, &cell, &cell.get(&id)?)?.into())
+    })
+    .await?;
+    state.embed.schedule_cell(the_cell.name, the_cell.cell);
+    ok(&out)
 }

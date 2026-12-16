@@ -1,0 +1,29 @@
+# OCR locale nell'app · fase 1 · 16 dicembre 2026
+
+La build ordinaria di Engramma offre Tesseract Fast nel lettore PDF. Nessuna opzione di compilazione OCR, modello incorporato, dipendenza Rust aggiunta o servizio da avviare. L'importazione continua a leggere il testo digitale anche senza componenti OCR. La prova parte da [Unioni](ocr-spans.md). Il riconoscimento avanzato delle tabelle rimane sperimentale.
+
+## Percorso
+
+1. Aprire Documenti e importare un PDF. I due esempi sono in `crates/engramma-docs/tests/ocr`. Per vecchi import senza diagnosi usare Rielabora solo se disponibile.
+2. Scegliere una pagina segnalata e premere **Riconosci testo**, oppure **Riconosci tutte le scansioni** per elaborare in sequenza le pagine candidate. Si può annullare durante la lettura. Il contatore nell'elenco descrive le scansioni dell'originale. Nel lettore le candidate già accettate spariscono dalla coda.
+3. Controllare numeri e testo di ciascuna pagina accanto all'originale. Correggere direttamente la bozza. Una pagina con poco testo nativo può ripetere intestazioni o numeri già presenti. Rimuovere i doppioni dalla bozza. Le pagine senza risultato consentono trascrizione o scarto.
+4. **Accetta e indicizza** salva una pagina. Scarta pagina passa alla successiva. Le bozze in memoria si perdono uscendo. Le pagine già accettate restano. Riaprire e cercare una parola in Ricerca. La citazione apre il passaggio sulla pagina del PDF. Correggi e Storia restano disponibili. Rielabora è bloccato dopo l'accettazione per evitare perdite.
+
+## Componenti e vincoli
+
+Prova su macOS Apple Silicon M4 24 GiB, Tesseract 5.5.2 e pdftoppm 26.02.0 già installati. Il server cerca gli eseguibili sotto /opt/homebrew/bin e /usr/local/bin su Mac, altrimenti nel PATH. [Tesseract Fast](https://github.com/tesseract-ocr/tessdata_fast) distribuisce i dati LSTM interi. Stessi due SHA-256 del laboratorio in `docs/ocr.rs`, ita e eng, circa 6,5 MiB totali. Ricerca in `<root>/models/tessdata_fast`, poi nelle directory di sistema elencate nel provider. I pacchetti di altre versioni possono non corrispondere. Nessuna installazione automatica. Prima della distribuzione valutare licenze e avvisi separatamente per motore, dati e [Poppler](https://poppler.freedesktop.org/). Nessun eseguibile terzo incluso.
+
+Due operazioni riservate alla persona, sessione e CSRF come le altre scritture. [API](../serve.md) e client generato. Ogni richiesta verifica il documento attivo, PDF originale locale con hash e dimensione corretti, pagina scan o marginal senza OCR già salvato. Una pagina con livello digitale parziale classificata digital non viene proposta. Per i PDF grandi, ripetere la verifica del blob per ogni pagina ha un costo da misurare.
+
+Il renderer estrae una pagina in scala di grigi, lato lungo 2100, in una directory temporanea privata. L'interfaccia Rust Recognizer riceve il raster e il segnale di annullamento senza accesso all'indice. Fast usa ita+eng, OEM 1, PSM 6 e OMP_THREAD_LIMIT=1. Un solo worker per server. Attesa massima 5 s per il turno, 60 s per processo, limiti del reader per priorità e memoria virtuale Linux, 128 KiB di testo per pagina. Chiusura della richiesta e timeout terminano il gruppo di processi su Unix. La directory temporanea viene eliminata al rilascio. Nessuna API esterna. Il divieto di rete è stato imposto nel test del worker, il prodotto non applica una sandbox di rete agli eseguibili di sistema.
+
+Solo il PUT scrive. Il testo confermato viene suddiviso con il chunker ordinario, stima di 400 token, e aggiunto con ancore di pagina e locator ocr:fast. Una transazione controlla lo snapshot di documento e passaggi. I passaggi nativi conservano ID, corpo, ancore e correzioni. L'ordine interno delle aggiunte è progressivo, il dettaglio le riordina per pagina. La ricerca testuale è immediata, gli embedding seguono la normale pianificazione locale. Il testo è visualizzato con le interruzioni di riga. Non ci sono riquadri di parola, celle strutturate, autorotazione, deduplicazione automatica o seconda lettura. L'API di accettazione tratta il testo come trascrizione della persona, senza attestare che sia l'output inalterato del motore.
+
+## Verifiche
+
+- Chrome Playwright, build ordinaria, HOME e root temporanee, browser limitato all'origine locale. Importazione di scansione.pdf, lettura NUVOLA742 e totale 13,90, scarto e seconda lettura. Modifica in ZEFIRO842, salvataggio, riapertura, ricerca e ritorno dalla citazione p. 1. Correzione successiva in GIUNCO918 e riapertura. Ricerca CLI senza rete, GIUNCO918 p. 1, nessun risultato per ZEFIRO842.
+- misto.pdf, correzione manuale SALVIA981 a p. 1, annullamento e riavvio immediato. Risolta la corsa con il worker in chiusura usando un permesso mantenuto fino al rilascio. Pagina 2 scartata, 4 accettata dopo rimozione manuale del numero ripetuto. Ricerca SALVIA981 p. 1 e NUVOLA742 solo p. 4. Invariato il precedente «4 Prezzo» pp. 4–5. SHA-256 dei due blob uguali agli originali.
+- Tre test worker con rete negata inclusa la prova facoltativa con componenti installati, cinque test server e OpenAPI, dieci app_ui, diciassette docs_cli/docs_reader/docs_search_mcp, 555 test app, lint e build app, Clippy CLI con test. Verificati anche gestione dell'assenza dei componenti con risposta simulata, cancellazione e integrità del testo ordinario. Nessuna suite Rust completa o Linux.
+- Il test facoltativo si ripete con `cargo test --offline -p engramma-cli --bin engramma docs::ocr::tests::fast_reads_fixture_offline -- --ignored`. Il flag offline riguarda Cargo. Per verificare l'assenza di rete avviare il test binario con rete negata.
+
+La fase 2 riguarda installazione esplicita, diagnostica e risorse. Misurare il percorso reale su macchine piccole, distinguendo lettore, worker, indicizzazione ed embedding. Le RSS delle prove precedenti riguardavano il laboratorio. Nessun requisito minimo fissato.

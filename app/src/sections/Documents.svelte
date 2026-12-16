@@ -409,7 +409,7 @@
                       </span>
                     {/if}
                     {#if ocrPages(doc.page_kinds).length > 0}
-                      <span class="ocr-note">{tCount(ocrPages(doc.page_kinds).length, 'documents.add.ocr')}</span>
+                      <span class="ocr-note">{tCount(ocrPages(doc.page_kinds).length, 'documents.ocr.original')}</span>
                     {/if}
                   </div>
                 </td>

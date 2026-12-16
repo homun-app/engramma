@@ -12,6 +12,7 @@
 
 pub(crate) mod cli;
 pub(crate) mod ingest;
+pub(crate) mod ocr;
 
 use std::io::{self, Read, Write};
 use std::path::Path;

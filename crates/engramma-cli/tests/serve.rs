@@ -5019,9 +5019,9 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // its class; each documented route is live; the document is behind the session
 // ---------------------------------------------------------------------------
 
-/// The sixteen person-only routes: the nine writes plus the seven document
+/// The twenty person-only routes: the nine writes plus the eleven document
 /// routes (stage 1 / v077b: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 18] = [
+const ONLY_THE_PERSON: [(&str, &str); 20] = [
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
@@ -5036,6 +5036,8 @@ const ONLY_THE_PERSON: [(&str, &str); 18] = [
     ("GET", "/api/v1/cells/{cell}/documents/{id}"),
     ("PATCH", "/api/v1/cells/{cell}/documents/{id}"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}/original"),
+    ("POST", "/api/v1/cells/{cell}/documents/{id}/ocr"),
+    ("PUT", "/api/v1/cells/{cell}/documents/{id}/ocr"),
     ("POST", "/api/v1/cells/{cell}/documents/{id}/reprocess"),
     ("PUT", "/api/v1/cells/{cell}/documents/{id}/page"),
     ("DELETE", "/api/v1/cells/{cell}/documents/{id}"),
@@ -5599,4 +5601,53 @@ fn serve_documents_post_file_and_url_original_sandbox_search_and_delete() {
     assert_eq!(after["documents"][0]["id"], url_doc_id);
 
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn serve_documents_ocr_adds_only_reviewed_scans() {
+    let stage = prepared();
+    let server = Server::start(&stage, "serve", &[]);
+    let app = App::enter(&server);
+    let uploaded = app
+        .upload_bytes(
+            "/api/v1/cells/docs/documents",
+            "mixed.pdf",
+            include_bytes!("../../engramma-docs/tests/ocr/misto.pdf"),
+        )
+        .json();
+    let id = uploaded["id"].as_str().unwrap();
+    let hash = &uploaded["hash"];
+    let path = format!("/api/v1/cells/docs/documents/{id}");
+    let ocr = format!("{path}/ocr");
+    let before = app.get(&path).json();
+    let save = |page: u32, hash: &Value, text: &str| {
+        app.put(
+            &ocr,
+            &serde_json::json!({"page":page,"hash":hash,"text":text}).to_string(),
+        )
+    };
+    for page in [0, 1, 3, 5, 6] {
+        assert_eq!(save(page, hash, "invalid").status, 400);
+    }
+    assert_eq!(save(2, hash, "  ").status, 400);
+    assert_eq!(save(2, &Value::from("stale"), "stale").status, 400);
+    assert_eq!(app.get(&path).json()["passages"], before["passages"]);
+    let accepted = save(2, hash, "Revisione Quarzo479");
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    assert_eq!(save(2, hash, "duplicate").status, 400);
+    assert_eq!(save(4, hash, "Margine").status, 200);
+    assert_eq!(app.write(&format!("{path}/reprocess"), "{}").status, 400);
+    let after = app.get(&path).json();
+    assert_eq!(after["document"]["hash"], *hash);
+    let passages = after["passages"].as_array().unwrap();
+    for original in before["passages"].as_array().unwrap() {
+        assert!(passages.contains(original));
+    }
+    assert_eq!(
+        passages.len(),
+        before["passages"].as_array().unwrap().len() + 2
+    );
+    assert!(passages.iter().any(|p| p["text"] == "Revisione Quarzo479"
+        && p["anchor"]["primary"]["page"] == 2
+        && p["anchor"]["primary"]["locator"] == "ocr:fast"));
 }

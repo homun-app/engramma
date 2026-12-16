@@ -133,6 +133,7 @@ export const paths = {
   documents: '/api/v1/cells/{cell}/documents',
   document: '/api/v1/cells/{cell}/documents/{id}',
   documentPage: '/api/v1/cells/{cell}/documents/{id}/page',
+  documentOcr: '/api/v1/cells/{cell}/documents/{id}/ocr',
   documentReprocess: '/api/v1/cells/{cell}/documents/{id}/reprocess',
   documentOriginal: '/api/v1/cells/{cell}/documents/{id}/original',
   documentPassage: '/api/v1/cells/{cell}/documents/{id}/passages/{pid}',

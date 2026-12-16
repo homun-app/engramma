@@ -451,6 +451,79 @@ describe('the Document Viewer', () => {
     return current;
   }
 
+  it('cancels the scan queue and keeps the original usable without local OCR', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const meta = doc.current.document as Record<string, unknown>;
+    meta.page_kinds = ['scan', 'marginal'];
+    let stopped = false;
+    let calls = 0;
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), doc.current],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [docsCellPath('docs', paths.documentOcr, { id }), async call => {
+        calls++;
+        if (calls === 1) {
+          await new Promise<void>(resolve => call.signal?.addEventListener('abort', () => {
+            stopped = true;
+            resolve();
+          }));
+          return { page: 1, hash: meta.hash, text: 'Late result' };
+        }
+        return Response.json({ error: { code: 'BAD_REQUEST', message: 'Missing models' } }, { status: 400 });
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize all scans (2)' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(stopped).toBe(true);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize text' }));
+    expect(await screen.findByText(/You can continue without OCR/)).toBeTruthy();
+    expect(screen.queryByLabelText('Recognized text')).toBeNull();
+    expect(screen.getByText('The agreement was signed in 2016.')).toBeTruthy();
+    expect(calls).toBe(2);
+  });
+
+  it('keeps Fast previews out of the index until the edited page is accepted', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const meta = doc.current.document as Record<string, unknown>;
+    meta.page_kinds = ['scan', 'digital'];
+    const pages = doc.current.passages as { text: string; anchor: { primary: { locator: string } } }[];
+    const methods: string[] = [];
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), () => structuredClone(doc.current)],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [docsCellPath('docs', paths.documentOcr, { id }), call => {
+        methods.push(call.method);
+        const page = { page: 1, hash: meta.hash };
+        if (call.method === 'POST') {
+          expect(call.body).toEqual(page);
+          return { ...page, text: 'Invoice 42' };
+        }
+        expect(call.body).toEqual({ ...page, text: 'Invoice 43' });
+        pages[0]!.text = 'Invoice 43';
+        pages[0]!.anchor.primary.locator = 'ocr:fast';
+        return meta;
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize text' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Discard page' }));
+    expect(methods).toEqual(['POST']);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize text' }));
+    await fireEvent.input(await screen.findByLabelText('Recognized text'), { target: { value: 'Invoice 43' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Accept and index' }));
+    expect(await screen.findByText('Invoice 43')).toBeTruthy();
+    expect(methods).toEqual(['POST', 'POST', 'PUT']);
+    expect(screen.queryByRole('button', { name: 'Recognize text' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Reprocess' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('reprocesses the saved original, refreshes the preview and protects edits', async () => {
     comeIn();
     const id = noteId(801);

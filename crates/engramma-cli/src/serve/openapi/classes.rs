@@ -166,6 +166,16 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     ),
     (
         Method::POST,
+        "/api/v1/cells/{cell}/documents/{id}/ocr",
+        Class::Person,
+    ),
+    (
+        Method::PUT,
+        "/api/v1/cells/{cell}/documents/{id}/ocr",
+        Class::Person,
+    ),
+    (
+        Method::POST,
         "/api/v1/cells/{cell}/documents/{id}/reprocess",
         Class::Person,
     ),

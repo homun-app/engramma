@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Recognize scanned PDF pages on demand with locally installed Tesseract
+  Fast and Poppler. Review, edit or discard each draft alongside the PDF.
+  Search approved text with page citations while preserving native passages
+  and manual corrections. The app still runs without OCR components.
+
 - Compare SLANet_plus, Table Transformer and visual separators in the
   isolated OCR preview. Inspect merged cells, Heron detections and the
   effect of keeping the entire selected rectangle on synthetic pages.

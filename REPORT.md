@@ -3,6 +3,13 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Fast nell'app
+
+16 dicembre 2026, da 45e1303. [Percorso, limiti e prove](docs/report/ocr-fast.md).
+OCR facoltativo sulle scansioni PDF, revisione affiancata, accettazione per
+pagina, correzioni protette e citazioni verificate nella build ordinaria.
+Componenti locali già installati. Nessun modello o eseguibile terzo incluso.
+
 ## OCR locale · Unioni
 
 16 dicembre 2026, da 8299a54. [Rapporto e misure](docs/report/ocr-spans.md).
