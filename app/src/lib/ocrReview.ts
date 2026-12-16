@@ -17,3 +17,12 @@ export function reviewedPage(draft: Draft, reading: Reading, headers: number) {
     : draft.text;
   return { page, region, browser, latin, hash, text };
 }
+
+type Reader = Pick<components['schemas']['OcrStatus'],
+  'mode' | 'poppler' | 'latin_detector' | 'latin_recognizer' | 'slanet'>;
+
+// Respect the configured reader. Undefined requests text only.
+export function selectionStructure(status: Reader): components['schemas']['Structure'] | undefined {
+  if (status.mode !== 'latin' || !status.poppler || !status.latin_detector || !status.latin_recognizer) return;
+  return status.slanet ? 'slanet' : 'lines';
+}

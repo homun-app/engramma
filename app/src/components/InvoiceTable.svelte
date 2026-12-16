@@ -2,10 +2,11 @@
 <script lang="ts">
   import { t } from '../i18n';
   import { gridSpans } from '../lib/invoice';
-  let { rows, merge = false, editing = false, headers = 1, change }: {
+  let { rows, merge = false, editing = false, initials = [], headers = 1, change }: {
     rows: string[][];
     merge?: boolean;
     editing?: boolean;
+    initials?: string[];
     headers?: number;
     change?: (row: number, col: number, value: string) => void;
   } = $props();
@@ -14,7 +15,7 @@
 
 {#snippet cell(value: string, r: number, c: number)}
   {#if editing}
-    <input aria-label={t('documents.invoiceCell', { row: r + 1, col: c + 1 })} {value}
+    <input class:uncertain={r >= headers && c === 0 && initials.includes(value)} aria-label={t('documents.invoiceCell', { row: r + 1, col: c + 1 })} {value}
       oninput={(e) => change?.(r, c, e.currentTarget.value)} />
   {:else}
     {value}
@@ -56,6 +57,7 @@
   th, td { padding: 8px; border-bottom: 1px solid var(--line); min-width: 5ch; }
   th { background: var(--hover); font-weight: 600; }
   td.number { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  input.uncertain { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
   input { width: 100%; min-width: 8ch; font: inherit; color: inherit; text-align: inherit; }
   :first-child > input { min-width: 15ch; }
 </style>

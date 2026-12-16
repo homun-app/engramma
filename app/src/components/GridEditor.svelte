@@ -14,7 +14,7 @@
 </script>
 
 {#if initials.length}
-  <p role="status">{t('documents.ocr.initials', { labels: initials.join(', ') })}</p>
+  <p role="status" style="color: var(--warn)">{t('documents.ocr.initials', { labels: initials.join(', ') })}</p>
 {/if}
 
 {#if allowDrop && emptyFirstRow(rows)}
@@ -23,14 +23,17 @@
     headers = Math.min(headers, rows.length - 1);
   }}>{t('documents.ocr.dropBlank')}</button>
 {/if}
-<label>{t('documents.ocr.headers')}
-  <select bind:value={headers} {disabled}>
-    {#each rows.keys() as n (n)}<option value={n}>{n}</option>{/each}
-  </select>
-</label>
-<p>{t('documents.ocr.spans')}</p>
-<InvoiceTable {rows} {headers} editing={!disabled} {change} />
+<InvoiceTable {rows} {headers} editing={!disabled} {change} {initials} />
+<details>
+  <summary>{t('documents.ocr.headers')} · {headers}</summary>
+  <label>{t('documents.ocr.headers')}
+    <select bind:value={headers} {disabled}>
+      {#each rows.keys() as n (n)}<option value={n}>{n}</option>{/each}
+    </select>
+  </label>
+</details>
 {#if rows.some(row => row.includes('←') || row.includes('↑'))}
+  <p>{t('documents.ocr.spans')}</p>
   <details>
     <summary>{t('documents.ocr.previewGrid')}</summary>
     <InvoiceTable {rows} {headers} merge />

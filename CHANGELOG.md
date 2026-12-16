@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Recognize a selected table with one action using local components.
+  Review the draft alongside the original and confirm before indexing.
+  Manual recognition options remain available under Advanced options.
 - Review three stacked labels above consistently formatted euro
   amounts in selected OCR tables. Keep the original decimal marks,
   digit grouping and currency symbols in the draft.

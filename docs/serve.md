@@ -347,6 +347,15 @@ Verification and removal work offline. Neither action nor installation changes
 the OCR engine. A previously copied `ocr-fast-v1/sla.onnx` is managed at the same
 path, including removal. See [structure settings and review](report/ocr-plus.md).
 
+In the document viewer, Recognize selection checks local components
+with the verify action before previewing the user-drawn region. With
+Latin active and ready it requests slanet if verified, otherwise lines.
+Other readers request text only. The server still enforces the active
+reader and component checks. No implicit download or preference change.
+Advanced options expose the manual requests. Confirm and save submits
+only the reviewed draft. Highlighted initial letters indicate possible
+lowercase L versus uppercase i confusion, not numeric confidence.
+
 For Latin table requests, line grouping also checks for stacked words.
 If Plus cannot assign the text or predicts an empty spanning heading,
 the worker first checks closed borders, then looks for complete aligned

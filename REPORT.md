@@ -3,6 +3,26 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Revisione semplificata · 17 dicembre 2026
+
+Chiusura del ciclo OCR dopo la fase 23. Seleziona tabella → disegna il
+riquadro → Riconosci selezione → controlla → Conferma e salva. La scelta
+del metodo usa solo i componenti locali del lettore attivo. Opzioni
+avanzate mantiene i comandi manuali. [Dettagli](docs/serve.md).
+Testo iniziale in caso di letture alternative, bozze separate, conferma
+esplicita. Il sospetto sulle iniziali l/I evidenzia la cella. Nessuna
+stima affidabile di confidenza per singolo numero.
+
+579 test app, lint, build e compilazione CLI release offline. Dieci
+percorsi in Chrome su archivi isolati con server senza uscite esterne.
+Unioni con e senza Plus, Fast nativo e solo testo manuale, Prezzi ai due
+margini, Bacini con iniziale sospetta e intestazioni multiple, Misto e
+quattro rotazioni di Porti. Ricerca e citazioni dopo conferma. SHA-256
+dei sei sintetici verificati. Su Unioni, singola prova inclusa verifica
+componenti, 822/633 ms con Plus e 542/531 ms con separatori. Hardware
+della [fase 23](docs/report/ocr-prices.md). Nessuna nuova stima dei
+minimi, prova Linux, suite Rust o validazione su documenti privati.
+
 ## OCR locale · Prezzi in euro
 
 [Prove e limiti](docs/report/ocr-prices.md). Su Prezzi p. 2 la griglia

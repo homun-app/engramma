@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'vitest';
-import { initialReading, reviewedPage } from './ocrReview';
+import { initialReading, reviewedPage, selectionStructure } from './ocrReview';
 
 const draft = {
   page: 4, hash: 'test', region: [0.05, 0.15, 0.86, 0.68], latin: true,
@@ -32,4 +32,16 @@ test('aligned pairs have independent headers and never send the other drafts', (
   expect(result.text.split('\n')[0]).toContain('---');
   expect(result).not.toHaveProperty('aligned_grid');
   expect(reviewedPage(conflict, 'grid', 1).text).not.toContain('April');
+});
+
+test('automatic selection only uses verified components of the active reader', () => {
+  const latin = { mode: 'latin', poppler: true, latin_detector: true, latin_recognizer: true, slanet: true };
+  expect(selectionStructure(latin)).toBe('slanet');
+  expect(selectionStructure({ ...latin, slanet: false })).toBe('lines');
+  for (const mode of ['browser', 'native', 'off', 'invalid']) {
+    expect(selectionStructure({ ...latin, mode })).toBeUndefined();
+  }
+  for (const key of ['poppler', 'latin_detector', 'latin_recognizer']) {
+    expect(selectionStructure({ ...latin, [key]: false })).toBeUndefined();
+  }
 });

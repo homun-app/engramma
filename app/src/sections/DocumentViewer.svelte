@@ -17,7 +17,7 @@
   import Markdown from '../components/Markdown.svelte';
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
-  import { initialReading, reviewedPage, type Reading } from '../lib/ocrReview';
+  import { initialReading, reviewedPage, selectionStructure, type Reading } from '../lib/ocrReview';
   import GridEditor from '../components/GridEditor.svelte';
   import { incompleteGroups, groupRows, spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
   import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
@@ -26,7 +26,7 @@
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
-  import { paths } from '../api/paths';
+  import { apiPath, paths } from '../api/paths';
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
   import { documentAddress } from '../lib/address';
@@ -183,9 +183,9 @@
     processError = processMessage = '';
   }
 
-  async function recognize(pages: number[], bounds?: Region, table?: components['schemas']['Structure']) {
+  async function recognize(pages: number[], bounds?: Region, method?: components['schemas']['Structure'] | 'auto') {
     if (!detail || reviewing || drafts.length || processing || selecting !== !!bounds) return;
-    tableRequested = table;
+    tableRequested = undefined;
     groups = [];
     headerDepths = {};
     reading = 'text';
@@ -197,6 +197,10 @@
       for (const [i, page] of pages.entries()) {
         progress = { page, index: i + 1, total: pages.length };
         showScan(page);
+        const table = method === 'auto' ? selectionStructure(await api.send('POST', apiPath(paths.ocr),
+          { action: 'verify' }, { signal: request.signal, timeoutMs: 135000, unreachable: false })) : method;
+        if (request.signal.aborted) return;
+        tableRequested = table;
         const result = await api.send('POST', ocrPath, { page, hash, ...(table ? { table } : {}), ...(bounds ? {region: bounds} : {}) }, { signal: request.signal, timeoutMs: 135000, unreachable: false });
         if (request.signal.aborted) return;
         if (result.browser) {
@@ -679,7 +683,7 @@
 
 <nav class="crumb-bar" aria-label={t('documents.viewer.all')}>
   <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
-  {#if detail}
+  {#if detail && !selecting && !reviewing}
     {#if detail.document.original_present}
       <button type="button" class="button" disabled={locked || processing || !!hasOcr || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
         {processing ? t('documents.processing') : t('documents.reprocess')}
@@ -776,63 +780,69 @@
     {#if detail.document.full_title && detail.document.full_title !== detail.document.title}
       <p class="doc-full-title" dir="auto">{detail.document.full_title}</p>
     {/if}
-    <p class="doc-meta">
-      {#if detail.document.pages != null}
-        <span>{tCount(detail.document.pages, 'documents.add.pages')}</span>
-      {/if}
-      <span>{tCount(detail.passages.length, 'documents.add.passages')}</span>
-      <span>{formatBytes(detail.document.size)}</span>
-      <span>{dayInWords(detail.document.created_at)}</span>
-      {#if candidates.length > 0}
-        <span class="ocr-warn">
-          {tCount(candidates.length, 'documents.add.ocr')}
-        </span>
-      {/if}
-    </p>
-    {#if isPdf && kind}
-      <div class="assessment">
-        <span aria-live="polite">
-          <strong>{t('documents.pageNo', { n: currentPage })}</strong> ·
-          {#if fullPages.has(currentPage)}{t('documents.ocr.done')}
-          {:else if kind === 'scan'}{t('documents.scan')}
-          {:else if kind === 'marginal'}{t('documents.marginal')}
-          {:else if kind === 'digital'}{t('documents.digital')}
-          {:else if kind === 'blank'}{t('documents.blank')}
-          {:else}{t('documents.graphic')}{/if}
-        </span>
-        {#if candidates.length}
-          <div class="scan-links">
-            <span>{t('documents.reviewScans')}</span>
-            {#each candidates as n (n)}
-              <button type="button" class="button-quiet" aria-current={currentPage === n ? 'page' : undefined}
-                disabled={locked} onclick={() => changePage(n)}>{t('documents.pageNo', { n })}</button>
-            {/each}
-          </div>
+    {#if selecting || reviewing}
+      <p class="availability">{t('documents.ocr.device')}</p>
+    {:else}
+      <p class="doc-meta">
+        {#if detail.document.pages != null}
+          <span>{tCount(detail.document.pages, 'documents.add.pages')}</span>
         {/if}
-      </div>
-    {:else if isPdf && !detail.document.page_kinds?.length}
-      <p class="availability">{t('documents.unassessed')}</p>
-    {/if}
-    {#if detail.passages.length}
-      <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
-    {/if}
-    {#if isPdf && detail.document.original_present && !reviewing && !selecting}
-      <div class="mode-bar">
-        <span>OCR · {t('documents.ocr.local')}</span>
-        <button type="button" class="button-quiet" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
-          onclick={() => { selecting = true; processMessage = processError = ''; }}>{t('documents.ocr.select')}</button>
-        {#if candidates.includes(currentPage)}
-          <button type="button" class="button" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
-            onclick={() => recognize([currentPage])}>{t('documents.ocr.start')}</button>
+        <span>{tCount(detail.passages.length, 'documents.add.passages')}</span>
+        <span>{formatBytes(detail.document.size)}</span>
+        <span>{dayInWords(detail.document.created_at)}</span>
+        {#if candidates.length > 0}
+          <span class="ocr-warn">
+            {tCount(candidates.length, 'documents.add.ocr')}
+          </span>
         {/if}
-        {#if candidates.length > 1 || (candidates.length && !candidates.includes(currentPage))}
+      </p>
+      {#if isPdf && kind}
+        <div class="assessment">
+          <span aria-live="polite">
+            <strong>{t('documents.pageNo', { n: currentPage })}</strong> ·
+            {#if fullPages.has(currentPage)}{t('documents.ocr.done')}
+            {:else if kind === 'scan'}{t('documents.scan')}
+            {:else if kind === 'marginal'}{t('documents.marginal')}
+            {:else if kind === 'digital'}{t('documents.digital')}
+            {:else if kind === 'blank'}{t('documents.blank')}
+            {:else}{t('documents.graphic')}{/if}
+          </span>
+          {#if candidates.length}
+            <details>
+              <summary>{t('documents.reviewScans')} ({candidates.length})</summary>
+              <div class="scan-links">
+              {#each candidates as n (n)}
+                <button type="button" class="button-quiet" aria-current={currentPage === n ? 'page' : undefined}
+                  disabled={locked} onclick={() => changePage(n)}>{t('documents.pageNo', { n })}</button>
+              {/each}
+              </div>
+            </details>
+          {/if}
+        </div>
+      {:else if isPdf && !detail.document.page_kinds?.length}
+        <p class="availability">{t('documents.unassessed')}</p>
+      {/if}
+      {#if detail.passages.length}
+        <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
+      {/if}
+      {#if isPdf && detail.document.original_present}
+        <div class="mode-bar">
+          <span>OCR · {t('documents.ocr.local')}</span>
           <button type="button" class="button-quiet" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
-            onclick={() => recognize(candidates)}>{t('documents.ocr.all', { n: candidates.length })}</button>
-        {/if}
-      </div>
+            onclick={() => { selecting = true; processMessage = processError = ''; }}>{t('documents.ocr.select')}</button>
+          {#if candidates.includes(currentPage)}
+            <button type="button" class="button" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
+              onclick={() => recognize([currentPage])}>{t('documents.ocr.start')}</button>
+          {/if}
+          {#if candidates.length > 1 || (candidates.length && !candidates.includes(currentPage))}
+            <button type="button" class="button-quiet" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
+              onclick={() => recognize(candidates)}>{t('documents.ocr.all', { n: candidates.length })}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if hasOcr}<p class="availability">{t('documents.ocr.protected')}</p>{/if}
+      {#if protectedEdits}<p class="availability">{t('documents.protected')}</p>{/if}
     {/if}
-    {#if hasOcr}<p class="availability">{t('documents.ocr.protected')}</p>{/if}
-    {#if protectedEdits}<p class="availability">{t('documents.protected')}</p>{/if}
     {#if processMessage}<p role="status">{processMessage}</p>{/if}
     {#if processError}<p class="failed" role="alert">{processError}</p>{/if}
   </header>
@@ -919,13 +929,13 @@
         </div>
         <progress max={progress.total} value={progress.index - 1} aria-label={t('documents.ocr.start')}></progress>
       {:else if pending[0]}
-        <div class="mode-bar">
-          <h3>{t('documents.ocr.review', { n: pending[0].page })}</h3>
-          <button type="button" class="button-quiet" disabled={accepting} onclick={nextScan}>{selecting ? t('documents.ocr.retry') : t('documents.ocr.discard')}</button>
-          <button type="button" class="button" disabled={accepting || !canAccept} onclick={acceptScan}>{t('documents.ocr.accept')}</button>
-        </div>
-        <p><strong>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</strong> · {t('documents.ocr.notice')}</p>
-        {#if selecting || hasOcr || kind === 'marginal'}<p class="ocr-warn">{t('documents.ocr.marginal')}</p>{/if}
+        <h3 class="review-title">{activeGrid ? t('documents.ocr.reviewTable', { n: pending[0].page }) : t('documents.ocr.review', { n: pending[0].page })}</h3>
+        {#if hasOcr || kind === 'marginal' || (selecting && detail.passages.some(p => p.anchor?.primary.page === currentPage))}
+          <p class="ocr-warn">{t('documents.ocr.marginal')}</p>
+        {/if}
+        {#if useGrid && pending[0].grid_source === 'aligned' && !headers}
+          <p class="ocr-warn">{t('documents.ocr.sourceAligned')}</p>
+        {/if}
         {#if pending[0].open_border}
           <p class="ocr-warn" role="status">{t('documents.ocr.openBorder')}</p>
         {/if}
@@ -943,19 +953,12 @@
             <label><input type="radio" bind:group={reading} value="text" /> {t('documents.ocr.originalOrder')}</label>
             <label><input type="radio" bind:group={reading} value="columns" /> {t('documents.ocr.byColumn')}</label>
             {#if pending[0].grid}
-              <label><input type="radio" bind:group={reading} value="grid" /> {pending[0].aligned_grid && pending[0].grid_source === 'slanet' ? 'SLANet_plus' : t('documents.ocr.gridOrder')}</label>
+              <label><input type="radio" bind:group={reading} value="grid" /> {pending[0].aligned_grid && pending[0].grid_source === 'slanet' ? t('documents.ocr.layout') : t('documents.ocr.gridOrder')}</label>
               {#if pending[0].aligned_grid}
                 <label><input type="radio" bind:group={reading} value="aligned" /> {t('documents.ocr.pairs')}</label>
               {/if}
             {/if}
           </fieldset>
-        {/if}
-        {#if pending[0].grid && (useGrid || pending[0].column_text == null)}
-          {@const source = pending[0].grid_source}
-          <strong>{source === 'lines' ? t('documents.ocr.sourceLines')
-            : source === 'aligned' ? t('documents.ocr.sourceAligned')
-            : source === 'sparse' ? t('documents.ocr.sourceSparse')
-            : t('documents.ocr.sourcePlus')} · Latin</strong>
         {/if}
         {#if groups.length && (pending[0]?.aligned_grid ? reading === 'aligned' : useGrid || pending[0]?.column_text == null)}
           {#if pending[0]?.grid_source === 'sparse'}
@@ -989,17 +992,12 @@
               {/if}
             {/each}
         {/if}
-        {#if pending[0].grid && pending[0].column_text == null}
-            <label><input type="checkbox" disabled={accepting} checked={useGrid}
-              onchange={e => reading = e.currentTarget.checked ? 'grid' : 'text'} /> {t('documents.ocr.useGrid')}</label>
-        {/if}
         {#if reading === 'aligned' && pending[0].aligned_grid}
           <GridEditor allowDrop={!groups.length} bind:rows={pending[0].aligned_grid} bind:headers={alignedHeaders} disabled={accepting}
             change={(r,c,v) => { pending[0]!.aligned_grid![r]![c] = v; }} />
         {:else if useGrid && pending[0].grid}
           <GridEditor allowDrop={!groups.length || !!pending[0].aligned_grid} bind:rows={pending[0].grid} bind:headers disabled={accepting}
             change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
-          <details><summary>{t('documents.ocr.text')}</summary><pre>{pending[0].text}</pre></details>
         {:else if reading === 'columns' && pending[0].column_text != null}
           <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.byColumn')}
             bind:value={pending[0].column_text}></textarea>
@@ -1008,18 +1006,42 @@
         <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.text')}
           placeholder={t('documents.ocr.empty')} bind:value={pending[0].text}></textarea>
         {/if}
+        {#if pending[0].grid && pending[0].column_text == null}
+            <label><input type="checkbox" disabled={accepting} checked={useGrid}
+              onchange={e => reading = e.currentTarget.checked ? 'grid' : 'text'} /> {t('documents.ocr.useGrid')}</label>
+        {/if}
+        <details>
+          <summary>{t('documents.ocr.details')}</summary>
+          {#if activeGrid}<pre>{pending[0].text}</pre>{/if}
+          <p>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</p>
+          {#if pending[0].grid && (useGrid || pending[0].column_text == null)}
+            {@const source = pending[0].grid_source}
+            <strong>{source === 'lines' ? t('documents.ocr.sourceLines')
+              : source === 'aligned' ? t('documents.ocr.sourceAligned')
+              : source === 'sparse' ? t('documents.ocr.sourceSparse')
+              : t('documents.ocr.sourcePlus')}</strong>
+          {/if}
+        </details>
+        <p class="availability">{t('documents.ocr.notice')}</p>
+        <button type="button" class="button" disabled={accepting || !canAccept} onclick={acceptScan}>{t('documents.ocr.accept')}</button>
+        <button type="button" class="button-quiet" disabled={accepting} onclick={nextScan}>{selecting ? t('documents.ocr.retry') : t('documents.ocr.discard')}</button>
         {#if pending.length > 1}
           <button type="button" class="button-quiet" disabled={accepting} onclick={cancelOcr}>{t('documents.ocr.stop', { n: pending.length })}</button>
         {/if}
       {:else if selecting}
         <h3>{t('documents.ocr.select')} · {t('documents.pageNo', {n:currentPage})}</h3>
         <p>{t('documents.ocr.guide')}</p>
-        <div class="mode-bar">
-          <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region)}>{t('documents.ocr.readRegion')}</button>
-          <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region, 'lines')}>{t('documents.ocr.grid')}</button>
-          <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region, 'slanet')}>SLANet_plus (Latin)</button>
-          <button type="button" class="button-quiet" onclick={closeSelection}>{t('action.cancel')}</button>
-        </div>
+        <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region, 'auto')}>{t('documents.ocr.readRegion')}</button>
+        <button type="button" class="button-quiet" onclick={closeSelection}>{t('action.cancel')}</button>
+        <details>
+          <summary>{t('documents.ocr.more')}</summary>
+          <p>{t('documents.ocr.keys')}</p>
+          <div class="mode-bar">
+            <button type="button" class="button-quiet" disabled={!region} onclick={() => region && recognize([currentPage], region)}>{t('documents.ocr.textOnly')}</button>
+            <button type="button" class="button-quiet" disabled={!region} onclick={() => region && recognize([currentPage], region, 'lines')}>{t('documents.ocr.grid')}</button>
+            <button type="button" class="button-quiet" disabled={!region} onclick={() => region && recognize([currentPage], region, 'slanet')}>SLANet_plus (Latin)</button>
+          </div>
+        </details>
       {:else if drafts.length}
         <div class="mode-bar">
           <h3>{t('documents.pageNo', { n: draftPage })}</h3>
@@ -1391,6 +1413,9 @@
     border-radius: var(--radius-lg);
     background: var(--panel);
   }
+  .pane h3.review-title { font-size: 15px; color: inherit; }
+  .passages-pane pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .assessment summary, .passages-pane summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .pane h3 {
     margin: 0;
     font-size: 12.5px;
