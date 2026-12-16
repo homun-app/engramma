@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 
+from diretto import recognize
 from genera import base, pdf, rows, scan
 
 if not Path.home().name.startswith("lab.") or any(Path.home().iterdir()):
@@ -35,10 +36,16 @@ def ingest(path):
 
 def measure(*args):
     start = time.monotonic()
-    stats = subprocess.run(["/usr/bin/time", "-l", *args], check=True,
-                           stderr=subprocess.PIPE, timeout=30).stderr
+    proc = subprocess.run(["/usr/bin/time", "-l", *args],
+                           stderr=subprocess.PIPE, timeout=30)
+    stats = proc.stderr
     rss = int(re.search(rb"(\d+)\s+maximum resident", stats)[1])
-    return round(1000 * (time.monotonic() - start)), round(rss / 2**20, 1)
+    cost = round(1000 * (time.monotonic() - start)), round(rss / 2**20, 1)
+    if proc.returncode:
+        error = subprocess.CalledProcessError(proc.returncode, args, stderr=stats)
+        error.cost = cost
+        raise error
+    return cost
 
 
 def cer(expected, actual):
@@ -61,6 +68,9 @@ def fixtures():
         "foto": ["rose:", "-delete", "0", "-resize", "1500x2100!"],
         "ruotata": ["-rotate", "90", "-resize", "1500x2100", "-gravity", "center",
                     "-background", "white", "-extent", "1500x2100"],
+        "capovolta": ["-rotate", "180"],
+        "sinistra": ["-rotate", "270", "-resize", "1500x2100", "-gravity", "center",
+                     "-background", "white", "-extent", "1500x2100"],
         "degradata": ["-resize", "24%", "-blur", "0x1", "-resize", "1500x2100!", "-quality", "25"],
         "prospettiva": ["-virtual-pixel", "gray", "-distort", "Perspective",
                         "0,0 170,120 1500,0 1420,0 0,2100 0,2060 1500,2100 1490,1980"],
@@ -87,7 +97,7 @@ def evaluate(path, mode=6):
         result = dict(mode=mode, name=path.name, page=n, kind=kind, source=before["document"]["id"],
                       before=page_text(before, n))
         results.append(result)
-        if kind not in ("scan", "marginal"):
+        if kind not in ("scan", "marginal") and path.stem != "livello":
             run("pdfseparate", "-f", str(n), "-l", str(n), path, f"{mode}-{path.stem}-%d.pdf")
             continue
         render, render_mem = measure("pdftoppm", "-singlefile", "-scale-to", "2100",
@@ -112,24 +122,98 @@ def evaluate(path, mode=6):
     return results
 
 
+def ink_score(part, words, degrees):
+    """Compare TSV to ink in independent Menlo fixture cells, in source pixels."""
+    pixels = run("magick", part+".png", "-threshold", "50%", "-depth", "8", "gray:-")
+    assert len(pixels) == 1500*2100
+    scores = []
+    cells = [(i, m) for i, row in enumerate(rows) for m in re.finditer(r"\S+", row)]
+    assert len(cells) == len(words)
+    for (i, match), (_, box) in zip(cells, words):
+        x, y = 100+30*match.start()-10, 125+i*120
+        w, h = 30*len(match[0])+20, 80
+        if degrees == 180:
+            x, y = 1500-x-w, 2100-y-h
+        elif degrees in (90, 270):
+            x, y, w, h = (2100-y-h, x, h, w) if degrees == 90 else (y, 1500-x-w, h, w)
+            x, y, w, h = round(x*5/7), 514+round(y*5/7), round(w*5/7), round(h*5/7)
+        ink = [(u, v) for v in range(y, y+h) for u in range(x, x+w) if not pixels[v*1500+u]]
+        xs, ys = zip(*ink)
+        a, b, c, d = min(xs), min(ys), max(xs)+1, max(ys)+1
+        lft, top, right, bottom = [round(z*s) for z, s in zip(box, (1500, 2100, 1500, 2100))]
+        area = max(0, min(c, right)-max(a, lft))*max(0, min(d, bottom)-max(b, top))
+        scores.append(area / ((c-a)*(d-b)+(right-lft)*(bottom-top)-area))
+    return [round(100*z, 1) for z in (min(scores), sum(scores)/len(scores))]
+
+
+def cell_errors(text):
+    actual = [[v.strip() for v in line.strip("|").split("|")]
+              for line in text.splitlines() if line.startswith("|") and "---" not in line]
+    if len(actual) != 3 or any(len(row) != 3 for row in actual):
+        return ["Tabella assente o incompleta"]
+    return [f"{expected.split()[0]} · {rows[3].split()[j]} · {got} invece di {want}"
+            for expected, row in zip(rows[3:6], actual)
+            for j, (want, got) in enumerate(zip(expected.split(), row)) if got != want]
+
+
+def direct(paths, results):
+    manifest = {}
+    for path in paths:
+        title = "TSV-"+path.name
+        # Distinct blob identity without adding or moving any page content.
+        Path(title).write_bytes(path.read_bytes()+b"% TSV lab\n")
+        manifest[title] = {}
+        for r in results:
+            if r["name"] != path.name or "raw" not in r:
+                continue
+            data, drafts = recognize(f'6-{path.stem}-{r["page"]}', measure, run)
+            data["error"] = cer(r["expected"], data["raw"])
+            degrees = {"scansione": 0, "ruotata": 90, "capovolta": 180, "sinistra": 270}.get(path.stem)
+            if degrees is not None:
+                assert data["rotate"] == (-degrees) % 360
+                data["ink"] = ink_score(f"6-{path.stem}-1", data["words"], degrees)
+            manifest[title][r["page"]] = drafts
+            r["direct"] = data
+    Path("drafts.json").write_text(json.dumps(manifest))
+    seeded = run(sys.argv[2], "--ignored", "--exact", "docs::ingest::seed_ocr_lab")
+    assert b"1 passed" in seeded
+    for path in paths:
+        title = "TSV-"+path.name
+        doc = ingest(Path(title))
+        for r in results:
+            if r["name"] == path.name:
+                r.setdefault("direct", {}).update(target=doc["document"]["id"],
+                                                   after=page_text(doc, r["page"]))
+
+
 def main():
     run(binary, "--root", root, "init")
     fixtures()
     paths = [base/"scansione.pdf", base/"misto.pdf", *sorted(Path.cwd().glob("*.pdf"))]
     results = [r for p in paths for r in evaluate(p)]
-    for name in ("ruotata", "foto", "prospettiva"):
+    direct(paths, results)
+    for name in ("capovolta", "sinistra", "ruotata", "foto", "prospettiva"):
         results.extend(evaluate(Path(name+".pdf"), 1))
-    for query in ("NUVOLA742", "Ginestra", "Quaderno", "13,90", "Larice", "Cedro"):
+    for query in ("NUVOLA742", "Ginestra", "Quaderno", "13,90", "Larice", "Cedro", "23,00"):
         hits = cli("search", query, "--mode", "text", "--k", "50")["hits"]
         for r in results:
-            if any(h["cite"]["document_id"] == r["target"] and h["cite"]["page"] == r["page"]
-                   for h in hits if h.get("cite")):
-                r.setdefault("queries", []).append(query)
+            for variant in (r, r.get("direct", {})):
+                for h in hits:
+                    cite = h.get("cite")
+                    if cite and cite["document_id"] == variant.get("target") and cite["page"] == r["page"]:
+                        variant.setdefault("queries", {})[query] = h["note"]["id"]
+                        break
+    for r in results:
+        if r["mode"] == 1:
+            r["direct"] = next(t["direct"] for t in results if t["name"] == r["name"] and t["mode"] == 6)
+        if r.get("expected"):
+            for variant in (r, r["direct"]):
+                variant["errors"] = cell_errors(variant["after"])
     Path("results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
     assert results[0]["error"] == 0 and "NUVOLA742" in results[0]["queries"]
     assert [r["page"] for r in results[1:6] if "raw" in r] == [2, 4]
     assert "Larice" in results[1]["queries"] and "23,00" in results[5]["after"]
-    assert any(r["kind"] == "digital" and "Cedro" in r["queries"] for r in results if r["name"] == "livello.pdf")
+    assert any(r["kind"] == "digital" and "Cedro" in r["direct"]["queries"] for r in results if r["name"] == "livello.pdf")
     for i in (0, 2, 4):
         assert len(results[i]["queries"]) == 4
         assert "| Quaderno | 2 | 12,40 |" in results[i]["after"]
@@ -139,6 +223,19 @@ def main():
         original = ingest(p)
         assert all(r["before"] == page_text(original, r["page"])
                    for r in results if r["name"] == p.name)
+    for r in results:
+        t = r["direct"]
+        if not r.get("expected"):
+            continue
+        if "ink" in t:
+            assert t["ink"][0] > 90
+        assert {"NUVOLA742", "Ginestra", "Quaderno", "13,90"} <= t["queries"].keys()
+        assert "codice: nuvola742" in t["after"].lower() and "totale: 13,90" in t["after"].lower()
+        assert "cliente: ginestra" in t["after"].lower()
+        if r["name"] not in ("livello.pdf", "capovolta.pdf"):
+            assert not t["errors"], t["errors"]
+    assert results[4]["direct"]["after"].endswith("4")
+    assert "23,00" in results[5]["direct"]["queries"]
     assert cer("a b", "a  c") == 33.3
 
 

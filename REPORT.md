@@ -3,6 +3,83 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Parole TSV e orientamento
+
+16 dicembre 2026, da 34f292a. **Il TSV merita un secondo campione.**
+Risolve la frammentazione sulla ruotata. Restano errori di quantità,
+testo spurio e dubbi sui livelli incompleti. Motore e distribuzione aperti.
+
+Ripetere come nella sezione precedente sul laboratorio, aggiungendo la
+configurazione Tesseract tsv. Test geometrici veloci con
+`python3 -B crates/engramma-docs/tests/ocr/test_diretto.py`.
+In Documenti scegliere ruotata.pdf, Automatica. Confrontare i due testi
+grezzi e i passaggi, aprire NUVOLA742. Provare anche misto pp. 4–5.
+La modalità selezionata riguarda solo il PDF. Il TSV è lo stesso nelle
+due righe dello stesso caso. I risultati si riferiscono al primo import.
+
+### Esperimento
+
+10 originali sintetici, 14 pagine, 11 con OCR, altre 5 prove PDF PSM 1.
+Stesso rendering Poppler, 2100 px. TSV da Tesseract ita+eng PSM 6 dopo
+OSD separato e rotazione oraria ImageMagick, 0° se mancano caratteri.
+Nessuna soglia OSD, confidenza appena 0,11 sulla degradata. Niente
+rettifica della prospettiva. Ordine TSV per blocco, paragrafo e riga.
+Euristiche per questa fattura, spazi oltre il 4% della larghezza, coppie
+come campi, almeno tre righe con tre o più colonne allineate come tabella.
+
+Solo il binario di test importa le bozze TSV in copie con un commento PDF
+finale per distinguerne l'hash. Il testo OCR vive nell'indice, senza PDF
+intermedio. Passaggio per campo, tabella o blocco, senza unire pagine.
+Il confronto misura insieme orientamento, estrazione e segmentazione.
+La diagnosi di scansione nel visore resta quella dell'originale. Rielabora
+sulla copia rileggerebbe il PDF senza TSV. Non usare per dati reali.
+Verificati byte dei blob e testi degli originali. Nessun cambiamento
+all'import ordinario, alla rielaborazione, alle correzioni o al lettore PDF.
+
+### Risultati
+
+CER e quattro ricerche come sotto. Verificati id e pagina primaria in
+ricerca testuale. I link aprono direttamente il passaggio trovato.
+
+| Fattura | PDF intermedio | TSV diretto |
+|---|---|---|
+| Pulita, degradata, misto pp. 2 e 4 | PSM 6 CER 0%, 4/4 | CER 0%, 4/4 |
+| 90° e 270° | PSM 1 CER 0%, 0/4 | CER 0%, 4/4 |
+| 180° | PSM 1 CER 0,8%, 0/4 | CER 0,8%, 4/4, Matita 4 anziché 1 |
+| Prospettiva | PSM 6 CER 0,8%, 1/4 | CER 0,8%, 4/4, cliente minuscolo |
+| Livello incompleto | PSM 6 CER 0,8%, 4/4, perso Cedro | CER 0,8%, 4/4 e Cedro, Quaderno È anziché 2 |
+
+Su nove varianti TSV, tre campi e tabella in ordine. 79/81 celle esatte
+incluse intestazioni, importi e totale corretti. Un solo formato ripetuto.
+La foto della rosa produce rumore con PSM 6 anche via TSV, PSM 1 vuoto.
+Bianca raster vuota. Nessuna fotografia reale di un documento.
+Livello classificato digitale, OCR forzato solo sul campione. Testo nativo
+aggiunto prima del TSV, possibili duplicati in altri casi. Nel misto
+Larice resta a p. 1, p. 3 vuota, 13,90 e piè di pagina 4 separati da
+Prezzo e 23,00 a p. 5. Verificate le due citazioni nell'app.
+
+Riquadri normalizzati riportati alla pagina originale con rotazione
+inversa. Per 17 parole a ciascuno dei quattro angoli, intersezione su
+unione fra rettangolo TSV e limiti dei pixel scuri nella cella nota
+del sintetico (soglia 50%). Medie a 0/90/180/270° rispettivamente 99,9%,
+98,8%, 99,3%, 98,7%, minimo 92,8%. Il laboratorio mostra le parole.
+Il lettore evidenzia il campo o la tabella completa, verificato sul
+codice ruotato. Nessuna misura geometrica sulla prospettiva.
+
+### Costi e limiti
+
+Come sotto, rete negata con sandbox-exec e modelli locali, HOME nuova.
+Browser separato in loopback. TSV 329–698 ms e 119–173 MiB includendo
+OSD, eventuale rotazione e riconoscimento, somma tempi e massimo RSS
+dei singoli processi. PDF PSM 6 397–1455 ms e 88–106 MiB, PSM 1 246–349 ms
+e 167–170 MiB. Rendering, parser Python, import e ricerca esclusi.
+Altri test attivi durante parte della prova. Secondo archivio con stessi
+esiti TSV, 308–717 ms. Nessuna conclusione di velocità o memoria totale.
+
+Prossima prova proposta su formati diversi e fotografie di documenti
+con verità di riferimento, verificando quantità, astensione su immagini
+senza testo e duplicati sui livelli parziali prima di scegliere il motore.
+
 ## OCR locale · Laboratorio Tesseract
 
 16 dicembre 2026, da f300639. **Tenere aperta la scelta del motore.**

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Compare direct Tesseract TSV with intermediate PDFs in the isolated OCR
+  lab, including rotation, word boxes, table checks and passage links.
+
 - Local macOS OCR evaluation script and an opt-in Documents comparison
   view for synthetic fixtures, with text, citations, timing and memory.
 

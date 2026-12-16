@@ -1214,3 +1214,93 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     }
 }
+
+// Test binary only. Seed synthetic copies without exposing an import bypass
+// in the CLI or changing the PDF reader. See scripts/ocr-lab.sh.
+#[cfg(test)]
+#[test]
+#[ignore = "requires the isolated OCR lab manifest"]
+fn seed_ocr_lab() {
+    let home = std::env::current_dir().unwrap();
+    assert!(
+        home.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("lab.")
+    );
+    assert_eq!(home, Path::new(&std::env::var_os("HOME").unwrap()));
+    let root = home.join("root");
+    let cell = open_existing_docs_cell(&root, DEFAULT_DOCS_CELL).unwrap();
+    type Pages = std::collections::BTreeMap<u32, Vec<(String, [f64; 4])>>;
+    let manifest: std::collections::BTreeMap<String, Pages> =
+        serde_json::from_slice(&fs::read("drafts.json").unwrap()).unwrap();
+    for (title, pages) in manifest {
+        assert!(title.starts_with("TSV-") && !title.contains('/'));
+        let path = Path::new(&title);
+        let doc = engramma_docs::read(path, MIME_PDF).unwrap();
+        let blob = put_blob(&root, path).unwrap();
+        assert!(
+            cell.find_document_by_blob_hash(&blob.hash)
+                .unwrap()
+                .is_none()
+        );
+        let mut drafts = vec![];
+        for page in 1..=doc.pages.unwrap() {
+            let mut append = |text, mut anchor: Anchor, section| {
+                anchor.order = drafts.len() as u32;
+                drafts.push(PassageDraft {
+                    text,
+                    anchors: vec![anchor.clone()],
+                    anchor,
+                    section,
+                });
+            };
+            // Keep native blocks on untouched pages and the partial digital
+            // layer. The marginal footer is already in the rendered scan.
+            if !pages.contains_key(&page)
+                || doc.page_kinds[page as usize - 1] == engramma_docs::PageKind::Digital
+            {
+                for block in doc.blocks.iter().filter(|b| b.anchor.page == Some(page)) {
+                    append(
+                        block.text.clone(),
+                        block.anchor.clone(),
+                        block.section.clone(),
+                    );
+                }
+            }
+            if let Some(lines) = pages.get(&page) {
+                for (index, (text, bbox)) in lines.iter().enumerate() {
+                    append(
+                        text.clone(),
+                        Anchor {
+                            page: Some(page),
+                            bbox: Some(*bbox),
+                            locator: if text.starts_with("| ") {
+                                Some(format!("table:{page}-{index}"))
+                            } else if text.contains(": ") {
+                                Some(format!("field:{page}-{index}"))
+                            } else {
+                                None
+                            },
+                            order: 0,
+                        },
+                        None,
+                    );
+                }
+            }
+        }
+        let notes = build_document_and_passages(
+            engramma_core::id::new_ulid().unwrap(),
+            &title,
+            None,
+            &title,
+            "file",
+            MIME_PDF,
+            &blob,
+            &doc,
+            &drafts,
+        )
+        .unwrap();
+        cell.put_notes(&notes, crate::USER_AT_CLI).unwrap();
+    }
+}
