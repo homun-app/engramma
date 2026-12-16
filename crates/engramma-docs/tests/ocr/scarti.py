@@ -51,7 +51,7 @@ def score(check):
         seen.add((r["pdf"], r["page"], tuple(r["box"])))
         if check:
             if r["pdf"] == "Verifica.pdf" and r["page"] == 4:
-                assert not grids and "Monte\nColle" in r["text"] and r["column_text"]
+                assert expected in grids and "Monte\nColle" in r["text"] and r["column_text"]
             elif r["pdf"] == "Verifica.pdf":
                 assert expected in grids
                 if r["page"] >= 5:

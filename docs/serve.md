@@ -385,6 +385,12 @@ If deskewing separates two overlapping fragments in opposite columns
 after a leading blank, the reader can offer separate rows when the same
 pitch checks pass in the detector frame. Three complete pairs must
 follow. See [offsets](report/ocr-offsets.md).
+For a single pair of stacked fragments in the same column opposite a
+partial header, the internal break can be shorter than 30%. The boxes
+must overlap horizontally and occupy distinct detector levels. Three
+or more complete rows must follow, with all outer gaps within 20% of
+their pitch. Offer separate rows for explicit review. See
+[stacked fragments](report/ocr-stacked.md).
 Skip this recovery for a clipped
 frame. If Plus abstains, the proposal is returned as `grid` with source
 `aligned`. If it disagrees with a two-column model grid, keep both.

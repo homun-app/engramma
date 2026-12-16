@@ -93,11 +93,10 @@ fn layout(
                 (min..=1.2).contains(&ratio)
             })
     };
-    // DB may separate two boxes only after deskew. Retry the entire
-    // pitch check in that same frame, never mix distances across frames.
-    // Require one complementary pair and a fully paired reference run.
-    let projected_pitch = || {
-        let [_, [a], [b], rest @ ..] = rows.as_slice() else {
+    // A single ambiguous boundary between two partial lines. Only
+    // propose physical rows, leaving the join to the reviewer.
+    let split_pair = || {
+        let [[head], [a], [b], rest @ ..] = rows.as_slice() else {
             return false;
         };
         if rest.len() < 3 || rest.iter().any(|r| r.len() != 2) {
@@ -106,11 +105,30 @@ fn layout(
         let [x, y, u, v] = rect(*a);
         let [l, t, r, d] = rect(*b);
         let touches_left = |x: f64, u: f64| x < bands[0].1 && u > bands[0].0;
-        if y.max(t) >= v.min(d) || touches_left(x, u) == touches_left(l, r) {
-            return false;
-        }
         let spans = super::db::projected_spans(boxes);
-        spans[*a].1 <= spans[*b].0
+        if touches_left(x, u) == touches_left(l, r) {
+            // Stacked in one column, opposite the header. Check ordinary
+            // pitch up to the first fragment and from the second onward.
+            // DB, not an arbitrary fraction of pitch, separates the two.
+            let [h, _, k, _] = rect(*head);
+            let step = center(rest[1]) - center(rest[0]);
+            return step > 0.
+                && touches_left(x, u) != touches_left(h, k)
+                && x.max(l) < u.min(r)
+                && !super::db::same_level(spans[*a], spans[*b])
+                && rows.windows(2).enumerate().all(|(i, pair)| {
+                    let ratio = (center(pair[1]) - center(pair[0])) / step;
+                    if i == 1 {
+                        ratio > 0. && ratio < 0.3
+                    } else {
+                        (0.8..=1.2).contains(&ratio)
+                    }
+                });
+        }
+        // Opposite columns may separate only after deskew. Retry all
+        // pitch checks in the same frame.
+        y.max(t) < v.min(d)
+            && spans[*a].1 <= spans[*b].0
             && supported_pitch(&|row| {
                 row.iter()
                     .map(|&i| (spans[i].0 + spans[i].1) / 2.)
@@ -123,7 +141,7 @@ fn layout(
             .windows(2)
             .all(|pair| (0.8..=1.2).contains(&((center(pair[1]) - center(pair[0])) / pitch)))
         && !supported_pitch(&center)
-        && !projected_pitch()
+        && !split_pair()
     {
         return None;
     }
@@ -671,4 +689,34 @@ fn retry_pitch_only_for_complementary_db_split() {
     assert!(read(1., 400., 490.).is_none());
     assert!(read(1., 0., 427.).is_none());
     assert!(read(0., 400., 427.).is_none());
+}
+
+#[test]
+fn stacked_slot_needs_opposite_header_and_regular_outer_gaps() {
+    let texts = ["Count", "Hill", "Top", "A", "11", "B", "12", "C", "13"].map(String::from);
+    let read = |head, x, gap, last| {
+        let boxes = [
+            (head, 0),
+            (0, 100),
+            (x, 100 + gap),
+            (0, 227),
+            (100, 227),
+            (0, 327),
+            (100, 327),
+            (0, last),
+            (100, last),
+        ]
+        .map(|(x, y)| {
+            let (x, y) = (x as f64, y as f64);
+            [[x, y], [x + 40., y], [x + 40., y + 40.], [x, y + 40.]]
+        });
+        let lines = super::db::rows(&boxes, true);
+        incomplete(&boxes, &texts, &[0, 1, 2, 3, 4, 5, 6, 7, 8], &lines)
+    };
+    let grid = read(100, 0, 27, 427).unwrap();
+    assert_eq!(grid[1], ["Hill", ""]);
+    assert_eq!(grid[2], ["Top", ""]);
+    assert!(read(0, 0, 27, 427).is_none());
+    assert!(read(100, 0, 19, 427).is_none());
+    assert!(read(100, 0, 27, 490).is_none());
 }

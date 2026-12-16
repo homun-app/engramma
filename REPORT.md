@@ -3,6 +3,15 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## OCR locale · Due voci nella stessa colonna
+
+[Diagnosi e misure](docs/report/ocr-stacked.md). Verifica p. 4 recuperata
+ai due margini. Monte e Colle restano separati con valori vuoti. Per una
+continuazione come Pane nero si può togliere una spunta. Sui 14 ritagli
+di tabelle indipendenti, da 4 a 8 griglie esatte disponibili, 10 con
+revisione. Restano quattro astensioni, due per inclinazione e due per
+tre voci consecutive. Testo iniziale e conferma esplicita invariati.
+
 ## OCR locale · Passo e compensazione angolare
 
 [Prove e misure](docs/report/ocr-offsets.md). Brevi p. 8 offre ora
