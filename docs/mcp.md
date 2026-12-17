@@ -8,6 +8,53 @@ fatto. La proposta finisce in una coda che la ricerca
 non vede, finché non la decidi tu (o un revisore che hai configurato
 tu).
 
+### B1.7 · Verificare un assistente locale
+
+In **Permessi → Gli strumenti** apri **Identità pubblica** per confrontare
+l’identificatore completo. Il nome è un’etichetta. Due voci con la stessa
+credenziale valida condividono i diritti. Se vuoi poter revocare un solo
+bot, usa due identità con file di avvio distinti.
+
+**Aggiorna verifica** rilegge la situazione locale. L’ora indica quando
+è stata fatta la verifica. Non c’è monitoraggio continuo. Quando emerge
+un’anomalia il confronto si apre subito. Altrimenti puoi aprire
+**Confronta configurazioni** per vedere tre informazioni.
+
+- **Configurazione salvata** mostra i parametri delle voci riconosciute
+  nei file locali dei client. Un percorso diverso può indicare un'altra
+  memoria. Una chiave mancante o superata richiede una verifica della voce.
+- **Avvio osservato** distingue i processi stdio autenticati che segnalano
+  la propria presenza. Una corrispondenza confronta il percorso del programma,
+  le celle, le modalità e la sorgente. Una voce copiata può coincidere.
+  Il nome del client nel file non dimostra chi ha avviato il processo.
+- **Disponibile** indica le azioni per cella di ciascuna sessione al
+  momento del controllo. Espandi **Registro e dati delle sessioni** per
+  confrontarle con le concessioni. Un'autorizzazione singola consumata
+  può ancora comparire nel registro. Consultare la pagina non la consuma.
+  La versione della nota, l’esistenza del PDF e gli altri vincoli sul
+  contenuto vengono verificati alla richiesta.
+
+Se hai salvato la sola lettura e una sessione permette ancora proposte,
+**Restringi o revoca** porta alla prima concessione attiva dello strumento.
+Controlla identità, azioni e celle prima di intervenire. La modifica di una
+voce non riconfigura i processi aperti. Il profilo modifica il registro.
+Una revoca non ritira testi già ricevuti.
+
+La verifica riguarda questo archivio e questo computer. Nessuna sessione
+verificata non significa che ogni processo sia chiuso. I programmi precedenti,
+le voci personalizzate non riconosciute, gli hook, HTTP e le altre macchine
+possono sfuggire alla verifica. I file locali JSON e TOML vengono letti
+senza eseguire comandi o interrogare Windows da WSL. File oltre 4 MiB,
+collegamenti simbolici al file e gruppi oltre 256 voci vengono tralasciati.
+
+I processi aggiornati scrivono un piccolo record privato in
+`.agent-keys/session-*` dopo l'inizializzazione. Contiene parametri
+di avvio selezionati e un codice di autenticazione. Il blocco del file
+viene rilasciato dal sistema alla chiusura. Un residuo dopo arresto
+improvviso non basta per indicare una sessione aperta. Questo meccanismo
+è diagnostico e presuppone file locali fidati e blocchi funzionanti.
+Non isola programmi con i privilegi del proprietario.
+
 ### B1.6 · Migrare una memoria attiva con registro v1
 
 Prima prova su dati sintetici. Il comando riguarda archivi locali fidati

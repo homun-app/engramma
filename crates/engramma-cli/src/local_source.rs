@@ -333,6 +333,9 @@ impl Source {
 }
 
 impl Importer for Adapter {
+    fn source_id(&self) -> &str {
+        &self.id
+    }
     fn import(
         &self,
         actor: &str,
@@ -482,4 +485,35 @@ impl Importer for Adapter {
             })
             .map_err(|_| DENIED)?
     }
+}
+
+/// Check source authorisation without opening a PDF, reserving a use or
+/// accessing the external directory. File availability is checked at import.
+pub(crate) fn availability(
+    root: &Path,
+    p: &Policy,
+    actor: &str,
+    cell: &Cell,
+    name: &str,
+    id: &str,
+) -> Option<&'static str> {
+    let file = config(root, id).ok()?;
+    let meta = file.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 65536 {
+        return None;
+    }
+    let s: Source = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    if s.actor != actor
+        || s.cell != name
+        || s.consumed
+        || !permitted(p, &s)
+        || cell.meta().ok()?.get("cell_id") != Some(&s.cell_id)
+    {
+        return Some("blocked");
+    }
+    Some(if s.once.is_some() {
+        "pdfonce"
+    } else {
+        "importpdf"
+    })
 }

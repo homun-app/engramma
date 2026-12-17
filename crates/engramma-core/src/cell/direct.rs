@@ -170,7 +170,6 @@ impl Cell {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let index = grants_effect::load(&tx)?.ok_or_else(denied)?;
         let set = &index.set;
-        let subject = set.subject_of(actor, now).ok_or_else(denied)?;
         let cell = &inner.cell_name;
         let requested = if trash {
             Action::Cestina
@@ -179,39 +178,9 @@ impl Cell {
         } else {
             Action::Aggiungi
         };
-        if !set.permits(actor, cell, Action::Leggi, now) {
-            return Err(denied());
-        }
-        let grants = set.in_force_at(&subject, Some(cell), now);
-        // Read and the requested action may come from separate acts.
-        // Never infer a new capability from a generic legacy write.
-        let (grant, action) = if set.permits(actor, cell, requested, now) {
-            let mut matching = grants.iter().copied().filter(|g| {
-                g.actions_at(now, Some(cell))
-                    .is_some_and(|a| a.contains(&requested))
-            });
-            let grant = matching.next().ok_or_else(denied)?;
-            if matching.next().is_some() {
-                return Err(denied());
-            }
-            (grant, requested)
-        } else {
-            let [grant] = grants.as_slice() else {
-                return Err(denied());
-            };
-            if trash
-                || !set.permits(actor, cell, Action::Scrivi, now)
-                || !matches!(
-                    (grant.local_mode(), target.is_some()),
-                    (Some("autonomous"), _)
-                        | (Some("add" | "addonce"), false)
-                        | (Some("update" | "updateonce"), true)
-                )
-            {
-                return Err(denied());
-            }
-            (*grant, Action::Scrivi)
-        };
+        let (grant, action) = set
+            .direct_grant(actor, cell, requested, now)
+            .ok_or_else(denied)?;
         let single = grant.single_action(now) == Some(action);
         if single
             && tx.execute(
@@ -265,11 +234,67 @@ pub(super) fn single_proposal(
     actor: &str,
     now: u64,
 ) -> Option<String> {
-    let subject = index.set.subject_of(actor, now)?;
-    index
-        .set
-        .in_force_at(&subject, Some(&index.cell), now)
-        .into_iter()
-        .find(|g| g.local_mode() == Some("proposeonce"))
-        .map(|g| g.use_id().to_owned())
+    index.set.proposal_ticket(actor, &index.cell, now)
+}
+
+impl crate::grants::Set {
+    /// Resolve exactly the same grant for inspection and for a direct write.
+    pub fn direct_grant(
+        &self,
+        actor: &str,
+        cell: &str,
+        requested: Action,
+        now: u64,
+    ) -> Option<(&crate::grants::Grant, Action)> {
+        if !matches!(
+            requested,
+            Action::Cestina | Action::Aggiungi | Action::Aggiorna
+        ) {
+            return None;
+        }
+        let subject = self.subject_of(actor, now)?;
+        if !self.permits(actor, cell, Action::Leggi, now) {
+            return None;
+        }
+        let grants = self.in_force_at(&subject, Some(cell), now);
+        // Read and the requested action may come from separate acts.
+        // Never infer a new capability from a generic legacy write.
+        let (grant, action) = if self.permits(actor, cell, requested, now) {
+            let mut matching = grants.iter().copied().filter(|g| {
+                g.actions_at(now, Some(cell))
+                    .is_some_and(|a| a.contains(&requested))
+            });
+            let grant = matching.next()?;
+            if matching.next().is_some() {
+                return None;
+            }
+            (grant, requested)
+        } else {
+            let [grant] = grants.as_slice() else {
+                return None;
+            };
+            if requested == Action::Cestina
+                || !self.permits(actor, cell, Action::Scrivi, now)
+                || !matches!(
+                    (grant.local_mode(), requested == Action::Aggiorna),
+                    (Some("autonomous"), _)
+                        | (Some("add" | "addonce"), false)
+                        | (Some("update" | "updateonce"), true)
+                )
+            {
+                return None;
+            }
+            (*grant, Action::Scrivi)
+        };
+        Some((grant, action))
+    }
+
+    /// The use marker checked before a proposal attempt.
+    pub fn proposal_ticket(&self, actor: &str, cell: &str, now: u64) -> Option<String> {
+        let subject = self.subject_of(actor, now)?;
+        self.in_force_at(&subject, Some(cell), now)
+            .into_iter()
+            .find(|g| g.local_mode() == Some("proposeonce"))
+            .map(|g| g.use_id().to_owned())
+    }
 }

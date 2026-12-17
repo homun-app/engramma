@@ -949,6 +949,9 @@ pub(crate) struct GrantsView {
     pub queue: Vec<AskOut>,
     /// The tools linked to the root, each as `grants tools --json` writes it.
     pub tools: Vec<ToolOut>,
+    /// Person-only local inspection. Never included in CLI output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<crate::connect::access::Inspection>,
 }
 
 /// v0.7.1: the view of the grants of a root at `now` (ms) — the reading
@@ -995,6 +998,7 @@ pub(crate) fn grants_view(root: &Path, now: u64) -> Result<GrantsView, CliError>
             .map(|q| ask_row(q, &set))
             .collect(),
         tools: tools.iter().map(|t| tool_row(t, &set)).collect(),
+        access: None,
     })
 }
 
@@ -1581,6 +1585,7 @@ mod tests {
             grants: vec![grant_row(&everywhere, &set, now)],
             queue: vec![ask_row(&asked, &set)],
             tools: vec![tool_row(&bound, &set)],
+            access: None,
         };
         assert_eq!(
             serde_json::to_value(&view).unwrap(/* t */)

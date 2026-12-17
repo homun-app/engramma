@@ -28,6 +28,7 @@
 //! `connect --status` reads and says; `disconnect <client>` takes the entry
 //! away and revokes what the tool holds.
 
+pub(crate) mod access;
 mod clients;
 mod detect;
 pub(crate) use detect::{absolute, executable_in};

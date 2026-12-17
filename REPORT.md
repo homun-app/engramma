@@ -3,6 +3,51 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## B1.7 · Permessi e sessioni locali · 17 dicembre 2026
+
+[Guida e limiti](docs/mcp.md). In Permessi le identità precedono le
+concessioni. Solo le anomalie aprono il confronto fra configurazioni
+salvate, avvii osservati e azioni disponibili per sessione e per cella.
+I tre profili e le personalizzazioni restano facoltativamente espandibili.
+La verifica è puntuale, ripetibile senza consumare un uso. Restringi o
+revoca porta alla prima concessione attiva senza modificarla.
+
+Il server stdio aggiornato mantiene un record privato con blocco esclusivo
+dopo l’inizializzazione. Verifica del codice di autenticazione con la
+credenziale corrente e del legame nel registro. Riutilizzati i controlli
+della lettura singola, della proposta singola, della scrittura diretta e
+della sorgente PDF. Nessuna esecuzione dei comandi trovati nei file.
+GET /api/v1/grants riservato alla persona, campo access facoltativo,
+output CLI invariato. Nessuna nuova dipendenza.
+
+**Collaudo locale precommit**, Mac M4 24 GiB, dev offline locked, 4 job.
+398 test Rust superati (20 grants, 32 MCP, 329 CLI, 7 serve mirati,
+10 app_ui), due ignorati per prerequisiti OCR. 585 test app, lint,
+build, copia OpenAPI, Ruff e rustfmt mirati. Corretto un secondo ruolo
+status nella pagina. Ricompilato dopo la rigenerazione degli asset.
+Aggiornati i controlli della classe e delle chiavi dell’API. Il conteggio
+precedente delle risposte di errore era già superato, 201 nel documento
+di partenza e in quello corrente. Nessun controllo di forma rimosso.
+
+Chrome italiano su loopback con HOME temporanea, due agenti sintetici,
+1360 × 940 chiaro e 390 × 850 scuro. Confronto, identità, cambio profilo
+in anteprima con eccezione conservata, navigazione verso la revoca.
+[scripts/check-b1.py](scripts/check-b1.py) include copia della voce,
+due processi diversi, percorso differente, record manomesso, politica off,
+lettura e aggiunta singole, revoca in sessione, rotazione, arresto forzato,
+sorgente PDF e configurazione illeggibile. Nessun segreto di lancio
+nel risultato verificato.
+
+Due passaggi focalizzati con 64 descrittori, 1,81 e 1,86 s, CPU 1,12 e
+1,08 s, RSS sommata 173,4 e 172,6 MiB. B1 completo 18,77 s, CPU 10,49 s,
+190,2 MiB. Import locale 4,16 s, CPU 2,73 s, 149,5 MiB. Campioni ogni
+25 ms, harness e figli, possibili pagine condivise e picchi persi.
+Browser e build fuori dalle misure. Nessuna prova a freddo fisico, RAM
+ridotta, Linux, Windows, replica o client reale. Nessuna attribuzione
+certa ai bot che usano la stessa identità. Il blocco segnala presenza,
+senza garantire reattività. Non rileva server storici o accessi autonomi
+ai file. Nessuna pubblicazione.
+
 ## B1.6 · Migrazione offline con ritiro verificato · 17 dicembre 2026
 
 Fabio ha autorizzato il ritiro della memoria operativa solo dopo verifica

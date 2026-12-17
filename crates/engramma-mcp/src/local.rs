@@ -19,6 +19,9 @@ pub struct Input {
 
 /// Implemented by the executable, which owns the isolated document worker.
 pub trait Importer: Send + Sync {
+    fn source_id(&self) -> &str {
+        ""
+    }
     fn import(
         &self,
         actor: &str,

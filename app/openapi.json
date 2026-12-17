@@ -3084,10 +3084,10 @@
     "/api/v1/grants": {
       "get": {
         "tags": [
-          "person-or-tool"
+          "person"
         ],
         "summary": "The concessions with their expiry, the open requests and the tools linked",
-        "description": "The view of `grants list` and of `grants tools`: `{ preset, grants, queue, tools }`, each row as the CLI writes it with `--json`. On a root of before the v0.7.0 the registry is born on this read.",
+        "description": "The grants view with an optional local stdio inspection for the person. On a root of before the v0.7.0 the registry is born on this read.",
         "operationId": "grants",
         "responses": {
           "200": {
@@ -4015,6 +4015,35 @@
         },
         "additionalProperties": false
       },
+      "AgentAccess": {
+        "type": "object",
+        "required": [
+          "tool",
+          "saved",
+          "sessions",
+          "unverified"
+        ],
+        "properties": {
+          "saved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedLaunch"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservedLaunch"
+            }
+          },
+          "tool": {
+            "type": "string"
+          },
+          "unverified": {
+            "type": "boolean"
+          }
+        }
+      },
       "AllowSupersedeOut": {
         "type": "string",
         "description": "Which notes an automatic supersede may close: `none`, the person\ndecides every correction; `inferred`, only the notes that are not\n`stated` by a person; `any`.",
@@ -4281,6 +4310,38 @@
           "version": {
             "type": "string",
             "description": "The version of the binary."
+          }
+        }
+      },
+      "CellAccess": {
+        "type": "object",
+        "required": [
+          "cell",
+          "registry",
+          "actions",
+          "limits"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cell": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "registry": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -5009,6 +5070,17 @@
           "tools"
         ],
         "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Inspection",
+                "description": "Person-only local inspection. Never included in CLI output."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "grants": {
             "type": "array",
             "items": {
@@ -5119,6 +5191,30 @@
           }
         }
       },
+      "Inspection": {
+        "type": "object",
+        "required": [
+          "checked",
+          "incomplete",
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentAccess"
+            }
+          },
+          "checked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "incomplete": {
+            "type": "boolean"
+          }
+        }
+      },
       "Installed": {
         "type": "object",
         "description": "What is installed.",
@@ -5185,6 +5281,37 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "LaunchSettings": {
+        "type": "object",
+        "required": [
+          "cells",
+          "write",
+          "direct"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "direct": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -5546,6 +5673,52 @@
             "items": {
               "$ref": "#/components/schemas/NoteOut"
             }
+          }
+        }
+      },
+      "ObservedLaunch": {
+        "type": "object",
+        "required": [
+          "instance",
+          "started",
+          "version",
+          "settings",
+          "matches_saved",
+          "available",
+          "create",
+          "wildcard_create"
+        ],
+        "properties": {
+          "available": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CellAccess"
+            }
+          },
+          "create": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "instance": {
+            "type": "string"
+          },
+          "matches_saved": {
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LaunchSettings"
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          },
+          "wildcard_create": {
+            "type": "boolean"
           }
         }
       },
@@ -6554,6 +6727,25 @@
             "items": {
               "$ref": "#/components/schemas/ReviewerOut"
             }
+          }
+        }
+      },
+      "SavedLaunch": {
+        "type": "object",
+        "required": [
+          "client",
+          "state",
+          "settings"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LaunchSettings"
+          },
+          "state": {
+            "type": "string"
           }
         }
       },

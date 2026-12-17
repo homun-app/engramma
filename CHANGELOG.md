@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Local permission inspection (B1.7)
+
+- Permissions now compares known saved entries with observed local stdio
+  sessions and shows remaining actions per cell. Differences and shared
+  identities open the comparison automatically. Refreshing spends no uses.
+- The person-only grants response can include a local inspection. CLI
+  output is unchanged. Older processes and unrecognised launchers may
+  remain unobserved. See the [local guide](docs/mcp.md).
+
 ### Offline migration (B1.6)
 
 - **Breaking for v1 grants registries.** New and recovered roots use v2.

@@ -31,7 +31,7 @@
 //!
 //! v0.7.1: every handler carries its `#[utoipa::path]` and its class as
 //! the tag of its operation — the four acts are [`Class::Person`], the
-//! view a read. The acts answer the CLI's own JSON (`grantscli::done`):
+//! local inspection is also restricted to the person. The acts answer the CLI's own JSON (`grantscli::done`):
 //! [`ActOut`] stands for it in the document, and says so.
 
 use std::sync::Arc;
@@ -156,21 +156,26 @@ fn said(error: CliError, what: &str) -> ApiError {
     path = "/api/v1/grants",
     operation_id = "grants",
     summary = "The concessions with their expiry, the open requests and the tools linked",
-    description = "The view of `grants list` and of `grants tools`: `{ preset, grants, queue, tools }`, each row as the CLI writes it with `--json`. On a root of before the v0.7.0 the registry is born on this read.",
+    description = "The grants view with an optional local stdio inspection for the person. On a root of before the v0.7.0 the registry is born on this read.",
     responses(
         (status = OK, description = "The grants of the root.", body = crate::grantscli::GrantsView),
         (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
         (status = FORBIDDEN, description = FOREIGN_HOST, body = ApiErrorOut),
         (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
     ),
-    tag = Class::PersonOrTool.as_str(),
+    tag = Class::Person.as_str(),
 )]
 async fn grants(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
 ) -> Result<Response, ApiError> {
     let root = state.root.clone();
-    let view = blocking(move || grantscli::grants_view(&root, grantscli::now_ms())).await?;
+    let view = blocking(move || {
+        let mut view = grantscli::grants_view(&root, grantscli::now_ms())?;
+        view.access = crate::connect::access::inspect(&root, &view.tools);
+        Ok::<_, CliError>(view)
+    })
+    .await?;
     ok(&view)
 }
 

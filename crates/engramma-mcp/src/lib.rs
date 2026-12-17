@@ -569,24 +569,7 @@ impl MemoryServer {
         let actor = self.identity.as_deref()?;
         let policy = self.grants.handle.current().ok()?;
         let now = self.grants.handle.now_ms();
-        let action = engramma_core::Action::Leggiuna;
-        if !policy
-            .judge_cached(actor, name, action, now)
-            .ok()?
-            .permits()
-        {
-            return None;
-        }
-        let set = policy.set();
-        let who = set.subject_of(actor, now)?;
-        set.in_force_at(&who, Some(name), now)
-            .into_iter()
-            .find(|g| {
-                g.cell.as_deref() == Some(name)
-                    && g.actions_at(now, Some(name))
-                        .is_some_and(|a| a.contains(&action))
-            })
-            .map(|g| g.use_id().to_owned())
+        read_ticket(&policy, actor, name, now)
     }
 
     fn searchable(&self, grant: Option<&RequestGrant>) -> Vec<String> {
@@ -2479,6 +2462,33 @@ impl ServerHandler for MemoryServer {
     }
 }
 
+/// Non-consuming resolution shared with the local permissions inspector.
+pub fn read_ticket(
+    policy: &engramma_core::grants::Policy,
+    actor: &str,
+    name: &str,
+    now: u64,
+) -> Option<String> {
+    let action = engramma_core::Action::Leggiuna;
+    if !policy
+        .judge_cached(actor, name, action, now)
+        .ok()?
+        .permits()
+    {
+        return None;
+    }
+    let set = policy.set();
+    let who = set.subject_of(actor, now)?;
+    set.in_force_at(&who, Some(name), now)
+        .into_iter()
+        .find(|g| {
+            g.cell.as_deref() == Some(name)
+                && g.actions_at(now, Some(name))
+                    .is_some_and(|a| a.contains(&action))
+        })
+        .map(|g| g.use_id().to_owned())
+}
+
 /// Run the stdio server. Never returns on success until stdin closes.
 ///
 /// # Errors
@@ -2560,7 +2570,11 @@ fn run_local(
         } else {
             MemoryServer::open(&root, cells, write, actor, key)?
         };
+        let session = server.session.clone();
+        let names = server.names();
+        let source = server.importer.as_ref().map(|i| i.source_id().to_owned());
         let running = serve_server(server, (tokio::io::stdin(), tokio::io::stdout())).await?;
+        let _presence = session.and_then(|s| s.announce(names, write, direct, source));
         let _quit_reason = running.waiting().await?;
         Ok(())
     })

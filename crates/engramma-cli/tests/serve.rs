@@ -3777,7 +3777,7 @@ fn the_access_routes_answer() {
     let listed = read(&format!("{ACCESS}/grants"));
     assert_eq!(
         keys(&listed),
-        ["grants", "preset", "queue", "tools"],
+        ["access", "grants", "preset", "queue", "tools"],
         "{listed}"
     );
     assert_eq!(listed["preset"], "libero", "{listed}");
@@ -4362,6 +4362,9 @@ fn the_grants_view_is_the_cli_s_row_for_row() {
     let listed = cli_json(&stage, &["grants", "list", "--json"]);
     let three = {
         let mut three = view.clone();
+        assert!(
+            three.as_object_mut().unwrap(/* t */).remove("access").is_some_and(|v| v["agents"].is_array())
+        );
         let tools = three.as_object_mut().unwrap(/* t */).remove("tools");
         assert!(
             tools.is_some(),
@@ -4402,10 +4405,10 @@ fn the_grants_view_is_the_cli_s_row_for_row() {
     );
     assert_eq!(one["grants"][0]["id"], view["grants"][2]["id"], "{one}");
 
-    // the view: four keys; the concessions sorted by id, by id again
+    // the view: the four registry keys plus the local inspection; the concessions sorted by id, by id again
     assert_eq!(
         keys_in_order(&view),
-        ["preset", "grants", "queue", "tools"],
+        ["preset", "grants", "queue", "tools", "access"],
         "{view}"
     );
     assert_eq!(view["preset"], "libero", "{view}");
@@ -5020,9 +5023,9 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // its class; each documented route is live; the document is behind the session
 // ---------------------------------------------------------------------------
 
-/// The person-only routes: nine writes, two OCR and eleven document
-/// routes (stage 1 / v077b: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 23] = [
+/// Person-only routes, including local configuration and session inspection.
+const ONLY_THE_PERSON: [(&str, &str); 24] = [
+    ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
@@ -5178,14 +5181,14 @@ fn person_routes_are_exactly_these() {
     nine.sort();
     assert_eq!(person, nine, "the Person rows match the expected routes");
 
-    // every write and every document route is the person's alone; other reads are not
+    // Other reads may be shared, except for local grants inspection.
     for (method, path, class) in CLASSES {
         let write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
         let docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
         assert_eq!(
             matches!(class, Class::Person),
-            write || docs_route,
-            "{method} {path}: writes, document and OCR routes are the person's alone, other reads are not"
+            write || docs_route || *path == "/api/v1/grants",
+            "{method} {path}: check the person-only routes including the local inspection"
         );
         assert!(path.starts_with("/api/v1/"), "{path}: under the API");
     }

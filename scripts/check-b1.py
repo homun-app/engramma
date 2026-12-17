@@ -800,3 +800,197 @@ with archive(), http.server.HTTPServer(("127.0.0.1", 0), Receiver) as server:
         print("OK loopback positive control, live consent withdrawal, text fallback")
     finally:
         server.shutdown()
+
+
+def inspect_sessions():
+    import http.client
+    import re
+    import time
+    from urllib.parse import urlsplit
+
+    with archive():
+        args = connect()
+        file = home / ".cursor/mcp.json"
+        config = json.loads(file.read_text())
+        rows = config["mcpServers"]
+        row = rows["engramma"]
+        log = home / "log"
+        with log.open("w") as stream:
+            proc = sp.Popen(
+                [
+                    "sandbox-exec",
+                    "-p",
+                    (
+                        "(version 1)(allow default)(deny network-outbound)"
+                        '(allow network-outbound (remote ip "localhost:*"))'
+                    ),
+                    str(binary),
+                    "--root",
+                    str(home / "db"),
+                    "serve",
+                ],
+                cwd=home,
+                env=env,
+                stdout=stream,
+                stderr=sp.STDOUT,
+            )
+            try:
+                for _ in range(100):
+                    entry = re.search(
+                        r"serve: (http://127\.0\.0\.1:\S+)", log.read_text()
+                    )
+                    if entry:
+                        break
+                    time.sleep(0.05)
+                assert entry
+                url = urlsplit(entry[1])
+                con = http.client.HTTPConnection("127.0.0.1", url.port, timeout=8)
+                con.request("GET", url.path + "?" + url.query)
+                res = con.getresponse()
+                cookie = res.getheader("set-cookie").split(";")[0]
+                res.read()
+
+                def inspect():
+                    con.request("GET", "/api/v1/grants", headers={"Cookie": cookie})
+                    res = con.getresponse()
+                    assert res.status == 200
+                    raw = res.read()
+                    for value in (
+                        ".agent-keys",
+                        "--agent-key",
+                        str(home),
+                        "Quarzo432",
+                        "SECRET",
+                    ):
+                        assert value.encode() not in raw
+                    return json.loads(raw)["access"]["agents"][0]
+
+                assert not inspect()["sessions"]
+                cli("policy", "set", "write=propose")
+                cli(
+                    "grants",
+                    "profile",
+                    "collaborative",
+                    "--tool",
+                    "cursor",
+                    "--on",
+                    "default",
+                    "--apply",
+                )
+                with Client(args) as reader:
+                    assert reader.found("Quarzo432")
+                    assert inspect()["sessions"][0]["matches_saved"]
+                    original = json.loads(file.read_text())
+                    old = original["mcpServers"]["engramma"]["args"]
+                    old[old.index("--root") + 1] = str(home / "retired")
+                    file.write_text(json.dumps(original))
+                    other = inspect()
+                    assert other["saved"][0]["state"] == "other"
+                    assert not other["sessions"][0]["matches_saved"]
+                    record = next((home / "db/.agent-keys").glob("session-*"))
+                    raw = record.read_bytes()
+                    data = json.loads(raw)
+                    data[0]["direct"] = True
+                    record.write_text(json.dumps(data))
+                    modified = inspect()
+                    assert modified["unverified"] and not modified["sessions"]
+                    record.write_bytes(raw)
+                    row["env"] = {"TOKEN": "SECRET"}
+                    rows["copy"] = dict(row, args=args + ["--write", "default"])
+                    file.write_text(json.dumps(config))
+                    with Client(rows["copy"]["args"]) as writer:
+                        writer.rpc("tools/list")
+                        view = inspect()
+                        assert len(view["saved"]) == len(view["sessions"]) == 2, view
+                        assert sorted(
+                            s["available"][0]["actions"] for s in view["sessions"]
+                        ) == [["read"], ["read", "propose"]], view
+                        del rows["copy"]
+                        file.write_text(json.dumps(config))
+                        assert (
+                            sum(s["matches_saved"] for s in inspect()["sessions"]) == 1
+                        )
+                        cli("policy", "set", "write=off")
+                        assert any(
+                            "off" in s["available"][0]["limits"]
+                            for s in inspect()["sessions"]
+                        )
+                    mode("readonce")
+                    for _ in range(2):
+                        assert inspect()["sessions"][0]["available"][0]["actions"] == [
+                            "readonce"
+                        ]
+                    assert reader.found("Quarzo432")
+                    assert inspect()["sessions"][0]["available"][0]["actions"] == []
+                    mode("addonce")
+                    with Client(args + ["--direct"]) as direct:
+                        direct.rpc("tools/list")
+                        assert any(
+                            "addonce" in s["available"][0]["actions"]
+                            for s in inspect()["sessions"]
+                        )
+                        assert saved(save(direct, "B17"))
+                        assert all(
+                            "addonce" not in s["available"][0]["actions"]
+                            for s in inspect()["sessions"]
+                        )
+                    cli("grants", "revoke", "--tool", "cursor", "--on", "default")
+                    assert not inspect()["sessions"][0]["available"][0]["actions"]
+                    assert not reader.found("Quarzo432")
+                    cli("agent-key", "cursor", "--rotate")
+                    view = inspect()
+                    assert not view["sessions"] and view["unverified"]
+                    assert view["saved"][0]["state"] == "obsolete"
+                args[args.index("--agent-key") + 1] = cli("agent-key", "cursor").strip()
+                with Client(args) as abrupt:
+                    abrupt.rpc("tools/list")
+                    assert inspect()["sessions"]
+                    abrupt.p.kill()
+                    abrupt.p.wait(4)
+                    assert not inspect()["sessions"]
+                folder = home / "pdf"
+                folder.mkdir()
+                cli(
+                    "grants",
+                    "profile",
+                    "autonomous",
+                    "--tool",
+                    "cursor",
+                    "--on",
+                    "docs",
+                    "--apply",
+                )
+                cli(
+                    "local-source",
+                    "allow",
+                    "inbox",
+                    "cursor",
+                    "docs",
+                    str(folder),
+                    "--approve-indexing",
+                    "--once",
+                    "one.pdf",
+                )
+                args[args.index("--cells") + 1] = "docs"
+                with Client(args + ["--import-source", "inbox"]) as importer:
+                    importer.rpc("tools/list")
+                    assert inspect()["sessions"][0]["available"][0]["actions"] == [
+                        "read",
+                        "pdfonce",
+                    ]
+                    cli("local-source", "revoke", "inbox")
+                    assert inspect()["sessions"][0]["available"][0]["actions"] == [
+                        "read"
+                    ]
+                file.write_text("invalid")
+                assert not inspect()["saved"]
+                con.close()
+                print(
+                    "OK B1.7 separate sessions, shared identity, drift, policy, once, revoke, rotate, crash"
+                )
+            finally:
+                proc.terminate()
+                proc.wait(5)
+
+
+inspect_sessions()

@@ -552,7 +552,7 @@ export interface paths {
         };
         /**
          * The concessions with their expiry, the open requests and the tools linked
-         * @description The view of `grants list` and of `grants tools`: `{ preset, grants, queue, tools }`, each row as the CLI writes it with `--json`. On a root of before the v0.7.0 the registry is born on this read.
+         * @description The grants view with an optional local stdio inspection for the person. On a root of before the v0.7.0 the registry is born on this read.
          */
         get: operations["grants"];
         put?: never;
@@ -855,6 +855,12 @@ export interface components {
              */
             url: string;
         };
+        AgentAccess: {
+            saved: components["schemas"]["SavedLaunch"][];
+            sessions: components["schemas"]["ObservedLaunch"][];
+            tool: string;
+            unverified: boolean;
+        };
         /**
          * @description Which notes an automatic supersede may close: `none`, the person
          *     decides every correction; `inferred`, only the notes that are not
@@ -974,6 +980,12 @@ export interface components {
             sections: string[];
             /** @description The version of the binary. */
             version: string;
+        };
+        CellAccess: {
+            actions: string[];
+            cell: string;
+            limits: string[];
+            registry: string[];
         };
         /** @description Structured citation attached to a `passage` search hit. */
         CiteOut: {
@@ -1290,6 +1302,7 @@ export interface components {
          *     two — and the schema of that answer in the OpenAPI document (v0.7.1).
          */
         GrantsView: {
+            access?: components["schemas"]["Inspection"] | null;
             /** @description The concessions, by id — each as `grants list --json` writes it. */
             grants: components["schemas"]["GrantOut"][];
             /** @description `libero` or `gestisci`: the preset the set is in. */
@@ -1338,6 +1351,12 @@ export interface components {
              */
             score: number;
         };
+        Inspection: {
+            agents: components["schemas"]["AgentAccess"][];
+            /** Format: int64 */
+            checked: number;
+            incomplete: boolean;
+        };
         /** @description What is installed. */
         Installed: {
             changelog: string;
@@ -1356,6 +1375,12 @@ export interface components {
             /** @description The move changes the sync rules: every device updates. */
             sync_rules_changed: boolean;
             version: string;
+        };
+        LaunchSettings: {
+            cells: string[];
+            direct: boolean;
+            source?: string | null;
+            write: string[];
         };
         /** @description What `POST /mint` answers: the way in, good once. */
         MintedOut: {
@@ -1542,6 +1567,17 @@ export interface components {
         NotesOut: {
             next_cursor?: string | null;
             notes: components["schemas"]["NoteOut"][];
+        };
+        ObservedLaunch: {
+            available: components["schemas"]["CellAccess"][];
+            create: string[];
+            instance: string;
+            matches_saved: boolean;
+            settings: components["schemas"]["LaunchSettings"];
+            /** Format: int64 */
+            started: number;
+            version: string;
+            wildcard_create: boolean;
         };
         /** @enum {string} */
         OcrAction: "verify" | "installslanet" | "removeslanet" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
@@ -1909,6 +1945,11 @@ export interface components {
             /** @description Whether `reviewers.yaml` is there. */
             file: boolean;
             reviewers: components["schemas"]["ReviewerOut"][];
+        };
+        SavedLaunch: {
+            client: string;
+            settings: components["schemas"]["LaunchSettings"];
+            state: string;
         };
         /** @description The answer of a search. */
         SearchOut: {
