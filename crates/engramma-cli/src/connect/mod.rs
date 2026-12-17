@@ -550,6 +550,16 @@ pub(crate) fn assistants(
     let will_open = root_missing && wanted.propose;
     let mut declined = BTreeSet::new();
 
+    if interactive
+        && report
+            .rows
+            .iter()
+            .any(|row| matches!(row.hooks, Some(Hooks::Stale { .. })))
+    {
+        ui::warning("Claude Code has incompatible Engramma hooks.", &[
+            "Reconfiguring Claude Code removes them. Choose --hooks to enable the index for the new settings.".into(),
+        ]);
+    }
     if interactive {
         // the assistants: the already-connected step, then the list.
         // Submitting the list is the confirmation.
@@ -714,6 +724,43 @@ pub(crate) fn assistants(
             None
         };
         let action = s.action(wanted);
+        // Recheck after issuing the credential. An old SessionStart can
+        // still read the previous root even if replacing the entry fails.
+        if s.client.id == hooks::CLIENT
+            && (selected || action == Action::UpToDate)
+            && action != Action::Refuse
+            && (defer_hooks || no_hooks || action == Action::Replace)
+        {
+            let stale = hooks::incompatible(machine, wanted).map_err(|why| {
+                CliError::usage(format!(
+                    "Cannot verify Claude Code hooks. Entry unchanged. {why}"
+                ))
+            })?;
+            if defer_hooks {
+                report.rows[i].hooks = None;
+            }
+            if stale || no_hooks {
+                let removed = hooks::remove(machine).map_err(|failure| {
+                    CliError::usage(format!(
+                        "Cannot remove Claude Code hooks. Entry unchanged. {}",
+                        failure.why
+                    ))
+                })?;
+                if let Some(removed) = removed {
+                    if defer_hooks || no_hooks {
+                        report.rows[i].hooks = Some(Hooks::Off {
+                            file: Some(removed.file),
+                            backup: removed.backup,
+                        });
+                    }
+                    if stale {
+                        eprintln!(
+                            "Removed incompatible Engramma hooks before switching Claude Code. Restart Claude Code to reload settings."
+                        );
+                    }
+                }
+            }
+        }
         let outcome = if action == Action::UpToDate {
             Outcome::UpToDate
         } else if !chosen.contains(&i) {
@@ -770,8 +817,8 @@ pub(crate) fn assistants(
             continue;
         };
         let entry_ok = matches!(row.outcome, Outcome::Done(_) | Outcome::UpToDate);
-        // the entry did not go: the hooks neither come nor go without it
-        if !entry_ok {
+        // A failed entry write must still report a completed removal.
+        if !entry_ok && !matches!(hooks, Hooks::Off { file: Some(_), .. }) {
             row.hooks = Some(Hooks::Off {
                 file: None,
                 backup: None,
@@ -780,7 +827,7 @@ pub(crate) fn assistants(
         }
         row.hooks = Some(match hooks {
             // `--no-hooks` is also the way to take them away: none is left
-            Hooks::Off { .. } => match hooks::remove(machine) {
+            Hooks::Off { file: None, .. } => match hooks::remove(machine) {
                 Ok(Some(removed)) => Hooks::Off {
                     file: Some(removed.file),
                     backup: removed.backup,
@@ -927,8 +974,13 @@ fn hooks_plan(
         return None;
     }
     if defer_hooks {
-        // the caller handles the hooks of Claude Code on its own step
-        return None;
+        // setup asks about installation separately. Preview removal even
+        // when there is no request to install new hooks.
+        return match hooks::incompatible(m, wanted) {
+            Ok(true) => hooks::file(m).map(|file| Hooks::Stale { file }),
+            Ok(false) => None,
+            Err(why) => Some(Hooks::NotDone { why, by_hand: None }),
+        };
     }
     if no_hooks {
         return Some(Hooks::Off {

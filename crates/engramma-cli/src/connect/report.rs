@@ -83,6 +83,8 @@ pub enum Hooks {
     /// Would be written in this run: the entry is, or they are not the
     /// ones of today.
     Planned { file: PathBuf },
+    /// A saved command targets another launch configuration.
+    Stale { file: PathBuf },
     /// Already the ones connect writes today: nothing to do.
     UpToDate { file: PathBuf },
     /// Not written, and why — with the way by hand.
@@ -111,6 +113,7 @@ impl Hooks {
     fn result(&self) -> &'static str {
         match self {
             Hooks::Planned { .. } => "planned",
+            Hooks::Stale { .. } => "remove-incompatible",
             Hooks::UpToDate { .. } => "up-to-date",
             Hooks::NotDone { .. } => "failed",
             Hooks::Done { .. } => "written",
@@ -175,6 +178,10 @@ impl Row {
         };
         let events: Vec<&str> = hooks::EVENTS.iter().map(|event| event.name).collect();
         match hooks {
+            Hooks::Stale { file } => vec![format!(
+                "    Incompatible Engramma hooks in {} will be removed before switching. Use --hooks to enable them for the new configuration.",
+                tilde(file, m)
+            )],
             Hooks::Planned { file } => vec![format!(
                 "    hooks: {} to write in {} — in force from the next session of {}",
                 events.join(", "),
@@ -206,7 +213,7 @@ impl Row {
                 file: Some(file),
                 backup,
             } if !plan => vec![format!(
-                "  hooks removed from {}{} (`--no-hooks`: none is left)",
+                "  hooks removed from {}{} (off until you choose `--hooks`)",
                 tilde(file, m),
                 backup
                     .as_ref()
@@ -786,9 +793,9 @@ impl Report {
                 if let Some(hooks) = &row.hooks {
                     let shown = |file: &PathBuf| file.display().to_string();
                     let (file, backup, error, by_hand) = match hooks {
-                        Hooks::Planned { file } | Hooks::UpToDate { file } => {
-                            (Some(shown(file)), None, None, None)
-                        }
+                        Hooks::Stale { file }
+                        | Hooks::Planned { file }
+                        | Hooks::UpToDate { file } => (Some(shown(file)), None, None, None),
                         Hooks::Done { file, backup } => {
                             (Some(shown(file)), backup.as_ref().map(shown), None, None)
                         }

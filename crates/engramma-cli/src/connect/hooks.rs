@@ -270,6 +270,16 @@ fn ours_in(doc: &JsonFile) -> [Vec<String>; EVENTS.len()] {
     })
 }
 
+/// Compare the generated commands as data. Never parse or execute shell
+/// syntax from settings. A partial set of matching hooks needs no change.
+pub fn incompatible(m: &Machine, wanted: &Wanted) -> Result<bool, String> {
+    let (doc, _) = load(m)?;
+    Ok(EVENTS.iter().zip(ours_in(&doc)).any(|(event, saved)| {
+        let expected = command(wanted, event);
+        saved.iter().any(|line| line != &expected)
+    }))
+}
+
 /// What to do by hand when connect could not write the hooks.
 fn by_hand(m: &Machine, wanted: &Wanted) -> String {
     let file = file(m)

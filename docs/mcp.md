@@ -475,13 +475,12 @@ Nell'indice entrano:
   nota, `id8 · titolo — prima riga del corpo`; la riga dopo dice quante
   restano fuori: `(40 of 212 active notes; use memory_search for the rest)`.
 
-Un hook e la voce puntano sempre alla stessa memoria: binario, root e
-celle sono quelli della voce. Un hook è di Engramma quando il suo comando
-contiene ` hook claude-code session-start` o
-` hook claude-code user-prompt-submit` (un `atuin hook claude-code` non lo è): `connect` sostituisce quelli — uno per
-evento, mai doppioni — e non tocca mai gli hook degli altri plugin,
-Superpowers compreso. Il file si scrive come quelli dei client: copia
-`settings.json.bak`, scrittura atomica, rilettura prima di dire «fatto».
+Gli hook generati usano il binario, la radice e le celle della voce
+al momento della configurazione. Prima di cambiare archivio chiudi le
+sessioni aperte. Una modifica manuale della voce può lasciare attivo
+un hook precedente. Engramma riconosce i propri comandi dai frammenti
+` hook claude-code session-start` e ` hook claude-code user-prompt-submit`.
+Preserva gli altri plugin e salva una copia in `settings.json.bak`.
 
 **Non bloccano mai Claude Code.** Qualunque cosa sia storta — radice
 assente, registro assente, cella illeggibile, uno stdin che non è
@@ -491,11 +490,28 @@ perché. Non scrive mai: nessun registro, nessuna chiave del dispositivo,
 nessuna nota. La ricerca dell'indice è solo testuale (BM25 + grafo): non
 carica alcun modello di embedding, nessun controllo degli aggiornamenti.
 
-Per farne a meno: `engramma connect --client claude-code --no-hooks`
-(solo la voce MCP, e tolti gli hook di Engramma), oppure `engramma
-disconnect claude-code`. `engramma connect --status` dice se ci sono
-(`hooks: on`). La memoria su file di Claude Code non viene tolta: resta
-lei, per le sue note di lavoro sul codice e sul modo di lavorare.
+**L’indice entra automaticamente nel contesto.** È un canale separato
+dalla voce MCP che Permessi non osserva. Richiede una chiave valida e
+lettura ordinaria. Un’autorizzazione `readonce` resta disponibile per MCP.
+
+Con la politica `auto` il revisore configurato può ricevere la bozza
+anche quando l’esito finale è `pending`. Il servizio di embedding locale
+può ricevere anche query, bozze e arretrati se lo autorizzi separatamente.
+
+- `engramma connect --client claude-code --hooks` li installa o sostituisce
+  quelli di Engramma: uno per evento, mai doppioni.
+- `engramma connect --client claude-code --no-hooks` toglie quelli di
+  Engramma e lascia la sola voce MCP.
+- Senza `--hooks` né `--no-hooks`, `connect` non li installa. Gli hook di
+  Engramma incompatibili con la voce nuova vengono tolti **prima** di
+  cambiarla. Quelli compatibili restano attivi. Per riattivare gli altri,
+  controlla la nuova radice e le celle e ripeti il collegamento con `--hooks`.
+
+In tutti i casi controlla poi `~/.claude/settings.json` e riavvia Claude
+Code. `engramma connect --status` dice se ci sono (`hooks: on`). Per
+togliere anche la voce usa `engramma disconnect claude-code`. La memoria su
+file di Claude Code non viene tolta: resta lei, per le sue note di lavoro
+sul codice e sul modo di lavorare.
 
 ## 8. I documenti: ricerca su più celle, citazioni e vicini
 

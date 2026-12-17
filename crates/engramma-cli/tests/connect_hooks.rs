@@ -762,3 +762,117 @@ fn the_other_clients_say_nothing_of_hooks() {
     let v = m.json(&["disconnect", "cursor", "--json"]);
     assert!(v.get("hooks").is_none(), "{v}");
 }
+
+fn root(m: &Machine, name: &str) -> String {
+    let root = m._dir.path().join(name);
+    let root = root.to_str().unwrap(/* t */).to_string();
+    m.ok(&["--root", root.as_str(), "init"]);
+    root
+}
+
+fn hooked_to_another_root() -> (Machine, String, String) {
+    let m = Machine::new();
+    m.fake("claude", Fake::Claude);
+    let a = root(&m, "root a");
+    let b = root(&m, "root b");
+    m.ok(&[
+        "--root",
+        a.as_str(),
+        "connect",
+        "--hooks",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--cells",
+        "default",
+    ]);
+    (m, a, b)
+}
+
+fn entry_names(m: &Machine, root: &str) -> bool {
+    read_json(&entry_file(m))["mcpServers"]["engramma"]["args"]
+        .as_array()
+        .is_some_and(|args| args.contains(&json!(root)))
+}
+
+#[test]
+fn switching_archive_removes_only_incompatible_hooks_and_needs_new_opt_in() {
+    let (m, a, b) = hooked_to_another_root();
+    let file = settings(&m);
+    let mut doc = read_json(&file);
+    let other: Value = serde_json::from_str(THEIRS_ALONE).unwrap(/* t */);
+    doc["hooks"]["SessionStart"].as_array_mut().unwrap(/* t */).push(other["hooks"]["SessionStart"][0].clone());
+    std::fs::write(&file, doc.to_string()).unwrap(/* t */);
+    let before = stamp(&file);
+    let run = |root: &str, flag: &str| {
+        m.ok(&[
+            "--root",
+            root,
+            "connect",
+            flag,
+            "--client",
+            "claude-code",
+            "--cells",
+            "default",
+        ])
+    };
+    run(&a, "--yes");
+    assert_eq!(stamp(&file), before);
+    let plan = run(&b, "--dry-run");
+    assert!(words(&plan).contains("Incompatible Engramma hooks"));
+    assert_eq!(stamp(&file), before);
+    assert!(entry_names(&m, &a));
+    let out = run(&b, "--yes");
+    assert!(words(&out).contains("hooks removed"));
+    assert!(entry_names(&m, &b));
+    assert_eq!(read_json(&file)["hooks"], other["hooks"]);
+    assert_eq!(read_json(&bak_of(&file)), doc);
+    let after = stamp(&file);
+    run(&b, "--yes");
+    assert_eq!(stamp(&file), after);
+}
+
+#[test]
+fn unreadable_hook_settings_block_archive_replacement() {
+    let (m, a, b) = hooked_to_another_root();
+    let file = settings(&m);
+    std::fs::write(&file,"{broken").unwrap(/* t */);
+    let before = stamp(&file);
+    let out = m.run(&[
+        "--root",
+        &b,
+        "connect",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--cells",
+        "default",
+    ]);
+    assert!(!out.status.success());
+    assert!(entry_names(&m, &a));
+    assert_eq!(stamp(&file), before);
+}
+
+#[test]
+fn reconnecting_an_unchanged_entry_clears_an_older_archives_hooks() {
+    let (m, _, b) = hooked_to_another_root();
+    let file = settings(&m);
+    let old = std::fs::read(&file).unwrap(/* t */);
+    let args = [
+        "--root",
+        &b,
+        "connect",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--cells",
+        "default",
+        "--json",
+    ];
+    let result = m.json(&args);
+    assert_eq!(result["clients"][0]["hooks"]["result"], "off");
+    std::fs::write(&file,old).unwrap(/* t */);
+    let result = m.json(&args);
+    assert_eq!(result["clients"][0]["result"], "up-to-date");
+    assert_eq!(read_json(&file), json!({}));
+}
