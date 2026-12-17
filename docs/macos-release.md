@@ -8,6 +8,12 @@ on the maintainer's computer. The public key lives in
 cargo-dist manifest. This is a maintainer signature, separate from Apple
 Developer ID, notarization and the Linux GitHub build attestations.
 
+Starting with 0.8.0-beta.2, the signing Mac also signs the executable with
+Developer ID Application and the hardened runtime, submits it to Apple in a
+ZIP and waits for acceptance. The CLI remains a tar.xz download. Gatekeeper
+may fetch the ticket online at first launch. Keep the local notarization
+receipt with the signed release evidence.
+
 ## Verify a download
 
 Use a trusted copy of this repository with the pinned public key. From the
@@ -35,13 +41,16 @@ Python 3, OpenSSL and Xcode command line tools. Set TAG to the new version
 including the leading v. Do not push a tag manually.
 
 ```bash
+# Once per signing Mac, interactively, using an app-specific password
+# xcrun notarytool store-credentials engramma --team-id MQ5CGAH889
+# For an existing profile set ENGRAMMA_NOTARY_PROFILE.
 scripts/check-macos.sh
 scripts/release-macos.sh "$TAG"
 # Only after approval, with the same commit and successful main CI
 scripts/release-macos.sh "$TAG" --publish
 ```
 
-The first release command only builds and verifies. The second reuses the
+The first release command builds, signs, submits to Apple and verifies. The second reuses the
 signed bundle in `target/mac-releases/<tag>/<commit>/`, checks the remote
 and CI, uploads five files to a draft, checks their digests and pushes one
 annotated tag. Linux jobs run in parallel with verification. Publication

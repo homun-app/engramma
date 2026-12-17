@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.2]
+
+### Apple Silicon distribution
+
+- Sign the Mac executable with Developer ID and the hardened runtime.
+  Require Apple notarization before packaging the signed binary for download.
+  The first launch may need internet access to retrieve the notarization ticket.
+- Keep the existing archive format, installer and independent maintainer signature.
+  The [offline migration requirements](docs/mcp.md) for v1 registries still apply.
+
+sync-rules: 14
+
 ## [0.8.0-beta.1] - 2026-12-17
 
 This candidate is for local testing. Stop clients and automatic restarts

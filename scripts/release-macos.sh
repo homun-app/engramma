@@ -21,6 +21,7 @@ swift scripts/release/sign-macos.swift public | cmp - scripts/release/macos.pem
 export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2
 folder="$CARGO_TARGET_DIR/mac-releases/$tag/$sha"
 if [[ ! -d "$folder" ]]; then
+  xcrun notarytool history --keychain-profile "${ENGRAMMA_NOTARY_PROFILE:-engramma}" --output-format json >/dev/null
   (cd app && nice -n 19 npm ci --no-audit --no-fund && nice -n 19 npm run build)
   test -s app/dist/index.html
   # dist merges every existing *-dist-manifest.json in this directory.
@@ -32,11 +33,13 @@ if [[ ! -d "$folder" ]]; then
   binary=target/distrib/engramma-cli-aarch64-apple-darwin/engramma
   codesign --verify "$binary"
   [[ $("$binary" --version) == "engramma ${tag#v} (commit ${sha:0:7},"* ]] || fail "Unexpected binary"
+  python3 scripts/release/apple.py notarize target/mac-dist.json "$tag" "$sha"
   scripts/check-macos.sh --check
   [[ $(git rev-parse HEAD) == "$sha" ]] || fail "HEAD moved"
   python3 scripts/release/mac.py prepare target/mac-dist.json "$folder" "$tag" "$sha"
 fi
 python3 scripts/release/mac.py verify "$folder" "$tag" "$sha"
+python3 scripts/release/apple.py verify "$folder/engramma-cli-aarch64-apple-darwin.tar.xz" "$tag" "$sha"
 echo "Verified $folder"
 [[ ${2:-} == --publish ]] || exit 0
 repo=homun-app/engramma
