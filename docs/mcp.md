@@ -17,7 +17,41 @@ tu).
 | celle visibili | `--cells` | `--cells` ∩ grant (il token vede solo le sue) |
 | strumenti extra | — | `search`/`fetch` con `--compat chatgpt` |
 
-## Scrittura locale B1.2
+## Permessi locali B1.3
+
+In **Permessi → Configura profilo → Personalizza per cella**, scegli
+la modalità, rivedi il piano e conferma. Una scelta sostituisce le altre
+per quella cella. In CLI usa ad esempio
+`grants profile consultation --tool prova --on default --except default=readonce`
+e ripeti con `--apply` dopo la verifica.
+
+- **Una sola ricerca o apertura** (`readonce`) autorizza una chiamata
+  stdio a `memory_search` o `memory_get`. Può consegnare più risultati
+  e testo completo. Ogni cella singola interrogata consuma il proprio
+  uso prima della lettura, anche senza risultati o in caso di errore.
+  Indica la cella per limitare la ricerca. Dopo una ricerca occorre un
+  altro consenso per aprire il dettaglio. Gli hook, gli strumenti per
+  tag, vicini e cronologia e il trasporto HTTP richiedono lettura ordinaria.
+- **Cestino** (`trash`) mantiene la lettura e permette con `--direct`
+  di chiamare `memory_trash` con `cell`, `id` e `version` di una nota
+  attiva anche altrui. Sono esclusi documenti e note con confidenza
+  `external`. Il proprietario verifica `history ID` e usa
+  `recover ID VERSIONE` con la versione attiva immediatamente precedente
+  alla cancellazione. `restore` cambia il contenuto e conserva lo stato.
+  Nessuna eliminazione definitiva via MCP.
+- **Creazione** solo da CLI per nome esatto. Il proprietario autorizza
+  `grants concede --tool prova --on ricerca --actions createcell`.
+  Con `--direct`, `memory_create_cell` con `{"cell":"ricerca"}` crea una
+  cella di note vuota. Nessuna modifica alle celle esposte dal processo.
+  Valgono gli eventuali diritti preesistenti sulle celle future. Revoca con
+  `grants revoke --tool prova --on ricerca` per togliere tutti i diritti
+  su quel nome, anche se la cella viene rimossa e ricreata.
+
+Autonomo comprende lettura, proposte, aggiunta, aggiornamento e importazione
+PDF da sorgente approvata. Cestino e creazione richiedono scelte separate.
+Le nuove azioni firmate richiedono software aggiornato. Evita versioni miste.
+
+## Scrittura locale
 
 In un archivio sintetico con uno strumento locale già registrato, scegli
 Autonomo in Permessi oppure personalizza una cella di note. La voce
@@ -35,11 +69,15 @@ da sole non attivano questa funzione.
   Se la versione è superata rileggi la nota. Sono escluse note nascoste,
   eliminate o non attive e celle documentali.
 - La politica `off` riguarda le proposte. La scrittura diretta autorizzata
-  salta la coda. La lettura resta continuativa anche per le scelte singole.
+  salta la coda. Le eccezioni di scrittura singola includono lettura continuativa.
   L’aggiunta o modifica singola si consuma con il salvataggio, la proposta
   singola al tentativo prima della ricerca dei duplicati e del revisore.
 
-Il consumo è locale alla cella e all’identità del registro. Tenere disattivati
+Il consumo viene registrato nella cella e in `.single-use` nella radice.
+Un errore dopo la prenotazione può costare un uso. Conserva entrambi nei
+backup. Un ripristino integrale precedente all’uso può riattivare permessi
+già consumati o revocati. Prima di riaprire sessioni dopo un ripristino,
+riesamina e revoca tali permessi con i client spenti. Tenere disattivati
 replica e accessi reali. Un processo con accesso alla shell può impersonare
 un’etichetta. Due bot che condividono la stessa identità condividono i diritti.
 
@@ -47,7 +85,7 @@ un’etichetta. Due bot che condividono la stessa identità condividono i diritt
 
 Su stdio, `memory_search` senza `cell` cerca fra tutte le celle esposte e leggibili. Con più celle di note la ricerca unificata usa il testo locale. Per aprire il risultato, passa a `memory_get` sia la cella sia l’ID completo. I criteri di selezione del dettaglio e del trasporto HTTP restano quelli precedenti.
 
-Il profilo sperimentale di importazione richiede un archivio di prova isolato su Unix, un assistente già registrato con lettura e scrittura sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. `write` nel registro rimane più ampio della sola aggiunta. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico macOS [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo con rete negata.
+Il profilo sperimentale di importazione richiede un archivio di prova isolato su Unix, un assistente già registrato con `read` e `importpdf` sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. La sola concessione `write` non abilita più questo profilo. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico macOS [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo con rete negata.
 
 Esempio per il proprietario nell'archivio isolato, con `ROOT` e `CONSEGNE` impostati su cartelle distinte. Il primo comando autorizza fino a revoca l'indicizzazione senza altre richieste di conferma. Non concede lettura o scrittura.
 

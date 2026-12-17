@@ -3,6 +3,55 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## B1.3 · Lettura singola e permessi avanzati · 17 dicembre 2026
+
+Su 5627b36 una copia integrale successiva al consumo impediva il riuso
+dopo cambio profilo. Quella precedente consentiva di scrivere di nuovo.
+Conserviamo il consumo nella cella e aggiungiamo una prenotazione esclusiva
+per identificativo nella radice, in `.single-use`. In questo modo sostituire
+il file della cella con una copia precedente non rinnova i nuovi permessi
+consumati. Un errore dopo la prenotazione può costare un uso. I marcatori
+locali `direct:*` non fanno parte del confronto di ricostruzione delle note.
+Il test di recupero ha riprodotto e corretto anche questo errore di verify.
+
+**Limite riprodotto anche sulla nuova build.** Ripristinare insieme tutti
+i file precedenti all’uso riporta indietro anche le autorizzazioni.
+Nessuno stato esterno all’archivio, servizio o segreto aggiunto. Una
+garanzia contro il ripristino integrale richiede una fonte indipendente
+o una procedura che invalidi i permessi prima della riapertura. Le vecchie
+spese B1.2 hanno solo il marcatore nella cella.
+
+[Permessi e comandi di recupero](docs/mcp.md). Il registro e Cedar
+distinguono add, update, importpdf, readonce, trash, createcell.
+Le azioni storiche restano leggibili. La sola write non basta per
+importare PDF. Durata singola di proposta e scrittura ancora nella modalità
+firmata. Le viste locali list, explain e memory_grants filtrano gli usi
+consumati, mentre gli atti storici restano invariati. Il vincolo singolo
+vale nel percorso locale testato. Evitare replica e versioni miste.
+
+In Permessi, una ricerca o dettaglio stdio spende un tentativo per cella
+anche se non trova nulla. Hook e altri strumenti di lettura non usano
+questo permesso. Cestino solo su note attive non external con versione
+verificata. Il proprietario usa recover sulla versione immediatamente
+precedente. Restore conserva lo stato della nota. Creazione via CLI con
+nome esatto, solo celle di note. Entrambi gli strumenti richiedono
+--direct. Autonomo da solo non li autorizza.
+
+### Verifica locale precommit
+
+Mac M4 24 GiB, build dev offline quattro job, nessuna dipendenza aggiunta.
+65 test core, 32 MCP, 106 CLI e 580 app superati. Lint e build app,
+schema OpenAPI, rustfmt e Ruff mirati. Chrome italiano su loopback con
+32 celle, ricaricamento e cambio profilo. Archivio sintetico temporaneo,
+due chiavi e processi distinti, gara tra ricerca e get, riavvio, hook,
+revoca selettiva, permessi PDF, cestino e recupero, verifica di entrambe
+le celle, zero POST verso il ricevitore simulato senza consenso.
+[check-b1](scripts/check-b1.py) in 17,58 e 14,50 s, CPU 6,95 + 2,20 e
+6,36 + 1,90 s, RSS massima 54,0 e 53,8 MiB. [Import](scripts/check-local-import.py)
+5,79 s, CPU 1,82 + 0,55 s, RSS 60,6 MiB. Misure time -l non aggregate.
+Nessuna prova su RAM limitata, Linux, sync o assistenti reali. Lo stesso
+utente della shell può scegliere un’etichetta altrui. B1 resta aperto.
+
 ## B1.2 · Eccezioni e scritture locali · 17 dicembre 2026
 
 Riprodotta su 136f3c2 la riapertura di una cella revocata e una esclusa

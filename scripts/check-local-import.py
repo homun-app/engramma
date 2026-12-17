@@ -219,6 +219,17 @@ with archive():
             "--actions",
             "write",
         )
+        assert "error" in send(a)
+        cli(
+            "grants",
+            "concede",
+            "--tool",
+            "mittente",
+            "--on",
+            "fatture",
+            "--actions",
+            "importpdf",
+        )
         (folder / "link.pdf").symlink_to(first)
         os.mkfifo(folder / "pipe.pdf")
         os.link(second, folder / "hard.pdf")
@@ -326,7 +337,7 @@ with archive():
         "--on",
         "fatture",
         "--actions",
-        "write",
+        "importpdf",
     )
     cli(
         "local-source",
@@ -381,7 +392,7 @@ with archive():
         "--on",
         "fatture",
         "--actions",
-        "write",
+        "importpdf",
     )
     permission = [
         "local-source",

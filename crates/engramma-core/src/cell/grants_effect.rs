@@ -268,7 +268,10 @@ pub(crate) fn effect_of(conn: &Connection, op: &Op) -> Result<Effect, CellError>
         );
     }
     let action = grants::action_of(op.kind);
-    if index.set.permits(&op.actor, &index.cell, action, now) {
+    if index.set.permits(&op.actor, &index.cell, action, now)
+        || super::narrow_action(conn, op)?
+            .is_some_and(|a| index.set.permits(&op.actor, &index.cell, a, now))
+    {
         return Ok(Effect::AsWritten);
     }
     let proposes = matches!(op.kind, OpKind::PutNote | OpKind::Supersede)

@@ -122,3 +122,97 @@ pub(super) fn direct_route() -> ToolRoute<MemoryServer> {
         })
     })
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Trash {
+    cell: String,
+    id: String,
+    version: i64,
+}
+
+pub(super) fn trash_route() -> ToolRoute<MemoryServer> {
+    let tool = Tool::new(
+        "memory_trash",
+        "Move an active note to the recoverable bin only on explicit request. Supply the reviewed id and version. Never retry a stale version automatically.",
+        rmcp::model::object(
+            serde_json::json!({"type":"object","additionalProperties":false,"required":["cell","id","version"],"properties":{"cell":{"type":"string"},"id":{"type":"string"},"version":{"type":"integer"}}}),
+        ),
+    );
+    ToolRoute::new_dyn(tool, |ctx: ToolCallContext<'_, MemoryServer>| {
+        Box::pin(async move {
+            let denied = || McpError::invalid_request("access_denied_or_stale_version", None);
+            let s = ctx.service;
+            let r: Trash = serde_json::from_value(serde_json::Value::Object(
+                ctx.arguments.clone().unwrap_or_default(),
+            ))
+            .map_err(|_| denied())?;
+            let actor = s.identity.clone().ok_or_else(denied)?;
+            if s.http || !s.may_read(&actor, &r.cell) {
+                return Err(denied());
+            }
+            let cell = s.cells.get(&r.cell).ok_or_else(denied)?.clone();
+            let id = ulid::Ulid::from_string(&r.id).map_err(|_| denied())?;
+            tokio::task::spawn_blocking(move || cell.trash_note(&actor, id, r.version))
+                .await
+                .map_err(|_| denied())?
+                .map_err(|_| denied())?;
+            compat_result(&serde_json::json!({"trashed":id.to_string()}))
+        })
+    })
+}
+
+pub(super) fn create_route(root: PathBuf) -> ToolRoute<MemoryServer> {
+    let tool = Tool::new(
+        "memory_create_cell",
+        "Create an empty memory cell with the exact name preapproved by the owner. Does not expose it in this session.",
+        rmcp::model::object(
+            serde_json::json!({"type":"object","additionalProperties":false,"required":["cell"],"properties":{"cell":{"type":"string","maxLength":64}}}),
+        ),
+    );
+    ToolRoute::new_dyn(tool, move |ctx: ToolCallContext<'_, MemoryServer>| {
+        let root = root.clone();
+        Box::pin(async move {
+            let denied = || McpError::invalid_request("access_denied_or_unavailable", None);
+            let s = ctx.service;
+            let name = ctx
+                .arguments
+                .as_ref()
+                .filter(|a| a.len() == 1)
+                .and_then(|a| a.get("cell")?.as_str())
+                .ok_or_else(denied)?
+                .to_owned();
+            let actor = s.identity.clone().ok_or_else(denied)?;
+            if s.http
+                || !engramma_core::grants::is_cell_name(&name)
+                || engramma_core::snapshot_of(&format!("{name}.sqlite")).is_some()
+            {
+                return Err(denied());
+            }
+            let handle = s.grants.handle.clone();
+            let created = tokio::task::spawn_blocking(move || {
+                let p = handle.current().ok()?;
+                if !p
+                    .judge_cached(
+                        &actor,
+                        &name,
+                        engramma_core::Action::Creacella,
+                        handle.now_ms(),
+                    )
+                    .ok()?
+                    .permits()
+                {
+                    return None;
+                }
+                engramma_core::RootCells::new(&root, handle.as_judge())
+                    .create_name(&name, &actor)
+                    .ok()?;
+                Some(name)
+            })
+            .await
+            .map_err(|_| denied())?
+            .ok_or_else(denied)?;
+            compat_result(&serde_json::json!({"created":created}))
+        })
+    })
+}

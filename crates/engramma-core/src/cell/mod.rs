@@ -1305,6 +1305,24 @@ fn wal_checkpoint(conn: &Connection) -> Result<bool, CellError> {
     Ok(busy == 0)
 }
 
+// Shared by admission and replay. A put over an existing note is never an addition.
+fn narrow_action(conn: &Connection, op: &ops::Op) -> Result<Option<crate::Action>, CellError> {
+    use crate::Action;
+    if !op.actor.starts_with("mcp:") {
+        return Ok(None);
+    }
+    Ok(match op.kind {
+        OpKind::Init => Some(Action::Creacella),
+        OpKind::PutNote if op.base.is_none() => Some(match cell_kind_tx(conn)? {
+            CellKind::Documents => Action::Importapdf,
+            CellKind::Memory => Action::Aggiungi,
+        }),
+        OpKind::PatchNote => Some(Action::Aggiorna),
+        OpKind::DeleteNote => Some(Action::Cestina),
+        _ => None,
+    })
+}
+
 impl Cell {
     /// Create a new cell file (fails when it already exists) with NO judge:
     /// nothing is judged. The road of the tests and the benches — a SURFACE
@@ -1358,6 +1376,10 @@ impl Cell {
         }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
+        }
+        // Atomically reserve the name across competing creators.
+        if path != Path::new(":memory:") {
+            std::fs::File::create_new(path)?;
         }
         let cell = Self::open_raw(path, false, true)?;
         if let Some(judge) = judge {
@@ -5829,6 +5851,25 @@ fn append_local_op(
     // v0.6.9 (I1): before anything is minted or leaned on, the purged-id
     // rule has its word — every note this write holds as its object must
     // be one the set did not forget
+    if kind == OpKind::SetStatus && actor == "user@recover" {
+        let eligible: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM notes n
+            JOIN note_versions v ON v.note_id=n.id AND v.version=n.version-1
+            JOIN ops o ON o.op_id=v.op_id
+            WHERE n.id=?1 AND n.status='deleted' AND v.version=?2 AND o.kind='delete_note'
+            AND o.actor GLOB 'mcp:*' AND json_extract(v.snapshot_json,'$.status')='active')",
+            rusqlite::params![
+                note_id.map(|x| x.to_string()),
+                payload["previous_version"].as_i64()
+            ],
+            |r| r.get(0),
+        )?;
+        if !eligible {
+            return Err(CellError::Invalid(
+                "expected the active version immediately before an assistant deletion".into(),
+            ));
+        }
+    }
     refuse_purged_objects(tx, kind, note_id, &payload)?;
     // Enforce cell kind rules on every local write (peers arriving via
     // `ingest_op` bypass this so convergence never breaks; `verify` flags
@@ -5945,7 +5986,20 @@ fn append_local_op(
     if hand == Hand::Surface
         && let Some(judge) = judge
     {
-        crate::grants::registry::at_creation(judge.as_ref(), kind, actor, cell, op_ms)?;
+        let narrow = narrow_action(tx, &op)?;
+        if let Err(e) =
+            crate::grants::registry::at_creation(judge.as_ref(), kind, actor, cell, op_ms)
+        {
+            if !matches!(e, CellError::NotGranted { .. })
+                || !narrow.is_some_and(|a| {
+                    judge
+                        .judge(actor, cell, a, op_ms)
+                        .is_ok_and(|v| v.permits())
+                })
+            {
+                return Err(e);
+            }
+        }
     }
     // v0.6.22 (tappa 5): a write the lapide would hold BY RULE is refused
     // here, by name. `apply` reads the row as it stands — it cannot see
@@ -6200,17 +6254,20 @@ fn state_dump_tables(replicated: bool) -> Vec<(&'static str, &'static str)> {
     // So is `fts_hidden_dirty` (v0.6.7, G1): it remembers THIS file's physical
     // index history — which deletes reached which segments — and two
     // copies holding the same op set may differ in it without diverging.
+    // direct:* records local attempts, including reads with no log operation.
     let meta_sql = if replicated {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13', 'hlc',
                            'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
                            'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell')
+           AND key NOT GLOB 'direct:*'
          ORDER BY key"
     } else {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13',
                            'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
                            'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell')
+           AND key NOT GLOB 'direct:*'
          ORDER BY key"
     };
     vec![

@@ -211,7 +211,7 @@ fn permitted(policy: &Policy, s: &Source) -> bool {
             .set()
             .tool_of(&s.actor, t)
             .is_some_and(|b| b.tool == s.tool)
-        && [grants::Action::Leggi, grants::Action::Scrivi]
+        && [grants::Action::Leggi, grants::Action::Importapdf]
             .iter()
             .all(|a| {
                 policy

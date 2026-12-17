@@ -302,7 +302,7 @@ fn concede_restrict_revoke_and_the_judges_answers() {
         .stdout_lossy();
     assert_eq!(
         said.lines().filter(|l| l.starts_with("allow")).count(),
-        6,
+        12,
         "{said}"
     );
 
@@ -396,7 +396,7 @@ fn explain_says_that_user_x_is_an_agent() {
     }
     assert_eq!(
         said.lines().filter(|l| l.starts_with("deny")).count(),
-        2,
+        8,
         "{said}"
     );
     assert!(
@@ -568,7 +568,7 @@ fn the_presets_are_one_act() {
     );
 }
 
-/// The errors of use: the six actions by name, the subjects, the dates.
+/// The errors of use: the actions by name, the subjects, the dates.
 #[test]
 fn the_errors_of_use() {
     let f = Fixture::new();

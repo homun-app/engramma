@@ -11,11 +11,11 @@
   const controller = new AbortController();
   onDestroy(() => controller.abort());
   const profiles: Profile[] = ['consultation', 'collaborative', 'autonomous'];
-  const actions: Profile[] = ['proposeonce', 'add', 'update', 'addonce', 'updateonce'];
+  const actions: Profile[] = ['proposeonce', 'add', 'update', 'addonce', 'updateonce', 'trash'];
   let current = $state<components['schemas']['Snapshot']>();
   let planned = $state<Record<string,string>>({});
   function describe(action: string) {
-    return t(`profile.${action as Profile | 'deny' | 'read' | 'write' | 'propose' | 'delete'}`);
+    return t(`profile.${action as Profile | 'deny' | 'read' | 'write' | 'propose' | 'delete' | 'createcell'}`);
   }
   let profile = $state<Profile>('consultation');
   let cells = $state<string[]>([]);
@@ -137,7 +137,10 @@
               {#each profiles as option (option)}
                 <option value={option}>{t(`profile.${option}`)}</option>
               {/each}
-              {#if current?.kinds[cell] === 'memory'}
+              <option value="readonce">{t('profile.readonce')}</option>
+              {#if current?.kinds[cell] === 'documents'}
+                <option value="importpdf">{t('profile.importpdf')}</option>
+              {:else if current?.kinds[cell] === 'memory'}
                 {#each actions as action (action)}
                   <option value={action}>{describe(action)}</option>
                 {/each}

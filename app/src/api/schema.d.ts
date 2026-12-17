@@ -1744,7 +1744,7 @@ export interface components {
             set: boolean;
         };
         /** @enum {string} */
-        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce";
+        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce" | "readonce" | "importpdf" | "trash";
         ProfileRequest: {
             all_future: boolean;
             exceptions: string[];

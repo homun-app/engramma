@@ -6166,7 +6166,10 @@
           "update",
           "proposeonce",
           "addonce",
-          "updateonce"
+          "updateonce",
+          "readonce",
+          "importpdf",
+          "trash"
         ]
       },
       "ProfileRequest": {

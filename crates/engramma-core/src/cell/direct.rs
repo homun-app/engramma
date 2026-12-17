@@ -5,6 +5,38 @@ use super::*;
 use crate::grants::Action;
 
 impl Cell {
+    // A second local fence survives replacement of the cell file. A failure
+    // after reservation can cost a use, never make a second one available.
+    fn marker(&self, id: &str) -> Result<PathBuf, CellError> {
+        let root =
+            cell_root_dir(&self.path).ok_or_else(|| CellError::Invalid("missing root".into()))?;
+        Ok(root
+            .join(".single-use")
+            .join(blake3::hash(id.as_bytes()).to_hex().as_str()))
+    }
+    fn reserve(&self, id: &str) -> Result<(), CellError> {
+        let path = self.marker(id)?;
+        std::fs::create_dir_all(
+            path.parent()
+                .ok_or_else(|| CellError::Invalid("missing root".into()))?,
+        )?;
+        std::fs::File::create_new(path)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Claim one local read before resolving any data, including misses.
+    pub fn claim_read(&self, id: &str) -> Result<(), CellError> {
+        self.reserve(id)?;
+        if self.lock()?.conn.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES(?1,'1')",
+            [format!("direct:{id}")],
+        )? != 1
+        {
+            return Err(CellError::Invalid("read already used".into()));
+        }
+        Ok(())
+    }
+
     // Reserve a single proposal attempt before duplicate detection,
     // embeddings or automatic review can observe the input.
     pub(super) fn begin_proposal(&self, actor: &str) -> Result<Option<String>, CellError> {
@@ -20,6 +52,7 @@ impl Cell {
         let Some(id) = single_proposal(&index, actor, now) else {
             return Ok(None);
         };
+        self.reserve(&id)?;
         if inner.conn.execute(
             "INSERT OR IGNORE INTO meta(key,value) VALUES(?1,'1')",
             [format!("direct:{id}")],
@@ -30,13 +63,14 @@ impl Cell {
         Ok(Some(id))
     }
 
-    /// Whether this local cell has committed a write against this grant.
+    /// Whether a local attempt or committed write has consumed this grant.
     pub fn spent(&self, grant: &str) -> Result<bool, CellError> {
-        Ok(self.lock()?.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM meta WHERE key=?1)",
-            [format!("direct:{grant}")],
-            |r| r.get(0),
-        )?)
+        Ok(self.marker(grant)?.try_exists()?
+            || self.lock()?.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM meta WHERE key=?1)",
+                [format!("direct:{grant}")],
+                |r| r.get(0),
+            )?)
     }
 
     /// Add a fact or revise the body of an active note at the given version.
@@ -47,16 +81,52 @@ impl Cell {
         body: String,
         target: Option<(Ulid, i64)>,
     ) -> Result<Ulid, CellError> {
+        self.change_note(actor, body, target, false)
+    }
+
+    /// Owner recovery of the reviewed version immediately preceding a local deletion.
+    pub fn recover_trashed(&self, id: Ulid, version: i64) -> Result<(), CellError> {
+        self.execute(
+            OpKind::SetStatus,
+            Some(id),
+            "user@recover",
+            serde_json::json!({
+                "id":id.to_string(),"status":"active","previous_version":version,
+                "updated_at":self.now_at()?.to_db_string()
+            }),
+        )
+    }
+
+    /// Move an active note to the recoverable bin at its reviewed version.
+    pub fn trash_note(&self, actor: &str, id: Ulid, version: i64) -> Result<(), CellError> {
+        self.change_note(actor, String::new(), Some((id, version)), true)
+            .map(|_| ())
+    }
+
+    fn change_note(
+        &self,
+        actor: &str,
+        body: String,
+        target: Option<(Ulid, i64)>,
+        trash: bool,
+    ) -> Result<Ulid, CellError> {
         let denied = || CellError::Invalid("direct write denied or stale version".into());
         if !actor.starts_with("mcp:")
-            || body.trim().is_empty()
+            || (!trash && body.trim().is_empty())
             || body.len() > 65536
             || self.kind()? != CellKind::Memory
         {
             return Err(denied());
         }
         let at = self.now_at()?;
-        let (kind, id, payload) = if let Some((id, _)) = target {
+        let (kind, id, payload) = if trash {
+            let (id, _) = target.ok_or_else(denied)?;
+            (
+                OpKind::DeleteNote,
+                id,
+                serde_json::json!({"id":id.to_string(),"updated_at":at.to_db_string()}),
+            )
+        } else if let Some((id, _)) = target {
             (
                 OpKind::PatchNote,
                 id,
@@ -102,23 +172,48 @@ impl Cell {
         let set = &index.set;
         let subject = set.subject_of(actor, now).ok_or_else(denied)?;
         let cell = &inner.cell_name;
-        if !set.permits(actor, cell, Action::Leggi, now)
-            || !set.permits(actor, cell, Action::Scrivi, now)
-        {
+        let requested = if trash {
+            Action::Cestina
+        } else if target.is_some() {
+            Action::Aggiorna
+        } else {
+            Action::Aggiungi
+        };
+        if !set.permits(actor, cell, Action::Leggi, now) {
             return Err(denied());
         }
         let grants = set.in_force_at(&subject, Some(cell), now);
-        let [grant] = grants.as_slice() else {
-            return Err(denied());
+        // Read and the requested action may come from separate acts.
+        // Never infer a new capability from a generic legacy write.
+        let (grant, action) = if set.permits(actor, cell, requested, now) {
+            let mut matching = grants.iter().copied().filter(|g| {
+                g.actions_at(now, Some(cell))
+                    .is_some_and(|a| a.contains(&requested))
+            });
+            let grant = matching.next().ok_or_else(denied)?;
+            if matching.next().is_some() {
+                return Err(denied());
+            }
+            (grant, requested)
+        } else {
+            let [grant] = grants.as_slice() else {
+                return Err(denied());
+            };
+            if trash
+                || !set.permits(actor, cell, Action::Scrivi, now)
+                || !matches!(
+                    (grant.local_mode(), target.is_some()),
+                    (Some("autonomous"), _)
+                        | (Some("add" | "addonce"), false)
+                        | (Some("update" | "updateonce"), true)
+                )
+            {
+                return Err(denied());
+            }
+            (*grant, Action::Scrivi)
         };
-        let mode = grant.local_mode().ok_or_else(denied)?;
-        if !matches!(
-            (mode, target.is_some()),
-            ("autonomous", _) | ("add" | "addonce", false) | ("update" | "updateonce", true)
-        ) {
-            return Err(denied());
-        }
-        if mode.ends_with("once")
+        let single = grant.single_action(now) == Some(action);
+        if single
             && tx.execute(
                 "INSERT OR IGNORE INTO meta(key,value) VALUES(?1,'1')",
                 [format!("direct:{}", grant.use_id())],
@@ -128,12 +223,14 @@ impl Cell {
         }
         if let Some((_, version)) = target {
             let sql = format!(
-                "SELECT EXISTS(SELECT 1 FROM notes n WHERE n.id=?1 AND n.version=?2 AND n.status='active' AND {})",
+                "SELECT EXISTS(SELECT 1 FROM notes n WHERE n.id=?1 AND n.version=?2 AND n.status='active' AND (?3=0 OR n.confidence!='external') AND {})",
                 bin::not_in_bin("n")
             );
-            if !tx.query_row(&sql, rusqlite::params![id.to_string(), version], |r| {
-                r.get::<_, bool>(0)
-            })? {
+            if !tx.query_row(
+                &sql,
+                rusqlite::params![id.to_string(), version, trash],
+                |r| r.get::<_, bool>(0),
+            )? {
                 return Err(denied());
             }
         }
@@ -154,6 +251,9 @@ impl Cell {
             mark,
         )?;
         material::reconcile_after_local_write(&tx, &op)?;
+        if single {
+            self.reserve(grant.use_id())?;
+        }
         tx.commit()?;
         local_write_committed(inner, &[op]);
         Ok(id)

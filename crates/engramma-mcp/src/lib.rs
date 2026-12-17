@@ -621,6 +621,85 @@ impl MemoryServer {
             .collect()
     }
 
+    // Only search and get can spend a one-shot permission. Discovery,
+    // automatic hooks, metadata tools and HTTP require ordinary read.
+    fn read_ticket(&self, name: &str) -> Option<String> {
+        if self.http {
+            return None;
+        }
+        let actor = self.identity.as_deref()?;
+        let policy = self.grants.handle.current().ok()?;
+        let now = self.grants.handle.now_ms();
+        let action = engramma_core::Action::Leggiuna;
+        if !policy
+            .judge_cached(actor, name, action, now)
+            .ok()?
+            .permits()
+        {
+            return None;
+        }
+        let set = policy.set();
+        let who = set.subject_of(actor, now)?;
+        set.in_force_at(&who, Some(name), now)
+            .into_iter()
+            .find(|g| {
+                g.cell.as_deref() == Some(name)
+                    && g.actions_at(now, Some(name))
+                        .is_some_and(|a| a.contains(&action))
+            })
+            .map(|g| g.use_id().to_owned())
+    }
+
+    fn searchable(&self, grant: Option<&RequestGrant>) -> Vec<String> {
+        let mut names = self.visible_cells(grant);
+        if !self.http && grant.is_none() {
+            for name in self.names() {
+                if !names.contains(&name)
+                    && let Some(id) = self.read_ticket(&name)
+                    && self
+                        .cells
+                        .get(&name)
+                        .is_some_and(|c| matches!(c.spent(&id), Ok(false)))
+                {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
+    fn claim_reads(&self, names: &[String]) -> Result<Vec<(String, String)>, McpError> {
+        let mut tickets = Vec::new();
+        if !self.http
+            && let Some(actor) = self.identity.as_deref()
+        {
+            for name in names {
+                if self.may_read(actor, name) {
+                    continue;
+                }
+                let denied = || McpError::invalid_request("access changed", None);
+                let id = self.read_ticket(name).ok_or_else(denied)?;
+                self.cell(name)?.claim_read(&id).map_err(|_| denied())?;
+                tickets.push((name.clone(), id));
+            }
+        }
+        Ok(tickets)
+    }
+
+    fn still_readable(
+        &self,
+        grant: Option<&RequestGrant>,
+        tickets: &[(String, String)],
+    ) -> Vec<String> {
+        let mut names = self.visible_cells(grant);
+        for (name, id) in tickets {
+            if self.read_ticket(name).as_ref() == Some(id) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
     /// Partition `visible` cell names into `(memory_cells, documents_cells)`.
     fn partition_visible(&self, visible: &[String]) -> (Vec<String>, Vec<String>) {
         let mut memory = Vec::new();
@@ -702,7 +781,7 @@ impl MemoryServer {
         name: &Option<String>,
         grant: Option<&RequestGrant>,
     ) -> Result<Vec<String>, McpError> {
-        let visible = self.visible_cells(grant);
+        let visible = self.searchable(grant);
         match name.as_deref() {
             Some(n) => {
                 if !visible.iter().any(|v| v == n) {
@@ -999,7 +1078,7 @@ impl MemoryServer {
         let Parameters(p) = params;
         let grant = grant_of(&ctx);
         let cell_names = if !self.http && p.cell.is_none() {
-            self.visible_cells(None)
+            self.searchable(None)
         } else {
             self.search_cells(&p.cell, grant.as_ref())?
         };
@@ -1021,6 +1100,7 @@ impl MemoryServer {
         // One search per cell, then merge by score descending and keep `limit`.
         let mut any_hybrid = false;
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        let tickets = self.claim_reads(&cell_names)?;
         for cell_name in &cell_names {
             let cell = self.cell(cell_name)?;
             if p.graph_hops.is_none() {
@@ -1056,7 +1136,7 @@ impl MemoryServer {
                 merged.truncate(limit);
             }
         }
-        let visible = self.visible_cells(grant.as_ref());
+        let visible = self.still_readable(grant.as_ref(), &tickets);
         // A dropped cell could otherwise affect truncation, mode and order.
         if cell_names.iter().any(|name| !visible.contains(name)) {
             return Err(McpError::invalid_request(
@@ -1094,6 +1174,7 @@ impl MemoryServer {
         // must not reveal a hidden note's full id or existence.
         let not_found = || McpError::invalid_params(format!("note `{}` not found", p.id), None);
         let mut found: Option<(&Cell, Note, i64)> = None;
+        let tickets = self.claim_reads(&cell_names)?;
         for cell_name in &cell_names {
             let cell = self.cell(cell_name)?;
             let id = match ulid::Ulid::from_string(&p.id) {
@@ -1149,7 +1230,7 @@ impl MemoryServer {
                 })),
             });
         }
-        let visible = self.visible_cells(grant.as_ref());
+        let visible = self.still_readable(grant.as_ref(), &tickets);
         if !cell_names.iter().all(|n| visible.contains(n)) {
             return Err(not_found());
         }
@@ -2171,11 +2252,24 @@ impl MemoryServer {
             .iter()
             .map(|g| {
                 let cell = g.cell.as_deref().unwrap_or("*");
+                let spent = g.single_action(now).filter(|_| {
+                    !self
+                        .cells
+                        .get(cell)
+                        .is_some_and(|db| matches!(db.spent(g.use_id()), Ok(false)))
+                });
+                let actions = g
+                    .actions_at(now, g.cell.as_deref())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|a| Some(**a) != spent)
+                    .map(|a| a.english())
+                    .collect::<Vec<_>>();
                 serde_json::json!({
                     "id": g.id,
                     "cell": cell,
-                    "actions": g.actions_at(now, g.cell.as_deref()).map(|a| a.iter().map(|x| x.english()).collect::<Vec<_>>()).unwrap_or_default(),
-                    "in_force": g.is_in_force_at(now, g.cell.as_deref()),
+                    "actions": actions,
+                    "in_force": !actions.is_empty(),
                     "until": g.until_ms.map(engramma_core::grants::iso),
                     "note": g.note,
                 })
@@ -2509,6 +2603,10 @@ fn run_local(
                 MemoryServer::open_readonly(None, opened, grants, Some(format!("mcp:{label}")))?;
             if direct {
                 server.tool_router.add_route(local::direct_route());
+                server.tool_router.add_route(local::trash_route());
+                server
+                    .tool_router
+                    .add_route(local::create_route(root.clone()));
             } else {
                 server.importer = importer;
                 server.tool_router.add_route(local::route());

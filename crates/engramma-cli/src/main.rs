@@ -469,6 +469,8 @@ enum Command {
         #[command(subcommand)]
         action: ServiceAction,
     },
+    /// Recover a note trashed by an assistant, using its last active version from history
+    Recover { id: String, version: i64 },
     /// Restore a version
     Restore { id: String, version: i64 },
     /// Import a folder (Engramma export or `--obsidian` vault)
@@ -751,7 +753,7 @@ enum GrantsAction {
         /// The cell (`--on`); every cell when left out
         #[arg(long)]
         on: Option<String>,
-        /// read, propose, write, delete (comma-separated)
+        /// read, propose, add, update, importpdf, readonce, trash, createcell, write, delete (comma-separated)
         #[arg(long, value_delimiter = ',')]
         actions: Vec<String>,
         /// When it ends: YYYY-MM-DD, +30d, +12h or never (the default)
@@ -824,7 +826,7 @@ enum GrantsAction {
         actor: String,
         /// The cell
         cell: String,
-        /// The actions to ask about; all six when left out
+        /// The actions to ask about; all when left out
         #[arg(long, value_delimiter = ',')]
         actions: Vec<String>,
     },
@@ -2046,6 +2048,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             let cell = open_cell(cli)?;
             let id = cell.resolve_note_id(id)?;
             run_history(cli, &cell, &id, *diff)
+        }
+        Command::Recover { id, version } => {
+            let cell = open_cell(cli)?;
+            let id = cell.resolve_note_id(id)?;
+            cell.recover_trashed(id, *version)?;
+            report_ok(cli, "recovered", &id.to_string());
+            Ok(())
         }
         Command::Restore { id, version } => {
             let cell = open_cell(cli)?;

@@ -137,6 +137,143 @@ with archive():
     def saved(answer):
         return isinstance(answer, str) and len(json.loads(answer)["id"]) == 26
 
+    # Restore a single cell, keeping the root ledger. A full rollback of
+    # every local copy is a distinct trust boundary, exercised separately.
+    from shutil import copytree
+
+    mode("addonce")
+    copytree(home / "db/cells", home / "before")
+    with Client(args) as c:
+        assert saved(save(c, "Una123"))
+    copytree(home / "db", home / "after")
+    (home / "db").rename(home / "original")
+    (home / "after").rename(home / "db")
+    with Client(args) as c:
+        assert "error" in save(c, "No123")
+    (home / "db/cells").rename(home / "used")
+    (home / "before").rename(home / "db/cells")
+    with Client(args) as c:
+        assert "error" in save(c, "No123")
+    cli("verify")
+    print("OK post-use root and pre-use cell restore")
+
+    def profile(tool):
+        return json.loads(
+            cli(
+                "--json",
+                "grants",
+                "profile",
+                "consultation",
+                "--tool",
+                tool,
+                "--on",
+                "default",
+                "--apply",
+            )
+        )
+
+    mode("consultation")
+    with Client(args) as c:
+        nid = json.loads(c.call("search", query="Quarzo432"))["hits"][0]["note"]["id"]
+        version = json.loads(c.call("get", id=nid))["note"]["version"]
+    cli("grants", "tool", "add", "claude-code")
+    other = args.copy()
+    other[other.index("--actor") + 1] = "claude-code"
+    mode("readonce")
+    cli(
+        "grants",
+        "profile",
+        "consultation",
+        "--tool",
+        "claude-code",
+        "--on",
+        "default",
+        "--except",
+        "default=readonce",
+        "--apply",
+    )
+    assert profile("cursor")["tool"] != profile("claude-code")["tool"]
+    assert "Quarzo432" not in cli("hook", "claude-code", "session-start", body="{}")
+    with Client(args) as c, Client(args) as rival, Client(other) as bot:
+        assert "error" in c.call("tags", cell="default")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [
+                pool.submit(c.call, "search", query="Quarzo432"),
+                pool.submit(rival.call, "get", id=nid, cell="default"),
+            ]
+            answers = [j.result() for j in jobs]
+            assert (
+                sum(
+                    "Quarzo432" in str(a) and "error" not in a and ('"body"' in str(a))
+                    for a in answers
+                )
+                == 1
+            ), answers
+        assert "error" in c.call("get", id=nid)
+        assert not rival.found("Quarzo432")
+        answers = json.loads(
+            cli("--json", "grants", "explain", "mcp:cursor", "default")
+        )["answers"]
+        assert not any(a["allowed"] for a in answers)
+        assert not any(g["in_force"] for g in json.loads(c.call("grants"))["grants"])
+        assert profile("cursor")["planned"]["default"] == "deny"
+        cli("grants", "revoke", "--tool", "cursor", "--on", "default")
+        assert "Quarzo432" in bot.call("get", id=nid)
+        assert not bot.found("Quarzo432")
+    with Client(other) as bot:
+        assert "error" in bot.call("get", id=nid)
+    print("OK two keys, hook, concurrent implicit search/get, profile, revoke, restart")
+
+    with Client(args) as c:
+        mode("autonomous")
+
+        def trash(v):
+            return c.call("trash", cell="default", id=nid, version=v)
+
+        assert "error" in trash(version)
+        assert "error" in c.call("create_cell", cell="nuova")
+        mode("trash")
+        assert "error" in trash(version + 1)
+        assert "trashed" in trash(version)
+        assert not c.found("Quarzo432")
+        try:
+            cli("recover", nid, str(version + 1))
+        except sp.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("recovery accepted wrong version")
+        cli("recover", nid, str(version))
+        assert c.found("Quarzo432")
+        cli(
+            "grants",
+            "concede",
+            "--tool",
+            "cursor",
+            "--on",
+            "nuova",
+            "--actions",
+            "createcell",
+        )
+        for bad in ("../x", "default", "nuova-snap-1", "altra"):
+            assert "error" in c.call("create_cell", cell=bad)
+        result = c.call("create_cell", cell="nuova")
+        assert "created" in result, result
+        assert "error" in c.call("create_cell", cell="nuova")
+        assert "error" in c.call("search", cell="nuova", query="Quarzo432")
+    cli("verify")
+    cli("--cell", "nuova", "verify")
+    mode("consultation")
+    cli("grants", "concede", "--tool", "cursor", "--on", "default", "--actions", "add")
+    with Client(args) as c:
+        assert saved(save(c, "SoloAggiunta222"))
+        assert "error" in save(c, "No123", id=nid, version=version + 2)
+        assert "error" in trash(version + 2)
+    cli("verify")
+    print("OK versioned trash, restore, create exact name, no automatic exposure")
+
+with archive():
+    args = connect() + ["--direct"]
+
     cli("policy", "set", "write=propose")
     mode("proposeonce")
     for first in (True, False):
@@ -217,6 +354,38 @@ with archive():
         assert "error" in save(c, "No123")
     print(
         "OK direct add, update another author's note, stale version, single use, restart, revoke"
+    )
+
+with archive():
+    args = connect("--cells", "default,docs")
+
+    def single_docs():
+        cli(
+            "grants",
+            "profile",
+            "autonomous",
+            "--tool",
+            "cursor",
+            "--on",
+            "docs",
+            "--except",
+            "docs=readonce",
+            "--apply",
+        )
+
+    single_docs()
+    with Client(args) as c:
+        assert c.found("Ginepro713")
+        assert not c.found("Ginepro713") and c.found("Quarzo432")
+        assert "error" in c.call("search", cell="docs", query="Ginepro713")
+        single_docs()
+        assert not c.found("Assente997")
+        assert not c.found("Ginepro713")
+        single_docs()
+        cli("grants", "revoke", "--tool", "cursor", "--on", "docs")
+        assert not c.found("Ginepro713") and c.found("Quarzo432")
+    print(
+        "OK mixed search, document read once, miss, explicit renewal and live revocation"
     )
 
 with archive():
@@ -301,12 +470,12 @@ with archive():
         and rights("p2") == {"read", "propose"}
         and not rights("docs")
     )
-    assert rights("future") == {"read", "propose", "write"}
+    assert rights("future") == {"read", "propose", "add", "update", "importpdf"}
     cli("grants", "revoke", "--tool", "cursor", "--on", "p3")
     for i in range(30):
         if i not in (1, 2):
             assert rights(f"p{i}") == (
-                set() if i == 3 else {"read", "propose", "write"}
+                set() if i == 3 else {"read", "propose", "add", "update", "importpdf"}
             )
     switch = plan[:6]
     switch[4] = "consultation"
@@ -317,7 +486,7 @@ with archive():
     switch[4] = "autonomous"
     cli(*switch, "--apply")
     assert rights("p1") == {"read"} and not rights("p3")
-    assert rights("p4") == {"read", "propose", "write"}
+    assert rights("p4") == {"read", "propose", "add", "update", "importpdf"}
     print("OK 30 cells, three profiles, preview, future cell and selective revocation")
 
 with archive():

@@ -33,7 +33,7 @@ mod detect;
 pub(crate) use detect::{absolute, executable_in};
 mod entry;
 pub(crate) mod hooks;
-mod identity;
+pub(crate) mod identity;
 // v0.7.0.1: the root's own `config.json` is written the same way (`model
 // use`, main.rs)
 pub(crate) mod jsonfile;

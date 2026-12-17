@@ -25,6 +25,9 @@ pub enum Profile {
     Proposeonce,
     Addonce,
     Updateonce,
+    Readonce,
+    Importpdf,
+    Trash,
 }
 
 impl Profile {
@@ -38,12 +41,22 @@ impl Profile {
         )
     }
     fn actions(self) -> Vec<Action> {
-        use Action::{Leggi, Proponi, Scrivi};
+        use Action::{Leggi, Proponi};
         match self {
             Self::Consultation => vec![Leggi],
             Self::Collaborative | Self::Proposeonce => vec![Leggi, Proponi],
-            Self::Autonomous => vec![Leggi, Proponi, Scrivi],
-            _ => vec![Leggi, Scrivi],
+            Self::Autonomous => vec![
+                Leggi,
+                Proponi,
+                Action::Aggiungi,
+                Action::Aggiorna,
+                Action::Importapdf,
+            ],
+            Self::Readonce => vec![Action::Leggiuna],
+            Self::Importpdf => vec![Leggi, Action::Importapdf],
+            Self::Trash => vec![Leggi, Action::Cestina],
+            Self::Add | Self::Addonce => vec![Leggi, Action::Aggiungi],
+            Self::Update | Self::Updateonce => vec![Leggi, Action::Aggiorna],
         }
     }
 }
@@ -173,7 +186,12 @@ impl Plan {
             }
         }
         for (cell, p) in &rules {
-            if p.is_some_and(|p| !p.basic())
+            if *p == Some(Profile::Importpdf)
+                && state.kinds.get(cell).map(String::as_str) != Some("documents")
+            {
+                return Err(CliError::usage("PDF import requires a documents cell"));
+            }
+            if p.is_some_and(|p| !p.basic() && !matches!(p, Profile::Readonce | Profile::Importpdf))
                 && state.kinds.get(cell).map(String::as_str) != Some("memory")
             {
                 return Err(CliError::usage("note actions require a memory cell"));
@@ -277,12 +295,7 @@ impl Plan {
         let validate = |s: &Set| -> Result<(), engramma_core::GrantsError> {
             for (cell, profile) in &rules {
                 let allowed = profile.map(Profile::actions).unwrap_or_default();
-                for a in [
-                    Action::Leggi,
-                    Action::Proponi,
-                    Action::Scrivi,
-                    Action::Cancella,
-                ] {
+                for a in crate::connect::identity::AGENT_ACTIONS {
                     if s.permits(&actor, cell, a, s.last_ms.unwrap_or_default())
                         != allowed.contains(&a)
                     {
@@ -306,7 +319,7 @@ impl Plan {
             grants.handle.mark_dirty();
         }
         let info = serde_json::json!({"actor":actor,"tool":id,"applied":self.apply,"replace_all_including_future":self.all_future,"replace":rows,
-            "notice":"Replaces previous rights and pending requests in scope until revoked. Write includes updates to others' notes. MCP tools and cell policy may further limit access."});
+            "notice":"Replaces previous rights and pending requests in scope until revoked. Autonomous includes edits to others' notes and PDF import from approved sources. Single reads spend one attempt per cell. MCP tools and cell policy may further limit access."});
         let mut info = info;
         info["current"] = serde_json::json!(state);
         info["planned"] = serde_json::json!(
@@ -476,15 +489,10 @@ fn snapshot(
         kinds: BTreeMap::new(),
     };
     for c in cells {
-        let actions = [
-            Action::Leggi,
-            Action::Proponi,
-            Action::Scrivi,
-            Action::Cancella,
-        ]
-        .into_iter()
-        .filter(|a| set.permits(actor, c, *a, now))
-        .collect::<Vec<_>>();
+        let actions = crate::connect::identity::AGENT_ACTIONS
+            .into_iter()
+            .filter(|a| set.permits(actor, c, *a, now))
+            .collect::<Vec<_>>();
         let mut rights = actions
             .iter()
             .map(|a| a.english().to_owned())
@@ -505,7 +513,17 @@ fn snapshot(
             let mode = g
                 .and_then(|g| g.local_mode())
                 .and_then(|m| <Profile as clap::ValueEnum>::from_str(m, false).ok())
-                .filter(|p| p.actions() == actions);
+                .filter(|p| {
+                    p.actions() == actions
+                        || (actions == [Action::Leggi, Action::Scrivi]
+                            && matches!(
+                                p,
+                                Profile::Add
+                                    | Profile::Update
+                                    | Profile::Addonce
+                                    | Profile::Updateonce
+                            ))
+                });
             let chosen = mode.or_else(|| {
                 [
                     Profile::Consultation,
@@ -524,6 +542,7 @@ fn snapshot(
             }
             // Never mint another single use merely by saving the profile.
             let choice = match chosen {
+                Some(Profile::Readonce) if rights.is_empty() => None,
                 Some(Profile::Addonce | Profile::Updateonce | Profile::Proposeonce)
                     if rights == ["read"] =>
                 {

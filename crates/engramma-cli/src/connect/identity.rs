@@ -24,12 +24,18 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// The four actions a tool may hold, by their English names.
-pub const AGENT_ACTIONS: [Action; 4] = [
+/// The actions a tool may hold, by their English names.
+pub const AGENT_ACTIONS: [Action; 10] = [
     Action::Leggi,
     Action::Proponi,
     Action::Scrivi,
     Action::Cancella,
+    Action::Aggiungi,
+    Action::Aggiorna,
+    Action::Importapdf,
+    Action::Leggiuna,
+    Action::Cestina,
+    Action::Creacella,
 ];
 
 /// What `actor` holds on `cells`.

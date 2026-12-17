@@ -707,7 +707,7 @@ Use grants explain to inspect effective rights.
 For a linked local tool, preview with
 `engramma grants profile autonomous --tool cursor --on default,docs --except docs=consultation`.
 Repeat with --apply to replace grants in those cells. Choices are consultation
-(read), collaborative (also propose), autonomous (also write). Exceptions
+(read), collaborative (also propose), autonomous (also add, update and importpdf). Exceptions
 also accept `deny` and `inherit`. Use `--all-future` for current and future
 cells. Profile changes retain named exceptions and selective revocations.
 Use `--except default=inherit` to remove an exception deliberately. The
@@ -717,8 +717,15 @@ Profiles do not change the MCP entry or cell policy.
 Local memory cells also accept `add`, `update`, `addonce`, `updateonce`
 and `proposeonce` as exceptions. Each includes persistent read access.
 A proposal attempt is spent before duplicate detection. A direct note
-write is spent on commit. Reapplying a profile preserves an outstanding
+write reserves its use immediately before commit. A failed commit can cost a use. Reapplying a profile preserves an outstanding
 single use and does not renew a spent one unless explicitly selected.
+Use `readonce` on either kind of cell for a single search or get attempt,
+`importpdf` on a document cell for read and approved PDF intake, or `trash`
+on a memory cell for read and recoverable deletion. The owner uses
+`recover ID VERSION` with the last active version from `history ID`.
+Only `grants concede --tool cursor --on NAME --actions createcell` explicitly
+authorizes creation of an empty memory cell by that name. A full rollback
+can restore old permissions. Review grants before restarting clients.
 See [local stdio writes](mcp.md) for the separate connection flags.
 
 | id | found by | a new entry is written | the entry is read from |

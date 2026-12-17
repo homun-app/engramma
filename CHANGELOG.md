@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Single-use local search or lookup, separate grants for adding notes,
+  updating notes and importing PDFs, and opt-in recoverable deletion and
+  named memory cell creation. Local PDF intake now requires `importpdf`.
+
 - Persistent local profile exceptions and a before/after permissions view.
   Dedicated stdio note writes with version checks and optional single-use
   add, edit or proposal permissions.

@@ -162,12 +162,12 @@ pub fn revoke_oauth_tools(root: &Path, dying: &[String]) -> Result<Vec<String>, 
     Ok(touched)
 }
 
-/// The English names of the six actions, as the CLI speaks them (the acts
+/// The English names of the actions, as the CLI speaks them (the acts
 /// and the DESIGN keep the user's words: `leggi`, `proponi`, …).
 pub fn action_of_word(word: &str) -> Result<Action, CliError> {
     Action::parse(word.trim()).ok_or_else(|| {
         CliError::usage(format!(
-            "`{}` is not an action: read, propose, write, delete, share, manage",
+            "`{}` is not an action: read, propose, write, delete, share, manage, add, update, importpdf, readonce, trash, createcell",
             word.trim()
         ))
     })
@@ -472,6 +472,19 @@ fn words_of(actions: &[Action]) -> Vec<String> {
         .iter()
         .map(|a| word_of_action(*a).to_string())
         .collect()
+}
+
+// Keep the signed tracts intact while reporting remaining local actions.
+// Missing or unreadable local state cannot establish an unused grant.
+fn exhausted(root: &Path, g: &engramma_core::grants::Grant, now: u64) -> Option<Action> {
+    let a = g.single_action(now)?;
+    let name = g.cell.as_ref()?;
+    let path = root.join("cells").join(format!("{name}.sqlite"));
+    (!matches!(
+        engramma_core::Cell::open_as_is(&path).and_then(|db| db.spent(g.use_id())),
+        Ok(false)
+    ))
+    .then_some(a)
 }
 
 /// v0.7.1: a concession as a row of the view — what `grants list --json`
@@ -832,7 +845,22 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
                 )
             });
             let mut rows = Vec::new();
+            let active = policy
+                .set()
+                .subject_of(actor, now)
+                .map(|who| policy.set().in_force_at(&who, Some(cell), now))
+                .unwrap_or_default();
             for a in actions {
+                if active.iter().any(|g| g.single_action(now) == Some(a))
+                    && !active.iter().any(|g| {
+                        g.actions_at(now, Some(cell))
+                            .is_some_and(|aa| aa.contains(&a))
+                            && exhausted(&root, g, now) != Some(a)
+                    })
+                {
+                    rows.push(json!({"action":a.english(),"allowed":false,"words":"single use spent or unavailable"}));
+                    continue;
+                }
                 match policy.judge_with_words(actor, cell, a, now) {
                     Ok(v) => rows.push(json!({
                         "action": word_of_action(a),
@@ -944,7 +972,18 @@ pub(crate) fn grants_view(root: &Path, now: u64) -> Result<GrantsView, CliError>
     } else {
         "gestisci"
     };
-    let mut rows: Vec<GrantOut> = set.grants.iter().map(|g| grant_row(g, &set, now)).collect();
+    let mut rows: Vec<GrantOut> = set
+        .grants
+        .iter()
+        .map(|g| {
+            let mut row = grant_row(g, &set, now);
+            if let Some(a) = exhausted(root, g, now) {
+                row.actions.retain(|s| s != a.english());
+                row.in_force = !row.actions.is_empty();
+            }
+            row
+        })
+        .collect();
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(GrantsView {
         preset,
