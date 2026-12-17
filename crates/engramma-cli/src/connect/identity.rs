@@ -151,9 +151,9 @@ pub fn prepare(
     let cells = wanted.all_cells();
     let note = format!("engramma connect --client {client}");
     let write = wanted.write_cells();
-    if !set
+    if set
         .tool_of(&actor, u64::MAX)
-        .is_some_and(|binding| binding.tool == key.id)
+        .is_none_or(|binding| binding.tool != key.id)
     {
         return Err(CliError::usage("identity changed, review permissions"));
     }

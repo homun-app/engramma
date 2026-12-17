@@ -5989,16 +5989,14 @@ fn append_local_op(
         let narrow = narrow_action(tx, &op)?;
         if let Err(e) =
             crate::grants::registry::at_creation(judge.as_ref(), kind, actor, cell, op_ms)
-        {
-            if !matches!(e, CellError::NotGranted { .. })
+            && (!matches!(e, CellError::NotGranted { .. })
                 || !narrow.is_some_and(|a| {
                     judge
                         .judge(actor, cell, a, op_ms)
                         .is_ok_and(|v| v.permits())
-                })
-            {
-                return Err(e);
-            }
+                }))
+        {
+            return Err(e);
         }
     }
     // v0.6.22 (tappa 5): a write the lapide would hold BY RULE is refused

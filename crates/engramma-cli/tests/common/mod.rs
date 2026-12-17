@@ -290,17 +290,6 @@ pub fn carries_the_interface() -> bool {
     }
 }
 
-#[cfg(test)]
-mod sweep_gate {
-    /// v0.6.13 (M4): the sweeper rides at the start of the suite —
-    /// whatever a killed run left behind goes, before the new folders
-    /// multiply.
-    #[test]
-    fn stale_test_dirs_are_swept_at_suite_start() {
-        super::sweep_stale_test_dirs();
-    }
-}
-
 /// Explicit owner provisioning before a synthetic MCP session. Launching
 /// the server itself must never create or renew these permissions.
 pub fn provision(
@@ -340,4 +329,15 @@ pub fn key_path(root: &std::path::Path, label: &str) -> String {
     let key = engramma_mcp::credential::path(root, label).unwrap();
     assert!(key.is_file());
     key.display().to_string()
+}
+
+#[cfg(test)]
+mod sweep_gate {
+    /// v0.6.13 (M4): the sweeper rides at the start of the suite —
+    /// whatever a killed run left behind goes, before the new folders
+    /// multiply.
+    #[test]
+    fn stale_test_dirs_are_swept_at_suite_start() {
+        super::sweep_stale_test_dirs();
+    }
 }

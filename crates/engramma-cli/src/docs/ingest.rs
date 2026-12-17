@@ -1037,7 +1037,7 @@ pub(crate) fn prepare_local_pdf(
     let drafts = chunk_with(
         &doc,
         DEFAULT_MAX_TOKENS,
-        &engramma_core::embed::default_token_estimate,
+        engramma_core::embed::default_token_estimate,
     );
     let (title, full) = prepare_title(doc.title.as_deref(), name);
     let mut notes = build_document_and_passages(
