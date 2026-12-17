@@ -88,7 +88,7 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
 
 ## Status — a developer preview
 
-**Version `0.8.0-beta.1` is a local release candidate.** Test it with a
+**[Version `0.8.0-beta.1`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.1) is a public beta.** Test it with a
 separate archive and synthetic data. Keep sync and external connections
 off. An existing v1 grants registry requires [offline migration](docs/mcp.md)
 with clients and automatic restarts stopped. Updating the binary alone
@@ -101,8 +101,9 @@ nothing is lost). The roadmap is in [`docs/DESIGN.md`](docs/DESIGN.md) § 12.
 
 ## Quick start
 
-The short installer targets the published release. The versioned commands
-below apply only once the candidate appears on the releases page.
+For an existing installation, stop clients and review the
+[offline migration guide](docs/mcp.md) first. Check custom archive paths
+yourself. Use `--no-setup` with the short installer to install only the binary.
 
 One line (macOS Apple Silicon, Linux arm64/x86_64):
 
@@ -150,14 +151,10 @@ version on purpose: GitHub's `releases/latest` link skips prereleases, so
 while only `-beta` versions exist it points at nothing. All versions are on
 the [releases page](https://github.com/homun-app/engramma/releases).
 
-**macOS, said honestly: the binaries are not signed.** A binary installed
-with the `curl` command above does **not** get the quarantine attribute, so
-Gatekeeper does not block it — the terminal installer is the recommended
-road. A tarball downloaded **from the browser** does get it; clear it once:
-
-```sh
-xattr -d com.apple.quarantine /path/to/engramma
-```
+The maintainer signs the Apple Silicon archive checksums and manifest.
+The binary has no Apple Developer ID signature or notarization.
+See [verification instructions](docs/macos-release.md) before installing.
+Both Linux archives carry GitHub build attestations.
 
 ### Updates
 

@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.8.0-beta.1]
+## [0.8.0-beta.1] - 2026-12-17
 
 This candidate is for local testing. Stop clients and automatic restarts
 before [migrating a v1 registry offline](docs/mcp.md). Keep versions
