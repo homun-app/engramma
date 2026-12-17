@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline verification with a disposable signing key and a fake draft."""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,18 @@ import publish
 
 TAG = "v1.2.3-beta.1"
 SHA = "a" * 40
+
+
+class ReleaseMetadataTest(unittest.TestCase):
+    def test_latest_release_declares_sync_rules(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "crates/engramma-core/src/cell/material.rs").read_text()
+        rules = re.search(r"^pub const DERIVED_RULES: u32 = ([0-9]+);", source, re.M)
+        self.assertIsNotNone(rules)
+        notes = (root / "CHANGELOG.md").read_text()
+        latest = re.split(r"^## (?=\[[0-9])", notes, maxsplit=2, flags=re.M)[1]
+        self.assertEqual(re.findall(r"^sync-rules:.*$", latest, re.M),
+                         [f"sync-rules: {rules.group(1)}"])
 
 
 class ReleaseTest(unittest.TestCase):

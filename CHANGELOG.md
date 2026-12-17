@@ -212,6 +212,8 @@ separate and review suspended permissions before reconnecting.
   HTTP embeddings require explicit loopback approval. OpenAI reviewers
   are disabled in this development build.
 
+sync-rules: 14
+
 ## [0.7.7-beta.4] - 2026-12-15
 
 ### Added
