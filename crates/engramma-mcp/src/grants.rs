@@ -129,7 +129,7 @@ pub fn link_stdio_tool(
     let tool = registry
         .link_tool(label, "stdio", None, None, signer)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let mut acts = Vec::new();
+    let mut bodies = Vec::new();
     for cell in cells {
         let mut actions = vec![Action::Leggi];
         if write.iter().any(|w| w == cell) {
@@ -154,12 +154,11 @@ pub fn link_stdio_tool(
                 note: asked.to_string(),
             }
         };
-        acts.push(
-            registry
-                .append(body, signer)
-                .map_err(|e| anyhow::anyhow!("{e}"))?,
-        );
+        bodies.push(body);
     }
+    let acts = registry
+        .append_batch(None, bodies, signer)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(Linked { tool, acts })
 }
 
@@ -193,24 +192,21 @@ pub fn link_grant(
     if grant.scopes.iter().any(|s| s == SCOPE_PROPOSE) {
         actions.push(Action::Proponi);
     }
-    let mut acts = Vec::new();
+    let mut bodies = Vec::new();
     for cell in &grant.cells {
-        let act = registry
-            .append(
-                ActBody::Concedi {
-                    subject: tool.id.clone(),
-                    cell: Some(cell.clone()),
-                    actions: actions.clone(),
-                    until_ms: Some(u64::try_from(grant.absolute_expiry).unwrap_or(u64::MAX) * 1000),
-                    seen: vec![],
-                    answers: None,
-                    note: note.to_string(),
-                },
-                signer,
-            )
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        acts.push(act);
+        bodies.push(ActBody::Concedi {
+            subject: tool.id.clone(),
+            cell: Some(cell.clone()),
+            actions: actions.clone(),
+            until_ms: Some(u64::try_from(grant.absolute_expiry).unwrap_or(u64::MAX) * 1000),
+            seen: vec![],
+            answers: None,
+            note: note.to_string(),
+        });
     }
+    let acts = registry
+        .append_batch(None, bodies, signer)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(Linked { tool, acts })
 }
 

@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 use ulid::Ulid;
 
 use super::{
-    Act, ActBody, Action, Followed, GrantsError, Judge, Policy, Set, Subject, Verdict,
-    check_in_itself, derive,
+    Act, ActBody, Action, Followed, GrantsError, Judge, Policy, Set, Verdict, check_in_itself,
+    derive,
 };
 use crate::cell::ops::{self, OpKind};
 
@@ -165,6 +165,45 @@ impl std::fmt::Debug for GrantRegistry {
 }
 
 impl GrantRegistry {
+    /// Match the current binding, not any historical tool with this label.
+    ///
+    /// # Errors
+    /// Propagates registry read failures.
+    pub fn matches_oauth(
+        &self,
+        label: &str,
+        client: &str,
+        grant: &str,
+    ) -> Result<bool, GrantsError> {
+        let set = self.set()?;
+        let actor = format!("{}{label}", super::MCP_PREFIX);
+        let Some(binding) = set.tool_of(&actor, u64::MAX) else {
+            return Ok(false);
+        };
+        Ok(self.tool_row(&binding.tool)?.is_some_and(|row| {
+            row.source == "oauth"
+                && row.client.as_deref() == Some(client)
+                && row.oauth_grant.as_deref() == Some(grant)
+        }))
+    }
+
+    /// A local process must never inherit an OAuth or remote binding by name.
+    ///
+    /// # Errors
+    /// Refuses a binding without a matching local stdio or manual identity.
+    pub fn has_local_actor(&self, actor: &str) -> Result<bool, GrantsError> {
+        let set = self.set()?;
+        let Some(binding) = set.tool_of(actor, u64::MAX) else {
+            return Ok(false);
+        };
+        if self.tool_row(&binding.tool)?.is_some_and(|row| {
+            row.client.is_none() && matches!(row.source.as_str(), "stdio" | "manual")
+        }) {
+            return Ok(true);
+        }
+        Err(GrantsError::Refused(format!("{actor} is not a local tool")))
+    }
+
     /// Open (or create) the registry of a data-root, on the system clock.
     ///
     /// # Errors
@@ -507,6 +546,20 @@ impl GrantRegistry {
                 "permissions changed during configuration, review them again".into(),
             ));
         }
+        let acts = self.append_bodies(bodies, signer)?;
+        validate(self)?;
+        if apply {
+            tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
+        }
+        Ok(acts)
+    }
+
+    // Called only inside an immediate transaction on self.conn.
+    fn append_bodies(
+        &self,
+        bodies: Vec<ActBody>,
+        signer: &dyn ops::Signer,
+    ) -> Result<Vec<Act>, GrantsError> {
         let mut acts = Vec::with_capacity(bodies.len());
         for mut body in bodies {
             if let ActBody::Concedi {
@@ -542,12 +595,8 @@ impl GrantRegistry {
                 by,
                 sig: signer.sign(content.as_bytes()),
             };
-            Self::append_in(&tx, &act)?;
+            Self::append_in(&self.conn, &act)?;
             acts.push(act);
-        }
-        validate(self)?;
-        if apply {
-            tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
         }
         Ok(acts)
     }
@@ -556,9 +605,8 @@ impl GrantRegistry {
     /// its `collega`. The label finds the tool again: a second link under
     /// the same label is the SAME tool (the stdio server restarted, the
     /// OAuth grant of the same client re-approved — the renewal is a
-    /// concession, not a new identity). Another client under a label whose
-    /// tool still holds concessions is refused; one whose tool holds
-    /// nothing takes the label over.
+    /// concession, not a new identity). Another client must use a distinct label,
+    /// even if a session with the old label currently holds nothing.
     ///
     /// # Errors
     /// [`GrantsError::Refused`] when the label is taken; as
@@ -571,25 +619,25 @@ impl GrantRegistry {
         oauth_grant: Option<&str>,
         signer: &dyn ops::Signer,
     ) -> Result<ToolKey, GrantsError> {
+        // Serialize the lookup and binding across independent processes.
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(|e| GrantsError::Db(e.to_string()))?;
         let actor = format!("{}{label}", super::MCP_PREFIX);
         let set = self.set()?;
         let now = set.last_ms.unwrap_or(0);
-        let bound = set
-            .tool_of(&actor, now)
-            .and_then(|b| self.tool(&b.tool).ok().flatten())
-            .map(|key| {
-                let client = self.tool_row(&key.id).ok().flatten().and_then(|r| r.client);
-                (key, client)
-            });
-        let existing = match (&bound, client) {
-            // the same client, the same label: the same tool
-            (Some((key, Some(c))), Some(want)) if c == want => Some(key.clone()),
-            // no client said (stdio, manual): the label's tool is the tool
-            (Some((key, _)), None) => Some(key.clone()),
-            _ => None,
-        };
-        if let Some(existing) = existing {
-            if let (Some(client), oauth_grant) = (client, oauth_grant) {
+        if let Some(binding) = set.tool_of(&actor, now) {
+            let row = self.tool_row(&binding.tool)?.ok_or_else(|| {
+                GrantsError::Refused(format!("the label `{label}` has no local tool"))
+            })?;
+            if row.client.as_deref() != client || (row.source == "oauth") != client.is_some() {
+                return Err(GrantsError::Refused(format!(
+                    "the label `{label}` is bound to another tool; use a different label"
+                )));
+            }
+            let existing = self
+                .tool(&binding.tool)?
+                .ok_or_else(|| GrantsError::Refused(format!("missing key for `{label}`")))?;
+            if let Some(client) = client {
                 self.conn
                     .execute(
                         "UPDATE tools SET oauth_grant = ?2, client = ?3 WHERE id = ?1",
@@ -597,29 +645,8 @@ impl GrantRegistry {
                     )
                     .map_err(|e| GrantsError::Db(e.to_string()))?;
             }
+            tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
             return Ok(ToolKey { actor, ..existing });
-        }
-        // another client wants a label whose tool still holds something
-        if let Some((key, _)) = &bound {
-            let holds = !set
-                .in_force_at(
-                    &Subject::Tool(
-                        key.id
-                            .strip_prefix(super::TOOL_PREFIX)
-                            .unwrap_or("")
-                            .to_string(),
-                    ),
-                    None,
-                    now,
-                )
-                .is_empty();
-            if holds {
-                return Err(GrantsError::Refused(format!(
-                    "the label `{label}` is bound to another tool that still holds concessions: \
-                     revoke that tool (`engramma grants revoke <id>`) before linking a new one \
-                     under the same label"
-                )));
-            }
         }
         let key = new_tool_key(label, source)?;
         let created = self.tick();
@@ -638,16 +665,17 @@ impl GrantRegistry {
                 ],
             )
             .map_err(|e| GrantsError::Db(e.to_string()))?;
-        self.append(
-            ActBody::Collega {
+        self.append_bodies(
+            vec![ActBody::Collega {
                 tool: key.id.clone(),
                 actor: actor.clone(),
                 label: label.to_string(),
                 source: source.to_string(),
                 oauth_grant: oauth_grant.map(str::to_string),
-            },
+            }],
             signer,
         )?;
+        tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
         Ok(ToolKey { actor, ..key })
     }
 

@@ -71,6 +71,21 @@ fn oauth_grants_become_tools_with_their_concessions() {
         migrate_grants(&store, &mut reg, grants.signer.as_ref(), now).unwrap(/* t */)
     };
     grants.handle.mark_dirty();
+    {
+        let reg = grants.registry.lock().unwrap();
+        assert!(
+            reg.matches_oauth("cursor", &read_only.client_id, &read_only.id)
+                .unwrap()
+        );
+        assert!(
+            !reg.matches_oauth("cursor", &proposing.client_id, &read_only.id)
+                .unwrap()
+        );
+        assert!(
+            !reg.matches_oauth("cursor", &read_only.client_id, &proposing.id)
+                .unwrap()
+        );
+    }
     assert_eq!(linked.len(), 2, "the two live ones: {linked:?}");
     assert!(
         linked.iter().all(|l| l.tool.actor != "mcp:dead"),
@@ -191,4 +206,64 @@ fn oauth_grants_become_tools_with_their_concessions() {
     let forged_rows = forged.registry.lock().unwrap(/* t */).rows_json();
     assert!(stranger.arrive_rows(&forged_rows, &devices).is_err());
     drop(stranger);
+}
+
+#[test]
+fn stdio_cannot_adopt_an_oauth_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let grants = Grants::open(root).unwrap();
+    grants
+        .registry
+        .lock()
+        .unwrap()
+        .link_tool(
+            "cursor",
+            "oauth",
+            Some("https://client.test"),
+            Some("grant"),
+            grants.signer.as_ref(),
+        )
+        .unwrap();
+    assert!(engramma_mcp::MemoryServer::open(root, &[], &[], Some("cursor")).is_err());
+}
+
+#[test]
+fn failed_start_does_not_authorize_a_future_cell() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let grants = Grants::open(root).unwrap();
+    assert!(
+        engramma_mcp::MemoryServer::open(root, &["missing".into()], &[], Some("cursor")).is_err()
+    );
+    assert!(grants.registry.lock().unwrap().tools().unwrap().is_empty());
+}
+
+#[test]
+fn invalid_second_cell_leaves_no_partial_read_and_no_oauth_takeover() {
+    let dir = tempfile::tempdir().unwrap();
+    let grants = Grants::open(dir.path()).unwrap();
+    let signer = grants.signer.as_ref();
+    let mut reg = grants.registry.lock().unwrap();
+    assert!(
+        engramma_mcp::grants::link_stdio_tool(
+            &mut reg,
+            signer,
+            "local",
+            &["default".into(), "invalid/name".into()],
+            &[],
+            "test",
+            "test"
+        )
+        .is_err()
+    );
+    assert!(
+        !reg.set()
+            .unwrap()
+            .permits("mcp:local", "default", Action::Leggi, u64::MAX)
+    );
+    assert!(
+        reg.link_tool("local", "oauth", Some("other"), None, signer)
+            .is_err()
+    );
 }

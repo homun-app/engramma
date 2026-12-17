@@ -3,6 +3,45 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## B1.4 · Identità e primo avvio · 17 dicembre 2026
+
+**Il ripristino integrale resta aperto.** Con una copia sintetica anteriore
+sono tornate sia una scrittura consumata sia una lettura revocata. Revocare
+lo strumento prima della riapertura ha bloccato i suoi argomenti, ma nel
+preset libero un nome nuovo e l'avvio anonimo hanno letto ancora. Nel
+gestito, dopo revoca, vecchio e nuovo nome bloccati, lettura riattivata
+solo modificando l'eccezione. Proposta da decidere, recuperare in una
+destinazione isolata con accessi sospesi e una sola revisione facoltativa.
+Una sostituzione manuale di tutti i file richiede uno stato indipendente
+per essere rilevata. Nessun cambio globale di preset o procedura introdotta.
+
+Su 48dce40 riprodotti avvio fallito con identità residua per cella
+inesistente e accettazione stdio del nome OAuth. Ora celle e lista di
+scrittura si controllano prima del collegamento. Chiave e associazione
+sono scritte insieme. Le concessioni iniziali di ogni strumento sono un
+secondo gruppo atomico, può restare una chiave inerte. Un altro client
+OAuth deve usare un altro nome anche dopo revoca. Stdio e hook verificano
+l'origine locale. Liste e chiamate HTTP controllano client e ID OAuth
+corrente. Se il collegamento fallisce la CLI revoca il nuovo grant OAuth.
+I due database rimangono separati, interruzione fra le scritture da provare.
+
+La migrazione sintetica mantiene celle, azioni e scadenza originali,
+ignora la concessione revocata e non duplica quelle migrate. Non copre una
+copia precedente alla revoca, registri misti o tutte le identità storiche.
+Restano da decidere il primo avvio senza diritti automatici e una prova
+di identità per distinguere bot locali con lo stesso nome. Nessuna garanzia
+contro chi può accedere ai file del proprietario.
+
+Mac M4 24 GiB, dev offline 4 job. 28 test core, 36 MCP, 124 CLI
+(inclusi 48 HTTP locali), 3 configurazione embedding, rustfmt e Ruff mirati.
+[check-b1](scripts/check-b1.py) 16,45 s, CPU 6,14 + 1,69 s, RSS 53,1 MiB.
+Zero POST senza consenso, arretrati e query ricevuti dal simulatore dopo
+assenso, zero POST e ricerca testuale dopo revoca nella sessione aperta.
+[Import PDF](scripts/check-local-import.py) 3,14 s, CPU 1,72 + 0,46 s,
+RSS 60,7 MiB. Misure time -l non aggregate. Nessuna nuova dipendenza,
+prova app, Linux, RAM ridotta, sync o connessione reale. Il controllo
+delle uscite riguarda il percorso embedding provato, non i processi locali.
+
 ## B1.3 · Lettura singola e permessi avanzati · 17 dicembre 2026
 
 Su 5627b36 una copia integrale successiva al consumo impediva il riuso

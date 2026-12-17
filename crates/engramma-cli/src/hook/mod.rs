@@ -298,9 +298,12 @@ fn open_cells(root: &Path, names: &[String]) -> Result<Opened, String> {
     }
     let registry = GrantRegistry::open(root)
         .map_err(|e| format!("the grants registry cannot be read: {e}"))?;
+    let actor = format!("{}{CLIENT}", engramma_core::grants::MCP_PREFIX);
+    registry
+        .has_local_actor(&actor)
+        .map_err(|e| format!("{e}"))?;
     let judge = PolicyHandle::for_registry(Arc::new(Mutex::new(registry)))
         .map_err(|e| format!("the grants judge cannot be built: {e}"))?;
-    let actor = format!("{}{CLIENT}", engramma_core::grants::MCP_PREFIX);
     let factory = engramma_core::RootCells::new(root, judge.as_judge());
     let mut opened = Opened::default();
     for name in names {

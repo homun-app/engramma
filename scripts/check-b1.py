@@ -618,5 +618,20 @@ with archive(), http.server.HTTPServer(("127.0.0.1", 0), Receiver) as server:
             p.terminate()
             p.wait(5)
         print("OK zero POST, arretrati, query, proposta e riavvio")
+        # A silent receiver is meaningful only if it can receive the same
+        # workload with explicit consent. Then revoke on the live server.
+        config = home / "db/config.json"
+        consent = "allow_local_embedding_for_all_cells_queries_drafts_and_backlog"
+        config.write_text(json.dumps({"embedder": model, consent: model["url"]}))
+        (home / "controllo.html").write_text("<p>Positivo932</p>")
+        cli("docs", "add", "controllo.html")
+        assert "Positivo932" in str(received) and "Segreto877" in str(received)
+        with Client(connect("--cells", "docs")) as c:
+            received.clear()
+            assert c.found("Positivo932") and received
+            config.write_text(json.dumps({"embedder": model}))
+            received.clear()
+            assert c.found("Positivo932") and not received
+        print("OK loopback positive control, live consent withdrawal, text fallback")
     finally:
         server.shutdown()

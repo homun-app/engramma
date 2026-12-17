@@ -2842,3 +2842,21 @@ fn the_session_map_is_bounded_and_the_evicted_answer_404() {
     );
     assert_eq!(call(last_session.as_deref().unwrap(/* t */)), 200);
 }
+
+#[test]
+fn approval_cannot_take_a_local_label_without_rights() {
+    let (url, _cimd) = cimd_server();
+    let s = Server::start(|cfg| cfg.allow_loopback_cimd = true);
+    bin_ok(&s.root, &["grants", "tool", "add", "local"]);
+    let code = pending_code(&s, &url);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_engramma"))
+        .arg("--root")
+        .arg(&s.root)
+        .args(["oauth", "approve", &code, "--label", "local", "--yes"])
+        .output()
+        .unwrap(/* t */);
+    assert!(!out.status.success());
+    let grants = s.state.store.grants().unwrap(/* t */);
+    assert_eq!(grants.len(), 1);
+    assert!(grants[0].revoked_at.is_some());
+}

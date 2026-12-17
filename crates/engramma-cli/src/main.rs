@@ -3327,7 +3327,15 @@ fn run_oauth(cli: &Cli, action: &OauthAction) -> Result<(), CliError> {
             // grant becomes a tool with its concession (`leggi` on the
             // cells, `proponi` with the scope, until the grant's absolute
             // expiry); from now on the concession is the authority
-            let tool = grantscli::link_oauth_grant(&root(cli), &grant)?;
+            let tool = match grantscli::link_oauth_grant(&root(cli), &grant) {
+                Ok(tool) => tool,
+                Err(error) => {
+                    store.grant_revoke(Some(&grant.id), now).map_err(|e| {
+                        CliError::internal(format!("{error:?}; OAuth rollback failed: {e}"))
+                    })?;
+                    return Err(error);
+                }
+            };
             if cli.json {
                 print_json(&serde_json::json!({
                     "approved": code,

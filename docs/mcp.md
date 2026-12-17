@@ -8,6 +8,20 @@ fatto. La proposta finisce in una coda che la ricerca
 non vede, finché non la decidi tu (o un revisore che hai configurato
 tu).
 
+### Collaudo B1 e copie di sicurezza
+
+Usa nomi distinti per strumenti locali e client OAuth. Anche dopo revoca
+il nome resta associato al client originario. Per due bot locali il solo
+`--actor` non prova chi sta eseguendo il comando. Nel preset libero
+anche un avvio manuale con un nome nuovo può ottenere lettura, e senza
+nome si può leggere come proprietario.
+
+Una copia integrale può riattivare permessi e consensi già revocati o
+consumati. Conserva anche il registro e `.single-use`. Tieni la copia
+isolata dai client, dai servizi e dalla rete. Evita di sostituire la radice
+in uso o cancellare il registro. La revisione sicura dell'intera copia
+prima della riapertura è ancora in progettazione.
+
 | | stdio | HTTP (v0.5.2) |
 |---|---|---|
 | chi si collega | client locali (Claude Desktop, Claude Code) | client remoti (ChatGPT, claude.ai, app), via tunnel |

@@ -368,17 +368,13 @@ impl MemoryServer {
             .registry
             .lock()
             .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?;
-        let set = reg.set().map_err(|e| anyhow::anyhow!("{e}"))?;
         let actor = format!("{}{label}", engramma_core::grants::MCP_PREFIX);
-        if set
-            .tool_of(&actor, set.last_ms.unwrap_or(u64::MAX))
-            .is_some()
+        if reg
+            .has_local_actor(&actor)
+            .map_err(|e| anyhow::anyhow!("{e}"))?
         {
             return Ok(());
         }
-        // v0.7.0.1: the initial set is written by `grants::link_stdio_tool`,
-        // which `engramma connect` shares — the tool a client was connected
-        // with is already linked, and this finds it under its label
         grants::link_stdio_tool(
             &mut reg,
             grants.signer.as_ref(),
@@ -451,21 +447,6 @@ impl MemoryServer {
         actor: Option<&str>,
     ) -> anyhow::Result<Self> {
         let grants = grants::Grants::open(root)?;
-        if write.is_empty() {
-            // v0.7.0 (tappa 3): `--actor` without `--write` is an identity
-            // for the reads — and for `memory_grants` and
-            // `memory_request_grant`; the tool is linked from the
-            // configuration with `leggi` on the cells, and nothing more
-            let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
-            if let Some(label) = actor {
-                Self::link_from_config(&grants, names, write, label)?;
-            }
-            let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(Some(root), cells, grants, identity);
-        }
-        if let Some(label) = actor {
-            Self::link_from_config(&grants, names, write, label)?;
-        }
         let cells = Self::open_cells(root, names, &grants)?;
         for w in write {
             if !cells.contains_key(w) {
@@ -474,7 +455,14 @@ impl MemoryServer {
                 ));
             }
         }
+        // A missing cell or inconsistent write list must leave no grants.
+        if let Some(label) = actor {
+            Self::link_from_config(&grants, names, write, label)?;
+        }
         let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
+        if write.is_empty() {
+            return Self::open_readonly(Some(root), cells, grants, identity);
+        }
         let mut server = Self::open_readonly(Some(root), cells, grants, identity)?;
         let reviewers = match Reviewers::load(root) {
             Ok(r) => Some(r),
@@ -527,6 +515,17 @@ impl MemoryServer {
             grants,
             identity,
         })
+    }
+
+    fn accepts_grant(&self, grant: Option<&RequestGrant>) -> bool {
+        match (self.http, grant) {
+            (false, None) => true,
+            (true, Some(g)) => self.grants.registry.lock().is_ok_and(|reg| {
+                reg.matches_oauth(&g.label, &g.client_id, &g.id)
+                    .unwrap_or(false)
+            }),
+            _ => false,
+        }
     }
 
     /// v0.7.0 (tappa 3): the identity of the caller — over HTTP the
@@ -2420,7 +2419,7 @@ impl ServerHandler for MemoryServer {
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
         let grant = grant_of(&context);
-        if self.http && grant.is_none() {
+        if !self.accepts_grant(grant.as_ref()) {
             return Err(no_grant_error());
         }
         let mut tools = self.tool_router.list_all();
@@ -2460,7 +2459,7 @@ impl ServerHandler for MemoryServer {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let grant = grant_of(&context);
-        if self.http && grant.is_none() {
+        if !self.accepts_grant(grant.as_ref()) {
             return Err(no_grant_error());
         }
         let mut request = request;
