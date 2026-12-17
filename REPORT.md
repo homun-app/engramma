@@ -3,6 +3,51 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## M1 e M2 · Un PDF, due assistenti locali · 17 dicembre 2026
+
+[Profilo e limiti](docs/mcp.md#collaudo-locale-m1-e-m2) · [Test macOS](scripts/check-local-import.py).
+Dalla radice del repository, con binario compilato e Python 3 senza -O,
+eseguire `python3 scripts/check-local-import.py /percorso/engramma`.
+Il test usa HOME temporanea, due client stdio simulati e sandbox-exec
+con rete negata a Engramma. Niente account, modelli o collegamenti reali.
+
+Il proprietario abilita esplicitamente l'indicizzazione di PDF da una
+cartella per una coppia strumento e cella. Serve anche read + write.
+Il registro conserva quattro put_note di mcp:mittente in quarantena
+con confidenza external e quattro confirm distinti di user@local-source.
+Questa seconda identità indica la preautorizzazione del proprietario,
+senza revisione umana del singolo file. Nella stessa transazione si
+confermano solo gli ID appena creati. Nessun cambio alle regole di
+replica, alla classificazione delle fonti o alle proposte. La revoca
+e il commit si ordinano con BEGIN IMMEDIATE sul registro. Il blocco
+sui blob coordina import e raccolta dei file non referenziati.
+
+Misto sintetico con due nomi, un documento, un blob, tre passaggi e
+due origini. Dopo cancellazione dei file e riavvio il lettore cerca
+Larice e trova due note e un passaggio. Pagina 1, riquadro MCP e SVG
+[0.0833, 0.1065, 0.3271, 0.1232] coincidenti in Chrome su loopback.
+SHA-256 del PDF servito identico. Nessuna sentinella riservata nelle
+risposte o nei log controllati. Revoche indipendenti, anche durante
+la copia, rifiuto link e FIFO, ripetizioni, conflitto, ripristino di un
+originale mancante con una nuova richiesta e oblio verificati.
+Verify sulle cinque celle e sulla cella dopo oblio.
+
+Mac M4 24 GiB, build dev offline senza simboli e con UI preesistente
+dalla stessa base. Prove singole a carico non controllato. Script completo
+3,11 s, CPU 2,04 s, picco RSS sommata 135,8 MiB. Primo scenario seguito
+dall'app con Chrome 3,79 s, CPU 3,02 s e 980,3 MiB. Campionamento ogni
+25 ms circa su Python e discendenti, possibili pagine condivise contate
+più volte e picchi brevi persi. Nessun minimo hardware dedotto.
+142 test CLI e 48 core mirati, fmt e Ruff superati. Nessuna suite
+completa, Linux, prova di crash o compatibilità con client commerciali.
+
+Prima dei collegamenti ordinari resta B1. Il diritto write nel registro
+è più ampio della sola aggiunta. Le origini locali non sono ricostruite
+dal log e il blob resta esterno alla transazione SQLite. Un arresto
+brusco può lasciare temporanei o blob orfani. Da provare separatamente
+recupero dopo crash, copie di sicurezza, replica e carico prolungato.
+Nessuna scansione di cartelle, email o importazione remota.
+
 ## OCR locale · Revisione semplificata · 17 dicembre 2026
 
 Chiusura del ciclo OCR dopo la fase 23. Seleziona tabella → disegna il

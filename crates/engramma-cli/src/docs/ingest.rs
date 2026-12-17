@@ -356,6 +356,7 @@ fn ingest_from_disk(
     count_tokens: &dyn Fn(&str) -> usize,
     actor: &str,
 ) -> Result<AddOutcome, CliError> {
+    let _reservation = reserve_blobs(root)?;
     // 1. Fast duplicate check by blake3 hash in this cell before writing blobs
     //    or spawning the isolated reader child.
     let (initial_hash, _) = hash_file(bytes_path).map_err(blob_error_to_cli)?;
@@ -1010,6 +1011,52 @@ fn blob_error_to_cli(err: BlobError) -> CliError {
     CliError::internal(err.to_string())
 }
 
+/// Serialize publication of a blob and its reference with cross-cell GC.
+pub(crate) fn reserve_blobs(root: &Path) -> Result<File, CliError> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".blobs.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Prepare an isolated snapshot without making its bytes visible in the store.
+pub(crate) fn prepare_local_pdf(
+    path: &Path,
+    name: &str,
+    blob: &blobs::BlobRef,
+    limits: ReadLimits,
+) -> Result<Vec<Note>, CliError> {
+    let doc = read_isolated(path, MIME_PDF, limits).map_err(read_error_to_cli)?;
+    if mime_for_reader(&doc.reader) != MIME_PDF {
+        return Err(CliError::usage("unsupported"));
+    }
+    let drafts = chunk_with(
+        &doc,
+        DEFAULT_MAX_TOKENS,
+        &engramma_core::embed::default_token_estimate,
+    );
+    let (title, full) = prepare_title(doc.title.as_deref(), name);
+    let mut notes = build_document_and_passages(
+        engramma_core::id::new_ulid()?,
+        &title,
+        full.as_deref(),
+        &format!("file:{name}"),
+        "file",
+        MIME_PDF,
+        blob,
+        &doc,
+        &drafts,
+    )?;
+    for note in &mut notes {
+        note.status = Status::Quarantined;
+    }
+    Ok(notes)
+}
+
 fn cleanup_unreferenced_blobs(root: &Path) {
     if let Ok(referenced) = referenced_blobs_across_root(root) {
         let _ = blobs::collect_unreferenced(root, &referenced);
@@ -1331,6 +1378,7 @@ pub fn forget_document(
         }
     }
 
+    let _reservation = reserve_blobs(root)?;
     // Cross-cell blob GC: only delete blobs no living document in any cell cites.
     let referenced = referenced_blobs_across_root(root)?;
     let removed_blobs =

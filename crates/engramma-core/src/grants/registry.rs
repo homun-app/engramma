@@ -407,6 +407,16 @@ impl GrantRegistry {
         Policy::build(&self.acts()?).map(Arc::new)
     }
 
+    /// Serialize a short local commit with grant changes from other processes.
+    /// The callback must use a separate read handle for the cell judge.
+    pub fn with_stable_policy<T>(&self, f: impl FnOnce(&Policy) -> T) -> Result<T, GrantsError> {
+        let _guard =
+            rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+                .map_err(|e| GrantsError::Db(e.to_string()))?;
+        let policy = self.policy()?;
+        Ok(f(&policy))
+    }
+
     /// The first act of a root: the basic concession of «personale libero»,
     /// which opens the era. `Ok(None)` when the registry already holds
     /// something. Everything written before it derives as it always did.

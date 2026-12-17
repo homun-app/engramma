@@ -9,6 +9,8 @@ mod docs;
 mod embedding;
 mod grantscli;
 mod hook;
+#[cfg(unix)]
+mod local_source;
 mod mailboxcli;
 mod output;
 mod platform;
@@ -537,8 +539,17 @@ enum Command {
         #[command(subcommand)]
         action: OauthAction,
     },
+    /// Manage local PDF import permissions and inspect origins (owner only)
+    #[cfg(unix)]
+    LocalSource {
+        #[command(subcommand)]
+        action: local_source::Action,
+    },
     /// Start the MCP server (stdio, or HTTP with --http)
     Mcp {
+        /// Opt into PDF import from an owner-approved source (stdio only)
+        #[arg(long, requires="actor", conflicts_with_all=["http","write"])]
+        import_source: Option<String>,
         /// Exposed cells (comma-separated; without this flag no cell is exposed)
         #[arg(long, value_delimiter = ',')]
         cells: Vec<String>,
@@ -2536,7 +2547,10 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         },
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
+        #[cfg(unix)]
+        Command::LocalSource { action } => local_source::manage(&root(cli), action),
         Command::Mcp {
+            import_source,
             cells,
             write,
             actor,
@@ -2631,6 +2645,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             }
             let names: Vec<String> = cells.clone();
             let writable: Vec<String> = write.clone();
+            if let Some(id) = import_source {
+                #[cfg(unix)]
+                return local_source::run(root(cli), id, &names, actor.as_deref());
+                #[cfg(not(unix))]
+                return Err(CliError::usage("local import unsupported"));
+            }
             engramma_mcp::run(root(cli), &names, &writable, actor.as_deref())
                 .map_err(|e| CliError::internal(format!("mcp: {e}")))
         }

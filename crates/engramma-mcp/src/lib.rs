@@ -4,6 +4,9 @@
 //! with `--write <cell> --actor <name>` (v0.5, P3) the server ALSO exposes
 //! `memory_propose` — an assistant may PROPOSE a fact, never write one.
 //!
+//! A separate stdio profile can import a PDF under a source-specific
+//! owner approval. It has no proposal route or general confirmation tool.
+//!
 //! The threat model (DESIGN, v0.5): a proposal is born in quarantine, the
 //! per-cell policy decides how far the machine may go, and NO tool here
 //! confirms, discards, deletes, purges or changes a policy — those live on
@@ -16,6 +19,7 @@
 
 pub mod grants;
 pub mod http;
+pub mod local;
 pub mod oauth;
 
 use std::collections::HashMap;
@@ -53,6 +57,7 @@ use engramma_core::{Cell, CellError, CellKind, Confidence, ModelState, Status};
 /// An open, exposed cell.
 #[derive(Clone)]
 pub struct MemoryServer {
+    importer: Option<Arc<dyn local::Importer>>,
     tool_router: ToolRouter<Self>,
     cells: HashMap<String, Cell>,
     /// The embedder from `<root>/config.json`, when one is configured: the
@@ -313,7 +318,7 @@ impl MemoryServer {
                 ));
             }
             let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(root, cells, grants, None);
+            return Self::open_readonly(Some(root), cells, grants, None);
         };
         let mut server = Self::open_with_write(root, names, write, Some(actor))?;
         // the one writing tool rides the same router the macros built
@@ -455,7 +460,7 @@ impl MemoryServer {
                 Self::link_from_config(&grants, names, write, label)?;
             }
             let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(root, cells, grants, identity);
+            return Self::open_readonly(Some(root), cells, grants, identity);
         }
         if let Some(label) = actor {
             Self::link_from_config(&grants, names, write, label)?;
@@ -469,7 +474,7 @@ impl MemoryServer {
             }
         }
         let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
-        let mut server = Self::open_readonly(root, cells, grants, identity)?;
+        let mut server = Self::open_readonly(Some(root), cells, grants, identity)?;
         let reviewers = match Reviewers::load(root) {
             Ok(r) => Some(r),
             Err(e) => {
@@ -489,21 +494,21 @@ impl MemoryServer {
     }
 
     fn open_readonly(
-        root: &Path,
+        root: Option<&Path>,
         cells: HashMap<String, Cell>,
         grants: grants::Grants,
         identity: Option<String>,
     ) -> anyhow::Result<Self> {
         // The embedder is optional: a root without config.json serves the
         // same text+graph search as v0.1.
-        let embedder = match engramma_embed::config::load_embedder(root) {
+        let embedder = root.and_then(|path| match engramma_embed::config::load_embedder(path) {
             Ok(e) => e,
             Err(e) => {
                 // a broken configuration must not take the server down
                 eprintln!("engramma-mcp: embedder config: {e}");
                 None
             }
-        };
+        });
         let mut tool_router = Self::tool_router();
         // v0.7.0 (tappa 3): the tool's side of the concessions — its own
         // list, and the ask. Never a tool that concedes: that is a
@@ -511,6 +516,7 @@ impl MemoryServer {
         tool_router.add_route(grants_route());
         tool_router.add_route(request_grant_route());
         Ok(Self {
+            importer: None,
             tool_router,
             cells,
             embedder,
@@ -685,7 +691,7 @@ impl MemoryServer {
         self.cell_or_default_named(name, grant).map(|(_, c)| c)
     }
 
-    /// The cells `memory_search` (and `memory_get`) span:
+    /// Resolve detail, explicit search and legacy HTTP search:
     /// - explicit `cell`: only that cell (must be visible);
     /// - omitted `cell`: the default memory cell PLUS every exposed visible
     ///   documents cell (or all visible documents cells if no memory cell is
@@ -896,8 +902,7 @@ fn tool_ok(value: &serde_json::Value) -> Result<CallToolResult, McpError> {
 #[schemars(deny_unknown_fields)]
 struct SearchParams {
     /// Cell to search. Must be one of the exposed cells; when omitted,
-    /// searches the default memory cell together with every exposed documents
-    /// cell.
+    /// stdio searches all currently readable notes and documents.
     cell: Option<String>,
     /// Natural-language query, same language as the notes.
     query: String,
@@ -992,7 +997,15 @@ impl MemoryServer {
     ) -> Result<CallToolResult, McpError> {
         let Parameters(p) = params;
         let grant = grant_of(&ctx);
-        let cell_names = self.search_cells(&p.cell, grant.as_ref())?;
+        let cell_names = if !self.http && p.cell.is_none() {
+            self.visible_cells(None)
+        } else {
+            self.search_cells(&p.cell, grant.as_ref())?
+        };
+        // The newly supported stdio case used to reject the request before
+        // embedding. Never start sending these queries to a configured endpoint.
+        let text_only =
+            !self.http && p.cell.is_none() && self.partition_visible(&cell_names).0.len() > 1;
         let limit = p.limit.unwrap_or(10);
         let mut q = Query::text(&p.query).k(limit);
         if let Some(h) = p.graph_hops {
@@ -1012,7 +1025,11 @@ impl MemoryServer {
             if p.graph_hops.is_none() {
                 q.graph_hops = u8::from(cell.kind().map_err(err)? == CellKind::Memory);
             }
-            let hits = match self.semantic_for(cell) {
+            let hits = match if text_only {
+                None
+            } else {
+                self.semantic_for(cell)
+            } {
                 Some(sem) => {
                     any_hybrid = true;
                     cell.search_semantic(&q, &sem).map_err(err)?.hits
@@ -1027,16 +1044,24 @@ impl MemoryServer {
                 };
                 merged.push((cell_name.clone(), hit, cite));
             }
+            if cell_names.len() > 1 {
+                merged.sort_by(|a, b| {
+                    b.1.score
+                        .total_cmp(&a.1.score)
+                        .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
+                        .then_with(|| a.0.cmp(&b.0))
+                        .then_with(|| a.1.note.id.cmp(&b.1.note.id))
+                });
+                merged.truncate(limit);
+            }
         }
-        if cell_names.len() > 1 {
-            merged.sort_by(|a, b| {
-                b.1.score
-                    .total_cmp(&a.1.score)
-                    .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
-                    .then_with(|| a.0.cmp(&b.0))
-                    .then_with(|| a.1.note.id.cmp(&b.1.note.id))
-            });
-            merged.truncate(limit);
+        let visible = self.visible_cells(grant.as_ref());
+        // A dropped cell could otherwise affect truncation, mode and order.
+        if cell_names.iter().any(|name| !visible.contains(name)) {
+            return Err(McpError::invalid_request(
+                "access changed, retry search",
+                None,
+            ));
         }
 
         let mode = if any_hybrid { "hybrid" } else { "text" };
@@ -1122,6 +1147,10 @@ impl MemoryServer {
                     "excerpt": n.excerpt,
                 })),
             });
+        }
+        let visible = self.visible_cells(grant.as_ref());
+        if !cell_names.iter().all(|n| visible.contains(n)) {
+            return Err(not_found());
         }
         tool_ok(&resp)
     }
@@ -2385,10 +2414,11 @@ impl ServerHandler for MemoryServer {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(format!(
-                "Read-only{} access to the engramma memory engine. Exposed cells: {}. \
+                "{}{} access to the engramma memory engine. Exposed cells: {}. \
              Quarantined notes never appear: they wait for human confirmation.{}",
+                if self.importer.is_some() {"Read and authorised local PDF import"}else{"Read-only"},
                 if self.write.is_some() { " with proposals" } else { "" },
-                self.names().join(", "),
+                self.visible_cells(None).join(", "),
                 self.write
                     .as_ref()
                     .map(|w| {
@@ -2425,12 +2455,44 @@ pub fn run(
     write: &[String],
     actor: Option<&str>,
 ) -> anyhow::Result<()> {
+    run_with_import(root, cells, write, actor, None)
+}
+
+/// Optional stdio-only importer. Requires a pre-linked actor, never grants
+/// access from the launch configuration.
+pub fn run_with_import(
+    root: PathBuf,
+    cells: &[String],
+    write: &[String],
+    actor: Option<&str>,
+    importer: Option<Arc<dyn local::Importer>>,
+) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| anyhow::anyhow!("tokio: {e}"))?;
     rt.block_on(async move {
-        let server = MemoryServer::open(&root, cells, write, actor)?;
+        let server = if let Some(importer) = importer {
+            let label = actor
+                .filter(|a| *a != "user" && engramma_core::grants::is_label(a))
+                .ok_or_else(|| anyhow::anyhow!("import requires an actor"))?;
+            anyhow::ensure!(
+                write.is_empty(),
+                "import requires a dedicated stdio profile"
+            );
+            let grants = grants::Grants::open(&root)?;
+            let opened = MemoryServer::open_cells(&root, cells, &grants)?;
+            for cell in opened.values() {
+                cell.set_signer(grants.signer.clone())?;
+            }
+            let mut server =
+                MemoryServer::open_readonly(None, opened, grants, Some(format!("mcp:{label}")))?;
+            server.importer = Some(importer);
+            server.tool_router.add_route(local::route());
+            server
+        } else {
+            MemoryServer::open(&root, cells, write, actor)?
+        };
         let running = serve_server(server, (tokio::io::stdin(), tokio::io::stdout())).await?;
         let _quit_reason = running.waiting().await?;
         Ok(())

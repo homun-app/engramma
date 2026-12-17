@@ -9,6 +9,7 @@
 pub(crate) mod bin;
 pub mod conflicts;
 pub(crate) mod grants_effect;
+pub mod local_import;
 pub(crate) mod material;
 pub mod ops;
 // v0.7.1: the overview of the app's home (crate-private: its type is
@@ -2795,7 +2796,7 @@ impl Cell {
     /// [`CellError::NotePurged`] for a note the set forgot;
     /// [`CellError::Db`] on SQL failure. Nothing is written on any of them.
     pub fn put_notes(&self, notes: &[Note], actor: &str) -> Result<PutReport, CellError> {
-        self.put_checked(notes, actor, None)
+        self.put_checked(notes, actor, None, None)
     }
 
     /// Commit a new extraction only if the document and its visible passages
@@ -2810,7 +2811,7 @@ impl Cell {
         notes: &[Note],
         actor: &str,
     ) -> Result<PutReport, CellError> {
-        self.put_checked(notes, actor, Some((doc, passages)))
+        self.put_checked(notes, actor, Some((doc, passages)), None)
     }
 
     fn put_checked(
@@ -2818,6 +2819,7 @@ impl Cell {
         notes: &[Note],
         actor: &str,
         snapshot: Option<(&Note, &[Note])>,
+        local: Option<&local_import::LocalImport<'_>>,
     ) -> Result<PutReport, CellError> {
         let _guard = self
             .write_lock
@@ -2856,6 +2858,17 @@ impl Cell {
             .iter()
             .map(|_| mint_ids(inner))
             .collect::<Result<_, _>>()?;
+        let approvals = if let Some(input) = local {
+            if inner.cell_name != input.cell || inner.judge.is_none() || inner.signer.is_none() {
+                return Err(CellError::Invalid("unbound source".into()));
+            }
+            notes
+                .iter()
+                .map(|_| mint_ids(inner))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            Vec::new()
+        };
         let tx = inner
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -2863,6 +2876,12 @@ impl Cell {
         if let Some((doc, passages)) = snapshot {
             crate::docs::check_snapshot(&tx, doc, passages)?;
         }
+        let duplicate = if let Some(input) = local {
+            input.record(&tx, actor, notes)?
+        } else {
+            false
+        };
+        let notes = if duplicate { &[][..] } else { notes };
         let mut appended: Vec<Op> = Vec::with_capacity(notes.len());
         for (note, minted) in notes.iter().zip(minted) {
             let (kind, payload) = if snapshot.is_some() && note.status == crate::Status::Deleted {
@@ -2890,6 +2909,9 @@ impl Cell {
                 segnaposto,
             )
             .map_err(|e| the_note_at_fault(e, &note.id))?;
+            if local.is_some() && existed {
+                return Err(CellError::Invalid("import cannot overwrite a note".into()));
+            }
             if existed {
                 report.rewritten += 1;
             } else {
@@ -2900,6 +2922,32 @@ impl Cell {
         // the derivation, once per note, at the end
         for op in &appended {
             material::reconcile_after_local_write(&tx, op)?;
+        }
+        // A separate owner action, explicitly authorised by local-source
+        // allow --approve-indexing. Only the fresh IDs of this transaction
+        // qualify. The MCP actor never gains Confirm, even momentarily.
+        for (note, minted) in notes.iter().zip(approvals) {
+            let (approval, _) = append_local_op(
+                &tx,
+                &mut inner.clock,
+                inner.signer.as_ref(),
+                judge.as_ref(),
+                LocalWrite {
+                    kind: OpKind::Confirm,
+                    note_id: Some(note.id),
+                    actor: "user@local-source",
+                    payload: serde_json::json!({"id":note.id.to_string(),"updated_at":note.updated_at.to_db_string()}),
+                    hand: Hand::Surface,
+                    cell: &inner.cell_name,
+                },
+                minted,
+                segnaposto,
+            )?;
+            material::reconcile_after_local_write(&tx, &approval)?;
+            appended.push(approval);
+        }
+        if local.is_some_and(|i| !(i.valid)()) {
+            return Err(CellError::Invalid("import revoked".into()));
         }
         tx.commit()?;
         report.notes = notes.len();

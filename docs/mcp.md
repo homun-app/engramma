@@ -17,6 +17,35 @@ tu).
 | celle visibili | `--cells` | `--cells` ∩ grant (il token vede solo le sue) |
 | strumenti extra | — | `search`/`fetch` con `--compat chatgpt` |
 
+## Collaudo locale M1 e M2
+
+Su stdio, `memory_search` senza `cell` cerca fra tutte le celle esposte e leggibili. Con più celle di note la ricerca unificata usa il testo locale. Per aprire il risultato, passa a `memory_get` sia la cella sia l’ID completo. I criteri di selezione del dettaglio e del trasporto HTTP restano quelli precedenti.
+
+Il profilo sperimentale di importazione richiede un archivio di prova isolato su Unix, un assistente già registrato con lettura e scrittura sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. `write` nel registro rimane più ampio della sola aggiunta. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico macOS [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo con rete negata.
+
+Esempio per il proprietario nell'archivio isolato, con `ROOT` e `CONSEGNE` impostati su cartelle distinte. Il primo comando autorizza per un'ora l'indicizzazione senza altre richieste di conferma. Non concede lettura o scrittura.
+
+```sh
+engramma --root "$ROOT" local-source allow consegne mittente fatture "$CONSEGNE" --approve-indexing --ttl 3600
+engramma --root "$ROOT" mcp --cells fatture --actor mittente --import-source consegne
+```
+
+Solo questo secondo profilo espone `memory_import`. Non combina import con `--write` (proposte) o HTTP. Esempio di argomenti dello strumento
+
+```json
+{"cell":"fatture","input":{"kind":"local_file","source_id":"consegne","relative_path":"marzo.pdf"},"request_id":"r1"}
+```
+
+Per riprovare la stessa richiesta riusa l'identificatore. Per rileggere il file usa un nuovo identificatore. La ricevuta distingue `stored`, `already_present` e `origin_added`. Il campo `text` può indicare testo assente o parziale. Un solo file alla volta, massimo 20 MiB o il limite inferiore del lettore. Percorsi assoluti, sottocartelle, link, nomi nascosti e file speciali sono esclusi.
+
+```sh
+engramma --root "$ROOT" local-source origins fatture
+engramma --root "$ROOT" local-source revoke consegne
+engramma --root "$ROOT" grants revoke --tool lettore --on fatture
+```
+
+La prima revoca blocca nuovi import e recupero ricevute. La seconda toglie al lettore l'accesso alla cella. Nessuna delle due cancella la copia salvata o ritira dati già ricevuti. L'originale resta consultabile dalla persona nell'app. Le provenienze e le ricevute sono locali. Non fare affidamento sulla loro replica o ricostruzione dal registro.
+
 ## 1. Sola lettura
 
 ```

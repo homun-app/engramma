@@ -444,8 +444,8 @@ fn mcp_single_cell_is_the_default() {
     }
     drop(mcp);
 
-    // with two exposed cells and no `cell`, the server must ask
-    make_cell(&cells, "lavoro", "Nota di lavoro su [[Torino]].");
+    // An unfiltered search includes all readable cells.
+    make_cell(&cells, "lavoro", "Ufficio traslocato a [[Torino]].");
     let mut mcp = spawn(dir.path(), "famiglia,lavoro");
     mcp.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0.0"}}}"#);
     let _ = mcp.read_response(1);
@@ -461,14 +461,12 @@ fn mcp_single_cell_is_the_default() {
     });
     mcp.send(&call.to_string());
     let res = mcp.read_response(5);
-    assert!(
-        res.get("error").is_some_and(|e| {
-            e["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("which cell"))
-        }),
-        "two cells and no argument must be an error naming them: {res}"
-    );
+    let parsed: serde_json::Value = serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap(/* test */)).unwrap(/* test */);
+    let hits = parsed["hits"].as_array().unwrap(/* test */);
+    assert_eq!(hits.len(), 2, "{parsed}");
+    for cell in ["famiglia", "lavoro"] {
+        assert!(hits.iter().any(|h| h["cell"] == cell), "{parsed}");
+    }
 }
 
 #[test]

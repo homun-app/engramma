@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Search across readable memory and document cells over stdio. An optional
+  local test profile imports a PDF from an explicitly approved folder, tracks
+  multiple origins, and keeps source access separate from document access.
+
 - Recognize a selected table with one action using local components.
   Review the draft alongside the original and confirm before indexing.
   Manual recognition options remain available under Advanced options.
