@@ -132,7 +132,10 @@ fn carries(cli: &Cli) -> bool {
     !cli.json
         && !matches!(
             &cli.command,
-            Command::Mcp { .. }
+            Command::RecoverArchive { .. }
+                | Command::MigrateArchive { .. }
+                | Command::AgentKey { .. }
+                | Command::Mcp { .. }
                 | Command::Review { .. }
                 | Command::Serve { .. }
                 | Command::App { .. }
@@ -504,6 +507,7 @@ mod tests {
     #[test]
     fn a_hook_never_carries_the_notice() {
         let cli = Command::Hook {
+            agent_key: None,
             client: Some("claude-code".into()),
             event: Some("session-start".into()),
             cells: vec!["default".into()],

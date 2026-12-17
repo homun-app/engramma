@@ -2,7 +2,11 @@
 
 //! `engramma mcp`: MCP server over stdio (DESIGN §8.3). Read by default;
 //! with `--write <cell> --actor <name>` (v0.5, P3) the server ALSO exposes
-//! `memory_propose` — an assistant may PROPOSE a fact, never write one.
+//! `memory_propose` — an assistant may propose a fact. A dedicated
+//! --direct stdio surface accepts separately authorised note writes.
+//!
+//! A separate stdio profile can import a PDF under a source-specific
+//! owner approval. It has no proposal route or general confirmation tool.
 //!
 //! The threat model (DESIGN, v0.5): a proposal is born in quarantine, the
 //! per-cell policy decides how far the machine may go, and NO tool here
@@ -14,8 +18,10 @@
 //! that has the user's shell can run `engramma proposals accept` — who has
 //! your shell is you, and that boundary is declared in the DESIGN.
 
+pub mod credential;
 pub mod grants;
 pub mod http;
+pub mod local;
 pub mod oauth;
 
 use std::collections::HashMap;
@@ -53,6 +59,8 @@ use engramma_core::{Cell, CellError, CellKind, Confidence, ModelState, Status};
 /// An open, exposed cell.
 #[derive(Clone)]
 pub struct MemoryServer {
+    session: Option<credential::Session>,
+    importer: Option<Arc<dyn local::Importer>>,
     tool_router: ToolRouter<Self>,
     cells: HashMap<String, Cell>,
     /// The embedder from `<root>/config.json`, when one is configured: the
@@ -273,51 +281,32 @@ fn not_writable(cell: &str, writable: &[String]) -> McpError {
     )
 }
 
+fn authenticate(
+    root: &Path,
+    actor: Option<&str>,
+    key: &Path,
+) -> anyhow::Result<credential::Session> {
+    let label = actor.ok_or_else(|| anyhow::anyhow!("missing --actor"))?;
+    anyhow::ensure!(root.join("grants.db").is_file(), "agent not provisioned");
+    let reg = engramma_core::GrantRegistry::open(root).map_err(|e| anyhow::anyhow!("{e}"))?;
+    credential::Session::authenticate(root, label, key, &reg)
+}
+
 impl MemoryServer {
-    /// Open the cells that will be exposed (fails if one is missing).
-    /// `write` names the cells that also accept proposals; `actor` is
-    /// REQUIRED when any cell is writable.
-    ///
-    /// # Errors
-    /// [`anyhow::Error`] when a cell cannot be opened or the write surface
-    /// is inconsistent.
+    /// Stdio never provisions a tool or grants rights.
     pub fn open(
         root: &Path,
         names: &[String],
         write: &[String],
         actor: Option<&str>,
+        key: &Path,
     ) -> anyhow::Result<Self> {
-        let Some(actor) = actor else {
-            if !write.is_empty() {
-                return Err(anyhow::anyhow!(
-                    "`--write` needs `--actor <name>`: proposals must be attributable"
-                ));
-            }
-            let grants = grants::Grants::open(root)?;
-            // v0.7.0 (tappa 3): a server without an identity is the owner's
-            // configuration — under «gestisci i permessi» that is not a
-            // door: every tool holds only what the list says, and one that
-            // is not on the list cannot read
-            let libero = grants
-                .registry
-                .lock()
-                .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?
-                .set()
-                .map_err(|e| anyhow::anyhow!("{e}"))?
-                .is_libero_at(now_ms());
-            if !libero {
-                return Err(anyhow::anyhow!(
-                    "this server has no identity: under «gestisci i permessi» every tool \
-                     holds only what the list says — give it one (`--actor <label>`), or \
-                     link it by hand (`engramma grants tool add <label>`)"
-                ));
-            }
-            let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(root, cells, grants, None);
-        };
-        let mut server = Self::open_with_write(root, names, write, Some(actor))?;
-        // the one writing tool rides the same router the macros built
-        server.tool_router.add_route(propose_route());
+        let session = authenticate(root, actor, key)?;
+        let mut server = Self::open_with_write(root, names, write, actor)?;
+        server.session = Some(session);
+        if !write.is_empty() {
+            server.tool_router.add_route(propose_route());
+        }
         Ok(server)
     }
 
@@ -338,55 +327,6 @@ impl MemoryServer {
             cells.insert(name.clone(), cell);
         }
         Ok(cells)
-    }
-
-    /// v0.7.0 (D2): the linking from the configuration. The first start
-    /// with `--actor <label>` links a tool under that label with the
-    /// initial set — `leggi` on `--cells`, `proponi` on `--write` — in the
-    /// preset «personale libero»; in «gestisci i permessi» it writes only a
-    /// request, and the tool receives nothing until a person grants it. A
-    /// label already linked is the same tool: its concessions are the
-    /// person's business now.
-    fn link_from_config(
-        grants: &grants::Grants,
-        names: &[String],
-        write: &[String],
-        label: &str,
-    ) -> anyhow::Result<()> {
-        if !engramma_core::grants::is_label(label) {
-            return Err(anyhow::anyhow!(
-                "`--actor {label}`: a label is lowercase letters, digits and `-` (1–32)"
-            ));
-        }
-        let mut reg = grants
-            .registry
-            .lock()
-            .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?;
-        let set = reg.set().map_err(|e| anyhow::anyhow!("{e}"))?;
-        let actor = format!("{}{label}", engramma_core::grants::MCP_PREFIX);
-        if set
-            .tool_of(&actor, set.last_ms.unwrap_or(u64::MAX))
-            .is_some()
-        {
-            return Ok(());
-        }
-        // v0.7.0.1: the initial set is written by `grants::link_stdio_tool`,
-        // which `engramma connect` shares — the tool a client was connected
-        // with is already linked, and this finds it under its label
-        grants::link_stdio_tool(
-            &mut reg,
-            grants.signer.as_ref(),
-            label,
-            names,
-            write,
-            &format!("linked from the configuration (`--actor {label}`): the initial set"),
-            &format!(
-                "asked at the linking (`--actor {label}`): the preset grants nothing implicitly"
-            ),
-        )?;
-        drop(reg);
-        grants.handle.mark_dirty();
-        Ok(())
     }
 
     /// The write surface without a static actor — the HTTP mode (v0.5.2):
@@ -445,21 +385,6 @@ impl MemoryServer {
         actor: Option<&str>,
     ) -> anyhow::Result<Self> {
         let grants = grants::Grants::open(root)?;
-        if write.is_empty() {
-            // v0.7.0 (tappa 3): `--actor` without `--write` is an identity
-            // for the reads — and for `memory_grants` and
-            // `memory_request_grant`; the tool is linked from the
-            // configuration with `leggi` on the cells, and nothing more
-            let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
-            if let Some(label) = actor {
-                Self::link_from_config(&grants, names, write, label)?;
-            }
-            let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(root, cells, grants, identity);
-        }
-        if let Some(label) = actor {
-            Self::link_from_config(&grants, names, write, label)?;
-        }
         let cells = Self::open_cells(root, names, &grants)?;
         for w in write {
             if !cells.contains_key(w) {
@@ -469,7 +394,10 @@ impl MemoryServer {
             }
         }
         let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
-        let mut server = Self::open_readonly(root, cells, grants, identity)?;
+        if write.is_empty() {
+            return Self::open_readonly(Some(root), cells, grants, identity);
+        }
+        let mut server = Self::open_readonly(Some(root), cells, grants, identity)?;
         let reviewers = match Reviewers::load(root) {
             Ok(r) => Some(r),
             Err(e) => {
@@ -489,21 +417,21 @@ impl MemoryServer {
     }
 
     fn open_readonly(
-        root: &Path,
+        root: Option<&Path>,
         cells: HashMap<String, Cell>,
         grants: grants::Grants,
         identity: Option<String>,
     ) -> anyhow::Result<Self> {
         // The embedder is optional: a root without config.json serves the
         // same text+graph search as v0.1.
-        let embedder = match engramma_embed::config::load_embedder(root) {
+        let embedder = root.and_then(|path| match engramma_embed::config::load_embedder(path) {
             Ok(e) => e,
             Err(e) => {
                 // a broken configuration must not take the server down
                 eprintln!("engramma-mcp: embedder config: {e}");
                 None
             }
-        };
+        });
         let mut tool_router = Self::tool_router();
         // v0.7.0 (tappa 3): the tool's side of the concessions — its own
         // list, and the ask. Never a tool that concedes: that is a
@@ -511,6 +439,8 @@ impl MemoryServer {
         tool_router.add_route(grants_route());
         tool_router.add_route(request_grant_route());
         Ok(Self {
+            session: None,
+            importer: None,
             tool_router,
             cells,
             embedder,
@@ -520,6 +450,22 @@ impl MemoryServer {
             grants,
             identity,
         })
+    }
+
+    fn accepts_grant(&self, grant: Option<&RequestGrant>) -> bool {
+        match (self.http, grant) {
+            (false, None) => self.session.as_ref().is_some_and(|session| {
+                self.grants
+                    .registry
+                    .lock()
+                    .is_ok_and(|reg| session.valid(&reg))
+            }),
+            (true, Some(g)) => self.grants.registry.lock().is_ok_and(|reg| {
+                reg.matches_oauth(&g.label, &g.client_id, &g.id)
+                    .unwrap_or(false)
+            }),
+            _ => false,
+        }
     }
 
     /// v0.7.0 (tappa 3): the identity of the caller — over HTTP the
@@ -614,6 +560,68 @@ impl MemoryServer {
             .collect()
     }
 
+    // Only search and get can spend a one-shot permission. Discovery,
+    // automatic hooks, metadata tools and HTTP require ordinary read.
+    fn read_ticket(&self, name: &str) -> Option<String> {
+        if self.http {
+            return None;
+        }
+        let actor = self.identity.as_deref()?;
+        let policy = self.grants.handle.current().ok()?;
+        let now = self.grants.handle.now_ms();
+        read_ticket(&policy, actor, name, now)
+    }
+
+    fn searchable(&self, grant: Option<&RequestGrant>) -> Vec<String> {
+        let mut names = self.visible_cells(grant);
+        if !self.http && grant.is_none() {
+            for name in self.names() {
+                if !names.contains(&name)
+                    && let Some(id) = self.read_ticket(&name)
+                    && self
+                        .cells
+                        .get(&name)
+                        .is_some_and(|c| matches!(c.spent(&id), Ok(false)))
+                {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
+    fn claim_reads(&self, names: &[String]) -> Result<Vec<(String, String)>, McpError> {
+        let mut tickets = Vec::new();
+        if !self.http
+            && let Some(actor) = self.identity.as_deref()
+        {
+            for name in names {
+                if self.may_read(actor, name) {
+                    continue;
+                }
+                let denied = || McpError::invalid_request("access changed", None);
+                let id = self.read_ticket(name).ok_or_else(denied)?;
+                self.cell(name)?.claim_read(&id).map_err(|_| denied())?;
+                tickets.push((name.clone(), id));
+            }
+        }
+        Ok(tickets)
+    }
+
+    fn still_readable(
+        &self,
+        grant: Option<&RequestGrant>,
+        tickets: &[(String, String)],
+    ) -> Vec<String> {
+        let mut names = self.visible_cells(grant);
+        for (name, id) in tickets {
+            if self.read_ticket(name).as_ref() == Some(id) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
     /// Partition `visible` cell names into `(memory_cells, documents_cells)`.
     fn partition_visible(&self, visible: &[String]) -> (Vec<String>, Vec<String>) {
         let mut memory = Vec::new();
@@ -685,7 +693,7 @@ impl MemoryServer {
         self.cell_or_default_named(name, grant).map(|(_, c)| c)
     }
 
-    /// The cells `memory_search` (and `memory_get`) span:
+    /// Resolve detail, explicit search and legacy HTTP search:
     /// - explicit `cell`: only that cell (must be visible);
     /// - omitted `cell`: the default memory cell PLUS every exposed visible
     ///   documents cell (or all visible documents cells if no memory cell is
@@ -695,7 +703,7 @@ impl MemoryServer {
         name: &Option<String>,
         grant: Option<&RequestGrant>,
     ) -> Result<Vec<String>, McpError> {
-        let visible = self.visible_cells(grant);
+        let visible = self.searchable(grant);
         match name.as_deref() {
             Some(n) => {
                 if !visible.iter().any(|v| v == n) {
@@ -896,8 +904,7 @@ fn tool_ok(value: &serde_json::Value) -> Result<CallToolResult, McpError> {
 #[schemars(deny_unknown_fields)]
 struct SearchParams {
     /// Cell to search. Must be one of the exposed cells; when omitted,
-    /// searches the default memory cell together with every exposed documents
-    /// cell.
+    /// stdio searches all currently readable notes and documents.
     cell: Option<String>,
     /// Natural-language query, same language as the notes.
     query: String,
@@ -992,7 +999,15 @@ impl MemoryServer {
     ) -> Result<CallToolResult, McpError> {
         let Parameters(p) = params;
         let grant = grant_of(&ctx);
-        let cell_names = self.search_cells(&p.cell, grant.as_ref())?;
+        let cell_names = if !self.http && p.cell.is_none() {
+            self.searchable(None)
+        } else {
+            self.search_cells(&p.cell, grant.as_ref())?
+        };
+        // The newly supported stdio case used to reject the request before
+        // embedding. Never start sending these queries to a configured endpoint.
+        let text_only =
+            !self.http && p.cell.is_none() && self.partition_visible(&cell_names).0.len() > 1;
         let limit = p.limit.unwrap_or(10);
         let mut q = Query::text(&p.query).k(limit);
         if let Some(h) = p.graph_hops {
@@ -1007,12 +1022,17 @@ impl MemoryServer {
         // One search per cell, then merge by score descending and keep `limit`.
         let mut any_hybrid = false;
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        let tickets = self.claim_reads(&cell_names)?;
         for cell_name in &cell_names {
             let cell = self.cell(cell_name)?;
             if p.graph_hops.is_none() {
                 q.graph_hops = u8::from(cell.kind().map_err(err)? == CellKind::Memory);
             }
-            let hits = match self.semantic_for(cell) {
+            let hits = match if text_only {
+                None
+            } else {
+                self.semantic_for(cell)
+            } {
                 Some(sem) => {
                     any_hybrid = true;
                     cell.search_semantic(&q, &sem).map_err(err)?.hits
@@ -1027,16 +1047,24 @@ impl MemoryServer {
                 };
                 merged.push((cell_name.clone(), hit, cite));
             }
+            if cell_names.len() > 1 {
+                merged.sort_by(|a, b| {
+                    b.1.score
+                        .total_cmp(&a.1.score)
+                        .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
+                        .then_with(|| a.0.cmp(&b.0))
+                        .then_with(|| a.1.note.id.cmp(&b.1.note.id))
+                });
+                merged.truncate(limit);
+            }
         }
-        if cell_names.len() > 1 {
-            merged.sort_by(|a, b| {
-                b.1.score
-                    .total_cmp(&a.1.score)
-                    .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
-                    .then_with(|| a.0.cmp(&b.0))
-                    .then_with(|| a.1.note.id.cmp(&b.1.note.id))
-            });
-            merged.truncate(limit);
+        let visible = self.still_readable(grant.as_ref(), &tickets);
+        // A dropped cell could otherwise affect truncation, mode and order.
+        if cell_names.iter().any(|name| !visible.contains(name)) {
+            return Err(McpError::invalid_request(
+                "access changed, retry search",
+                None,
+            ));
         }
 
         let mode = if any_hybrid { "hybrid" } else { "text" };
@@ -1067,7 +1095,8 @@ impl MemoryServer {
         // error, which echoes only what the caller sent: resolving a short id
         // must not reveal a hidden note's full id or existence.
         let not_found = || McpError::invalid_params(format!("note `{}` not found", p.id), None);
-        let mut found: Option<(&Cell, Note)> = None;
+        let mut found: Option<(&Cell, Note, i64)> = None;
+        let tickets = self.claim_reads(&cell_names)?;
         for cell_name in &cell_names {
             let cell = self.cell(cell_name)?;
             let id = match ulid::Ulid::from_string(&p.id) {
@@ -1078,21 +1107,21 @@ impl MemoryServer {
                     Err(e) => return Err(McpError::invalid_params(e.to_string(), None)),
                 },
             };
-            let Ok(note) = cell.get(&id) else {
+            let Ok((note, version)) = cell.get_versioned(&id) else {
                 continue;
             };
             if matches!(note.status, Status::Quarantined | Status::Deleted) {
                 continue;
             }
-            found = Some((cell, note));
+            found = Some((cell, note, version));
             break;
         }
-        let Some((cell, note)) = found else {
+        let Some((cell, note, version)) = found else {
             return Err(not_found());
         };
         let mut resp = serde_json::json!({
             "note": {
-                "id": note.id.to_string(),
+                "id": note.id.to_string(),"version":version,
                 "type": note.note_type.as_str(),
                 "title": note.display_title(),
                 "body": note.body,
@@ -1122,6 +1151,10 @@ impl MemoryServer {
                     "excerpt": n.excerpt,
                 })),
             });
+        }
+        let visible = self.still_readable(grant.as_ref(), &tickets);
+        if !cell_names.iter().all(|n| visible.contains(n)) {
+            return Err(not_found());
         }
         tool_ok(&resp)
     }
@@ -2141,11 +2174,24 @@ impl MemoryServer {
             .iter()
             .map(|g| {
                 let cell = g.cell.as_deref().unwrap_or("*");
+                let spent = g.single_action(now).filter(|_| {
+                    !self
+                        .cells
+                        .get(cell)
+                        .is_some_and(|db| matches!(db.spent(g.use_id()), Ok(false)))
+                });
+                let actions = g
+                    .actions_at(now, g.cell.as_deref())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|a| Some(**a) != spent)
+                    .map(|a| a.english())
+                    .collect::<Vec<_>>();
                 serde_json::json!({
                     "id": g.id,
                     "cell": cell,
-                    "actions": g.actions_at(now, g.cell.as_deref()).map(|a| a.iter().map(|x| x.english()).collect::<Vec<_>>()).unwrap_or_default(),
-                    "in_force": g.is_in_force_at(now, g.cell.as_deref()),
+                    "actions": actions,
+                    "in_force": !actions.is_empty(),
                     "until": g.until_ms.map(engramma_core::grants::iso),
                     "note": g.note,
                 })
@@ -2296,7 +2342,7 @@ impl ServerHandler for MemoryServer {
             .protocol_version()
             .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
         let grant = grant_of(&context);
-        if self.http && grant.is_none() {
+        if !self.accepts_grant(grant.as_ref()) {
             return Err(no_grant_error());
         }
         let mut tools = self.tool_router.list_all();
@@ -2336,7 +2382,7 @@ impl ServerHandler for MemoryServer {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let grant = grant_of(&context);
-        if self.http && grant.is_none() {
+        if !self.accepts_grant(grant.as_ref()) {
             return Err(no_grant_error());
         }
         let mut request = request;
@@ -2385,10 +2431,11 @@ impl ServerHandler for MemoryServer {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(format!(
-                "Read-only{} access to the engramma memory engine. Exposed cells: {}. \
+                "{}{} access to the engramma memory engine. Exposed cells: {}. \
              Quarantined notes never appear: they wait for human confirmation.{}",
+                if self.tool_router.has_route("memory_write") {"Read and authorised versioned note writes"}else if self.importer.is_some() {"Read and authorised local PDF import"}else{"Read-only"},
                 if self.write.is_some() { " with proposals" } else { "" },
-                self.names().join(", "),
+                self.visible_cells(None).join(", "),
                 self.write
                     .as_ref()
                     .map(|w| {
@@ -2415,6 +2462,33 @@ impl ServerHandler for MemoryServer {
     }
 }
 
+/// Non-consuming resolution shared with the local permissions inspector.
+pub fn read_ticket(
+    policy: &engramma_core::grants::Policy,
+    actor: &str,
+    name: &str,
+    now: u64,
+) -> Option<String> {
+    let action = engramma_core::Action::Leggiuna;
+    if !policy
+        .judge_cached(actor, name, action, now)
+        .ok()?
+        .permits()
+    {
+        return None;
+    }
+    let set = policy.set();
+    let who = set.subject_of(actor, now)?;
+    set.in_force_at(&who, Some(name), now)
+        .into_iter()
+        .find(|g| {
+            g.cell.as_deref() == Some(name)
+                && g.actions_at(now, Some(name))
+                    .is_some_and(|a| a.contains(&action))
+        })
+        .map(|g| g.use_id().to_owned())
+}
+
 /// Run the stdio server. Never returns on success until stdin closes.
 ///
 /// # Errors
@@ -2424,14 +2498,83 @@ pub fn run(
     cells: &[String],
     write: &[String],
     actor: Option<&str>,
+    key: &Path,
+) -> anyhow::Result<()> {
+    run_with_import(root, cells, write, actor, key, None)
+}
+
+/// Optional stdio-only importer. Requires a pre-linked actor, never grants
+/// access from the launch configuration.
+pub fn run_with_import(
+    root: PathBuf,
+    cells: &[String],
+    write: &[String],
+    actor: Option<&str>,
+    key: &Path,
+    importer: Option<Arc<dyn local::Importer>>,
+) -> anyhow::Result<()> {
+    run_local(root, cells, write, actor, key, importer, false)
+}
+
+/// Dedicated local stdio surface. Does not grant rights or link tools.
+pub fn run_direct(
+    root: std::path::PathBuf,
+    cells: &[String],
+    actor: Option<&str>,
+    key: &Path,
+) -> anyhow::Result<()> {
+    run_local(root, cells, &[], actor, key, None, true)
+}
+fn run_local(
+    root: std::path::PathBuf,
+    cells: &[String],
+    write: &[String],
+    actor: Option<&str>,
+    key: &Path,
+    importer: Option<Arc<dyn local::Importer>>,
+    direct: bool,
 ) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| anyhow::anyhow!("tokio: {e}"))?;
     rt.block_on(async move {
-        let server = MemoryServer::open(&root, cells, write, actor)?;
+        let server = if direct || importer.is_some() {
+            let session = authenticate(&root, actor, key)?;
+            let label = actor
+                .filter(|a| *a != "user" && engramma_core::grants::is_label(a))
+                .ok_or_else(|| anyhow::anyhow!("import requires an actor"))?;
+            anyhow::ensure!(
+                write.is_empty(),
+                "import requires a dedicated stdio profile"
+            );
+            let grants = grants::Grants::open(&root)?;
+            let opened = MemoryServer::open_cells(&root, cells, &grants)?;
+            for cell in opened.values() {
+                cell.set_signer(grants.signer.clone())?;
+            }
+            let mut server =
+                MemoryServer::open_readonly(None, opened, grants, Some(format!("mcp:{label}")))?;
+            server.session = Some(session);
+            if direct {
+                server.tool_router.add_route(local::direct_route());
+                server.tool_router.add_route(local::trash_route());
+                server
+                    .tool_router
+                    .add_route(local::create_route(root.clone()));
+            } else {
+                server.importer = importer;
+                server.tool_router.add_route(local::route());
+            }
+            server
+        } else {
+            MemoryServer::open(&root, cells, write, actor, key)?
+        };
+        let session = server.session.clone();
+        let names = server.names();
+        let source = server.importer.as_ref().map(|i| i.source_id().to_owned());
         let running = serve_server(server, (tokio::io::stdin(), tokio::io::stdout())).await?;
+        let _presence = session.and_then(|s| s.announce(names, write, direct, source));
         let _quit_reason = running.waiting().await?;
         Ok(())
     })

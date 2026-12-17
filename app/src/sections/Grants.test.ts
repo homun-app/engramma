@@ -95,6 +95,32 @@ describe('Grants', () => {
     setLang('en');
   });
 
+  it.each(['same', 'changed', 'shared', 'obsolete', 'unverified'])('local session comparison · %s', async mode => {
+    comeIn();
+    const settings = { cells: ['default'], direct: false, write: [] };
+    const saved = { client: 'Cursor', state: mode === 'obsolete' ? 'obsolete' : 'current', settings };
+    const session = {
+      settings, instance: 'A', version: '1', started: 100, matches_saved: mode !== 'changed',
+      available: [{ cell: 'default', registry: ['readonce'], actions: ['readonce'], limits: [] }],
+      create: [], wildcard_create: false
+    };
+    const agent = {
+      tool: GRANT_IN_FORCE.subject, saved: mode === 'shared' ? [saved, saved] : [saved],
+      sessions: mode === 'unverified' ? [] : [session], unverified: mode === 'unverified'
+    };
+    const access = { checked: 200000, agents: [agent], incomplete: false };
+    const server = stubServer(memory({ grants: { ...GRANTS, access } }));
+    router.go('/grants');
+    render(App);
+    const summary = await screen.findByText('Compare configurations');
+    expect(summary.closest('details')?.open).toBe(mode !== 'same');
+    if (mode === 'shared') expect(screen.getByText(/Identity shared/)).toBeTruthy();
+    if (mode === 'unverified') expect(screen.queryByText(/Matching parameters/)).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh inspection' }));
+    await waitFor(() => expect(times(server, VIEW())).toBe(2));
+    expect(times(server, REVOKE(GRANT_IN_FORCE.id))).toBe(0);
+  });
+
   it('revoke_is_one_click_and_concede_asks_twice', async () => {
     comeIn();
     const server = stubServer([
@@ -591,7 +617,7 @@ describe('Grants', () => {
 
     // the preset, in a word — translated — and what it means
     expect(preset().textContent).toBe('Preset: free');
-    expect(screen.getByText('The assistants of this computer may read, propose, write and delete on every cell.')).toBeTruthy();
+    expect(screen.getByText('Host agents have default read, propose, write and delete rights on every cell. Connected MCP tools have separate permissions.')).toBeTruthy();
 
     // a request: who asks, on which cell, for which actions, until when — the instant kept on the element —, and why
     const grok = row(asks(), 'mcp:grok');
@@ -638,7 +664,7 @@ describe('Grants', () => {
     router.go('/grants');
     const first = render(App);
     await waitFor(() => expect(preset().textContent).toBe('Preset: managed'));
-    expect(screen.getByText('Nothing is granted implicitly: every assistant holds exactly what these lists say.')).toBeTruthy();
+    expect(screen.getByText('Each permission requires a grant. Sessions may have additional limits.')).toBeTruthy();
     first.unmount();
 
     stubServer(memory({ grants: { ...GRANTS, preset: HOSTILE.tag } }));

@@ -23,19 +23,25 @@ use hayro_interpret::{
     ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
 };
 
-use crate::{Anchor, Block, ReadDocument, ReadError};
+use crate::{Anchor, Block, PageKind, ReadDocument, ReadError};
 use lines::{FontStyle, Glyph, Line, group_lines_into_blocks, lines_from_glyphs};
 
-const READER_ID: &str = "pdf-text@4";
+const READER_ID: &str = "pdf-text@5";
 
 struct GlyphExtractor {
     page_transform: Affine,
     glyphs: Vec<Glyph>,
     clips: Vec<Option<Rect>>,
+    bounds: Rect,
+    graphic: bool,
+    // Coarse union avoids double counting overlapping images and supports tiled scans.
+    raster: [u16; 16],
 }
 
 impl Device<'_> for GlyphExtractor {
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {
+        self.graphic = true;
+    }
     fn push_clip_path(&mut self, _: &ClipPath) {
         self.clips.push(self.clips.last().copied().flatten());
     }
@@ -63,7 +69,35 @@ impl Device<'_> for GlyphExtractor {
         self.clips.pop();
     }
     fn pop_transparency_group(&mut self) {}
-    fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
+    fn draw_image(&mut self, image: Image<'_, '_>, props: ImageDrawProps<'_>) {
+        self.graphic = true;
+        let Image::Raster(img) = image else {
+            return;
+        };
+        if img.width() < 16 || img.height() < 16 {
+            return;
+        }
+        let transform = self.page_transform
+            * props.transform
+            * Affine::scale_non_uniform(img.width().into(), img.height().into());
+        let area = transform
+            .transform_rect_bbox(Rect::new(0., 0., 1., 1.))
+            .intersect(self.clips.last().copied().flatten().unwrap_or(self.bounds));
+        let dx = self.bounds.width() / 16.;
+        let dy = self.bounds.height() / 16.;
+        if area.width() < dx || area.height() < dy {
+            return;
+        }
+        let inverse = transform.inverse();
+        for (row, bits) in self.raster.iter_mut().enumerate() {
+            for col in 0..16 {
+                let p = Point::new((f64::from(col) + 0.5) * dx, (row as f64 + 0.5) * dy);
+                if area.contains(p) && Rect::new(0., 0., 1., 1.).contains(inverse * p) {
+                    *bits |= 1 << col;
+                }
+            }
+        }
+    }
 
     fn draw_glyph_run(
         &mut self,
@@ -122,6 +156,29 @@ impl Device<'_> for GlyphExtractor {
     }
 }
 
+fn classify(lines: &[Line], height: f64, graphic: bool, raster: [u16; 16]) -> PageKind {
+    // At least 60% of the page. A short central title alone is not a footer.
+    let large = raster.iter().map(|row| row.count_ones()).sum::<u32>() >= 154;
+    if lines.is_empty() {
+        if large {
+            PageKind::Scan
+        } else if graphic {
+            PageKind::Graphic
+        } else {
+            PageKind::Blank
+        }
+    } else if large
+        && lines
+            .iter()
+            .all(|l| l.y1 <= height * 0.12 || l.y0 >= height * 0.88)
+        && lines.iter().map(|l| l.text.chars().count()).sum::<usize>() <= 64
+    {
+        PageKind::Marginal
+    } else {
+        PageKind::Digital
+    }
+}
+
 /// Read all pages of the PDF at `path`, enforcing `max_pages` before
 /// interpreting any page.
 pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadError> {
@@ -145,6 +202,7 @@ pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadErro
     let cache = InterpreterCache::new();
     let mut extracted_pages: Vec<(u32, f32, f32, Vec<Line>)> = Vec::with_capacity(pages.len());
     let mut font_height_weights: Vec<(f64, usize)> = Vec::new();
+    let mut page_kinds = Vec::new();
     let mut pages_without_text = Vec::new();
 
     for (idx, page) in pages.iter().enumerate() {
@@ -166,10 +224,19 @@ pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadErro
             page_transform,
             glyphs: Vec::new(),
             clips: Vec::new(),
+            bounds: Rect::new(0., 0., w.into(), h.into()),
+            graphic: false,
+            raster: [0; 16],
         };
         interpret_page(page, &mut ctx, &mut extractor);
 
         let page_lines = lines_from_glyphs(extractor.glyphs);
+        page_kinds.push(classify(
+            &page_lines,
+            h.into(),
+            extractor.graphic,
+            extractor.raster,
+        ));
         if page_lines.is_empty() {
             pages_without_text.push(page_num);
         } else {
@@ -221,6 +288,7 @@ pub(crate) fn read(path: &Path, max_pages: u32) -> Result<ReadDocument, ReadErro
         pages: Some(total_pages),
         blocks,
         pages_without_text,
+        page_kinds,
         reader: READER_ID.to_string(),
     })
 }

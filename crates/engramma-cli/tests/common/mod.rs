@@ -290,6 +290,47 @@ pub fn carries_the_interface() -> bool {
     }
 }
 
+/// Explicit owner provisioning before a synthetic MCP session. Launching
+/// the server itself must never create or renew these permissions.
+pub fn provision(
+    root: &std::path::Path,
+    label: &str,
+    cells: &str,
+    write: &str,
+) -> std::path::PathBuf {
+    use engramma_mcp::{
+        credential,
+        grants::{Grants, link_stdio_tool},
+    };
+    let g = Grants::open(root).unwrap();
+    let mut reg = g.registry.lock().unwrap();
+    let list = |s: &str| {
+        s.split(',')
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    if !reg.has_local_actor(&format!("mcp:{label}")).unwrap() {
+        link_stdio_tool(
+            &mut reg,
+            g.signer.as_ref(),
+            label,
+            &list(cells),
+            &list(write),
+            "owner fixture",
+            "fixture request",
+        )
+        .unwrap();
+    }
+    credential::issue(root, label, &reg).unwrap()
+}
+
+pub fn key_path(root: &std::path::Path, label: &str) -> String {
+    let key = engramma_mcp::credential::path(root, label).unwrap();
+    assert!(key.is_file());
+    key.display().to_string()
+}
+
 #[cfg(test)]
 mod sweep_gate {
     /// v0.6.13 (M4): the sweeper rides at the start of the suite —

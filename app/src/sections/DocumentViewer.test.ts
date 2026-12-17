@@ -9,7 +9,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { docsCellPath } from '../api/cell';
-import { paths } from '../api/paths';
+import { apiPath, paths } from '../api/paths';
 import { setLang } from '../i18n';
 import { noteId } from '../lib/fixtures';
 import { router } from '../router.svelte';
@@ -79,6 +79,7 @@ vi.mock('pdfjs-dist', () => {
 describe('the Document Viewer', () => {
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     pdfRenderCalls.length = 0;
     pdfRenderWidths.length = 0;
     pdfWorkerSources.length = 0;
@@ -145,6 +146,7 @@ describe('the Document Viewer', () => {
             reader: 'pdf-text@1',
             added_from: 'file',
             pages_without_text: [],
+            page_kinds: ['digital', 'marginal'],
             original_present: true,
           },
           summary: 'Pages: 2\nPassages: 3',
@@ -269,6 +271,11 @@ describe('the Document Viewer', () => {
     expect(sheet.dataset.zoom).toBe('100');
     expect(fitBtn.getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector('.pdf-viewer [style]')).toBeNull();
+
+    expect(screen.getByText(/Extractable digital text/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(screen.getByText(/sparse text only in the margins/)).toBeTruthy();
   });
 
   it('shows a download link for non-PDF documents and executes Forget with CLI-style preview', async () => {
@@ -445,6 +452,135 @@ describe('the Document Viewer', () => {
     return current;
   }
 
+  it('protects accepted regions while keeping the full scan available', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const meta = doc.current.document as Record<string, unknown>;
+    meta.page_kinds = ['scan', 'digital'];
+    const pages = doc.current.passages as { anchor: { primary: { locator: string } } }[];
+    pages[0]!.anchor.primary.locator = 'ocr:latin';
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), doc.current],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    expect(await screen.findByRole('button', { name: 'Recognize text' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Reprocess' }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Select table' }));
+    expect((screen.getByRole('button', { name: 'Recognize selection' }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Select table' })).toBeTruthy();
+  });
+
+  it('cancels the scan queue and keeps the original usable without local OCR', async () => {
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const meta = doc.current.document as Record<string, unknown>;
+    meta.page_kinds = ['scan', 'marginal'];
+    let stopped = false;
+    let calls = 0;
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), doc.current],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [docsCellPath('docs', paths.documentOcr, { id }), async call => {
+        calls++;
+        if (calls === 1) {
+          await new Promise<void>(resolve => call.signal?.addEventListener('abort', () => {
+            stopped = true;
+            resolve();
+          }));
+          return { page: 1, hash: meta.hash, text: 'Late result' };
+        }
+        return Response.json({ error: { code: 'BAD_REQUEST', message: 'Missing models' } }, { status: 400 });
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize all scans (2)' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(stopped).toBe(true);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize text' }));
+    expect(await screen.findByText(/You can continue without OCR/)).toBeTruthy();
+    expect(screen.queryByLabelText('Recognized text')).toBeNull();
+    expect(screen.getByText('The agreement was signed in 2016.')).toBeTruthy();
+    expect(calls).toBe(2);
+  });
+
+  it('checks local availability and opens an editable table without saving the selection', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn(); });
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const calls: unknown[] = [];
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), () => structuredClone(doc.current)],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [apiPath(paths.ocr), call => {
+        calls.push(call.body);
+        return { mode: 'latin', poppler: true, latin_detector: true, latin_recognizer: true, slanet: true };
+      }],
+      [docsCellPath('docs', paths.documentOcr, { id }), call => {
+        calls.push({ method: call.method, body: call.body });
+        return { page: 1, latin: true, grid_source: 'slanet', text: 'Opale 357',
+          grid: [['Museum', 'Visits'], ['Opale', '357']] };
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Select table' }));
+    await fireEvent.keyDown(await screen.findByRole('application'), { key: 'ArrowRight' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Recognize selection' }));
+    const field = await screen.findByLabelText('Row 2, column 2');
+    expect((field as HTMLInputElement).value).toBe('357');
+    await fireEvent.input(field, { target: { value: '358' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Discard draft and adjust selection' }));
+    expect(calls).toEqual([{ action: 'verify' }, { method: 'POST',
+      body: expect.objectContaining({ table: 'slanet', page: 1, region: expect.any(Array) }) }]);
+  });
+
+  it.each(['fast', 'latin'])('keeps %s previews out of the index until the edited page is accepted', async engine => {
+    const source = engine === 'latin' ? { latin: true } : {};
+    comeIn();
+    const id = noteId(801);
+    const doc = correctableDocument(id, noteId(802), noteId(803));
+    const meta = doc.current.document as Record<string, unknown>;
+    meta.page_kinds = ['scan', 'digital'];
+    const pages = doc.current.passages as { text: string; anchor: { primary: { locator: string; bbox: number[] | null } } }[];
+    const methods: string[] = [];
+    stubServer([
+      [docsCellPath('docs', paths.document, { id }), () => structuredClone(doc.current)],
+      [docsCellPath('docs', paths.documentOriginal, { id }), () => new Response(MINIMAL_PDF)],
+      [docsCellPath('docs', paths.documentOcr, { id }), call => {
+        methods.push(call.method);
+        const page = { page: 1, hash: meta.hash };
+        if (call.method === 'POST') {
+          expect(call.body).toEqual(page);
+          return { ...page, ...source, text: 'Invoice 42' };
+        }
+        expect(call.body).toEqual({ ...page, ...source, text: 'Invoice 43' });
+        pages[0]!.text = 'Invoice 43';
+        pages[0]!.anchor.primary.locator = 'ocr:' + engine;
+        pages[0]!.anchor.primary.bbox = null; // Full-page OCR has no region.
+        return meta;
+      }],
+      ...memory(),
+    ]);
+    render(DocumentViewer, { params: { id }, query: {} });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize text' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Discard page' }));
+    expect(methods).toEqual(['POST']);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Recognize text' }));
+    await fireEvent.input(await screen.findByLabelText('Recognized text'), { target: { value: 'Invoice 43' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Confirm and save' }));
+    expect(await screen.findByText('Invoice 43')).toBeTruthy();
+    expect(methods).toEqual(['POST', 'POST', 'PUT']);
+    expect(screen.queryByRole('button', { name: 'Recognize text' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Reprocess' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('reprocesses the saved original, refreshes the preview and protects edits', async () => {
     comeIn();
     const id = noteId(801);
@@ -511,7 +647,7 @@ describe('the Document Viewer', () => {
     comeIn();
     const id = noteId(801);
     const doc = correctableDocument(id, noteId(802), noteId(803));
-    const passages = doc.current.passages as { text: string; anchor: { primary: { locator: string } } }[];
+    const passages = doc.current.passages as { text: string; anchor: { primary: { locator: string; bbox: number[] | null } } }[];
     passages[0]!.text = 'Reference: X: 123';
     passages[0]!.anchor.primary.locator = 'field:0';
     stubServer([

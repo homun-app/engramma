@@ -133,6 +133,7 @@ export const paths = {
   documents: '/api/v1/cells/{cell}/documents',
   document: '/api/v1/cells/{cell}/documents/{id}',
   documentPage: '/api/v1/cells/{cell}/documents/{id}/page',
+  documentOcr: '/api/v1/cells/{cell}/documents/{id}/ocr',
   documentReprocess: '/api/v1/cells/{cell}/documents/{id}/reprocess',
   documentOriginal: '/api/v1/cells/{cell}/documents/{id}/original',
   documentPassage: '/api/v1/cells/{cell}/documents/{id}/passages/{pid}',
@@ -143,6 +144,7 @@ export const paths = {
   devices: '/api/v1/devices',
   // the concessions: the view, and the four acts on a concession or a request
   grants: '/api/v1/grants',
+  profile: '/api/v1/grants/profile',
   restrict: '/api/v1/grants/{id}/restrict',
   revoke: '/api/v1/grants/{id}/revoke',
   approve: '/api/v1/asks/{id}/approve',
@@ -150,6 +152,8 @@ export const paths = {
   // the settings
   reviewers: '/api/v1/reviewers',
   models: '/api/v1/models',
+  ocr: '/api/v1/ocr',
+  ocrAsset: '/api/v1/ocr/assets/{file}',
 } satisfies Record<string, ApiPath>;
 
 /**

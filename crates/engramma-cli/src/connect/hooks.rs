@@ -83,6 +83,9 @@ pub fn command(wanted: &Wanted, event: &Event) -> String {
             .into_iter()
             .chain(std::iter::once(wanted.cells.join(","))),
     );
+    if let Some(key) = wanted.key_path(CLIENT) {
+        words.extend(["--agent-key".into(), shell_word(key.as_os_str())]);
+    }
     format!("{} || true", words.join(" "))
 }
 
@@ -265,6 +268,16 @@ fn ours_in(doc: &JsonFile) -> [Vec<String>; EVENTS.len()] {
             .map(str::to_string)
             .collect()
     })
+}
+
+/// Compare the generated commands as data. Never parse or execute shell
+/// syntax from settings. A partial set of matching hooks needs no change.
+pub fn incompatible(m: &Machine, wanted: &Wanted) -> Result<bool, String> {
+    let (doc, _) = load(m)?;
+    Ok(EVENTS.iter().zip(ours_in(&doc)).any(|(event, saved)| {
+        let expected = command(wanted, event);
+        saved.iter().any(|line| line != &expected)
+    }))
 }
 
 /// What to do by hand when connect could not write the hooks.

@@ -86,20 +86,9 @@ pub struct Linked {
     pub acts: Vec<Act>,
 }
 
-/// v0.7.0.1: the linking from a CONFIGURATION, shared by the two roads that
-/// give a stdio tool its initial set — the server's first start with
-/// `--actor <label>` (`MemoryServer::link_from_config`) and `engramma
-/// connect`, which links the tool as it writes the client's entry. One
-/// function, so the two roads cannot drift: `leggi` on `cells`, `proponi`
-/// on `write`, and never more; in the preset «personale libero» a
-/// concession, in «gestisci i permessi» only a request (the tool receives
-/// nothing until a person grants it). A label already linked is the same
-/// tool: the registry finds it again under its key.
-///
-/// `note` is the concession's note, `asked` the request's. The caller
-/// decides WHETHER to call (the server does only at the first start: from
-/// then on the concessions are the person's business) and marks its judge
-/// dirty afterwards.
+/// Explicit owner provisioning helper for synthetic fixtures. A stdio
+/// server must never call this from launch arguments. Production connect
+/// prepares the identity and verifies the entry before committing rights.
 ///
 /// # Errors
 ///
@@ -129,7 +118,7 @@ pub fn link_stdio_tool(
     let tool = registry
         .link_tool(label, "stdio", None, None, signer)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let mut acts = Vec::new();
+    let mut bodies = Vec::new();
     for cell in cells {
         let mut actions = vec![Action::Leggi];
         if write.iter().any(|w| w == cell) {
@@ -154,12 +143,11 @@ pub fn link_stdio_tool(
                 note: asked.to_string(),
             }
         };
-        acts.push(
-            registry
-                .append(body, signer)
-                .map_err(|e| anyhow::anyhow!("{e}"))?,
-        );
+        bodies.push(body);
     }
+    let acts = registry
+        .append_batch(None, bodies, signer)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(Linked { tool, acts })
 }
 
@@ -193,24 +181,21 @@ pub fn link_grant(
     if grant.scopes.iter().any(|s| s == SCOPE_PROPOSE) {
         actions.push(Action::Proponi);
     }
-    let mut acts = Vec::new();
+    let mut bodies = Vec::new();
     for cell in &grant.cells {
-        let act = registry
-            .append(
-                ActBody::Concedi {
-                    subject: tool.id.clone(),
-                    cell: Some(cell.clone()),
-                    actions: actions.clone(),
-                    until_ms: Some(u64::try_from(grant.absolute_expiry).unwrap_or(u64::MAX) * 1000),
-                    seen: vec![],
-                    answers: None,
-                    note: note.to_string(),
-                },
-                signer,
-            )
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        acts.push(act);
+        bodies.push(ActBody::Concedi {
+            subject: tool.id.clone(),
+            cell: Some(cell.clone()),
+            actions: actions.clone(),
+            until_ms: Some(u64::try_from(grant.absolute_expiry).unwrap_or(u64::MAX) * 1000),
+            seen: vec![],
+            answers: None,
+            note: note.to_string(),
+        });
     }
+    let acts = registry
+        .append_batch(None, bodies, signer)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(Linked { tool, acts })
 }
 

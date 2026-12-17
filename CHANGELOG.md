@@ -6,6 +6,214 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.1]
+
+This candidate is for local testing. Stop clients and automatic restarts
+before [migrating a v1 registry offline](docs/mcp.md). Keep versions
+separate and review suspended permissions before reconnecting.
+
+### Claude Code hooks
+
+- Changing the archive, executable, cells or launch credential can leave
+  a session hook pointing at the old memory. Connect now removes incompatible
+  hooks before switching entries. Choose `--hooks` to enable the index again.
+  Restart Claude Code to reload the settings.
+
+### Local permission inspection (B1.7)
+
+- Permissions now compares known saved entries with observed local stdio
+  sessions and shows remaining actions per cell. Differences and shared
+  identities open the comparison automatically. Refreshing spends no uses.
+- The person-only grants response can include a local inspection. CLI
+  output is unchanged. Older processes and unrecognised launchers may
+  remain unobserved. See the [local guide](docs/mcp.md).
+
+### Offline migration (B1.6)
+
+- **Breaking for v1 grants registries.** New and recovered roots use v2.
+  Stop clients and automatic restarts before using `migrate-archive` on
+  a trusted active v1 root. Explicit retirement verifies the private
+  backup and suspended destination first. The backup includes secrets.
+  Existing client configurations are left untouched. See the
+  [offline migration guide](docs/mcp.md).
+
+### Local access and recovery (B1.5)
+
+- **Breaking for existing stdio launchers.** Each agent needs a local
+  credential. Review permissions and update entries through `connect` or
+  `agent-key`. Anonymous and label-only launches no longer start.
+  Unattended discovery requests permission. See [migration](docs/mcp.md).
+- `recover-archive` restores a stopped backup into a new location with
+  access suspended. Optional terminal review can grant selected reads.
+  A manual rollback of all files can still restore older permissions.
+
+### Added
+
+- Single-use local search or lookup, separate grants for adding notes,
+  updating notes and importing PDFs, and opt-in recoverable deletion and
+  named memory cell creation. Local PDF intake now requires `importpdf`.
+
+- Persistent local profile exceptions and a before/after permissions view.
+  Dedicated stdio note writes with version checks and optional single-use
+  add, edit or proposal permissions.
+
+- Local permission profiles with per-cell exceptions, preview and review
+  reminders. PDF indexing can cover future files or one attempt on a named file.
+
+- Search across readable memory and document cells over stdio. An optional
+  local test profile imports a PDF from an explicitly approved folder, tracks
+  multiple origins, and keeps source access separate from document access.
+
+- Recognize a selected table with one action using local components.
+  Review the draft alongside the original and confirm before indexing.
+  Manual recognition options remain available under Advanced options.
+- Review three stacked labels above consistently formatted euro
+  amounts in selected OCR tables. Keep the original decimal marks,
+  digit grouping and currency symbols in the draft.
+- Review three stacked labels with missing values in two-column OCR
+  tables. Keep them separate or join either or both adjacent lines.
+- Review stacked labels in tilted OCR tables when deskewing aligns
+  every complete pair more closely. Joining the labels remains optional.
+- Review two closely spaced labels in one OCR column when both values
+  are missing. Keep separate rows or join them before saving.
+- Review staggered OCR rows when deskewing separates two cells that
+  overlap on the page. The reader keeps the initial text selected.
+- Compare separate and paired readings for offset cells in open two-column
+  OCR tables with a leading blank. Review short continuations independently.
+
+- Review consecutive partial OCR rows together or one boundary at a time.
+  Latin can now suggest a blank in the first row of a two-column table.
+
+- Review missing values in open two-column OCR tables. Compare Latin
+  rows with Plus, leave a slot blank or join a continuation explicitly.
+  Switching back restores edits for each layout.
+
+- When a two-column SLANet_plus proposal disagrees with complete Latin
+  line pairs, review either grid with independent edits and header counts.
+  The initial text stays selected until you choose a reading.
+
+- Offer a separate column reading for suitable two-column Latin Plus
+  selections. Keep the initial text selected and retain independent
+  edits to text, columns and any candidate grid until confirmation.
+
+- Suggest widening a table selection when several rules reach an open
+  edge. Keep the selected region and citation under user control.
+- Recover reviewable OCR pairs when Plus drops one row or splits an
+  aligned value across a vertical span. Prefer closed two-column spans
+  and suppress likely parallel prose. Text stays selected for spacing
+  suggestions.
+- Recover a reviewable two-column grid when selection margins cause
+  SLANet_plus to miss a column. Keep plain text selected.
+- Start a new row at any line inside a proposed OCR group. Corrections
+  follow the same source lines when surrounding rows change.
+- Choose which groups of closely spaced OCR lines to join in the same
+  table. Review cells spanning three or more lines and switch between
+  interpretations without losing edits elsewhere in the draft.
+
+- Show how each OCR grid was built. When line spacing suggests a possible
+  continuation in a borderless table, review joined and separate rows
+  independently. Plain text stays selected until you choose the grid.
+
+- Install, verify, repair or remove optional SLANet_plus in Local OCR settings
+  without switching engines. Preview merged cells, review suggested header depth,
+  remove an empty leading row and edit saved OCR grids through Edit page.
+  Recover wrapped labels from closed cell borders and check aligned columns
+  when Plus conflicts with the text or adds a blank spanning heading.
+  Switch between editable text and grid drafts before accepting. Review
+  possible lowercase L / uppercase i confusion in capitalized labels.
+
+- Optional local table recognition for selected PDF regions with Latin. Choose
+  ruled lines or a separately provisioned SLANet_plus model, review cells,
+  spans and header rows, then search the accepted values with a region citation.
+
+- Select a table on a PDF page, adjust its bounds and review its text
+  with local Fast or Latin. Search results highlight the accepted region.
+  Cell structure is not inferred.
+
+- Choose optional PP-OCRv5 Latin in Local OCR settings. Install, verify,
+  repair or remove its models separately from Fast. Recognize PDF scans
+  offline on CPU with system pdftoppm and Rust, review drafts and search
+  approved passages with page citations.
+
+- Check local OCR components and system resources in Settings. Install,
+  repair or remove optional browser Fast with Italian and English models,
+  switch to system Fast or turn recognition off. Saved text stays searchable.
+
+- Recognize scanned PDF pages on demand with locally installed Tesseract
+  Fast and Poppler. Review, edit or discard each draft alongside the PDF.
+  Search approved text with page citations while preserving native passages
+  and manual corrections. The app still runs without OCR components.
+
+- Compare SLANet_plus, Table Transformer and visual separators in the
+  isolated OCR preview. Inspect merged cells, Heron detections and the
+  effect of keeping the entire selected rectangle on synthetic pages.
+
+- Compare automatic table localization with simulated explicit regions
+  on mixed synthetic pages. Inspect citations and false positives in
+  the isolated preview and try manual rectangles in a separate local lab.
+
+- Compare OCR row alignment, visual separators and quantized Table Transformer
+  in the isolated lab. Show structure, adjacency, headers, row assignments
+  and false table detections alongside searchable citations. Check RTen
+  and ONNX Runtime on identical tensors.
+
+- Compare Rust DB geometry, principal axes and row alignment on frozen OCR
+  maps in the isolated lab. Show numeric and table errors on individual
+  pages, controlled timings and a local resource snapshot.
+
+- Replay frozen OCR crops with a Rust perspective sampler and compare
+  detector geometry, selective Tiny retries and memory budgets in the
+  isolated document lab.
+
+- Compare the Tiny detector with Latin recognition on isolated OCR copies.
+  Add a separate validation set and replay table layout in Rust.
+
+- Compare tract-onnx and ONNX Runtime with shared OCR crops in the isolated
+  lab. Show a separate validation sample, silent numeric errors and exact
+  table counts alongside links to cited passages.
+
+- Compare Tesseract, PP-OCRv5 Latin and PP-OCRv6 on isolated offline
+  lab copies, including resource use, table cells, silent errors and
+  links to cited passages. Add a separate tract-onnx parity probe.
+
+- Compare OCR across progressive resolution, blur, contrast and JPEG
+  changes in the isolated lab, with separate validation samples,
+  proposed decisions and page-specific citations.
+
+- Compare four OCR retries on separate synthetic lab copies, with raw
+  text, proposed decisions, costs and links to matching passages.
+
+- Preview TSV page retention, review and abstention in the isolated OCR
+  lab with text-free images and sparse scans. Keep all raw output available.
+
+- Show arithmetic discrepancies, unreadable tables and low TSV word scores
+  in the isolated OCR lab. Link to the indexed table and total and separate
+  these checks from comparisons with known synthetic values.
+
+- Extend the isolated OCR lab with a four-column receipt, simulated
+  camera views, partial text overlap and checks for missing rows,
+  quantities, prices, dates and exact text in cited passages.
+
+- Compare direct Tesseract TSV with intermediate PDFs in the isolated OCR
+  lab, including rotation, word boxes, table checks and passage links.
+
+- Local macOS OCR evaluation script and an opt-in Documents comparison
+  view for synthetic fixtures, with text, citations, timing and memory.
+
+- Review possible scans in the PDF viewer. Jump to each candidate and see
+  why OCR might help, including pages with just a digital footer. Reprocess
+  earlier imports without manual corrections to get the assessment. This
+  step does not run OCR.
+
+### Changed
+
+- Managed connections default to reading only the default cell. Proposals
+  and hooks require opt-in. Disconnect revokes local grants before removal.
+  HTTP embeddings require explicit loopback approval. OpenAI reviewers
+  are disabled in this development build.
+
+sync-rules: 14
+
 ## [0.7.7-beta.4] - 2026-12-15
 
 ### Added

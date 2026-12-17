@@ -9,9 +9,13 @@ mod docs;
 mod embedding;
 mod grantscli;
 mod hook;
+#[cfg(unix)]
+mod local_source;
 mod mailboxcli;
 mod output;
 mod platform;
+mod profiles;
+mod recovery;
 mod review;
 mod serve;
 mod service;
@@ -104,7 +108,10 @@ impl Cli {
 /// The flags of `engramma setup`.
 #[derive(clap::Args)]
 pub(crate) struct SetupArgs {
-    /// The default answers, without questions (for scripts)
+    /// Enable proposal requests. Existing policies, including off, stay unchanged.
+    #[arg(long)]
+    propose: bool,
+    /// Configure detected assistants without granting implicit read access
     #[arg(long)]
     yes: bool,
     /// Skip the search model
@@ -114,12 +121,35 @@ pub(crate) struct SetupArgs {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Migrate a stopped v1 archive to a NEW --root, saving a separate private backup
+    MigrateArchive {
+        source: PathBuf,
+        #[arg(long)]
+        backup: PathBuf,
+        /// Confirm clients and automatic restarts are stopped. Verify both copies then retire SOURCE.
+        #[arg(long)]
+        apply_and_retire: bool,
+    },
+    /// Preview or restore a stopped offline backup into a NEW --root
+    RecoverArchive {
+        backup: PathBuf,
+        /// Create the isolated copy after reviewing the plan
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Get a private launch file for an existing local agent (no grants)
+    AgentKey {
+        label: String,
+        /// Invalidate the previous key, including running sessions
+        #[arg(long)]
+        rotate: bool,
+    },
     /// Create the data root and the default cell
     Init,
     /// Set up Engramma: your memory, your assistants, the search model
     Setup(SetupArgs),
-    /// Find the MCP clients on this computer and connect them, each with its
-    /// own identity of tool (v0.7.0.1)
+    /// Configure MCP clients. With --yes, name both --client and --cells to
+    /// authorize a new tool in the free preset. Otherwise review requests in Permissions.
     Connect {
         /// Only these clients, by id (comma-separated)
         #[arg(long, value_delimiter = ',')]
@@ -130,6 +160,12 @@ enum Command {
         /// The assistants only read: no proposals
         #[arg(long)]
         no_propose: bool,
+        /// Allow proposals on memory cells, subject to their existing policy
+        #[arg(long, conflicts_with_all=["no_propose","status"])]
+        propose: bool,
+        /// Install the Claude Code hooks (inject note index on session start)
+        #[arg(long, conflicts_with_all=["no_hooks","status"])]
+        hooks: bool,
         /// Only the entries: no hooks in the assistants that have them
         /// (Claude Code)
         #[arg(long)]
@@ -154,6 +190,8 @@ enum Command {
     /// the command: on `UserPromptSubmit` an exit 2 blocks the prompt.
     #[command(hide = true)]
     Hook {
+        #[arg(long)]
+        agent_key: Option<PathBuf>,
         /// The assistant: `claude-code`
         client: Option<String>,
         /// The event: `session-start` or `user-prompt-submit`
@@ -457,6 +495,8 @@ enum Command {
         #[command(subcommand)]
         action: ServiceAction,
     },
+    /// Recover a note trashed by an assistant, using its last active version from history
+    Recover { id: String, version: i64 },
     /// Restore a version
     Restore { id: String, version: i64 },
     /// Import a folder (Engramma export or `--obsidian` vault)
@@ -537,8 +577,23 @@ enum Command {
         #[command(subcommand)]
         action: OauthAction,
     },
+    /// Manage local PDF import permissions and inspect origins (owner only)
+    #[cfg(unix)]
+    LocalSource {
+        #[command(subcommand)]
+        action: local_source::Action,
+    },
     /// Start the MCP server (stdio, or HTTP with --http)
     Mcp {
+        /// Private launch file from connect or agent-key (stdio only)
+        #[arg(long, conflicts_with = "http")]
+        agent_key: Option<PathBuf>,
+        /// Opt into PDF import from an owner-approved source (stdio only)
+        #[arg(long, requires="actor", conflicts_with_all=["http","write"])]
+        import_source: Option<String>,
+        /// Enable versioned note writes on a dedicated local stdio connection
+        #[arg(long, requires="actor", conflicts_with_all=["http","write","import_source"])]
+        direct: bool,
         /// Exposed cells (comma-separated; without this flag no cell is exposed)
         #[arg(long, value_delimiter = ',')]
         cells: Vec<String>,
@@ -703,6 +758,8 @@ enum ConflictsAction {
 /// the owner's alone and no command gives them.
 #[derive(Subcommand)]
 enum GrantsAction {
+    /// Preview or apply a permission profile to a linked local tool
+    Profile(profiles::Plan),
     /// The concessions of this root (the owner sees all), and the open requests
     List {
         /// Only the concessions that touch this cell
@@ -725,7 +782,7 @@ enum GrantsAction {
         /// The cell (`--on`); every cell when left out
         #[arg(long)]
         on: Option<String>,
-        /// read, propose, write, delete (comma-separated)
+        /// read, propose, add, update, importpdf, readonce, trash, createcell, write, delete (comma-separated)
         #[arg(long, value_delimiter = ',')]
         actions: Vec<String>,
         /// When it ends: YYYY-MM-DD, +30d, +12h or never (the default)
@@ -798,7 +855,7 @@ enum GrantsAction {
         actor: String,
         /// The cell
         cell: String,
-        /// The actions to ask about; all six when left out
+        /// The actions to ask about; all when left out
         #[arg(long, value_delimiter = ',')]
         actions: Vec<String>,
     },
@@ -1259,6 +1316,9 @@ pub(crate) fn print_json(v: &serde_json::Value) {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--latin-child")) {
+        return docs::ocr::latin::child();
+    }
     // v0.7.0.1: the client of the updater brought rustls a second provider
     // of cryptography (aws-lc-rs) next to `ring`, the one this binary always
     // spoke — and a rustls with two cannot pick one on its own. `ring` is
@@ -1300,6 +1360,31 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         platform::warn_if_on_windows_drive(&root(cli));
     }
     match &cli.command {
+        Command::MigrateArchive {
+            source,
+            backup,
+            apply_and_retire,
+        } => recovery::migration::run(cli, source, backup, *apply_and_retire),
+        Command::RecoverArchive { backup, apply } => recovery::run(cli, backup, *apply),
+        Command::AgentKey { label, rotate } => {
+            let root = root(cli);
+            if !root.join("grants.db").is_file() {
+                return Err(CliError::usage("unknown agent"));
+            }
+            let reg = engramma_core::GrantRegistry::open(&root).map_err(CliError::from_registry)?;
+            if *rotate {
+                engramma_mcp::credential::revoke(&root, label)
+                    .map_err(|e| CliError::internal(e.to_string()))?;
+            }
+            let path = engramma_mcp::credential::issue(&root, label, &reg)
+                .map_err(|e| CliError::usage(e.to_string()))?;
+            if cli.json {
+                print_json(&serde_json::json!({"agent_key":path}));
+            } else {
+                println!("{}", path.display());
+            }
+            Ok(())
+        }
         Command::Init => {
             let r = init_root(cli)?;
             if cli.json {
@@ -1316,6 +1401,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             client,
             cells,
             no_propose,
+            propose,
+            hooks,
             no_hooks,
             yes,
             dry_run,
@@ -1325,7 +1412,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             &connect::ConnectArgs {
                 client,
                 cells,
-                no_propose: *no_propose,
+                no_propose: *no_propose || !*propose,
+                hooks: *hooks,
                 no_hooks: *no_hooks,
                 yes: *yes,
                 dry_run: *dry_run,
@@ -1334,11 +1422,25 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         ),
         Command::Disconnect { client } => connect::disconnect(cli, client),
         Command::Hook {
+            agent_key,
             client,
             event,
             cells,
         } => {
-            hook::run(cli, client.as_deref(), event.as_deref(), cells);
+            let r = root(cli);
+            let valid = agent_key.as_ref().is_some_and(|key| {
+                r.join("grants.db").is_file()
+                    && engramma_core::GrantRegistry::open(&r).is_ok_and(|reg| {
+                        engramma_mcp::credential::Session::authenticate(
+                            &r,
+                            "claude-code",
+                            key,
+                            &reg,
+                        )
+                        .is_ok()
+                    })
+            });
+            hook::run(cli, client.as_deref(), event.as_deref(), cells, valid);
             Ok(())
         }
         Command::Self_ { action } => match action {
@@ -2015,6 +2117,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             let id = cell.resolve_note_id(id)?;
             run_history(cli, &cell, &id, *diff)
         }
+        Command::Recover { id, version } => {
+            let cell = open_cell(cli)?;
+            let id = cell.resolve_note_id(id)?;
+            cell.recover_trashed(id, *version)?;
+            report_ok(cli, "recovered", &id.to_string());
+            Ok(())
+        }
         Command::Restore { id, version } => {
             let cell = open_cell(cli)?;
             let id = cell.resolve_note_id(id)?;
@@ -2533,7 +2642,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         },
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
+        #[cfg(unix)]
+        Command::LocalSource { action } => local_source::manage(&root(cli), action),
         Command::Mcp {
+            agent_key,
+            import_source,
+            direct,
             cells,
             write,
             actor,
@@ -2552,40 +2666,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "`--write` needs `--actor <name>`: proposals must be attributable",
                 ));
             }
-            // v0.7.0 (tappa 3, decision 4): under «gestisci i permessi» a
-            // server WITHOUT an identity does not start — a preset that
-            // says «I manage the permissions» cannot have a reading door
-            // that is not on the list. Said here, as a usage error, before
-            // the server dies with an internal one
-            if actor.is_none() && http.is_none() {
-                let r = root(cli);
-                if let Ok(key) = engramma_sync::device::DeviceKey::load_or_create(&r) {
-                    let grants = grantscli::open_root_grants(&r, &key)?;
-                    let libero = grants
-                        .registry
-                        .lock()
-                        .map_err(|_| CliError::internal("grants lock poisoned"))?
-                        .set()
-                        .map_err(CliError::from_registry)?
-                        .is_libero_at(
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as u64)
-                                .unwrap_or(0),
-                        );
-                    if !libero {
-                        return Err(CliError::usage(
-                            "this server has no identity: under «gestisci i permessi» every \
-                             tool holds only what the list says — give it one (`--actor <label>`), \
-                             or link it by hand (`engramma grants tool add <label>`)",
-                        ));
-                    }
-                }
-            }
-            // v0.7.0 (tappa 3): `--actor` without `--write` is an IDENTITY for
-            // the reads (and for `memory_grants` / `memory_request_grant`):
-            // the tappa 2 refused it as a usage error; the revisor's
-            // decision 4 of the 2026-12-02 lets it through
             for w in write {
                 if !cells.contains(w) {
                     return Err(CliError::usage(format!(
@@ -2626,9 +2706,27 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     compat.is_some(),
                 );
             }
+            if actor.is_none() {
+                return Err(CliError::usage(
+                    "this server has no identity: use --actor and --agent-key, or run connect",
+                ));
+            }
+            let key = agent_key.as_deref().ok_or_else(|| {
+                CliError::usage("missing --agent-key: run connect or agent-key for this --actor")
+            })?;
             let names: Vec<String> = cells.clone();
             let writable: Vec<String> = write.clone();
-            engramma_mcp::run(root(cli), &names, &writable, actor.as_deref())
+            if *direct {
+                return engramma_mcp::run_direct(root(cli), &names, actor.as_deref(), key)
+                    .map_err(|e| CliError::internal(e.to_string()));
+            }
+            if let Some(id) = import_source {
+                #[cfg(unix)]
+                return local_source::run(root(cli), id, &names, actor.as_deref(), key);
+                #[cfg(not(unix))]
+                return Err(CliError::usage("local import unsupported"));
+            }
+            engramma_mcp::run(root(cli), &names, &writable, actor.as_deref(), key)
                 .map_err(|e| CliError::internal(format!("mcp: {e}")))
         }
     }
@@ -3272,7 +3370,15 @@ fn run_oauth(cli: &Cli, action: &OauthAction) -> Result<(), CliError> {
             // grant becomes a tool with its concession (`leggi` on the
             // cells, `proponi` with the scope, until the grant's absolute
             // expiry); from now on the concession is the authority
-            let tool = grantscli::link_oauth_grant(&root(cli), &grant)?;
+            let tool = match grantscli::link_oauth_grant(&root(cli), &grant) {
+                Ok(tool) => tool,
+                Err(error) => {
+                    store.grant_revoke(Some(&grant.id), now).map_err(|e| {
+                        CliError::internal(format!("{error:?}; OAuth rollback failed: {e}"))
+                    })?;
+                    return Err(error);
+                }
+            };
             if cli.json {
                 print_json(&serde_json::json!({
                     "approved": code,

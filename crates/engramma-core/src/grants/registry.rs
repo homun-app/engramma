@@ -26,13 +26,41 @@ use serde_json::{Value, json};
 use ulid::Ulid;
 
 use super::{
-    Act, ActBody, Action, Followed, GrantsError, Judge, Policy, Set, Subject, Verdict,
-    check_in_itself, derive,
+    Act, ActBody, Action, Followed, GrantsError, Judge, Policy, Set, Verdict, check_in_itself,
+    derive,
 };
 use crate::cell::ops::{self, OpKind};
 
 /// The schema of `grants.db` this binary writes; a NEWER one is refused.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
+
+// A genuine pre-v0.7 cell may bootstrap its first registry. Once a cell
+// has followed grants, a missing registry is data loss, never a new era.
+fn ensure_pre_registry(root: &Path) -> Result<(), GrantsError> {
+    let cells = root.join("cells");
+    let io = |e: std::io::Error| GrantsError::Db(e.to_string());
+    if !cells.try_exists().map_err(io)? {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(cells).map_err(io)? {
+        let path = entry.map_err(io)?.path();
+        if path.extension().is_none_or(|x| x != "sqlite") {
+            continue;
+        }
+        let pristine = path.symlink_metadata().map_err(io)?.is_file()
+            && Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .and_then(|db| db.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM meta WHERE key IN ('grants_era','grants_set','grants_cell','grants_owed'))",
+                    [], |r| r.get::<_,bool>(0)))
+                .unwrap_or(false);
+        if !pristine {
+            return Err(GrantsError::Refused(
+                "missing registry on an existing archive; recover a complete backup".into(),
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// The registry's own HLC node (a fixed, distinct name: the registry is its
 /// own small log, not a cell).
@@ -165,6 +193,45 @@ impl std::fmt::Debug for GrantRegistry {
 }
 
 impl GrantRegistry {
+    /// Match the current binding, not any historical tool with this label.
+    ///
+    /// # Errors
+    /// Propagates registry read failures.
+    pub fn matches_oauth(
+        &self,
+        label: &str,
+        client: &str,
+        grant: &str,
+    ) -> Result<bool, GrantsError> {
+        let set = self.set()?;
+        let actor = format!("{}{label}", super::MCP_PREFIX);
+        let Some(binding) = set.tool_of(&actor, u64::MAX) else {
+            return Ok(false);
+        };
+        Ok(self.tool_row(&binding.tool)?.is_some_and(|row| {
+            row.source == "oauth"
+                && row.client.as_deref() == Some(client)
+                && row.oauth_grant.as_deref() == Some(grant)
+        }))
+    }
+
+    /// A local process must never inherit an OAuth or remote binding by name.
+    ///
+    /// # Errors
+    /// Refuses a binding without a matching local stdio or manual identity.
+    pub fn has_local_actor(&self, actor: &str) -> Result<bool, GrantsError> {
+        let set = self.set()?;
+        let Some(binding) = set.tool_of(actor, u64::MAX) else {
+            return Ok(false);
+        };
+        if self.tool_row(&binding.tool)?.is_some_and(|row| {
+            row.client.is_none() && matches!(row.source.as_str(), "stdio" | "manual")
+        }) {
+            return Ok(true);
+        }
+        Err(GrantsError::Refused(format!("{actor} is not a local tool")))
+    }
+
     /// Open (or create) the registry of a data-root, on the system clock.
     ///
     /// # Errors
@@ -187,8 +254,23 @@ impl GrantRegistry {
         root: &Path,
         now: impl Fn() -> u64 + Send + Sync + 'static,
     ) -> Result<Self, GrantsError> {
+        if root
+            .join(".migration-pending")
+            .try_exists()
+            .map_err(|e| GrantsError::Db(e.to_string()))?
+        {
+            return Err(GrantsError::Refused(
+                "migration incomplete; keep clients stopped and verify source status".into(),
+            ));
+        }
         std::fs::create_dir_all(root).map_err(|e| GrantsError::Db(e.to_string()))?;
         let path = root.join("grants.db");
+        if !path
+            .try_exists()
+            .map_err(|e| GrantsError::Db(e.to_string()))?
+        {
+            ensure_pre_registry(root)?;
+        }
         let mut conn = Connection::open(&path).map_err(|e| GrantsError::Db(e.to_string()))?;
         // several handles may share one grants.db: a write waits, not fails
         conn.busy_timeout(std::time::Duration::from_secs(5))
@@ -230,6 +312,7 @@ impl GrantRegistry {
                 )
                 .map_err(|e| GrantsError::Db(e.to_string()))?;
             if !has_schema {
+                ensure_pre_registry(root)?;
                 tx.execute_batch(SCHEMA)
                     .map_err(|e| GrantsError::Db(e.to_string()))?;
                 tx.execute(
@@ -242,24 +325,110 @@ impl GrantRegistry {
         }
         let found: Option<i64> = conn
             .query_row(
-                "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'schema_version'",
+                "SELECT CASE WHEN value=CAST(CAST(value AS INTEGER) AS TEXT) THEN CAST(value AS INTEGER) ELSE 0 END FROM meta WHERE key = 'schema_version'",
                 [],
                 |r| r.get(0),
             )
             .optional()
             .map_err(|e| GrantsError::Db(e.to_string()))?;
         let found = found.unwrap_or(0);
+        if found == 2147483647 {
+            return Err(GrantsError::Refused(
+                "archive retired; use the verified new root".into(),
+            ));
+        }
         if found > SCHEMA_VERSION {
             return Err(GrantsError::SchemaTooNew {
                 found,
                 supported: SCHEMA_VERSION,
             });
         }
+        if found != SCHEMA_VERSION {
+            return Err(GrantsError::Refused(
+                "legacy or invalid registry; close clients and use migrate-archive".into(),
+            ));
+        }
         Ok(Self {
             conn,
             path,
             now: Box::new(now),
         })
+    }
+
+    /// Retire a stopped v1 registry only after the caller has verified both
+    /// copies. Recheck the exact input under the SQLite exclusive lock.
+    ///
+    /// # Errors
+    /// Any mismatch, lock, verification or signing failure aborts the transaction.
+    pub fn retire_legacy(
+        root: &Path,
+        expected_hash: &str,
+        signer: &dyn ops::Signer,
+        check: impl FnOnce() -> Result<(), GrantsError>,
+    ) -> Result<(), GrantsError> {
+        let path = root.join("grants.db");
+        let db = |e: rusqlite::Error| GrantsError::Db(e.to_string());
+        // Keep this descriptor open until after COMMIT. Closing another fd
+        // for the same inode could release SQLite's POSIX locks.
+        let mut reader = std::fs::File::open(&path).map_err(|e| GrantsError::Db(e.to_string()))?;
+        let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(db)?;
+        let registry = Self {
+            conn,
+            path,
+            now: Box::new(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64
+            }),
+        };
+        let tx =
+            rusqlite::Transaction::new_unchecked(&registry.conn, TransactionBehavior::Exclusive)
+                .map_err(db)?;
+        let mut hash = blake3::Hasher::new();
+        std::io::copy(&mut reader, &mut hash).map_err(|e| GrantsError::Db(e.to_string()))?;
+        if hash.finalize().to_hex().as_str() != expected_hash {
+            return Err(GrantsError::Refused("source registry changed".into()));
+        }
+        registry.verify_chain()?;
+        let set = registry.set()?;
+        let subjects: std::collections::BTreeSet<_> =
+            set.grants.iter().map(|g| g.subject.wire()).collect();
+        let mut changes: Vec<_> = subjects
+            .into_iter()
+            .map(|subject| ActBody::Revoca {
+                subject,
+                cell: None,
+                grant: None,
+                note: "offline retirement".into(),
+            })
+            .collect();
+        changes.extend(
+            set.asks
+                .iter()
+                .filter(|q| q.closed.is_none())
+                .map(|q| ActBody::Nega {
+                    grant: q.id.clone(),
+                    note: "offline retirement".into(),
+                }),
+        );
+        check()?;
+        registry.append_bodies(changes, signer)?;
+        registry.verify_chain()?;
+        if tx
+            .execute(
+                "UPDATE meta SET value='2147483647' WHERE key='schema_version' AND value='1'",
+                [],
+            )
+            .map_err(db)?
+            != 1
+        {
+            return Err(GrantsError::Refused("expected registry v1".into()));
+        }
+        tx.execute("INSERT INTO meta VALUES ('retired','1')", [])
+            .map_err(db)?;
+        tx.commit().map_err(db)
     }
 
     /// The file (the surfaces stat it to know whether the set moved).
@@ -407,6 +576,16 @@ impl GrantRegistry {
         Policy::build(&self.acts()?).map(Arc::new)
     }
 
+    /// Serialize a short local commit with grant changes from other processes.
+    /// The callback must use a separate read handle for the cell judge.
+    pub fn with_stable_policy<T>(&self, f: impl FnOnce(&Policy) -> T) -> Result<T, GrantsError> {
+        let _guard =
+            rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+                .map_err(|e| GrantsError::Db(e.to_string()))?;
+        let policy = self.policy()?;
+        Ok(f(&policy))
+    }
+
     /// The first act of a root: the basic concession of «personale libero»,
     /// which opens the era. `Ok(None)` when the registry already holds
     /// something. Everything written before it derives as it always did.
@@ -455,58 +634,109 @@ impl GrantRegistry {
     /// # Errors
     /// [`GrantsError::Refused`] when the gate refuses it;
     /// [`GrantsError::Db`] on SQL failure.
-    pub fn append(
+    pub fn append(&mut self, body: ActBody, signer: &dyn ops::Signer) -> Result<Act, GrantsError> {
+        self.append_batch(None, vec![body], signer)?
+            .pop()
+            .ok_or_else(|| GrantsError::Db("missing grant act".into()))
+    }
+
+    /// Commit a consent decision as one unit. A stale plan cannot overwrite
+    /// a revocation made while the client was configuring itself.
+    ///
+    /// # Errors
+    /// As append, or refused if the registry has changed since review.
+    pub fn append_batch(
         &mut self,
-        mut body: ActBody,
+        expected: Option<&str>,
+        bodies: Vec<ActBody>,
         signer: &dyn ops::Signer,
-    ) -> Result<Act, GrantsError> {
-        if let ActBody::Concedi {
-            subject,
-            cell,
-            seen,
-            ..
-        } = &mut body
-        {
-            let mut ids: Vec<String> = self
-                .acts()?
-                .into_iter()
-                .filter(|a| a.body.kind().is_a_grant_act() && same_key(a, subject, cell.as_deref()))
-                .map(|a| a.id)
-                .collect();
-            ids.sort();
-            *seen = ids;
-        }
-        check_in_itself(&body)?;
-        self.set()?.check_against(&body)?;
-        let id = crate::id::new_ulid()
-            .map_err(|e| GrantsError::Db(e.to_string()))?
-            .to_string();
-        let hlc = self.tick();
-        let by = signer.device_id();
-        let content = content_of(&id, &hlc, &by, &body);
-        let act = Act {
-            id,
-            hlc,
-            body,
-            by,
-            sig: signer.sign(content.as_bytes()),
-        };
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+    ) -> Result<Vec<Act>, GrantsError> {
+        self.review_batch(expected, bodies, signer, true, |_| Ok(()))
+    }
+
+    /// Check the final effective rights inside the writer transaction.
+    /// A preview runs the same checks and rolls back.
+    ///
+    /// # Errors
+    /// As append_batch, including any refusal returned by the validator.
+    pub fn review_batch(
+        &mut self,
+        expected: Option<&str>,
+        bodies: Vec<ActBody>,
+        signer: &dyn ops::Signer,
+        apply: bool,
+        validate: impl FnOnce(&Self) -> Result<(), GrantsError>,
+    ) -> Result<Vec<Act>, GrantsError> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(|e| GrantsError::Db(e.to_string()))?;
-        Self::append_in(&tx, &act)?;
-        tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
-        Ok(act)
+        if let Some(expected) = expected
+            && self.fingerprint()? != expected
+        {
+            return Err(GrantsError::Refused(
+                "permissions changed during configuration, review them again".into(),
+            ));
+        }
+        let acts = self.append_bodies(bodies, signer)?;
+        validate(self)?;
+        if apply {
+            tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
+        }
+        Ok(acts)
+    }
+
+    // Called only inside an immediate transaction on self.conn.
+    fn append_bodies(
+        &self,
+        bodies: Vec<ActBody>,
+        signer: &dyn ops::Signer,
+    ) -> Result<Vec<Act>, GrantsError> {
+        let mut acts = Vec::with_capacity(bodies.len());
+        for mut body in bodies {
+            if let ActBody::Concedi {
+                subject,
+                cell,
+                seen,
+                ..
+            } = &mut body
+            {
+                let mut ids: Vec<String> = self
+                    .acts()?
+                    .into_iter()
+                    .filter(|a| {
+                        a.body.kind().is_a_grant_act() && same_key(a, subject, cell.as_deref())
+                    })
+                    .map(|a| a.id)
+                    .collect();
+                ids.sort();
+                *seen = ids;
+            }
+            check_in_itself(&body)?;
+            self.set()?.check_against(&body)?;
+            let id = crate::id::new_ulid()
+                .map_err(|e| GrantsError::Db(e.to_string()))?
+                .to_string();
+            let hlc = self.tick();
+            let by = signer.device_id();
+            let content = content_of(&id, &hlc, &by, &body);
+            let act = Act {
+                id,
+                hlc,
+                body,
+                by,
+                sig: signer.sign(content.as_bytes()),
+            };
+            Self::append_in(&self.conn, &act)?;
+            acts.push(act);
+        }
+        Ok(acts)
     }
 
     /// Link a tool — its identity is a key pair, generated here — and write
     /// its `collega`. The label finds the tool again: a second link under
     /// the same label is the SAME tool (the stdio server restarted, the
     /// OAuth grant of the same client re-approved — the renewal is a
-    /// concession, not a new identity). Another client under a label whose
-    /// tool still holds concessions is refused; one whose tool holds
-    /// nothing takes the label over.
+    /// concession, not a new identity). Another client must use a distinct label,
+    /// even if a session with the old label currently holds nothing.
     ///
     /// # Errors
     /// [`GrantsError::Refused`] when the label is taken; as
@@ -519,25 +749,25 @@ impl GrantRegistry {
         oauth_grant: Option<&str>,
         signer: &dyn ops::Signer,
     ) -> Result<ToolKey, GrantsError> {
+        // Serialize the lookup and binding across independent processes.
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(|e| GrantsError::Db(e.to_string()))?;
         let actor = format!("{}{label}", super::MCP_PREFIX);
         let set = self.set()?;
         let now = set.last_ms.unwrap_or(0);
-        let bound = set
-            .tool_of(&actor, now)
-            .and_then(|b| self.tool(&b.tool).ok().flatten())
-            .map(|key| {
-                let client = self.tool_row(&key.id).ok().flatten().and_then(|r| r.client);
-                (key, client)
-            });
-        let existing = match (&bound, client) {
-            // the same client, the same label: the same tool
-            (Some((key, Some(c))), Some(want)) if c == want => Some(key.clone()),
-            // no client said (stdio, manual): the label's tool is the tool
-            (Some((key, _)), None) => Some(key.clone()),
-            _ => None,
-        };
-        if let Some(existing) = existing {
-            if let (Some(client), oauth_grant) = (client, oauth_grant) {
+        if let Some(binding) = set.tool_of(&actor, now) {
+            let row = self.tool_row(&binding.tool)?.ok_or_else(|| {
+                GrantsError::Refused(format!("the label `{label}` has no local tool"))
+            })?;
+            if row.client.as_deref() != client || (row.source == "oauth") != client.is_some() {
+                return Err(GrantsError::Refused(format!(
+                    "the label `{label}` is bound to another tool; use a different label"
+                )));
+            }
+            let existing = self
+                .tool(&binding.tool)?
+                .ok_or_else(|| GrantsError::Refused(format!("missing key for `{label}`")))?;
+            if let Some(client) = client {
                 self.conn
                     .execute(
                         "UPDATE tools SET oauth_grant = ?2, client = ?3 WHERE id = ?1",
@@ -545,29 +775,8 @@ impl GrantRegistry {
                     )
                     .map_err(|e| GrantsError::Db(e.to_string()))?;
             }
+            tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
             return Ok(ToolKey { actor, ..existing });
-        }
-        // another client wants a label whose tool still holds something
-        if let Some((key, _)) = &bound {
-            let holds = !set
-                .in_force_at(
-                    &Subject::Tool(
-                        key.id
-                            .strip_prefix(super::TOOL_PREFIX)
-                            .unwrap_or("")
-                            .to_string(),
-                    ),
-                    None,
-                    now,
-                )
-                .is_empty();
-            if holds {
-                return Err(GrantsError::Refused(format!(
-                    "the label `{label}` is bound to another tool that still holds concessions: \
-                     revoke that tool (`engramma grants revoke <id>`) before linking a new one \
-                     under the same label"
-                )));
-            }
         }
         let key = new_tool_key(label, source)?;
         let created = self.tick();
@@ -586,16 +795,17 @@ impl GrantRegistry {
                 ],
             )
             .map_err(|e| GrantsError::Db(e.to_string()))?;
-        self.append(
-            ActBody::Collega {
+        self.append_bodies(
+            vec![ActBody::Collega {
                 tool: key.id.clone(),
                 actor: actor.clone(),
                 label: label.to_string(),
                 source: source.to_string(),
                 oauth_grant: oauth_grant.map(str::to_string),
-            },
+            }],
             signer,
         )?;
+        tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
         Ok(ToolKey { actor, ..key })
     }
 

@@ -108,6 +108,14 @@ fn windows_folders(out: &str) -> Option<(String, String)> {
 
 impl Machine {
     pub fn from_env() -> Self {
+        Self {
+            windows: WindowsSide::from_env(),
+            ..Self::local_files()
+        }
+    }
+
+    /// Reading permissions must not run WSL helpers or client programs.
+    pub(super) fn local_files() -> Self {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|h| !h.as_os_str().is_empty());
@@ -127,7 +135,7 @@ impl Machine {
             config,
             copilot,
             path,
-            windows: WindowsSide::from_env(),
+            windows: None,
         }
     }
 

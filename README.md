@@ -88,10 +88,11 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
 
 ## Status — a developer preview
 
-**Version `0.7.7-beta.4`.** A developer preview of the CLI, the MCP
-server and the app. The engine is stable enough to trust with real notes: the
-[data promise](#the-data-promise) is written down line by line, each line
-with the test that proves it.
+**Version `0.8.0-beta.1` is a local release candidate.** Test it with a
+separate archive and synthetic data. Keep sync and external connections
+off. An existing v1 grants registry requires [offline migration](docs/mcp.md)
+with clients and automatic restarts stopped. Updating the binary alone
+does not migrate your archive. Never mix versions on the same memory.
 
 Not stable yet: the CLI's command surface may still move, the Node.js
 binding tracks its consumer's needs ([`docs/node.md`](docs/node.md)), and
@@ -100,6 +101,9 @@ nothing is lost). The roadmap is in [`docs/DESIGN.md`](docs/DESIGN.md) § 12.
 
 ## Quick start
 
+The short installer targets the published release. The versioned commands
+below apply only once the candidate appears on the releases page.
+
 One line (macOS Apple Silicon, Linux arm64/x86_64):
 
 ```sh
@@ -107,8 +111,8 @@ curl -LsSf https://homun.app/engramma/install.sh | sh
 ```
 
 It installs the `engramma` binary, then runs `engramma setup`: it finds your
-assistants, creates your memory in `~/.engramma`, connects every one, and
-downloads the search model (once, ~420 MB).
+assistants and helps set up your memory in `~/.engramma`. Review the
+connections and optional search model download (~420 MB).
 
 If the shell says `command not found`, open a new terminal: the installer
 adds `~/.cargo/bin` to your `PATH` for the shells that start after it (or
@@ -120,13 +124,12 @@ that downloads the versioned release installer, runs it, then starts
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.1/engramma-cli-installer.sh | sh
 engramma setup
 ```
 
-That is all. Your assistants now read your memory and propose what is worth
-keeping; you decide with `engramma proposals` or on the local page
-`engramma review`. The sections below say what each step does.
+Check Permissions before using an assistant. Reading and proposing
+require separate permissions. See [local access](docs/mcp.md).
 
 ## Install
 
@@ -134,7 +137,7 @@ keeping; you decide with `engramma proposals` or on the local page
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.1/engramma-cli-installer.sh | sh
 ```
 
 This command installs **only** the `engramma` binary; run `engramma setup`
@@ -162,7 +165,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.7.8 is out (you have 0.7.7-beta.4) — run: engramma self update
+engramma 0.8.1 is out (you have 0.8.0-beta.1) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
@@ -243,39 +246,19 @@ When there is no data root yet, it creates it, as `engramma init` would.
 Inside WSL it also reaches the apps installed on Windows, whose entry
 starts Engramma inside WSL ([docs/windows.md](docs/windows.md)).
 
-A real run, without a terminal (`--yes` answers the question):
-
-```console
-$ engramma connect --yes
-The data root ~/.engramma was not there: created it as `engramma init` does.
-Found 3 assistants on this computer:
-✓ Claude Desktop  ~/Library/Application Support/Claude/claude_desktop_config.json · restart Claude Desktop
-✓ Cursor          ~/.cursor/mcp.json
-✓ Gemini CLI      ~/.gemini/settings.json (backup: ~/.gemini/settings.json.bak)
-Connected 3 · 0 already up to date
-default takes proposals now (policy write: propose) — every proposal waits for you; `engramma policy set write=off` closes it.
-```
-
-**What a connected assistant may do.** Each client gets an identity of its
-own (`mcp:cursor`, `mcp:claude-code`, …) that may **read** the memory and
-**propose** notes — never write. A proposal waits for your decision; nothing
-it proposes reaches a search until you accept it.
-
-**The memory's policy.** A memory decides whether it takes proposals at
-all (`engramma policy show`). On a memory that `connect` creates, it opens
-proposals for you, as shown above. On a memory you already had, the policy
-stays yours: `connect` asks on a terminal, and with `--yes` it only says the
-command:
+With no terminal, `connect --yes` and `setup --yes` leave new requests
+for you to review in Permissions. To approve a new reader explicitly
+under the free preset, name both the client and the cells.
 
 ```sh
-engramma policy set write=propose      # take proposals (each waits for you)
-engramma policy set write=off          # refuse them
+engramma connect --client cursor --cells default --yes
 ```
 
-> **Installed `0.7.0-beta.4` or earlier?** There `connect` never opens
-> proposals, and the command it suggests (`policy set default
-> write=propose`) is wrong: run `engramma policy set write=propose` once,
-> or `engramma self update` and connect again.
+The managed preset still requires a separate approval. Use `--propose`
+to request proposals as well. The cell policy controls how proposals
+are processed. Use `engramma policy show` to check it. Agents can only
+add or update notes directly with the corresponding permissions and a
+dedicated connection. See [agent permissions](docs/mcp.md).
 
 **Decide what was proposed:**
 
@@ -300,8 +283,13 @@ client's entry and revokes what it held.
 name**:
 
 ```sh
-claude mcp add engramma -- /absolute/path/to/engramma mcp --cells default --write default --actor claude-code
+engramma grants tool add reader
+engramma grants profile consultation --tool reader --on default --apply
+engramma mcp --cells default --actor reader --agent-key "$(engramma agent-key reader)"
 ```
+
+Each local agent needs its own credential. Old entries without a key
+must be updated. See [local access and offline recovery](docs/mcp.md).
 
 Five read tools — `memory_search`, `memory_get`, `memory_neighbors`,
 `memory_tags`, `memory_timeline` — and, with `--write`, `memory_propose`.

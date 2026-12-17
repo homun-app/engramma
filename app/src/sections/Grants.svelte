@@ -47,6 +47,9 @@
 <script lang="ts">
   import { holderOf, subjectInBrief, titled } from '../lib/holder';
   import { onDestroy, onMount, tick } from 'svelte';
+  import SessionAccess from '../components/SessionAccess.svelte';
+  import PermissionProfile from '../components/PermissionProfile.svelte';
+  import { nextReview, quarter, scheduleReview } from '../lib/permissionReview';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
   import { apiPath, paths, type Body } from '../api/paths';
@@ -107,7 +110,11 @@
     );
   }
 
-  onMount(() => void readView());
+  let reminders = $state(false);
+  onMount(() => {
+    reminders = nextReview() !== null;
+    void readView();
+  });
 
   /** The preset in words, when the page knows it; one it does not is shown as it came. */
   const preset = $derived(view !== null && Object.hasOwn(PRESET, view.preset) ? PRESET[view.preset]! : null);
@@ -305,6 +312,14 @@
   function untilInWords(until: string | null | undefined): string {
     return until ? t('grants.until', { when: momentInWords(until) }) : t('grants.forever');
   }
+  function profileOf(grants: Out['GrantOut'][]): string {
+    if (!grants.length) return t('profile.deny');
+    const names = new Set(grants.map(g => /^b12 (consultation|collaborative|autonomous) (base|except) /.exec(g.note)?.[1]));
+    const [base] = names;
+    if (names.size !== 1 || !base) return t('access.custom');
+    const name = t(`access.${base as 'consultation' | 'collaborative' | 'autonomous'}`);
+    return grants.some(g => g.note.includes(' except ')) ? name + ' · ' + t('access.exceptions') : name;
+  }
 </script>
 
 <h1 tabindex="-1" bind:this={title}>{t(`nav.${section.id}`)}</h1>
@@ -317,6 +332,7 @@
 <Failed title={t('grants.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
 
 {#if read.shown && view}
+  <label><input type="checkbox" checked={reminders} onchange={(e) => reminders = scheduleReview(e.currentTarget.checked ? quarter : null) !== null} /> {t('profile.reminders')}</label>
   <p class="preset">
     {t('grants.preset')}
     {#if preset !== null}<b>{t(preset.name)}</b>{:else}<span lang="en" dir="auto">{view.preset}</span>{/if}
@@ -434,6 +450,66 @@
           </li>
         {/each}
       </ul>
+    {/if}
+  </section>
+
+  <!-- Local identities before the individual grants -->
+  <section class="part" aria-labelledby="grants-tools">
+    <h2 id="grants-tools">{t('grants.tools.list')}</h2>
+    {#if view.tools.length > 0}
+      {#if view.tools.some(tool => tool.actor && tool.source !== 'oauth')}
+        <div class="acts">
+          <button type="button" class="button-quiet" onclick={() => void readView()} disabled={busy.length > 0}>{t('access.refresh')}</button>
+          <span class="muted">{view.access && !read.failed ? t('access.checked', { when: momentInWords(new Date(view.access.checked).toISOString()) }) : t('access.unavailable')}</span>
+        </div>
+        {#if view.access?.incomplete}<p class="muted">{t('access.incomplete')}</p>{/if}
+      {/if}
+      <ul class="rows" aria-labelledby="grants-tools">
+        {#each view.tools as tool (tool.id)}
+          {@const agent = view.access?.agents.find(a => a.tool === tool.id)}
+          {@const grants = view.grants.filter(g => g.subject === tool.id && g.in_force)}
+          {@const profile = profileOf(grants)}
+          <li class="row">
+            <p class="who">
+              <span class="sr-only">{t('grants.tool.label')}</span>
+              <b dir="auto">{titled(tool.label) || tool.label}</b>
+              <code class="subject" dir="auto" title={tool.id}>{view.tools.some(other => other.id !== tool.id && subjectInBrief(other.id) === subjectInBrief(tool.id)) ? tool.id : subjectInBrief(tool.id)}</code>
+              {#if agent}<span class="muted">{profile}</span>{/if}
+            </p>
+            <details>
+              <summary>{t('access.identity')}</summary>
+              <code dir="auto">{tool.id}</code>
+              <dl class="facts">
+              <div>
+                <dt>{t('grants.tool.actor')}</dt>
+                <dd>
+                  {#if tool.actor}<code dir="auto">{tool.actor}</code>{:else}{t('grants.tool.unbound')}{/if}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('grants.tool.source')}</dt>
+                <dd><span lang="en" dir="auto">{tool.source}</span></dd>
+              </div>
+              </dl>
+            </details>
+            {#if agent && view.access && !read.failed}
+              <SessionAccess {agent} checked={view.access.checked} />
+            {/if}
+            {#if tool.actor && tool.source !== 'oauth'}
+              <div class="acts">
+                <PermissionProfile {tool} refresh={readView} />
+                {#if grants[0]}
+                  <button type="button" class="button-quiet" onclick={() => rows[grants[0]!.id]?.focus()}>{t('access.revoke')}</button>
+                {/if}
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else if read.answered}
+      <div class="empty">
+        <p>{t('grants.tools.empty')}</p>
+      </div>
     {/if}
   </section>
 
@@ -592,42 +668,13 @@
     {/if}
   </section>
 
-  <!-- the tools: read-only -->
-  <section class="part" aria-labelledby="grants-tools">
-    <h2 id="grants-tools">{t('grants.tools.list')}</h2>
-    {#if view.tools.length > 0}
-      <ul class="rows" aria-labelledby="grants-tools">
-        {#each view.tools as tool (tool.id)}
-          <li class="row">
-            <p class="who">
-              <span class="sr-only">{t('grants.tool.label')}</span>
-              <b dir="auto">{titled(tool.label) || tool.label}</b>
-              <code class="subject" dir="auto" title={tool.id}>{subjectInBrief(tool.id)}</code>
-            </p>
-            <dl class="facts">
-              <div>
-                <dt>{t('grants.tool.actor')}</dt>
-                <dd>
-                  {#if tool.actor}<code dir="auto">{tool.actor}</code>{:else}{t('grants.tool.unbound')}{/if}
-                </dd>
-              </div>
-              <div>
-                <dt>{t('grants.tool.source')}</dt>
-                <dd><span lang="en" dir="auto">{tool.source}</span></dd>
-              </div>
-            </dl>
-          </li>
-        {/each}
-      </ul>
-    {:else if read.answered}
-      <div class="empty">
-        <p>{t('grants.tools.empty')}</p>
-      </div>
-    {/if}
-  </section>
+
 {/if}
 
 <style>
+  details { max-width:100%; overflow-wrap:anywhere; }
+  summary { cursor:pointer; color:var(--link); }
+  .row:focus { outline:2px solid var(--blue); scroll-margin:60px; }
   /* the preset, in a word — and what it means */
   .preset {
     margin: 0;

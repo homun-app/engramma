@@ -349,11 +349,11 @@ mod tests {
             );
             assert!(path.starts_with("/api/v1/"), "{path}: under the API");
             let is_write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
-            let is_docs_route = path.contains("/documents");
+            let is_docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
             assert_eq!(
                 matches!(class, Class::Person),
-                is_write || is_docs_route,
-                "{method} {path}: writes and document routes are the person's alone, other reads are not"
+                is_write || is_docs_route || *path == "/api/v1/grants",
+                "{method} {path}: check the person-only routes including the local inspection"
             );
         }
         assert_eq!(
@@ -361,8 +361,8 @@ mod tests {
                 .iter()
                 .filter(|(_, _, class)| matches!(class, Class::Person))
                 .count(),
-            18,
-            "the nine memory/grants writes plus the nine document routes"
+            24,
+            "ten writes, eleven document routes, two OCR routes and the local inspection"
         );
         assert_eq!(
             Class::Person.as_str(),

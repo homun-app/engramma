@@ -3,7 +3,7 @@
   "info": {
     "title": "Engramma — the local API of the app",
     "description": "The local JSON API of `engramma serve`, for the app. It listens on the loopback only — `http://127.0.0.1:<port>`, or `http://[::1]:<port>` — and this document is served from there: nothing leaves the computer.\n\n**The way in.** `engramma app` prints an entry URL, `GET /enter?token=<64 hex characters>`, good ONCE: opened, it becomes the session cookie `engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent on to a clean address. `POST /mint`, with the `mint_secret` of `serve.json` as the bearer, hands `engramma app` a fresh one. Without the cookie every `/api/…` request is 401 `UNAUTHORIZED`, an unknown path included: nobody hears of this memory before being in.\n\n**A write** — anything but `GET`, `HEAD` and `OPTIONS` — carries three things, or it is 403 `FORBIDDEN`: the request's own `Origin` (`http://` and the very `Host` it was sent to), the `csrf` of `GET /api/v1/session` repeated in the header `X-Engramma-CSRF`, and `Content-Type: application/json`. Every body refuses a key that is not one of its own: 400 `BAD_REQUEST`, and nothing is read or written. A `Host` that is not this server's own loopback address is 403 on every route, a read included. A route that exists, called with a method it does not take, is 405 with the code `NOT_FOUND`.\n\n**One shape for every error:** `{\"error\":{\"code\":<CODE>,\"message\":<English>}}`. The codes: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `ENGINE` (the server could not answer) — and the engine's own on the writes: `NOTE_PURGED`, `STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`. The message says what, in English.\n\n**Who a route is for** is the tag of its operation. `person`: only the person — deciding a proposal, restoring a note, cancelling decisions, the concessions and their requests, the policy of the cell — never asked of a tool. Who signs: the decision, the restore, the single revert and the policy are signed `user@app`; the four acts of the grants are signed by the device; the bulk revert is signed `user@bulk-revert`. `person-or-tool`: a read. Today it is behind the person's session like everything under `/api/v1`; from v0.7.1-b the tools share these routes, each request with the signature of its own key (RFC 9421). `session`: the way in and the mint, outside the API and behind no session of the person's.\n\n**Ids** are ULIDs, **dates** RFC 3339 in UTC, a **day** `YYYY-MM-DD`. The cell of every path under `/api/v1/cells/{cell}` is the primary cell this server serves (`--cell`) or any documents cell of the root: any other name is 404. One server, one data root.",
-    "version": "0.7.7-beta.4"
+    "version": "0.8.0-beta.1"
   },
   "paths": {
     "/api/v1/asks/{id}/approve": {
@@ -1106,6 +1106,206 @@
           },
           "409": {
             "description": "`NOTE_PURGED`: the document was forgotten and cannot be renamed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cells/{cell}/documents/{id}/ocr": {
+      "put": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Index one reviewed OCR page without replacing native text",
+        "operationId": "ocr_accept",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OcrPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Index one reviewed OCR page without replacing native text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSummaryOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid page, unavailable engine or duplicate OCR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Recognize a scanned PDF page or selected PDF region locally without saving",
+        "operationId": "ocr_preview",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Document id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OcrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Recognize a scanned PDF page or selected PDF region locally without saving",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OcrPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid page, unavailable engine or duplicate OCR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown document",
             "content": {
               "application/json": {
                 "schema": {
@@ -2884,10 +3084,10 @@
     "/api/v1/grants": {
       "get": {
         "tags": [
-          "person-or-tool"
+          "person"
         ],
         "summary": "The concessions with their expiry, the open requests and the tools linked",
-        "description": "The view of `grants list` and of `grants tools`: `{ preset, grants, queue, tools }`, each row as the CLI writes it with `--json`. On a root of before the v0.7.0 the registry is born on this read.",
+        "description": "The grants view with an optional local stdio inspection for the person. On a root of before the v0.7.0 the registry is born on this read.",
         "operationId": "grants",
         "responses": {
           "200": {
@@ -2912,6 +3112,78 @@
           },
           "403": {
             "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/grants/profile": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Preview or apply a local tool profile",
+        "operationId": "profile",
+        "requestBody": {
+          "description": "Review token omitted for preview.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Profile result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or stale plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3136,6 +3408,159 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ModelsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ocr": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Check or manage optional OCR components",
+        "operationId": "ocr_manage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OcrSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Check or manage optional OCR components",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OcrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Component unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ocr/assets/{file}": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Read a verified local Fast component",
+        "operationId": "ocr_asset",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "description": "Pinned worker or language file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read a verified local Fast component",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              },
+              "text/javascript": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Component unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
                 }
               }
             }
@@ -3590,6 +4015,35 @@
         },
         "additionalProperties": false
       },
+      "AgentAccess": {
+        "type": "object",
+        "required": [
+          "tool",
+          "saved",
+          "sessions",
+          "unverified"
+        ],
+        "properties": {
+          "saved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedLaunch"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservedLaunch"
+            }
+          },
+          "tool": {
+            "type": "string"
+          },
+          "unverified": {
+            "type": "boolean"
+          }
+        }
+      },
       "AllowSupersedeOut": {
         "type": "string",
         "description": "Which notes an automatic supersede may close: `none`, the person\ndecides every correction; `inferred`, only the notes that are not\n`stated` by a person; `any`.",
@@ -3856,6 +4310,38 @@
           "version": {
             "type": "string",
             "description": "The version of the binary."
+          }
+        }
+      },
+      "CellAccess": {
+        "type": "object",
+        "required": [
+          "cell",
+          "registry",
+          "actions",
+          "limits"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cell": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "registry": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -4176,6 +4662,7 @@
           "size",
           "passages",
           "pages_without_text",
+          "page_kinds",
           "reader",
           "added_from",
           "duplicate"
@@ -4211,6 +4698,13 @@
           },
           "mime": {
             "type": "string"
+          },
+          "page_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable."
           },
           "pages": {
             "type": [
@@ -4361,6 +4855,7 @@
           "reader",
           "added_from",
           "pages_without_text",
+          "page_kinds",
           "original_present"
         ],
         "properties": {
@@ -4395,6 +4890,13 @@
             "type": "boolean",
             "description": "Whether the original blob is stored on this device."
           },
+          "page_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable."
+          },
           "pages": {
             "type": [
               "integer",
@@ -4410,7 +4912,7 @@
               "format": "int32",
               "minimum": 0
             },
-            "description": "1-based page numbers without a text layer (waiting for OCR in stage 2)."
+            "description": "1-based page numbers without a text layer."
           },
           "passages": {
             "type": "integer",
@@ -4568,6 +5070,17 @@
           "tools"
         ],
         "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Inspection",
+                "description": "Person-only local inspection. Never included in CLI output."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "grants": {
             "type": "array",
             "items": {
@@ -4594,6 +5107,15 @@
             "description": "The tools linked to the root, each as `grants tools --json` writes it."
           }
         }
+      },
+      "GridSource": {
+        "type": "string",
+        "enum": [
+          "lines",
+          "slanet",
+          "aligned",
+          "sparse"
+        ]
       },
       "GroupOut": {
         "type": "object",
@@ -4669,6 +5191,30 @@
           }
         }
       },
+      "Inspection": {
+        "type": "object",
+        "required": [
+          "checked",
+          "incomplete",
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentAccess"
+            }
+          },
+          "checked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "incomplete": {
+            "type": "boolean"
+          }
+        }
+      },
       "Installed": {
         "type": "object",
         "description": "What is installed.",
@@ -4735,6 +5281,37 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "LaunchSettings": {
+        "type": "object",
+        "required": [
+          "cells",
+          "write",
+          "direct"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "direct": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -5096,6 +5673,296 @@
             "items": {
               "$ref": "#/components/schemas/NoteOut"
             }
+          }
+        }
+      },
+      "ObservedLaunch": {
+        "type": "object",
+        "required": [
+          "instance",
+          "started",
+          "version",
+          "settings",
+          "matches_saved",
+          "available",
+          "create",
+          "wildcard_create"
+        ],
+        "properties": {
+          "available": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CellAccess"
+            }
+          },
+          "create": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "instance": {
+            "type": "string"
+          },
+          "matches_saved": {
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LaunchSettings"
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          },
+          "wildcard_create": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OcrAction": {
+        "type": "string",
+        "enum": [
+          "verify",
+          "installslanet",
+          "removeslanet",
+          "installlatin",
+          "latin",
+          "removelatin",
+          "install",
+          "browser",
+          "native",
+          "disable",
+          "remove"
+        ]
+      },
+      "OcrPage": {
+        "type": "object",
+        "required": [
+          "page",
+          "hash",
+          "text"
+        ],
+        "properties": {
+          "aligned_grid": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "browser": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "column_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grid": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "grid_source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GridSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hash": {
+            "type": "string"
+          },
+          "latin": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "open_border": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "region": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1."
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OcrRequest": {
+        "type": "object",
+        "required": [
+          "page",
+          "hash"
+        ],
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "region": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1."
+          },
+          "table": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Structure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "OcrSetup": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/OcrAction"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OcrStatus": {
+        "type": "object",
+        "required": [
+          "mode",
+          "slanet",
+          "slanet_managed",
+          "latin_detector",
+          "latin_recognizer",
+          "latin_managed",
+          "core",
+          "ita",
+          "eng",
+          "managed",
+          "tesseract",
+          "poppler",
+          "native_languages",
+          "threads"
+        ],
+        "properties": {
+          "core": {
+            "type": "boolean"
+          },
+          "eng": {
+            "type": "boolean"
+          },
+          "free_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "ita": {
+            "type": "boolean"
+          },
+          "latin_detector": {
+            "type": "boolean"
+          },
+          "latin_managed": {
+            "type": "boolean"
+          },
+          "latin_recognizer": {
+            "type": "boolean"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "native_languages": {
+            "type": "boolean"
+          },
+          "poppler": {
+            "type": "boolean"
+          },
+          "pressure": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ram_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "slanet": {
+            "type": "boolean"
+          },
+          "slanet_managed": {
+            "type": "boolean"
+          },
+          "tesseract": {
+            "type": "boolean"
+          },
+          "threads": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -5462,6 +6329,103 @@
           }
         }
       },
+      "Profile": {
+        "type": "string",
+        "enum": [
+          "consultation",
+          "collaborative",
+          "autonomous",
+          "add",
+          "update",
+          "proposeonce",
+          "addonce",
+          "updateonce",
+          "readonce",
+          "importpdf",
+          "trash"
+        ]
+      },
+      "ProfileRequest": {
+        "type": "object",
+        "required": [
+          "tool",
+          "key",
+          "profile",
+          "on",
+          "all_future",
+          "exceptions"
+        ],
+        "properties": {
+          "all_future": {
+            "type": "boolean"
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key": {
+            "type": "string"
+          },
+          "on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit for a preview. Submit its token with the unchanged plan to apply."
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProfileResult": {
+        "type": "object",
+        "required": [
+          "cells",
+          "applied",
+          "review",
+          "current",
+          "planned"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "current": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "planned": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "review": {
+            "type": "string"
+          }
+        }
+      },
       "ProposalOut": {
         "type": "object",
         "description": "A proposal of the queue, as the app reads it to decide.",
@@ -5766,6 +6730,25 @@
           }
         }
       },
+      "SavedLaunch": {
+        "type": "object",
+        "required": [
+          "client",
+          "state",
+          "settings"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LaunchSettings"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
       "SearchOut": {
         "type": "object",
         "description": "The answer of a search.",
@@ -5809,6 +6792,71 @@
             "type": "string",
             "description": "The CSRF token of this session: 32 hex characters, what every\nwrite of it repeats in `X-Engramma-CSRF`.",
             "example": "7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4"
+          }
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "required": [
+          "base",
+          "future",
+          "selected",
+          "overrides",
+          "rights",
+          "policies",
+          "kinds"
+        ],
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "future": {
+            "type": "boolean"
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "policies": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "rights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "selected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -5910,6 +6958,13 @@
             "description": "`cli` or `file`: how connect writes this client."
           }
         }
+      },
+      "Structure": {
+        "type": "string",
+        "enum": [
+          "lines",
+          "slanet"
+        ]
       },
       "SyncOut": {
         "type": "object",

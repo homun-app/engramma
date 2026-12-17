@@ -283,8 +283,7 @@ file — and for nothing else at the first open —, answered `200` as
 first open is empty. A browser that asked for `/favicon.ico` by its own
 would get the `404` of the last row: no build writes that file.
 
-**The CSP does not move.** The fence closes the files of the app as it
-closes every answer, with the API's own policy:
+**The app page CSP** also applies to ordinary API responses.
 
 ```
 default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'
@@ -297,6 +296,11 @@ external stylesheet, no inline script, no `<style>`, no `style=`
 attribute, and the text of a note enters the page as text, never as
 markup. A test of the binary holds the built page to it
 (`crates/engramma-cli/tests/app_ui.rs`).
+
+Only the optional, hash-verified OCR worker response permits
+`script-src 'wasm-unsafe-eval'`. Its `default-src 'none'` blocks network
+connections. The app passes a raster and verified local language bytes to
+the worker by transfer. Original downloads keep their sandbox.
 
 **What the first version has, and what it has not.** The Home shows the
 memory from far — the map by type and by tag —, the first proposals that
@@ -321,8 +325,135 @@ memory with other people is **not in this version** — `engramma vault` is a
 Markdown view of the notes, and `engramma sync` is between the devices of one
 person. Documents are served in the **Documents** section (list, drag-and-drop
 or URL upload, PDF viewer with self-hosted `pdfjs-dist` worker and bounding-box
-overlays, download link for Office/HTML, and Forget with preview); OCR for
-scanned pages and fact extraction come in later stages.
+overlays, download link for Office/HTML, Forget with preview and optional on-demand OCR). Fact extraction is pending.
+
+**Settings → Local OCR** checks this server and the current browser on request.
+System Fast uses installed Tesseract, pdftoppm and matching Fast ita+eng data.
+Set `ENGRAMMA_NO_SYSTEM_OCR=1` to exclude system programs. Browser Fast uses
+PDF.js and a local WebAssembly SIMD worker with Web Locks. Only an explicit
+install or repair asks jsDelivr and GitHub for fixed component files. No
+document data travels with those requests. Installation is scoped to
+`<root>/ocr-fast-v1`, independent of the embedding model directory. Removing
+the active package turns recognition off. Removing the other package preserves the selection.
+Optional Latin uses system pdftoppm and a separate Rust CPU process per page.
+Only installation or repair contacts ModelScope for two fixed PP-OCRv5 ONNX files
+(12.1 MiB, SHA-256 verified). The files share the same directory as browser Fast
+and are never served to the browser. See [Latin](report/ocr-latin.md). Package changes never modify
+documents or passages. See [measurements and limitations](report/ocr-components.md).
+
+SLANet_plus is a separate optional structure model for Latin selections. Only explicit
+installation or repair contacts Hugging Face for the pinned 7.42 MiB ONNX file.
+Verification and removal work offline. Neither action nor installation changes
+the OCR engine. A previously copied `ocr-fast-v1/sla.onnx` is managed at the same
+path, including removal. See [structure settings and review](report/ocr-plus.md).
+
+In the document viewer, Recognize selection checks local components
+with the verify action before previewing the user-drawn region. With
+Latin active and ready it requests slanet if verified, otherwise lines.
+Other readers request text only. The server still enforces the active
+reader and component checks. No implicit download or preference change.
+Advanced options expose the manual requests. Confirm and save submits
+only the reviewed draft. Highlighted initial letters indicate possible
+lowercase L versus uppercase i confusion, not numeric confidence.
+
+For Latin table requests, line grouping also checks for stacked words.
+If Plus cannot assign the text or predicts an empty spanning heading,
+the worker first checks closed borders, then looks for complete aligned
+text rows of the predicted width. Wrapped lines inside a ruled cell become
+one space-separated value. Check the proposed associations before saving.
+The app keeps grid and plain text edits separate while reviewing and sends
+only the selected draft on acceptance. See [examples and limits](report/ocr-multiline.md).
+
+If Plus predicts a single column throughout or only in the first row,
+repeated pairs can support a `sparse` draft. With one fewer predicted row
+or a vertical span that splits a physical pair, recovery also requires at
+least three data rows with a consistent integer column and alphabetic labels.
+Plain text stays selected. Closed two-column grids with vertical spans take
+precedence over model geometry. Without a closed grid, runs of multiword
+phrases without numbers can suppress a two-column suggestion. The worker
+keeps the selection and runs OCR once. See [margin checks](report/ocr-margins.md)
+and [vertical spans](report/ocr-vertical.md).
+
+An optional `aligned_grid` in a Plus preview indicates disagreement
+between a two-column `slanet` grid and physical Latin rows. With source
+`aligned`, it can also flag a single offset pair in a Latin grid.
+Only label the primary grid SLANet_plus if its source is `slanet`.
+Keep the original `grid`, both header counts and all edits independent.
+This alternative comes with `column_text`. Show the conflict, start with
+`text`, and submit only the chosen reading in `text`. PUT rejects a
+non-null `aligned_grid`. See [conflicts](report/ocr-conflicts.md).
+
+An open two-column layout with three or more complete pairs anywhere
+can also suggest rows with blank slots, even on the first line. Normally each
+gap must fall within 20% of the initial pitch. With a leading blank,
+three consecutive pairs can establish the pitch instead. Only partial
+lines may follow shorter gaps, down to 30% of that pitch. If a single
+pair looks staggered after grouping, compare the separate and paired
+readings as described in [short gaps](report/ocr-short.md).
+If deskewing separates two overlapping fragments in opposite columns
+after a leading blank, the reader can offer separate rows when the same
+pitch checks pass in the detector frame. Three complete pairs must
+follow. See [offsets](report/ocr-offsets.md).
+For a single pair of stacked fragments in the same column opposite a
+partial header, the internal break can be shorter than 30%. The boxes
+must overlap horizontally and occupy distinct detector levels. Three
+or more complete rows must follow, with all outer gaps within 20% of
+their pitch. Offer separate rows for explicit review. See
+[stacked fragments](report/ocr-stacked.md).
+For three fragments, both internal breaks can be short. Require a
+common horizontal overlap, distinct consecutive detector levels and a
+column of integers or consistently formatted euro amounts opposite
+labels containing letters in every following pair. The euro option
+requires a Euro, EUR or € heading and two decimal digits. The decimal
+mark and position of any attached € must agree across the column.
+Grouping is optional in blocks of three using the opposite separator.
+Check short dates and codes manually. The initial text stays selected
+and the draft preserves the recognized strings. See [prices](report/ocr-prices.md).
+At least one internal gap must be below 30% for this exception.
+Both must be positive and at most 120%. Review either boundary
+independently. See [three labels](report/ocr-triples.md).
+When the page pitch fails for stacked fragments, retry in detector
+coordinates only if the vertical offset decreases within every complete
+pair. Recompute the reference pitch and all gaps together. This does
+not rotate the selection or the citation. See [tilted rows](report/ocr-angles.md).
+Skip this recovery for a clipped
+frame. If Plus abstains, the proposal is returned as `grid` with source
+`aligned`. If it disagrees with a two-column model grid, keep both.
+An empty string marks an unassigned slot. A missing value and a wrapped
+label can look identical. In the reader, eligible partial rows start
+separate. A run can include the preceding complete pair unless it is
+the first row. Within a run, join all or toggle individual boundaries.
+Edits belong to the exact interval as for sparse groups. Exclude grids
+with spans or embedded line breaks from these controls.
+See [blank slots](report/ocr-blanks.md) and [runs](report/ocr-partial.md).
+
+A Plus preview can include `column_text` with or without a grid. This
+alternative reads down the left column, inserts a blank line and reads
+down the right. When present, keep `text` selected initially. A clear
+gutter and complete aligned pairs can restore a descriptive grid as
+an explicit option even for phrases without numbers. Keep the drafts
+independent. PUT takes the selected content in `text` and rejects a
+non-null `column_text`. See [column readings](report/ocr-columns.md).
+
+A table preview may include `open_border: true` even without a grid.
+Several rules reach an open edge of the selected raster. Suggest checking
+the border and optionally adjusting the selection manually. This flag
+does not change the region and must be omitted from PUT.
+See [examples and limitations](report/ocr-borders.md).
+
+A table preview with a grid includes `grid_source`. The values are `lines`
+(closed borders), `slanet` (model assignment), `aligned` (aligned
+columns) and `sparse` (line spacing). For `sparse`, each proposed row is a group.
+Split each cell on newlines, preserving intermediate empty strings. Align
+the parts by line index, padding shorter columns at the end with empty
+parts. Users can start a row at any internal line boundary. For each
+contiguous run, join nonempty parts within each column with spaces.
+Preserve empty columns. Key edits by group and exact range of source
+lines, independent of the displayed row number.
+The app starts with plain text selected. It retains separate edits for
+each interpretation until review ends. Omit both `grid` and `grid_source`
+from PUT. Only submit reviewed text. See the
+[examples and limitations](report/ocr-boundaries.md).
 
 ## The routes, and who each is for
 
@@ -378,12 +509,16 @@ operation in the document:
 | GET | `/api/v1/cells/{cell}/documents/{id}` | **person** | a document with its passages in reading order and whether its blob is shared |
 | PATCH | `/api/v1/cells/{cell}/documents/{id}` | **person** | rename a document's display title (`{"title":"…"}`) signed `user@app`, keeping `full_title` and the original blob intact and returning `{unchanged, document, note}` |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/page` | **person** | Send `{"page":1,"edits":[{"id":"<passage ULID>","original":"Previous text","body":"Corrected text"}]}` to correct a PDF page atomically. Returns the changed passages. Stale text, duplicate IDs and passages outside the page reject the whole request. Use individual correction for passages spanning multiple pages. |
-| POST | `/api/v1/cells/{cell}/documents/{id}/reprocess` | **person** | Send `{}` to rebuild passages from the saved original, including offline web snapshots. Returns the updated document summary. Keeps the document ID, title and original. Changed passages get new IDs. Manual corrections block replacement. |
+| POST | `/api/v1/cells/{cell}/documents/{id}/reprocess` | **person** | Send `{}` to rebuild passages from the saved original, including offline web snapshots. Returns the updated document summary. Keeps the document ID, title and original. Changed passages get new IDs. Manual corrections and approved OCR block replacement. |
+| POST | `/api/v1/ocr` | **person** | Send `{"action":"verify"}` for component and resource status. Use `installslanet` to install or repair, `removeslanet` to delete only sla.onnx. `slanet_managed` indicates a directory entry, `slanet` a verified model. Latin uses `installlatin` (install or repair and activate), `latin` (select installed models), `removelatin`. Check `latin_detector`, `latin_recognizer`, `latin_managed` and `poppler`. Other actions are `install` (download missing or damaged files and activate), `browser`, `native`, `disable` and `remove`. |
+| GET | `/api/v1/ocr/assets/{file}` | **person** | When browser Fast is selected, serve the verified worker `core.js` or model `ita.traineddata` or `eng.traineddata`. No network fallback. |
+| POST | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send `{"page":1,"hash":"<original blob hash>"}` to preview one eligible PDF page with the selected engine. Add optional `"region":[x0,y0,x1,y1]` for an explicit rectangle on any PDF page. Coordinates run from 0 to 1 from the top left of the visible rotated page. Both dimensions must stay positive after rounding to four decimals. Returns `{page,hash,text}` and the rounded region when supplied, without indexing. Latin adds `latin:true`. For a region with Latin selected, optionally send `"table":"lines"` (ruled tables) or `"table":"slanet"` (separate verified local model). The optional `grid` is a rectangular string matrix. ← and ↑ denote slots covered from the left or above. Plus can also return optional `column_text` and `aligned_grid` for review. With browser Fast, `browser:true` and empty text indicate that the app must run the worker on the validated page before review. |
+| PUT | `/api/v1/cells/{cell}/documents/{id}/ocr` | **person** | Send the reviewed `{page,hash,text}` to append page passages atomically. Echo `latin:true` for Latin drafts to label the source even after a preference change. The label is user-supplied. Returns the updated document summary. Echo the preview region for a selection. Omit `grid`, `aligned_grid`, `grid_source`, `column_text` and `open_border`. Send the reviewed table as pipe-delimited text with a separator after the chosen header rows. See [local structure and model setup](report/ocr-structure.md). Full pages and regions are separate. A second acceptance with the same page and identical rounded bounds (or two full pages) is rejected. Overlapping regions can duplicate text. See [table selection](report/ocr-selection.md). |
 | GET | `/api/v1/cells/{cell}/documents/{id}/original` | **person** | the immutable original bytes with its canonical `Content-Type`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` (`404 original not on this device` when absent locally) |
 | DELETE | `/api/v1/cells/{cell}/documents/{id}` | **person** | purge the document and its passages, and collect the blob if unreferenced across every documents cell |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/passages/{pid}` | **person** | correct a passage's extracted text (`{"body":"…"}`) as a new version signed `user@app` with `x-corrected: true` (same id, anchor, section, and `part_of`), reindexing and scheduling background embedding, returning `{unchanged, passage, note}` |
 
-The sixteen **person** routes are the nine memory/grants writes plus the seven
+The twenty **person** routes are the nine memory/grants writes plus the eleven
 document routes (no tool access on documents routes in this stage). Every path
 parameter `{cell}` addresses either the primary `--cell` or any `Documents`
 cell of the root (any other name — including other memory cells — is `404`);

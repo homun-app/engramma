@@ -727,6 +727,8 @@ mod tests {
                 "default",
                 "--write",
                 "default",
+                "--agent-key",
+                "<issued-on-connect>",
                 "--actor",
                 "claude-code"
             ]

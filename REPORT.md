@@ -3,6 +3,1277 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## Candidato locale 0.8.0-beta.1 · 17 dicembre 2026
+
+Riprodotto su due archivi sintetici il passaggio da A a B. La nuova voce
+cercava in B ma SessionStart inseriva una nota di A nel contesto. Ora
+connect confronta i comandi riconosciuti con quelli generati per la
+configurazione richiesta, senza eseguirli. Prima della sostituzione
+rimuove gli hook incompatibili. Una voce già aggiornata può ancora
+richiedere questa pulizia. Gli hook compatibili restano attivi.
+Per abilitare l’indice su B occorre una scelta esplicita.
+
+Prova su macOS con client simulato, cambio di radice, celle e chiave,
+anteprima, hook di terzi e impostazioni illeggibili. 19 test connect_hooks,
+61 serve, 12 update_check, 585 app e 4 strumenti di rilascio superati.
+Il primo collaudo con ENGRAMMA_NO_UPDATE_CHECK impediva anche il contatto
+con il simulatore locale degli aggiornamenti. Rieseguito senza la variabile.
+Clippy workspace con avvisi bloccanti superato.
+
+Il confronto è testuale. Comandi riscritti a mano possono essere rimossi
+anche se equivalenti oppure sfuggire al riconoscimento. La modifica di
+due file e il comando del client non sono una transazione. Una sostituzione
+fallita può lasciare gli hook rimossi. Chiudere le sessioni prima di
+cambiare memoria e verificare le impostazioni. Nessun collaudo con Claude
+Code reale. Per la migrazione da v1 e i limiti vedere [MCP](docs/mcp.md).
+
+## B1.7 · Permessi e sessioni locali · 17 dicembre 2026
+
+[Guida e limiti](docs/mcp.md). In Permessi le identità precedono le
+concessioni. Solo le anomalie aprono il confronto fra configurazioni
+salvate, avvii osservati e azioni disponibili per sessione e per cella.
+I tre profili e le personalizzazioni restano facoltativamente espandibili.
+La verifica è puntuale, ripetibile senza consumare un uso. Restringi o
+revoca porta alla prima concessione attiva senza modificarla.
+
+Il server stdio aggiornato mantiene un record privato con blocco esclusivo
+dopo l’inizializzazione. Verifica del codice di autenticazione con la
+credenziale corrente e del legame nel registro. Riutilizzati i controlli
+della lettura singola, della proposta singola, della scrittura diretta e
+della sorgente PDF. Nessuna esecuzione dei comandi trovati nei file.
+GET /api/v1/grants riservato alla persona, campo access facoltativo,
+output CLI invariato. Nessuna nuova dipendenza.
+
+**Collaudo locale precommit**, Mac M4 24 GiB, dev offline locked, 4 job.
+398 test Rust superati (20 grants, 32 MCP, 329 CLI, 7 serve mirati,
+10 app_ui), due ignorati per prerequisiti OCR. 585 test app, lint,
+build, copia OpenAPI, Ruff e rustfmt mirati. Corretto un secondo ruolo
+status nella pagina. Ricompilato dopo la rigenerazione degli asset.
+Aggiornati i controlli della classe e delle chiavi dell’API. Il conteggio
+precedente delle risposte di errore era già superato, 201 nel documento
+di partenza e in quello corrente. Nessun controllo di forma rimosso.
+
+Chrome italiano su loopback con HOME temporanea, due agenti sintetici,
+1360 × 940 chiaro e 390 × 850 scuro. Confronto, identità, cambio profilo
+in anteprima con eccezione conservata, navigazione verso la revoca.
+[scripts/check-b1.py](scripts/check-b1.py) include copia della voce,
+due processi diversi, percorso differente, record manomesso, politica off,
+lettura e aggiunta singole, revoca in sessione, rotazione, arresto forzato,
+sorgente PDF e configurazione illeggibile. Nessun segreto di lancio
+nel risultato verificato.
+
+Due passaggi focalizzati con 64 descrittori, 1,81 e 1,86 s, CPU 1,12 e
+1,08 s, RSS sommata 173,4 e 172,6 MiB. B1 completo 18,77 s, CPU 10,49 s,
+190,2 MiB. Import locale 4,16 s, CPU 2,73 s, 149,5 MiB. Campioni ogni
+25 ms, harness e figli, possibili pagine condivise e picchi persi.
+Browser e build fuori dalle misure. Nessuna prova a freddo fisico, RAM
+ridotta, Linux, Windows, replica o client reale. Nessuna attribuzione
+certa ai bot che usano la stessa identità. Il blocco segnala presenza,
+senza garantire reattività. Non rileva server storici o accessi autonomi
+ai file. Nessuna pubblicazione.
+
+## B1.6 · Migrazione offline con ritiro verificato · 17 dicembre 2026
+
+Fabio ha autorizzato il ritiro della memoria operativa solo dopo verifica
+integrale di nuova memoria e copia di sicurezza. [Procedura e ripresa](docs/mcp.md).
+`migrate-archive` mostra il piano. Solo `--apply-and-retire` avvia la copia
+privata completa (inclusi i segreti), ripristina da essa nella nuova
+radice con accessi sospesi e controlla i due risultati. Percorsi nuovi,
+spazio stimato per volume, niente collegamenti né modifiche ai client.
+`recover-archive` resta separato e non ritira mai l'origine.
+
+Il registro locale passa a v2, celle a schema 24. Un archivio con celle
+che hanno già applicato concessioni non ricrea un registro mancante.
+Resta il primo avvio delle celle anteriori alle concessioni. Stato sospeso
+verificato, catene, originali, integrità SQLite e impronte BLAKE3. Controllo
+dei file aperti con lsof di sistema e transazione esclusiva sul registro
+di origine. Verifica finale delle impronte, revoche firmate e versione
+di ritiro nella transazione. La nuova radice rimane bloccata dal marcatore
+fino al commit. Le vecchie sessioni devono essere chiuse e i riavvii
+disabilitati. Nessuna garanzia contro programmi con accesso ai file, copie
+ostili, operazioni già in corso o sincronizzazione.
+
+**Collaudo locale precommit**, Mac M4 24 GiB, dev offline locked, 4 job.
+20 test core e 147 CLI mirati superati, uno di latenza ignorato.
+[Prova mista](scripts/check-migration.py) con due build storiche di lavoro
+b33093b-dirty e 1efa761-dirty. Sessione viva, originale corrotto, arresto
+del migratore e alterazioni separate della copia e della destinazione
+prima del ritiro, sorgente preservata. Successo su percorsi nuovi,
+rifiuto delle riaperture storiche sulle due radici anche per anonimo e
+nuovo nome, recupero dalla copia e rifiuto dopo alterazione. Errore
+iniettato nell'ultima scrittura del registro, transazione annullata.
+
+Con 64 descrittori, prova mista 8,13 s, CPU 4,95 s, RSS sommata 67,5 MiB.
+Due passaggi PDF, 5 celle, 2 agenti, verifica di originale, origini,
+operazioni, ricevute, citazione dopo riabilitazione esplicita e revoca.
+4,19 e 3,83 s, CPU 3,01 e 2,75 s, picchi 142,3 e 137,7 MiB. Campioni
+ogni 25 ms compresi harness e figli, possibili pagine condivise e picchi
+persi. Regressioni B1 e import locale superate. Nessuna misura a freddo
+fisico o limite RAM, prova Linux, Windows, spegnimento fisico, disco
+pieno, installer, replica, UI nuova o client reale. L'applicazione della
+migrazione richiede Unix con lsof. Configurazioni e identità visibili
+nell'app restano un tema distinto.
+
+Rustfmt e Ruff mirati superati. Clippy con avvisi bloccanti si ferma
+su collapsible_if in cell/mod.rs:5990. La CLI controllata separatamente
+segnala connect/identity.rs:154 e docs/ingest.rs:1040. Tutti e tre i
+file erano invariati rispetto alla base db79d53.
+
+## B1.5 · Recupero guidato offline e identità locali · 17 dicembre 2026
+
+Approvati recupero guidato offline, primo avvio senza diritti impliciti e
+credenziale per agente. Su c586181 riprodotti ritorno della lettura
+revocata, lettura anonima e lettura con un nuovo nome nel preset libero.
+
+**Prova**. Da una copia fidata e chiusa eseguire
+`engramma --root ./nuova recover-archive ./copia`. Rivedere le celle e
+ripetere con `--apply`. La destinazione deve essere nuova. Procedura e
+migrazione in [docs/mcp.md](docs/mcp.md). Il recupero copia il registro
+storico, usa un nuovo dispositivo, revoca i diritti anche globali e chiude
+le richieste prima di copiare le celle. Controlla la catena del registro,
+le celle e gli originali referenziati prima di rinominare la directory.
+Configurazione, credenziali di lancio, token OAuth, cartelle, abbinamenti
+e consensi alle uscite restano esclusi. La radice originale va conservata.
+
+A recupero concluso, un'unica scelta facoltativa nel terminale propone
+letture continuative per agente e cella. Nessuna preselezione, mai scritture
+o usi singoli automatici. Conferma legata allo stato del registro.
+Senza terminale o con JSON rimane tutto sospeso. Gli altri diritti si
+configurano in Permessi. Nessun collegamento viene attivato dal recupero.
+
+Ogni processo stdio richiede nome e file di avvio privato. Verifica
+all'avvio e per ogni chiamata, compresi PDF e scrittura diretta. Un hook
+senza credenziale valida omette l'indice. Rotazione e disconnessione
+invalidano le chiamate successive. Le vecchie voci vanno aggiornate.
+Un nuovo collegamento non interattivo nel preset libero deve specificare
+client e celle per autorizzare. La scoperta automatica e il preset gestito
+lasciano richieste. I bot con una voce in comune restano un unico agente.
+
+**Limiti**. La sostituzione manuale di tutti i file può ancora annullare
+revoche e consumi. Nessun isolamento da programmi con accesso alla CLI o
+ai file del proprietario. Usare backup integri e fermi, senza file SQLite
+di transazione residui. La verifica non autentica un backup ostile.
+Un arresto forzato può lasciare una cartella privata .recover-* da
+verificare separatamente. Nessuna ripresa della replica collaudata.
+Nessuna nuova schermata grafica, prova Linux, memoria fisicamente ridotta,
+versioni miste o client reali. Nessuna dipendenza aggiunta.
+
+### Verifiche precommit
+
+Mac M4 24 GiB, dev offline 4 job. 172 test CLI di integrazione (uno di
+latenza ignorato), 39 unitari connect, 36 MCP. Compresi selezione e rinvio
+in pseudo-terminale, migrazione OAuth, HTTP simulato, setup, hook e
+configurazioni WSL simulate. Rustfmt e Ruff mirati. [check-b1](scripts/check-b1.py)
+19,80 s, CPU 6,98 + 2,08 s, RSS 53,0 MiB. Chiavi scambiate e ruotate,
+ripristino precedente a consumo e revoca, vecchia chiave negata anche
+allo stesso percorso, ricerca proprietario, storico e originale, sola
+lettura docs riconfermata, errori su WAL, originale assente e destinazione
+occupata. Zero POST senza assenso e dopo revoca, controllo positivo su
+loopback. [Import PDF](scripts/check-local-import.py) 4,01 s, CPU 1,89 +
+0,57 s, RSS 60,4 MiB. Prova separata con 64 descrittori e 22 celle
+sintetiche, 7.057.478 byte. Interruzione durante la copia senza destinazione
+finale e con hash sorgenti invariati. Due recuperi in 0,366 e 0,370 s.
+RSS massima della prova 42,0 MiB. Misure time -l non aggregate.
+
+## B1.4 · Identità e primo avvio · 17 dicembre 2026
+
+**Il ripristino integrale resta aperto.** Con una copia sintetica anteriore
+sono tornate sia una scrittura consumata sia una lettura revocata. Revocare
+lo strumento prima della riapertura ha bloccato i suoi argomenti, ma nel
+preset libero un nome nuovo e l'avvio anonimo hanno letto ancora. Nel
+gestito, dopo revoca, vecchio e nuovo nome bloccati, lettura riattivata
+solo modificando l'eccezione. Proposta da decidere, recuperare in una
+destinazione isolata con accessi sospesi e una sola revisione facoltativa.
+Una sostituzione manuale di tutti i file richiede uno stato indipendente
+per essere rilevata. Nessun cambio globale di preset o procedura introdotta.
+
+Su 48dce40 riprodotti avvio fallito con identità residua per cella
+inesistente e accettazione stdio del nome OAuth. Ora celle e lista di
+scrittura si controllano prima del collegamento. Chiave e associazione
+sono scritte insieme. Le concessioni iniziali di ogni strumento sono un
+secondo gruppo atomico, può restare una chiave inerte. Un altro client
+OAuth deve usare un altro nome anche dopo revoca. Stdio e hook verificano
+l'origine locale. Liste e chiamate HTTP controllano client e ID OAuth
+corrente. Se il collegamento fallisce la CLI revoca il nuovo grant OAuth.
+I due database rimangono separati, interruzione fra le scritture da provare.
+
+La migrazione sintetica mantiene celle, azioni e scadenza originali,
+ignora la concessione revocata e non duplica quelle migrate. Non copre una
+copia precedente alla revoca, registri misti o tutte le identità storiche.
+Restano da decidere il primo avvio senza diritti automatici e una prova
+di identità per distinguere bot locali con lo stesso nome. Nessuna garanzia
+contro chi può accedere ai file del proprietario.
+
+Mac M4 24 GiB, dev offline 4 job. 28 test core, 36 MCP, 124 CLI
+(inclusi 48 HTTP locali), 3 configurazione embedding, rustfmt e Ruff mirati.
+[check-b1](scripts/check-b1.py) 16,45 s, CPU 6,14 + 1,69 s, RSS 53,1 MiB.
+Zero POST senza consenso, arretrati e query ricevuti dal simulatore dopo
+assenso, zero POST e ricerca testuale dopo revoca nella sessione aperta.
+[Import PDF](scripts/check-local-import.py) 3,14 s, CPU 1,72 + 0,46 s,
+RSS 60,7 MiB. Misure time -l non aggregate. Nessuna nuova dipendenza,
+prova app, Linux, RAM ridotta, sync o connessione reale. Il controllo
+delle uscite riguarda il percorso embedding provato, non i processi locali.
+
+## B1.3 · Lettura singola e permessi avanzati · 17 dicembre 2026
+
+Su 5627b36 una copia integrale successiva al consumo impediva il riuso
+dopo cambio profilo. Quella precedente consentiva di scrivere di nuovo.
+Conserviamo il consumo nella cella e aggiungiamo una prenotazione esclusiva
+per identificativo nella radice, in `.single-use`. In questo modo sostituire
+il file della cella con una copia precedente non rinnova i nuovi permessi
+consumati. Un errore dopo la prenotazione può costare un uso. I marcatori
+locali `direct:*` non fanno parte del confronto di ricostruzione delle note.
+Il test di recupero ha riprodotto e corretto anche questo errore di verify.
+
+**Limite riprodotto anche sulla nuova build.** Ripristinare insieme tutti
+i file precedenti all’uso riporta indietro anche le autorizzazioni.
+Nessuno stato esterno all’archivio, servizio o segreto aggiunto. Una
+garanzia contro il ripristino integrale richiede una fonte indipendente
+o una procedura che invalidi i permessi prima della riapertura. Le vecchie
+spese B1.2 hanno solo il marcatore nella cella.
+
+[Permessi e comandi di recupero](docs/mcp.md). Il registro e Cedar
+distinguono add, update, importpdf, readonce, trash, createcell.
+Le azioni storiche restano leggibili. La sola write non basta per
+importare PDF. Durata singola di proposta e scrittura ancora nella modalità
+firmata. Le viste locali list, explain e memory_grants filtrano gli usi
+consumati, mentre gli atti storici restano invariati. Il vincolo singolo
+vale nel percorso locale testato. Evitare replica e versioni miste.
+
+In Permessi, una ricerca o dettaglio stdio spende un tentativo per cella
+anche se non trova nulla. Hook e altri strumenti di lettura non usano
+questo permesso. Cestino solo su note attive non external con versione
+verificata. Il proprietario usa recover sulla versione immediatamente
+precedente. Restore conserva lo stato della nota. Creazione via CLI con
+nome esatto, solo celle di note. Entrambi gli strumenti richiedono
+--direct. Autonomo da solo non li autorizza.
+
+### Verifica locale precommit
+
+Mac M4 24 GiB, build dev offline quattro job, nessuna dipendenza aggiunta.
+65 test core, 32 MCP, 106 CLI e 580 app superati. Lint e build app,
+schema OpenAPI, rustfmt e Ruff mirati. Chrome italiano su loopback con
+32 celle, ricaricamento e cambio profilo. Archivio sintetico temporaneo,
+due chiavi e processi distinti, gara tra ricerca e get, riavvio, hook,
+revoca selettiva, permessi PDF, cestino e recupero, verifica di entrambe
+le celle, zero POST verso il ricevitore simulato senza consenso.
+[check-b1](scripts/check-b1.py) in 17,58 e 14,50 s, CPU 6,95 + 2,20 e
+6,36 + 1,90 s, RSS massima 54,0 e 53,8 MiB. [Import](scripts/check-local-import.py)
+5,79 s, CPU 1,82 + 0,55 s, RSS 60,6 MiB. Misure time -l non aggregate.
+Nessuna prova su RAM limitata, Linux, sync o assistenti reali. Lo stesso
+utente della shell può scegliere un’etichetta altrui. B1 resta aperto.
+
+## B1.2 · Eccezioni e scritture locali · 17 dicembre 2026
+
+Riprodotta su 136f3c2 la riapertura di una cella revocata e una esclusa
+al cambio di profilo globale. Ora Permessi ricostruisce le scelte dal
+registro firmato e confronta i diritti con il piano, compresa la politica
+delle proposte. La chiave dello strumento è visibile. I diritti di una
+sessione dipendono anche dai suoi argomenti statici, che l’app non legge.
+L’anteprima scade se cambiano piano, registro o stato mostrato.
+Il profilo completo sostituisce l’ambito e chiude le richieste pendenti.
+Le eccezioni esplicite restano anche quando coincidono con il profilo.
+Per i vecchi profili senza indicazione di ereditarietà, le concessioni
+nominative di profilo sono trattate prudenzialmente come eccezioni.
+
+[CLI](docs/cli.md) e [MCP](docs/mcp.md) spiegano le scelte per cella.
+Il registro conserva le azioni generali per compatibilità. La nota firmata
+della concessione contiene profilo, eccezione e modalità. L'applicazione
+dei limiti aggiuntivi avviene nel percorso locale. Il profilo stdio
+dedicato --direct deve essere attivato esplicitamente. Una scrittura
+singola impegna il suo identificativo nella transazione della nota.
+Un tentativo di proposta lo impegna prima dei duplicati e del revisore.
+Il registro generale può ancora riportare write o propose dopo il consumo.
+La schermata del profilo controlla anche il consumo locale. Un permesso
+singolo ancora valido conserva il primo identificativo al cambio profilo.
+
+### Collaudo precommit
+
+Mac M4 24 GiB, build dev offline a quattro job, dati sintetici e HOME
+temporanea. Nessuna nuova dipendenza. Chrome in italiano, 30 progetti più
+default e docs, passaggio da tutte le future alle attuali, esclusione,
+ricaricamento e passaggio da Autonomo a Collaborativo. Confermato il blocco
+anche su una nuova cella. [check-b1.py](scripts/check-b1.py) controlla
+anche cambi di profilo dopo revoca selettiva, permessi con riavvio,
+due etichette, due processi concorrenti con un solo successo, proposta
+singola, modifica di una nota altrui, rifiuto della versione superata,
+due versioni storiche e testo attuale, revoca a sessione aperta.
+Riusciti 106 test CLI mirati, 32 MCP, 580 app, lint e build app, Ruff
+e rustfmt sui file modificati. B1 9,81 s, CPU 4,19 + 1,15 s, RSS 52,1 MiB.
+[check-local-import.py](scripts/check-local-import.py) 3,02 s,
+CPU 1,61 + 0,47 s, RSS 60,6 MiB. RSS da time, non aggregata.
+Nessuna misura distinta freddo/caldo o prova su RAM ridotta, Linux,
+replica o assistenti reali. Target da 4,9 a 4,7 GiB dopo pulizia con
+blocco Cargo. df -h / segnava 49 GiB liberi prima e dopo.
+
+### Ancora aperto
+
+Lettura continuativa anche per le scritture singole. Restano da estendere
+il consenso singolo alle letture e la granularità oltre i modi disponibili,
+compreso il diritto dedicato per import. Verificare identità condivise,
+ripristino e replica del consumo, compatibilità con vecchie versioni,
+altre vie di uscita e restrizioni oltre il percorso locale. Nessuna
+cancellazione o creazione di celle in questi strumenti. B1 ancora in corso.
+Collegamenti reali e distribuzione sospesi.
+
+## B1.1 · Permessi degli assistenti locali · 17 dicembre 2026
+
+Primo incremento sul ramo M1/M2. Prova con dati sintetici e assistenti
+simulati. Collegamenti reali e distribuzione ancora sospesi.
+
+In Permessi → Gli strumenti → Configura profilo si sceglie Consultazione
+(lettura), Collaborativo (anche proposte) o Autonomo (anche scrittura).
+Il registro associa la scelta alla chiave locale dello strumento. Si può
+scegliere un insieme di celle, tutte le attuali o anche le future e cambiare
+profilo o escludere singole celle. L'app sostituisce l'intero ambito e chiude
+le richieste pendenti dello strumento. Rivedere le eccezioni a ogni nuova
+configurazione. La conferma è legata al piano, alla chiave e allo stato del
+registro. Le modifiche sono firmate e applicate insieme. Per modificare
+solo alcune celle usare [grants profile con --on](docs/cli.md).
+Il promemoria in Home usa la memoria locale del browser per origine,
+ogni 90 giorni con rinvio di 7 o disattivazione. Nessuna scadenza associata.
+
+I nuovi collegamenti guidati partono da default in lettura. Indicare le
+altre celle con --cells. Proposte e hook richiedono scelte distinte.
+Una configurazione fallita può lasciare un'identità inerte. Per riabilitarla
+servono permessi espliciti. La riconnessione può restringere i diritti.
+La disconnessione revoca prima di rimuovere la voce. Le sorgenti precedenti
+vanno riautorizzate. [Import PDF](docs/mcp.md) continuativo fino a revoca
+o --once per un tentativo su un nome. Le vecchie scadenze restano valide.
+
+Per gli embedding HTTP e Ollama la sola configurazione preesistente non
+basta. In config.json la chiave di primo livello
+`allow_local_embedding_for_all_cells_queries_drafts_and_backlog` deve
+ripetere esattamente l'indirizzo approvato `http://127.0.0.1:PORTA`.
+È un'autorizzazione per tutto l'archivio, inclusi arretrati e bozze.
+Rilettura prima delle chiamate del modello conservato in memoria.
+I revisori OpenAI caricati da file sono disattivati. I comandi locali,
+gli assistenti che ricevono il testo e i servizi sulla porta autorizzata
+possono inoltrarlo. Nessun isolamento generale dei processi o della replica.
+
+### Verifica locale
+
+Mac M4, 24 GiB, build dev offline, quattro job, nessun modello scaricato.
+Eseguire con Python 3 senza -O e percorso del binario come unico argomento
+[scripts/check-b1.py](scripts/check-b1.py) e
+[scripts/check-local-import.py](scripts/check-local-import.py).
+Archivi e HOME temporanei, rete negata o limitata al loopback.
+Verificati vecchia sessione, riavvio, errore del client, 30 celle, tre profili,
+revoca selettiva, PDF nuovo, ricevuta, revoca durante la copia e zero POST
+senza consenso al ricevitore sintetico. Chrome in italiano ha applicato
+Autonomo escludendo docs dopo un profilo globale. Verificata anche la
+revoca di default e l'assenza di accesso a una cella successiva.
+
+Test mirati, 186 integrazione CLI (uno di latenza ignorato), 39 unitari
+connect, 53 core, 3 configurazione embedding, 580 app. Lint e build app,
+rustfmt e Ruff riusciti. Test del binario dev prima del commit.
+B1 in 8,67 s (3,23 utente, 0,94 sistema), M1/M2 in 3,14 s (1,57 e 0,47).
+RSS indicata da time rispettivamente 52,6 e 60,7 MiB, non aggregata.
+Nessuna misura separata a freddo e a caldo. Prima e dopo la pulizia
+df -h / indicava 54 GiB liberi, du -sh target è sceso da 4,5 a 4,1 GiB.
+Rimossi eseguibili dei test e intermedi propri sotto blocco esclusivo.
+Conservati binario di sviluppo, dipendenze offline e anteprime.
+
+### Limiti prima dei collegamenti reali
+
+- Il profilo cambia il registro. La voce MCP ha celle e operazioni statiche.
+  La politica della cella può rifiutare o accettare automaticamente proposte.
+  L'identità ordinaria identifica il client, non ogni bot che lo condivide.
+- Mancano la modifica diretta versionata via MCP, la distinzione tra
+  aggiungere e aggiornare, il consenso singolo generale, la cancellazione
+  recuperabile e la creazione di celle come opzioni avanzate.
+- Servono riapertura con eccezioni salvate e confronto dei diritti effettivi,
+  controllo delle altre vie di uscita e collaudo con identità separate.
+  Nessuna prova su Linux, hardware ridotto o con assistenti commerciali.
+
+## M1 e M2 · Un PDF, due assistenti locali · 17 dicembre 2026
+
+[Profilo e limiti](docs/mcp.md#collaudo-locale-m1-e-m2) · [Test macOS](scripts/check-local-import.py).
+Dalla radice del repository, con binario compilato e Python 3 senza -O,
+eseguire `python3 scripts/check-local-import.py /percorso/engramma`.
+Il test usa HOME temporanea, due client stdio simulati e sandbox-exec
+con rete negata a Engramma. Niente account, modelli o collegamenti reali.
+
+Il proprietario abilita esplicitamente l'indicizzazione di PDF da una
+cartella per una coppia strumento e cella. Serve anche read + write.
+Il registro conserva quattro put_note di mcp:mittente in quarantena
+con confidenza external e quattro confirm distinti di user@local-source.
+Questa seconda identità indica la preautorizzazione del proprietario,
+senza revisione umana del singolo file. Nella stessa transazione si
+confermano solo gli ID appena creati. Nessun cambio alle regole di
+replica, alla classificazione delle fonti o alle proposte. La revoca
+e il commit si ordinano con BEGIN IMMEDIATE sul registro. Il blocco
+sui blob coordina import e raccolta dei file non referenziati.
+
+Misto sintetico con due nomi, un documento, un blob, tre passaggi e
+due origini. Dopo cancellazione dei file e riavvio il lettore cerca
+Larice e trova due note e un passaggio. Pagina 1, riquadro MCP e SVG
+[0.0833, 0.1065, 0.3271, 0.1232] coincidenti in Chrome su loopback.
+SHA-256 del PDF servito identico. Nessuna sentinella riservata nelle
+risposte o nei log controllati. Revoche indipendenti, anche durante
+la copia, rifiuto link e FIFO, ripetizioni, conflitto, ripristino di un
+originale mancante con una nuova richiesta e oblio verificati.
+Verify sulle cinque celle e sulla cella dopo oblio.
+
+Mac M4 24 GiB, build dev offline senza simboli e con UI preesistente
+dalla stessa base. Prove singole a carico non controllato. Script completo
+3,11 s, CPU 2,04 s, picco RSS sommata 135,8 MiB. Primo scenario seguito
+dall'app con Chrome 3,79 s, CPU 3,02 s e 980,3 MiB. Campionamento ogni
+25 ms circa su Python e discendenti, possibili pagine condivise contate
+più volte e picchi brevi persi. Nessun minimo hardware dedotto.
+142 test CLI e 48 core mirati, fmt e Ruff superati. Nessuna suite
+completa, Linux, prova di crash o compatibilità con client commerciali.
+
+Prima dei collegamenti ordinari resta B1. Il diritto write nel registro
+è più ampio della sola aggiunta. Le origini locali non sono ricostruite
+dal log e il blob resta esterno alla transazione SQLite. Un arresto
+brusco può lasciare temporanei o blob orfani. Da provare separatamente
+recupero dopo crash, copie di sicurezza, replica e carico prolungato.
+Nessuna scansione di cartelle, email o importazione remota.
+
+## OCR locale · Revisione semplificata · 17 dicembre 2026
+
+Chiusura del ciclo OCR dopo la fase 23. Seleziona tabella → disegna il
+riquadro → Riconosci selezione → controlla → Conferma e salva. La scelta
+del metodo usa solo i componenti locali del lettore attivo. Opzioni
+avanzate mantiene i comandi manuali. [Dettagli](docs/serve.md).
+Testo iniziale in caso di letture alternative, bozze separate, conferma
+esplicita. Il sospetto sulle iniziali l/I evidenzia la cella. Nessuna
+stima affidabile di confidenza per singolo numero.
+
+579 test app, lint, build e compilazione CLI release offline. Dieci
+percorsi in Chrome su archivi isolati con server senza uscite esterne.
+Unioni con e senza Plus, Fast nativo e solo testo manuale, Prezzi ai due
+margini, Bacini con iniziale sospetta e intestazioni multiple, Misto e
+quattro rotazioni di Porti. Ricerca e citazioni dopo conferma. SHA-256
+dei sei sintetici verificati. Su Unioni, singola prova inclusa verifica
+componenti, 822/633 ms con Plus e 542/531 ms con separatori. Hardware
+della [fase 23](docs/report/ocr-prices.md). Nessuna nuova stima dei
+minimi, prova Linux, suite Rust o validazione su documenti privati.
+
+## OCR locale · Prezzi in euro
+
+[Prove e limiti](docs/report/ocr-prices.md). Su Prezzi p. 2 la griglia
+facoltativa separa Cedro, Olmo e Pino e conserva 7,48, 3,69 e 5,21.
+Sedici nuove proposte sui 40 ritagli, due richiedono di unire Riso
+e nero. Numerata senza griglie su quattro, 395 risultati invariati.
+Date brevi e importi possono avere la stessa forma.
+
+## OCR locale · Tre voci senza valore
+
+[Prove e limiti](docs/report/ocr-triples.md). Riscontro p. 5 propone
+Alba, Duna e Onda separate. Si può unire ciascuna coppia o tutte e tre
+le linee. Il testo resta preselezionato. Riscontro 10/14 e 14/14 con
+revisione, Pendenze 8/14 e 10/14, Terne 28/28, Incroci 6/14 e 14/14.
+Per evitare griglie sulla prosa numerata il nuovo recupero richiede
+una colonna di interi nelle coppie successive. Restano fuori i decimali.
+
+## OCR locale · Passo su righe inclinate
+
+[Diagnosi e misure](docs/report/ocr-angles.md). Riscontro p. 3 ora
+propone Lago e Verde ai due margini. Togliendo una spunta si ottiene
+Lago Verde senza valore. A p. 4 Riva e Foce restano separate. La
+compensazione deve migliorare ogni coppia completa e rispettare il
+passo su tutta la sequenza. Riscontro da 10 a 12/14 con revisione,
+8/14 direttamente disponibili. Restano i tre vuoti di p. 5.
+
+## OCR locale · Due voci nella stessa colonna
+
+[Diagnosi e misure](docs/report/ocr-stacked.md). Verifica p. 4 recuperata
+ai due margini. Monte e Colle restano separati con valori vuoti. Per una
+continuazione come Pane nero si può togliere una spunta. Sui 14 ritagli
+di tabelle indipendenti, da 4 a 8 griglie esatte disponibili, 10 con
+revisione. Restano quattro astensioni, due per inclinazione e due per
+tre voci consecutive. Testo iniziale e conferma esplicita invariati.
+
+## OCR locale · Passo e compensazione angolare
+
+[Prove e misure](docs/report/ocr-offsets.md). Brevi p. 8 offre ora
+una griglia da rivedere a entrambi i margini. Per associare Tram a 723
+si toglie una spunta. Brevi 10/16 esatte disponibili, da 14 a 16/16
+con revisione. Sui nuovi controlli 14/16 come prima, due astensioni
+per vuoti nella stessa colonna. Nessuna modifica automatica.
+
+## OCR locale · Primo vuoto e distanze brevi
+
+[Prove e misure](docs/report/ocr-short.md). Su Distanze la griglia con
+Cervo senza valore e 256 senza nome è disponibile in 14 ritagli su 14,
+prima in due. Su Brevi 10/16, 14/16 con revisione. A pagina 8 restano
+testo e colonne. Nessuna unione automatica nella nuova proposta.
+
+## OCR locale · Righe parziali consecutive
+
+[Revisione e misure](docs/report/ocr-partial.md). Le prime righe possono
+avere celle vuote. Si può unire una sequenza o scegliere ogni confine.
+Parziali passa da 4 a 8 griglie esatte disponibili su 12, poi 12/12
+con revisione. Invariate 165 letture precedenti. Su Vuoti p. 3 a 1360
+scegliere le righe Latin per tenere separati Lucca e 463.
+
+## OCR locale · Vuoti e continuazioni
+
+[Diagnosi e misure](docs/report/ocr-blanks.md). Conflitti 12/12 con
+scelta esplicita, 151 altre letture invariate. Su Vuoti 10/12 esatte
+prima di intervenire sulla struttura e 12/12 con revisione. A parità
+di spaziatura la persona decide se unire. Nessun nuovo modello.
+
+## OCR locale · Conflitti fra Plus e righe Latin
+
+[Diagnosi e misure](docs/report/ocr-conflicts.md). Due griglie indipendenti
+quando Plus e le coppie fisiche divergono. Colonne 4/4 e 16/16 associazioni
+con scelta esplicita, Conflitti da 9 a 10 griglie esatte su 12, nessun
+avviso sulle sei letture con vere unioni. Restano due righe incomplete
+da studiare. Invariati i campi precedenti delle 141 prove.
+
+## OCR locale · Lettura per colonne
+
+[Scelta e misure](docs/report/ocr-columns.md). Su Bordi, sei griglie
+descrittive recuperate a richiesta. Quattro prose lette nell'ordine
+giusto per colonne. Colonne aggiunge quattro pagine indipendenti.
+Resta una riga spezzata su «15 aprile B54» con il margine stretto.
+
+## OCR locale · Bordi tagliati
+
+[Diagnosi e misure](docs/report/ocr-borders.md). Il lettore suggerisce
+di ampliare a mano la selezione se più linee raggiungono il limite.
+Verticali pp. 1–2, a x1301 tornano sei righe esatte. A x1288 Plus
+prevede a p. 2 una testa a tre colonne su un corpo a due.
+Bordi aggiunge sei esempi. Restano quattro false griglie su prosa
+con numeri e sei astensioni su tabelle descrittive senza chiusura.
+
+## OCR locale · Righe mancanti ed estensioni verticali
+
+16 dicembre 2026, da db2cba9. [Fase 12](docs/report/ocr-vertical.md).
+Plus perde la riga di Roma 513, ancora presente nel testo Latin.
+Gruppi e Confini 32/32 proposte, Margini conserva 276 con Como.
+Testo preselezionato per le alternative basate sulle distanze.
+Verticali 10/12 strutture esatte e nessuna griglia su 12 ritagli di prosa.
+Due limiti col bordo destro tagliato. Porti 4/4 rotazioni e Unioni
+9/9 con 35/35 valori per margine. Picco aggregato su Gruppi 1034 MiB.
+
+## OCR locale · Margini delle selezioni
+
+16 dicembre 2026, da 3f104b7. [Fase 11](docs/report/ocr-margins.md).
+Su Gruppi e Confini p. 1 il margine superiore cambia le colonne previste
+da Plus a testo invariato. Con due colonne allineate e conteggi concordi
+le griglie rivedibili passano da 18 a 31 su 32 selezioni correlate.
+Testo preselezionato. In Margini p. 2 un'estensione spostava 276 da Como
+a Maggiore. Ora quel ritaglio mantiene il solo testo. Porti 4/4 rotazioni
+e Unioni 9/9 con 35/35 valori per ciascuno dei tre margini.
+Picco aggregato su Confini 1033 MiB, requisiti minimi ancora aperti.
+
+## OCR locale · Unioni tra singole linee
+
+16 dicembre 2026, da b1120a2. [Fase 10](docs/report/ocr-boundaries.md).
+In Confini una continuazione e una voce distinta convivono nello stesso
+gruppo. Con una scelta interna per pagina si ricostruiscono 3/3 tabelle,
+12 valori e quattro celle vuote. Verificate correzioni, ricerca e citazioni.
+Resta disponibile il testo semplice. Nessun cambio al riconoscimento.
+
+## OCR locale · Scelte per gruppo
+
+16 dicembre 2026, da d164a86. [Fase 9](docs/report/ocr-groups.md).
+In Gruppi tre tabelle su tre richiedono scelte opposte nella stessa pagina.
+Con revisione locale si conservano le celle su tre linee e i tre record
+incompleti, fino alla ricerca con citazione. Un ritaglio asimmetrico
+aggiuntivo su sei conserva solo il testo. Unioni e Porti invariati.
+
+## OCR locale · Righe senza bordi
+
+16 dicembre 2026, da 0851715. [Fase 8](docs/report/ocr-spacing.md).
+Multilinea p. 3 recupera Trasporto locale, 892 e il vuoto di Verifica.
+Provenienza in anteprima. Con distanze ambigue si parte dal testo e si
+possono confrontare due griglie indipendenti. Turni richiede una scelta
+diversa sulle due pagine a parità di distanze. Unioni 9/9 e 35/35 nei
+tre margini, Porti 4/4. Nessuna modifica ai dati già indicizzati.
+
+## OCR locale · Celle multilinea e assegnazione
+
+16 dicembre 2026, da 099b230. [Fase 7](docs/report/ocr-multiline.md).
+Unioni con Plus, 9/9 tabelle complete e 35/35 valori per ciascun margine
+ideale, +40 e −16. Porti 4/4 senza riga aggiunta. Tre griglie multilinea
+con bordi corrette, una variante senza bordi resta testuale. Bozze griglia
+e testo selezionabili prima della conferma. Bacini richiede ancora la
+correzione manuale di lodio in Iodio, ora segnalato. Solo sintetici.
+
+## OCR locale · Gestione di SLANet_plus e revisione
+
+16 dicembre 2026, da 6e36838. [Fase 6](docs/report/ocr-plus.md).
+Installazione e riparazione esplicite, verifica e rimozione offline senza cambiare
+motore. Anteprima delle unioni, proposta di intestazione e Modifica pagina per
+le griglie OCR salvate. Su Unioni due griglie errate lasciano posto al testo
+da rivedere. Iodio richiede ancora correzione manuale.
+
+## OCR locale · Struttura delle tabelle
+
+16 dicembre 2026, da 612c3b8. [Integrazione e verifiche](docs/report/ocr-structure.md).
+Due percorsi facoltativi per Latin in Rust, separatori e SLANet_plus con RTen.
+Celle editabili, unioni semplici, intestazioni a scelta e ricerca con citazione
+del rettangolo. Fast e testo semplice restano disponibili. Pesi SLANet_plus
+da predisporre localmente. Restano aperti distribuzione, qualità e minimi.
+
+## OCR locale · Selezione di tabelle
+
+16 dicembre 2026, da 62906bf. [Percorso, coordinate e costi](docs/report/ocr-selection.md).
+Riquadro modificabile nel lettore, testo revisionabile e ricerca con citazione
+sulla selezione. Fast nativo, Fast browser e Latin. La struttura delle celle
+rimane separata. Nessun nuovo modello o servizio.
+
+## OCR locale · Latin facoltativo
+
+16 dicembre 2026, da 93f5b45. [Percorso reale, fonti e misure](docs/report/ocr-latin.md).
+PP-OCRv5 in Rust con tract, pdftoppm di sistema e due modelli verificati.
+Impostazioni, revisione, correzioni, ricerca e citazioni verificate offline.
+Seconda lettura 957 MiB aggregati contro 903 Fast nativo, con Granite
+configurato picco 2173 MiB. M4 24 GiB, nessun minimo fissato.
+Rimangono selezione grafica, struttura delle tabelle e API opzionali.
+
+## OCR locale · Componenti e risorse
+
+16 dicembre 2026, da f6c55dd. [Installazione, prove e costi](docs/report/ocr-components.md).
+Impostazioni → OCR locale. Verifica e scelta tra Fast di sistema, Fast
+installabile con PDF.js e WebAssembly, oppure OCR disattivato. Installazione
+e riparazione solo su richiesta. Provata rimozione conservando testi e
+citazioni. Fast nativo rimane il riferimento. Minimi hardware aperti.
+
+## OCR locale · Fast nell'app
+
+16 dicembre 2026, da 45e1303. [Percorso, limiti e prove](docs/report/ocr-fast.md).
+OCR facoltativo sulle scansioni PDF, revisione affiancata, accettazione per
+pagina, correzioni protette e citazioni verificate nella build ordinaria.
+Componenti locali già installati. Nessun modello o eseguibile terzo incluso.
+
+## OCR locale · Unioni
+
+16 dicembre 2026, da 8299a54. [Rapporto e misure](docs/report/ocr-spans.md).
+260 pagine sintetiche viste. Nove nuove tabelle, selezione ideale sul testo
+6 complete con Table Transformer e zero con SLANet_plus. Prova esplorativa
+sull'intero rettangolo, Plus 7 complete, 34/35 valori e zero intestazioni
+esatte. Heron con Plus 5 complete, 2/4 moduli scambiati. Latin 54/56
+citazioni. Nessun motore scelto.
+
+## OCR locale · Regioni e moduli
+
+16 dicembre 2026, da 5715e2e. [Ricerca e misure](docs/report/ocr-regions.md).
+250 pagine sintetiche viste. Nelle dieci nuove, Latin recupera 57/57
+citazioni. Localizzatore 3/9 tabelle complete, 22/32 valori associati,
+griglie in tutti e quattro i moduli. Selezione ideale simulata 4/9,
+27/32 e zero moduli. Nessuna modifica all'estrazione ordinaria.
+
+## OCR locale · Struttura delle tabelle
+
+16 dicembre 2026, da 4821608. [Confronto, ricerca e limiti](docs/report/ocr-tables.md).
+Quattro pagine note per sviluppo e dieci nuove Matrici. A parità di lettura
+Latin, nelle otto tabelle nuove le righe associano 22/36 valori, i separatori
+24 e Table Transformer 36. Tabelle complete 2, 4 e 5. Moduli scambiati per
+tabelle 0, 1 e 2 su due. Il modello non distingue i moduli e i separatori
+recuperano l'unione. RTen e ORT danno la stessa struttura ma coordinate
+diverse. Fast resta il riferimento per i consumi. Nessun automatismo.
+
+Nell'app di prova aprire Documenti → Confronto motori OCR → Matrici →
+Latin · separatori → Menta e controllare il prezzo 32,81. A p. 10 confrontare
+il modulo con l'originale. Nessuna modifica all'estrazione ordinaria.
+
+## OCR locale · Geometria DB in Rust
+
+16 dicembre 2026, da edcb401. [Ricerca, prove e risorse](docs/report/ocr-db.md).
+Rust riproduce 484/486 riquadri del diretto Python, gli altri due entro
+un pixel. Sulle 218 pagine note restano 218/242 citazioni. Il riallineamento
+delle righe recupera una tabella nota e due oblique nelle 12 nuove pagine
+Griglie, senza cambiare i ritagli. In totale 17/23 tabelle, 250/289 celle,
+240/264 citazioni, otto errori numerici silenziosi e sei revisioni.
+La tabella di due colonne resta interpretata come coppie chiave-valore.
+
+In Documenti → Confronto motori OCR scegliere Griglie p. 2 → Rust · righe
+allineate → Rovere. Confrontare anche Prova p. 11 → Bronzo. Il laboratorio
+mostra una proposta locale datata e mantiene il simulatore manuale. Fast
+resta il riferimento per i consumi. Nessun minimo stabilito, motore
+applicato o invio. Estrazione e correzioni ordinarie invariate.
+
+## OCR locale · Ritagli prospettici e tabelle
+
+16 dicembre 2026, da be2ece3. [Ricerca, geometria e misure](docs/report/ocr-crops.md).
+218 pagine, comprese 12 nuove. Su 486 ritagli Rust mantiene le 218/242
+citazioni di Latin. Cinque trascrizioni diverse, tutte sui negativi.
+Tiny selettivo recupera Gesso e Ferro ma introduce anche un errore
+numerico sulla prospettiva. 19 revisioni contro 7, sequenze corrette
+invariate. L'espansione DB diretta porta da 11 a 13 tabelle su 19.
+Le due in più sono rotazioni della stessa fattura. Nessuna scelta definitiva.
+
+In Documenti → Confronto motori OCR provare il simulatore di memoria,
+Collaudo p. 11 → Gesso e Prova p. 11 → Ferro. Nel replay confrontare
+Base Rust e DB. Originali, estrazione e correzioni ordinarie invariati.
+Nessun invio, nessun minimo hardware stabilito.
+
+## OCR locale · Tiny e Latin
+
+16 dicembre 2026, da 186da8d. [Regressione, ibrido, Rust e misure con visore](docs/report/ocr-hybrid.md).
+Le due citazioni perse dipendono dalle scale di detection e ritaglio.
+In Documenti → Confronto motori OCR scegliere Collaudo p. 11, Tiny → Latin,
+Gesso. Verificare anche Riserva p. 11, Faggio. Su 206 pagine l'ibrido
+recupera più tabelle di Latin (14 contro 11) ma perde cinque citazioni
+e lascia passare due errori numerici in più. Nessun motore scelto.
+Solo laboratorio, estrazione e correzioni invariate.
+
+## OCR locale · Runtime e ritagli
+
+16 dicembre 2026, da 8754f82. [Ricerca aggiornata, API facoltative e prove](docs/report/ocr-runtime.md).
+Solo laboratorio. Sei configurazioni su 194 pagine ciascuna. A geometria
+comune tract e ORT coincidono per entrambi i modelli su testo, passaggi,
+decisioni e query citate. Picco worker Tiny 243 contro 318 MiB e Latin
+272 contro 382. Fast rimane il più leggero. Nessun requisito minimo fissato.
+
+In Documenti → Confronto motori OCR → Collaudo → p. 11 aprire Gesso.
+Tiny recupera la quantità che il detector v5 perde. Latin trova comunque
+16/16 citazioni nel collaudo. Sulle 182 pagine note scende da 167 a 165
+con entrambe le implementazioni. Provare separatamente preprocessing,
+batch e abbinamento Tiny con Latin prima di scegliere. Nessun invio remoto,
+nessuna modifica all'estrazione o alle correzioni.
+
+## OCR locale · Confronto tra motori
+
+16 dicembre 2026, da 8e5a6a3. [Ricerca, misure, limiti e riproduzione](docs/report/ocr-engines.md).
+Solo laboratorio. In Documenti scegliere campione e pagina, aprire originale,
+copia o citazione. Risultati statici. Nessun cambiamento a import, correzioni
+o rielaborazione. Archivi separati, blob e passaggi originali verificati.
+
+Sulle stesse 182 pagine per 8 configurazioni, PP-OCRv5 Latin 960 ottiene
+167/188 citazioni e Medium 960 166. Sui 16 positivi nuovi entrambi danno
+15 testi esatti, Small 14, Tiny 960 11 e i tre Tesseract 8 ciascuno.
+Medium e Small centrano 11/13 tabelle intere ma confondono O e zero
+in NUVOLA742 già sulla prima fattura. Sulla ricevuta fotografata simulata
+Tiny 960 ritrova Vaso e legge 36,90 per Piatto dove Fast produce 0,99.
+Tesseract Best e standard correggono il 736132 di Fast su Verifica-2 p. 4.
+Con la simulazione comune Best e standard lasciano passare 4 pagine con
+numeri errati contro 8 di v5 Latin e 10 di Medium. Nessuna confidenza
+calibrata. Non usare il numero di revisioni da solo per decidere.
+
+Fast ha il picco OCR più basso (142 MiB). Ridurre la detection Tiny
+porta il picco da 879 a 320 MiB. La prova separata fino alla citazione
+con interruzione a 512 MiB ferma Tiny base e Medium. Su una fattura
+tract-onnx esegue i sei grafi v6 con forme fisse e scarto massimo
+inferiore a 0,00028 rispetto a ORT. Restano da misurare la pipeline Rust
+e la distribuzione. Nessuna scelta definitiva.
+
+Proposta per la prossima fase, confrontare v5 Latin e Tiny 960 con
+Fast e Best su nuovi impaginati e scatti reali autorizzati. Provare
+il riuso di tract end-to-end con ritagli dinamici, dizionari e coordinate.
+Misurare a carico controllato, prima di combinare i motori o cambiare soglie.
+
+## OCR locale · Degradazione progressiva
+
+16 dicembre 2026, da cad94bb. Su macOS eseguire
+`fnm exec --using=24 scripts/ocr-lab.sh progressiva`. Il comando senza
+argomenti conserva il laboratorio precedente. HOME e archivio nuovi,
+rete negata durante generazione, OCR, indicizzazione e ricerca. Solo per
+il browser si avvia il server locale. In Documenti scegliere campione e
+fattore. Il livello apre la scansione, il testo apre la copia TSV e la
+citazione porta al passaggio. Misure statiche, non rielaborare le copie.
+Per ripetere i conteggi usare
+`python3 -B crates/engramma-docs/tests/ocr/progressiva.py < target/lab.XXXXXX/results.json`.
+
+### Protocollo
+
+Otto PDF con 17 pagine ciascuno, base contata una volta. Sviluppo con
+Glicine, 582904, Porto 318 e granito. Verifica separata con Quercia,
+736152, Faro 926 e rosa. Griglia, strategia e regole identiche fissate
+prima di leggere i risultati. La separazione riguarda i contenuti di
+questa prova. Rosa e granito erano già noti dal laboratorio precedente.
+Le pagine sono varianti correlate, con un solo font Menlo a 38 px e
+una sola posizione. Non stimano la frequenza degli errori su dati reali.
+
+Raster in grigio 1500 × 2100, JPEG qualità 95. Ogni volta si riparte
+dalla sorgente e si varia un solo fattore. Riduzione al 50/25/15/8%
+per lato e ritorno alla dimensione iniziale, sfocatura gaussiana σ
+1/2/4/6 px, contrasto residuo nominale 30/10/3/1% miscelando bianco,
+qualità JPEG 60/25/10/2. Rendering comune con pdftoppm. Tesseract ita+eng,
+PSM 6 poi auto-level e unsharp 0x4+3+0 con PSM 7, scelto per le righe
+singole. Nessuna stima di orientamento. Due copie per serie, anche per
+risultati vuoti o errati. Nessun aggiornamento del lettore ordinario.
+
+### Proposta senza riferimento
+
+Con testo al primo tentativo vale la decisione iniziale. Mantenere se
+almeno un token con lettere o cifre ha confidenza ≥ 70 e altezza ≤ 10%
+della pagina, rivedere se almeno un criterio è soddisfatto, altrimenti
+astenersi. Solo dopo un vuoto riprovare e inviare ogni nuovo testo in
+revisione. Due vuoti comportano astensione. Si forza comunque il secondo
+tentativo per misurare il rischio di sostituzione. Le soglie restano
+sperimentali. La simulazione non filtra l'indice del laboratorio.
+
+### Misure con riferimento
+
+Esattezza sensibile a maiuscole e cifre, con parole TSV unite da uno
+spazio. Recupero se solo il secondo è esatto, peggioramento se solo
+il primo è esatto. FP e FN di presenza sono rispettivamente negativi
+mantenuti e positivi scartati. Revisioni separate. Anche un positivo
+mantenuto può contenere errori. Ricerca testuale dell'intera stringa
+attesa tra i primi 50 risultati con documento, pagina e sottostringa
+nel corpo del passaggio, ignorando le maiuscole. Nessuna query sui
+negativi, per i quali si conta qualsiasi testo grezzo.
+
+Primo tentativo, letture esatte su tre per livello. Base 3/3 in entrambi.
+
+| Fattore da L1 a L4 | Sviluppo | Verifica |
+|---|---|---|
+| Risoluzione | 3, 3, 2, 0 | 3, 3, 1, 0 |
+| Sfocatura | 3, 3, 2, 0 | 3, 3, 1, 0 |
+| Contrasto | 3, 3, 3, 3 | 3, 3, 3, 3 |
+| Qualità JPEG | 3, 3, 3, 3 | 3, 3, 3, 3 |
+
+Nessun limite trovato per contrasto o JPEG isolati entro la griglia.
+Per le altre due serie tutti i positivi sono esatti fino al 25% o σ 2,
+nessuno all'8% o σ 6. Non sono soglie operative.
+
+Con σ 6 Glicine ricompare dopo il vuoto, mentre Quercia passa da COZZA
+a Quercia. Solo il primo caso attiverebbe il tentativo aggiuntivo.
+Con σ 4 si recuperano 582904, 736152 e Faro 926 dopo il vuoto. Al 15%
+invece Porto 318 diventa Porto 335 e 736152 viene letto due volte
+come 736132 con confidenze 89,0 e 90,7. L'accordo tra tentativi non
+protegge da questo errore. Il secondo perde anche 736152 a contrasto
+1% e aggiunge un punto a Faro con contrasto 3% o JPEG 2.
+
+| Conteggio | Sviluppo | Verifica |
+|---|---:|---:|
+| Esatti primo → secondo su 51 | 43 → 43 | 41 → 41 |
+| Recuperati / peggiorati forzando | 2 / 2 | 3 / 3 |
+| Recuperati tra gli 8 primi vuoti | 2 | 2 |
+| Negativi rumorosi primo → secondo su 17 (nuovi) | 16 → 4 (1) | 17 → 1 (0) |
+| FP / FN di presenza | 6 / 3 | 1 / 4 |
+| Revisioni positive / negative | 6 / 11 | 5 / 15 |
+| Errori tra i positivi mantenuti | 0/42 | 1/42 |
+
+I falsi positivi derivano dal primo passaggio, compresa la rosa a
+σ 4. Il nuovo rumore del secondo sul granito va in revisione. Queste
+varianti usano JPEG 95 e rendering propri, quindi anche la base può
+differire dai controlli precedenti.
+
+| Mediana ms / massimo MiB per processo | Sviluppo | Verifica |
+|---|---:|---:|
+| Rendering | 203,5 / 31,7 | 509,5 / 31,7 |
+| Primo | 277 / 103,5 | 844 / 107 |
+| Secondo con trasformazione | 1197,5 / 209,6 | 2770,5 / 161,8 |
+
+Una misura per pagina, tre pagine in parallelo e altri test e build in
+corso. Le differenze di tempo tra gruppi risentono del carico. RSS
+massimo del singolo processo, esclusi import, ricerca e interfaccia.
+
+Tutte e sole le trascrizioni esatte hanno restituito una citazione
+verificata, 43/51 per ciascun tentativo in sviluppo e 41/51 per ciascuno
+in verifica. I passaggi cambiano tra i tentativi. I risultati non
+giustificano una sostituzione automatica. Prima di ampliare il criterio
+di recupero servono nuovi controlli indipendenti. Restano aperti scatti
+reali, deduplicazione dei livelli parziali, motore e distribuzione.
+
+## OCR locale · Secondo tentativo
+
+16 dicembre 2026, da 4f5d0cc. Laboratorio isolato su macOS con Tesseract
+5.5.2 ita+eng. In Documenti scegliere sbiadita.pdf o numeri-degradati.pdf,
+poi Secondo tentativo. Espandere una variante per vedere il grezzo,
+la proposta, i passaggi e le citazioni. Ogni prova ha una copia TSV-R1
+… TSV-R4 distinta anche se produce rumore. Misure statiche, non rielaborare
+le copie. L’estrazione ordinaria e le correzioni rimangono invariate.
+
+### Senza riferimento
+
+Riprovare solo se il primo TSV è vuoto. Se anche il secondo è vuoto,
+astenersi. Se appare testo, proporre revisione senza accettarlo in automatico.
+Sulle pagine già lette conservare la proposta iniziale, compresa la revisione
+della rosa. Le prove forzate misurano il rischio di sostituire quel testo.
+Nessun voto tra varianti. Punteggio e altezza restano segnali sperimentali.
+
+### Con riferimento
+
+13 controlli sintetici, quattro tentativi ciascuno, 52 copie.
+Il conteggio iniziale di 26 pagine distinte non cambia. Riutilizziamo
+il rendering orientato. Tempi aggiuntivi per pagina (mediana su 13)
+e massimo RSS per singolo processo, inclusa la trasformazione, esclusi
+import, ricerca e interfaccia. Una sola esecuzione per variante.
+
+| Variante | Larice | 407215 | Negativi rumorosi (nuovi) | Brevi pulite esatte | ms | MiB |
+|---|---|---|---:|---:|---:|---:|
+| Riga PSM 7 | de hie | or | 3/6 (2) | 5/5 | 310 | 103,9 |
+| Contrasto PSM 6 | vuoto | vuoto | 3/6 (0) | 5/5 | 490 | 137,6 |
+| 2× PSM 6 | sar io | vuoto | 3/6 (0) | 4/5 | 1792 | 594,6 |
+| Contrasto e nitidezza PSM 7 | Stor fp | ij 4 | 3/6 (2) | 5/5 | 1334 | 161,8 |
+
+TSV identici in due esecuzioni. Costi del secondo ciclo, con altri test
+in parallelo durante parte della prova. Valori indicativi.
+
+- Rumore = qualunque testo, simboli inclusi. Nuovo = su bianca, diagramma
+  o foglio sporco, prima vuoti. PSM 7 inventa un trattino e un uguale su
+  bianca e sporco, con e senza filtro. Diagramma sempre vuoto.
+- Nessun recupero esatto. Con la regola prudente zero falsi positivi
+  accettati e due mancate trascrizioni su due. Distinguere le astensioni
+  dalle revisioni. Su 26 pagine, applicando la sola riga singola ai cinque
+  vuoti, avremmo 17 mantenute, 8 revisioni, una astensione negativa e zero
+  astensioni positive, ma nessuna nuova lettura corretta. Col contrasto
+  restano le due astensioni positive, con l’ingrandimento una.
+- Usando invece le vecchie soglie su ogni prova forzata, il granito
+  ingrandito passerebbe grazie a «if» (76,1). Anche il 7 pulito diventa
+  «Li» (93,4). Con nitidezza il solo «4» (94,2) fa passare «ij 4».
+  Una parola plausibile non garantisce né presenza né fedeltà del testo.
+- Ricerca testuale verificata per documento e pagina, non solo per
+  termine. Larice e 407215 trovano le copie pulite, mai quelle degradate.
+  «hie» e «ij» portano a passaggi errati di pagina 1. Il secondo è
+  strutturato come «ij: 4». «or» da solo viene escluso dalla ricerca
+  perché privo di termini utilizzabili. Nessuna citazione non implica
+  assenza di testo. I link riguardano solo le query provate.
+
+Ripetere con `fnm exec --using=24 scripts/ocr-lab.sh` e poi
+`python3 -B crates/engramma-docs/tests/ocr/recupero.py < LAB/results.json`
+sostituendo LAB con la directory stampata. Opzioni esatte in recupero.py.
+Non abilitare il recupero automatico sulla base di questi dati. Prossima
+prova proposta, variare gradualmente sfocatura, risoluzione e contrasto
+su testi nuovi e misurare quando la seconda lettura è utile. Restano
+fotografie reali, livelli parziali, motore e distribuzione.
+
+## OCR locale · Quando astenersi
+
+16 dicembre 2026, da 8ca5aab. **Un TSV vuoto non distingue una pagina
+bianca da una scansione illeggibile.** Nessun filtro attivato. In Documenti
+scegliere foto.pdf, poi rosa-dettaglio.pdf, cifra.pdf, grande.pdf e
+sbiadita.pdf. La proposta riguarda solo l’OCR. Testo grezzo, riquadri,
+originale e passaggi rimangono consultabili anche quando propone di astenersi.
+
+### Senza riferimento
+
+Per ogni occorrenza TSV con almeno una lettera o cifra, dopo la rotazione,
+consideriamo punteggio parola ≥ 70 e altezza ≤ 10% della pagina. Basta un
+riquadro che soddisfi entrambi per proporre di mantenere la pagina. Se
+compare almeno un segnale ma mai insieme all’altro, revisione manuale.
+Altrimenti astensione. Parametri esplorativi, nessuna calibrazione.
+Simboli isolati esclusi dal calcolo, anche se potenzialmente utili.
+Una parola convincente può far passare il rumore del resto della pagina.
+
+### Con riferimento
+
+25 originali, 29 pagine, 26 sottoposte a OCR. Per il TSV contiamo una
+sola volta ogni pagina anche quando ripetiamo il PDF in modalità automatica.
+Positivo significa pagina con testo, indipendentemente dal CER.
+
+| Atteso | Mantieni | Revisione | Astensione |
+|---|---:|---:|---:|
+| Senza testo | 0 | 3 | 3 |
+| Testo breve | 4 | 1 | 2 |
+| Fatture e ricevute | 13 | 0 | 0 |
+
+- La rosa produce anche simboli sopra 79 ma il massimo alfanumerico è
+  43,1. Nel ritaglio la t spuria arriva a 73,7 e occupa il 47,8% in altezza.
+  Entrambe e il granito richiedono revisione. Bianca raster, foglio sporco
+  e diagramma non producono testo.
+- Passano Larice, Saldo pagato, 407215 e 7. Il 42 corretto ha punteggio
+  91 ma altezza 14,86%, quindi va in revisione. Larice sbiadito e 407215
+  degradato sfuggono già al motore. La fattura degradata passa.
+- Solo punteggio accetterebbe 18/20 positive e 1/6 negative. Solo altezza
+  17/20 e 3/6. Insieme, zero falsi positivi accettati e due falsi negativi
+  per astensione, quattro revisioni separate. Scartare anche i dubbi
+  perderebbe una terza positiva. Nessuna trascrizione corretta scartata
+  dalle sole astensioni. Gli errori contabili già noti restano.
+- Campione sintetico con risorse ImageMagick, due viste della stessa rosa.
+  Nessuna stima su scatti reali. Motore e distribuzione ancora aperti.
+
+Ripetere su macOS con `fnm exec --using=24 scripts/ocr-lab.sh` (prerequisiti
+sotto). Nella directory del repository, sostituire LAB con il percorso
+stampato e usare `python3 crates/engramma-docs/tests/ocr/astensione.py < LAB/results.json`.
+Misure statiche con rete negata, verifica dei blob e dei testi originali.
+Nessuna modifica ai PDF digitali, alle correzioni o alla ricerca ordinaria.
+Prossima prova proposta, recuperare le due scansioni vuote e misurare
+quanto rumore ricompare sui negativi. Restano scatti reali e livelli parziali.
+
+## OCR locale · Errori silenziosi
+
+16 dicembre 2026, da cc55d07. Ripetere con il comando e i prerequisiti
+della sezione successiva. In Documenti scegliere ricevuta-foto.pdf,
+Blocco unico, TSV diretto. Apri tabella e Apri totale portano ai passaggi
+del primo import. Nessuna correzione automatica. Per una riga persa
+non esiste un passaggio da evidenziare, confrontare con l’originale.
+
+### Senza valori attesi
+
+Sui passaggi PDF e TSV delle pagine contabili, una tabella Markdown
+con una delle due intestazioni note, quantità intere positive, denaro
+con virgola e due decimali, nessun altro addebito o sconto. Calcoli in
+centesimi. Se struttura, importi o totale non sono leggibili non si
+confronta una somma parziale. Un totale coerente non prova completezza.
+Solo TSV, punteggio parola sotto 70 su 100 nei campi numerici quando il
+token è univoco nella pagina OCR. Soglia esplorativa scelta dopo aver
+visto i casi, senza calibrazione. Non è la confidenza di orientamento.
+
+### Riscontro sui valori noti
+
+14 originali sintetici, 18 pagine. 13 pagine contabili distinte,
+senza ricontare il TSV quando cambia la modalità PDF.
+
+| Caso TSV | Segnale senza riferimento | Riscontro con riferimento |
+|---|---|---|
+| 8 pagine senza errori nelle verifiche dei valori attesi | 0 falsi allarmi | 7 fatture e ricevuta pulita |
+| Ricevuta con livello | Nessun allarme numerico | Codice duplicato |
+| Foto simulata | 18 × 2,05 = 36,90 contro 0,99 (punteggio 0), somma 39,99 contro 158,50 | Manca Vaso, Piatto errato |
+| Obliqua | Intestazione e totale illeggibili | Tazza presa come intestazione |
+| Capovolta | Matita 4, punteggio 48,2 | Quantità 1 |
+| Fattura con livello | Quaderno È, formato e punteggio 65,4 | Quantità 2 |
+
+Il PDF intermedio a blocco unico sulla foto ha cinque colonne e Piatto
+fuori tabella. Segnalata la struttura, nessun prodotto calcolato.
+Ricevuta pulita senza avvisi aritmetici anche nel PDF, benché l’ordine
+dei campi sia sbagliato. Nelle due fatture errate la somma resta 13,90.
+Senza prezzi unitari un intero plausibile ad alta confidenza sfugge.
+Una parola corretta con punteggio basso può generare un falso allarme.
+Test sintetici anche per queste eventualità. Campione piccolo con
+trasformazioni delle stesse due pagine, nessuna stima su documenti reali.
+
+Laboratorio macOS isolato con rete negata durante la misura, originali
+ricontrollati. Nessun cambio al lettore ordinario o alle modifiche manuali.
+Prossima prova proposta, astensione su immagini senza testo con controlli
+positivi a testo scarso. Restano scatti reali, livelli parziali, motore
+e distribuzione da valutare.
+
+## OCR locale · Secondo formato, ricevuta
+
+16 dicembre 2026, da 6e1e2a3. **La ricerca del totale riesce anche
+quando manca una riga intera.** Motore e distribuzione ancora aperti.
+
+Ripetere su macOS con `fnm exec --using=24 scripts/ocr-lab.sh` e i
+prerequisiti del laboratorio sotto, inclusi Arial e configurazione tsv.
+Test veloci con `python3 -B -m unittest discover -s crates/engramma-docs/tests/ocr`.
+In Documenti scegliere ricevuta.pdf e aprire Vaso nella colonna TSV.
+Poi confrontare ricevuta-foto.pdf, ricevuta-obliqua.pdf e ricevuta-livello.pdf.
+Misure e link statici al primo import. Non rielaborare le copie di prova.
+
+14 originali sintetici, 18 pagine, 15 sottoposte a OCR e altre 7 prove
+PDF automatiche. Aggiunta una ricevuta Arial con quattro campi e tabella
+di 16 celle, tre articoli con quantità, prezzi unitari e importi.
+Due simulazioni da una sola pagina con prospettiva, gradiente di luce,
+riduzione, sfocatura e JPEG. Mancano scatti reali. Livello invisibile
+con codice ripetuto e metadato esclusivo. OCR forzato solo nel laboratorio.
+
+CER sul grezzo visibile. Sui passaggi, coppie etichetta e valore adiacenti
+anche tra blocchi, ordine delle otto etichette, celle per posizione,
+righe attese se la struttura salta. Le presenze numeriche contano valori
+esatti trovati una sola volta, indipendentemente dalla riga. Ricerca
+testuale nei primi 50 risultati con documento, pagina primaria e ora
+anche sottostringa nel corpo del passaggio, ignorando maiuscole e relazioni.
+Sei prove per ricevuta (LAGUNA583, 17/09/2026, Borea, Vaso, Piatto, 158,50)
+più Olmo per il livello invisibile.
+
+| Blocco unico | CER entrambi | Citazioni PDF / TSV | Quantità esatte | Prezzi e importi di riga esatti |
+|---|---|---|---|---|
+| Pulita | 0% | 6 / 6 | 3 su 3 | 6 su 6 |
+| Foto simulata | 14,7% | 5 / 5 | 2 su 3 | 3 su 6 |
+| Obliqua | 48,7% | 2 / 3 | 1 su 3 | 0 su 6 |
+| Livello | 0% | 6 / 7 incluso Olmo | 3 su 3 | 6 su 6 |
+
+Sulla pulita, entrambi recuperano le 16 celle. Nel PDF le prime tre
+etichette precedono tutti i valori. Il TSV conserva le quattro coppie
+e l'ordine. Sulla prima foto manca Vaso, Piatto vale 0,99 invece di
+36,90 ma il totale resta 158,50. Sull'obliqua il TSV scambia Tazza
+per l'intestazione e la data resta cercabile senza l'etichetta Data.
+PDF automatico sulle due foto con CER 96% e 100%. Livello parziale
+classificato digitale. PDF perde Olmo, TSV lo conserva duplicando
+Ricevuta e LAGUNA583. Bianco raster vuoto, rosa ancora con testo spurio
+in blocco unico. Nessun filtro introdotto.
+
+Riquadri TSV sulla pulita, 24 parole. Stesso metodo sui pixel della
+fattura con finestre indipendenti per le colonne in carattere proporzionale.
+IoU media 97,2%, minima 69%. Sulle foto solo sovrapposizione visiva.
+L'evidenziazione nel lettore riguarda il passaggio, anche l'intera tabella.
+
+Quattro ricevute PSM 6 su macOS con rete negata e modelli locali.
+Rendering 632–1295 ms, PDF 566–1397 ms e 91,9–94,7 MiB, TSV con OSD
+574–956 ms e 126,3–131,1 MiB. Picco per processo, esclusi import e
+ricerca. Singolo giro con carico variabile, anche compilazioni in parallelo.
+Nessuna conclusione sulla velocità relativa. Byte e testi degli originali
+ricontrollati. Nessun cambio a import normale, correzioni o rielaborazione.
+
+Prossima prova proposta nel laboratorio, rilevare incoerenze aritmetiche
+e righe perse senza correggere automaticamente. Controllare anche le due
+quantità errate della fattura, dove manca il prezzo unitario. Restano
+aperti scatti reali, astensione e fusione dei livelli parziali.
+
+## OCR locale · Parole TSV e orientamento
+
+16 dicembre 2026, da 34f292a. **Il TSV merita un secondo campione.**
+Risolve la frammentazione sulla ruotata. Restano errori di quantità,
+testo spurio e dubbi sui livelli incompleti. Motore e distribuzione aperti.
+
+Ripetere come nella sezione precedente sul laboratorio, aggiungendo la
+configurazione Tesseract tsv. Test geometrici veloci con
+`python3 -B crates/engramma-docs/tests/ocr/test_diretto.py`.
+In Documenti scegliere ruotata.pdf, Automatica. Confrontare i due testi
+grezzi e i passaggi, aprire NUVOLA742. Provare anche misto pp. 4–5.
+La modalità selezionata riguarda solo il PDF. Il TSV è lo stesso nelle
+due righe dello stesso caso. I risultati si riferiscono al primo import.
+
+### Esperimento
+
+10 originali sintetici, 14 pagine, 11 con OCR, altre 5 prove PDF PSM 1.
+Stesso rendering Poppler, 2100 px. TSV da Tesseract ita+eng PSM 6 dopo
+OSD separato e rotazione oraria ImageMagick, 0° se mancano caratteri.
+Nessuna soglia OSD, confidenza appena 0,11 sulla degradata. Niente
+rettifica della prospettiva. Ordine TSV per blocco, paragrafo e riga.
+Euristiche per questa fattura, spazi oltre il 4% della larghezza, coppie
+come campi, almeno tre righe con tre o più colonne allineate come tabella.
+
+Solo il binario di test importa le bozze TSV in copie con un commento PDF
+finale per distinguerne l'hash. Il testo OCR vive nell'indice, senza PDF
+intermedio. Passaggio per campo, tabella o blocco, senza unire pagine.
+Il confronto misura insieme orientamento, estrazione e segmentazione.
+La diagnosi di scansione nel visore resta quella dell'originale. Rielabora
+sulla copia rileggerebbe il PDF senza TSV. Non usare per dati reali.
+Verificati byte dei blob e testi degli originali. Nessun cambiamento
+all'import ordinario, alla rielaborazione, alle correzioni o al lettore PDF.
+
+### Risultati
+
+CER e quattro ricerche come sotto. Verificati id e pagina primaria in
+ricerca testuale. I link aprono direttamente il passaggio trovato.
+
+| Fattura | PDF intermedio | TSV diretto |
+|---|---|---|
+| Pulita, degradata, misto pp. 2 e 4 | PSM 6 CER 0%, 4/4 | CER 0%, 4/4 |
+| 90° e 270° | PSM 1 CER 0%, 0/4 | CER 0%, 4/4 |
+| 180° | PSM 1 CER 0,8%, 0/4 | CER 0,8%, 4/4, Matita 4 anziché 1 |
+| Prospettiva | PSM 6 CER 0,8%, 1/4 | CER 0,8%, 4/4, cliente minuscolo |
+| Livello incompleto | PSM 6 CER 0,8%, 4/4, perso Cedro | CER 0,8%, 4/4 e Cedro, Quaderno È anziché 2 |
+
+Su nove varianti TSV, tre campi e tabella in ordine. 79/81 celle esatte
+incluse intestazioni, importi e totale corretti. Un solo formato ripetuto.
+La foto della rosa produce rumore con PSM 6 anche via TSV, PSM 1 vuoto.
+Bianca raster vuota. Nessuna fotografia reale di un documento.
+Livello classificato digitale, OCR forzato solo sul campione. Testo nativo
+aggiunto prima del TSV, possibili duplicati in altri casi. Nel misto
+Larice resta a p. 1, p. 3 vuota, 13,90 e piè di pagina 4 separati da
+Prezzo e 23,00 a p. 5. Verificate le due citazioni nell'app.
+
+Riquadri normalizzati riportati alla pagina originale con rotazione
+inversa. Per 17 parole a ciascuno dei quattro angoli, intersezione su
+unione fra rettangolo TSV e limiti dei pixel scuri nella cella nota
+del sintetico (soglia 50%). Medie a 0/90/180/270° rispettivamente 99,9%,
+98,8%, 99,3%, 98,7%, minimo 92,8%. Il laboratorio mostra le parole.
+Il lettore evidenzia il campo o la tabella completa, verificato sul
+codice ruotato. Nessuna misura geometrica sulla prospettiva.
+
+### Costi e limiti
+
+Come sotto, rete negata con sandbox-exec e modelli locali, HOME nuova.
+Browser separato in loopback. TSV 329–698 ms e 119–173 MiB includendo
+OSD, eventuale rotazione e riconoscimento, somma tempi e massimo RSS
+dei singoli processi. PDF PSM 6 397–1455 ms e 88–106 MiB, PSM 1 246–349 ms
+e 167–170 MiB. Rendering, parser Python, import e ricerca esclusi.
+Altri test attivi durante parte della prova. Secondo archivio con stessi
+esiti TSV, 308–717 ms. Nessuna conclusione di velocità o memoria totale.
+
+Prossima prova proposta su formati diversi e fotografie di documenti
+con verità di riferimento, verificando quantità, astensione su immagini
+senza testo e duplicati sui livelli parziali prima di scegliere il motore.
+
+## OCR locale · Laboratorio Tesseract
+
+16 dicembre 2026, da f300639. **Tenere aperta la scelta del motore.**
+La prova separa gli errori di riconoscimento dalla perdita di struttura
+quando il lettore rilegge un PDF con testo invisibile. Nessuna modifica
+all’import normale, alla rielaborazione o alle correzioni.
+
+### Ripetere su macOS
+
+Con Node 24, dipendenze app installate e cache Cargo pronta, eseguire
+`scripts/ocr-lab.sh` da solo (ricompila app/dist e CLI, poi ripristina
+la build normale). Richiede Python 3, ImageMagick 7, Poppler, Tesseract
+con ita, eng, osd e configurazioni txt/pdf. Usare il comando serve stampato
+e aprire Documenti. Solo la build di prova contiene VITE_OCR_LAB, con i
+risultati statici di target/lab.*/results.json. Scegliere pagina e modalità,
+aprire originale o copia. Cercare NUVOLA742 in memoria. I link e le misure
+si riferiscono all’archivio iniziale, anche dopo modifiche nel lettore.
+
+HOME nuova, aggiornamenti ed embedding disattivati. sandbox-exec nega la
+rete a generazione, OCR, CLI, import e ricerca, inclusi i processi figli.
+Modelli già presenti, nessun download. Browser verificato separatamente
+su loopback. Non è un test di installazione su Mac pulito. Solo esempi
+controllati, timeout di 30 s per comando, nessun limite rigido di memoria
+o isolamento dei file. Non usare questo script con documenti esterni.
+
+### Risultati
+
+8 PDF, 12 pagine, 8 candidate e 3 ripetizioni in modalità automatica.
+Poppler a 2100 px sul lato lungo. Tesseract 5.5.2 ita+eng. CER calcolato
+con distanza di Levenshtein sul testo grezzo, spazi normalizzati, maiuscole
+significative. Le inserzioni possono portarlo oltre il 100%. Quattro query
+testuali con k=50, controllo dell’id documento e della pagina primaria
+citata per NUVOLA742, Ginestra, Quaderno e 13,90. Non misura il ranking.
+
+| Caso | Blocco unico (PSM 6) | Automatico con orientamento (PSM 1) |
+|---|---|---|
+| Pulita, misto pp. 2 e 4, degradata | CER 0%, 4/4 su ognuna | — |
+| Prospettiva simulata | 0,8%, solo 13,90 | 52,4%, solo Quaderno |
+| Ruotata di 90° | 221%, 0/4 | 0%, 0/4, lettere separate al rientro |
+| Foto senza testo (rosa di ImageMagick ingrandita) | Testo spurio | Vuota |
+| Bianca raster | Vuota | — |
+
+Quattro occorrenze della stessa fattura restituiscono le due righe
+Quaderno 2 12,40 e Matita 1 1,50 come tabella e il totale 13,90.
+Cliente e Codice sono separati dai valori, zero campi strutturati.
+Un solo formato, degrado simulato con riduzione, sfocatura e JPEG.
+Il controllo fotografico è una miniatura, serve un campione più vario.
+
+Nel misto vengono sostituite solo 2 e 4 nella copia. Larice resta a p. 1,
+la 3 bianca è esclusa, 23,00 resta a p. 5. Cambiano i confini dei passaggi
+nella copia. Larice si unisce al titolo successivo e 13,90 cita pp. 4–5
+con «4 Prezzo». Il livello invisibile incompleto Cedro è classificato
+digitale e resta ricercabile, ma nasconde la necessità di OCR. Confrontati
+byte dei blob e testi degli originali prima e dopo.
+
+### Costi e distribuzione
+
+Mac Apple Silicon, singola esecuzione per caso, processi sequenziali,
+tempo reale e picco RSS da /usr/bin/time -l, inclusi avvio e scrittura
+TXT/PDF. Nella prova mostrata in app PSM 6 impiega 207–527 ms e 88–104 MiB,
+PSM 1 254–347 ms e 156–169 MiB su tre casi diversi. Rendering separato
+150–1334 ms e 32–42 MiB. Esclusi import e ricerca. Cache OS non svuotate.
+Ripetizione a HOME vuota con stessi esiti testuali. PSM 6 186–881 ms,
+PSM 1 523–732 ms, picco 171 MiB, rendering fino a 2242 ms. Campione
+insufficiente per una stima stabile.
+
+Installazione Homebrew locale, ingombri su disco arrotondati. Tesseract
+33 MiB (LICENSE Apache 2.0), Poppler 26.02 32 MiB (COPYING GPL v2),
+tesseract-lang 654 MiB. File ita 2,6 MiB, eng 3,9 MiB, osd 10 MiB.
+Non sommare ai pacchetti che già li contengono. Librerie transitive escluse.
+ImageMagick serve per i campioni. Prima di distribuire verificare licenze
+di modelli e dipendenze, firma, dimensioni e alternativa per il rendering.
+Nessuno di questi pacchetti è aggiunto all’app.
+
+Prossima prova proposta con parole e coordinate TSV, rotazione esplicita
+e confronto delle citazioni con il PDF intermedio, soprattutto su ruotata
+e prospettiva. Mantenere separati i risultati fino alla scelta di Fabio.
+
+## OCR locale · Riconoscimento delle pagine PDF
+
+16 dicembre 2026, base f8412ad. Il lettore pdf-text@5 misura la copertura
+delle immagini raster durante la lettura dei glifi. Una griglia 16×16 conta
+ogni punto una volta, anche con immagini sovrapposte. La soglia iniziale è
+154 punti su 256. Con copertura sufficiente, suggerisce OCR in assenza di
+testo o con al massimo 64 caratteri nelle fasce superiore e inferiore del
+12%. Senza testo e senza segni grafici la pagina è classificata bianca.
+La grafica isolata resta distinta. Nessuna decodifica OCR né motore aggiunto.
+
+Il campo page_kinds segue l’ordine delle pagine ed è salvato in
+x-pdf-page-kinds. Per gli import precedenti è vuoto. Rielabora lo aggiorna
+solo quando consentito. pages_without_text resta l’elenco delle pagine senza
+testo estratto. Blocchi, passaggi e protezione delle correzioni invariati.
+
+Prova ripetibile con crates/engramma-docs/tests/ocr in Documenti.
+Su misto.pdf la beta indicava 2 e 3. Ora il visore suggerisce 2 e 4,
+spiega il numero digitale sulla 4 ed esclude la 3 bianca. La 1 e la 5
+sono digitali. Dopo Rielabora restano tre passaggi, incluso «4 Prezzo»
+a cavallo delle pagine 4 e 5. Su scansione.pdf suggerisce la pagina 1,
+zero passaggi. SHA-256 dei due originali e delle copie identici.
+
+Limiti da misurare su altri formati. Una foto o un foglio bianco acquisito
+come immagine può superare la soglia. Maschere, strisce sottili, ritagli
+complessi e scansioni parziali possono sfuggire. Il testo estraibile non
+garantisce che il livello testuale sia completo. Prima di scegliere il
+motore, confrontare qualità di testo, citazioni e tabelle, tempi, memoria,
+licenze, dimensioni dei pacchetti e avvio a rete disattivata.
+
 ## v0.7.1-b — l'app di Engramma, prima versione: le dieci sezioni, la mappa, la cornice presa una volta
 
 2026-12-09. Base: la fine della fase prima, `1fd2802` su `feat/v0.7.1-a-serve`; di lì nasce `feat/v0.7.1-app`. Fase

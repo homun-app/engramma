@@ -358,7 +358,20 @@ old model retires and its vectors are deleted, in one transaction).
 `add` and `import` run the pass automatically (`--no-embed` skips it: the
 notes stay pending).
 
-### `mcp --cells a,b [--write a] [--actor name]`
+### `recover-archive BACKUP [--apply]`
+
+Specify a new destination with `--root`. Preview first. Use a trusted,
+stopped backup. Applying verifies the staged data and suspends previous
+access. The optional terminal review can grant selected permanent reads.
+See [offline recovery](mcp.md#recuperare-una-copia-offline) for limits.
+
+### `agent-key LABEL [--rotate]`
+
+Print the private launch file path for an existing local agent. Rotation
+invalidates previous launchers and subsequent calls from open sessions.
+No permissions are granted.
+
+### `mcp --cells a,b [--write a] --actor name --agent-key FILE`
 Starts the read-only MCP server on stdio (the HTTP transport is a v0.5.2
 flag of the same command, see below). Without `--cells` it refuses to
 start (no cell would be exposed). `memory_search` joins the vector branch
@@ -670,23 +683,10 @@ delle concessioni avrebbe rifiutato come mano di agente in `confirm` e
 `policy set`); la vista markdown scrive `user@vault`, la condivisione in
 sync `user@sync`. Le operazioni di prima restano come erano.
 
-**L'MCP.** `engramma mcp --actor <etichetta> --write <cella>` collega lo
-strumento al **primo avvio** (v0.7.0, D2): `read` su `--cells`,
-`propose` su `--write`, e mai di più; al secondo avvio lo ritrova, e ciò
-che una persona ha cambiato con `grants` è ciò che lo strumento ha. Nel
-preset «gestisci i permessi» il primo avvio scrive solo una **richiesta**:
-lo strumento non riceve nulla finché `grants answer` non la concede.
-`engramma oauth approve` è anche il collegamento (ogni grant ha il suo
-strumento e la sua concessione: `read` sulle celle, `propose` con
-l'ambito, fino alla scadenza del grant); `oauth revoke` toglie le
-concessioni dello strumento. Un server stdio **senza** `--actor` non ha
-identità da giudicare ed espone le sue celle come prima — ma solo nel
-«personale libero» (tappa 3): nel «gestisci i permessi» non parte, con
-un errore d'uso che dice di dargli un'identità. `--actor` **senza**
-`--write` è lecito (tappa 3): è un'identità per le letture e per i due
-strumenti delle concessioni dell'MCP (`memory_grants`, le proprie, e
-`memory_request_grant`, la richiesta che finisce in `grants queue`). Mai
-uno strumento dell'MCP che concede.
+**MCP.** Stdio richiede nome e credenziale anche nel preset libero.
+Il primo avvio non modifica il registro. HTTP usa la concessione OAuth
+e il client associato. Gli strumenti MCP possono chiedere nuovi diritti,
+la decisione spetta al proprietario.
 
 **Un attore che sembra una persona e non lo è** (`user:gaia`, tappa 3):
 la classe umana è `user`, `<qualcosa>:user`, `user@<qualcosa>`; `user:x`
@@ -695,15 +695,40 @@ forme nel messaggio. Le operazioni di prima restano come erano.
 
 ## v0.7.0.1: connect
 
-### `engramma connect [--client a,b] [--cells c,d] [--no-propose] [--no-hooks] [--yes] [--dry-run] [--status]`
+### `engramma connect [--client a,b] [--cells c,d] [--propose] [--hooks] [--yes] [--dry-run] [--status]`
 
-Finds the MCP clients on this computer and connects them to the `default`
-cell (or to `--cells`), each with an identity of its own: the entry ends
-with `--actor <client>`, so the server links a tool under that label at its
-first start — `read` on the cells, `propose` on them too unless
-`--no-propose`, never `write` (the grants of the v0.7.0, above). `connect`
-links the tool itself, with the same initial set, so `engramma grants
-explain mcp:<client> <cell>` answers at once.
+A new entry lists default unless you name other cells. With `--yes`,
+specify both `--client` and `--cells` to approve access in the free
+preset. Otherwise new entries request access and await review.
+Include document cells explicitly. Use --propose for proposals on memory
+cells. Existing cell policies still apply. The selected client might send
+data to remote models. A new identity starts without access until the client
+entry has been verified. A failed operation may leave an inactive identity.
+Use grants explain to inspect effective rights.
+
+For a linked local tool, preview with
+`engramma grants profile autonomous --tool cursor --on default,docs --except docs=consultation`.
+Repeat with --apply to replace grants in those cells. Choices are consultation
+(read), collaborative (also propose), autonomous (also add, update and importpdf). Exceptions
+also accept `deny` and `inherit`. Use `--all-future` for current and future
+cells. Profile changes retain named exceptions and selective revocations.
+Use `--except default=inherit` to remove an exception deliberately. The
+app replaces the full scope. Check current and planned rights before saving.
+Profiles do not change the MCP entry or cell policy.
+
+Local memory cells also accept `add`, `update`, `addonce`, `updateonce`
+and `proposeonce` as exceptions. Each includes persistent read access.
+A proposal attempt is spent before duplicate detection. A direct note
+write reserves its use immediately before commit. A failed commit can cost a use. Reapplying a profile preserves an outstanding
+single use and does not renew a spent one unless explicitly selected.
+Use `readonce` on either kind of cell for a single search or get attempt,
+`importpdf` on a document cell for read and approved PDF intake, or `trash`
+on a memory cell for read and recoverable deletion. The owner uses
+`recover ID VERSION` with the last active version from `history ID`.
+Only `grants concede --tool cursor --on NAME --actions createcell` explicitly
+authorizes creation of an empty memory cell by that name. A full rollback
+can restore old permissions. Review grants before restarting clients.
+See [local stdio writes](mcp.md) for the separate connection flags.
 
 | id | found by | a new entry is written | the entry is read from |
 |---|---|---|---|
@@ -716,7 +741,7 @@ explain mcp:<client> <cell>` answers at once.
 | `opencode` | `opencode` in the `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
 
 The entry is
-`<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --actor <id>`:
+`<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --agent-key <file> --actor <id>`:
 the binary is this one, canonical and absolute. `--root` is there when the
 root is not the default one (`--root` or `ENGRAMMA_ROOT`): a client does
 not inherit this shell's variables.
@@ -731,7 +756,7 @@ What happens, in order:
    own. With `--client` there is no list. With `--yes` there is no question.
    **Without a terminal and without `--yes`, `connect` prints the plan and
    exits with 2: nothing is written.** `--json` never asks.
-3. **Link.** The tool of every chosen client gets the initial set. Under
+3. **Link.** Reserve a new identity without access. Under
    «gestisci i permessi» nothing is granted implicitly: the tool asks, and
    the line says to answer with `engramma grants queue`.
 4. **Write.** Through the client's CLI when there is one — with an argv,
@@ -743,23 +768,15 @@ What happens, in order:
    the same folder and a `rename`; a symlink is followed and stays. **A
    file that is not plain JSON — a comment is enough — is never
    rewritten**: `connect` says which file and why, and shows the block to
-   paste by hand. Right after the entry of Claude Code come **its hooks**
-   — two, in `~/.claude/settings.json`, written the same way and never
-   without the entry ([Claude Code: the hooks](#claude-code-the-hooks));
-   `--no-hooks` leaves them out.
-5. **Prove.** A client is «done» only if its entry reads back as it should.
+   paste by hand. Use --hooks to add the two Claude Code hooks.
+5. **Prove.** Activate initial rights only after verifying the entry.
    A CLI that fails, that exits 0 without writing what was expected, or
    that does not end within 120 s is said with its own words, and the
    others go on.
 
-Run again, `connect` changes nothing and says «already connected · up to
-date». When `connect` creates a new data root (and `--no-propose` is not
-set), it opens `default` to proposals with `write: confirm` (asked in the
-chat). On a data root that already existed, `--yes` never changes a cell's
-policy — a cell with `write: off` refuses proposals and the last line says
-the command that opens it — while on a terminal `connect` asks before
-opening a closed cell with `write: confirm`. A cell that already has a
-policy other than `off` (such as `propose` or `auto`) is never changed.
+Reconnecting may narrow permissions. Include the intended cells and
+--propose each time. Reconnecting does not restore withdrawn grants.
+A new root with proposals enabled uses confirm. Existing policies are preserved.
 
 The summary says, for each client, whether it is connected, how (the CLI,
 or the file — with the path of the copy), and whether the app wants a
@@ -771,10 +788,7 @@ even the data root. When the data root does not exist, `connect` creates
 it as `init` does and says so; no other cell is born: a `--cells` name
 that does not exist is a usage error.
 
-**`--no-hooks`** connects the entry alone: no hook is written for Claude
-Code, and the hooks of Engramma's that are there are taken away. An entry
-that is already the one of today gets its hooks at the next `connect` —
-asked for on their own in a terminal.
+Use --no-hooks to remove existing hooks. Omitting both options leaves them alone.
 
 **Exit codes**: `0` done, or nothing to do; `2` a usage error, or no
 terminal to ask on (nothing written), or the question declined; `4` at
@@ -900,7 +914,7 @@ without a terminal (the plan: `result` is `planned`):
       "before": null,
       "after": { "command": "/home/you/.cargo/bin/engramma",
                  "args": ["mcp", "--cells", "default", "--write", "default",
-                          "--actor", "cursor"] },
+                          "--agent-key", "/private/path/to/key", "--actor", "cursor"] },
       "identity": "mcp:cursor", "grants": { "default": ["read", "propose"] },
       "asked": [], "restart": false, "error": null, "by_hand": null } ] }
 ```
@@ -1108,7 +1122,7 @@ same proofs, axoupdater is told by its own `ENGRAMMA_CLI_INSTALLER_GHE_BASE_URL`
 
 ## v0.7.4: setup
 
-### `engramma setup [--yes] [--no-model]`
+### `engramma setup [--yes] [--no-model] [--propose]`
 
 The first run, guided: the memory, the assistants, the search model. It is
 what the short installer of homun.app launches at its end:
@@ -1131,18 +1145,14 @@ The steps, in order, each complete in itself (interrupted, what is done
 stays):
 
 1. **The memory.** If the data root is not there, `setup` creates it as
-   `engramma init` does and opens the `default` cell to proposals with
-   `write: confirm` (asked in the chat); it says
-   `Your memory · ~/.engramma  (new)`. If it is there: `(<N> notes)`, and
-   if `default` is still closed (`write: off`), `setup` opens it with
-   `write: confirm`. A cell that already has another policy is never
-   changed.
+   `engramma init` does. Connections read default. Pass --propose to
+   enable proposals. Existing cell policies are preserved.
 2. **The assistants.** The engine of `connect` (detection, plan, write,
    verify) with the same list; the assistants already connected sit in an
    `Already connected` step before the list, and submitting the list is
    the confirmation.
 3. **The hooks of Claude Code**, only when Claude Code is connected and the
-   two hooks are not there: `Claude Code: add the two hooks?`.
+   two hooks are not there (skipped with --yes): `Claude Code: add the two hooks?`.
 4. **Decisions**, only when `setup` opened `default` in step 1: asks
    `Where do you decide what your assistants want to remember?` with three
    choices — **In the chat** (`write: confirm`, recommended and default

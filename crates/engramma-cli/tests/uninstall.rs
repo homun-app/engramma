@@ -37,7 +37,7 @@ fn installed(m: &Machine) -> (PathBuf, PathBuf) {
             "provider": {"source": "cargo-dist", "version": "0.34.0"},
             "source": {"app_name": "engramma-cli", "name": "engramma", "owner": "homun-app",
                        "release_type": "github"},
-            "version": "0.7.7-beta.4",
+            "version": "0.8.0-beta.1",
             "modify_path": false,
         }))
         .unwrap(/* t */),
@@ -74,7 +74,7 @@ fn run_installed(m: &Machine, copied: &Path, args: &[&str]) -> std::process::Out
 fn staged(m: &Machine) -> String {
     m.fake("claude", Fake::Claude);
     m.folder(".cursor");
-    m.ok(&["connect", "--yes"]);
+    m.ok(&["connect", "--hooks", "--propose", "--yes"]);
     let body = m._dir.path().join("note.md");
     std::fs::write(&body, "a note").unwrap(/* t */);
     let out = m.ok(&[

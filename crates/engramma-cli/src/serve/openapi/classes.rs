@@ -125,7 +125,8 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
         Class::Person,
     ),
     // the grants
-    (Method::GET, "/api/v1/grants", Class::PersonOrTool),
+    (Method::GET, "/api/v1/grants", Class::Person),
+    (Method::POST, "/api/v1/grants/profile", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/restrict", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/revoke", Class::Person),
     (Method::POST, "/api/v1/asks/{id}/approve", Class::Person),
@@ -140,6 +141,8 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     ),
     (Method::PUT, "/api/v1/cells/{cell}/policy", Class::Person),
     (Method::GET, "/api/v1/reviewers", Class::PersonOrTool),
+    (Method::POST, "/api/v1/ocr", Class::Person),
+    (Method::GET, "/api/v1/ocr/assets/{file}", Class::Person),
     (Method::GET, "/api/v1/models", Class::PersonOrTool),
     (Method::GET, "/api/v1/updates", Class::PersonOrTool),
     // the documents (person-only in stage 1)
@@ -162,6 +165,16 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (
         Method::PUT,
         "/api/v1/cells/{cell}/documents/{id}/page",
+        Class::Person,
+    ),
+    (
+        Method::POST,
+        "/api/v1/cells/{cell}/documents/{id}/ocr",
+        Class::Person,
+    ),
+    (
+        Method::PUT,
+        "/api/v1/cells/{cell}/documents/{id}/ocr",
         Class::Person,
     ),
     (

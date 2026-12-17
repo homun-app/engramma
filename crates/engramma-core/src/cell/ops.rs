@@ -3157,6 +3157,7 @@ fn apply_purge(tx: &Transaction<'_>, op: &Op) -> Result<Applied, CellError> {
 /// the frozen log keeps its shape and only the state changes.
 pub(crate) fn purge_state(tx: &Transaction<'_>, id: &Ulid) -> Result<(), CellError> {
     let id_str = id.to_string();
+    super::local_import::purge(tx, &id_str)?;
     // everything the note touched, when it is still there
     if let Some(row) = read_note(tx, id)?
         && let Some(idx) = index_for(row.note.status)

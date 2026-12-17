@@ -74,7 +74,15 @@ fn status_reads_identity_and_what_the_tool_holds() {
     let m = Machine::new();
     m.fake("claude", Fake::Claude);
     cursor(&m);
-    m.ok(&["connect", "--yes"]);
+    m.ok(&[
+        "connect",
+        "--yes",
+        "--propose",
+        "--client",
+        "cursor,claude-code",
+        "--cells",
+        "default",
+    ]);
     // an entry of before, by hand, in Gemini's settings
     let gemini = m.home.join(".gemini/settings.json");
     std::fs::create_dir_all(gemini.parent().unwrap(/* t */)).unwrap(/* t */);

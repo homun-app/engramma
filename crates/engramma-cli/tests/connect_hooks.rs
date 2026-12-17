@@ -127,7 +127,7 @@ fn stamp(path: &Path) -> (std::time::SystemTime, Vec<u8>) {
 fn connect_writes_the_hooks_of_claude_code_after_its_entry() {
     let m = Machine::new();
     m.fake("claude", Fake::Claude);
-    let out = m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    let out = m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
 
     // the entry came first, and it is the one of always
     assert_eq!(
@@ -144,7 +144,7 @@ fn connect_writes_the_hooks_of_claude_code_after_its_entry() {
         json!([{
             "matcher": "startup|clear|compact",
             "hooks": [{"type": "command",
-                       "command": format!("{} hook claude-code session-start --cells default || true", bin()),
+                       "command": format!("{} hook claude-code session-start --cells default --agent-key '{}' || true", bin(),m.key("claude-code")),
                        "timeout": 10}]
         }])
     );
@@ -152,7 +152,7 @@ fn connect_writes_the_hooks_of_claude_code_after_its_entry() {
         hooks["UserPromptSubmit"],
         json!([{
             "hooks": [{"type": "command",
-                       "command": format!("{} hook claude-code user-prompt-submit --cells default || true", bin()),
+                       "command": format!("{} hook claude-code user-prompt-submit --cells default --agent-key '{}' || true", bin(),m.key("claude-code")),
                        "timeout": 5}]
         }])
     );
@@ -170,7 +170,14 @@ fn connect_writes_the_hooks_of_claude_code_after_its_entry() {
         said.contains("in force from the next session of Claude Code"),
         "{said}"
     );
-    let v = m.json(&["connect", "--yes", "--client", "claude-code", "--json"]);
+    let v = m.json(&[
+        "connect",
+        "--hooks",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--json",
+    ]);
     let row = &v["clients"][0];
     assert_eq!(row["result"], "up-to-date", "the entry did not move");
     assert_eq!(row["hooks"]["result"], "up-to-date", "{row}");
@@ -191,6 +198,8 @@ fn the_hooks_speak_of_the_same_memory_as_the_entry() {
         "--root",
         root,
         "connect",
+        "--propose",
+        "--hooks",
         "--yes",
         "--client",
         "claude-code",
@@ -214,6 +223,8 @@ fn the_hooks_speak_of_the_same_memory_as_the_entry() {
             "default,lavoro",
             "--write",
             "default,lavoro",
+            "--agent-key",
+            &common::key_path(Path::new(root), "claude-code"),
             "--actor",
             "claude-code"
         ]
@@ -227,9 +238,10 @@ fn the_hooks_speak_of_the_same_memory_as_the_entry() {
         assert_eq!(
             command,
             format!(
-                "{} --root '{}' hook claude-code {word} --cells default,lavoro || true",
+                "{} --root '{}' hook claude-code {word} --cells default,lavoro --agent-key '{}' || true",
                 bin(),
-                root
+                root,
+                common::key_path(Path::new(root), "claude-code")
             ),
             "{event}"
         );
@@ -245,7 +257,7 @@ fn the_hooks_of_others_stay_and_ours_are_one_per_event() {
     let m = with_settings(OTHERS);
     let file = settings(&m);
     let others: Value = serde_json::from_str(OTHERS).unwrap(/* t */);
-    m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
 
     let after = read_json(&file);
     assert_eq!(keys(&after), ["model", "hooks", "permissions"]);
@@ -297,7 +309,7 @@ fn the_hooks_of_others_stay_and_ours_are_one_per_event() {
     let files = [file.clone(), bak_of(&file), entry_file(&m)];
     let before: Vec<_> = files.iter().map(|p| stamp(p)).collect();
     std::thread::sleep(Duration::from_millis(30));
-    let out = m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    let out = m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     for (p, before) in files.iter().zip(before) {
         assert_eq!(stamp(p), before, "{} moved", p.display());
     }
@@ -325,7 +337,7 @@ fn an_entry_that_is_already_there_gets_its_hooks() {
     let before = stamp(&entry);
     std::thread::sleep(Duration::from_millis(30));
 
-    let out = m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    let out = m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     assert!(settings(&m).exists(), "the hooks are written");
     assert_eq!(stamp(&entry), before, "the entry is the one of before");
     assert_eq!(
@@ -340,7 +352,14 @@ fn an_entry_that_is_already_there_gets_its_hooks() {
             && said.contains("in force from the next session of Claude Code"),
         "{said}"
     );
-    let v = m.json(&["connect", "--yes", "--client", "claude-code", "--json"]);
+    let v = m.json(&[
+        "connect",
+        "--hooks",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--json",
+    ]);
     assert_eq!(v["clients"][0]["hooks"]["result"], "up-to-date");
 }
 
@@ -385,7 +404,7 @@ fn no_hooks_connects_the_entry_alone() {
 fn no_hooks_takes_the_hooks_that_are_there_away() {
     let m = Machine::new();
     m.fake("claude", Fake::Claude);
-    m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     let file = settings(&m);
     let out = m.ok(&["connect", "--yes", "--client", "claude-code", "--no-hooks"]);
     assert_eq!(
@@ -432,7 +451,7 @@ fn a_settings_file_that_cannot_be_read_leaves_the_entry_going() {
     let original = "{\n  // added by hand\n  \"hooks\": {}\n}\n";
     std::fs::write(&file, original).unwrap(/* t */);
 
-    let out = m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    let out = m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     assert_eq!(
         read_json(&entry_file(&m))["mcpServers"]["engramma"]["command"],
         bin(),
@@ -452,7 +471,14 @@ fn a_settings_file_that_cannot_be_read_leaves_the_entry_going() {
         "{said}"
     );
     assert!(said.contains("paste this by hand"), "{said}");
-    let v = m.json(&["connect", "--yes", "--client", "claude-code", "--json"]);
+    let v = m.json(&[
+        "connect",
+        "--hooks",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--json",
+    ]);
     let hooks = &v["clients"][0]["hooks"];
     assert_eq!(hooks["result"], "failed", "{v}");
     assert_eq!(
@@ -470,7 +496,7 @@ fn a_settings_file_that_cannot_be_read_leaves_the_entry_going() {
     // `hooks` that is not an object
     let not_an_object = "{\"hooks\": []}\n";
     std::fs::write(&file, not_an_object).unwrap(/* t */);
-    let out = m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    let out = m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(/* t */),
         not_an_object
@@ -488,7 +514,7 @@ fn a_settings_file_that_cannot_be_read_leaves_the_entry_going() {
 fn a_dry_run_shows_the_hooks_and_writes_nothing() {
     let m = Machine::new();
     m.fake("claude", Fake::Claude);
-    let out = m.ok(&["connect", "--dry-run", "--client", "claude-code"]);
+    let out = m.ok(&["connect", "--hooks", "--dry-run", "--client", "claude-code"]);
     let said = words(&out);
     assert!(
         said.contains("would run: claude mcp add --scope user engramma -- "),
@@ -510,7 +536,14 @@ fn a_dry_run_shows_the_hooks_and_writes_nothing() {
         !m.home.join(".claude").exists(),
         "not even the folder is created"
     );
-    let v = m.json(&["connect", "--dry-run", "--client", "claude-code", "--json"]);
+    let v = m.json(&[
+        "connect",
+        "--hooks",
+        "--dry-run",
+        "--client",
+        "claude-code",
+        "--json",
+    ]);
     assert_eq!(v["clients"][0]["hooks"]["result"], "planned", "{v}");
     assert!(!m.home.join(".claude").exists());
 }
@@ -527,7 +560,7 @@ fn status_says_whether_the_hooks_are_there() {
         "{}",
         status_line(&m)
     );
-    m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     assert!(status_line(&m).contains("hooks: on"), "{}", status_line(&m));
 
     let file = settings(&m);
@@ -550,7 +583,7 @@ fn status_says_whether_the_hooks_are_there() {
     );
 
     std::fs::remove_file(&file).unwrap(/* t */);
-    m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     let v = m.json(&["connect", "--status", "--json"]);
     assert_eq!(
         v["hooks"],
@@ -575,7 +608,7 @@ fn status_says_whether_the_hooks_are_there() {
 #[test]
 fn disconnect_takes_our_hooks_and_only_those() {
     let m = with_settings(OTHERS);
-    m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     let file = settings(&m);
     let before = std::fs::read_to_string(&file).unwrap(/* t */);
     let others: Value = serde_json::from_str(OTHERS).unwrap(/* t */);
@@ -616,7 +649,7 @@ fn disconnect_takes_our_hooks_and_only_those() {
 fn disconnect_says_what_it_did_of_the_hooks() {
     let m = Machine::new();
     m.fake("claude", Fake::Claude);
-    m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     let file = settings(&m);
     let out = m.run(&["disconnect", "claude-code", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", words(&out));
@@ -646,7 +679,7 @@ fn disconnect_says_what_it_did_of_the_hooks() {
 fn disconnect_says_when_the_hooks_stay() {
     let m = Machine::new();
     m.fake("claude", Fake::Claude);
-    m.ok(&["connect", "--yes", "--client", "claude-code"]);
+    m.ok(&["connect", "--hooks", "--yes", "--client", "claude-code"]);
     let file = settings(&m);
     let broken = "{\n  // added by hand\n  \"hooks\": {}\n}\n";
     std::fs::write(&file, broken).unwrap(/* t */);
@@ -668,7 +701,7 @@ fn disconnect_says_when_the_hooks_stay() {
 fn without_a_terminal_the_plan_shows_the_hooks_and_nothing_is_written() {
     let m = Machine::new();
     m.fake("claude", Fake::Claude);
-    let out = m.run(&["connect", "--client", "claude-code"]);
+    let out = m.run(&["connect", "--hooks", "--client", "claude-code"]);
     assert_eq!(out.status.code(), Some(2), "{}", words(&out));
     let said = words(&out);
     assert!(
@@ -689,7 +722,7 @@ fn in_a_terminal_the_hooks_of_an_entry_that_is_there_are_asked() {
         m.fake("claude", Fake::Claude);
         m.ok(&["connect", "--yes", "--client", "claude-code", "--no-hooks"]);
         let mut cmd = m.cmd();
-        cmd.args(["connect"])
+        cmd.args(["connect", "--hooks"])
             .env("TERM", "xterm")
             .env("NO_COLOR", "1");
         let mut tty = pty::Pty::spawn(&mut cmd);
@@ -728,4 +761,118 @@ fn the_other_clients_say_nothing_of_hooks() {
     assert!(!words(&m.ok(&["connect", "--yes", "--client", "cursor"])).contains("hooks"));
     let v = m.json(&["disconnect", "cursor", "--json"]);
     assert!(v.get("hooks").is_none(), "{v}");
+}
+
+fn root(m: &Machine, name: &str) -> String {
+    let root = m._dir.path().join(name);
+    let root = root.to_str().unwrap(/* t */).to_string();
+    m.ok(&["--root", root.as_str(), "init"]);
+    root
+}
+
+fn hooked_to_another_root() -> (Machine, String, String) {
+    let m = Machine::new();
+    m.fake("claude", Fake::Claude);
+    let a = root(&m, "root a");
+    let b = root(&m, "root b");
+    m.ok(&[
+        "--root",
+        a.as_str(),
+        "connect",
+        "--hooks",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--cells",
+        "default",
+    ]);
+    (m, a, b)
+}
+
+fn entry_names(m: &Machine, root: &str) -> bool {
+    read_json(&entry_file(m))["mcpServers"]["engramma"]["args"]
+        .as_array()
+        .is_some_and(|args| args.contains(&json!(root)))
+}
+
+#[test]
+fn switching_archive_removes_only_incompatible_hooks_and_needs_new_opt_in() {
+    let (m, a, b) = hooked_to_another_root();
+    let file = settings(&m);
+    let mut doc = read_json(&file);
+    let other: Value = serde_json::from_str(THEIRS_ALONE).unwrap(/* t */);
+    doc["hooks"]["SessionStart"].as_array_mut().unwrap(/* t */).push(other["hooks"]["SessionStart"][0].clone());
+    std::fs::write(&file, doc.to_string()).unwrap(/* t */);
+    let before = stamp(&file);
+    let run = |root: &str, flag: &str| {
+        m.ok(&[
+            "--root",
+            root,
+            "connect",
+            flag,
+            "--client",
+            "claude-code",
+            "--cells",
+            "default",
+        ])
+    };
+    run(&a, "--yes");
+    assert_eq!(stamp(&file), before);
+    let plan = run(&b, "--dry-run");
+    assert!(words(&plan).contains("Incompatible Engramma hooks"));
+    assert_eq!(stamp(&file), before);
+    assert!(entry_names(&m, &a));
+    let out = run(&b, "--yes");
+    assert!(words(&out).contains("hooks removed"));
+    assert!(entry_names(&m, &b));
+    assert_eq!(read_json(&file)["hooks"], other["hooks"]);
+    assert_eq!(read_json(&bak_of(&file)), doc);
+    let after = stamp(&file);
+    run(&b, "--yes");
+    assert_eq!(stamp(&file), after);
+}
+
+#[test]
+fn unreadable_hook_settings_block_archive_replacement() {
+    let (m, a, b) = hooked_to_another_root();
+    let file = settings(&m);
+    std::fs::write(&file,"{broken").unwrap(/* t */);
+    let before = stamp(&file);
+    let out = m.run(&[
+        "--root",
+        &b,
+        "connect",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--cells",
+        "default",
+    ]);
+    assert!(!out.status.success());
+    assert!(entry_names(&m, &a));
+    assert_eq!(stamp(&file), before);
+}
+
+#[test]
+fn reconnecting_an_unchanged_entry_clears_an_older_archives_hooks() {
+    let (m, _, b) = hooked_to_another_root();
+    let file = settings(&m);
+    let old = std::fs::read(&file).unwrap(/* t */);
+    let args = [
+        "--root",
+        &b,
+        "connect",
+        "--yes",
+        "--client",
+        "claude-code",
+        "--cells",
+        "default",
+        "--json",
+    ];
+    let result = m.json(&args);
+    assert_eq!(result["clients"][0]["hooks"]["result"], "off");
+    std::fs::write(&file,old).unwrap(/* t */);
+    let result = m.json(&args);
+    assert_eq!(result["clients"][0]["result"], "up-to-date");
+    assert_eq!(read_json(&file), json!({}));
 }

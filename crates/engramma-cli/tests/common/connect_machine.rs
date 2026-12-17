@@ -415,3 +415,9 @@ pub fn keys(v: &Value) -> Vec<String> {
         .cloned()
         .collect()
 }
+
+impl Machine {
+    pub fn key(&self, label: &str) -> String {
+        crate::common::key_path(&self.home.join(".engramma"), label)
+    }
+}

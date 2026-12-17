@@ -329,7 +329,17 @@ fn update_check_never_prints_in_mcp_or_json() {
     let said = serving(
         &m,
         &s.api(),
-        &["mcp", "--cells", "default", "--actor", "x"],
+        &[
+            "mcp",
+            "--cells",
+            "default",
+            "--actor",
+            "x",
+            "--agent-key",
+            &common::provision(&m.home.join(".engramma"), "x", "default", "")
+                .display()
+                .to_string(),
+        ],
         None,
         Duration::from_millis(800),
     );

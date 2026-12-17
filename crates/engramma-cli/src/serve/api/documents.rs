@@ -67,6 +67,9 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(document, document_rename, document_forget))
         .routes(routes!(document_original))
         .routes(routes!(document_reprocess))
+        .routes(routes!(ocr_preview, ocr_accept))
+        .routes(routes!(ocr_manage))
+        .routes(routes!(ocr_asset))
         .routes(routes!(passage_correct))
         .routes(routes!(page_correct).layer(DefaultBodyLimit::max(2 * 1024 * 1024)))
 }
@@ -96,8 +99,11 @@ pub(super) struct DocumentSummaryOut {
     pub reader: String,
     /// `"file"` or `"url"`.
     pub added_from: String,
-    /// 1-based page numbers without a text layer (waiting for OCR in stage 2).
+    /// 1-based page numbers without a text layer.
     pub pages_without_text: Vec<u32>,
+    /// Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable.
+    #[schema(value_type = Vec<String>)]
+    pub page_kinds: Vec<engramma_docs::PageKind>,
     /// Whether the original blob is stored on this device.
     pub original_present: bool,
 }
@@ -119,6 +125,7 @@ impl From<DocumentSummary> for DocumentSummaryOut {
             reader: d.reader,
             added_from: d.added_from,
             pages_without_text: d.pages_without_text,
+            page_kinds: d.page_kinds,
             original_present: d.original_present,
         }
     }
@@ -158,6 +165,9 @@ struct DocumentAddedOut {
     pages: Option<u32>,
     passages: usize,
     pages_without_text: Vec<u32>,
+    /// Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable.
+    #[schema(value_type = Vec<String>)]
+    page_kinds: Vec<engramma_docs::PageKind>,
     reader: String,
     added_from: String,
     duplicate: bool,
@@ -180,6 +190,7 @@ impl DocumentAddedOut {
             pages: o.pages,
             passages: o.passages,
             pages_without_text: o.pages_without_text,
+            page_kinds: o.page_kinds,
             reader: o.reader,
             added_from: o.added_from,
             duplicate: o.duplicate,
@@ -1293,4 +1304,230 @@ mod tests {
             "Orion Guide.html"
         );
     }
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct OcrRequest {
+    #[serde(default)]
+    table: Option<crate::docs::ocr::Structure>,
+    /// Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<[f64; 4]>,
+    page: u32,
+    hash: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct OcrPage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aligned_grid: Option<Vec<Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    column_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_border: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid: Option<Vec<Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid_source: Option<crate::docs::ocr::GridSource>,
+    /// Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latin: Option<bool>,
+    page: u32,
+    hash: String,
+    text: String,
+}
+
+#[utoipa::path(
+    post, path="/api/v1/cells/{cell}/documents/{id}/ocr", operation_id="ocr_preview",
+    summary="Recognize a scanned PDF page or selected PDF region locally without saving",
+    params(("cell"=String,Path,description=THE_CELL),("id"=String,Path,description="Document id")),
+    request_body = OcrRequest,
+    responses((status=OK,description="Recognize a scanned PDF page or selected PDF region locally without saving",body=OcrPage),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Invalid page, unavailable engine or duplicate OCR",body=ApiErrorOut),
+    (status=NOT_FOUND,description="Unknown document",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str()
+)]
+async fn ocr_preview(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<DocIdPath>,
+    Json(body): Json<OcrRequest>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell = the_cell.cell.clone();
+    let name = the_cell.name.clone();
+    // A cancelled request can still be reaping its process group. Hold the
+    // permit in the worker until cleanup, and allow a quick restart to wait.
+    static SLOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let permit = tokio::time::timeout(std::time::Duration::from_secs(5), SLOT.lock())
+        .await
+        .map_err(|_| ApiError::bad_request("OCR busy"))?;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let _guard = cancel.clone().drop_guard();
+    let out = blocking(move || -> Result<OcrPage, ApiError> {
+        let _permit = permit;
+        ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+        let id = resolve_doc_id(&cell, &path.id)?;
+        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash, body.region)?;
+        let mode = components::selected(&root)?;
+        let browser = mode == "browser";
+        let latin = mode == "latin";
+        if body.table.is_some() && (!latin || source.region.is_none()) {
+            return Err(ApiError::bad_request(
+                "Table recognition requires Latin and a selection",
+            ));
+        }
+        if matches!(body.table, Some(crate::docs::ocr::Structure::Slanet))
+            && components::structure_model(&components::directory(&root)?).is_none()
+        {
+            return Err(ApiError::bad_request(
+                "Missing or damaged SLANet_plus. Check Settings → Local OCR.",
+            ));
+        }
+        let text = if browser {
+            String::new()
+        } else {
+            crate::docs::ocr::preview(
+                &root,
+                latin,
+                body.table,
+                &source.path,
+                body.page,
+                source.region,
+                &cancel,
+            )?
+        };
+        let (text, grid, grid_source, open_border, column_text, aligned_grid) =
+            if body.table.is_some() {
+                serde_json::from_str(&text)
+                    .map_err(|_| ApiError::bad_request("Invalid table response"))?
+            } else {
+                (text, None, None, false, None, None)
+            };
+        Ok(OcrPage {
+            aligned_grid,
+            column_text,
+            open_border: open_border.then_some(true),
+            grid_source,
+            grid,
+            region: source.region,
+            browser: browser.then_some(true),
+            latin: latin.then_some(true),
+            page: body.page,
+            hash: body.hash,
+            text,
+        })
+    })
+    .await?;
+
+    ok(&out)
+}
+
+#[utoipa::path(
+    put, path="/api/v1/cells/{cell}/documents/{id}/ocr", operation_id="ocr_accept",
+    summary="Index one reviewed OCR page without replacing native text",
+    params(("cell"=String,Path,description=THE_CELL),("id"=String,Path,description="Document id")),
+    request_body = OcrPage,
+    responses((status=OK,description="Index one reviewed OCR page without replacing native text",body=DocumentSummaryOut),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Invalid page, unavailable engine or duplicate OCR",body=ApiErrorOut),
+    (status=NOT_FOUND,description="Unknown document",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str()
+)]
+async fn ocr_accept(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Params(path): Params<DocIdPath>,
+    Json(body): Json<OcrPage>,
+) -> Result<Response, ApiError> {
+    if body.aligned_grid.is_some()
+        || body.column_text.is_some()
+        || body.open_border.is_some()
+        || body.grid.is_some()
+        || body.grid_source.is_some()
+    {
+        return Err(ApiError::bad_request(
+            "Submit reviewed table text without the preview grid",
+        ));
+    }
+    let root = state.root.clone();
+    let cell = the_cell.cell.clone();
+    let name = the_cell.name.clone();
+
+    let out = blocking(move || -> Result<DocumentSummaryOut, ApiError> {
+        ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+        let id = resolve_doc_id(&cell, &path.id)?;
+        let source = ingest::ocr_source(&root, &cell, id, body.page, &body.hash, body.region)?;
+        source.accept(&cell, &body.text, APP_ACTOR, body.latin.unwrap_or(false))?;
+        Ok(ingest::document_summary_of(&root, &cell, &cell.get(&id)?)?.into())
+    })
+    .await?;
+    state.embed.schedule_cell(the_cell.name, the_cell.cell);
+    ok(&out)
+}
+
+use crate::docs::ocr::components::{self, OcrAction, OcrStatus};
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct OcrSetup {
+    action: OcrAction,
+}
+
+#[utoipa::path(post,path="/api/v1/ocr",operation_id="ocr_manage",
+summary="Check or manage optional OCR components",request_body=OcrSetup,
+responses((status=OK,description="Check or manage optional OCR components",body=OcrStatus),
+(status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+(status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+(status=BAD_REQUEST,description="Component unavailable",body=ApiErrorOut),
+(status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn ocr_manage(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(OcrSetup { action }): Json<OcrSetup>,
+) -> Result<Response, ApiError> {
+    ok(&blocking(move || components::manage(&state.root, action)).await?)
+}
+#[derive(serde::Deserialize)]
+struct AssetPath {
+    file: String,
+}
+#[utoipa::path(get,path="/api/v1/ocr/assets/{file}",operation_id="ocr_asset",
+summary="Read a verified local Fast component",params(("file"=String,Path,description="Pinned worker or language file")),
+responses((status=OK,description="Read a verified local Fast component",content((Vec<u8>="application/octet-stream"),(String="text/javascript"))),
+(status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+(status=FORBIDDEN,description=FOREIGN_HOST,body=ApiErrorOut),
+(status=BAD_REQUEST,description="Component unavailable",body=ApiErrorOut),
+(status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn ocr_asset(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Params(path): Params<AssetPath>,
+) -> Result<Response, ApiError> {
+    let worker = path.file == "core.js";
+    let mut data = blocking(move || components::asset(&state.root, &path.file)).await?;
+    if worker {
+        data.extend_from_slice(include_bytes!("fast-worker.js"));
+        const WORKER_CSP: &str = concat!(
+            "default-src 'none'; script-src 'wasm-unsafe-eval'; ",
+            "frame-ancestors 'none'; base-uri 'none'"
+        );
+        let headers = [
+            (header::CONTENT_TYPE, "text/javascript"),
+            (header::CONTENT_SECURITY_POLICY, WORKER_CSP),
+        ];
+        return Ok((headers, data).into_response());
+    }
+    Ok(data.into_response())
 }

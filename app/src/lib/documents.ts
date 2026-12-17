@@ -251,3 +251,8 @@ export function originalFilename(doc: DocumentSummaryOut): string {
   if (ext && !clean.toLowerCase().endsWith(ext)) return `${clean}${ext}`;
   return clean;
 }
+
+/** One-based page numbers. Older imports have no assessment. */
+export function ocrPages(kinds: string[] = []): number[] {
+  return kinds.flatMap((kind, i) => kind === 'scan' || kind === 'marginal' ? [i + 1] : []);
+}

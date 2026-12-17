@@ -54,9 +54,13 @@ impl Memory {
             "--root",
             &said,
             "connect",
+            "--hooks",
+            "--propose",
             "--yes",
             "--client",
             "claude-code",
+            "--cells",
+            "default",
         ]);
         Self { m, root }
     }
@@ -103,9 +107,13 @@ impl Memory {
         cells: &[&str],
     ) -> Output {
         let mut cmd = self.m.cmd();
-        cmd.arg("--root")
-            .arg(root.unwrap_or(&self.root))
-            .args(["hook", "claude-code", event]);
+        cmd.arg("--root").arg(root.unwrap_or(&self.root)).args([
+            "hook",
+            "claude-code",
+            event,
+            "--agent-key",
+            &common::key_path(&self.root, "claude-code"),
+        ]);
         if !cells.is_empty() {
             cmd.arg("--cells").arg(cells.join(","));
         }
@@ -433,7 +441,7 @@ fn nothing_ever_blocks_claude_code() {
         "the rule alone: no registry, no index"
     );
     assert!(
-        out.stderr_lossy().contains("registry"),
+        out.stderr_lossy().contains("agent key"),
         "{}",
         out.stderr_lossy()
     );

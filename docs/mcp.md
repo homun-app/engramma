@@ -1,26 +1,279 @@
-# Engramma via MCP — leggere e proporre (v0.5)
+# Engramma via MCP — lettura, proposte e scrittura locale
 
 Engramma espone la memoria a Claude Desktop, Claude Code e a ogni client
 MCP su stdio; dalla v0.5.2 anche **su HTTP**, per i client che si
 collegano solo a server remoti (ChatGPT, claude.ai): vedi
 `docs/http.md`. Dalla v0.5 un assistente può anche **proporre** un
-fatto: non scrive mai — la proposta finisce in una coda che la ricerca
+fatto. La proposta finisce in una coda che la ricerca
 non vede, finché non la decidi tu (o un revisore che hai configurato
 tu).
+
+### B1.7 · Verificare un assistente locale
+
+In **Permessi → Gli strumenti** apri **Identità pubblica** per confrontare
+l’identificatore completo. Il nome è un’etichetta. Due voci con la stessa
+credenziale valida condividono i diritti. Se vuoi poter revocare un solo
+bot, usa due identità con file di avvio distinti.
+
+**Aggiorna verifica** rilegge la situazione locale. L’ora indica quando
+è stata fatta la verifica. Non c’è monitoraggio continuo. Quando emerge
+un’anomalia il confronto si apre subito. Altrimenti puoi aprire
+**Confronta configurazioni** per vedere tre informazioni.
+
+- **Configurazione salvata** mostra i parametri delle voci riconosciute
+  nei file locali dei client. Un percorso diverso può indicare un'altra
+  memoria. Una chiave mancante o superata richiede una verifica della voce.
+- **Avvio osservato** distingue i processi stdio autenticati che segnalano
+  la propria presenza. Una corrispondenza confronta il percorso del programma,
+  le celle, le modalità e la sorgente. Una voce copiata può coincidere.
+  Il nome del client nel file non dimostra chi ha avviato il processo.
+- **Disponibile** indica le azioni per cella di ciascuna sessione al
+  momento del controllo. Espandi **Registro e dati delle sessioni** per
+  confrontarle con le concessioni. Un'autorizzazione singola consumata
+  può ancora comparire nel registro. Consultare la pagina non la consuma.
+  La versione della nota, l’esistenza del PDF e gli altri vincoli sul
+  contenuto vengono verificati alla richiesta.
+
+Se hai salvato la sola lettura e una sessione permette ancora proposte,
+**Restringi o revoca** porta alla prima concessione attiva dello strumento.
+Controlla identità, azioni e celle prima di intervenire. La modifica di una
+voce non riconfigura i processi aperti. Il profilo modifica il registro.
+Una revoca non ritira testi già ricevuti.
+
+La verifica riguarda questo archivio e questo computer. Nessuna sessione
+verificata non significa che ogni processo sia chiuso. I programmi precedenti,
+le voci personalizzate non riconosciute, gli hook, HTTP e le altre macchine
+possono sfuggire alla verifica. I file locali JSON e TOML vengono letti
+senza eseguire comandi o interrogare Windows da WSL. File oltre 4 MiB,
+collegamenti simbolici al file e gruppi oltre 256 voci vengono tralasciati.
+
+I processi aggiornati scrivono un piccolo record privato in
+`.agent-keys/session-*` dopo l'inizializzazione. Contiene parametri
+di avvio selezionati e un codice di autenticazione. Il blocco del file
+viene rilasciato dal sistema alla chiusura. Un residuo dopo arresto
+improvviso non basta per indicare una sessione aperta. Questo meccanismo
+è diagnostico e presuppone file locali fidati e blocchi funzionanti.
+Non isola programmi con i privilegi del proprietario.
+
+### B1.6 · Migrare una memoria attiva con registro v1
+
+Prima prova su dati sintetici. Il comando riguarda archivi locali fidati
+su un solo computer, con registro e celle integri. Per un backup usa invece
+`recover-archive`, che lascia intatta la copia di partenza.
+
+Chiudi assistenti, hook, app e servizi. Sospendi riavvii automatici e
+replica. Esegui i comandi da una directory esterna alla memoria.
+Scegli due percorsi nuovi e distinti, in directory private esistenti,
+fuori dalla sorgente. Conserva la copia su un supporto protetto, se
+possibile separato. **Contiene anche chiavi e configurazioni in chiaro.**
+
+```sh
+engramma --root ./nuova migrate-archive ./vecchia --backup ./sicurezza
+```
+
+L'anteprima elenca celle e dimensione della sorgente. Non modifica
+l'archivio. Solo dopo aver controllato i percorsi e fermato gli avvii,
+conferma il ritiro permanente della sorgente.
+
+```sh
+engramma --root ./nuova migrate-archive ./vecchia --backup ./sicurezza --apply-and-retire
+```
+
+La procedura verifica spazio, file aperti tramite lsof di sistema e
+assenza di file di transazione. Rifiuta link, file speciali e percorsi
+interni non UTF-8. Stima una copia completa per destinazione più 64 MiB
+per volume. Lo spazio non è riservato. Sono richiesti filesystem locali
+con blocchi SQLite affidabili. La verifica dei processi è puntuale,
+quindi resta necessario impedire riavvii durante il passaggio.
+
+La copia contiene tutti i file con prefisso `saved-` al primo livello e
+un inventario con impronte BLAKE3. L'inventario rileva errori accidentali.
+Non autentica copie di provenienza ignota. La nuova memoria è costruita
+dalla copia con le esclusioni del recupero offline. Verifica database,
+catene, celle e originali referenziati. Le concessioni sono sospese.
+Prima del ritiro ricontrolla sorgente e due copie. Le revoche firmate e
+il blocco di versione della sorgente sono una singola transazione. I
+vecchi server compatibili con il solo registro v1 rifiutano anche la
+nuova memoria v2. Una sessione storica già attiva va sempre chiusa.
+
+Al termine usa esplicitamente la nuova radice. Rivedi i permessi e
+configura chiavi nuove. Le voci dei client e i percorsi predefiniti
+rimangono invariati. Nessun reindirizzamento o riavvio è automatico.
+
+**Interruzione.** Mantieni fermi i servizi. Una cartella con
+`.migration-pending` è bloccata. Non rimuovere manualmente quel file,
+i file SQLite o le cartelle temporanee. Controlla lo stato con
+`engramma --root ./vecchia grants list`. Se il registro è ancora v1,
+ripeti la migrazione dalla sorgente con due percorsi nuovi. Se risulta
+ritirato e la destinazione è bloccata, usa `recover-archive` sulla copia
+verificata verso un altro percorso nuovo. Se lo stato non è chiaro
+conserva tutte le copie e interrompi. Nessun ripristino automatico delle
+vecchie autorizzazioni. Non sostituire i file di una memoria aperta.
+
+Il ritiro protegge i percorsi che consultano il registro. Non cifra i
+file, non ritira testi già ricevuti e non isola programmi con i privilegi
+del proprietario. Il collaudo riguarda macOS, senza replica o client reali.
+
+### B1.5 · Accesso locale e recupero
+
+Per ogni agente scegli un nome distinto. Un lancio manuale richiede sia
+`--actor` sia il file indicato da `--agent-key`. Il proprietario può
+creare uno strumento con `grants tool add lettore`, assegnargli un profilo
+in Permessi e ottenere il percorso con `agent-key lettore`. Per due bot
+della stessa applicazione configura due processi con nomi e file diversi.
+Chi condivide la stessa voce condivide anche i permessi.
+
+`connect` prepara il file nella cartella privata `.agent-keys`. Per le
+vecchie configurazioni ricontrolla i diritti e ripeti il collegamento
+indicando esplicitamente client e celle. `setup --yes` e la scoperta
+automatica con `connect --yes` lasciano richieste in Permessi. Nel preset
+libero l'avvio non interattivo può autorizzare una nuova voce soltanto con
+`--client` e `--cells` espliciti. Nel gestito serve una decisione sulla
+richiesta. Il solo avvio del server non assegna alcun diritto.
+
+Il comando `agent-key lettore --rotate` invalida la vecchia voce anche
+per le chiamate successive delle sessioni aperte. Aggiorna la configurazione
+con il nuovo percorso. Proteggi anche le configurazioni e le copie di
+sicurezza. Chi ha accesso autonomo ai file o alla CLI del proprietario può
+usarne i poteri. La credenziale non isola programmi dello stesso utente.
+
+### Recuperare una copia offline
+
+Usa una copia fidata a programmi chiusi, con registro e originali integri.
+Scegli una nuova cartella in una directory esistente, fuori dalla copia.
+
+```sh
+engramma --root ./recuperata recover-archive ./copia
+engramma --root ./recuperata recover-archive ./copia --apply
+```
+
+Il primo comando elenca le celle senza scrivere. Il secondo verifica il
+registro, sospende permessi e richieste, controlla celle e originali e rende
+disponibile la cartella solo alla fine. Se il programma rileva file SQLite
+temporanei, riparti da una copia coerente a programmi chiusi. Non rimuovere
+manualmente i file WAL. Servono spazio per i dati e una versione compatibile.
+
+In terminale puoi selezionare con Spazio le letture continuative da
+concedere di nuovo e confermare con Invio. L'elenco deriva dalla copia e
+può precedere una revoca. Nessuna voce è preselezionata. Invio senza
+selezione, l'uso senza terminale e `--json` mantengono gli accessi sospesi.
+Per gli altri diritti usa Permessi nella nuova memoria. I vecchi file di
+avvio, token, dispositivi abbinati, sorgenti e impostazioni dei servizi
+restano fuori dal recupero. Occorre un nuovo file di avvio anche per
+una lettura riconfermata. I dati locali sono già disponibili.
+
+La sostituzione manuale dell'intera radice con una copia precedente
+può ancora riattivare permessi e usi consumati. Non usare questa procedura
+per riprendere la replica. Conserva l'originale separatamente.
 
 | | stdio | HTTP (v0.5.2) |
 |---|---|---|
 | chi si collega | client locali (Claude Desktop, Claude Code) | client remoti (ChatGPT, claude.ai, app), via tunnel |
-| comando | `engramma mcp --cells a [--write a] [--actor x]` | `engramma mcp --cells a --http 127.0.0.1:8787 --public-url https://… [--write a]` |
+| comando | `engramma mcp --cells a [--write a] --actor x --agent-key FILE` | `engramma mcp --cells a --http 127.0.0.1:8787 --public-url https://… [--write a]` |
 | chi è il proponente | `--actor` dalla riga di comando | l'etichetta del grant (`mcp:<etichetta>`, scelta con `engramma oauth approve`) |
 | accesso | chi ha la tua shell è te | solo con un token OAuth approvato da te, per grant |
-| celle visibili | `--cells` | `--cells` ∩ grant (il token vede solo le sue) |
+| celle visibili | `--cells` e diritti effettivi | `--cells` ∩ grant (il token vede solo le sue) |
 | strumenti extra | — | `search`/`fetch` con `--compat chatgpt` |
+
+## Permessi locali B1.3
+
+In **Permessi → Configura profilo → Personalizza per cella**, scegli
+la modalità, rivedi il piano e conferma. Una scelta sostituisce le altre
+per quella cella. In CLI usa ad esempio
+`grants profile consultation --tool prova --on default --except default=readonce`
+e ripeti con `--apply` dopo la verifica.
+
+- **Una sola ricerca o apertura** (`readonce`) autorizza una chiamata
+  stdio a `memory_search` o `memory_get`. Può consegnare più risultati
+  e testo completo. Ogni cella singola interrogata consuma il proprio
+  uso prima della lettura, anche senza risultati o in caso di errore.
+  Indica la cella per limitare la ricerca. Dopo una ricerca occorre un
+  altro consenso per aprire il dettaglio. Gli hook, gli strumenti per
+  tag, vicini e cronologia e il trasporto HTTP richiedono lettura ordinaria.
+- **Cestino** (`trash`) mantiene la lettura e permette con `--direct`
+  di chiamare `memory_trash` con `cell`, `id` e `version` di una nota
+  attiva anche altrui. Sono esclusi documenti e note con confidenza
+  `external`. Il proprietario verifica `history ID` e usa
+  `recover ID VERSIONE` con la versione attiva immediatamente precedente
+  alla cancellazione. `restore` cambia il contenuto e conserva lo stato.
+  Nessuna eliminazione definitiva via MCP.
+- **Creazione** solo da CLI per nome esatto. Il proprietario autorizza
+  `grants concede --tool prova --on ricerca --actions createcell`.
+  Con `--direct`, `memory_create_cell` con `{"cell":"ricerca"}` crea una
+  cella di note vuota. Nessuna modifica alle celle esposte dal processo.
+  Valgono gli eventuali diritti preesistenti sulle celle future. Revoca con
+  `grants revoke --tool prova --on ricerca` per togliere tutti i diritti
+  su quel nome, anche se la cella viene rimossa e ricreata.
+
+Autonomo comprende lettura, proposte, aggiunta, aggiornamento e importazione
+PDF da sorgente approvata. Cestino e creazione richiedono scelte separate.
+Le nuove azioni firmate richiedono software aggiornato. Evita versioni miste.
+
+## Scrittura locale
+
+In un archivio sintetico con uno strumento locale già registrato, scegli
+Autonomo in Permessi oppure personalizza una cella di note. La voce
+ordinaria resta invariata. Per il collaudo usa un processo stdio dedicato
+con `mcp --actor prova --agent-key FILE --cells default --direct`. L’opzione esclude HTTP,
+`--write` e `--import-source`. Le vecchie concessioni generiche di scrittura
+da sole non attivano questa funzione.
+
+- `memory_write` con `cell` e `body` aggiunge un fatto attivo attribuito
+  all’assistente. Il limite è 65.536 byte. Evita di ripetere una richiesta
+  di aggiunta dopo una risposta persa, perché potrebbe duplicare la nota.
+- Per aggiornare anche una nota altrui, leggi `note.id` e `note.version`
+  con `memory_get`, poi passa anche `id` e `version` a `memory_write`.
+  La modifica conserva la cronologia, cambia testo, fonte e confidenza.
+  Se la versione è superata rileggi la nota. Sono escluse note nascoste,
+  eliminate o non attive e celle documentali.
+- La politica `off` riguarda le proposte. La scrittura diretta autorizzata
+  salta la coda. Le eccezioni di scrittura singola includono lettura continuativa.
+  L’aggiunta o modifica singola si consuma con il salvataggio, la proposta
+  singola al tentativo prima della ricerca dei duplicati e del revisore.
+
+Il consumo viene registrato nella cella e in `.single-use` nella radice.
+Un errore dopo la prenotazione può costare un uso. Conserva entrambi nei
+backup. Un ripristino integrale precedente all’uso può riattivare permessi
+già consumati o revocati. Prima di riaprire sessioni dopo un ripristino,
+riesamina e revoca tali permessi con i client spenti. Tenere disattivati
+replica e accessi reali. Un processo con accesso alla shell può impersonare
+un’etichetta. Due bot che condividono la stessa identità condividono i diritti.
+
+## Collaudo locale M1 e M2
+
+Su stdio, `memory_search` senza `cell` cerca fra tutte le celle esposte e leggibili. Con più celle di note la ricerca unificata usa il testo locale. Per aprire il risultato, passa a `memory_get` sia la cella sia l’ID completo. I criteri di selezione del dettaglio e del trasporto HTTP restano quelli precedenti.
+
+Il profilo sperimentale di importazione richiede un archivio di prova isolato su Unix, un assistente già registrato con `read` e `importpdf` sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. La sola concessione `write` non abilita più questo profilo. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico macOS [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo con rete negata.
+
+Esempio per il proprietario nell'archivio isolato, con `ROOT` e `CONSEGNE` impostati su cartelle distinte. Il primo comando autorizza fino a revoca l'indicizzazione senza altre richieste di conferma. Non concede lettura o scrittura.
+
+```sh
+engramma --root "$ROOT" local-source allow consegne mittente fatture "$CONSEGNE" --approve-indexing
+engramma --root "$ROOT" mcp --cells fatture --actor mittente --agent-key "$(engramma --root "$ROOT" agent-key mittente)" --import-source consegne
+```
+
+Per un solo tentativo aggiungi `--once marzo.pdf` al primo comando. L’apertura del file consuma il permesso anche se poi l’importazione fallisce. La stessa ricevuta resta recuperabile.
+
+Solo questo secondo profilo espone `memory_import`. Non combina import con `--write` (proposte) o HTTP. Esempio di argomenti dello strumento
+
+```json
+{"cell":"fatture","input":{"kind":"local_file","source_id":"consegne","relative_path":"marzo.pdf"},"request_id":"r1"}
+```
+
+Per riprovare la stessa richiesta riusa l'identificatore. Per rileggere il file usa un nuovo identificatore. La ricevuta distingue `stored`, `already_present` e `origin_added`. Il campo `text` può indicare testo assente o parziale. Un solo file alla volta, massimo 20 MiB o il limite inferiore del lettore. Percorsi assoluti, sottocartelle, link, nomi nascosti e file speciali sono esclusi.
+
+```sh
+engramma --root "$ROOT" local-source origins fatture
+engramma --root "$ROOT" local-source revoke consegne
+engramma --root "$ROOT" grants revoke --tool lettore --on fatture
+```
+
+La prima revoca blocca nuovi import e recupero ricevute. La seconda toglie al lettore l'accesso alla cella. Nessuna delle due cancella la copia salvata o ritira dati già ricevuti. L'originale resta consultabile dalla persona nell'app. Le provenienze e le ricevute sono locali. Non fare affidamento sulla loro replica o ricostruzione dal registro.
 
 ## 1. Sola lettura
 
 ```
-engramma mcp --cells famiglia,preferenze
+engramma mcp --cells famiglia,preferenze --actor lettore --agent-key "$(engramma agent-key lettore)"
 ```
 
 Cinque strumenti leggono: `memory_search`, `memory_get`,
@@ -29,13 +282,8 @@ più (v0.7.0) parlano delle **concessioni**: `memory_grants` (le proprie)
 e `memory_request_grant` (chiedere) — vedi § 5. Nessuno strumento
 concede, revoca o decide: quelle sono operazioni tue.
 
-Un server in sola lettura **senza `--actor`** è la tua configurazione:
-espone le celle come sempre e non ha un'identità da giudicare. Nel preset
-«gestisci i permessi» non parte: un preset che dice «i permessi li
-gestisco io» non può avere una porta di lettura che non compare
-nell'elenco — dagli un'identità (`--actor x`, anche senza `--write`: dalla
-v0.7.0 è un'identità per le letture) o collega lo strumento a mano
-(`engramma grants tool add`).
+Negli esempi seguenti sostituisci FILE con il percorso generato per il
+nome indicato. Configura prima i diritti nel registro.
 
 ### Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`)
 
@@ -44,7 +292,7 @@ v0.7.0 è un'identità per le letture) o collega lo strumento a mano
   "mcpServers": {
     "engramma": {
       "command": "/percorso/di/engramma",
-      "args": ["mcp", "--cells", "famiglia"]
+      "args": ["mcp", "--cells", "famiglia", "--actor", "claude-desktop", "--agent-key", "FILE"]
     }
   }
 }
@@ -53,13 +301,13 @@ v0.7.0 è un'identità per le letture) o collega lo strumento a mano
 ### Claude Code
 
 ```sh
-claude mcp add engramma -- /percorso/di/engramma mcp --cells famiglia
+claude mcp add engramma -- /percorso/di/engramma mcp --cells famiglia --actor claude-code --agent-key FILE
 ```
 
 ## 2. In scrittura (le proposte)
 
 ```
-engramma mcp --cells famiglia --write famiglia --actor claude-desktop
+engramma mcp --cells famiglia --write famiglia --actor claude-desktop --agent-key FILE
 ```
 
 - `--write` nomina le celle che accettano proposte (un sottoinsieme di
@@ -73,24 +321,15 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop
 - La **politica della cella** vale comunque: `engramma policy show` dice
   com'è. Una cella creata nuda (`init`, `cell create`) nasce con
   `write: off` e rifiuta le proposte anche se sta in `--write`; `engramma
-  setup` e `engramma connect` aprono le celle nuove o chiuse con
-  **`write: confirm`** (il predefinito per le proposte: chieste nella
-  chat, o in coda se il client non supporta i moduli). Puoi cambiarla in
+  setup --propose` e `engramma connect --propose` possono impostare
+  `write: confirm` su un archivio nuovo. Puoi cambiarla in
   ogni momento con `engramma policy set --cell <cella> write=confirm` (o
   `propose`, o `auto` — vedi `docs/DESIGN.md` § 8.5). Una cella che ha già
   una politica diversa da `off` non viene mai modificata da `connect` o
   `setup`.
 
-- **Dal primo avvio lo strumento è collegato** (v0.7.0, DESIGN § 8.7): la
-  sua identità è una chiave, l'etichetta è solo il nome, e ha `read` sulle
-  celle di `--cells` e `propose` su quelle di `--write` — e mai di più.
-  Ciò che cambi dopo con `engramma grants` è ciò che lo strumento ha: se
-  una persona gli toglie una cella, quella cella risponde come una che
-  l'assistente non ha mai avuto; se gli toglie `propose`, `memory_propose`
-  risponde con un errore che inizia per `NOT_GRANTED:` e non scrive nulla.
-  Nel preset «gestisci i permessi» il primo avvio scrive solo una
-  richiesta, e lo strumento non riceve nulla finché una persona non fa
-  `engramma grants queue` e `engramma grants answer <richiesta>`.
+- La lista delle celle e `--write` limitano il processo. La persona
+  assegna separatamente i diritti nel registro.
 
 Configurazione di Claude Desktop in scrittura:
 
@@ -100,7 +339,7 @@ Configurazione di Claude Desktop in scrittura:
     "engramma": {
       "command": "/percorso/di/engramma",
       "args": ["mcp", "--cells", "famiglia", "--write", "famiglia",
-               "--actor", "claude-desktop"]
+               "--actor", "claude-desktop", "--agent-key", "FILE"]
     }
   }
 }
@@ -171,8 +410,7 @@ concedere (DESIGN § 8.7, «Chi concede»):
 - **`memory_grants`** — le proprie concessioni e le proprie richieste
   ancora aperte: quali celle può `read`/`propose`/`write`/`delete`, fino a
   quando. Niente degli altri strumenti, niente delle altre celle: una
-  cella su cui non ha nulla risponde come una che non esiste. Su stdio un
-  server senza `--actor` risponde `identity: null` — non ha identità.
+  cella su cui non ha nulla risponde come una che non esiste. Su stdio sono obbligatori nome e credenziale.
 - **`memory_request_grant`** — chiede una concessione (`cell`,
   `actions`, `until` facoltativo, `note`): la richiesta finisce nella coda
   che tu vedi con `engramma grants queue` e rispondi con `engramma grants
@@ -202,7 +440,7 @@ alla tua macchina può lanciare la CLI; non facciamo finta del contrario.
 
 Anche Claude Code ha una memoria sua, su file, e il suo prompt di sistema
 manda lì il «ricorda questo»: le `instructions` di un server MCP pesano
-meno. Per questo `engramma connect` gli mette due **hook** in
+meno. Per questo `engramma connect --hooks` gli mette due **hook** in
 `~/.claude/settings.json` — comandi che Claude Code lancia da solo, con lo
 stesso binario della voce (`engramma hook claude-code <evento>`, nascosto
 dall'aiuto) — che rimettono Engramma davanti a quella memoria. Valgono
@@ -237,13 +475,12 @@ Nell'indice entrano:
   nota, `id8 · titolo — prima riga del corpo`; la riga dopo dice quante
   restano fuori: `(40 of 212 active notes; use memory_search for the rest)`.
 
-Un hook e la voce puntano sempre alla stessa memoria: binario, root e
-celle sono quelli della voce. Un hook è di Engramma quando il suo comando
-contiene ` hook claude-code session-start` o
-` hook claude-code user-prompt-submit` (un `atuin hook claude-code` non lo è): `connect` sostituisce quelli — uno per
-evento, mai doppioni — e non tocca mai gli hook degli altri plugin,
-Superpowers compreso. Il file si scrive come quelli dei client: copia
-`settings.json.bak`, scrittura atomica, rilettura prima di dire «fatto».
+Gli hook generati usano il binario, la radice e le celle della voce
+al momento della configurazione. Prima di cambiare archivio chiudi le
+sessioni aperte. Una modifica manuale della voce può lasciare attivo
+un hook precedente. Engramma riconosce i propri comandi dai frammenti
+` hook claude-code session-start` e ` hook claude-code user-prompt-submit`.
+Preserva gli altri plugin e salva una copia in `settings.json.bak`.
 
 **Non bloccano mai Claude Code.** Qualunque cosa sia storta — radice
 assente, registro assente, cella illeggibile, uno stdin che non è
@@ -253,25 +490,38 @@ perché. Non scrive mai: nessun registro, nessuna chiave del dispositivo,
 nessuna nota. La ricerca dell'indice è solo testuale (BM25 + grafo): non
 carica alcun modello di embedding, nessun controllo degli aggiornamenti.
 
-Per farne a meno: `engramma connect --client claude-code --no-hooks`
-(solo la voce MCP, e tolti gli hook di Engramma), oppure `engramma
-disconnect claude-code`. `engramma connect --status` dice se ci sono
-(`hooks: on`). La memoria su file di Claude Code non viene tolta: resta
-lei, per le sue note di lavoro sul codice e sul modo di lavorare.
+**L’indice entra automaticamente nel contesto.** È un canale separato
+dalla voce MCP che Permessi non osserva. Richiede una chiave valida e
+lettura ordinaria. Un’autorizzazione `readonce` resta disponibile per MCP.
+
+Con la politica `auto` il revisore configurato può ricevere la bozza
+anche quando l’esito finale è `pending`. Il servizio di embedding locale
+può ricevere anche query, bozze e arretrati se lo autorizzi separatamente.
+
+- `engramma connect --client claude-code --hooks` li installa o sostituisce
+  quelli di Engramma: uno per evento, mai doppioni.
+- `engramma connect --client claude-code --no-hooks` toglie quelli di
+  Engramma e lascia la sola voce MCP.
+- Senza `--hooks` né `--no-hooks`, `connect` non li installa. Gli hook di
+  Engramma incompatibili con la voce nuova vengono tolti **prima** di
+  cambiarla. Quelli compatibili restano attivi. Per riattivare gli altri,
+  controlla la nuova radice e le celle e ripeti il collegamento con `--hooks`.
+
+In tutti i casi controlla poi `~/.claude/settings.json` e riavvia Claude
+Code. `engramma connect --status` dice se ci sono (`hooks: on`). Per
+togliere anche la voce usa `engramma disconnect claude-code`. La memoria su
+file di Claude Code non viene tolta: resta lei, per le sue note di lavoro
+sul codice e sul modo di lavorare.
 
 ## 8. I documenti: ricerca su più celle, citazioni e vicini
 
-Quando esistono celle di documenti (create con `engramma docs add` o
-`engramma cell create <nome> --documents`), `engramma connect` le aggiunge
-automaticamente alle `--cells` degli assistenti collegati **in sola lettura**
-(concessione `read` soltanto, mai `propose` né `write`) e lo riporta nel
-riepilogo. Nessuno strumento MCP aggiunge o cancella documenti.
+Per includere documenti specifica le celle, ad esempio
+`engramma connect --client cursor --cells default,docs`. La configurazione
+ordinaria espone i documenti in lettura. Per importare vedi il collaudo M1.
+Una riconnessione non ripristina diritti revocati. Controlla anche il registro.
 
 - **Ricerca su più celle (`memory_search`):**
-  - se `cell` è omesso, `memory_search` cerca nella cella di memoria predefinita
-    **e** in ogni cella di documenti esposta, una ricerca per cella, poi unisce
-    i risultati per `score` decrescente (a parità per `raw_score`) e tiene i
-    primi `limit`;
+  - su stdio senza `cell` cerca fra tutte le celle esposte e leggibili.
   - se `cell` è indicato, cerca solo in quella cella.
 - **Citazioni nei risultati:** ogni risultato di `memory_search` porta
   `"kind": "passage"` (oppure `"kind": "note"` per le note di memoria) e

@@ -12,12 +12,16 @@ name = "engramma"
 path = "src/main.rs"
 
 [dependencies]
+rusqlite.workspace = true
+tract-onnx.workspace = true
+rten = "=0.28.0"
+rten-tensor = "=0.28.0"
 engramma-embed.workspace = true
 engramma-core.workspace = true
 engramma-docs.workspace = true
 engramma-sync.workspace = true
 engramma-vault.workspace = true
-engramma-mcp = { path = "../engramma-mcp", version = "0.7.7-beta.4" }
+engramma-mcp = { path = "../engramma-mcp", version = "0.8.0-beta.1" }
 clap.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
@@ -107,8 +111,6 @@ mimalloc.workspace = true
 libmimalloc-sys = "0.1.49"
 
 [dev-dependencies]
-# v0.6.1 (P3): the sync tests write a root's address book by hand
-rusqlite.workspace = true
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode
 # the ticket — the binary variant that trusts it is built by the test
 # itself with the `test-relay` feature (never default)

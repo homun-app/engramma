@@ -54,6 +54,7 @@
   // the component under another name: `Map` here would shadow the map of the language, and the page builds one
   import MemoryMap from '../components/Map.svelte';
   import NoteGraph from '../components/NoteGraph.svelte';
+  import { nextReview, quarter, scheduleReview } from '../lib/permissionReview';
   import Failed from '../components/Failed.svelte';
   import QueueList from '../components/QueueList.svelte';
   import SearchBox from '../components/SearchBox.svelte';
@@ -256,7 +257,12 @@
     }
   }
 
+  let reviewDue = $state(false);
   onMount(() => {
+    if (session.capabilities?.sections.includes('grants')) {
+      const due = nextReview();
+      reviewDue = due !== null && Date.now() >= due;
+    }
     void readOverview();
     void readIslands();
     void readProposals();
@@ -353,6 +359,14 @@
 <h1 tabindex="-1" bind:this={title}>{t('home.title')}</h1>
 
 <Failed title={t('home.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
+
+{#if reviewDue}
+  <aside>
+    <p>{t('profile.remind')}</p>
+    <a class="button" href="/grants" onclick={(e) => { scheduleReview(quarter); navigate(e); }}>{t('nav.grants')}</a>
+    <button class="button-quiet" onclick={() => { scheduleReview(WEEK); reviewDue = false; }}>{t('profile.later')}</button>
+  </aside>
+{/if}
 
 <div class="home">
   <section class="hero">

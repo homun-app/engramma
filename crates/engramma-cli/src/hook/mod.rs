@@ -58,7 +58,13 @@ const SAID: &str = "engramma hook:";
 /// use (a client or an event the hook does not know, or none named) is one
 /// line on stderr, and nothing on stdout — save the rule alone for
 /// `session-start`, so that a session is never left without it.
-pub fn run(cli: &crate::Cli, client: Option<&str>, event: Option<&str>, cells: &[String]) {
+pub fn run(
+    cli: &crate::Cli,
+    client: Option<&str>,
+    event: Option<&str>,
+    cells: &[String],
+    authenticated: bool,
+) {
     let event = match asked(client, event) {
         Ok(event) => event,
         Err(why) => {
@@ -75,6 +81,10 @@ pub fn run(cli: &crate::Cli, client: Option<&str>, event: Option<&str>, cells: &
     };
     let input = read.as_ref().map_err(String::as_str);
     let (context, wrong) = match event {
+        Event::SessionStart if !authenticated => (
+            Some(RULE.to_string()),
+            vec!["missing or invalid agent key".into()],
+        ),
         Event::SessionStart => {
             let (context, wrong) = session_start(&crate::root(cli), cells, input);
             (Some(context), wrong)
@@ -298,9 +308,12 @@ fn open_cells(root: &Path, names: &[String]) -> Result<Opened, String> {
     }
     let registry = GrantRegistry::open(root)
         .map_err(|e| format!("the grants registry cannot be read: {e}"))?;
+    let actor = format!("{}{CLIENT}", engramma_core::grants::MCP_PREFIX);
+    registry
+        .has_local_actor(&actor)
+        .map_err(|e| format!("{e}"))?;
     let judge = PolicyHandle::for_registry(Arc::new(Mutex::new(registry)))
         .map_err(|e| format!("the grants judge cannot be built: {e}"))?;
-    let actor = format!("{}{CLIENT}", engramma_core::grants::MCP_PREFIX);
     let factory = engramma_core::RootCells::new(root, judge.as_judge());
     let mut opened = Opened::default();
     for name in names {

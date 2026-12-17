@@ -28,7 +28,7 @@ fn fresh() -> Machine {
 #[test]
 fn setup_on_a_new_machine_creates_the_memory_and_connects() {
     let m = fresh();
-    let out = m.ok(&["setup", "--yes", "--no-model"]);
+    let out = m.ok(&["setup", "--propose", "--yes", "--no-model"]);
     let said = words(&out);
     // the memory is born, as `init` does
     let root = m.home.join(".engramma");
@@ -71,11 +71,11 @@ fn setup_on_a_new_machine_creates_the_memory_and_connects() {
 #[test]
 fn setup_again_changes_nothing() {
     let m = fresh();
-    m.ok(&["setup", "--yes", "--no-model"]);
+    m.ok(&["setup", "--propose", "--yes", "--no-model"]);
     let once = m.args_of("claude").len();
     assert_eq!(once, 1, "Claude Code ran once, the first time");
     // a second run: every step says it is in place, no client runs again
-    let out = m.ok(&["setup", "--yes", "--no-model"]);
+    let out = m.ok(&["setup", "--propose", "--yes", "--no-model"]);
     assert_eq!(m.args_of("claude").len(), 1, "no client ran again");
     assert_eq!(m.args_of("codex").len(), 1);
     let said = words(&out);
@@ -97,10 +97,10 @@ fn setup_again_changes_nothing() {
 #[test]
 fn setup_no_model_does_not_download() {
     let m = fresh();
-    m.ok(&["setup", "--yes", "--no-model"]);
+    m.ok(&["setup", "--propose", "--yes", "--no-model"]);
     // nothing in the model cache, whatever the env would say
     assert!(!m.home.join(".cache/engramma/models").exists());
-    let said = words(&m.ok(&["setup", "--yes", "--no-model"]));
+    let said = words(&m.ok(&["setup", "--propose", "--yes", "--no-model"]));
     assert!(said.contains("not downloaded"), "{said}");
 }
 
@@ -109,7 +109,7 @@ fn setup_never_overwrites_an_existing_propose_policy() {
     let m = fresh();
     m.ok(&["init"]);
     m.ok(&["policy", "set", "write=propose"]);
-    let said = words(&m.ok(&["setup", "--yes", "--no-model"]));
+    let said = words(&m.ok(&["setup", "--propose", "--yes", "--no-model"]));
     assert_eq!(
         m.json(&["policy", "show"])["policy"]["write"],
         "propose",
@@ -136,7 +136,7 @@ fn setup_never_overwrites_an_existing_propose_policy() {
     m.ok(&["policy", "set", "write=propose"]);
     m.folder(".cursor");
     let mut cmd = m.cmd();
-    cmd.args(["setup", "--no-model"])
+    cmd.args(["setup", "--propose", "--no-model"])
         .env("TERM", "xterm")
         .env("NO_COLOR", "1");
     let mut tty = pty::Pty::spawn(&mut cmd);
@@ -177,7 +177,7 @@ fn setup_interactive_decisions_choices_and_summary_lines() {
         m.fake("claude", Fake::Claude);
         m.folder("Library/Application Support/Claude");
         let mut cmd = m.cmd();
-        cmd.args(["setup", "--no-model"])
+        cmd.args(["setup", "--propose", "--no-model"])
             .env("TERM", "xterm")
             .env("NO_COLOR", "1");
         let mut tty = pty::Pty::spawn(&mut cmd);
@@ -250,7 +250,7 @@ fn setup_decisions_esc_exits_cleanly() {
     let m = Machine::new();
     m.folder(".cursor");
     let mut cmd = m.cmd();
-    cmd.args(["setup", "--no-model"])
+    cmd.args(["setup", "--propose", "--no-model"])
         .env("TERM", "xterm")
         .env("NO_COLOR", "1");
     let mut tty = pty::Pty::spawn(&mut cmd);
@@ -275,7 +275,7 @@ fn setup_decisions_esc_exits_cleanly() {
 }
 
 #[test]
-fn setup_opens_and_asks_when_default_cell_was_closed() {
+fn setup_cancel_preserves_off_and_writes_no_entry() {
     let m = Machine::new();
     m.ok(&["init"]);
     m.folder(".cursor");
@@ -289,25 +289,11 @@ fn setup_opens_and_asks_when_default_cell_was_closed() {
         Duration::from_secs(30),
     );
     tty.wait_for_a_key_read(Duration::from_secs(30));
-    tty.send(b"\r");
-    tty.wait_for(
-        "Where do you decide what your assistants want to remember?",
-        Duration::from_secs(30),
-    );
-    tty.wait_for_a_key_read(Duration::from_secs(30));
-    tty.send(b"\x1b[B\r");
-    tty.wait_for(
-        "Keep Engramma running in the background?",
-        Duration::from_secs(30),
-    );
-    tty.wait_for_a_key_read(Duration::from_secs(30));
-    tty.send(b"\r");
-    let (status, shown) = tty.finish();
-    assert!(status.success(), "{status}: {shown:?}");
-    assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "propose");
-    assert!(shown.contains("Cursor: waits in the Queue"), "{shown:?}");
-    assert!(shown.contains("Background: on"), "{shown:?}");
-    assert!(!shown.contains("asks you in the chat"), "{shown:?}");
+    tty.send(b"\x1b");
+    let (status, _) = tty.finish();
+    assert!(!status.success());
+    assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "off");
+    assert!(!m.home.join(".cursor/mcp.json").exists());
 }
 
 #[test]
@@ -316,7 +302,7 @@ fn setup_interactive_background_no_and_esc() {
     let m = Machine::new();
     m.folder(".cursor");
     let mut cmd = m.cmd();
-    cmd.args(["setup", "--no-model"])
+    cmd.args(["setup", "--propose", "--no-model"])
         .env("TERM", "xterm")
         .env("NO_COLOR", "1");
     let mut tty = pty::Pty::spawn(&mut cmd);
@@ -354,7 +340,7 @@ fn setup_interactive_background_no_and_esc() {
     let m2 = Machine::new();
     m2.folder(".cursor");
     let mut cmd2 = m2.cmd();
-    cmd2.args(["setup", "--no-model"])
+    cmd2.args(["setup", "--propose", "--no-model"])
         .env("TERM", "xterm")
         .env("NO_COLOR", "1");
     let mut tty2 = pty::Pty::spawn(&mut cmd2);
@@ -391,7 +377,7 @@ fn setup_declining_records_service_json_and_esc_or_install_handles_it() {
     let m = Machine::new();
     m.folder(".cursor");
     let mut cmd = m.cmd();
-    cmd.args(["setup", "--no-model"])
+    cmd.args(["setup", "--propose", "--no-model"])
         .env("TERM", "xterm")
         .env("NO_COLOR", "1");
     let mut tty = pty::Pty::spawn(&mut cmd);
@@ -423,7 +409,7 @@ fn setup_declining_records_service_json_and_esc_or_install_handles_it() {
 
     // Re-running `setup --yes` respects the recorded decline and does not
     // install over it; re-running interactively does not ask again either.
-    let rerun = words(&m.ok(&["setup", "--yes", "--no-model"]));
+    let rerun = words(&m.ok(&["setup", "--propose", "--yes", "--no-model"]));
     assert!(rerun.contains("Background · off"), "{rerun}");
     assert!(rerun.contains("Background: off"), "{rerun}");
     assert!(
@@ -435,7 +421,7 @@ fn setup_declining_records_service_json_and_esc_or_install_handles_it() {
     // Re-running `setup` interactively does not prompt for the background service again.
     let mut cmd_again = m.cmd();
     cmd_again
-        .args(["setup", "--no-model"])
+        .args(["setup", "--propose", "--no-model"])
         .env("TERM", "xterm")
         .env("NO_COLOR", "1");
     let tty_again = pty::Pty::spawn(&mut cmd_again);
@@ -457,7 +443,7 @@ fn setup_declining_records_service_json_and_esc_or_install_handles_it() {
     let m2 = Machine::new();
     m2.folder(".cursor");
     let mut cmd2 = m2.cmd();
-    cmd2.args(["setup", "--no-model"])
+    cmd2.args(["setup", "--propose", "--no-model"])
         .env("TERM", "xterm")
         .env("NO_COLOR", "1");
     let mut tty2 = pty::Pty::spawn(&mut cmd2);

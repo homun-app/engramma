@@ -1685,6 +1685,8 @@ fn stdio_server(root: &Path, dir: &Path, name: &str) -> Server {
     cmd.arg("--root").arg(root).args([
         "mcp", "--cells", "default", "--write", "default", "--actor", "claude",
     ]);
+    cmd.arg("--agent-key")
+        .arg(common::provision(root, "claude", "default", "default"));
     Server::spawn(&mut cmd, dir, name, true)
 }
 

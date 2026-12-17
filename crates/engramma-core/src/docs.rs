@@ -946,7 +946,7 @@ pub fn sanitize_relation_target(title: &str) -> String {
         .join(" ")
 }
 
-fn passage_belongs_to_doc(passage: &Note, doc: &Note) -> bool {
+pub(crate) fn passage_belongs_to_doc(passage: &Note, doc: &Note) -> bool {
     if let Some(pid) = parse_document_id(passage) {
         return pid == doc.id;
     }
@@ -990,7 +990,10 @@ pub(crate) fn check_snapshot(
     Ok(())
 }
 
-fn load_notes_by_sql(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Note>, CellError> {
+pub(crate) fn load_notes_by_sql(
+    conn: &rusqlite::Connection,
+    sql: &str,
+) -> Result<Vec<Note>, CellError> {
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = Vec::new();

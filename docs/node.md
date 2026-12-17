@@ -1059,10 +1059,11 @@ export type GrantsEvent =
   | { type: 'grant_revoked'; kind: 'revoca' | 'restringi'; id: string; subject?: string; cell?: string; grant?: string; by: string; at: string }
 ```
 
-**L'ordine delle azioni è canonico** ovunque (`read`, `propose`, `write`,
-`delete`, `share`, `manage`): `of`, `list` e gli eventi dicono le stesse
-stringhe nello stesso ordine, qualunque sia l'ordine in cui il giudice ha
-risposto — un cliente confronta, non riordina.
+**Ordine delle azioni.** `of`, `list` e gli eventi seguono tutti
+`Action::ALL`. L’ordine è `read`, `propose`, `write`, `delete`, `share`,
+`manage`, `add`, `update`, `importpdf`, `readonce`, `trash`, `createcell`.
+Il proprietario le ha tutte. La disponibilità degli strumenti MCP dipende
+anche dalla modalità di avvio e dai vincoli della cella.
 
 **Le regole, a monte dell'API.** Tre, come quella di `decide()`:
 

@@ -17,15 +17,21 @@
   import Markdown from '../components/Markdown.svelte';
   import NoteStory from '../components/NoteStory.svelte';
   import InvoiceTable from '../components/InvoiceTable.svelte';
-  import { invoiceRows, invoiceText } from '../lib/invoice';
+  import { initialReading, reviewedPage, selectionStructure, type Reading } from '../lib/ocrReview';
+  import GridEditor from '../components/GridEditor.svelte';
+  import { incompleteGroups, groupRows, spacingGroups, selectedRows, toggleGroup, type SpacingGroups } from '../lib/spacing';
+  import { invoiceRows, suggestedHeaders, gridText, readGrid } from '../lib/invoice';
+  import { browserFast } from '../lib/browserFast';
+  import type { Region } from '../lib/region';
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
-  import { paths } from '../api/paths';
+  import { apiPath, paths } from '../api/paths';
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
   import { documentAddress } from '../lib/address';
   import {
+    ocrPages,
     anchorLocation,
     boxesForPage,
     formatBytes,
@@ -118,22 +124,177 @@
   }
   const structured = $derived(isPdf && (fields > 0 || detail?.passages.some((p) => tableOf(p))));
   const preview = $derived(structured && !editMode);
-  type Draft = { passage: PassageOut; text: string; rows: string[][] | null; shared: boolean };
+  type Draft = { passage: PassageOut; text: string; rows: string[][] | null; headers?: number; shared: boolean };
   let drafts = $state<Draft[]>([]);
   let draftPage = $state(0);
   let pageBusy = $state(false);
   let pageError = $state('');
+  const hasOcr = $derived(detail?.passages.some(p => p.anchor?.primary.locator?.startsWith('ocr:')));
+  const fullPages = $derived(new Set(detail?.passages.flatMap(p => {
+    const a = p.anchor?.primary;
+    return a?.page && !a.bbox && a.locator?.startsWith('ocr:') ? [a.page] : [];
+  })));
+  let selecting = $state(false);
+  let region = $state<Region | null>(null);
+  function closeSelection() {
+    selecting = false;
+    region = null;
+  }
+  const candidates = $derived(ocrPages(detail?.document.page_kinds).filter(n => !fullPages.has(n)));
+  let tableRequested = $state<components['schemas']['Structure']>();
+  let alignedHeaders = $state(1);
+  let headers = $state(1);
+  let groups = $state<SpacingGroups>([]);
+  let headerDepths: Record<string, number> = {};
+
+  function toggleRows(index: number, gap?: number) {
+    if (!pending[0]?.grid || accepting) return;
+    if (reading === 'aligned') {
+      const next = toggleGroup(groups, index, alignedHeaders, headerDepths, gap);
+      pending[0].aligned_grid = next.rows;
+      alignedHeaders = next.headers;
+      return;
+    }
+    const next = toggleGroup(groups, index, headers, headerDepths, gap);
+    pending[0].grid = next.rows;
+    headers = next.headers;
+  }
+
+  let reading = $state<Reading>('text');
+  const useGrid = $derived(reading === 'grid');
+  let pending = $state<components['schemas']['OcrPage'][]>([]);
+  let progress = $state<{ page: number; index: number; total: number } | null>(null);
+  let accepting = $state(false);
+  const reviewing = $derived(!!progress || !!pending.length || accepting);
+  const locked = $derived(!!drafts.length || reviewing || selecting);
+  let viewer = $state<ReturnType<typeof PdfViewer>>();
+  const ocrPath = $derived(docsCellPath(cell, paths.documentOcr, { id }));
+
+  function showScan(page: number) {
+    activePassageId = null;
+    currentPage = page;
+    syncAddress(page, null);
+  }
+
+  function cancelOcr() {
+    requests.abort('ocr');
+    pending = [];
+    progress = null;
+    processError = processMessage = '';
+  }
+
+  async function recognize(pages: number[], bounds?: Region, method?: components['schemas']['Structure'] | 'auto') {
+    if (!detail || reviewing || drafts.length || processing || selecting !== !!bounds) return;
+    tableRequested = undefined;
+    groups = [];
+    headerDepths = {};
+    reading = 'text';
+    headers = 1;
+    const request = requests.begin('ocr');
+    const hash = detail.document.hash;
+    processError = processMessage = '';
+    try {
+      for (const [i, page] of pages.entries()) {
+        progress = { page, index: i + 1, total: pages.length };
+        showScan(page);
+        const table = method === 'auto' ? selectionStructure(await api.send('POST', apiPath(paths.ocr),
+          { action: 'verify' }, { signal: request.signal, timeoutMs: 135000, unreachable: false })) : method;
+        if (request.signal.aborted) return;
+        tableRequested = table;
+        const result = await api.send('POST', ocrPath, { page, hash, ...(table ? { table } : {}), ...(bounds ? {region: bounds} : {}) }, { signal: request.signal, timeoutMs: 135000, unreachable: false });
+        if (request.signal.aborted) return;
+        if (result.browser) {
+          const currentViewer = viewer;
+          if (!currentViewer) throw new Error(t('documents.viewer.pdfError'));
+          result.text = await browserFast((n, signal) => currentViewer.raster(n, signal, result.region as Region | undefined), page, request.signal);
+          if (request.signal.aborted) return;
+        }
+        if (result.grid) {
+          headers = suggestedHeaders(result.grid);
+          if (result.aligned_grid) alignedHeaders = suggestedHeaders(result.aligned_grid);
+          reading = initialReading(result);
+          if (result.grid_source === 'sparse') {
+            groups = spacingGroups(result.grid);
+            result.grid = selectedRows(groups);
+          } else if (result.column_text && !result.open_border) {
+            groups = incompleteGroups(result.aligned_grid ?? result.grid);
+            if (groups.length) {
+              if (result.aligned_grid) result.aligned_grid = selectedRows(groups);
+              else result.grid = selectedRows(groups);
+            }
+          }
+        }
+        pending.push(result);
+      }
+    } catch (error) {
+      if (!request.signal.aborted) processError = t('documents.ocr.failed') + (error instanceof Error ? ' ' + error.message : '');
+    } finally {
+      if (!request.signal.aborted) {
+        progress = null;
+        if (pending[0]) showScan(pending[0].page);
+      }
+    }
+  }
+
+  function nextScan() {
+    pending.shift();
+    if (pending[0]) showScan(pending[0].page);
+  }
+
+  const activeGrid = $derived(reading === 'aligned' ? pending[0]?.aligned_grid : useGrid ? pending[0]?.grid : null);
+  const canAccept = $derived(activeGrid
+    ? activeGrid.flat().some(v => v.trim() && !['←', '↑'].includes(v.trim()))
+    : !!(reading === 'columns' ? pending[0]?.column_text : pending[0]?.text)?.trim());
+
+  async function acceptScan() {
+    const draft = pending[0];
+    if (!draft || !canAccept) return;
+    const result = reviewedPage(draft, reading, reading === 'aligned' ? alignedHeaders : headers);
+    if (!result?.text.trim() || accepting || progress) return;
+    const request = requests.begin('ocr');
+    accepting = true;
+    processError = processMessage = '';
+    try {
+      await api.send('PUT', ocrPath, result, { signal: request.signal, timeoutMs: 60000 });
+      if (request.signal.aborted) return;
+      filterText = '';
+      onlyFields = false;
+      const previous = new Set(detail?.passages.map(p => p.id));
+      closeSelection();
+      await readDocument(true);
+      if (request.signal.aborted) return;
+      processMessage = t('documents.ocr.saved', { n: result.page });
+      nextScan();
+      if (!pending.length) {
+        const saved = detail?.passages.find(p => !previous.has(p.id) && p.anchor?.primary.page === result.page && p.anchor.primary.locator?.startsWith('ocr:'));
+        if (saved) {
+          selectPassage(saved);
+          void scrollPassageIntoView(saved.id);
+        }
+      }
+    } catch (error) {
+      if (!request.signal.aborted) processError = error instanceof Error ? error.message : t('documents.ocr.saveFailed');
+    } finally {
+      if (!request.signal.aborted) accepting = false;
+    }
+  }
+
+  const kind = $derived(detail?.document.page_kinds?.[currentPage - 1]);
   const pageItems = $derived(detail?.passages.filter((p) => p.anchor && [p.anchor.primary, ...p.anchor.extra].some((a) => a.page === currentPage)) ?? []);
   const changes = $derived(drafts.flatMap((d) => {
-    const body = d.rows ? invoiceText(d.rows) : d.text;
+    const body = d.rows ? gridText(d.rows, d.headers ?? 1) : d.text;
     return d.shared || body === d.passage.text ? [] : [{ id: d.passage.id, original: d.passage.text, body }];
   }));
+
+  function savedGrid(p: PassageOut) {
+    return p.anchor?.primary.locator?.startsWith('ocr:') && p.anchor.primary.bbox ? readGrid(p.text) : null;
+  }
 
   function beginPage() {
     draftPage = currentPage;
     processMessage = processError = pageError = '';
     drafts = pageItems.map((p) => ({
-      passage: p, text: p.text, rows: tableOf(p),
+      passage: p, text: p.text, rows: tableOf(p), ...savedGrid(p),
       shared: !p.anchor || [p.anchor.primary, ...p.anchor.extra].some((a) => a.page !== currentPage),
     }));
   }
@@ -222,7 +383,11 @@
   $effect(() => {
     void id;
     void cell;
+    closeSelection();
     drafts = [];
+    pending = [];
+    progress = null;
+    accepting = false;
     pageBusy = false;
     processing = false;
     processMessage = processError = '';
@@ -244,7 +409,7 @@
     const current = detail;
     const qPage = query.page;
     const qPassage = query.passage;
-    if (!current || current.document.id !== id || drafts.length) return;
+    if (!current || current.document.id !== id || locked) return;
     void qPage;
     void qPassage;
     applyQuerySelection(current);
@@ -472,7 +637,7 @@
   // --- Forget document ------------------------------------------------------
 
   async function reprocess(): Promise<void> {
-    if (!detail || processing || protectedEdits) return;
+    if (!detail || processing || protectedEdits || hasOcr || locked) return;
     const request = requests.begin('reprocess');
     const before = detail.passages.length;
     processing = true;
@@ -518,16 +683,16 @@
 
 <nav class="crumb-bar" aria-label={t('documents.viewer.all')}>
   <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
-  {#if detail}
+  {#if detail && !selecting && !reviewing}
     {#if detail.document.original_present}
-      <button type="button" class="button" disabled={!!drafts.length || processing || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
+      <button type="button" class="button" disabled={locked || processing || !!hasOcr || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
         {processing ? t('documents.processing') : t('documents.reprocess')}
       </button>
     {/if}
     <button
       type="button"
       class="button-quiet"
-      disabled={!!drafts.length || processing || askingForget || forgetting}
+      disabled={locked || processing || askingForget || forgetting}
       onclick={() => {
         askingForget = true;
         forgetError = null;
@@ -603,7 +768,7 @@
           class="icon-btn"
           aria-label={t('documents.viewer.rename.ask')}
           title={t('documents.viewer.rename.ask')}
-          disabled={processing || !!drafts.length}
+          disabled={processing || locked}
           bind:this={renameBtn}
           onclick={() => void startRename()}
         >
@@ -615,23 +780,69 @@
     {#if detail.document.full_title && detail.document.full_title !== detail.document.title}
       <p class="doc-full-title" dir="auto">{detail.document.full_title}</p>
     {/if}
-    <p class="doc-meta">
-      {#if detail.document.pages != null}
-        <span>{tCount(detail.document.pages, 'documents.add.pages')}</span>
+    {#if selecting || reviewing}
+      <p class="availability">{t('documents.ocr.device')}</p>
+    {:else}
+      <p class="doc-meta">
+        {#if detail.document.pages != null}
+          <span>{tCount(detail.document.pages, 'documents.add.pages')}</span>
+        {/if}
+        <span>{tCount(detail.passages.length, 'documents.add.passages')}</span>
+        <span>{formatBytes(detail.document.size)}</span>
+        <span>{dayInWords(detail.document.created_at)}</span>
+        {#if candidates.length > 0}
+          <span class="ocr-warn">
+            {tCount(candidates.length, 'documents.add.ocr')}
+          </span>
+        {/if}
+      </p>
+      {#if isPdf && kind}
+        <div class="assessment">
+          <span aria-live="polite">
+            <strong>{t('documents.pageNo', { n: currentPage })}</strong> ·
+            {#if fullPages.has(currentPage)}{t('documents.ocr.done')}
+            {:else if kind === 'scan'}{t('documents.scan')}
+            {:else if kind === 'marginal'}{t('documents.marginal')}
+            {:else if kind === 'digital'}{t('documents.digital')}
+            {:else if kind === 'blank'}{t('documents.blank')}
+            {:else}{t('documents.graphic')}{/if}
+          </span>
+          {#if candidates.length}
+            <details>
+              <summary>{t('documents.reviewScans')} ({candidates.length})</summary>
+              <div class="scan-links">
+              {#each candidates as n (n)}
+                <button type="button" class="button-quiet" aria-current={currentPage === n ? 'page' : undefined}
+                  disabled={locked} onclick={() => changePage(n)}>{t('documents.pageNo', { n })}</button>
+              {/each}
+              </div>
+            </details>
+          {/if}
+        </div>
+      {:else if isPdf && !detail.document.page_kinds?.length}
+        <p class="availability">{t('documents.unassessed')}</p>
       {/if}
-      <span>{tCount(detail.passages.length, 'documents.add.passages')}</span>
-      <span>{formatBytes(detail.document.size)}</span>
-      <span>{dayInWords(detail.document.created_at)}</span>
-      {#if detail.document.pages_without_text.length > 0}
-        <span class="ocr-warn">
-          {tCount(detail.document.pages_without_text.length, 'documents.add.ocr')}
-        </span>
+      {#if detail.passages.length}
+        <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
       {/if}
-    </p>
-    {#if detail.passages.length}
-      <p class="availability">{t('documents.indexed')} <a href="/search" onclick={navigate}>{t('notes.unified')} →</a></p>
+      {#if isPdf && detail.document.original_present}
+        <div class="mode-bar">
+          <span>OCR · {t('documents.ocr.local')}</span>
+          <button type="button" class="button-quiet" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
+            onclick={() => { selecting = true; processMessage = processError = ''; }}>{t('documents.ocr.select')}</button>
+          {#if candidates.includes(currentPage)}
+            <button type="button" class="button" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
+              onclick={() => recognize([currentPage])}>{t('documents.ocr.start')}</button>
+          {/if}
+          {#if candidates.length > 1 || (candidates.length && !candidates.includes(currentPage))}
+            <button type="button" class="button-quiet" disabled={locked || processing || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId}
+              onclick={() => recognize(candidates)}>{t('documents.ocr.all', { n: candidates.length })}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if hasOcr}<p class="availability">{t('documents.ocr.protected')}</p>{/if}
+      {#if protectedEdits}<p class="availability">{t('documents.protected')}</p>{/if}
     {/if}
-    {#if protectedEdits}<p class="availability">{t('documents.protected')}</p>{/if}
     {#if processMessage}<p role="status">{processMessage}</p>{/if}
     {#if processError}<p class="failed" role="alert">{processError}</p>{/if}
   </header>
@@ -685,9 +896,10 @@
           <p>{t('documents.missingOriginal')}</p>
         </div>
       {:else if isPdf}
-        <PdfViewer
+        <PdfViewer bind:this={viewer}
+          {selecting} bind:region frozen={reviewing} cancelSelection={closeSelection}
           url={originalUrl}
-          locked={!!drafts.length}
+          {locked}
           page={currentPage}
           totalPages={detail.document.pages ?? null}
           boxes={pageBoxes}
@@ -710,7 +922,127 @@
     </section>
 
     <section class="pane passages-pane" aria-label={t('documents.viewer.passages')}>
-      {#if drafts.length}
+      {#if progress}
+        <div class="mode-bar">
+          <span role="status">{t('documents.ocr.progress', { n: progress.page, index: progress.index, total: progress.total })}</span>
+          <button type="button" class="button-quiet" onclick={cancelOcr}>{t('action.cancel')}</button>
+        </div>
+        <progress max={progress.total} value={progress.index - 1} aria-label={t('documents.ocr.start')}></progress>
+      {:else if pending[0]}
+        <h3 class="review-title">{activeGrid ? t('documents.ocr.reviewTable', { n: pending[0].page }) : t('documents.ocr.review', { n: pending[0].page })}</h3>
+        {#if hasOcr || kind === 'marginal' || (selecting && detail.passages.some(p => p.anchor?.primary.page === currentPage))}
+          <p class="ocr-warn">{t('documents.ocr.marginal')}</p>
+        {/if}
+        {#if useGrid && pending[0].grid_source === 'aligned' && !headers}
+          <p class="ocr-warn">{t('documents.ocr.sourceAligned')}</p>
+        {/if}
+        {#if pending[0].open_border}
+          <p class="ocr-warn" role="status">{t('documents.ocr.openBorder')}</p>
+        {/if}
+        {#if pending[0].column_text != null}
+          <fieldset disabled={accepting}>
+            <legend>{t('documents.ocr.order')}</legend>
+            {#if pending[0].aligned_grid}
+              <p class="ocr-warn" role="status">{pending[0].grid_source === 'aligned' ? t('documents.ocr.offset') : t('documents.ocr.conflict')}</p>
+            {:else}
+              <p>{t('documents.ocr.orderHint')}</p>
+            {/if}
+            {#if (pending[0].aligned_grid ?? pending[0].grid)?.some(row => row.includes(''))}
+              <p class="ocr-warn">{t('documents.ocr.emptyCheck')}</p>
+            {/if}
+            <label><input type="radio" bind:group={reading} value="text" /> {t('documents.ocr.originalOrder')}</label>
+            <label><input type="radio" bind:group={reading} value="columns" /> {t('documents.ocr.byColumn')}</label>
+            {#if pending[0].grid}
+              <label><input type="radio" bind:group={reading} value="grid" /> {pending[0].aligned_grid && pending[0].grid_source === 'slanet' ? t('documents.ocr.layout') : t('documents.ocr.gridOrder')}</label>
+              {#if pending[0].aligned_grid}
+                <label><input type="radio" bind:group={reading} value="aligned" /> {t('documents.ocr.pairs')}</label>
+              {/if}
+            {/if}
+          </fieldset>
+        {/if}
+        {#if groups.length && (pending[0]?.aligned_grid ? reading === 'aligned' : useGrid || pending[0]?.column_text == null)}
+          {#if pending[0]?.grid_source === 'sparse'}
+            <p class="ocr-warn">{t('documents.ocr.reviewSparse')}</p>
+          {/if}
+            {#each groups as group, i (i)}
+              {@const ambiguous = group.separate.length > 1}
+              {#if ambiguous || (!activeGrid && groupRows(group)[0]!.some(v => !v.trim() || /\s/.test(v)))}
+                <div class="row-choice" role="group" aria-label={t('documents.ocr.group', { n: i + 1 })}>
+                  <div aria-live="polite">
+                    {#each groupRows(group) as row, line (line)}
+                      <div>{row.map(v => v.trim() || '□').join(' | ')}</div>
+                    {/each}
+                  </div>
+                  {#if activeGrid && ambiguous}
+                    <button type="button" class="button-quiet" disabled={accepting}
+                      onclick={() => toggleRows(i)}>{group.cuts.every(Boolean) ? t('documents.ocr.join') : t('documents.ocr.separate')}</button>
+                    {#if group.cuts.length > 1}
+                      <div class="line-cuts">
+                        {#each group.cuts as cut, gap (gap)}
+                          <label>
+                            <input type="checkbox" disabled={accepting} checked={cut}
+                              onchange={() => toggleRows(i, gap)} />
+                            {t('documents.ocr.breakBefore', { line: group.separate[gap + 1]!.map(v => v || '□').join(' | ') })}
+                          </label>
+                        {/each}
+                      </div>
+                    {/if}
+                  {/if}
+                </div>
+              {/if}
+            {/each}
+        {/if}
+        {#if reading === 'aligned' && pending[0].aligned_grid}
+          <GridEditor allowDrop={!groups.length} bind:rows={pending[0].aligned_grid} bind:headers={alignedHeaders} disabled={accepting}
+            change={(r,c,v) => { pending[0]!.aligned_grid![r]![c] = v; }} />
+        {:else if useGrid && pending[0].grid}
+          <GridEditor allowDrop={!groups.length || !!pending[0].aligned_grid} bind:rows={pending[0].grid} bind:headers disabled={accepting}
+            change={(r,c,v) => { pending[0]!.grid![r]![c] = v; }} />
+        {:else if reading === 'columns' && pending[0].column_text != null}
+          <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.byColumn')}
+            bind:value={pending[0].column_text}></textarea>
+        {:else}
+        {#if tableRequested && !pending[0].grid}<p class="ocr-warn">{t('documents.ocr.noGrid')}</p>{/if}
+        <textarea class="passage-textarea" rows="16" disabled={accepting} aria-label={t('documents.ocr.text')}
+          placeholder={t('documents.ocr.empty')} bind:value={pending[0].text}></textarea>
+        {/if}
+        {#if pending[0].grid && pending[0].column_text == null}
+            <label><input type="checkbox" disabled={accepting} checked={useGrid}
+              onchange={e => reading = e.currentTarget.checked ? 'grid' : 'text'} /> {t('documents.ocr.useGrid')}</label>
+        {/if}
+        <details>
+          <summary>{t('documents.ocr.details')}</summary>
+          {#if activeGrid}<pre>{pending[0].text}</pre>{/if}
+          <p>{pending[0].latin ? 'PP-OCRv5 Latin' : 'Tesseract Fast'}</p>
+          {#if pending[0].grid && (useGrid || pending[0].column_text == null)}
+            {@const source = pending[0].grid_source}
+            <strong>{source === 'lines' ? t('documents.ocr.sourceLines')
+              : source === 'aligned' ? t('documents.ocr.sourceAligned')
+              : source === 'sparse' ? t('documents.ocr.sourceSparse')
+              : t('documents.ocr.sourcePlus')}</strong>
+          {/if}
+        </details>
+        <p class="availability">{t('documents.ocr.notice')}</p>
+        <button type="button" class="button" disabled={accepting || !canAccept} onclick={acceptScan}>{t('documents.ocr.accept')}</button>
+        <button type="button" class="button-quiet" disabled={accepting} onclick={nextScan}>{selecting ? t('documents.ocr.retry') : t('documents.ocr.discard')}</button>
+        {#if pending.length > 1}
+          <button type="button" class="button-quiet" disabled={accepting} onclick={cancelOcr}>{t('documents.ocr.stop', { n: pending.length })}</button>
+        {/if}
+      {:else if selecting}
+        <h3>{t('documents.ocr.select')} · {t('documents.pageNo', {n:currentPage})}</h3>
+        <p>{t('documents.ocr.guide')}</p>
+        <button type="button" class="button" disabled={!region} onclick={() => region && recognize([currentPage], region, 'auto')}>{t('documents.ocr.readRegion')}</button>
+        <button type="button" class="button-quiet" onclick={closeSelection}>{t('action.cancel')}</button>
+        <details>
+          <summary>{t('documents.ocr.more')}</summary>
+          <p>{t('documents.ocr.keys')}</p>
+          <div class="mode-bar">
+            <button type="button" class="button-quiet" disabled={!region} onclick={() => region && recognize([currentPage], region)}>{t('documents.ocr.textOnly')}</button>
+            <button type="button" class="button-quiet" disabled={!region} onclick={() => region && recognize([currentPage], region, 'lines')}>{t('documents.ocr.grid')}</button>
+            <button type="button" class="button-quiet" disabled={!region} onclick={() => region && recognize([currentPage], region, 'slanet')}>SLANet_plus (Latin)</button>
+          </div>
+        </details>
+      {:else if drafts.length}
         <div class="mode-bar">
           <h3>{t('documents.pageNo', { n: draftPage })}</h3>
           <button type="button" class="button-quiet" disabled={pageBusy} onclick={() => (drafts = [])}>{t('action.cancel')}</button>
@@ -724,6 +1056,9 @@
               {#if d.shared}
                 <p>{t('documents.sharedPage')}</p>
                 <Markdown source={d.text} level={4} />
+              {:else if d.rows && d.headers !== undefined}
+                <GridEditor bind:rows={d.rows} bind:headers={d.headers}
+                  change={(r,c,v) => { d.rows![r]![c] = v; }} />
               {:else if d.rows}
                 <InvoiceTable rows={d.rows} editing change={(r, c, value) => { d.rows![r]![c] = value; }} />
               {:else}
@@ -787,7 +1122,14 @@
                   </div>
                   {#if !isEditing}
                     <div class="passage-body" dir="auto">
-                      {#if rows}
+                      {#if passage.anchor?.primary.locator?.startsWith('ocr:')}
+                        {@const grid = savedGrid(passage)}
+                        {#if grid}
+                          <InvoiceTable rows={grid.rows} headers={grid.headers} merge />
+                        {:else}
+                          <span class="ocr-text">{passage.text}</span>
+                        {/if}
+                      {:else if rows}
                         <InvoiceTable {rows} />
                       {:else if field}
                         <div class="field-pair">
@@ -995,6 +1337,25 @@
     color: var(--muted);
     font-size: 12.5px;
   }
+  .assessment {
+    font-size: 13px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+  }
+  .scan-links {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+  }
+  .scan-links [aria-current] {
+    background: var(--accent-soft);
+    color: var(--blue);
+  }
+  .ocr-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .ocr-warn {
     color: var(--warn);
   }
@@ -1019,6 +1380,18 @@
     color: var(--muted);
     font-size: 13px;
   }
+  .line-cuts { flex-basis: 100%; display: grid; gap: 4px; overflow-wrap: anywhere; }
+  .row-choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
   .viewer-grid {
     display: grid;
     grid-template-columns: minmax(360px, 1.45fr) minmax(300px, 1fr);
@@ -1040,6 +1413,9 @@
     border-radius: var(--radius-lg);
     background: var(--panel);
   }
+  .pane h3.review-title { font-size: 15px; color: inherit; }
+  .passages-pane pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .assessment summary, .passages-pane summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .pane h3 {
     margin: 0;
     font-size: 12.5px;

@@ -1,0 +1,447 @@
+"""Prova di due client MCP stdio sintetici su macOS. Nessun servizio esterno."""
+
+import hashlib
+import json
+import os
+import signal
+import sqlite3
+import subprocess as sp
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+cmd = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", str(binary)]
+
+
+@contextmanager
+def archive():
+    global home, env
+    with tempfile.TemporaryDirectory(prefix="local-import-") as d:
+        home = Path(d).resolve()
+        env = {
+            "HOME": str(home),
+            "PATH": "/usr/bin:/bin",
+            "ENGRAMMA_NO_UPDATE_CHECK": "1",
+        }
+        cli("init")
+        cli("cell", "create", "docs", "--documents")
+        yield
+
+
+def cli(*args, body=""):
+    return sp.check_output(
+        cmd + ["--root", str(home / "db"), *args],
+        cwd=home,
+        env=env,
+        input=body,
+        text=True,
+        timeout=10,
+    )
+
+
+@contextmanager
+def client(args):
+    with tempfile.TemporaryFile("w+t") as log, Client(args, log) as session:
+        yield session
+
+
+class Client:
+    def __init__(self, args, log):
+        self.log = log
+        self.p = sp.Popen(
+            cmd + args,
+            env=env,
+            cwd=home,
+            stdin=-1,
+            stdout=-1,
+            stderr=self.log,
+            text=True,
+        )
+        self.n = 0
+        self.rpc(
+            "initialize",
+            {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "local", "version": "1"},
+            },
+        )
+        self.rpc("notifications/initialized", {}, True)
+
+    def rpc(self, m, params=None, notify=False):
+        if params is None:
+            params = {}
+        self.n += 1
+        msg = {"jsonrpc": "2.0", "method": m, "params": params}
+        if not notify:
+            msg["id"] = self.n
+        print(json.dumps(msg), file=self.p.stdin, flush=True)
+        if not notify:
+            while True:
+                s = self.p.stdout.readline()
+                if not s:
+                    raise EOFError("stdio closed")
+                assert "Segreto499" not in s and str(home) not in s
+                r = json.loads(s)
+                if r.get("id") == self.n:
+                    return r.get("result", r)
+
+    def call(self, name, **a):
+        r = self.rpc("tools/call", {"name": "memory_" + name, "arguments": a})
+        if r.get("isError"):
+            return {"error": r["content"]}
+        out = r.get("content", [{"text": r}])[0]["text"]
+        return out
+
+    def close(self):
+        self.p.stdin.close()
+        try:
+            self.p.wait(4)
+        finally:
+            if self.p.poll() is None:
+                self.p.kill()
+                self.p.wait()
+            self.log.seek(0)
+            log = self.log.read()
+            assert all(
+                x not in log
+                for x in [
+                    "Segreto499",
+                    "Larice",
+                    str(home),
+                    "Consegne",
+                    "marzo.pdf",
+                    "copia.pdf",
+                ]
+            )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def found(self, q):
+        return bool(json.loads(self.call("search", query=q))["hits"])
+
+
+def args(actor, cells):
+    if not (home / "db/.agent-keys" / (actor + ".id")).exists():
+        cli("grants", "tool", "add", actor)
+        for cell in cells.split(","):
+            cli("grants", "concede", "--tool", actor, "--on", cell, "--actions", "read")
+    key = cli("agent-key", actor).strip()
+    return [
+        "--root",
+        str(home / "db"),
+        "mcp",
+        "--actor",
+        actor,
+        "--agent-key",
+        key,
+        "--cells",
+        cells,
+    ]
+
+
+pdf = Path("crates/engramma-docs/tests/ocr/misto.pdf").read_bytes()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+with binary.open("rb") as exe:
+    digest = hashlib.sha256()
+    for block in iter(lambda: exe.read(65536), b""):
+        digest.update(block)
+print("SHA256 binario e PDF", digest.hexdigest(), sha(pdf))
+with archive():
+    for cell in ["lavoro", "riservata", "fatture"]:
+        cli("cell", "create", cell, *(["--documents"] if cell == "fatture" else []))
+    for cell in ["default", "lavoro", "riservata"]:
+        cli(
+            "--cell",
+            cell,
+            "add",
+            "--source",
+            "user",
+            "--confidence",
+            "stated",
+            "--no-embed",
+            "-",
+            body="Larice nota " + cell + (" Segreto499" if cell == "riservata" else ""),
+        )
+    folder = home / "Consegne"
+    folder.mkdir()
+    first = folder / "marzo.pdf"
+    second = folder / "copia.pdf"
+    first.write_bytes(pdf)
+    second.write_bytes(pdf)
+    reader = args("lettore", "default,lavoro,fatture,riservata")
+    with client(reader) as b:
+        cli("grants", "revoke", "--tool", "lettore", "--on", "riservata")
+        assert "error" in b.call("search", cell="riservata", query="Larice")
+    sender = args("mittente", "fatture") + ["--import-source", "consegne"]
+
+    def send(a, path="marzo.pdf", request="r1", **extra):
+        r = a.call(
+            "import",
+            cell="fatture",
+            input={
+                "kind": "local_file",
+                "source_id": "consegne",
+                "relative_path": path,
+            },
+            request_id=request,
+            **extra,
+        )
+        assert str(home) not in str(r)
+        return r if isinstance(r, dict) else json.loads(r)
+
+    def hits(b):
+        result = b.call("search", query="Larice")
+        assert "riservata" not in str(result) and "Consegne" not in str(result)
+        return json.loads(result)["hits"]
+
+    with client(reader) as b:
+        assert {h["cell"] for h in hits(b)} == {"default", "lavoro"}
+    with client(args("mittente", "fatture")):
+        pass
+    cli(
+        "local-source",
+        "allow",
+        "consegne",
+        "mittente",
+        "fatture",
+        str(folder),
+        "--approve-indexing",
+    )
+    with client(sender) as a, client(reader) as b:
+        assert "memory_import" not in [t["name"] for t in b.rpc("tools/list")["tools"]]
+        assert "error" in send(a)
+        cli(
+            "grants",
+            "concede",
+            "--tool",
+            "mittente",
+            "--on",
+            "fatture",
+            "--actions",
+            "write",
+        )
+        assert "error" in send(a)
+        cli(
+            "grants",
+            "concede",
+            "--tool",
+            "mittente",
+            "--on",
+            "fatture",
+            "--actions",
+            "importpdf",
+        )
+        (folder / "link.pdf").symlink_to(first)
+        os.mkfifo(folder / "pipe.pdf")
+        os.link(second, folder / "hard.pdf")
+        for path in (
+            "../marzo.pdf",
+            str(first),
+            "link.pdf",
+            "hard.pdf",
+            "pipe.pdf",
+            ".env.pdf",
+            "",
+        ):
+            assert "error" in send(a, path)
+        (folder / "hard.pdf").unlink()
+        assert "error" in send(a, actor="user")
+        assert "error" in send(b)
+        assert not a.found("Larice")
+        receipt = send(a)
+        print(receipt)
+        assert receipt["status"] == "stored" and receipt["passages"] == 3, receipt
+        assert send(a) == receipt
+        assert "error" in send(a, "copia.pdf")
+        assert send(a, request="r2")["status"] == "already_present"
+        other = send(a, "copia.pdf", "r3")
+        assert (
+            other["status"] == "origin_added"
+            and other["document_id"] == receipt["document_id"]
+        )
+        assert other["origin_id"] != receipt["origin_id"]
+        first.unlink()
+        second.unlink()
+    with client(sender) as a, client(reader) as b:
+        assert send(a) == receipt
+        results = hits(b)
+        assert len(results) == 3 and {h["cell"] for h in results} == {
+            "default",
+            "lavoro",
+            "fatture",
+        }
+        h = next(h for h in results if h["cell"] == "fatture")
+        print(h["citation"], h["cite"])
+        assert h["cite"]["page"] == 1 and len(h["cite"]["bbox"]) == 4
+        assert (
+            h["note"]["confidence"] == "external"
+            and h["note"]["source"] == "file:marzo.pdf"
+        )
+        assert h["cite"]["document_id"] == receipt["document_id"]
+        key = h["note"]["id"]
+        detail = b.call("get", id=key, cell="fatture")
+        assert (
+            "Larice" in detail
+            and "Consegne" not in detail
+            and "copia.pdf" not in detail
+        )
+        assert json.loads(detail)["cite"] == h["cite"]
+        cli("local-source", "revoke", "consegne")
+        assert "error" in send(a) and len(hits(b)) == 3
+        first.write_bytes(pdf)
+        assert "error" in send(a, request="after-revoke")
+        first.unlink()
+        cli("grants", "revoke", "--tool", "lettore", "--on", "fatture")
+        assert "error" in b.call("get", id=key, cell="fatture")
+        assert "error" in b.call("search", cell="fatture", query="Larice")
+        assert len(hits(b)) == 2 and a.found("Larice")
+    with client(sender) as a, client(reader) as b:
+        assert "error" in send(a) and len(hits(b)) == 2 and a.found("Larice")
+        assert "error" in b.call("get", id=key, cell="fatture")
+    with sqlite3.connect(home / "db/cells/fatture.sqlite") as db:
+        ops = db.execute(
+            "SELECT kind,actor,count(*) FROM ops WHERE kind in ('put_note','confirm') GROUP BY kind,actor ORDER BY kind"
+        ).fetchall()
+        print(ops)
+        assert ops == [
+            ("confirm", "user@local-source", 4),
+            ("put_note", "mcp:mittente", 4),
+        ]
+        assert db.execute("SELECT count(*) FROM notes").fetchone() == (4,)
+        assert db.execute("SELECT count(*) FROM local_receipts").fetchone() == (3,)
+    db.close()
+    origins = json.loads(cli("local-source", "origins", "fatture"))
+    assert len(origins) == 2 and {o["label"] for o in origins} == {
+        "marzo.pdf",
+        "copia.pdf",
+    }
+    assert all(o["actor"] == "mcp:mittente" for o in origins)
+    assert [
+        sha(f.read_bytes()) for f in (home / "db/blobs").iterdir() if f.is_file()
+    ] == [sha(pdf)]
+    for cell in ["default", "lavoro", "fatture", "riservata", "docs"]:
+        print(cell, cli("--cell", cell, "verify").strip())
+
+# Freeze only our synthetic sender while its private copy is incomplete.
+
+with archive():
+    cli("cell", "create", "fatture", "--documents")
+    folder = home / "Consegne"
+    folder.mkdir()
+    with client(args("mittente", "fatture")):
+        pass
+    cli(
+        "grants",
+        "concede",
+        "--tool",
+        "mittente",
+        "--on",
+        "fatture",
+        "--actions",
+        "importpdf",
+    )
+    cli(
+        "local-source",
+        "allow",
+        "consegne",
+        "mittente",
+        "fatture",
+        str(folder),
+        "--approve-indexing",
+    )
+    large = folder / "marzo.pdf"
+    large.write_bytes(pdf + b" " * (18 * 1024 * 1024))
+    sender = args("mittente", "fatture") + ["--import-source", "consegne"]
+    with client(sender) as a, ThreadPoolExecutor(1) as pool:
+        future = pool.submit(send, a)
+        start = time.monotonic()
+        while not future.done() and time.monotonic() - start < 5:
+            files = list((home / "db").glob(".tmp*"))
+            if files and files[0].stat().st_size > 0:
+                a.p.send_signal(signal.SIGSTOP)
+                try:
+                    time.sleep(0.02)
+                    size = files[0].stat().st_size
+                    assert 0 < size < large.stat().st_size, size
+                    print("revoca durante copia", size)
+                    cli("local-source", "revoke", "consegne")
+                finally:
+                    a.p.send_signal(signal.SIGCONT)
+                break
+        else:
+            raise AssertionError("no snapshot")
+        outcome = future.result(timeout=10)
+        print(outcome)
+        assert "access_denied" in str(outcome)
+        assert not a.found("Larice")
+    assert not list((home / "db/blobs").glob("*"))
+    assert not list((home / "db").glob(".tmp*"))
+    assert json.loads(cli("local-source", "origins", "fatture")) == []
+
+# A receipt must not make an unavailable or forgotten original reappear.
+with archive():
+    cli("cell", "create", "fatture", "--documents")
+    folder = home / "Consegne"
+    folder.mkdir()
+    with client(args("mittente", "fatture")):
+        pass
+    cli(
+        "grants",
+        "concede",
+        "--tool",
+        "mittente",
+        "--on",
+        "fatture",
+        "--actions",
+        "importpdf",
+    )
+    permission = [
+        "local-source",
+        "allow",
+        "consegne",
+        "mittente",
+        "fatture",
+        str(folder),
+    ]
+    refused = sp.run(
+        # The owner must explicitly approve indexing.
+        cmd + ["--root", str(home / "db"), *permission],
+        cwd=home,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        refused.returncode != 0
+        and not (home / "db/local-source-consegne.json").exists()
+    )
+    cli(*permission, "--approve-indexing")
+    sender = args("mittente", "fatture") + ["--import-source", "consegne"]
+    (folder / "marzo.pdf").write_bytes(pdf)
+    with client(sender) as a:
+        receipt = send(a)
+        (blob,) = (home / "db/blobs").iterdir()
+        blob.unlink()
+        assert "original_missing" in str(send(a))
+        assert send(a, request="fresh")["status"] == "already_present"
+        assert sha(blob.read_bytes()) == sha(pdf)
+        cli("--cell", "fatture", "docs", "forget", receipt["document_id"], "--yes")
+        assert "conflict" in str(send(a))
+        assert not a.found("Larice")
+        assert json.loads(cli("local-source", "origins", "fatture")) == []
+        assert not blob.exists()
+        print("oblio e ricevute", cli("--cell", "fatture", "verify").strip())

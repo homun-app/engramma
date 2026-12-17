@@ -190,6 +190,24 @@ export interface paths {
         patch: operations["document_rename"];
         trace?: never;
     };
+    "/api/v1/cells/{cell}/documents/{id}/ocr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Index one reviewed OCR page without replacing native text */
+        put: operations["ocr_accept"];
+        /** Recognize a scanned PDF page or selected PDF region locally without saving */
+        post: operations["ocr_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cells/{cell}/documents/{id}/original": {
         parameters: {
             query?: never;
@@ -534,11 +552,28 @@ export interface paths {
         };
         /**
          * The concessions with their expiry, the open requests and the tools linked
-         * @description The view of `grants list` and of `grants tools`: `{ preset, grants, queue, tools }`, each row as the CLI writes it with `--json`. On a root of before the v0.7.0 the registry is born on this read.
+         * @description The grants view with an optional local stdio inspection for the person. On a root of before the v0.7.0 the registry is born on this read.
          */
         get: operations["grants"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/grants/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview or apply a local tool profile */
+        post: operations["profile"];
         delete?: never;
         options?: never;
         head?: never;
@@ -597,6 +632,40 @@ export interface paths {
          * @description As `model list --json`, with the folders of the model root that cannot be read named in `warnings` instead of printed.
          */
         get: operations["models"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ocr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check or manage optional OCR components */
+        post: operations["ocr_manage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ocr/assets/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a verified local Fast component */
+        get: operations["ocr_asset"];
         put?: never;
         post?: never;
         delete?: never;
@@ -786,6 +855,12 @@ export interface components {
              */
             url: string;
         };
+        AgentAccess: {
+            saved: components["schemas"]["SavedLaunch"][];
+            sessions: components["schemas"]["ObservedLaunch"][];
+            tool: string;
+            unverified: boolean;
+        };
         /**
          * @description Which notes an automatic supersede may close: `none`, the person
          *     decides every correction; `inferred`, only the notes that are not
@@ -905,6 +980,12 @@ export interface components {
             sections: string[];
             /** @description The version of the binary. */
             version: string;
+        };
+        CellAccess: {
+            actions: string[];
+            cell: string;
+            limits: string[];
+            registry: string[];
         };
         /** @description Structured citation attached to a `passage` search hit. */
         CiteOut: {
@@ -1062,6 +1143,8 @@ export interface components {
             id: string;
             kind: string;
             mime: string;
+            /** @description Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable. */
+            page_kinds: string[];
             /** Format: int32 */
             pages?: number | null;
             pages_without_text: number[];
@@ -1124,9 +1207,11 @@ export interface components {
             mime: string;
             /** @description Whether the original blob is stored on this device. */
             original_present: boolean;
+            /** @description Original PDF pages in order (digital, scan, marginal, blank, graphic). Empty if unavailable. */
+            page_kinds: string[];
             /** Format: int32 */
             pages?: number | null;
-            /** @description 1-based page numbers without a text layer (waiting for OCR in stage 2). */
+            /** @description 1-based page numbers without a text layer. */
             pages_without_text: number[];
             passages: number;
             reader: string;
@@ -1217,6 +1302,7 @@ export interface components {
          *     two — and the schema of that answer in the OpenAPI document (v0.7.1).
          */
         GrantsView: {
+            access?: components["schemas"]["Inspection"] | null;
             /** @description The concessions, by id — each as `grants list --json` writes it. */
             grants: components["schemas"]["GrantOut"][];
             /** @description `libero` or `gestisci`: the preset the set is in. */
@@ -1226,6 +1312,8 @@ export interface components {
             /** @description The tools linked to the root, each as `grants tools --json` writes it. */
             tools: components["schemas"]["ToolOut"][];
         };
+        /** @enum {string} */
+        GridSource: "lines" | "slanet" | "aligned" | "sparse";
         /** @description One island — a type or a tag — and the living notes sitting in it. */
         GroupOut: {
             /** Format: int64 */
@@ -1263,6 +1351,12 @@ export interface components {
              */
             score: number;
         };
+        Inspection: {
+            agents: components["schemas"]["AgentAccess"][];
+            /** Format: int64 */
+            checked: number;
+            incomplete: boolean;
+        };
         /** @description What is installed. */
         Installed: {
             changelog: string;
@@ -1281,6 +1375,12 @@ export interface components {
             /** @description The move changes the sync rules: every device updates. */
             sync_rules_changed: boolean;
             version: string;
+        };
+        LaunchSettings: {
+            cells: string[];
+            direct: boolean;
+            source?: string | null;
+            write: string[];
         };
         /** @description What `POST /mint` answers: the way in, good once. */
         MintedOut: {
@@ -1468,6 +1568,66 @@ export interface components {
             next_cursor?: string | null;
             notes: components["schemas"]["NoteOut"][];
         };
+        ObservedLaunch: {
+            available: components["schemas"]["CellAccess"][];
+            create: string[];
+            instance: string;
+            matches_saved: boolean;
+            settings: components["schemas"]["LaunchSettings"];
+            /** Format: int64 */
+            started: number;
+            version: string;
+            wildcard_create: boolean;
+        };
+        /** @enum {string} */
+        OcrAction: "verify" | "installslanet" | "removeslanet" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
+        OcrPage: {
+            aligned_grid?: string[][] | null;
+            browser?: boolean | null;
+            column_text?: string | null;
+            grid?: string[][] | null;
+            grid_source?: components["schemas"]["GridSource"] | null;
+            hash: string;
+            latin?: boolean | null;
+            open_border?: boolean | null;
+            /** Format: int32 */
+            page: number;
+            /** @description Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1. */
+            region?: number[] | null;
+            text: string;
+        };
+        OcrRequest: {
+            hash: string;
+            /** Format: int32 */
+            page: number;
+            /** @description Visible, rotated PDF page. Top-left origin, normalized x0,y0,x1,y1. */
+            region?: number[] | null;
+            table?: components["schemas"]["Structure"] | null;
+        };
+        OcrSetup: {
+            action: components["schemas"]["OcrAction"];
+        };
+        OcrStatus: {
+            core: boolean;
+            eng: boolean;
+            /** Format: int64 */
+            free_mib?: number | null;
+            ita: boolean;
+            latin_detector: boolean;
+            latin_managed: boolean;
+            latin_recognizer: boolean;
+            managed: boolean;
+            mode: string;
+            native_languages: boolean;
+            poppler: boolean;
+            pressure?: boolean | null;
+            /** Format: int64 */
+            ram_mib?: number | null;
+            slanet: boolean;
+            slanet_managed: boolean;
+            tesseract: boolean;
+            threads: number;
+        };
         /** @description The steps a depth left out. */
         OmittedOut: {
             /** Format: int32 */
@@ -1619,6 +1779,27 @@ export interface components {
              */
             set: boolean;
         };
+        /** @enum {string} */
+        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce" | "readonce" | "importpdf" | "trash";
+        ProfileRequest: {
+            all_future: boolean;
+            exceptions: string[];
+            key: string;
+            on: string[];
+            profile: components["schemas"]["Profile"];
+            /** @description Omit for a preview. Submit its token with the unchanged plan to apply. */
+            review?: string | null;
+            tool: string;
+        };
+        ProfileResult: {
+            applied: boolean;
+            cells: string[];
+            current: components["schemas"]["Snapshot"];
+            planned: {
+                [key: string]: string;
+            };
+            review: string;
+        };
         /** @description A proposal of the queue, as the app reads it to decide. */
         ProposalOut: {
             /**
@@ -1765,6 +1946,11 @@ export interface components {
             file: boolean;
             reviewers: components["schemas"]["ReviewerOut"][];
         };
+        SavedLaunch: {
+            client: string;
+            settings: components["schemas"]["LaunchSettings"];
+            state: string;
+        };
         /** @description The answer of a search. */
         SearchOut: {
             /** @description The instant the memory was asked at, when one was given. */
@@ -1788,6 +1974,23 @@ export interface components {
              * @example 7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4
              */
             csrf: string;
+        };
+        Snapshot: {
+            base: components["schemas"]["Profile"];
+            future: boolean;
+            kinds: {
+                [key: string]: string;
+            };
+            overrides: {
+                [key: string]: string;
+            };
+            policies: {
+                [key: string]: string;
+            };
+            rights: {
+                [key: string]: string[];
+            };
+            selected: string[];
         };
         /**
          * @description v0.7.1: one client as `connect --status --json` tells of it — and as
@@ -1829,6 +2032,8 @@ export interface components {
             /** @description `cli` or `file`: how connect writes this client. */
             via: string;
         };
+        /** @enum {string} */
+        Structure: "lines" | "slanet";
         /**
          * @description v0.7.1: one shared cell as `sync status --json` prints it — the head,
          *     the stable frontier, what is pending, the epoch, and what still holds
@@ -2809,6 +3014,154 @@ export interface operations {
             };
             /** @description `NOTE_PURGED`: the document was forgotten and cannot be renamed. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description Document id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OcrPage"];
+            };
+        };
+        responses: {
+            /** @description Index one reviewed OCR page without replacing native text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentSummaryOut"];
+                };
+            };
+            /** @description Invalid page, unavailable engine or duplicate OCR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Unknown document */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+                /** @description Document id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OcrRequest"];
+            };
+        };
+        responses: {
+            /** @description Recognize a scanned PDF page or selected PDF region locally without saving */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OcrPage"];
+                };
+            };
+            /** @description Invalid page, unavailable engine or duplicate OCR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Unknown document */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4150,6 +4503,67 @@ export interface operations {
             };
         };
     };
+    profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Review token omitted for preview. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Profile result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResult"];
+                };
+            };
+            /** @description Invalid or stale plan. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
     restrict: {
         parameters: {
             query?: never;
@@ -4312,6 +4726,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_manage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OcrSetup"];
+            };
+        };
+        responses: {
+            /** @description Check or manage optional OCR components */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OcrStatus"];
+                };
+            };
+            /** @description Component unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    ocr_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Pinned worker or language file */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read a verified local Fast component */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                    "text/javascript": string;
+                };
+            };
+            /** @description Component unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
                 };
             };
             /** @description No live session: open the address `engramma app` prints. */

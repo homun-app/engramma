@@ -8,6 +8,9 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import OcrSeries from './OcrSeries.svelte';
+  import OcrEngines from './OcrEngines.svelte';
+  import OcrLab from './OcrLab.svelte';
   import Failed from '../components/Failed.svelte';
   import { ApiError, UPLOAD_TIMEOUT_MS, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
@@ -15,7 +18,7 @@
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
   import { documentAddress } from '../lib/address';
-  import { isHttpUrl, type DocumentSummaryOut } from '../lib/documents';
+  import { ocrPages, isHttpUrl, type DocumentSummaryOut } from '../lib/documents';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { navigate } from '../router.svelte';
@@ -244,8 +247,8 @@
     const parts: string[] = [];
     if (res.pages != null) parts.push(tCount(res.pages, 'documents.add.pages'));
     parts.push(tCount(res.passages, 'documents.add.passages'));
-    if (res.pages_without_text.length > 0) {
-      parts.push(tCount(res.pages_without_text.length, 'documents.add.ocr'));
+    if (ocrPages(res.page_kinds).length > 0) {
+      parts.push(tCount(ocrPages(res.page_kinds).length, 'documents.add.ocr'));
     }
     if (res.passages > 0) parts.push(t('documents.indexed'));
     return parts.join(' · ');
@@ -253,6 +256,16 @@
 </script>
 
 <h1 tabindex="-1" bind:this={title}>{section ? t(`nav.${section.id}`) : t('documents.title')}</h1>
+
+{#if import.meta.env.VITE_OCR_ENGINES}
+  <OcrEngines data={import.meta.env.VITE_OCR_ENGINES} />
+{:else if import.meta.env.VITE_OCR_LAB}
+  {#if import.meta.env.VITE_OCR_LAB.startsWith('{')}
+    <OcrSeries data={import.meta.env.VITE_OCR_LAB} />
+  {:else}
+    <OcrLab data={import.meta.env.VITE_OCR_LAB} />
+  {/if}
+{/if}
 
 <section
   class="docs-page"
@@ -395,8 +408,8 @@
                         </svg>
                       </span>
                     {/if}
-                    {#if doc.pages_without_text.length > 0}
-                      <span class="ocr-note">{tCount(doc.pages_without_text.length, 'documents.add.ocr')}</span>
+                    {#if ocrPages(doc.page_kinds).length > 0}
+                      <span class="ocr-note">{tCount(ocrPages(doc.page_kinds).length, 'documents.ocr.original')}</span>
                     {/if}
                   </div>
                 </td>

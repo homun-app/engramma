@@ -12,6 +12,7 @@
 
 pub(crate) mod cli;
 pub(crate) mod ingest;
+pub(crate) mod ocr;
 
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -511,6 +512,7 @@ mod tests {
             pages: None,
             blocks: Vec::new(),
             pages_without_text: Vec::new(),
+            page_kinds: Vec::new(),
             reader: "html-reader@1".into(),
         };
         let ok_json = serde_json::to_string(&ok_doc).expect(/* t */ "json");

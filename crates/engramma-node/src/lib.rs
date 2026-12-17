@@ -2401,9 +2401,7 @@ fn ask_view(q: &engramma_core::grants::Ask) -> AskView {
     }
 }
 
-/// The actions in the order of `Action::ALL` (`read`, `propose`, `write`,
-/// `delete`, `share`, `manage`): the order every view of the binding
-/// speaks, whatever order the judge answered in.
+/// Keep every view in the order of `Action::ALL`, independent of the judge.
 fn canonical(held: &[engramma_core::Action]) -> Vec<engramma_core::Action> {
     engramma_core::Action::ALL
         .iter()

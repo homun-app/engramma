@@ -49,17 +49,29 @@ pub enum Action {
     Cancella,
     Condividi,
     Gestisci,
+    Aggiungi,
+    Aggiorna,
+    Importapdf,
+    Leggiuna,
+    Cestina,
+    Creacella,
 }
 
 impl Action {
     /// Every action, in the canonical order.
-    pub const ALL: [Action; 6] = [
+    pub const ALL: [Action; 12] = [
         Action::Leggi,
         Action::Proponi,
         Action::Scrivi,
         Action::Cancella,
         Action::Condividi,
         Action::Gestisci,
+        Action::Aggiungi,
+        Action::Aggiorna,
+        Action::Importapdf,
+        Action::Leggiuna,
+        Action::Cestina,
+        Action::Creacella,
     ];
 
     /// The wire name (the words of the user).
@@ -72,6 +84,12 @@ impl Action {
             Action::Cancella => "cancella",
             Action::Condividi => "condividi",
             Action::Gestisci => "gestisci",
+            Action::Aggiungi => "aggiungi",
+            Action::Aggiorna => "aggiorna",
+            Action::Importapdf => "importapdf",
+            Action::Leggiuna => "leggiuna",
+            Action::Cestina => "cestina",
+            Action::Creacella => "creacella",
         }
     }
 
@@ -98,6 +116,12 @@ impl Action {
             Action::Cancella => "delete",
             Action::Condividi => "share",
             Action::Gestisci => "manage",
+            Action::Aggiungi => "add",
+            Action::Aggiorna => "update",
+            Action::Importapdf => "importpdf",
+            Action::Leggiuna => "readonce",
+            Action::Cestina => "trash",
+            Action::Creacella => "createcell",
         }
     }
 
@@ -109,13 +133,22 @@ impl Action {
             .find(|a| a.name() == s || a.english() == s)
     }
 
-    /// The four an agent may ever hold. `condividi` and `gestisci` apply to
+    /// The actions an agent may ever hold. `condividi` and `gestisci` apply to
     /// the owner alone (the schema says so, and the code says it first).
     #[must_use]
     pub fn an_agent_may_hold(self) -> bool {
         matches!(
             self,
-            Action::Leggi | Action::Proponi | Action::Scrivi | Action::Cancella
+            Action::Leggi
+                | Action::Proponi
+                | Action::Scrivi
+                | Action::Cancella
+                | Action::Aggiungi
+                | Action::Aggiorna
+                | Action::Importapdf
+                | Action::Leggiuna
+                | Action::Cestina
+                | Action::Creacella
         )
     }
 }
@@ -544,6 +577,15 @@ pub fn check_in_itself(body: &ActBody) -> Result<(), GrantsError> {
             subject_ok(subject)?;
             cell_ok(cell)?;
             actions_ok(actions, false)?;
+            if cell.is_none()
+                && actions
+                    .iter()
+                    .any(|a| matches!(a, Action::Creacella | Action::Leggiuna))
+            {
+                return Err(refused(
+                    "createcell and readonce require an exact cell name",
+                ));
+            }
             until_ok(until_ms)?;
             if answers
                 .as_deref()
@@ -723,6 +765,38 @@ pub struct Grant {
 }
 
 impl Grant {
+    /// Local profile mode, only on the owner's signed B1.2 grants.
+    #[must_use]
+    pub fn local_mode(&self) -> Option<&str> {
+        self.note.strip_prefix("b12 ")?.split_whitespace().nth(2)
+    }
+
+    /// The action whose local use is limited, including legacy B1.2 grants.
+    #[must_use]
+    pub fn single_action(&self, now: u64) -> Option<Action> {
+        let actions = self.actions_at(now, self.cell.as_deref())?;
+        if actions.contains(&Action::Leggiuna) {
+            return Some(Action::Leggiuna);
+        }
+        let action = match self.local_mode()? {
+            "proposeonce" => Action::Proponi,
+            "addonce" | "updateonce" if actions.contains(&Action::Scrivi) => Action::Scrivi,
+            "addonce" => Action::Aggiungi,
+            "updateonce" => Action::Aggiorna,
+            _ => return None,
+        };
+        actions.contains(&action).then_some(action)
+    }
+
+    /// Keep a pending single use bound to its first grant across profile edits.
+    #[must_use]
+    pub fn use_id(&self) -> &str {
+        self.note
+            .strip_prefix("b12 ")
+            .and_then(|s| s.split_whitespace().nth(3))
+            .unwrap_or(&self.id)
+    }
+
     /// The actions in force at `now` on `cell` (the concession's own cell
     /// when it has one), if any.
     #[must_use]
@@ -1678,7 +1752,7 @@ pub struct Policy {
     schema: Schema,
     pset: PolicySet,
     authorizer: Authorizer,
-    actions: [EntityUid; 6],
+    actions: [EntityUid; 12],
     /// The entities the evaluations run with: the two groups, every actor
     /// and every cell seen so far. Rebuilt when one more enters.
     universe: RwLock<Universe>,
@@ -1771,7 +1845,7 @@ impl Policy {
             .iter()
             .map(|a| euid(&format!("Engramma::Action::\"{}\"", a.name())))
             .collect::<Result<Vec<_>, _>>()?;
-        let Ok(actions) = <[EntityUid; 6]>::try_from(actions) else {
+        let Ok(actions) = <[EntityUid; 12]>::try_from(actions) else {
             return Err(GrantsError::Judge("six actions".into()));
         };
         let watermark = set.last_ms.unwrap_or(0);

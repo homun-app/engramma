@@ -160,7 +160,7 @@
               <!-- the command to copy: the client's own to disconnect it, the one to connect them all otherwise -->
               <p class="command">
                 <span class="label">{t(client.connected ? 'assistants.disconnect' : 'assistants.connect')}</span>
-                <code>engramma {client.connected ? `disconnect ${client.id}` : 'connect'}</code>
+                <code>engramma {client.connected ? `disconnect ${client.id}` : `connect --client ${client.id}`}</code>
               </p>
             </li>
           {/each}

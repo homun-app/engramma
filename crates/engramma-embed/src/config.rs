@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use engramma_core::EmbedError;
-use engramma_core::embed::Embedder;
+use engramma_core::embed::{Embedder, TextKind};
 
 use crate::Builtin;
 use crate::http::Http;
@@ -15,7 +15,7 @@ use crate::ollama::Ollama;
 use crate::spec;
 
 /// The `embedder` object of `config.json`.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EmbedderConfig {
     /// `builtin` (tract), `ollama` or `http`.
     pub kind: String,
@@ -59,6 +59,24 @@ pub fn load_config(root: &Path) -> Result<Option<EmbedderConfig>, EmbedError> {
             .unwrap_or(serde_json::Value::Null),
     )
     .map_err(|e| EmbedError::BadModel(format!("{}: embedder: {e}", path.display())))?;
+    // A legacy URL does not authorise backlog, queries or pending drafts.
+    // The local beta only accepts a separately approved literal loopback port.
+    if matches!(cfg.kind.as_str(), "http" | "ollama") {
+        let Some(url) = cfg.url.as_deref() else {
+            return Ok(None);
+        };
+        let port = url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|v| v.parse::<u16>().ok());
+        if !port.is_some_and(|p| p != 0 && url == format!("http://127.0.0.1:{p}"))
+            || parsed
+                .get("allow_local_embedding_for_all_cells_queries_drafts_and_backlog")
+                .and_then(|v| v.as_str())
+                != Some(url)
+        {
+            return Ok(None);
+        }
+    }
     Ok(Some(cfg))
 }
 
@@ -120,8 +138,42 @@ pub fn build_embedder(
 /// As [`load_config`] and [`build_embedder`].
 pub fn load_embedder(root: &Path) -> Result<Option<Arc<dyn Embedder>>, EmbedError> {
     match load_config(root)? {
+        Some(cfg) if matches!(cfg.kind.as_str(), "http" | "ollama") => {
+            Ok(Some(Arc::new(ApprovedLocal {
+                inner: build_embedder(&cfg, &spec::model_root())?,
+                cfg,
+                root: root.to_owned(),
+            })))
+        }
         Some(cfg) => Ok(Some(build_embedder(&cfg, &spec::model_root())?)),
         None => Ok(None),
+    }
+}
+
+// Services keep the loaded model. Recheck before each call, including
+// a retry from the background worker after consent was withdrawn.
+struct ApprovedLocal {
+    inner: Arc<dyn Embedder>,
+    cfg: EmbedderConfig,
+    root: std::path::PathBuf,
+}
+impl Embedder for ApprovedLocal {
+    fn model_id(&self) -> &str {
+        self.inner.model_id()
+    }
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+    fn max_tokens(&self) -> usize {
+        self.inner.max_tokens()
+    }
+    fn embed(&self, texts: &[&str], kind: TextKind) -> Result<Vec<Vec<f32>>, EmbedError> {
+        if load_config(&self.root)?.as_ref() != Some(&self.cfg) {
+            return Err(EmbedError::BadModel(
+                "local embedding consent changed".into(),
+            ));
+        }
+        self.inner.embed(texts, kind)
     }
 }
 
@@ -142,6 +194,32 @@ mod tests {
         let cfg = load_config(tmp.path()).unwrap(/* test-only */);
         assert!(cfg.is_some());
         assert!(build_embedder(&cfg.unwrap(/* test-only */), tmp.path()).is_err());
+    }
+
+    #[test]
+    fn only_the_approved_loopback_port_can_receive_data() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let root = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()?;
+        let local = "http://127.0.0.1:8123";
+        for kind in ["http", "ollama"] {
+            for (url, approval, allowed) in [
+                (local, "", false),
+                (local, "http://127.0.0.1:8124", false),
+                (local, local, true),
+                ("http://127.0.0.1:0", "http://127.0.0.1:0", false),
+                ("https://example.org", "https://example.org", false),
+            ] {
+                let config = serde_json::json!({
+                    "embedder": {"kind":kind,"url":url,"model":"test","dim":8},
+                    "allow_local_embedding_for_all_cells_queries_drafts_and_backlog":approval
+                });
+                std::fs::write(root.path().join("config.json"), config.to_string())?;
+                assert_eq!(load_config(root.path())?.is_some(), allowed, "{kind} {url}");
+            }
+        }
+        Ok(())
     }
 
     #[test]

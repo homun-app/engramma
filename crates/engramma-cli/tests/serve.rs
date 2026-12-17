@@ -3777,7 +3777,7 @@ fn the_access_routes_answer() {
     let listed = read(&format!("{ACCESS}/grants"));
     assert_eq!(
         keys(&listed),
-        ["grants", "preset", "queue", "tools"],
+        ["access", "grants", "preset", "queue", "tools"],
         "{listed}"
     );
     assert_eq!(listed["preset"], "libero", "{listed}");
@@ -4253,6 +4253,7 @@ fn a_stranger_cannot_write_the_grants() {
     server.printed("serve", "127.0.0.1");
     let app = App::enter(&server);
     let writes = [
+        format!("{ACCESS}/grants/profile"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
         format!("{ACCESS}/asks/{request}/approve"),
@@ -4361,6 +4362,9 @@ fn the_grants_view_is_the_cli_s_row_for_row() {
     let listed = cli_json(&stage, &["grants", "list", "--json"]);
     let three = {
         let mut three = view.clone();
+        assert!(
+            three.as_object_mut().unwrap(/* t */).remove("access").is_some_and(|v| v["agents"].is_array())
+        );
         let tools = three.as_object_mut().unwrap(/* t */).remove("tools");
         assert!(
             tools.is_some(),
@@ -4401,10 +4405,10 @@ fn the_grants_view_is_the_cli_s_row_for_row() {
     );
     assert_eq!(one["grants"][0]["id"], view["grants"][2]["id"], "{one}");
 
-    // the view: four keys; the concessions sorted by id, by id again
+    // the view: the four registry keys plus the local inspection; the concessions sorted by id, by id again
     assert_eq!(
         keys_in_order(&view),
-        ["preset", "grants", "queue", "tools"],
+        ["preset", "grants", "queue", "tools", "access"],
         "{view}"
     );
     assert_eq!(view["preset"], "libero", "{view}");
@@ -5019,9 +5023,12 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // its class; each documented route is live; the document is behind the session
 // ---------------------------------------------------------------------------
 
-/// The sixteen person-only routes: the nine writes plus the seven document
-/// routes (stage 1 / v077b: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 18] = [
+/// Person-only routes, including local configuration and session inspection.
+const ONLY_THE_PERSON: [(&str, &str); 24] = [
+    ("GET", "/api/v1/grants"),
+    ("POST", "/api/v1/grants/profile"),
+    ("POST", "/api/v1/ocr"),
+    ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
@@ -5036,6 +5043,8 @@ const ONLY_THE_PERSON: [(&str, &str); 18] = [
     ("GET", "/api/v1/cells/{cell}/documents/{id}"),
     ("PATCH", "/api/v1/cells/{cell}/documents/{id}"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}/original"),
+    ("POST", "/api/v1/cells/{cell}/documents/{id}/ocr"),
+    ("PUT", "/api/v1/cells/{cell}/documents/{id}/ocr"),
     ("POST", "/api/v1/cells/{cell}/documents/{id}/reprocess"),
     ("PUT", "/api/v1/cells/{cell}/documents/{id}/page"),
     ("DELETE", "/api/v1/cells/{cell}/documents/{id}"),
@@ -5046,6 +5055,7 @@ const ONLY_THE_PERSON: [(&str, &str); 18] = [
 /// `{id}`, `{pid}`, and `{op}` a well-formed ULID that names nothing.
 fn asked(path: &str) -> String {
     path.replace("{cell}", "default")
+        .replace("{file}", "core.js")
         .replace("{id}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
         .replace("{pid}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
         .replace("{op}", "01AAAAAAAAAAAAAAAAAAAAAAAA")
@@ -5169,19 +5179,16 @@ fn person_routes_are_exactly_these() {
         .map(|(method, path)| ((*method).to_string(), (*path).to_string()))
         .collect();
     nine.sort();
-    assert_eq!(
-        person, nine,
-        "the Person rows of the table are the nine writes"
-    );
+    assert_eq!(person, nine, "the Person rows match the expected routes");
 
-    // every write and every document route is the person's alone; other reads are not
+    // Other reads may be shared, except for local grants inspection.
     for (method, path, class) in CLASSES {
         let write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
-        let docs_route = path.contains("/documents");
+        let docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
         assert_eq!(
             matches!(class, Class::Person),
-            write || docs_route,
-            "{method} {path}: writes and document routes are the person's alone, other reads are not"
+            write || docs_route || *path == "/api/v1/grants",
+            "{method} {path}: check the person-only routes including the local inspection"
         );
         assert!(path.starts_with("/api/v1/"), "{path}: under the API");
     }
@@ -5324,7 +5331,7 @@ fn serve_catches_up_on_start_and_embeds_accepted_notes() {
     std::fs::write(
         stage.root.join("config.json"),
         format!(
-            r#"{{"embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{}", "dim": 8}}}}"#,
+            r#"{{"allow_local_embedding_for_all_cells_queries_drafts_and_backlog":"http://127.0.0.1:{0}","embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{0}", "dim": 8}}}}"#,
             fake.port
         ),
     )
@@ -5598,5 +5605,134 @@ fn serve_documents_post_file_and_url_original_sandbox_search_and_delete() {
     assert_eq!(after["documents"].as_array().unwrap(/* t */).len(), 1);
     assert_eq!(after["documents"][0]["id"], url_doc_id);
 
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn serve_documents_ocr_adds_only_reviewed_scans() {
+    let stage = prepared();
+    let server = Server::start(&stage, "serve", &[]);
+    let app = App::enter(&server);
+    let uploaded = app
+        .upload_bytes(
+            "/api/v1/cells/docs/documents",
+            "mixed.pdf",
+            include_bytes!("../../engramma-docs/tests/ocr/misto.pdf"),
+        )
+        .json();
+    let id = uploaded["id"].as_str().unwrap();
+    let hash = &uploaded["hash"];
+    let path = format!("/api/v1/cells/docs/documents/{id}");
+    let ocr = format!("{path}/ocr");
+    let before = app.get(&path).json();
+    let save = |page: u32, hash: &Value, text: &str| {
+        app.put(
+            &ocr,
+            &serde_json::json!({"page":page,"hash":hash,"text":text}).to_string(),
+        )
+    };
+    for page in [0, 1, 3, 5, 6] {
+        assert_eq!(save(page, hash, "invalid").status, 400);
+    }
+    assert_eq!(save(2, hash, "  ").status, 400);
+    assert_eq!(save(2, &Value::from("stale"), "stale").status, 400);
+    assert_eq!(app.get(&path).json()["passages"], before["passages"]);
+    let accepted = save(2, hash, "Revisione Quarzo479");
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    assert_eq!(save(2, hash, "duplicate").status, 400);
+    let latin = serde_json::json!({"page":4,"hash":hash,"text":"Margine","latin":true});
+    assert_eq!(app.put(&ocr, &latin.to_string()).status, 200);
+    assert_eq!(save(4, hash, "duplicate").status, 400);
+    assert_eq!(app.write(&format!("{path}/reprocess"), "{}").status, 400);
+    let after = app.get(&path).json();
+    assert_eq!(after["document"]["hash"], *hash);
+    let passages = after["passages"].as_array().unwrap();
+    for original in before["passages"].as_array().unwrap() {
+        assert!(passages.contains(original));
+    }
+    assert_eq!(
+        passages.len(),
+        before["passages"].as_array().unwrap().len() + 2
+    );
+    assert!(
+        passages
+            .iter()
+            .any(|p| p["text"] == "Margine" && p["anchor"]["primary"]["locator"] == "ocr:latin")
+    );
+    assert!(passages.iter().any(|p| p["text"] == "Revisione Quarzo479"
+        && p["anchor"]["primary"]["page"] == 2
+        && p["anchor"]["primary"]["locator"] == "ocr:fast"));
+
+    let region = |page: u32, bounds: [f64; 4]| {
+        app.put(
+            &ocr,
+            &serde_json::json!({
+                "page":page,"hash":hash,"region":bounds,"text":"Selected table"
+            })
+            .to_string(),
+        )
+    };
+    let bounds = [0.1, 0.2, 0.9, 0.4];
+    assert_eq!(region(1, [0., 0., 1.1, 1.]).status, 400);
+    assert_eq!(region(6, bounds).status, 400);
+    assert_eq!(region(1, bounds).status, 200);
+    assert_eq!(region(4, bounds).status, 200);
+    assert_eq!(region(4, bounds).status, 400);
+    assert_eq!(region(4, [0.1, 0.5, 0.9, 0.8]).status, 200);
+    let revised = app.get(&path).json();
+    let added = revised["passages"].as_array().unwrap();
+    assert!(passages.iter().all(|p| added.contains(p)));
+    assert_eq!(added.len(), passages.len() + 3);
+    assert!(added.iter().any(|p| p["anchor"]["primary"]["page"] == 4
+        && p["anchor"]["primary"]["bbox"] == serde_json::json!(bounds)));
+}
+
+#[test]
+fn serve_documents_ocr_settings_are_local_and_explicit() {
+    let stage = prepared();
+    let server = Server::start(&stage, "serve", &[]);
+    let app = App::enter(&server);
+    let path = "/api/v1/ocr";
+    let status = app.write(path, r#"{"action":"verify"}"#).json();
+    assert_eq!(status["managed"], false);
+    assert_eq!(app.write(path, r#"{"action":"browser"}"#).status, 400);
+    assert_eq!(
+        app.write(path, r#"{"action":"install","url":"other"}"#)
+            .status,
+        400
+    );
+    assert_eq!(
+        app.write(path, r#"{"action":"disable"}"#).json()["mode"],
+        "off"
+    );
+    assert_eq!(app.get("/api/v1/ocr/assets/core.js").status, 400);
+    assert_eq!(
+        app.write(path, r#"{"action":"remove"}"#).json()["mode"],
+        "off"
+    );
+}
+
+#[test]
+fn profile_requires_an_unchanged_review_and_identity() {
+    let stage = Stage::new();
+    concede_read_propose(&stage);
+    let key = cli_json(&stage, &["grants", "tools", "--json"])["tools"][0]["id"].clone();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/grants/profile");
+    let mut body = serde_json::json!({"tool":"claude","key":key,"profile":"consultation","on":["default"],"all_future":false,"exceptions":[]});
+    let before = acts(&stage.root);
+    let preview = app.write(&path, &body.to_string());
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    assert_eq!(before.len(), acts(&stage.root).len());
+    body["review"] = preview.json()["review"].clone();
+    body["profile"] = serde_json::json!("autonomous");
+    assert_eq!(app.write(&path, &body.to_string()).status, 400);
+    body["profile"] = serde_json::json!("consultation");
+    let applied = app.write(&path, &body.to_string());
+    assert_eq!(applied.status, 200, "{}", applied.body);
+    assert_eq!(app.write(&path, &body.to_string()).status, 400);
+    assert_eq!(acts(&stage.root).len(), before.len() + 3);
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }
