@@ -369,28 +369,33 @@ impl Report {
                 self.docs_cells.join(", ")
             ));
         }
+        out.push("Includes future content and potentially complete text. Clients may send it to remote models. Access lasts until revoked.".into());
         if self.propose {
             out.push(
-                "Assistants may read it and propose notes, which wait for your decision; they \
-                 never write."
+                "Assistants may propose notes. Off refuses them. Auto can accept without human review."
                     .to_string(),
             );
         } else {
             out.push("Assistants may read it; they cannot propose or write.".to_string());
         }
-        let actions = if self.propose {
-            "write"
-        } else {
-            "propose,write"
-        };
-        let on = if self.cells.len() == 1 {
-            self.cells[0].clone()
-        } else {
-            "<cell>".to_string()
-        };
-        out.push(format!(
-            "To give more: engramma grants concede --tool <id> --on {on} --actions {actions}"
-        ));
+        out.push("An existing identity keeps its restrictions. Review effective grants in Permissions or with engramma grants list.".into());
+        if self.propose {
+            for name in &self.cells {
+                if self.docs_cells.contains(name) {
+                    continue;
+                }
+                let path = self.root.join("cells").join(format!("{name}.sqlite"));
+                if path.exists()
+                    && let Ok(policy) =
+                        engramma_core::Cell::open_as_is(&path).and_then(|c| c.policy_of())
+                {
+                    let reviewer = policy
+                        .reviewer
+                        .map_or(String::new(), |v| format!(" (reviewer {v})"));
+                    out.push(format!("{name}: {}{reviewer}", policy.write.as_str()));
+                }
+            }
+        }
         out
     }
 

@@ -563,6 +563,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/grants/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview or apply a local tool profile */
+        post: operations["profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/grants/{id}/restrict": {
         parameters: {
             query?: never;
@@ -1529,8 +1546,8 @@ export interface components {
         /** @enum {string} */
         OcrAction: "verify" | "installslanet" | "removeslanet" | "installlatin" | "latin" | "removelatin" | "install" | "browser" | "native" | "disable" | "remove";
         OcrPage: {
-            browser?: boolean | null;
             aligned_grid?: string[][] | null;
+            browser?: boolean | null;
             column_text?: string | null;
             grid?: string[][] | null;
             grid_source?: components["schemas"]["GridSource"] | null;
@@ -1725,6 +1742,23 @@ export interface components {
              *     fields are the defaults.
              */
             set: boolean;
+        };
+        /** @enum {string} */
+        Profile: "consultation" | "collaborative" | "autonomous";
+        ProfileRequest: {
+            all_future: boolean;
+            exceptions: string[];
+            key: string;
+            on: string[];
+            profile: components["schemas"]["Profile"];
+            /** @description Omit for a preview. Submit its token with the unchanged plan to apply. */
+            review?: string | null;
+            tool: string;
+        };
+        ProfileResult: {
+            applied: boolean;
+            cells: string[];
+            review: string;
         };
         /** @description A proposal of the queue, as the app reads it to decide. */
         ProposalOut: {
@@ -4388,6 +4422,67 @@ export interface operations {
                 };
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Review token omitted for preview. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Profile result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResult"];
+                };
+            };
+            /** @description Invalid or stale plan. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
             403: {
                 headers: {
                     [name: string]: unknown;

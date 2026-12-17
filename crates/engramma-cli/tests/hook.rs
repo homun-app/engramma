@@ -54,6 +54,8 @@ impl Memory {
             "--root",
             &said,
             "connect",
+            "--hooks",
+            "--propose",
             "--yes",
             "--client",
             "claude-code",

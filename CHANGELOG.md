@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Local permission profiles with per-cell exceptions, preview and review
+  reminders. PDF indexing can cover future files or one attempt on a named file.
+
 - Search across readable memory and document cells over stdio. An optional
   local test profile imports a PDF from an explicitly approved folder, tracks
   multiple origins, and keeps source access separate from document access.
@@ -152,6 +155,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   why OCR might help, including pages with just a digital footer. Reprocess
   earlier imports without manual corrections to get the assessment. This
   step does not run OCR.
+
+### Changed
+
+- Managed connections default to reading only the default cell. Proposals
+  and hooks require opt-in. Disconnect revokes local grants before removal.
+  HTTP embeddings require explicit loopback approval. OpenAI reviewers
+  are disabled in this development build.
 
 ## [0.7.7-beta.4] - 2026-12-15
 

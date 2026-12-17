@@ -64,7 +64,7 @@ describe('Assistants', () => {
         expect(within(row).getByText('State', { selector: 'dt' })).toBeTruthy();
         expect(row.querySelector('dl dd')?.textContent?.trim()).not.toBe('');
         const command = row.querySelector('.command code')?.textContent ?? '';
-        expect(command === 'engramma connect' || command?.startsWith('engramma disconnect '), command).toBe(true);
+        expect(command.startsWith('engramma connect --client ') || command?.startsWith('engramma disconnect '), command).toBe(true);
       }
     }
     expect(rows(group('Connected to this memory')).map((row) => row.querySelector('.command code')?.textContent)).toEqual([
@@ -74,8 +74,8 @@ describe('Assistants', () => {
       'engramma disconnect vscode',
     ]);
     expect(rows(group('Found, not connected')).map((row) => row.querySelector('.command code')?.textContent)).toEqual([
-      'engramma connect',
-      'engramma connect',
+      'engramma connect --client codex',
+      'engramma connect --client zcode',
     ]);
     // the two commands, as the CLI spells them, and the words that say what each is for
     expect(screen.getAllByText('To disconnect it')).toHaveLength(5);

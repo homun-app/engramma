@@ -32,9 +32,12 @@ pub enum Action {
         /// Required. The assistant itself cannot confirm or edit any note.
         #[arg(long, required = true)]
         approve_indexing: bool,
-        /// Validity in seconds
-        #[arg(long, default_value_t = 3600)]
-        ttl: u32,
+        /// Allow a single attempt on this direct PDF. A saved receipt remains readable.
+        #[arg(long)]
+        once: Option<String>,
+        /// Legacy scripts can still request an expiry. Otherwise valid until revoked.
+        #[arg(long, hide = true)]
+        ttl: Option<u32>,
     },
     /// Stop new imports and receipt retries. Retain the saved documents.
     Revoke { id: String },
@@ -52,6 +55,12 @@ struct Source {
     dev: u64,
     ino: u64,
     expires: u64,
+    #[serde(default)]
+    once: Option<String>,
+    #[serde(default)]
+    consumed: bool,
+    #[serde(default)]
+    disconnect: Option<String>,
     generation: String,
     approve_indexing: bool,
 }
@@ -90,12 +99,14 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
             cell,
             directory,
             ttl,
+            once,
             approve_indexing,
         } => {
             let path = config(root, id)?;
             if actor == "user"
                 || !grants::is_label(actor)
-                || *ttl == 0
+                || *ttl == Some(0)
+                || once.as_ref().is_some_and(|f| !valid_name(f))
                 || !grants::is_cell_name(cell)
             {
                 return Err(CliError::usage("invalid permission"));
@@ -120,6 +131,9 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                         .tool_of(&actor, now())
                         .ok_or_else(|| CliError::usage("link the tool first"))?;
                     let source = Source {
+                        once: once.clone(),
+                        consumed: false,
+                        disconnect: disconnect_id(p, &binding.tool),
                         actor,
                         tool: binding.tool.clone(),
                         cell: cell.clone(),
@@ -127,7 +141,7 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                         directory,
                         dev: meta.dev(),
                         ino: meta.ino(),
-                        expires: now() + u64::from(*ttl) * 1000,
+                        expires: ttl.map_or(u64::MAX, |secs| now() + u64::from(secs) * 1000),
                         approve_indexing: *approve_indexing,
                         generation: engramma_core::id::new_ulid()?.to_string(),
                     };
@@ -172,9 +186,26 @@ fn storage(e: std::io::Error) -> &'static str {
         FAILED
     }
 }
+fn valid_name(name: &str) -> bool {
+    !name.starts_with('.')
+        && name.len() <= 255
+        && name.trim() == name
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+        && name.to_ascii_lowercase().ends_with(".pdf")
+}
+
+// A label and its key can be reused after disconnect. A new profile must
+// never silently reactivate the old directory capability.
+fn disconnect_id(policy: &Policy, tool: &str) -> Option<String> {
+    policy.acts().iter().rev().find(|a| {
+        matches!(&a.body, grants::ActBody::Revoca{subject,cell:None,grant:None,..} if subject==tool)
+    }).map(|a|a.id.clone())
+}
 fn permitted(policy: &Policy, s: &Source) -> bool {
     let t = now();
     s.approve_indexing
+        && s.disconnect == disconnect_id(policy, &s.tool)
         && t < s.expires
         && policy
             .set()
@@ -308,12 +339,7 @@ impl Importer for Adapter {
                 .request_id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-            || name.starts_with('.')
-            || name.len() > 255
-            || name.trim() != name
-            || name.contains(['/', '\\', ':'])
-            || name.chars().any(char::is_control)
-            || !name.to_ascii_lowercase().ends_with(".pdf")
+            || !valid_name(name)
         {
             return Err(DENIED);
         }
@@ -326,7 +352,10 @@ impl Importer for Adapter {
             }
             Ok(s)
         };
-        let source = load()?;
+        let mut source = load()?;
+        if source.once.as_ref().is_some_and(|f| f != name) {
+            return Err(DENIED);
+        }
         if cell.meta().map_err(|_| DENIED)?.get("cell_id") != Some(&source.cell_id) {
             return Err(DENIED);
         }
@@ -343,8 +372,9 @@ impl Importer for Adapter {
                 None => Ok(None),
             }
         };
-        let valid =
-            |p: &Policy| !cancelled() && permitted(p, &source) && load().is_ok_and(|s| s == source);
+        let valid_source = |p: &Policy, source: &Source| {
+            !cancelled() && permitted(p, source) && load().is_ok_and(|s| &s == source)
+        };
         // Keep only one isolated reader in flight per archive. Revocation
         // does not acquire this lock, and can proceed during copy and parsing.
         let worker = File::options()
@@ -361,19 +391,32 @@ impl Importer for Adapter {
         }
         let start = registry
             .with_stable_policy(|p| {
-                if !valid(p) {
+                if !valid_source(p, &source) {
                     return Err(DENIED);
                 }
                 let result = replay()?;
-                if !valid(p) {
+                if !valid_source(p, &source) {
                     return Err(DENIED);
                 }
                 match result {
                     Some(receipt) => Ok(Start::Replay(receipt)),
-                    None => source.open(name).map(Start::Copy),
+                    None if source.consumed => Err(DENIED),
+                    None => {
+                        let file = source.open(name)?;
+                        if source.once.is_some() {
+                            source.consumed = true;
+                            let mut tmp =
+                                tempfile::NamedTempFile::new_in(&self.root).map_err(storage)?;
+                            serde_json::to_writer(&mut tmp, &source).map_err(|_| FAILED)?;
+                            tmp.as_file().sync_all().map_err(storage)?;
+                            tmp.persist(&self.path).map_err(|e| storage(e.error))?;
+                        }
+                        Ok(Start::Copy(file))
+                    }
                 }
             })
             .map_err(|_| DENIED)??;
+        let valid = |p: &Policy| valid_source(p, &source);
         let file = match start {
             Start::Replay(receipt) => return Ok(receipt),
             Start::Copy(file) => file,

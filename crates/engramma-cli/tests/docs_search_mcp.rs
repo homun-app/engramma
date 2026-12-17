@@ -591,11 +591,11 @@ fn allowed(v: &Value, action: &str) -> bool {
 }
 
 #[test]
-fn connect_adds_docs_read_only_when_present_and_omits_when_absent() {
+fn connect_requires_explicit_documents_and_keeps_them_read_only() {
     // Case 1: no documents cell exists -> `--cells default --write default`, no Documents line.
     let m1 = Machine::new();
     let cursor1 = m1.folder(".cursor").join("mcp.json");
-    let out1 = m1.ok(&["connect", "--yes", "--client", "cursor"]);
+    let out1 = m1.ok(&["connect", "--propose", "--yes", "--client", "cursor"]);
     let said1 = words(&out1);
     assert!(
         !said1.contains("Documents (read-only)"),
@@ -616,35 +616,13 @@ fn connect_adds_docs_read_only_when_present_and_omits_when_absent() {
     );
 
     // Now create `docs` on the SAME already-connected root and re-run `connect`:
-    // upgrades entry to `--cells default,docs --write default` and grants `read` ONLY on `docs`.
+    // A generic reconnect must not expand the configuration or its grants.
     m1.ok(&["cell", "create", "docs", "--documents"]);
-    let out_upgrade = m1.ok(&["connect", "--yes", "--client", "cursor"]);
-    let said_upgrade = words(&out_upgrade);
-    assert!(
-        said_upgrade.contains("Documents (read-only): docs"),
-        "summary must mention docs cell on one line: {said_upgrade}"
-    );
-    let cfg_up = read_json(&cursor1);
-    let args_up: Vec<&str> = cfg_up["mcpServers"]["engramma"]["args"]
-        .as_array()
-        .unwrap(/* t */)
-        .iter()
-        .map(|v| v.as_str().unwrap(/* t */))
-        .collect();
-    assert_eq!(
-        args_up,
-        [
-            "mcp",
-            "--cells",
-            "default,docs",
-            "--write",
-            "default",
-            "--actor",
-            "cursor"
-        ]
-    );
+    let out_upgrade = m1.ok(&["connect", "--propose", "--yes", "--client", "cursor"]);
+    assert!(!words(&out_upgrade).contains("Documents (read-only): docs"));
+    assert_eq!(cfg1, read_json(&cursor1));
     let explain_docs_up = m1.json(&["grants", "explain", "mcp:cursor", "docs"]);
-    assert!(allowed(&explain_docs_up, "read"));
+    assert!(!allowed(&explain_docs_up, "read"));
     assert!(!allowed(&explain_docs_up, "propose"));
     assert!(!allowed(&explain_docs_up, "write"));
     assert!(!allowed(&explain_docs_up, "delete"));
@@ -654,7 +632,15 @@ fn connect_adds_docs_read_only_when_present_and_omits_when_absent() {
     m2.ok(&["init"]);
     m2.ok(&["cell", "create", "docs", "--documents"]);
     let cursor2 = m2.folder(".cursor").join("mcp.json");
-    let out2 = m2.ok(&["connect", "--yes", "--client", "cursor"]);
+    let out2 = m2.ok(&[
+        "connect",
+        "--propose",
+        "--cells",
+        "default,docs",
+        "--yes",
+        "--client",
+        "cursor",
+    ]);
     let said2 = words(&out2);
     assert!(
         said2.contains("Documents (read-only): docs"),

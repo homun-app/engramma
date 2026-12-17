@@ -1103,7 +1103,7 @@ fn the_auto_reviewers_acceptance_is_found_by_meaning_right_away() {
     std::fs::write(
         root.join("config.json"),
         format!(
-            r#"{{"embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{}", "dim": 8}}}}"#,
+            r#"{{"allow_local_embedding_for_all_cells_queries_drafts_and_backlog":"http://127.0.0.1:{0}","embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{0}", "dim": 8}}}}"#,
             fake.port
         ),
     )

@@ -7,12 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use engramma_core::cell::policy::WritePolicy;
-
 use crate::connect::{self, Machine, Wanted};
 use crate::output::CliError;
 use crate::service;
 use crate::ui;
+use engramma_core::cell::policy::WritePolicy;
 
 /// `engramma setup`.
 pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
@@ -36,42 +35,32 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
 
     // 1. the memory
     let root_missing = !root.is_dir();
-    let opened_in_setup = if root_missing {
-        crate::init_root(cli)?;
-        connect::open_cell(&root, "default", WritePolicy::Confirm)?;
-        ui::step(
-            &format!("Your memory · {}  (new)", connect::tilde(&root, &machine)),
-            &[
-                "Notes live here, on this computer.".to_string(),
-                "Assistants read them and propose new ones; you decide what stays.".to_string(),
-            ],
-        );
-        true
-    } else {
-        let n = default_cell(cli)
-            .map(|c| c.note_ids().map(|ids| ids.len()).unwrap_or(0))
-            .unwrap_or(0);
-        let was_closed = matches!(
-            connect::write_of(&root, "default").as_deref(),
-            None | Some("off")
-        );
-        if was_closed {
-            connect::open_cell(&root, "default", WritePolicy::Confirm)?;
-        }
-        ui::step(
-            &format!(
-                "Your memory · {}  ({n} notes)",
-                connect::tilde(&root, &machine)
-            ),
-            &[],
-        );
-        was_closed
-    };
+    let count = engramma_core::Cell::open_as_is(&root.join("cells/default.sqlite"))
+        .ok()
+        .and_then(|c| c.note_ids().ok())
+        .map_or(0, |ids| ids.len());
+    ui::step(
+        &format!(
+            "Your memory · {} ({count} notes)",
+            connect::tilde(&root, &machine)
+        ),
+        &[
+            "Read access to default only, including future notes. Clients may use remote models."
+                .into(),
+            "To select other cells, use engramma connect --cells <names>.".into(),
+        ],
+    );
 
     // 2. the assistants
     let cells = vec!["default".to_string()];
-    let docs_cells = connect::document_cells(&root);
-    let wanted = Wanted::for_cli(cli, &cells, &docs_cells, true)?;
+    let docs_cells = Vec::new();
+    let wanted = Wanted::for_cli(cli, &cells, &docs_cells, a.propose)?;
+    if a.propose {
+        ui::step(
+            "Proposals on default",
+            &["Off refuses proposals. Auto can accept without human review.".into()],
+        );
+    }
     let seen = connect::detect_clients(&machine);
     let report =
         match connect::assistants(cli, &wanted, &machine, &seen, &[], false, interactive, true) {
@@ -84,6 +73,9 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
             Err(e) => return Err(e),
         };
 
+    if root_missing && !root.is_dir() {
+        crate::init_root(cli)?;
+    }
     // 3. the hooks of Claude Code, only when it is connected and they are not there
     let mut hooks_on = false;
     if report.connected("claude-code") {
@@ -97,10 +89,10 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
                             "and a fact to remember goes to Engramma, not to its own file memory."
                                 .to_string(),
                         ],
-                        true,
+                        false,
                     )?
                 } else {
-                    true
+                    false
                 };
                 if yes {
                     connect::hooks::write(&machine, &wanted)
@@ -114,7 +106,10 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
     }
 
     // 4. where to decide proposals, only when setup opened `default` in step 1
-    if opened_in_setup {
+    if root_missing
+        && a.propose
+        && connect::write_of(&root, "default").as_deref() == Some("confirm")
+    {
         let choice = if interactive {
             let items = [
                 ui::Choice {
@@ -247,7 +242,10 @@ pub fn run(cli: &crate::Cli, a: &crate::SetupArgs) -> Result<(), CliError> {
         service::default_log_path(),
         interactive,
         service::INSTALL_WAIT,
-    )?;
+    ).map_err(|e| {
+        let clients = report.connected_clients().iter().map(|c|c.id).collect::<Vec<_>>().join(", ");
+        if clients.is_empty(){e}else{CliError::internal(format!("Background step failed. Configured clients remain: {clients}. Review permissions with engramma grants list. {}",e.message))}
+    })?;
 
     // 7. the summary
     let (title, lines) = summary_step(
@@ -362,7 +360,7 @@ fn summary_step(
     };
     let title = format!("Connected {n} · hooks {hooks} · model {model}");
     let mut lines = Vec::new();
-    if matches!(write, Some("confirm" | "propose" | "auto")) {
+    if report.propose && matches!(write, Some("confirm" | "propose" | "auto")) {
         let clients = report.connected_clients();
         let width = clients.iter().map(|c| c.name.len() + 1).max().unwrap_or(0);
         for client in clients {

@@ -80,7 +80,7 @@ impl Entry {
 
     /// The value of a flag of the arguments, `--flag value` or
     /// `--flag=value`.
-    fn value_of(&self, flag: &str) -> Option<String> {
+    pub(super) fn value_of(&self, flag: &str) -> Option<String> {
         let mut it = self.args.iter();
         let inline = format!("{flag}=");
         while let Some(a) = it.next() {

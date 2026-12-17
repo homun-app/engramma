@@ -465,49 +465,91 @@ impl GrantRegistry {
     /// # Errors
     /// [`GrantsError::Refused`] when the gate refuses it;
     /// [`GrantsError::Db`] on SQL failure.
-    pub fn append(
+    pub fn append(&mut self, body: ActBody, signer: &dyn ops::Signer) -> Result<Act, GrantsError> {
+        self.append_batch(None, vec![body], signer)?
+            .pop()
+            .ok_or_else(|| GrantsError::Db("missing grant act".into()))
+    }
+
+    /// Commit a consent decision as one unit. A stale plan cannot overwrite
+    /// a revocation made while the client was configuring itself.
+    ///
+    /// # Errors
+    /// As append, or refused if the registry has changed since review.
+    pub fn append_batch(
         &mut self,
-        mut body: ActBody,
+        expected: Option<&str>,
+        bodies: Vec<ActBody>,
         signer: &dyn ops::Signer,
-    ) -> Result<Act, GrantsError> {
-        if let ActBody::Concedi {
-            subject,
-            cell,
-            seen,
-            ..
-        } = &mut body
-        {
-            let mut ids: Vec<String> = self
-                .acts()?
-                .into_iter()
-                .filter(|a| a.body.kind().is_a_grant_act() && same_key(a, subject, cell.as_deref()))
-                .map(|a| a.id)
-                .collect();
-            ids.sort();
-            *seen = ids;
-        }
-        check_in_itself(&body)?;
-        self.set()?.check_against(&body)?;
-        let id = crate::id::new_ulid()
-            .map_err(|e| GrantsError::Db(e.to_string()))?
-            .to_string();
-        let hlc = self.tick();
-        let by = signer.device_id();
-        let content = content_of(&id, &hlc, &by, &body);
-        let act = Act {
-            id,
-            hlc,
-            body,
-            by,
-            sig: signer.sign(content.as_bytes()),
-        };
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+    ) -> Result<Vec<Act>, GrantsError> {
+        self.review_batch(expected, bodies, signer, true, |_| Ok(()))
+    }
+
+    /// Check the final effective rights inside the writer transaction.
+    /// A preview runs the same checks and rolls back.
+    ///
+    /// # Errors
+    /// As append_batch, including any refusal returned by the validator.
+    pub fn review_batch(
+        &mut self,
+        expected: Option<&str>,
+        bodies: Vec<ActBody>,
+        signer: &dyn ops::Signer,
+        apply: bool,
+        validate: impl FnOnce(&Self) -> Result<(), GrantsError>,
+    ) -> Result<Vec<Act>, GrantsError> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(|e| GrantsError::Db(e.to_string()))?;
-        Self::append_in(&tx, &act)?;
-        tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
-        Ok(act)
+        if let Some(expected) = expected
+            && self.fingerprint()? != expected
+        {
+            return Err(GrantsError::Refused(
+                "permissions changed during configuration, review them again".into(),
+            ));
+        }
+        let mut acts = Vec::with_capacity(bodies.len());
+        for mut body in bodies {
+            if let ActBody::Concedi {
+                subject,
+                cell,
+                seen,
+                ..
+            } = &mut body
+            {
+                let mut ids: Vec<String> = self
+                    .acts()?
+                    .into_iter()
+                    .filter(|a| {
+                        a.body.kind().is_a_grant_act() && same_key(a, subject, cell.as_deref())
+                    })
+                    .map(|a| a.id)
+                    .collect();
+                ids.sort();
+                *seen = ids;
+            }
+            check_in_itself(&body)?;
+            self.set()?.check_against(&body)?;
+            let id = crate::id::new_ulid()
+                .map_err(|e| GrantsError::Db(e.to_string()))?
+                .to_string();
+            let hlc = self.tick();
+            let by = signer.device_id();
+            let content = content_of(&id, &hlc, &by, &body);
+            let act = Act {
+                id,
+                hlc,
+                body,
+                by,
+                sig: signer.sign(content.as_bytes()),
+            };
+            Self::append_in(&tx, &act)?;
+            acts.push(act);
+        }
+        validate(self)?;
+        if apply {
+            tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
+        }
+        Ok(acts)
     }
 
     /// Link a tool — its identity is a key pair, generated here — and write

@@ -13,11 +13,9 @@
 //! 2. **the plan** — every client with what would be done; on a terminal,
 //!    the list to tick, then one question; with `--yes`, no question;
 //!    without a terminal and without `--yes`, the plan and exit 2;
-//! 3. **the identities** — the tool of every chosen client is linked with
-//!    the initial set (`read`, `propose`, never `write`): a registry that
-//!    refuses stops everything before a client is touched;
+//! 3. **identity** — reserve the label with no new rights before client setup.
 //! 4. **the entries** — through the client's CLI or in its file, and each
-//!    reads back before it is called «done»;
+//!    reads back before new rights are committed for that client;
 //! 5. **the summary** — what was done, how, where the copy is, what the
 //!    assistants may do, and whether an app wants a restart.
 //!
@@ -74,6 +72,7 @@ pub struct ConnectArgs<'a> {
     pub no_propose: bool,
     /// Only the entry: no hooks in the assistants that have them.
     pub no_hooks: bool,
+    pub hooks: bool,
     /// No question.
     pub yes: bool,
     /// Show what would be done; write nothing.
@@ -194,7 +193,7 @@ pub(crate) fn document_cells(root: &Path) -> Vec<String> {
 pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     let root = crate::root(cli);
     let (memory_cells, docs_cells) = if a.cells.is_empty() {
-        (vec!["default".to_string()], document_cells(&root))
+        (vec!["default".to_string()], Vec::new())
     } else {
         let requested = list(a.cells);
         let mut mem = Vec::new();
@@ -308,7 +307,15 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     let interactive = !cli.json && !a.yes && !a.dry_run && detect::stdin_is_a_terminal();
 
     // the plan, for the dry run, the no-terminal run and the memory step
-    let plan = plan_report(cli, &wanted, &machine, &seen, a.dry_run, a.no_hooks, false);
+    let plan = plan_report(
+        cli,
+        &wanted,
+        &machine,
+        &seen,
+        a.dry_run,
+        a.no_hooks,
+        !a.hooks && !a.no_hooks,
+    );
     if a.dry_run {
         if cli.json {
             crate::print_json(&plan.report.json());
@@ -353,7 +360,7 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
         &named,
         a.no_hooks,
         interactive,
-        false,
+        !a.hooks && !a.no_hooks,
     )?;
 
     // 5. the summary
@@ -470,12 +477,13 @@ fn memory_step(machine: &Machine, report: &Report, root_missing: bool) {
     let mut lines = if root_missing {
         vec![
             "Notes live here, on this computer.".to_string(),
-            "Assistants read them and propose new ones; you decide what stays.".to_string(),
+            "Choose which assistants can read them.".to_string(),
         ]
     } else {
         Vec::new()
     };
-    lines.extend(report.memory_help().into_iter().skip(1));
+    lines.extend(report.memory_help());
+    lines.push("Removing cells or proposals restricts existing sessions of this identity.".into());
     ui::step(&title, &lines);
 }
 
@@ -622,24 +630,14 @@ pub(crate) fn assistants(
             });
         }
     }
-    // a root that was there: its policy is the person's, asked in a
-    // terminal, never changed by `--yes`
-    let writing_any = chosen.iter().any(|&i| !declined.contains(&i));
-    let mut open_asked = false;
-    if interactive && !root_missing && writing_any && !closed.is_empty() {
-        let help = vec![
-            format!(
-                "{} takes no proposal yet (policy write: off).",
-                closed.join(", ")
-            ),
-            "once it is open, each assistant asks you in the chat, or leaves it in the Queue."
-                .to_string(),
-        ];
-        open_asked = ask(
-            &format!("Open {} to proposals?", closed.join(", ")),
-            &help,
-            true,
-        )?;
+    if interactive && !named.is_empty() && chosen.iter().any(|i| !declined.contains(i)) {
+        let mut help = report.memory_help();
+        help.push(
+            "Removing a cell or proposals also restricts open sessions of this identity.".into(),
+        );
+        if !ask("Apply these permissions?", &help, false)? {
+            return Err(CliError::usage("nothing was written: permission declined"));
+        }
     }
 
     // the root, now that something is written
@@ -650,44 +648,31 @@ pub(crate) fn assistants(
     } else {
         false
     };
-    let mut opened = Vec::new();
-    if (created_root && wanted.propose) || open_asked {
-        for c in closed_cells(&root, &wanted.write_cells()) {
-            open_cell(&root, &c, engramma_core::cell::policy::WritePolicy::Confirm)?;
-            opened.push(c);
-        }
-    }
+    let grants = if writing || root.join("grants.db").exists() {
+        Some(open_grants(&root)?)
+    } else {
+        None
+    };
     let all_cells = wanted.all_cells();
-    let mut identities: Vec<Option<identity::Identity>> = vec![None; seen.len()];
-    if writing || root.join("grants.db").exists() {
-        let grants = open_grants(&root)?;
-        let set = grants
-            .registry
-            .lock()
-            .map_err(|_| CliError::internal("grants lock poisoned"))?
-            .set()
-            .map_err(CliError::from_registry)?;
-        for (i, s) in seen.iter().enumerate() {
-            let asked = chosen.contains(&i) && !declined.contains(&i);
-            // what the tool holds — the judge's answer; a linked tool that
-            // holds nothing is linked again (it was disconnected)
-            let actor = s.current.entry().and_then(|e| e.actor());
-            if asked {
-                identities[i] = Some(identity::ensure(&grants, s.client.id, wanted)?);
-            } else if let Some(actor) = actor {
-                identities[i] = Some(identity::Identity {
-                    actor: actor.clone(),
-                    holds: identity::holds(&set, &actor, &all_cells),
-                    asked: Vec::new(),
-                });
-            }
-        }
-    }
-
     // the entries
     for (i, s) in seen.iter().enumerate() {
         let action = s.action(wanted);
         let selected = chosen.contains(&i) && !declined.contains(&i);
+        let pending = if selected
+            && action != Action::Refuse
+            && let Some(g) = &grants
+        {
+            let previous = s
+                .current
+                .entry()
+                .filter(|e| e.root() == root && e.actor() == Some(format!("mcp:{}", s.client.id)))
+                .and_then(|e| e.value_of("--cells"))
+                .map(|v| list(&[v]))
+                .unwrap_or_default();
+            Some((g, identity::prepare(g, s.client.id, wanted, &previous)?))
+        } else {
+            None
+        };
         let outcome = if action == Action::UpToDate {
             Outcome::UpToDate
         } else if !chosen.contains(&i) {
@@ -716,7 +701,24 @@ pub(crate) fn assistants(
         };
         report.rows[i].selected = selected;
         report.rows[i].outcome = outcome;
-        report.rows[i].identity = identities[i].clone();
+        if let Some((g, pending)) = pending
+            && matches!(report.rows[i].outcome, Outcome::Done(_) | Outcome::UpToDate)
+        {
+            report.rows[i].identity = Some(pending.finish(g).map_err(|e| {
+                CliError::internal(format!(
+                    "{} entry configured, check permissions: {}",
+                    s.client.id, e.message
+                ))
+            })?);
+        } else if let Some(actor) = s.current.entry().and_then(|e| e.actor())
+            && let Some(holds) = identity::read_holds(&root, &actor, &all_cells)?
+        {
+            report.rows[i].identity = Some(identity::Identity {
+                actor,
+                holds,
+                asked: Vec::new(),
+            });
+        }
     }
     // the hooks of Claude Code: after its entry, and only with it
     for row in &mut report.rows {
@@ -764,6 +766,19 @@ pub(crate) fn assistants(
             // written for a reason the plan already said
             other => other,
         });
+    }
+    let mut opened = Vec::new();
+    if created_root
+        && wanted.propose
+        && report
+            .rows
+            .iter()
+            .any(|r| matches!(r.outcome, Outcome::Done(_)))
+    {
+        for c in closed_cells(&root, &wanted.write_cells()) {
+            open_cell(&root, &c, engramma_core::cell::policy::WritePolicy::Confirm)?;
+            opened.push(c);
+        }
     }
     report.created_root = created_root;
     report.will_open = false;
@@ -1285,7 +1300,13 @@ fn status(cli: &crate::Cli, m: &Machine, wanted: &Wanted, seen: &[Seen]) -> Resu
         .filter(|(_, w)| w.as_str() == Some("off"))
         .map(|(c, _)| c.clone())
         .collect();
-    if wanted.propose && !closed.is_empty() && seen.iter().any(|s| s.current.is_there()) {
+    if !closed.is_empty()
+        && seen.iter().any(|s| {
+            s.current
+                .entry()
+                .is_some_and(|e| e.value_of("--write").is_some())
+        })
+    {
         lines.push(report::refuses_line(
             cli.root
                 .as_ref()
@@ -1364,14 +1385,7 @@ pub fn disconnect_into(
         )));
     };
     let machine = Machine::from_env();
-    let Some(seen) = plan::see(c, &machine) else {
-        return Err(CliError::not_found(c.not_here()));
-    };
     let root = crate::root(cli);
-    let removed = plan::remove(&seen, &machine);
-    // the hooks of Claude Code go with its entry — and only those of
-    // Engramma's; a client that has none says nothing of them
-    let hooks_gone = (c.id == hooks::CLIENT).then(|| hooks::remove(&machine));
     // the concessions die all the same: an entry that stays must not work
     let revoked = if root.join("grants.db").exists() {
         let grants = open_grants(&root)?;
@@ -1379,6 +1393,24 @@ pub fn disconnect_into(
     } else {
         None
     };
+    let Some(seen) = plan::see(c, &machine) else {
+        if revoked == Some(identity::Revoked::Yes) {
+            if cli.json {
+                crate::print_json(&json!({"client":client,"entry":"absent","grants":"revoked"}));
+            } else {
+                out.push(format!(
+                    "disconnected: {client} — client absent, grants revoked"
+                ));
+            }
+            return Ok(());
+        }
+        return Err(CliError::not_found(c.not_here()));
+    };
+    // Revoke first. Even a hung or missing client cannot extend access.
+    let removed = plan::remove(&seen, &machine);
+    // the hooks of Claude Code go with its entry — and only those of
+    // Engramma's; a client that has none says nothing of them
+    let hooks_gone = (c.id == hooks::CLIENT).then(|| hooks::remove(&machine));
     let grants_word = match revoked {
         Some(identity::Revoked::Yes) => "revoked",
         Some(identity::Revoked::Nothing) => "held nothing",

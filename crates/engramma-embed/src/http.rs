@@ -19,10 +19,13 @@ pub(crate) fn post_json(
     bearer: Option<&str>,
     timeout: Duration,
 ) -> Result<String, EmbedError> {
-    let mut request = ureq::post(url)
-        .config()
+    let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
-        .build();
+        .proxy(None)
+        .max_redirects(0)
+        .build()
+        .into();
+    let mut request = agent.post(url);
     if let Some(token) = bearer {
         request = request.header("Authorization", format!("Bearer {token}"));
     }

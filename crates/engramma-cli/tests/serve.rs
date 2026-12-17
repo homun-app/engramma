@@ -4253,6 +4253,7 @@ fn a_stranger_cannot_write_the_grants() {
     server.printed("serve", "127.0.0.1");
     let app = App::enter(&server);
     let writes = [
+        format!("{ACCESS}/grants/profile"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
         format!("{ACCESS}/asks/{request}/approve"),
@@ -5021,7 +5022,8 @@ fn a_broken_model_folder_is_named_in_warnings() {
 
 /// The person-only routes: nine writes, two OCR and eleven document
 /// routes (stage 1 / v077b: no tool access on documents routes).
-const ONLY_THE_PERSON: [(&str, &str); 22] = [
+const ONLY_THE_PERSON: [(&str, &str); 23] = [
+    ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
@@ -5326,7 +5328,7 @@ fn serve_catches_up_on_start_and_embeds_accepted_notes() {
     std::fs::write(
         stage.root.join("config.json"),
         format!(
-            r#"{{"embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{}", "dim": 8}}}}"#,
+            r#"{{"allow_local_embedding_for_all_cells_queries_drafts_and_backlog":"http://127.0.0.1:{0}","embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{0}", "dim": 8}}}}"#,
             fake.port
         ),
     )
@@ -5705,4 +5707,29 @@ fn serve_documents_ocr_settings_are_local_and_explicit() {
         app.write(path, r#"{"action":"remove"}"#).json()["mode"],
         "off"
     );
+}
+
+#[test]
+fn profile_requires_an_unchanged_review_and_identity() {
+    let stage = Stage::new();
+    concede_read_propose(&stage);
+    let key = cli_json(&stage, &["grants", "tools", "--json"])["tools"][0]["id"].clone();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/grants/profile");
+    let mut body = serde_json::json!({"tool":"claude","key":key,"profile":"consultation","on":["default"],"all_future":false,"exceptions":[]});
+    let before = acts(&stage.root);
+    let preview = app.write(&path, &body.to_string());
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    assert_eq!(before.len(), acts(&stage.root).len());
+    body["review"] = preview.json()["review"].clone();
+    body["profile"] = serde_json::json!("autonomous");
+    assert_eq!(app.write(&path, &body.to_string()).status, 400);
+    body["profile"] = serde_json::json!("consultation");
+    let applied = app.write(&path, &body.to_string());
+    assert_eq!(applied.status, 200, "{}", applied.body);
+    assert_eq!(app.write(&path, &body.to_string()).status, 400);
+    assert_eq!(acts(&stage.root).len(), before.len() + 3);
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }

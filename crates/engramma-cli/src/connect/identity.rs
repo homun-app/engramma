@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! v0.7.0.1: the identity `connect` gives a client. Every client is a tool
-//! (`mcp:<id>`, the `--actor` of its entry) linked with the initial set the
-//! server would write at its first start — `read` on the cells, `propose`
-//! where it may propose, never `write` — by the same function, so the two
-//! roads cannot drift. `disconnect` revokes what the tool holds.
-//!
-//! When connect links: when the tool is not linked, or when it holds
-//! nothing (it was disconnected). A tool that holds something is the
-//! person's business — what they changed with `engramma grants` stays.
+//! Stage an inert identity before writing the entry. Only activate a
+//! successful connection, without restoring revoked rights on reconnect.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use engramma_core::grants::{ActBody, Action, Subject};
-use engramma_core::{GrantRegistry, GrantsError, Set};
+use engramma_core::{GrantRegistry, Set};
 
 use crate::grantscli::RootGrants;
 use crate::output::CliError;
@@ -109,150 +102,179 @@ pub fn summary(holds: &Holds) -> String {
     }
 }
 
-/// Make sure the client's tool is linked with the initial set, and say
-/// what it holds now.
-pub fn ensure(grants: &RootGrants, client: &str, wanted: &Wanted) -> Result<Identity, CliError> {
-    let actor = format!("{}{client}", engramma_core::grants::MCP_PREFIX);
-    let all_cells = wanted.all_cells();
-    let (nothing, existing_tool_id, unconfigured_docs) = {
-        let reg = grants
-            .registry
-            .lock()
-            .map_err(|_| CliError::internal("grants lock poisoned"))?;
-        let set = reg.set().map_err(CliError::from_registry)?;
-        let now = now_ms();
-        match set.tool_of(&actor, set.last_ms.unwrap_or(u64::MAX)) {
-            None => (true, None, Vec::new()),
-            Some(binding) => {
-                let subject = Subject::parse(&binding.tool);
-                let holds_nothing = subject
-                    .as_ref()
-                    .is_none_or(|s| set.in_force_at(s, None, now).is_empty());
-                // For an already-linked tool (connected before a documents cell
-                // existed), grant read-only on newly discovered documents cells
-                // that have never had a grant or ask for this tool yet.
-                let new_docs: Vec<String> = if holds_nothing {
-                    Vec::new()
-                } else if let Some(ref subj) = subject {
-                    wanted
-                        .docs_cells
-                        .iter()
-                        .filter(|dc| {
-                            let had_grant = set.grants.iter().any(|g| {
-                                g.subject == *subj && g.cell.as_deref() == Some(dc.as_str())
-                            });
-                            let had_ask = set
-                                .asks
-                                .iter()
-                                .any(|a| a.subject == *subj && a.cell == **dc);
-                            !had_grant && !had_ask
-                        })
-                        .cloned()
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                (holds_nothing, Some(binding.tool.clone()), new_docs)
-            }
-        }
-    };
-    let mut asked_cells = Vec::new();
-    if nothing {
-        let note = format!("linked by `engramma connect`: the initial set (`--actor {client}`)");
-        let asked = format!(
-            "asked by `engramma connect` (`--actor {client}`): the preset grants nothing \
-             implicitly"
-        );
-        let mut reg = grants
-            .registry
-            .lock()
-            .map_err(|_| CliError::internal("grants lock poisoned"))?;
-        let linked = engramma_mcp::grants::link_stdio_tool(
-            &mut reg,
-            grants.signer.as_ref(),
-            client,
-            &all_cells,
-            &wanted.write_cells(),
-            &note,
-            &asked,
-        );
-        drop(reg);
-        match linked {
-            Ok(linked) => {
-                // the cells that got a request, not a concession
-                asked_cells = linked
-                    .acts
-                    .iter()
-                    .filter_map(|a| match &a.body {
-                        ActBody::Richiedi { cell, .. } => Some(cell.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                grants.handle.mark_dirty();
-            }
-            // the registry's own refusals are usage errors; the rest internal
-            Err(e) => {
-                return Err(match e.downcast::<GrantsError>() {
-                    Ok(g) => CliError::from_registry(g),
-                    Err(e) => CliError::internal(e.to_string()),
-                });
-            }
-        }
-    } else if !unconfigured_docs.is_empty()
-        && let Some(tool_id) = existing_tool_id
-    {
-        let mut reg = grants
-            .registry
-            .lock()
-            .map_err(|_| CliError::internal("grants lock poisoned"))?;
-        let libero = reg
-            .set()
+pub struct Pending {
+    actor: String,
+    stamp: String,
+    changes: Vec<ActBody>,
+    cells: Vec<String>,
+}
+
+pub fn prepare(
+    grants: &RootGrants,
+    client: &str,
+    wanted: &Wanted,
+    previous: &[String],
+) -> Result<Pending, CliError> {
+    let actor = format!("mcp:{client}");
+    let mut reg = grants
+        .registry
+        .lock()
+        .map_err(|_| CliError::internal("grants lock poisoned"))?;
+    let before = reg.set().map_err(CliError::from_registry)?;
+    if let Some(binding) = before.tool_of(&actor, u64::MAX)
+        && !reg
+            .tools()
             .map_err(CliError::from_registry)?
-            .is_libero_at(now_ms());
-        let note = format!(
-            "linked by `engramma connect`: read-only documents access (`--actor {client}`)"
-        );
-        let asked_note = format!(
-            "asked by `engramma connect` (`--actor {client}`): read-only access to documents"
-        );
-        for doc_cell in &unconfigured_docs {
-            let body = if libero {
+            .iter()
+            .any(|t| t.id == binding.tool && t.client.is_none() && t.source != "oauth")
+    {
+        return Err(CliError::usage("identity belongs to a different client"));
+    }
+    let fresh = before.tool_of(&actor, u64::MAX).is_none();
+    // A client CLI can start stdio before returning an error. Reserve its
+    // label without permissions so that first start cannot bootstrap access.
+    let key = reg
+        .link_tool(client, "stdio", None, None, grants.signer.as_ref())
+        .map_err(CliError::from_registry)?;
+    let stamp = reg.fingerprint().map_err(CliError::from_registry)?;
+    let set = reg.set().map_err(CliError::from_registry)?;
+    let now = now_ms().max(set.last_ms.unwrap_or_default());
+    let subject = Subject::parse(&key.id).ok_or_else(|| CliError::internal("invalid tool"))?;
+    let mut changes = Vec::new();
+    let cells = wanted.all_cells();
+    let note = format!("engramma connect --client {client}");
+    let write = wanted.write_cells();
+    if !set
+        .tool_of(&actor, u64::MAX)
+        .is_some_and(|binding| binding.tool == key.id)
+    {
+        return Err(CliError::usage("identity changed, review permissions"));
+    }
+    if fresh
+        && !reg
+            .acts()
+            .map_err(CliError::from_registry)?
+            .iter()
+            .any(|a| {
+                a.body.subject() == Some(key.id.as_str())
+                    && !matches!(a.body, ActBody::Collega { .. })
+            })
+    {
+        for cell in &cells {
+            let mut actions = vec![Action::Leggi];
+            if write.contains(cell) {
+                actions.push(Action::Proponi);
+            }
+            changes.push(if set.is_libero_at(now) {
                 ActBody::Concedi {
-                    subject: tool_id.clone(),
-                    cell: Some(doc_cell.clone()),
-                    actions: vec![Action::Leggi],
+                    subject: key.id.clone(),
+                    cell: Some(cell.clone()),
+                    actions,
                     until_ms: None,
                     seen: vec![],
                     answers: None,
                     note: note.clone(),
                 }
             } else {
-                asked_cells.push(doc_cell.clone());
                 ActBody::Richiedi {
-                    subject: tool_id.clone(),
-                    cell: doc_cell.clone(),
-                    actions: vec![Action::Leggi],
+                    subject: key.id.clone(),
+                    cell: cell.clone(),
+                    actions,
                     until_ms: None,
-                    note: asked_note.clone(),
+                    note: note.clone(),
                 }
-            };
-            reg.append(body, grants.signer.as_ref())
-                .map_err(CliError::from_registry)?;
+            });
         }
-        drop(reg);
-        grants.handle.mark_dirty();
+    } else {
+        for cell in previous {
+            let held = |action| set.permits(&actor, cell, action, now);
+            if !cells.contains(cell) && AGENT_ACTIONS.iter().any(|a| held(*a)) {
+                changes.push(ActBody::Revoca {
+                    subject: key.id.clone(),
+                    cell: Some(cell.clone()),
+                    grant: None,
+                    note: note.clone(),
+                });
+            } else if cells.contains(cell) && !write.contains(cell) && held(Action::Proponi) {
+                for grant in set.in_force_at(&subject, Some(cell), now) {
+                    let Some(actions) = grant.actions_at(now, Some(cell)) else {
+                        continue;
+                    };
+                    if !actions.contains(&Action::Proponi) {
+                        continue;
+                    }
+                    let keep: Vec<_> = actions
+                        .iter()
+                        .copied()
+                        .filter(|a| *a != Action::Proponi)
+                        .collect();
+                    let id = Some(grant.id.clone());
+                    changes.push(if keep.is_empty() {
+                        ActBody::Revoca {
+                            subject: key.id.clone(),
+                            cell: Some(cell.clone()),
+                            grant: id,
+                            note: note.clone(),
+                        }
+                    } else {
+                        ActBody::Restringi {
+                            subject: key.id.clone(),
+                            cell: Some(cell.clone()),
+                            grant: id,
+                            actions: keep,
+                            until_ms: None,
+                            note: note.clone(),
+                        }
+                    });
+                }
+            }
+        }
+        for ask in &set.asks {
+            if ask.subject == subject
+                && ask.closed.is_none()
+                && previous.contains(&ask.cell)
+                && (!cells.contains(&ask.cell)
+                    || (!write.contains(&ask.cell) && ask.actions.contains(&Action::Proponi)))
+            {
+                changes.push(ActBody::Nega {
+                    grant: ask.id.clone(),
+                    note: note.clone(),
+                });
+            }
+        }
     }
-    let set = grants
-        .registry
-        .lock()
-        .map_err(|_| CliError::internal("grants lock poisoned"))?
-        .set()
-        .map_err(CliError::from_registry)?;
-    Ok(Identity {
-        actor: actor.clone(),
-        holds: holds(&set, &actor, &all_cells),
-        asked: asked_cells,
+    Ok(Pending {
+        actor,
+        stamp,
+        changes,
+        cells,
     })
+}
+
+impl Pending {
+    pub fn finish(self, grants: &RootGrants) -> Result<Identity, CliError> {
+        let mut reg = grants
+            .registry
+            .lock()
+            .map_err(|_| CliError::internal("grants lock poisoned"))?;
+        let acts = reg
+            .append_batch(Some(&self.stamp), self.changes, grants.signer.as_ref())
+            .map_err(CliError::from_registry)?;
+        grants.handle.mark_dirty();
+        let asked = acts
+            .into_iter()
+            .filter_map(|a| match a.body {
+                ActBody::Richiedi { cell, .. } => Some(cell),
+                _ => None,
+            })
+            .collect();
+        let set = reg.set().map_err(CliError::from_registry)?;
+        Ok(Identity {
+            holds: holds(&set, &self.actor, &self.cells),
+            actor: self.actor,
+            asked,
+        })
+    }
 }
 
 /// What a revocation did.
@@ -272,7 +294,7 @@ pub fn revoke(grants: &RootGrants, client: &str) -> Result<Revoked, CliError> {
         .lock()
         .map_err(|_| CliError::internal("grants lock poisoned"))?;
     let set = reg.set().map_err(CliError::from_registry)?;
-    let now = now_ms();
+    let now = now_ms().max(set.last_ms.unwrap_or_default());
     let Some(binding) = set.tool_of(&actor, set.last_ms.unwrap_or(u64::MAX)) else {
         return Ok(Revoked::Nothing);
     };
@@ -286,33 +308,27 @@ pub fn revoke(grants: &RootGrants, client: &str) -> Result<Revoked, CliError> {
         .filter(|q| q.closed.is_none() && q.subject == subject)
         .map(|q| q.id.clone())
         .collect();
-    if !holds && asks.is_empty() {
-        return Ok(Revoked::Nothing);
-    }
+    let had_access = holds || !asks.is_empty();
     let note = format!("disconnected: `engramma disconnect {client}`");
-    if holds {
-        reg.append(
-            ActBody::Revoca {
-                subject: binding.tool.clone(),
-                cell: None,
-                grant: None,
-                note: note.clone(),
-            },
-            grants.signer.as_ref(),
-        )
-        .map_err(CliError::from_registry)?;
-    }
+    let mut changes = vec![ActBody::Revoca {
+        subject: binding.tool.clone(),
+        cell: None,
+        grant: None,
+        note: note.clone(),
+    }];
     for id in asks {
-        reg.append(
-            ActBody::Nega {
-                grant: id,
-                note: note.clone(),
-            },
-            grants.signer.as_ref(),
-        )
-        .map_err(CliError::from_registry)?;
+        changes.push(ActBody::Nega {
+            grant: id,
+            note: note.clone(),
+        });
     }
+    reg.append_batch(None, changes, grants.signer.as_ref())
+        .map_err(CliError::from_registry)?;
     drop(reg);
     grants.handle.mark_dirty();
-    Ok(Revoked::Yes)
+    Ok(if had_access {
+        Revoked::Yes
+    } else {
+        Revoked::Nothing
+    })
 }

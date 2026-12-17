@@ -144,6 +144,7 @@ export const paths = {
   devices: '/api/v1/devices',
   // the concessions: the view, and the four acts on a concession or a request
   grants: '/api/v1/grants',
+  profile: '/api/v1/grants/profile',
   restrict: '/api/v1/grants/{id}/restrict',
   revoke: '/api/v1/grants/{id}/revoke',
   approve: '/api/v1/asks/{id}/approve',

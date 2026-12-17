@@ -3133,6 +3133,78 @@
         }
       }
     },
+    "/api/v1/grants/profile": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Preview or apply a local tool profile",
+        "operationId": "profile",
+        "requestBody": {
+          "description": "Review token omitted for preview.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Profile result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or stale plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/grants/{id}/restrict": {
       "post": {
         "tags": [
@@ -5501,12 +5573,6 @@
           "text"
         ],
         "properties": {
-          "browser": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "aligned_grid": {
             "type": [
               "array",
@@ -5518,6 +5584,12 @@
                 "type": "string"
               }
             }
+          },
+          "browser": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "column_text": {
             "type": [
@@ -6081,6 +6153,81 @@
           "set": {
             "type": "boolean",
             "description": "Whether a document was ever written: `false` until then, and the\nfields are the defaults."
+          }
+        }
+      },
+      "Profile": {
+        "type": "string",
+        "enum": [
+          "consultation",
+          "collaborative",
+          "autonomous"
+        ]
+      },
+      "ProfileRequest": {
+        "type": "object",
+        "required": [
+          "tool",
+          "key",
+          "profile",
+          "on",
+          "all_future",
+          "exceptions"
+        ],
+        "properties": {
+          "all_future": {
+            "type": "boolean"
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key": {
+            "type": "string"
+          },
+          "on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit for a preview. Submit its token with the unchanged plan to apply."
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProfileResult": {
+        "type": "object",
+        "required": [
+          "cells",
+          "applied",
+          "review"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "review": {
+            "type": "string"
           }
         }
       },

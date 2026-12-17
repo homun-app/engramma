@@ -1,0 +1,337 @@
+"""Regressione B1 su macOS. Solo archivi nuovi e file Cursor simulati."""
+
+import http.server
+import json
+import subprocess as sp
+import sys
+import tempfile
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+cmd = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", str(binary)]
+
+
+@contextmanager
+def archive():
+    global home, env
+    with tempfile.TemporaryDirectory(prefix="b1-") as d:
+        home = Path(d).resolve()
+        env = {
+            "HOME": str(home),
+            "PATH": "/usr/bin:/bin",
+            "ENGRAMMA_NO_UPDATE_CHECK": "1",
+        }
+        (home / ".cursor").mkdir()
+        (home / "prova.html").write_text("<p>Ginepro713 valore privato 4521.</p>")
+        cli("init")
+        cli(
+            "add",
+            "--source",
+            "user",
+            "--confidence",
+            "stated",
+            "--no-embed",
+            "-",
+            body="Quarzo432",
+        )
+        cli("docs", "add", "prova.html", "--no-embed")
+        yield
+
+
+def cli(*args, body=""):
+    return sp.check_output(
+        cmd + ["--root", str(home / "db"), *args],
+        cwd=home,
+        env=env,
+        input=body,
+        text=True,
+        timeout=10,
+    )
+
+
+def connect(*args):
+    cli("connect", "--client", "cursor", "--yes", *args)
+    config = json.loads((home / ".cursor/mcp.json").read_text())["mcpServers"][
+        "engramma"
+    ]
+    assert (
+        Path(config["command"]).resolve() == binary
+        and str(home / "db") in config["args"]
+    )
+    return config["args"]
+
+
+class Client:
+    def __init__(self, args):
+        self.p = sp.Popen(cmd + args, env=env, cwd=home, stdin=-1, stdout=-1, text=True)
+        self.n = 0
+        self.rpc(
+            "initialize",
+            {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "local", "version": "1"},
+            },
+        )
+        self.rpc("notifications/initialized", {}, True)
+
+    def rpc(self, m, params=None, notify=False):
+        if params is None:
+            params = {}
+        self.n += 1
+        msg = {"jsonrpc": "2.0", "method": m, "params": params}
+        if not notify:
+            msg["id"] = self.n
+        print(json.dumps(msg), file=self.p.stdin, flush=True)
+        if not notify:
+            while True:
+                s = self.p.stdout.readline()
+                if not s:
+                    raise RuntimeError("closed")
+                r = json.loads(s)
+                if r.get("id") == self.n:
+                    return r.get("result", r)
+
+    def call(self, name, **a):
+        r = self.rpc("tools/call", {"name": "memory_" + name, "arguments": a})
+        out = r.get("content", [{"text": r}])[0]["text"]
+        return out
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(4)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def found(self, q):
+        return bool(json.loads(self.call("search", query=q))["hits"])
+
+
+with archive():
+    args = connect("--cells", "default,docs", "--propose")
+    cli("policy", "set", "write=propose")
+    with Client(args) as old:
+        assert old.found("Ginepro713")
+        connect("--cells", "default", "--no-propose")
+        assert not old.found("Ginepro713") and old.found("Quarzo432")
+        assert "error" in old.call("propose", text="Prova123")
+        cli("disconnect", "cursor")
+        with Client(connect()) as new:
+            assert "error" in new.call("search", cell="default", query="Quarzo432")
+        assert "error" in old.call("search", cell="default", query="Quarzo432")
+    print("OK live restriction, disconnect and no implicit restoration")
+with archive():
+    with Client(connect()) as c:
+        assert not c.found("Ginepro713") and c.found("Quarzo432")
+        assert "--write" not in connect()
+        assert "error" in c.call("search", cell="docs", query="Ginepro713")
+    print("OK noninteractive minimum")
+with archive():
+    (home / ".claude").mkdir()
+    tool = home / "claude"
+    tool.write_text("#!/bin/sh\nexit 1\n")
+    tool.chmod(0o700)
+    env["PATH"] = str(home) + ":" + env["PATH"]
+    p = sp.run(
+        cmd
+        + ["--root", str(home / "db"), "connect", "--client", "claude-code", "--yes"],
+        env=env,
+        cwd=home,
+        check=False,
+        capture_output=True,
+        timeout=10,
+    )
+    assert p.returncode != 0
+    with Client(
+        [
+            "--root",
+            str(home / "db"),
+            "mcp",
+            "--actor",
+            "claude-code",
+            "--cells",
+            "default",
+        ]
+    ) as c:
+        assert "error" in c.call("search", cell="default", query="Quarzo432")
+    print("OK failed client, no access on stdio restart")
+with archive():
+    for i in range(30):
+        cli("cell", "create", f"p{i}")
+    connect()
+
+    def rights(cell):
+        answers = json.loads(cli("--json", "grants", "explain", "mcp:cursor", cell))[
+            "answers"
+        ]
+        return {a["action"] for a in answers if a["allowed"]}
+
+    plan = [
+        "grants",
+        "profile",
+        "--tool",
+        "cursor",
+        "autonomous",
+        "--all-future",
+        "--except",
+        "p1=consultation",
+        "--except",
+        "p2=collaborative",
+        "--except",
+        "docs=deny",
+    ]
+    cli(*plan)
+    assert not rights("p3")
+    cli(*plan, "--apply")
+    cli("cell", "create", "future")
+    assert (
+        rights("p1") == {"read"}
+        and rights("p2") == {"read", "propose"}
+        and not rights("docs")
+    )
+    assert rights("future") == {"read", "propose", "write"}
+    cli("grants", "revoke", "--tool", "cursor", "--on", "p3")
+    for i in range(30):
+        if i not in (1, 2):
+            assert rights(f"p{i}") == (
+                set() if i == 3 else {"read", "propose", "write"}
+            )
+    print("OK 30 cells, three profiles, preview, future cell and selective revocation")
+
+with archive():
+    folder = home / "inbox"
+    folder.mkdir()
+    pdf = Path("crates/engramma-docs/tests/ocr/misto.pdf").read_bytes()
+    args = connect("--cells", "default,docs") + ["--import-source", "inbox"]
+
+    def permit():
+        cli(
+            "grants",
+            "profile",
+            "autonomous",
+            "--tool",
+            "cursor",
+            "--on",
+            "docs",
+            "--apply",
+        )
+
+    def approve(*more):
+        cli(
+            "local-source",
+            "allow",
+            "inbox",
+            "cursor",
+            "docs",
+            str(folder),
+            "--approve-indexing",
+            *more,
+        )
+
+    def deliver(c, name, rid):
+        return c.call(
+            "import",
+            cell="docs",
+            input={"kind": "local_file", "source_id": "inbox", "relative_path": name},
+            request_id=rid,
+        )
+
+    permit()
+    approve("--once", "one.pdf")
+    (folder / "one.pdf").write_bytes(pdf)
+    (folder / "two.pdf").write_bytes(pdf)
+    with Client(args) as c:
+        assert "access_denied" == deliver(c, "two.pdf", "bad")
+        receipt = deliver(c, "one.pdf", "r1")
+        assert "stored" in receipt, receipt
+    with Client(args) as c:
+        assert receipt == deliver(c, "one.pdf", "r1")
+        assert "access_denied" == deliver(c, "one.pdf", "r2")
+    cli("local-source", "revoke", "inbox")
+    approve()
+    (folder / "later.pdf").write_bytes(pdf)
+    with Client(args) as c:
+        assert "origin_added" in deliver(c, "later.pdf", "r3")
+        cli("disconnect", "cursor")
+        permit()
+        assert "access_denied" == deliver(c, "later.pdf", "r4")
+    print("OK one attempt, receipt, permanent source, new file and disconnect")
+
+# Solo loopback, nessuna chiave o modello reale.
+
+received = []
+ready = threading.Event()
+
+
+class Receiver(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        received.append("POST")
+        ready.set()
+        data = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        received.extend(data["input"])
+        v = json.dumps(
+            {
+                "data": [
+                    {"index": i, "embedding": [1.0] + [0.0] * 7}
+                    for i in range(len(data["input"]))
+                ]
+            }
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(v)))
+        self.end_headers()
+        self.wfile.write(v)
+        if "Segreto877" in str(received):
+            ready.set()
+
+
+cmd[2] = (
+    '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))'
+)
+with archive(), http.server.HTTPServer(("127.0.0.1", 0), Receiver) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        model = {
+            "kind": "http",
+            "url": "http://127.0.0.1:" + str(server.server_port),
+            "model": "fake",
+            "dim": 8,
+        }
+        (home / "db/config.json").write_text(json.dumps({"embedder": model}))
+        cli("policy", "set", "write=propose")
+        (home / "nuovo.html").write_text("<p>Corallo882</p>")
+        cli("docs", "add", "nuovo.html")
+        assert not received
+        with Client(connect("--cells", "default,docs", "--propose")) as c:
+            assert c.found("Ginepro713") and not received
+            assert (
+                json.loads(c.call("propose", text="Sospesa628"))["status"] == "pending"
+            )
+            assert not received
+        (home / "fine.html").write_text("<p>Segreto877</p>")
+        cli("docs", "add", "fine.html", "--no-embed")
+        assert not ready.is_set()
+        p = sp.Popen(
+            cmd + ["--root", str(home / "db"), "serve"],
+            env=env,
+            cwd=home,
+            stdout=sp.DEVNULL,
+            stderr=sp.DEVNULL,
+        )
+        try:
+            assert not ready.wait(2) and p.poll() is None and not received
+        finally:
+            p.terminate()
+            p.wait(5)
+        print("OK zero POST, arretrati, query, proposta e riavvio")
+    finally:
+        server.shutdown()

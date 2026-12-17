@@ -559,6 +559,7 @@ pub fn grants_run(cli: &crate::Cli, action: &crate::GrantsAction) -> Result<(), 
     let now = now_ms();
     let json_out = cli.json;
     match action {
+        A::Profile(plan) => plan.run(&root, &grants, json_out),
         A::List { on, subject } => {
             let cell = cell_ok(on.as_ref())?;
             let named = subject.tool.is_some() || subject.host.is_some() || subject.all_hosts;

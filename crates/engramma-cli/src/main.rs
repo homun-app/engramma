@@ -14,6 +14,7 @@ mod local_source;
 mod mailboxcli;
 mod output;
 mod platform;
+mod profiles;
 mod review;
 mod serve;
 mod service;
@@ -106,6 +107,9 @@ impl Cli {
 /// The flags of `engramma setup`.
 #[derive(clap::Args)]
 pub(crate) struct SetupArgs {
+    /// Enable proposal requests. Existing policies, including off, stay unchanged.
+    #[arg(long)]
+    propose: bool,
     /// The default answers, without questions (for scripts)
     #[arg(long)]
     yes: bool,
@@ -132,6 +136,12 @@ enum Command {
         /// The assistants only read: no proposals
         #[arg(long)]
         no_propose: bool,
+        /// Allow proposals on memory cells, subject to their existing policy
+        #[arg(long, conflicts_with_all=["no_propose","status"])]
+        propose: bool,
+        /// Install the Claude Code hooks (inject note index on session start)
+        #[arg(long, conflicts_with_all=["no_hooks","status"])]
+        hooks: bool,
         /// Only the entries: no hooks in the assistants that have them
         /// (Claude Code)
         #[arg(long)]
@@ -714,6 +724,8 @@ enum ConflictsAction {
 /// the owner's alone and no command gives them.
 #[derive(Subcommand)]
 enum GrantsAction {
+    /// Preview or apply a permission profile to a linked local tool
+    Profile(profiles::Plan),
     /// The concessions of this root (the owner sees all), and the open requests
     List {
         /// Only the concessions that touch this cell
@@ -1330,6 +1342,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             client,
             cells,
             no_propose,
+            propose,
+            hooks,
             no_hooks,
             yes,
             dry_run,
@@ -1339,7 +1353,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             &connect::ConnectArgs {
                 client,
                 cells,
-                no_propose: *no_propose,
+                no_propose: *no_propose || !*propose,
+                hooks: *hooks,
                 no_hooks: *no_hooks,
                 yes: *yes,
                 dry_run: *dry_run,

@@ -74,7 +74,7 @@ fn run_installed(m: &Machine, copied: &Path, args: &[&str]) -> std::process::Out
 fn staged(m: &Machine) -> String {
     m.fake("claude", Fake::Claude);
     m.folder(".cursor");
-    m.ok(&["connect", "--yes"]);
+    m.ok(&["connect", "--hooks", "--propose", "--yes"]);
     let body = m._dir.path().join("note.md");
     std::fs::write(&body, "a note").unwrap(/* t */);
     let out = m.ok(&[

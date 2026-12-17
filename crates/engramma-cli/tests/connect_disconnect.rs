@@ -53,7 +53,7 @@ fn disconnect_removes_the_entry_and_revokes() {
         "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"x\", \"args\": [] }\n  }\n}\n",
     )
     .unwrap(/* t */);
-    m.ok(&["connect", "--yes"]);
+    m.ok(&["connect", "--yes", "--propose"]);
     assert!(allowed(&explain(&m, "claude-code"), "read"));
     assert!(allowed(&explain(&m, "cursor"), "propose"));
 
@@ -94,11 +94,11 @@ fn disconnect_removes_the_entry_and_revokes() {
         words(&out)
     );
 
-    // and connecting again gives a working connection
+    // and connecting again installs the entry without restoring revoked rights
     m.ok(&["connect", "--yes", "--client", "claude-code"]);
     let v = explain(&m, "claude-code");
     assert!(
-        allowed(&v, "read") && allowed(&v, "propose") && !allowed(&v, "write"),
+        !allowed(&v, "read") && !allowed(&v, "propose") && !allowed(&v, "write"),
         "{v}"
     );
     assert_eq!(m.args_of("claude").len(), 3, "add, remove, add");

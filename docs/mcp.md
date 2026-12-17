@@ -23,12 +23,14 @@ Su stdio, `memory_search` senza `cell` cerca fra tutte le celle esposte e leggib
 
 Il profilo sperimentale di importazione richiede un archivio di prova isolato su Unix, un assistente già registrato con lettura e scrittura sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. `write` nel registro rimane più ampio della sola aggiunta. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico macOS [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo con rete negata.
 
-Esempio per il proprietario nell'archivio isolato, con `ROOT` e `CONSEGNE` impostati su cartelle distinte. Il primo comando autorizza per un'ora l'indicizzazione senza altre richieste di conferma. Non concede lettura o scrittura.
+Esempio per il proprietario nell'archivio isolato, con `ROOT` e `CONSEGNE` impostati su cartelle distinte. Il primo comando autorizza fino a revoca l'indicizzazione senza altre richieste di conferma. Non concede lettura o scrittura.
 
 ```sh
-engramma --root "$ROOT" local-source allow consegne mittente fatture "$CONSEGNE" --approve-indexing --ttl 3600
+engramma --root "$ROOT" local-source allow consegne mittente fatture "$CONSEGNE" --approve-indexing
 engramma --root "$ROOT" mcp --cells fatture --actor mittente --import-source consegne
 ```
+
+Per un solo tentativo aggiungi `--once marzo.pdf` al primo comando. L’apertura del file consuma il permesso anche se poi l’importazione fallisce. La stessa ricevuta resta recuperabile.
 
 Solo questo secondo profilo espone `memory_import`. Non combina import con `--write` (proposte) o HTTP. Esempio di argomenti dello strumento
 
@@ -102,15 +104,14 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop
 - La **politica della cella** vale comunque: `engramma policy show` dice
   com'è. Una cella creata nuda (`init`, `cell create`) nasce con
   `write: off` e rifiuta le proposte anche se sta in `--write`; `engramma
-  setup` e `engramma connect` aprono le celle nuove o chiuse con
-  **`write: confirm`** (il predefinito per le proposte: chieste nella
-  chat, o in coda se il client non supporta i moduli). Puoi cambiarla in
+  setup --propose` e `engramma connect --propose` possono impostare
+  `write: confirm` su un archivio nuovo. Puoi cambiarla in
   ogni momento con `engramma policy set --cell <cella> write=confirm` (o
   `propose`, o `auto` — vedi `docs/DESIGN.md` § 8.5). Una cella che ha già
   una politica diversa da `off` non viene mai modificata da `connect` o
   `setup`.
 
-- **Dal primo avvio lo strumento è collegato** (v0.7.0, DESIGN § 8.7): la
+- **Avvio manuale con identità nuova** (v0.7.0, DESIGN § 8.7): la
   sua identità è una chiave, l'etichetta è solo il nome, e ha `read` sulle
   celle di `--cells` e `propose` su quelle di `--write` — e mai di più.
   Ciò che cambi dopo con `engramma grants` è ciò che lo strumento ha: se
@@ -231,7 +232,7 @@ alla tua macchina può lanciare la CLI; non facciamo finta del contrario.
 
 Anche Claude Code ha una memoria sua, su file, e il suo prompt di sistema
 manda lì il «ricorda questo»: le `instructions` di un server MCP pesano
-meno. Per questo `engramma connect` gli mette due **hook** in
+meno. Per questo `engramma connect --hooks` gli mette due **hook** in
 `~/.claude/settings.json` — comandi che Claude Code lancia da solo, con lo
 stesso binario della voce (`engramma hook claude-code <evento>`, nascosto
 dall'aiuto) — che rimettono Engramma davanti a quella memoria. Valgono
@@ -290,17 +291,13 @@ lei, per le sue note di lavoro sul codice e sul modo di lavorare.
 
 ## 8. I documenti: ricerca su più celle, citazioni e vicini
 
-Quando esistono celle di documenti (create con `engramma docs add` o
-`engramma cell create <nome> --documents`), `engramma connect` le aggiunge
-automaticamente alle `--cells` degli assistenti collegati **in sola lettura**
-(concessione `read` soltanto, mai `propose` né `write`) e lo riporta nel
-riepilogo. Nessuno strumento MCP aggiunge o cancella documenti.
+Per includere documenti specifica le celle, ad esempio
+`engramma connect --client cursor --cells default,docs`. La configurazione
+ordinaria espone i documenti in lettura. Per importare vedi il collaudo M1.
+Una riconnessione non ripristina diritti revocati. Controlla anche il registro.
 
 - **Ricerca su più celle (`memory_search`):**
-  - se `cell` è omesso, `memory_search` cerca nella cella di memoria predefinita
-    **e** in ogni cella di documenti esposta, una ricerca per cella, poi unisce
-    i risultati per `score` decrescente (a parità per `raw_score`) e tiene i
-    primi `limit`;
+  - su stdio senza `cell` cerca fra tutte le celle esposte e leggibili.
   - se `cell` è indicato, cerca solo in quella cella.
 - **Citazioni nei risultati:** ogni risultato di `memory_search` porta
   `"kind": "passage"` (oppure `"kind": "note"` per le note di memoria) e

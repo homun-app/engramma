@@ -591,7 +591,7 @@ describe('Grants', () => {
 
     // the preset, in a word — translated — and what it means
     expect(preset().textContent).toBe('Preset: free');
-    expect(screen.getByText('The assistants of this computer may read, propose, write and delete on every cell.')).toBeTruthy();
+    expect(screen.getByText('Host agents have default read, propose, write and delete rights on every cell. Connected MCP tools have separate permissions.')).toBeTruthy();
 
     // a request: who asks, on which cell, for which actions, until when — the instant kept on the element —, and why
     const grok = row(asks(), 'mcp:grok');

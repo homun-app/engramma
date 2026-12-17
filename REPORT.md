@@ -3,6 +3,76 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## B1.1 · Permessi degli assistenti locali · 17 dicembre 2026
+
+Primo incremento sul ramo M1/M2. Prova con dati sintetici e assistenti
+simulati. Collegamenti reali e distribuzione ancora sospesi.
+
+In Permessi → Gli strumenti → Configura profilo si sceglie Consultazione
+(lettura), Collaborativo (anche proposte) o Autonomo (anche scrittura).
+Il registro associa la scelta alla chiave locale dello strumento. Si può
+scegliere un insieme di celle, tutte le attuali o anche le future e cambiare
+profilo o escludere singole celle. L'app sostituisce l'intero ambito e chiude
+le richieste pendenti dello strumento. Rivedere le eccezioni a ogni nuova
+configurazione. La conferma è legata al piano, alla chiave e allo stato del
+registro. Le modifiche sono firmate e applicate insieme. Per modificare
+solo alcune celle usare [grants profile con --on](docs/cli.md).
+Il promemoria in Home usa la memoria locale del browser per origine,
+ogni 90 giorni con rinvio di 7 o disattivazione. Nessuna scadenza associata.
+
+I nuovi collegamenti guidati partono da default in lettura. Indicare le
+altre celle con --cells. Proposte e hook richiedono scelte distinte.
+Una configurazione fallita può lasciare un'identità inerte. Per riabilitarla
+servono permessi espliciti. La riconnessione può restringere i diritti.
+La disconnessione revoca prima di rimuovere la voce. Le sorgenti precedenti
+vanno riautorizzate. [Import PDF](docs/mcp.md) continuativo fino a revoca
+o --once per un tentativo su un nome. Le vecchie scadenze restano valide.
+
+Per gli embedding HTTP e Ollama la sola configurazione preesistente non
+basta. In config.json la chiave di primo livello
+`allow_local_embedding_for_all_cells_queries_drafts_and_backlog` deve
+ripetere esattamente l'indirizzo approvato `http://127.0.0.1:PORTA`.
+È un'autorizzazione per tutto l'archivio, inclusi arretrati e bozze.
+Rilettura prima delle chiamate del modello conservato in memoria.
+I revisori OpenAI caricati da file sono disattivati. I comandi locali,
+gli assistenti che ricevono il testo e i servizi sulla porta autorizzata
+possono inoltrarlo. Nessun isolamento generale dei processi o della replica.
+
+### Verifica locale
+
+Mac M4, 24 GiB, build dev offline, quattro job, nessun modello scaricato.
+Eseguire con Python 3 senza -O e percorso del binario come unico argomento
+[scripts/check-b1.py](scripts/check-b1.py) e
+[scripts/check-local-import.py](scripts/check-local-import.py).
+Archivi e HOME temporanei, rete negata o limitata al loopback.
+Verificati vecchia sessione, riavvio, errore del client, 30 celle, tre profili,
+revoca selettiva, PDF nuovo, ricevuta, revoca durante la copia e zero POST
+senza consenso al ricevitore sintetico. Chrome in italiano ha applicato
+Autonomo escludendo docs dopo un profilo globale. Verificata anche la
+revoca di default e l'assenza di accesso a una cella successiva.
+
+Test mirati, 186 integrazione CLI (uno di latenza ignorato), 39 unitari
+connect, 53 core, 3 configurazione embedding, 580 app. Lint e build app,
+rustfmt e Ruff riusciti. Test del binario dev prima del commit.
+B1 in 8,67 s (3,23 utente, 0,94 sistema), M1/M2 in 3,14 s (1,57 e 0,47).
+RSS indicata da time rispettivamente 52,6 e 60,7 MiB, non aggregata.
+Nessuna misura separata a freddo e a caldo. Prima e dopo la pulizia
+df -h / indicava 54 GiB liberi, du -sh target è sceso da 4,5 a 4,1 GiB.
+Rimossi eseguibili dei test e intermedi propri sotto blocco esclusivo.
+Conservati binario di sviluppo, dipendenze offline e anteprime.
+
+### Limiti prima dei collegamenti reali
+
+- Il profilo cambia il registro. La voce MCP ha celle e operazioni statiche.
+  La politica della cella può rifiutare o accettare automaticamente proposte.
+  L'identità ordinaria identifica il client, non ogni bot che lo condivide.
+- Mancano la modifica diretta versionata via MCP, la distinzione tra
+  aggiungere e aggiornare, il consenso singolo generale, la cancellazione
+  recuperabile e la creazione di celle come opzioni avanzate.
+- Servono riapertura con eccezioni salvate e confronto dei diritti effettivi,
+  controllo delle altre vie di uscita e collaudo con identità separate.
+  Nessuna prova su Linux, hardware ridotto o con assistenti commerciali.
+
 ## M1 e M2 · Un PDF, due assistenti locali · 17 dicembre 2026
 
 [Profilo e limiti](docs/mcp.md#collaudo-locale-m1-e-m2) · [Test macOS](scripts/check-local-import.py).

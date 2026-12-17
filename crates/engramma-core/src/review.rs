@@ -239,7 +239,12 @@ impl Reviewers {
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Ok(Self::default());
         };
-        Self::from_yaml_str(&text)
+        let mut reviewers = Self::from_yaml_str(&text)?;
+        // Legacy endpoint definitions are not consent to send pending drafts.
+        reviewers
+            .defs
+            .retain(|_, r| matches!(r.kind, ReviewerKind::Command { .. }));
+        Ok(reviewers)
     }
 
     /// Parse the file's content. Strict: unknown fields and — above all —

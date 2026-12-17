@@ -126,6 +126,7 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     ),
     // the grants
     (Method::GET, "/api/v1/grants", Class::PersonOrTool),
+    (Method::POST, "/api/v1/grants/profile", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/restrict", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/revoke", Class::Person),
     (Method::POST, "/api/v1/asks/{id}/approve", Class::Person),

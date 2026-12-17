@@ -47,6 +47,8 @@
 <script lang="ts">
   import { holderOf, subjectInBrief, titled } from '../lib/holder';
   import { onDestroy, onMount, tick } from 'svelte';
+  import PermissionProfile from '../components/PermissionProfile.svelte';
+  import { nextReview, quarter, scheduleReview } from '../lib/permissionReview';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
   import { apiPath, paths, type Body } from '../api/paths';
@@ -107,7 +109,11 @@
     );
   }
 
-  onMount(() => void readView());
+  let reminders = $state(false);
+  onMount(() => {
+    reminders = nextReview() !== null;
+    void readView();
+  });
 
   /** The preset in words, when the page knows it; one it does not is shown as it came. */
   const preset = $derived(view !== null && Object.hasOwn(PRESET, view.preset) ? PRESET[view.preset]! : null);
@@ -317,6 +323,7 @@
 <Failed title={t('grants.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
 
 {#if read.shown && view}
+  <label><input type="checkbox" checked={reminders} onchange={(e) => reminders = scheduleReview(e.currentTarget.checked ? quarter : null) !== null} /> {t('profile.reminders')}</label>
   <p class="preset">
     {t('grants.preset')}
     {#if preset !== null}<b>{t(preset.name)}</b>{:else}<span lang="en" dir="auto">{view.preset}</span>{/if}
@@ -616,6 +623,9 @@
                 <dd><span lang="en" dir="auto">{tool.source}</span></dd>
               </div>
             </dl>
+            {#if tool.actor && tool.source !== 'oauth'}
+              <PermissionProfile {tool} refresh={readView} />
+            {/if}
           </li>
         {/each}
       </ul>

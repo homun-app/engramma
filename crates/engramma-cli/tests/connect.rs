@@ -154,7 +154,7 @@ fn connect_uses_the_client_cli_with_argv() {
     ] {
         m.fake(name, fake);
     }
-    m.ok(&["connect", "--yes"]);
+    m.ok(&["connect", "--propose", "--yes"]);
     let want = |head: &[&str], id: &str| -> Vec<String> {
         let mut v: Vec<String> = head.iter().map(|s| s.to_string()).collect();
         v.push(bin());
@@ -236,7 +236,7 @@ fn connect_merges_without_touching_other_servers() {
 }
 "#;
     std::fs::write(&file, original).unwrap(/* t */);
-    m.ok(&["connect", "--yes", "--client", "cursor"]);
+    m.ok(&["connect", "--yes", "--client", "cursor", "--propose"]);
     let before: Value = serde_json::from_str(original).unwrap(/* t */);
     let after = read_json(&file);
     assert_eq!(keys(&after), ["mcpServers", "otherTop", "zzLast"]);
@@ -484,7 +484,7 @@ fn connect_without_tty_and_without_yes_writes_nothing() {
 fn connect_never_grants_write() {
     let m = Machine::new();
     cursor(&m);
-    m.ok(&["connect", "--yes", "--client", "cursor"]);
+    m.ok(&["connect", "--propose", "--yes", "--client", "cursor"]);
     let v = m.json(&["grants", "explain", "mcp:cursor", "default", "--json"]);
     assert!(allowed(&v, "read"), "read is granted: {v}");
     assert!(allowed(&v, "propose"), "propose is granted: {v}");
@@ -589,7 +589,7 @@ fn connect_asks_before_replacing_a_different_entry() {
         m.fake("claude", Fake::Claude);
         let (file, old) = cursor_file(&m, OLD_ENTRY);
         let mut cmd = m.cmd();
-        cmd.args(["connect"])
+        cmd.args(["connect", "--hooks"])
             .env("TERM", "xterm")
             .env("NO_COLOR", "1");
         let mut tty = pty::Pty::spawn(&mut cmd);
@@ -777,6 +777,7 @@ fn connect_takes_the_cells_and_the_root_it_is_given() {
         "--root",
         root,
         "connect",
+        "--propose",
         "--yes",
         "--cells",
         "default,lavoro",
@@ -810,7 +811,7 @@ fn connect_takes_the_cells_and_the_root_it_is_given() {
 fn connect_opens_proposals_on_the_root_it_creates() {
     let m = Machine::new();
     cursor(&m);
-    let said = words(&m.ok(&["connect", "--yes", "--client", "cursor"]));
+    let said = words(&m.ok(&["connect", "--propose", "--yes", "--client", "cursor"]));
     assert!(!said.contains("refuses proposals"), "{said}");
     assert!(
         said.contains("default takes proposals") && said.contains("engramma policy set write=off"),
@@ -819,21 +820,28 @@ fn connect_opens_proposals_on_the_root_it_creates() {
     let policy = m.json(&["policy", "show"]);
     assert_eq!(policy["policy"]["write"], "confirm");
     // run again: the policy is the person's now, nothing is said twice
-    let said = words(&m.ok(&["connect", "--yes", "--client", "cursor"]));
+    let said = words(&m.ok(&["connect", "--propose", "--yes", "--client", "cursor"]));
     assert!(!said.contains("takes proposals"), "{said}");
     assert!(!said.contains("refuses proposals"), "{said}");
 
     // the JSON twin
     let m = Machine::new();
     cursor(&m);
-    let v = m.json(&["connect", "--yes", "--client", "cursor", "--json"]);
+    let v = m.json(&[
+        "connect",
+        "--propose",
+        "--yes",
+        "--client",
+        "cursor",
+        "--json",
+    ]);
     assert_eq!(v["policy"]["default"], "confirm");
     assert_eq!(v["opened"], json!(["default"]));
 
     // the dry run says it and writes nothing
     let m = Machine::new();
     cursor(&m);
-    let said = words(&m.ok(&["connect", "--dry-run", "--client", "cursor"]));
+    let said = words(&m.ok(&["connect", "--propose", "--dry-run", "--client", "cursor"]));
     assert!(
         said.contains(
             "Would open default to proposals (policy write: confirm): connect creates the data root.\n\
@@ -859,23 +867,33 @@ fn connect_leaves_the_policy_of_a_root_that_was_there() {
     let m = Machine::new();
     m.ok(&["init"]);
     cursor(&m);
-    let said = words(&m.ok(&["connect", "--yes", "--client", "cursor"]));
+    let said = words(&m.ok(&["connect", "--propose", "--yes", "--client", "cursor"]));
     assert!(
         said.contains("default refuses proposals")
             && said.contains("`engramma policy set write=propose`"),
         "{said}"
     );
     assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "off");
-    let v = m.json(&["connect", "--yes", "--client", "cursor", "--json"]);
+    let v = m.json(&[
+        "connect",
+        "--propose",
+        "--yes",
+        "--client",
+        "cursor",
+        "--json",
+    ]);
     assert_eq!(v["policy"]["default"], "off");
     assert_eq!(v["opened"], json!([]));
     // the command it says works
     m.ok(&["policy", "set", "write=propose"]);
-    let said = words(&m.ok(&["connect", "--yes", "--client", "cursor"]));
+    let said = words(&m.ok(&["connect", "--propose", "--yes", "--client", "cursor"]));
     assert!(!said.contains("refuses proposals"), "{said}");
-    let said = words(&m.ok(&["connect", "--dry-run", "--client", "cursor"]));
+    let said = words(&m.ok(&["connect", "--propose", "--dry-run", "--client", "cursor"]));
     assert!(!said.contains("refuses proposals"), "{said}");
-    assert!(said.contains("wait for your decision"), "{said}");
+    assert!(
+        said.contains("Auto can accept without human review"),
+        "{said}"
+    );
 
     // another cell: the command names it
     let m = Machine::new();
@@ -883,7 +901,13 @@ fn connect_leaves_the_policy_of_a_root_that_was_there() {
     m.ok(&["cell", "create", "lavoro"]);
     cursor(&m);
     let said = words(&m.ok(&[
-        "connect", "--yes", "--client", "cursor", "--cells", "lavoro",
+        "connect",
+        "--propose",
+        "--yes",
+        "--client",
+        "cursor",
+        "--cells",
+        "lavoro",
     ]));
     assert!(
         said.contains("`engramma policy set --cell lavoro write=propose`"),
@@ -891,7 +915,13 @@ fn connect_leaves_the_policy_of_a_root_that_was_there() {
     );
     m.ok(&["--cell", "lavoro", "policy", "set", "write=propose"]);
     let said = words(&m.ok(&[
-        "connect", "--yes", "--client", "cursor", "--cells", "lavoro",
+        "connect",
+        "--propose",
+        "--yes",
+        "--client",
+        "cursor",
+        "--cells",
+        "lavoro",
     ]));
     assert!(!said.contains("refuses proposals"), "{said}");
 }
@@ -903,7 +933,7 @@ fn connect_status_says_a_cell_that_refuses_proposals() {
     let m = Machine::new();
     m.ok(&["init"]);
     cursor(&m);
-    m.ok(&["connect", "--yes", "--client", "cursor"]);
+    m.ok(&["connect", "--propose", "--yes", "--client", "cursor"]);
     let said = words(&m.ok(&["connect", "--status"]));
     assert!(
         said.contains("default refuses proposals")
@@ -921,52 +951,13 @@ fn connect_status_says_a_cell_that_refuses_proposals() {
     );
 }
 
-/// In a terminal, on a root that was there, connect asks before opening a
-/// closed cell: «yes» opens it, «no» leaves it and says the command.
 #[test]
-fn connect_asks_before_opening_a_closed_cell() {
-    for (answer, opened) in [("n", false), ("y", true)] {
-        let m = Machine::new();
-        m.ok(&["init"]);
-        cursor(&m);
-        let mut cmd = m.cmd();
-        cmd.args(["connect"])
-            .env("TERM", "xterm")
-            .env("NO_COLOR", "1");
-        let mut tty = pty::Pty::spawn(&mut cmd);
-        tty.wait_for(
-            "Which assistants should use your memory?",
-            Duration::from_secs(30),
-        );
-        tty.wait_for_a_key_read(Duration::from_secs(30));
-        tty.send(b"\r");
-        tty.wait_for("Open default to proposals?", Duration::from_secs(30));
-        tty.wait_for_a_key_read(Duration::from_secs(30));
-        let shown = tty.output();
-        assert!(
-            shown.contains(
-                "once it is open, each assistant asks you in the chat, or leaves it in the Queue."
-            ),
-            "{shown:?}"
-        );
-        tty.send(answer.as_bytes());
-        let (status, shown) = tty.finish();
-        assert!(status.success(), "{status}: {shown:?}");
-        let write = m.json(&["policy", "show"])["policy"]["write"].clone();
-        if opened {
-            assert_eq!(write, "confirm");
-            assert!(shown.contains("Proposals on"), "{shown:?}");
-            assert!(
-                shown.contains(
-                    "each assistant asks you in the chat; one that can't leaves it in the Queue"
-                ),
-                "{shown:?}"
-            );
-        } else {
-            assert_eq!(write, "off");
-            assert!(shown.contains("default refuses proposals"), "{shown:?}");
-        }
-    }
+fn connect_keeps_closed_policy_even_when_proposals_requested() {
+    let m = Machine::new();
+    m.ok(&["init"]);
+    cursor(&m);
+    m.ok(&["connect", "--propose", "--yes"]);
+    assert_eq!(m.json(&["policy", "show"])["policy"]["write"], "off");
 }
 
 /// A cell that already has a policy other than `off` (such as `propose`) is
@@ -1162,7 +1153,7 @@ fn connect_asks_instead_of_granting_under_gestisci() {
     cursor(&m);
     m.ok(&["init"]);
     m.ok(&["grants", "revoke", "--all-hosts"]);
-    let out = m.ok(&["connect", "--yes", "--client", "cursor"]);
+    let out = m.ok(&["connect", "--propose", "--yes", "--client", "cursor"]);
     let said = words(&out);
     assert!(
         said.contains("asked to read and propose on default")
@@ -1182,7 +1173,14 @@ fn connect_asks_instead_of_granting_under_gestisci() {
         allowed(&v, "read") && allowed(&v, "propose") && !allowed(&v, "write"),
         "{v}"
     );
-    let v = m.json(&["connect", "--yes", "--client", "cursor", "--json"]);
+    let v = m.json(&[
+        "connect",
+        "--propose",
+        "--yes",
+        "--client",
+        "cursor",
+        "--json",
+    ]);
     assert_eq!(row(&v, "cursor")["result"], "up-to-date");
     assert_eq!(
         row(&v, "cursor")["grants"],
