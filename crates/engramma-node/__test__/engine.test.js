@@ -2127,7 +2127,10 @@ test('engine.grants: the concessions round trip — of, explain, concede, restri
     assert.deepEqual(await e.grants.revoke(undefined, { tool: 'my-tool', on: 'other' }), []);
     assert.equal((await e.grants.list({ tool: 'my-tool' })).grants.every((g) => !g.inForce), true);
     // the owner never asks; the errors of use
-    assert.deepEqual(await e.grants.of('homun:user', 'mem'), ['read', 'propose', 'write', 'delete', 'share', 'manage']);
+    assert.deepEqual(await e.grants.of('homun:user', 'mem'), [
+      'read', 'propose', 'write', 'delete', 'share', 'manage',
+      'add', 'update', 'importpdf', 'readonce', 'trash', 'createcell',
+    ]);
     await assert.rejects(
       () => e.grants.concede({ tool: 'my-tool', on: 'mem', actions: ['manage'] }),
       (err) => err.code === 'INVALID_ARGUMENT' && /owner's alone/.test(err.message),
