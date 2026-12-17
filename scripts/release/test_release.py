@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
+import apple
 import mac
 import publish
 
@@ -58,6 +59,36 @@ class ReleaseTest(unittest.TestCase):
 
     def verify(self, tag=TAG, sha=SHA):
         mac.verify(self.root, tag, sha, self.key)
+
+    def test_apple_receipt_requires_acceptance_and_same_binary(self):
+        binary = self.root / mac.ARCHIVE
+        receipt = self.root / "receipt.json"
+        result = dict(id="test", status="Invalid", binary_sha256=mac.digest(binary))
+        receipt.write_text(json.dumps(result))
+        with self.assertRaises(SystemExit):
+            apple.check_receipt(receipt, binary)
+        result["status"] = "Accepted"
+        receipt.write_text(json.dumps(result))
+        apple.check_receipt(receipt, binary)
+        binary.write_bytes(b"changed")
+        with self.assertRaises(SystemExit):
+            apple.check_receipt(receipt, binary)
+
+    def test_repack_updates_archive_sidecar_and_manifest(self):
+        directory = self.root / "distrib"
+        package = directory / apple.ROOT
+        package.mkdir(parents=True)
+        (package / "engramma").write_bytes(b"signed")
+        (directory / mac.ARCHIVE).write_bytes(b"test archive")
+        source = self.root / "mac-dist.json"
+        source.write_text(json.dumps(self.data))
+        apple.repack(source, directory)
+        checksum = mac.digest(directory / mac.ARCHIVE)
+        self.assertEqual(json.loads(source.read_text())["artifacts"][mac.ARCHIVE]["checksums"],
+                         {"sha256": checksum})
+        self.assertEqual((directory / mac.CHECKSUM).read_text().strip(), f"{checksum} *{mac.ARCHIVE}")
+        with apple.tarfile.open(directory / mac.ARCHIVE) as tar:
+            self.assertEqual(tar.extractfile(apple.ROOT + "/engramma").read(), b"signed")
 
     def test_signature_and_replay(self):
         self.verify()

@@ -152,7 +152,9 @@ while only `-beta` versions exist it points at nothing. All versions are on
 the [releases page](https://github.com/homun-app/engramma/releases).
 
 The maintainer signs the Apple Silicon archive checksums and manifest.
-The binary has no Apple Developer ID signature or notarization.
+The 0.8.0-beta.1 binary has no Apple Developer ID signature or notarization.
+Starting with 0.8.0-beta.2, the release process requires both. macOS may
+need an internet connection to check the notarization ticket at first launch.
 See [verification instructions](docs/macos-release.md) before installing.
 Both Linux archives carry GitHub build attestations.
 
@@ -540,6 +542,5 @@ Apache-2.0 (see [`LICENSE`](LICENSE)).
 
 ---
 
-*Not in this release, on purpose: Apple code signing and notarization
-(they need a certificate as a repository secret), a Homebrew tap, crates.io
+*Not in this release, on purpose: a Homebrew tap, crates.io
 publishing, Windows and macOS Intel builds.*
