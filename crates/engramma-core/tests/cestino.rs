@@ -412,6 +412,7 @@ const READS_THE_NOTES: &[&str] = &[
     "note_ids",
     "note_ids_all",
     "get",
+    "get_versioned",
     "purge_preview",
     "history",
     "note_version",
@@ -471,6 +472,12 @@ fn the_bin_copy_appears_in_no_public_read() {
         Err(engramma_core::CellError::NoteNotFound(_)) => {}
         other => panic!("get(copy) must be NoteNotFound; got {other:?}"),
     }
+
+    walked.push("get_versioned");
+    assert!(matches!(
+        b.get_versioned(&copy),
+        Err(engramma_core::CellError::NoteNotFound(_))
+    ));
 
     // history / note_version: the by-id reads answer as for a tombstone
     // (they serve restore), never as a listing
@@ -811,6 +818,12 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
         got.tags.iter().any(|t| t == "mio"),
         "get answers the taken copy with the user's tags"
     );
+
+    walked.push("get_versioned");
+    let (versioned, version) = b.get_versioned(&copy).unwrap(/* t */);
+    assert_eq!(versioned.tags, got.tags);
+    assert_eq!(versioned.body, got.body);
+    assert_eq!(version, b.note_version(&copy).unwrap(/* t */));
 
     // history / note_version: as ever
     walked.push("history");
