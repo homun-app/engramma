@@ -360,6 +360,16 @@ fn summary_step(
     };
     let title = format!("Connected {n} · hooks {hooks} · model {model}");
     let mut lines = Vec::new();
+    if report
+        .rows
+        .iter()
+        .any(|r| r.identity.as_ref().is_some_and(|i| !i.asked.is_empty()))
+    {
+        lines.push(
+            "New requests are waiting in Permissions. Review them before assistants can read."
+                .into(),
+        );
+    }
     if report.propose && matches!(write, Some("confirm" | "propose" | "auto")) {
         let clients = report.connected_clients();
         let width = clients.iter().map(|c| c.name.len() + 1).max().unwrap_or(0);

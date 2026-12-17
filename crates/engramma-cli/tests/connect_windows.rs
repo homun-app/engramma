@@ -79,7 +79,7 @@ fn row<'a>(v: &'a Value, id: &str) -> &'a Value {
 }
 
 /// The entry an app on Windows gets: Engramma inside WSL, its identity its own.
-fn wsl_entry(actor: &str) -> Vec<String> {
+fn wsl_entry(m: &Machine, actor: &str) -> Vec<String> {
     let mut args: Vec<String> = ["-d", "Ubuntu", "--exec"]
         .iter()
         .map(|s| s.to_string())
@@ -87,7 +87,13 @@ fn wsl_entry(actor: &str) -> Vec<String> {
     args.push(binary().display().to_string());
     args.extend(
         [
-            "mcp", "--cells", "default", "--write", "default", "--actor", actor,
+            "mcp",
+            "--cells",
+            "default",
+            "--agent-key",
+            &m.key(actor),
+            "--actor",
+            actor,
         ]
         .iter()
         .map(|s| s.to_string()),
@@ -129,7 +135,7 @@ fn connect_reaches_the_apps_on_windows_and_starts_engramma_inside_wsl() {
     assert_eq!(entry["type"], "stdio");
     assert_eq!(
         serde_json::from_value::<Vec<String>>(entry["args"].clone()).unwrap(/* t */),
-        wsl_entry("cursor-windows")
+        wsl_entry(&w.m, "cursor-windows")
     );
 
     let desktop = read_json(&w.appdata.join("Claude/claude_desktop_config.json"));
@@ -137,7 +143,7 @@ fn connect_reaches_the_apps_on_windows_and_starts_engramma_inside_wsl() {
     assert_eq!(
         serde_json::from_value::<Vec<String>>(desktop["mcpServers"]["engramma"]["args"].clone())
             .unwrap(/* t */),
-        wsl_entry("claude-desktop-windows")
+        wsl_entry(&w.m, "claude-desktop-windows")
     );
 
     // read back: up to date, the identity its own, the binary the Linux one

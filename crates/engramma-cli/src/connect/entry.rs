@@ -240,6 +240,16 @@ impl Wanted {
         out
     }
 
+    pub fn key_path(&self, client: &str) -> Option<PathBuf> {
+        let root = self
+            .head
+            .windows(2)
+            .find(|a| a[0] == "--root")
+            .map(|a| PathBuf::from(&a[1]))
+            .unwrap_or_else(crate::default_root);
+        engramma_mcp::credential::path(&root, client)
+    }
+
     /// The entry for a client: its identity is the last argument.
     pub fn entry_for(&self, client: &str) -> Entry {
         let mut args = self.head.clone();
@@ -249,6 +259,11 @@ impl Wanted {
         if !write.is_empty() {
             args.extend(["--write".to_string(), write.join(",")]);
         }
+        let key = self
+            .key_path(client)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "<issued-on-connect>".into());
+        args.extend(["--agent-key".into(), key]);
         args.extend(["--actor".to_string(), client.to_string()]);
         if on_windows(client) {
             // an app on Windows starts Engramma inside WSL: `--exec`, no
@@ -363,6 +378,8 @@ mod tests {
                 "default",
                 "--write",
                 "default",
+                "--agent-key",
+                "<issued-on-connect>",
                 "--actor",
                 "cursor-windows"
             ]

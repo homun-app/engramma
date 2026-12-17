@@ -58,7 +58,13 @@ const SAID: &str = "engramma hook:";
 /// use (a client or an event the hook does not know, or none named) is one
 /// line on stderr, and nothing on stdout — save the rule alone for
 /// `session-start`, so that a session is never left without it.
-pub fn run(cli: &crate::Cli, client: Option<&str>, event: Option<&str>, cells: &[String]) {
+pub fn run(
+    cli: &crate::Cli,
+    client: Option<&str>,
+    event: Option<&str>,
+    cells: &[String],
+    authenticated: bool,
+) {
     let event = match asked(client, event) {
         Ok(event) => event,
         Err(why) => {
@@ -75,6 +81,10 @@ pub fn run(cli: &crate::Cli, client: Option<&str>, event: Option<&str>, cells: &
     };
     let input = read.as_ref().map_err(String::as_str);
     let (context, wrong) = match event {
+        Event::SessionStart if !authenticated => (
+            Some(RULE.to_string()),
+            vec!["missing or invalid agent key".into()],
+        ),
         Event::SessionStart => {
             let (context, wrong) = session_start(&crate::root(cli), cells, input);
             (Some(context), wrong)

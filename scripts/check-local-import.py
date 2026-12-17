@@ -130,7 +130,22 @@ class Client:
 
 
 def args(actor, cells):
-    return ["--root", str(home / "db"), "mcp", "--actor", actor, "--cells", cells]
+    if not (home / "db/.agent-keys" / (actor + ".id")).exists():
+        cli("grants", "tool", "add", actor)
+        for cell in cells.split(","):
+            cli("grants", "concede", "--tool", actor, "--on", cell, "--actions", "read")
+    key = cli("agent-key", actor).strip()
+    return [
+        "--root",
+        str(home / "db"),
+        "mcp",
+        "--actor",
+        actor,
+        "--agent-key",
+        key,
+        "--cells",
+        cells,
+    ]
 
 
 pdf = Path("crates/engramma-docs/tests/ocr/misto.pdf").read_bytes()

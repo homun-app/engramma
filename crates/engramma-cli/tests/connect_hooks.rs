@@ -144,7 +144,7 @@ fn connect_writes_the_hooks_of_claude_code_after_its_entry() {
         json!([{
             "matcher": "startup|clear|compact",
             "hooks": [{"type": "command",
-                       "command": format!("{} hook claude-code session-start --cells default || true", bin()),
+                       "command": format!("{} hook claude-code session-start --cells default --agent-key '{}' || true", bin(),m.key("claude-code")),
                        "timeout": 10}]
         }])
     );
@@ -152,7 +152,7 @@ fn connect_writes_the_hooks_of_claude_code_after_its_entry() {
         hooks["UserPromptSubmit"],
         json!([{
             "hooks": [{"type": "command",
-                       "command": format!("{} hook claude-code user-prompt-submit --cells default || true", bin()),
+                       "command": format!("{} hook claude-code user-prompt-submit --cells default --agent-key '{}' || true", bin(),m.key("claude-code")),
                        "timeout": 5}]
         }])
     );
@@ -223,6 +223,8 @@ fn the_hooks_speak_of_the_same_memory_as_the_entry() {
             "default,lavoro",
             "--write",
             "default,lavoro",
+            "--agent-key",
+            &common::key_path(Path::new(root), "claude-code"),
             "--actor",
             "claude-code"
         ]
@@ -236,9 +238,10 @@ fn the_hooks_speak_of_the_same_memory_as_the_entry() {
         assert_eq!(
             command,
             format!(
-                "{} --root '{}' hook claude-code {word} --cells default,lavoro || true",
+                "{} --root '{}' hook claude-code {word} --cells default,lavoro --agent-key '{}' || true",
                 bin(),
-                root
+                root,
+                common::key_path(Path::new(root), "claude-code")
             ),
             "{event}"
         );

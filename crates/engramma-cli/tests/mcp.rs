@@ -96,6 +96,7 @@ fn spawn(root: &std::path::Path, cells: &str) -> Mcp {
         .args(["mcp", "--root"])
         .arg(root)
         .args(["--cells", cells])
+        .args(["--actor","reader"]).arg("--agent-key").arg(common::provision(root,"reader",cells,""))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -112,7 +113,8 @@ impl Mcp {
             .args(["mcp", "--root"])
             .arg(root)
             .args(["--cells", cells, "--write", cells, "--actor", actor])
-            .stdin(Stdio::piped())
+            .arg("--agent-key").arg(common::provision(root,actor,cells,cells))
+        .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -446,7 +448,7 @@ fn mcp_single_cell_is_the_default() {
 
     // An unfiltered search includes all readable cells.
     make_cell(&cells, "lavoro", "Ufficio traslocato a [[Torino]].");
-    let mut mcp = spawn(dir.path(), "famiglia,lavoro");
+    let mut mcp = spawn_identified(dir.path(), "famiglia,lavoro", "both");
     mcp.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0.0"}}}"#);
     let _ = mcp.read_response(1);
     mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
@@ -494,6 +496,7 @@ fn spawn_writing(root: &std::path::Path, cells: &str, write: &str, actor: &str) 
         .args(["--cells", cells])
         .args(["--write", write])
         .args(["--actor", actor])
+        .arg("--agent-key").arg(common::provision(root,actor,cells,write))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1172,6 +1175,7 @@ fn spawn_identified(root: &std::path::Path, cells: &str, actor: &str) -> Mcp {
         .args(["mcp", "--root"])
         .arg(root)
         .args(["--cells", cells, "--actor", actor])
+        .arg("--agent-key").arg(common::provision(root,actor,cells,""))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1299,21 +1303,15 @@ fn mcp_can_request_but_never_concede() {
     let dir = common::test_dir();
     let cells = cell_root(dir.path());
     make_cell(&cells, "famiglia", "Fabio parla inglese.");
-    // a server without an identity has nothing of its own and asks for nothing
+    let anonymous = Command::new(env!("CARGO_BIN_EXE_engramma"))
+        .arg("--root")
+        .arg(dir.path())
+        .args(["mcp", "--cells", "famiglia"])
+        .output()
+        .unwrap();
+    assert_eq!(anonymous.status.code(), Some(2));
     let mut mcp = spawn(dir.path(), "famiglia");
     init(&mut mcp, 1, "2025-06-18", false);
-    mcp.send(&grants_call(2).to_string());
-    let nobody = tool_payload(&mcp.read_response(2));
-    assert!(nobody["identity"].is_null(), "{nobody}");
-    mcp.send(&request_call(3, "famiglia", &["propose"], "").to_string());
-    let refused = mcp.read_response(3);
-    assert!(
-        refused["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("no identity"),
-        "{refused}"
-    );
     // the list of the tools: nothing that concedes
     mcp.send(r#"{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}"#);
     let list = mcp.read_response(4);
@@ -1382,15 +1380,9 @@ fn mcp_can_request_but_never_concede() {
     );
 }
 
-// v0.7.0 (DESIGN § 8.7, D2): the linking from the configuration. The first
-// start with `--actor <label>` links a tool under that label with the
-// initial set — `leggi` on `--cells`, `proponi` on `--write` — and never
-// more; the second start finds the same tool (no second identity). What
-// the person changed in between is what the tool holds: a revoked tool
-// reads nothing (its cell answers like one not exposed) and its proposal
-// answers NOT_GRANTED — the words say why.
+// The owner supplies a credential and grants. Reopening must never renew them.
 #[test]
-fn stdio_actor_links_from_config_once_and_the_judgment_follows() {
+fn stdio_owner_provisions_once_and_the_judgment_follows() {
     let cli = |root: &std::path::Path, args: &[&str]| -> serde_json::Value {
         let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
             .arg("--root")
@@ -1545,7 +1537,7 @@ fn stdio_actor_links_from_config_once_and_the_judgment_follows() {
 /// seen writes only a REQUEST: the tool receives nothing until a person
 /// grants it — and then the next start serves it.
 #[test]
-fn in_gestisci_the_first_start_asks_and_receives_nothing() {
+fn in_gestisci_the_owner_fixture_requests_and_receives_nothing() {
     let cli = |root: &std::path::Path, args: &[&str]| -> serde_json::Value {
         let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
             .arg("--root")

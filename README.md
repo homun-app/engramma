@@ -243,39 +243,19 @@ When there is no data root yet, it creates it, as `engramma init` would.
 Inside WSL it also reaches the apps installed on Windows, whose entry
 starts Engramma inside WSL ([docs/windows.md](docs/windows.md)).
 
-A real run, without a terminal (`--yes` answers the question):
-
-```console
-$ engramma connect --yes
-The data root ~/.engramma was not there: created it as `engramma init` does.
-Found 3 assistants on this computer:
-✓ Claude Desktop  ~/Library/Application Support/Claude/claude_desktop_config.json · restart Claude Desktop
-✓ Cursor          ~/.cursor/mcp.json
-✓ Gemini CLI      ~/.gemini/settings.json (backup: ~/.gemini/settings.json.bak)
-Connected 3 · 0 already up to date
-default takes proposals now (policy write: propose) — every proposal waits for you; `engramma policy set write=off` closes it.
-```
-
-**What a connected assistant may do.** Each client gets an identity of its
-own (`mcp:cursor`, `mcp:claude-code`, …) that may **read** the memory and
-**propose** notes — never write. A proposal waits for your decision; nothing
-it proposes reaches a search until you accept it.
-
-**The memory's policy.** A memory decides whether it takes proposals at
-all (`engramma policy show`). On a memory that `connect` creates, it opens
-proposals for you, as shown above. On a memory you already had, the policy
-stays yours: `connect` asks on a terminal, and with `--yes` it only says the
-command:
+With no terminal, `connect --yes` and `setup --yes` leave new requests
+for you to review in Permissions. To approve a new reader explicitly
+under the free preset, name both the client and the cells.
 
 ```sh
-engramma policy set write=propose      # take proposals (each waits for you)
-engramma policy set write=off          # refuse them
+engramma connect --client cursor --cells default --yes
 ```
 
-> **Installed `0.7.0-beta.4` or earlier?** There `connect` never opens
-> proposals, and the command it suggests (`policy set default
-> write=propose`) is wrong: run `engramma policy set write=propose` once,
-> or `engramma self update` and connect again.
+The managed preset still requires a separate approval. Use `--propose`
+to request proposals as well. The cell policy controls how proposals
+are processed. Use `engramma policy show` to check it. Agents can only
+add or update notes directly with the corresponding permissions and a
+dedicated connection. See [agent permissions](docs/mcp.md).
 
 **Decide what was proposed:**
 
@@ -300,8 +280,13 @@ client's entry and revokes what it held.
 name**:
 
 ```sh
-claude mcp add engramma -- /absolute/path/to/engramma mcp --cells default --write default --actor claude-code
+engramma grants tool add reader
+engramma grants profile consultation --tool reader --on default --apply
+engramma mcp --cells default --actor reader --agent-key "$(engramma agent-key reader)"
 ```
+
+Each local agent needs its own credential. Old entries without a key
+must be updated. See [local access and offline recovery](docs/mcp.md).
 
 Five read tools — `memory_search`, `memory_get`, `memory_neighbors`,
 `memory_tags`, `memory_timeline` — and, with `--write`, `memory_propose`.

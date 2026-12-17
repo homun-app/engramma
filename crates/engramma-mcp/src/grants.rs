@@ -86,20 +86,9 @@ pub struct Linked {
     pub acts: Vec<Act>,
 }
 
-/// v0.7.0.1: the linking from a CONFIGURATION, shared by the two roads that
-/// give a stdio tool its initial set — the server's first start with
-/// `--actor <label>` (`MemoryServer::link_from_config`) and `engramma
-/// connect`, which links the tool as it writes the client's entry. One
-/// function, so the two roads cannot drift: `leggi` on `cells`, `proponi`
-/// on `write`, and never more; in the preset «personale libero» a
-/// concession, in «gestisci i permessi» only a request (the tool receives
-/// nothing until a person grants it). A label already linked is the same
-/// tool: the registry finds it again under its key.
-///
-/// `note` is the concession's note, `asked` the request's. The caller
-/// decides WHETHER to call (the server does only at the first start: from
-/// then on the concessions are the person's business) and marks its judge
-/// dirty afterwards.
+/// Explicit owner provisioning helper for synthetic fixtures. A stdio
+/// server must never call this from launch arguments. Production connect
+/// prepares the identity and verifies the entry before committing rights.
 ///
 /// # Errors
 ///

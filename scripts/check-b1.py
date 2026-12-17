@@ -8,7 +8,9 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
+from shutil import copytree
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 cmd = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", str(binary)]
@@ -53,6 +55,8 @@ def cli(*args, body=""):
 
 
 def connect(*args):
+    if "--cells" not in args:
+        args = ("--cells", "default", *args)
     cli("connect", "--client", "cursor", "--yes", *args)
     config = json.loads((home / ".cursor/mcp.json").read_text())["mcpServers"][
         "engramma"
@@ -62,6 +66,20 @@ def connect(*args):
         and str(home / "db") in config["args"]
     )
     return config["args"]
+
+
+def refused(args):
+    response = sp.run(
+        cmd + args,
+        check=False,
+        env=env,
+        cwd=home,
+        input="",
+        text=True,
+        capture_output=True,
+        timeout=5,
+    )
+    assert response.returncode != 0 and not response.stdout, response
 
 
 class Client:
@@ -115,6 +133,144 @@ class Client:
 
 
 with archive():
+    args = connect("--cells", "default,docs")
+    db = home / "db"
+    key = args.index("--agent-key")
+    refused(args[:key] + args[key + 2 :])
+    refused(args[:key])
+    refused(args[:key] + ["--actor", "unknown"])
+    with Client(args) as c:
+        assert c.found("Quarzo432")
+        new = cli("agent-key", "cursor", "--rotate").strip()
+        assert "error" in c.call("search", query="Quarzo432")
+    refused(args)
+    args[key + 1] = new
+    with Client(args) as c:
+        assert c.found("Quarzo432")
+    print("OK anonymous, legacy, missing and rotated key")
+    cli(
+        "grants",
+        "profile",
+        "consultation",
+        "--tool",
+        "cursor",
+        "--on",
+        "default",
+        "--except",
+        "default=addonce",
+        "--apply",
+    )
+    direct = args + ["--direct"]
+    with Client(direct) as c:
+        assert "id" in json.loads(c.call("write", cell="default", body="Agente222"))
+    cli(
+        "grants",
+        "profile",
+        "consultation",
+        "--tool",
+        "cursor",
+        "--on",
+        "default",
+        "--except",
+        "default=addonce",
+        "--apply",
+    )
+    backup = home / "backup"
+    copytree(db, backup)
+    for name in (
+        "config.json",
+        "local-source-inbox.json",
+        "oauth.db",
+        "reviewers.yaml",
+        "devices.db",
+    ):
+        (backup / name).write_text("never copy")
+    with Client(direct) as c:
+        assert "id" in json.loads(c.call("write", cell="default", body="Dopo333"))
+    cli("grants", "revoke", "--tool", "cursor")
+
+    def files():
+        return {
+            p: sha256(p.read_bytes()).digest() for p in backup.rglob("*") if p.is_file()
+        }
+
+    before = files()
+    dest = home / "recovered"
+
+    def recover(*opts, fail=False):
+        result = sp.run(
+            cmd
+            + ["--json", "--root", str(dest), "recover-archive", str(backup), *opts],
+            check=False,
+            env=env,
+            cwd=home,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert (result.returncode != 0) == fail, result
+        if not fail:
+            return json.loads(result.stdout)
+
+    assert not recover()["restored"] and not dest.exists()
+    fake = backup / "grants.db-wal"
+    fake.touch()
+    recover("--apply", fail=True)
+    fake.unlink()
+    assert not dest.exists()
+    blob = next((backup / "blobs").iterdir())
+    blob.rename(home / "missing")
+    recover("--apply", fail=True)
+    assert not dest.exists() and not list(home.glob(".recover-*"))
+    (home / "missing").rename(blob)
+    assert recover("--apply")["restored"]
+    recover("--apply", fail=True)
+    assert before == files()
+    assert (dest / "device.key").read_bytes() != (backup / "device.key").read_bytes()
+    assert (dest / "blobs" / blob.name).read_bytes() == blob.read_bytes()
+    assert all(
+        not (dest / p).exists()
+        for p in (
+            ".agent-keys",
+            "oauth.db",
+            "config.json",
+            "local-source-inbox.json",
+            "reviewers.yaml",
+            "devices.db",
+        )
+    )
+    db.rename(home / "live")
+    dest.rename(db)
+    refused(args)
+    args[key + 1] = cli("agent-key", "cursor").strip()
+    with Client(args + ["--direct"]) as c:
+        assert "error" in c.call("write", cell="default", body="No456")
+        assert "error" in c.call("search", cell="docs", query="Ginepro713")
+        assert "error" in c.call("search", cell="default", query="Agente222")
+    assert "Agente222" in cli("search", "Agente222")
+    assert "Dopo333" not in cli("search", "Dopo333", "--json").split('"hits"')[-1]
+    assert json.loads(cli("grants", "list", "--json"))["preset"] == "gestisci"
+    for cell in ["default", "docs"]:
+        cli("--cell", cell, "verify")
+    cli(
+        "grants",
+        "profile",
+        "consultation",
+        "--tool",
+        "cursor",
+        "--on",
+        "docs",
+        "--except",
+        "docs=consultation",
+        "--apply",
+    )
+    with Client(args) as c:
+        assert c.found("Ginepro713") and not c.found("Agente222")
+    print(
+        "OK offline recovery, signed history, original, old grant and credential denied, explicit docs only"
+    )
+
+with archive():
     args = connect() + ["--direct"]
 
     def mode(option):
@@ -139,7 +295,6 @@ with archive():
 
     # Restore a single cell, keeping the root ledger. A full rollback of
     # every local copy is a distinct trust boundary, exercised separately.
-    from shutil import copytree
 
     mode("addonce")
     copytree(home / "db/cells", home / "before")
@@ -179,6 +334,8 @@ with archive():
     cli("grants", "tool", "add", "claude-code")
     other = args.copy()
     other[other.index("--actor") + 1] = "claude-code"
+    refused(other)
+    other[other.index("--agent-key") + 1] = cli("agent-key", "claude-code").strip()
     mode("readonce")
     cli(
         "grants",
@@ -326,8 +483,10 @@ with archive():
         mode("addonce")
         other = args.copy()
         other[other.index("--actor") + 1] = "second-bot"
-        with Client(other[:-1]) as bot:
-            assert bot.found("Quarzo432") is False
+        refused(other[:-1])
+        refused(other)
+        cli("grants", "tool", "add", "second-bot")
+        other[other.index("--agent-key") + 1] = cli("agent-key", "second-bot").strip()
         with Client(other) as bot:
             assert "error" in save(bot, "No123")
         with Client(args) as rival, ThreadPoolExecutor(max_workers=2) as pool:
@@ -423,7 +582,7 @@ with archive():
         timeout=10,
     )
     assert p.returncode != 0
-    with Client(
+    refused(
         [
             "--root",
             str(home / "db"),
@@ -433,8 +592,14 @@ with archive():
             "--cells",
             "default",
         ]
-    ) as c:
-        assert "error" in c.call("search", cell="default", query="Quarzo432")
+    )
+    assert "read" not in [
+        a["action"]
+        for a in json.loads(
+            cli("--json", "grants", "explain", "mcp:claude-code", "default")
+        )["answers"]
+        if a["allowed"]
+    ]
     print("OK failed client, no access on stdio restart")
 with archive():
     for i in range(30):
@@ -545,7 +710,7 @@ with archive():
         assert "origin_added" in deliver(c, "later.pdf", "r3")
         cli("disconnect", "cursor")
         permit()
-        assert "access_denied" == deliver(c, "later.pdf", "r4")
+        assert "error" in deliver(c, "later.pdf", "r4")
     print("OK one attempt, receipt, permanent source, new file and disconnect")
 
 # Solo loopback, nessuna chiave o modello reale.

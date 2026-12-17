@@ -53,7 +53,15 @@ fn disconnect_removes_the_entry_and_revokes() {
         "{\n  \"mcpServers\": {\n    \"other\": { \"command\": \"x\", \"args\": [] }\n  }\n}\n",
     )
     .unwrap(/* t */);
-    m.ok(&["connect", "--yes", "--propose"]);
+    m.ok(&[
+        "connect",
+        "--yes",
+        "--propose",
+        "--client",
+        "cursor,claude-code",
+        "--cells",
+        "default",
+    ]);
     assert!(allowed(&explain(&m, "claude-code"), "read"));
     assert!(allowed(&explain(&m, "cursor"), "propose"));
 

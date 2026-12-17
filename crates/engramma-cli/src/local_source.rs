@@ -166,13 +166,19 @@ struct Adapter {
     id: String,
     path: PathBuf,
 }
-pub fn run(root: PathBuf, id: &str, cells: &[String], actor: Option<&str>) -> Result<(), CliError> {
+pub fn run(
+    root: PathBuf,
+    id: &str,
+    cells: &[String],
+    actor: Option<&str>,
+    key: &Path,
+) -> Result<(), CliError> {
     let adapter = Adapter {
         path: config(&root, id)?,
         root: root.clone(),
         id: id.to_owned(),
     };
-    engramma_mcp::run_with_import(root, cells, &[], actor, Some(Arc::new(adapter)))
+    engramma_mcp::run_with_import(root, cells, &[], actor, key, Some(Arc::new(adapter)))
         .map_err(|_| CliError::internal("cannot start local importer"))
 }
 

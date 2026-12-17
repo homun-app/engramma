@@ -358,7 +358,20 @@ old model retires and its vectors are deleted, in one transaction).
 `add` and `import` run the pass automatically (`--no-embed` skips it: the
 notes stay pending).
 
-### `mcp --cells a,b [--write a] [--actor name]`
+### `recover-archive BACKUP [--apply]`
+
+Specify a new destination with `--root`. Preview first. Use a trusted,
+stopped backup. Applying verifies the staged data and suspends previous
+access. The optional terminal review can grant selected permanent reads.
+See [offline recovery](mcp.md#recuperare-una-copia-offline) for limits.
+
+### `agent-key LABEL [--rotate]`
+
+Print the private launch file path for an existing local agent. Rotation
+invalidates previous launchers and subsequent calls from open sessions.
+No permissions are granted.
+
+### `mcp --cells a,b [--write a] --actor name --agent-key FILE`
 Starts the read-only MCP server on stdio (the HTTP transport is a v0.5.2
 flag of the same command, see below). Without `--cells` it refuses to
 start (no cell would be exposed). `memory_search` joins the vector branch
@@ -670,23 +683,10 @@ delle concessioni avrebbe rifiutato come mano di agente in `confirm` e
 `policy set`); la vista markdown scrive `user@vault`, la condivisione in
 sync `user@sync`. Le operazioni di prima restano come erano.
 
-**L'MCP.** `engramma mcp --actor <etichetta> --write <cella>` collega lo
-strumento al **primo avvio** (v0.7.0, D2): `read` su `--cells`,
-`propose` su `--write`, e mai di più; al secondo avvio lo ritrova, e ciò
-che una persona ha cambiato con `grants` è ciò che lo strumento ha. Nel
-preset «gestisci i permessi» il primo avvio scrive solo una **richiesta**:
-lo strumento non riceve nulla finché `grants answer` non la concede.
-`engramma oauth approve` è anche il collegamento (ogni grant ha il suo
-strumento e la sua concessione: `read` sulle celle, `propose` con
-l'ambito, fino alla scadenza del grant); `oauth revoke` toglie le
-concessioni dello strumento. Un server stdio **senza** `--actor` non ha
-identità da giudicare ed espone le sue celle come prima — ma solo nel
-«personale libero» (tappa 3): nel «gestisci i permessi» non parte, con
-un errore d'uso che dice di dargli un'identità. `--actor` **senza**
-`--write` è lecito (tappa 3): è un'identità per le letture e per i due
-strumenti delle concessioni dell'MCP (`memory_grants`, le proprie, e
-`memory_request_grant`, la richiesta che finisce in `grants queue`). Mai
-uno strumento dell'MCP che concede.
+**MCP.** Stdio richiede nome e credenziale anche nel preset libero.
+Il primo avvio non modifica il registro. HTTP usa la concessione OAuth
+e il client associato. Gli strumenti MCP possono chiedere nuovi diritti,
+la decisione spetta al proprietario.
 
 **Un attore che sembra una persona e non lo è** (`user:gaia`, tappa 3):
 la classe umana è `user`, `<qualcosa>:user`, `user@<qualcosa>`; `user:x`
@@ -697,7 +697,9 @@ forme nel messaggio. Le operazioni di prima restano come erano.
 
 ### `engramma connect [--client a,b] [--cells c,d] [--propose] [--hooks] [--yes] [--dry-run] [--status]`
 
-A new managed connection reads only default unless you name other cells.
+A new entry lists default unless you name other cells. With `--yes`,
+specify both `--client` and `--cells` to approve access in the free
+preset. Otherwise new entries request access and await review.
 Include document cells explicitly. Use --propose for proposals on memory
 cells. Existing cell policies still apply. The selected client might send
 data to remote models. A new identity starts without access until the client
@@ -739,7 +741,7 @@ See [local stdio writes](mcp.md) for the separate connection flags.
 | `opencode` | `opencode` in the `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
 
 The entry is
-`<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --actor <id>`:
+`<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --agent-key <file> --actor <id>`:
 the binary is this one, canonical and absolute. `--root` is there when the
 root is not the default one (`--root` or `ENGRAMMA_ROOT`): a client does
 not inherit this shell's variables.
@@ -912,7 +914,7 @@ without a terminal (the plan: `result` is `planned`):
       "before": null,
       "after": { "command": "/home/you/.cargo/bin/engramma",
                  "args": ["mcp", "--cells", "default", "--write", "default",
-                          "--actor", "cursor"] },
+                          "--agent-key", "/private/path/to/key", "--actor", "cursor"] },
       "identity": "mcp:cursor", "grants": { "default": ["read", "propose"] },
       "asked": [], "restart": false, "error": null, "by_hand": null } ] }
 ```

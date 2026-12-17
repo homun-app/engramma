@@ -120,6 +120,7 @@ pub fn prepare(
     client: &str,
     wanted: &Wanted,
     previous: &[String],
+    explicit: bool,
 ) -> Result<Pending, CliError> {
     let actor = format!("mcp:{client}");
     let mut reg = grants
@@ -132,7 +133,7 @@ pub fn prepare(
             .tools()
             .map_err(CliError::from_registry)?
             .iter()
-            .any(|t| t.id == binding.tool && t.client.is_none() && t.source != "oauth")
+            .any(|t| t.id == binding.tool && t.client.is_none() && t.source == "stdio")
     {
         return Err(CliError::usage("identity belongs to a different client"));
     }
@@ -171,7 +172,7 @@ pub fn prepare(
             if write.contains(cell) {
                 actions.push(Action::Proponi);
             }
-            changes.push(if set.is_libero_at(now) {
+            changes.push(if explicit && set.is_libero_at(now) {
                 ActBody::Concedi {
                     subject: key.id.clone(),
                     cell: Some(cell.clone()),

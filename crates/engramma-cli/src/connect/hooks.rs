@@ -83,6 +83,9 @@ pub fn command(wanted: &Wanted, event: &Event) -> String {
             .into_iter()
             .chain(std::iter::once(wanted.cells.join(","))),
     );
+    if let Some(key) = wanted.key_path(CLIENT) {
+        words.extend(["--agent-key".into(), shell_word(key.as_os_str())]);
+    }
     format!("{} || true", words.join(" "))
 }
 

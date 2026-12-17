@@ -669,10 +669,50 @@ pub(crate) fn assistants(
                 .and_then(|e| e.value_of("--cells"))
                 .map(|v| list(&[v]))
                 .unwrap_or_default();
-            Some((g, identity::prepare(g, s.client.id, wanted, &previous)?))
+            // Unattended discovery is not consent for a default cell.
+            let explicit = interactive
+                || matches!(&cli.command,crate::Command::Connect{cells,..} if !named.is_empty() && !cells.is_empty());
+            let existing_key = wanted.key_path(s.client.id);
+            let same_launcher = existing_key.as_ref().is_some_and(|k| {
+                s.current
+                    .entry()
+                    .and_then(|e| e.value_of("--agent-key"))
+                    .as_deref()
+                    == k.to_str()
+            });
+            if !explicit && !same_launcher {
+                let reg = g
+                    .registry
+                    .lock()
+                    .map_err(|_| CliError::internal("registry locked"))?;
+                let set = reg.set().map_err(CliError::from_registry)?;
+                if let Some(binding) = set.tool_of(&format!("mcp:{}", s.client.id), u64::MAX)
+                    && set.grants.iter().any(|grant| {
+                        grant.subject.wire() == binding.tool
+                            && grant.segments.iter().any(|s| {
+                                s.end
+                                    .is_none_or(|end| end > set.last_ms.unwrap_or_default())
+                            })
+                    })
+                {
+                    return Err(CliError::usage(format!(
+                        "Review existing permissions for {}. Run connect with explicit --client and --cells to replace its launcher.",
+                        s.client.id
+                    )));
+                }
+            }
+            let pending = identity::prepare(g, s.client.id, wanted, &previous, explicit)?;
+            let reg = g
+                .registry
+                .lock()
+                .map_err(|_| CliError::internal("registry locked"))?;
+            engramma_mcp::credential::issue(&root, s.client.id, &reg)
+                .map_err(|e| CliError::internal(e.to_string()))?;
+            Some((g, pending))
         } else {
             None
         };
+        let action = s.action(wanted);
         let outcome = if action == Action::UpToDate {
             Outcome::UpToDate
         } else if !chosen.contains(&i) {
@@ -699,6 +739,9 @@ pub(crate) fn assistants(
                 },
             }
         };
+        if selected {
+            report.rows[i].after = wanted.entry_for(s.client.id);
+        }
         report.rows[i].selected = selected;
         report.rows[i].outcome = outcome;
         if let Some((g, pending)) = pending
@@ -1236,6 +1279,9 @@ fn status_of(
             if let Some(holds) = &holds {
                 words.push(identity::summary(holds));
             }
+            if entry.is_some_and(|e| e.value_of("--agent-key").is_none()) {
+                words.push("no agent key · review permissions and run connect again".to_string());
+            }
             if let Some(gone) = &gone {
                 words.push(format!(
                     "binary gone: {gone} — run `engramma connect --client {}`",
@@ -1389,7 +1435,10 @@ pub fn disconnect_into(
     // the concessions die all the same: an entry that stays must not work
     let revoked = if root.join("grants.db").exists() {
         let grants = open_grants(&root)?;
-        Some(identity::revoke(&grants, c.id)?)
+        let revoked = identity::revoke(&grants, c.id)?;
+        engramma_mcp::credential::revoke(&root, c.id)
+            .map_err(|e| CliError::internal(e.to_string()))?;
+        Some(revoked)
     } else {
         None
     };

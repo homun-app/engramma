@@ -3,6 +3,62 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## B1.5 · Recupero guidato offline e identità locali · 17 dicembre 2026
+
+Approvati recupero guidato offline, primo avvio senza diritti impliciti e
+credenziale per agente. Su c586181 riprodotti ritorno della lettura
+revocata, lettura anonima e lettura con un nuovo nome nel preset libero.
+
+**Prova**. Da una copia fidata e chiusa eseguire
+`engramma --root ./nuova recover-archive ./copia`. Rivedere le celle e
+ripetere con `--apply`. La destinazione deve essere nuova. Procedura e
+migrazione in [docs/mcp.md](docs/mcp.md). Il recupero copia il registro
+storico, usa un nuovo dispositivo, revoca i diritti anche globali e chiude
+le richieste prima di copiare le celle. Controlla la catena del registro,
+le celle e gli originali referenziati prima di rinominare la directory.
+Configurazione, credenziali di lancio, token OAuth, cartelle, abbinamenti
+e consensi alle uscite restano esclusi. La radice originale va conservata.
+
+A recupero concluso, un'unica scelta facoltativa nel terminale propone
+letture continuative per agente e cella. Nessuna preselezione, mai scritture
+o usi singoli automatici. Conferma legata allo stato del registro.
+Senza terminale o con JSON rimane tutto sospeso. Gli altri diritti si
+configurano in Permessi. Nessun collegamento viene attivato dal recupero.
+
+Ogni processo stdio richiede nome e file di avvio privato. Verifica
+all'avvio e per ogni chiamata, compresi PDF e scrittura diretta. Un hook
+senza credenziale valida omette l'indice. Rotazione e disconnessione
+invalidano le chiamate successive. Le vecchie voci vanno aggiornate.
+Un nuovo collegamento non interattivo nel preset libero deve specificare
+client e celle per autorizzare. La scoperta automatica e il preset gestito
+lasciano richieste. I bot con una voce in comune restano un unico agente.
+
+**Limiti**. La sostituzione manuale di tutti i file può ancora annullare
+revoche e consumi. Nessun isolamento da programmi con accesso alla CLI o
+ai file del proprietario. Usare backup integri e fermi, senza file SQLite
+di transazione residui. La verifica non autentica un backup ostile.
+Un arresto forzato può lasciare una cartella privata .recover-* da
+verificare separatamente. Nessuna ripresa della replica collaudata.
+Nessuna nuova schermata grafica, prova Linux, memoria fisicamente ridotta,
+versioni miste o client reali. Nessuna dipendenza aggiunta.
+
+### Verifiche precommit
+
+Mac M4 24 GiB, dev offline 4 job. 172 test CLI di integrazione (uno di
+latenza ignorato), 39 unitari connect, 36 MCP. Compresi selezione e rinvio
+in pseudo-terminale, migrazione OAuth, HTTP simulato, setup, hook e
+configurazioni WSL simulate. Rustfmt e Ruff mirati. [check-b1](scripts/check-b1.py)
+19,80 s, CPU 6,98 + 2,08 s, RSS 53,0 MiB. Chiavi scambiate e ruotate,
+ripristino precedente a consumo e revoca, vecchia chiave negata anche
+allo stesso percorso, ricerca proprietario, storico e originale, sola
+lettura docs riconfermata, errori su WAL, originale assente e destinazione
+occupata. Zero POST senza assenso e dopo revoca, controllo positivo su
+loopback. [Import PDF](scripts/check-local-import.py) 4,01 s, CPU 1,89 +
+0,57 s, RSS 60,4 MiB. Prova separata con 64 descrittori e 22 celle
+sintetiche, 7.057.478 byte. Interruzione durante la copia senza destinazione
+finale e con hash sorgenti invariati. Due recuperi in 0,366 e 0,370 s.
+RSS massima della prova 42,0 MiB. Misure time -l non aggregate.
+
 ## B1.4 · Identità e primo avvio · 17 dicembre 2026
 
 **Il ripristino integrale resta aperto.** Con una copia sintetica anteriore

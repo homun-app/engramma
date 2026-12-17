@@ -225,7 +225,10 @@ fn stdio_cannot_adopt_an_oauth_identity() {
             grants.signer.as_ref(),
         )
         .unwrap();
-    assert!(engramma_mcp::MemoryServer::open(root, &[], &[], Some("cursor")).is_err());
+    assert!(
+        engramma_mcp::MemoryServer::open(root, &[], &[], Some("cursor"), &root.join("missing.key"))
+            .is_err()
+    );
 }
 
 #[test]
@@ -234,7 +237,14 @@ fn failed_start_does_not_authorize_a_future_cell() {
     let root = dir.path();
     let grants = Grants::open(root).unwrap();
     assert!(
-        engramma_mcp::MemoryServer::open(root, &["missing".into()], &[], Some("cursor")).is_err()
+        engramma_mcp::MemoryServer::open(
+            root,
+            &["missing".into()],
+            &[],
+            Some("cursor"),
+            &root.join("missing.key")
+        )
+        .is_err()
     );
     assert!(grants.registry.lock().unwrap().tools().unwrap().is_empty());
 }

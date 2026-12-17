@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Local access and recovery (B1.5)
+
+- **Breaking for existing stdio launchers.** Each agent needs a local
+  credential. Review permissions and update entries through `connect` or
+  `agent-key`. Anonymous and label-only launches no longer start.
+  Unattended discovery requests permission. See [migration](docs/mcp.md).
+- `recover-archive` restores a stopped backup into a new location with
+  access suspended. Optional terminal review can grant selected reads.
+  A manual rollback of all files can still restore older permissions.
+
 ### Added
 
 - Single-use local search or lookup, separate grants for adding notes,

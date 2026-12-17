@@ -18,6 +18,7 @@
 //! that has the user's shell can run `engramma proposals accept` — who has
 //! your shell is you, and that boundary is declared in the DESIGN.
 
+pub mod credential;
 pub mod grants;
 pub mod http;
 pub mod local;
@@ -58,6 +59,7 @@ use engramma_core::{Cell, CellError, CellKind, Confidence, ModelState, Status};
 /// An open, exposed cell.
 #[derive(Clone)]
 pub struct MemoryServer {
+    session: Option<credential::Session>,
     importer: Option<Arc<dyn local::Importer>>,
     tool_router: ToolRouter<Self>,
     cells: HashMap<String, Cell>,
@@ -279,51 +281,32 @@ fn not_writable(cell: &str, writable: &[String]) -> McpError {
     )
 }
 
+fn authenticate(
+    root: &Path,
+    actor: Option<&str>,
+    key: &Path,
+) -> anyhow::Result<credential::Session> {
+    let label = actor.ok_or_else(|| anyhow::anyhow!("missing --actor"))?;
+    anyhow::ensure!(root.join("grants.db").is_file(), "agent not provisioned");
+    let reg = engramma_core::GrantRegistry::open(root).map_err(|e| anyhow::anyhow!("{e}"))?;
+    credential::Session::authenticate(root, label, key, &reg)
+}
+
 impl MemoryServer {
-    /// Open the cells that will be exposed (fails if one is missing).
-    /// `write` names the cells that also accept proposals; `actor` is
-    /// REQUIRED when any cell is writable.
-    ///
-    /// # Errors
-    /// [`anyhow::Error`] when a cell cannot be opened or the write surface
-    /// is inconsistent.
+    /// Stdio never provisions a tool or grants rights.
     pub fn open(
         root: &Path,
         names: &[String],
         write: &[String],
         actor: Option<&str>,
+        key: &Path,
     ) -> anyhow::Result<Self> {
-        let Some(actor) = actor else {
-            if !write.is_empty() {
-                return Err(anyhow::anyhow!(
-                    "`--write` needs `--actor <name>`: proposals must be attributable"
-                ));
-            }
-            let grants = grants::Grants::open(root)?;
-            // v0.7.0 (tappa 3): a server without an identity is the owner's
-            // configuration — under «gestisci i permessi» that is not a
-            // door: every tool holds only what the list says, and one that
-            // is not on the list cannot read
-            let libero = grants
-                .registry
-                .lock()
-                .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?
-                .set()
-                .map_err(|e| anyhow::anyhow!("{e}"))?
-                .is_libero_at(now_ms());
-            if !libero {
-                return Err(anyhow::anyhow!(
-                    "this server has no identity: under «gestisci i permessi» every tool \
-                     holds only what the list says — give it one (`--actor <label>`), or \
-                     link it by hand (`engramma grants tool add <label>`)"
-                ));
-            }
-            let cells = Self::open_cells(root, names, &grants)?;
-            return Self::open_readonly(Some(root), cells, grants, None);
-        };
-        let mut server = Self::open_with_write(root, names, write, Some(actor))?;
-        // the one writing tool rides the same router the macros built
-        server.tool_router.add_route(propose_route());
+        let session = authenticate(root, actor, key)?;
+        let mut server = Self::open_with_write(root, names, write, actor)?;
+        server.session = Some(session);
+        if !write.is_empty() {
+            server.tool_router.add_route(propose_route());
+        }
         Ok(server)
     }
 
@@ -344,51 +327,6 @@ impl MemoryServer {
             cells.insert(name.clone(), cell);
         }
         Ok(cells)
-    }
-
-    /// v0.7.0 (D2): the linking from the configuration. The first start
-    /// with `--actor <label>` links a tool under that label with the
-    /// initial set — `leggi` on `--cells`, `proponi` on `--write` — in the
-    /// preset «personale libero»; in «gestisci i permessi» it writes only a
-    /// request, and the tool receives nothing until a person grants it. A
-    /// label already linked is the same tool: its concessions are the
-    /// person's business now.
-    fn link_from_config(
-        grants: &grants::Grants,
-        names: &[String],
-        write: &[String],
-        label: &str,
-    ) -> anyhow::Result<()> {
-        if !engramma_core::grants::is_label(label) {
-            return Err(anyhow::anyhow!(
-                "`--actor {label}`: a label is lowercase letters, digits and `-` (1–32)"
-            ));
-        }
-        let mut reg = grants
-            .registry
-            .lock()
-            .map_err(|_| anyhow::anyhow!("grants lock poisoned"))?;
-        let actor = format!("{}{label}", engramma_core::grants::MCP_PREFIX);
-        if reg
-            .has_local_actor(&actor)
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-        {
-            return Ok(());
-        }
-        grants::link_stdio_tool(
-            &mut reg,
-            grants.signer.as_ref(),
-            label,
-            names,
-            write,
-            &format!("linked from the configuration (`--actor {label}`): the initial set"),
-            &format!(
-                "asked at the linking (`--actor {label}`): the preset grants nothing implicitly"
-            ),
-        )?;
-        drop(reg);
-        grants.handle.mark_dirty();
-        Ok(())
     }
 
     /// The write surface without a static actor — the HTTP mode (v0.5.2):
@@ -455,10 +393,6 @@ impl MemoryServer {
                 ));
             }
         }
-        // A missing cell or inconsistent write list must leave no grants.
-        if let Some(label) = actor {
-            Self::link_from_config(&grants, names, write, label)?;
-        }
         let identity = actor.map(|a| format!("{}{a}", engramma_core::grants::MCP_PREFIX));
         if write.is_empty() {
             return Self::open_readonly(Some(root), cells, grants, identity);
@@ -505,6 +439,7 @@ impl MemoryServer {
         tool_router.add_route(grants_route());
         tool_router.add_route(request_grant_route());
         Ok(Self {
+            session: None,
             importer: None,
             tool_router,
             cells,
@@ -519,7 +454,12 @@ impl MemoryServer {
 
     fn accepts_grant(&self, grant: Option<&RequestGrant>) -> bool {
         match (self.http, grant) {
-            (false, None) => true,
+            (false, None) => self.session.as_ref().is_some_and(|session| {
+                self.grants
+                    .registry
+                    .lock()
+                    .is_ok_and(|reg| session.valid(&reg))
+            }),
             (true, Some(g)) => self.grants.registry.lock().is_ok_and(|reg| {
                 reg.matches_oauth(&g.label, &g.client_id, &g.id)
                     .unwrap_or(false)
@@ -2548,8 +2488,9 @@ pub fn run(
     cells: &[String],
     write: &[String],
     actor: Option<&str>,
+    key: &Path,
 ) -> anyhow::Result<()> {
-    run_with_import(root, cells, write, actor, None)
+    run_with_import(root, cells, write, actor, key, None)
 }
 
 /// Optional stdio-only importer. Requires a pre-linked actor, never grants
@@ -2559,9 +2500,10 @@ pub fn run_with_import(
     cells: &[String],
     write: &[String],
     actor: Option<&str>,
+    key: &Path,
     importer: Option<Arc<dyn local::Importer>>,
 ) -> anyhow::Result<()> {
-    run_local(root, cells, write, actor, importer, false)
+    run_local(root, cells, write, actor, key, importer, false)
 }
 
 /// Dedicated local stdio surface. Does not grant rights or link tools.
@@ -2569,14 +2511,16 @@ pub fn run_direct(
     root: std::path::PathBuf,
     cells: &[String],
     actor: Option<&str>,
+    key: &Path,
 ) -> anyhow::Result<()> {
-    run_local(root, cells, &[], actor, None, true)
+    run_local(root, cells, &[], actor, key, None, true)
 }
 fn run_local(
     root: std::path::PathBuf,
     cells: &[String],
     write: &[String],
     actor: Option<&str>,
+    key: &Path,
     importer: Option<Arc<dyn local::Importer>>,
     direct: bool,
 ) -> anyhow::Result<()> {
@@ -2586,6 +2530,7 @@ fn run_local(
         .map_err(|e| anyhow::anyhow!("tokio: {e}"))?;
     rt.block_on(async move {
         let server = if direct || importer.is_some() {
+            let session = authenticate(&root, actor, key)?;
             let label = actor
                 .filter(|a| *a != "user" && engramma_core::grants::is_label(a))
                 .ok_or_else(|| anyhow::anyhow!("import requires an actor"))?;
@@ -2600,6 +2545,7 @@ fn run_local(
             }
             let mut server =
                 MemoryServer::open_readonly(None, opened, grants, Some(format!("mcp:{label}")))?;
+            server.session = Some(session);
             if direct {
                 server.tool_router.add_route(local::direct_route());
                 server.tool_router.add_route(local::trash_route());
@@ -2612,7 +2558,7 @@ fn run_local(
             }
             server
         } else {
-            MemoryServer::open(&root, cells, write, actor)?
+            MemoryServer::open(&root, cells, write, actor, key)?
         };
         let running = serve_server(server, (tokio::io::stdin(), tokio::io::stdout())).await?;
         let _quit_reason = running.waiting().await?;

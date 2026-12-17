@@ -8,27 +8,65 @@ fatto. La proposta finisce in una coda che la ricerca
 non vede, finché non la decidi tu (o un revisore che hai configurato
 tu).
 
-### Collaudo B1 e copie di sicurezza
+### B1.5 · Accesso locale e recupero
 
-Usa nomi distinti per strumenti locali e client OAuth. Anche dopo revoca
-il nome resta associato al client originario. Per due bot locali il solo
-`--actor` non prova chi sta eseguendo il comando. Nel preset libero
-anche un avvio manuale con un nome nuovo può ottenere lettura, e senza
-nome si può leggere come proprietario.
+Per ogni agente scegli un nome distinto. Un lancio manuale richiede sia
+`--actor` sia il file indicato da `--agent-key`. Il proprietario può
+creare uno strumento con `grants tool add lettore`, assegnargli un profilo
+in Permessi e ottenere il percorso con `agent-key lettore`. Per due bot
+della stessa applicazione configura due processi con nomi e file diversi.
+Chi condivide la stessa voce condivide anche i permessi.
 
-Una copia integrale può riattivare permessi e consensi già revocati o
-consumati. Conserva anche il registro e `.single-use`. Tieni la copia
-isolata dai client, dai servizi e dalla rete. Evita di sostituire la radice
-in uso o cancellare il registro. La revisione sicura dell'intera copia
-prima della riapertura è ancora in progettazione.
+`connect` prepara il file nella cartella privata `.agent-keys`. Per le
+vecchie configurazioni ricontrolla i diritti e ripeti il collegamento
+indicando esplicitamente client e celle. `setup --yes` e la scoperta
+automatica con `connect --yes` lasciano richieste in Permessi. Nel preset
+libero l'avvio non interattivo può autorizzare una nuova voce soltanto con
+`--client` e `--cells` espliciti. Nel gestito serve una decisione sulla
+richiesta. Il solo avvio del server non assegna alcun diritto.
+
+Il comando `agent-key lettore --rotate` invalida la vecchia voce anche
+per le chiamate successive delle sessioni aperte. Aggiorna la configurazione
+con il nuovo percorso. Proteggi anche le configurazioni e le copie di
+sicurezza. Chi ha accesso autonomo ai file o alla CLI del proprietario può
+usarne i poteri. La credenziale non isola programmi dello stesso utente.
+
+### Recuperare una copia offline
+
+Usa una copia fidata a programmi chiusi, con registro e originali integri.
+Scegli una nuova cartella in una directory esistente, fuori dalla copia.
+
+```sh
+engramma --root ./recuperata recover-archive ./copia
+engramma --root ./recuperata recover-archive ./copia --apply
+```
+
+Il primo comando elenca le celle senza scrivere. Il secondo verifica il
+registro, sospende permessi e richieste, controlla celle e originali e rende
+disponibile la cartella solo alla fine. Se il programma rileva file SQLite
+temporanei, riparti da una copia coerente a programmi chiusi. Non rimuovere
+manualmente i file WAL. Servono spazio per i dati e una versione compatibile.
+
+In terminale puoi selezionare con Spazio le letture continuative da
+concedere di nuovo e confermare con Invio. L'elenco deriva dalla copia e
+può precedere una revoca. Nessuna voce è preselezionata. Invio senza
+selezione, l'uso senza terminale e `--json` mantengono gli accessi sospesi.
+Per gli altri diritti usa Permessi nella nuova memoria. I vecchi file di
+avvio, token, dispositivi abbinati, sorgenti e impostazioni dei servizi
+restano fuori dal recupero. Occorre un nuovo file di avvio anche per
+una lettura riconfermata. I dati locali sono già disponibili.
+
+La sostituzione manuale dell'intera radice con una copia precedente
+può ancora riattivare permessi e usi consumati. Non usare questa procedura
+per riprendere la replica. Conserva l'originale separatamente.
 
 | | stdio | HTTP (v0.5.2) |
 |---|---|---|
 | chi si collega | client locali (Claude Desktop, Claude Code) | client remoti (ChatGPT, claude.ai, app), via tunnel |
-| comando | `engramma mcp --cells a [--write a] [--actor x]` | `engramma mcp --cells a --http 127.0.0.1:8787 --public-url https://… [--write a]` |
+| comando | `engramma mcp --cells a [--write a] --actor x --agent-key FILE` | `engramma mcp --cells a --http 127.0.0.1:8787 --public-url https://… [--write a]` |
 | chi è il proponente | `--actor` dalla riga di comando | l'etichetta del grant (`mcp:<etichetta>`, scelta con `engramma oauth approve`) |
 | accesso | chi ha la tua shell è te | solo con un token OAuth approvato da te, per grant |
-| celle visibili | `--cells` | `--cells` ∩ grant (il token vede solo le sue) |
+| celle visibili | `--cells` e diritti effettivi | `--cells` ∩ grant (il token vede solo le sue) |
 | strumenti extra | — | `search`/`fetch` con `--compat chatgpt` |
 
 ## Permessi locali B1.3
@@ -70,7 +108,7 @@ Le nuove azioni firmate richiedono software aggiornato. Evita versioni miste.
 In un archivio sintetico con uno strumento locale già registrato, scegli
 Autonomo in Permessi oppure personalizza una cella di note. La voce
 ordinaria resta invariata. Per il collaudo usa un processo stdio dedicato
-con `mcp --actor prova --cells default --direct`. L’opzione esclude HTTP,
+con `mcp --actor prova --agent-key FILE --cells default --direct`. L’opzione esclude HTTP,
 `--write` e `--import-source`. Le vecchie concessioni generiche di scrittura
 da sole non attivano questa funzione.
 
@@ -105,7 +143,7 @@ Esempio per il proprietario nell'archivio isolato, con `ROOT` e `CONSEGNE` impos
 
 ```sh
 engramma --root "$ROOT" local-source allow consegne mittente fatture "$CONSEGNE" --approve-indexing
-engramma --root "$ROOT" mcp --cells fatture --actor mittente --import-source consegne
+engramma --root "$ROOT" mcp --cells fatture --actor mittente --agent-key "$(engramma --root "$ROOT" agent-key mittente)" --import-source consegne
 ```
 
 Per un solo tentativo aggiungi `--once marzo.pdf` al primo comando. L’apertura del file consuma il permesso anche se poi l’importazione fallisce. La stessa ricevuta resta recuperabile.
@@ -129,7 +167,7 @@ La prima revoca blocca nuovi import e recupero ricevute. La seconda toglie al le
 ## 1. Sola lettura
 
 ```
-engramma mcp --cells famiglia,preferenze
+engramma mcp --cells famiglia,preferenze --actor lettore --agent-key "$(engramma agent-key lettore)"
 ```
 
 Cinque strumenti leggono: `memory_search`, `memory_get`,
@@ -138,13 +176,8 @@ più (v0.7.0) parlano delle **concessioni**: `memory_grants` (le proprie)
 e `memory_request_grant` (chiedere) — vedi § 5. Nessuno strumento
 concede, revoca o decide: quelle sono operazioni tue.
 
-Un server in sola lettura **senza `--actor`** è la tua configurazione:
-espone le celle come sempre e non ha un'identità da giudicare. Nel preset
-«gestisci i permessi» non parte: un preset che dice «i permessi li
-gestisco io» non può avere una porta di lettura che non compare
-nell'elenco — dagli un'identità (`--actor x`, anche senza `--write`: dalla
-v0.7.0 è un'identità per le letture) o collega lo strumento a mano
-(`engramma grants tool add`).
+Negli esempi seguenti sostituisci FILE con il percorso generato per il
+nome indicato. Configura prima i diritti nel registro.
 
 ### Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`)
 
@@ -153,7 +186,7 @@ v0.7.0 è un'identità per le letture) o collega lo strumento a mano
   "mcpServers": {
     "engramma": {
       "command": "/percorso/di/engramma",
-      "args": ["mcp", "--cells", "famiglia"]
+      "args": ["mcp", "--cells", "famiglia", "--actor", "claude-desktop", "--agent-key", "FILE"]
     }
   }
 }
@@ -162,13 +195,13 @@ v0.7.0 è un'identità per le letture) o collega lo strumento a mano
 ### Claude Code
 
 ```sh
-claude mcp add engramma -- /percorso/di/engramma mcp --cells famiglia
+claude mcp add engramma -- /percorso/di/engramma mcp --cells famiglia --actor claude-code --agent-key FILE
 ```
 
 ## 2. In scrittura (le proposte)
 
 ```
-engramma mcp --cells famiglia --write famiglia --actor claude-desktop
+engramma mcp --cells famiglia --write famiglia --actor claude-desktop --agent-key FILE
 ```
 
 - `--write` nomina le celle che accettano proposte (un sottoinsieme di
@@ -189,16 +222,8 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop
   una politica diversa da `off` non viene mai modificata da `connect` o
   `setup`.
 
-- **Avvio manuale con identità nuova** (v0.7.0, DESIGN § 8.7): la
-  sua identità è una chiave, l'etichetta è solo il nome, e ha `read` sulle
-  celle di `--cells` e `propose` su quelle di `--write` — e mai di più.
-  Ciò che cambi dopo con `engramma grants` è ciò che lo strumento ha: se
-  una persona gli toglie una cella, quella cella risponde come una che
-  l'assistente non ha mai avuto; se gli toglie `propose`, `memory_propose`
-  risponde con un errore che inizia per `NOT_GRANTED:` e non scrive nulla.
-  Nel preset «gestisci i permessi» il primo avvio scrive solo una
-  richiesta, e lo strumento non riceve nulla finché una persona non fa
-  `engramma grants queue` e `engramma grants answer <richiesta>`.
+- La lista delle celle e `--write` limitano il processo. La persona
+  assegna separatamente i diritti nel registro.
 
 Configurazione di Claude Desktop in scrittura:
 
@@ -208,7 +233,7 @@ Configurazione di Claude Desktop in scrittura:
     "engramma": {
       "command": "/percorso/di/engramma",
       "args": ["mcp", "--cells", "famiglia", "--write", "famiglia",
-               "--actor", "claude-desktop"]
+               "--actor", "claude-desktop", "--agent-key", "FILE"]
     }
   }
 }
@@ -279,8 +304,7 @@ concedere (DESIGN § 8.7, «Chi concede»):
 - **`memory_grants`** — le proprie concessioni e le proprie richieste
   ancora aperte: quali celle può `read`/`propose`/`write`/`delete`, fino a
   quando. Niente degli altri strumenti, niente delle altre celle: una
-  cella su cui non ha nulla risponde come una che non esiste. Su stdio un
-  server senza `--actor` risponde `identity: null` — non ha identità.
+  cella su cui non ha nulla risponde come una che non esiste. Su stdio sono obbligatori nome e credenziale.
 - **`memory_request_grant`** — chiede una concessione (`cell`,
   `actions`, `until` facoltativo, `note`): la richiesta finisce nella coda
   che tu vedi con `engramma grants queue` e rispondi con `engramma grants

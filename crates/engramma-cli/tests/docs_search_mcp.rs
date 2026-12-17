@@ -46,9 +46,9 @@ impl Mcp {
         cmd.args(["mcp", "--root"])
             .arg(root)
             .args(["--cells", cells]);
-        if let Some(a) = actor {
-            cmd.args(["--actor", a]);
-        }
+        let label = actor.unwrap_or("reader");
+        cmd.args(["--actor", label, "--agent-key"])
+            .arg(common::provision(root, label, cells, ""));
         let child = cmd
             .env("HOME", home)
             .env("ENGRAMMA_MODEL_DIR", &models)
@@ -595,7 +595,15 @@ fn connect_requires_explicit_documents_and_keeps_them_read_only() {
     // Case 1: no documents cell exists -> `--cells default --write default`, no Documents line.
     let m1 = Machine::new();
     let cursor1 = m1.folder(".cursor").join("mcp.json");
-    let out1 = m1.ok(&["connect", "--propose", "--yes", "--client", "cursor"]);
+    let out1 = m1.ok(&[
+        "connect",
+        "--propose",
+        "--yes",
+        "--client",
+        "cursor",
+        "--cells",
+        "default",
+    ]);
     let said1 = words(&out1);
     assert!(
         !said1.contains("Documents (read-only)"),
@@ -611,14 +619,30 @@ fn connect_requires_explicit_documents_and_keeps_them_read_only() {
     assert_eq!(
         args1,
         [
-            "mcp", "--cells", "default", "--write", "default", "--actor", "cursor"
+            "mcp",
+            "--cells",
+            "default",
+            "--write",
+            "default",
+            "--agent-key",
+            &m1.key("cursor"),
+            "--actor",
+            "cursor"
         ]
     );
 
     // Now create `docs` on the SAME already-connected root and re-run `connect`:
     // A generic reconnect must not expand the configuration or its grants.
     m1.ok(&["cell", "create", "docs", "--documents"]);
-    let out_upgrade = m1.ok(&["connect", "--propose", "--yes", "--client", "cursor"]);
+    let out_upgrade = m1.ok(&[
+        "connect",
+        "--propose",
+        "--yes",
+        "--client",
+        "cursor",
+        "--cells",
+        "default",
+    ]);
     assert!(!words(&out_upgrade).contains("Documents (read-only): docs"));
     assert_eq!(cfg1, read_json(&cursor1));
     let explain_docs_up = m1.json(&["grants", "explain", "mcp:cursor", "docs"]);
@@ -665,6 +689,8 @@ fn connect_requires_explicit_documents_and_keeps_them_read_only() {
             "default,docs",
             "--write",
             "default",
+            "--agent-key",
+            &m2.key("cursor"),
             "--actor",
             "cursor"
         ]
