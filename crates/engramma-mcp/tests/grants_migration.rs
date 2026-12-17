@@ -210,7 +210,10 @@ fn oauth_grants_become_tools_with_their_concessions() {
 
 #[test]
 fn stdio_cannot_adopt_an_oauth_identity() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("engramma-test-")
+        .tempdir()
+        .unwrap();
     let root = dir.path();
     let grants = Grants::open(root).unwrap();
     grants
@@ -233,7 +236,10 @@ fn stdio_cannot_adopt_an_oauth_identity() {
 
 #[test]
 fn failed_start_does_not_authorize_a_future_cell() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("engramma-test-")
+        .tempdir()
+        .unwrap();
     let root = dir.path();
     let grants = Grants::open(root).unwrap();
     assert!(
@@ -251,7 +257,10 @@ fn failed_start_does_not_authorize_a_future_cell() {
 
 #[test]
 fn invalid_second_cell_leaves_no_partial_read_and_no_oauth_takeover() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("engramma-test-")
+        .tempdir()
+        .unwrap();
     let grants = Grants::open(dir.path()).unwrap();
     let signer = grants.signer.as_ref();
     let mut reg = grants.registry.lock().unwrap();

@@ -182,7 +182,7 @@ fn recognize_page(
     region: Option<[f64; 4]>,
     cancel: &CancellationToken,
 ) -> Result<String, CliError> {
-    let tmp = tempfile::tempdir()?;
+    let tmp = tempfile::Builder::new().prefix("engramma-ocr-").tempdir()?;
     let n = page.to_string();
     let mut cmd = Command::new(executable("pdftoppm"));
     if region.is_some() {
@@ -273,7 +273,10 @@ mod tests {
     }
     #[test]
     fn unrelated_language_files_are_not_fast() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap();
         for name in ["ita", "eng"] {
             std::fs::write(dir.path().join(format!("{name}.traineddata")), b"other").unwrap();
         }
@@ -282,7 +285,10 @@ mod tests {
     #[test]
     #[ignore = "requires installed Fast ita+eng and pdftoppm"]
     fn fast_reads_fixture_offline() {
-        let home = tempfile::tempdir().unwrap();
+        let home = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap();
         let pdf =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../engramma-docs/tests/ocr/scansione.pdf");
         let text = preview(

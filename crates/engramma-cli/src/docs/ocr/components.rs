@@ -421,7 +421,10 @@ mod tests {
     use super::*;
     #[test]
     fn partial_never_activates_and_removal_is_scoped() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap();
         let root = tmp.path();
         assert!(!manage_locked(root, OcrAction::Verify).unwrap().managed);
         manage_locked(root, OcrAction::Disable).unwrap();
@@ -437,7 +440,10 @@ mod tests {
     #[test]
     fn slanet_is_optional_and_removal_preserves_mode_and_siblings() {
         use OcrAction::*;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap();
         let root = tmp.path();
         let dir = directory(root).unwrap();
         assert!(!manage_locked(root, Verify).unwrap().slanet_managed);
@@ -459,7 +465,10 @@ mod tests {
 
     #[test]
     fn latin_is_independent() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap();
         let root = tmp.path();
         manage_locked(root, OcrAction::Disable).unwrap();
         let dir = directory(root).unwrap();
@@ -477,7 +486,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn refuse_redirected_directory() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap();
         let root = tmp.path();
         std::os::unix::fs::symlink(root, directory(root).unwrap()).unwrap();
         assert!(manage_locked(root, OcrAction::Remove).is_err());
