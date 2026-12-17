@@ -133,6 +133,7 @@ fn carries(cli: &Cli) -> bool {
         && !matches!(
             &cli.command,
             Command::RecoverArchive { .. }
+                | Command::MigrateArchive { .. }
                 | Command::AgentKey { .. }
                 | Command::Mcp { .. }
                 | Command::Review { .. }

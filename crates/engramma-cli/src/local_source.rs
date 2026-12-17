@@ -232,6 +232,10 @@ fn verified(root: &Path, hash: &str) -> bool {
 // Include the source snapshot, the blob copy and headroom for SQLite/WAL.
 // This is a conservative admission check, not a reservation on the volume.
 fn require_space(root: &Path, bytes: u64) -> Outcome<()> {
+    check_capacity(root, 2 * u128::from(bytes))
+}
+
+pub(crate) fn check_capacity(root: &Path, bytes: u128) -> Outcome<()> {
     let dir = File::open(root).map_err(storage)?;
     let mut stats = std::mem::MaybeUninit::uninit();
     // SAFETY: dir stays open and fstatvfs initializes stats on success.
@@ -242,7 +246,7 @@ fn require_space(root: &Path, bytes: u64) -> Outcome<()> {
         let s = stats.assume_init();
         u128::from(s.f_bavail) * u128::from(s.f_frsize)
     };
-    if available < 2 * u128::from(bytes) + 64 * 1024 * 1024 {
+    if available < bytes + 64 * 1024 * 1024 {
         return Err("no_space");
     }
     Ok(())

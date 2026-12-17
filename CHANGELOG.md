@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Offline migration (B1.6)
+
+- **Breaking for v1 grants registries.** New and recovered roots use v2.
+  Stop clients and automatic restarts before using `migrate-archive` on
+  a trusted active v1 root. Explicit retirement verifies the private
+  backup and suspended destination first. The backup includes secrets.
+  Existing client configurations are left untouched. See the
+  [offline migration guide](docs/mcp.md).
+
 ### Local access and recovery (B1.5)
 
 - **Breaking for existing stdio launchers.** Each agent needs a local

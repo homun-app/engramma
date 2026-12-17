@@ -32,7 +32,35 @@ use super::{
 use crate::cell::ops::{self, OpKind};
 
 /// The schema of `grants.db` this binary writes; a NEWER one is refused.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
+
+// A genuine pre-v0.7 cell may bootstrap its first registry. Once a cell
+// has followed grants, a missing registry is data loss, never a new era.
+fn ensure_pre_registry(root: &Path) -> Result<(), GrantsError> {
+    let cells = root.join("cells");
+    let io = |e: std::io::Error| GrantsError::Db(e.to_string());
+    if !cells.try_exists().map_err(io)? {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(cells).map_err(io)? {
+        let path = entry.map_err(io)?.path();
+        if path.extension().is_none_or(|x| x != "sqlite") {
+            continue;
+        }
+        let pristine = path.symlink_metadata().map_err(io)?.is_file()
+            && Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .and_then(|db| db.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM meta WHERE key IN ('grants_era','grants_set','grants_cell','grants_owed'))",
+                    [], |r| r.get::<_,bool>(0)))
+                .unwrap_or(false);
+        if !pristine {
+            return Err(GrantsError::Refused(
+                "missing registry on an existing archive; recover a complete backup".into(),
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// The registry's own HLC node (a fixed, distinct name: the registry is its
 /// own small log, not a cell).
@@ -226,8 +254,23 @@ impl GrantRegistry {
         root: &Path,
         now: impl Fn() -> u64 + Send + Sync + 'static,
     ) -> Result<Self, GrantsError> {
+        if root
+            .join(".migration-pending")
+            .try_exists()
+            .map_err(|e| GrantsError::Db(e.to_string()))?
+        {
+            return Err(GrantsError::Refused(
+                "migration incomplete; keep clients stopped and verify source status".into(),
+            ));
+        }
         std::fs::create_dir_all(root).map_err(|e| GrantsError::Db(e.to_string()))?;
         let path = root.join("grants.db");
+        if !path
+            .try_exists()
+            .map_err(|e| GrantsError::Db(e.to_string()))?
+        {
+            ensure_pre_registry(root)?;
+        }
         let mut conn = Connection::open(&path).map_err(|e| GrantsError::Db(e.to_string()))?;
         // several handles may share one grants.db: a write waits, not fails
         conn.busy_timeout(std::time::Duration::from_secs(5))
@@ -269,6 +312,7 @@ impl GrantRegistry {
                 )
                 .map_err(|e| GrantsError::Db(e.to_string()))?;
             if !has_schema {
+                ensure_pre_registry(root)?;
                 tx.execute_batch(SCHEMA)
                     .map_err(|e| GrantsError::Db(e.to_string()))?;
                 tx.execute(
@@ -281,24 +325,110 @@ impl GrantRegistry {
         }
         let found: Option<i64> = conn
             .query_row(
-                "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'schema_version'",
+                "SELECT CASE WHEN value=CAST(CAST(value AS INTEGER) AS TEXT) THEN CAST(value AS INTEGER) ELSE 0 END FROM meta WHERE key = 'schema_version'",
                 [],
                 |r| r.get(0),
             )
             .optional()
             .map_err(|e| GrantsError::Db(e.to_string()))?;
         let found = found.unwrap_or(0);
+        if found == 2147483647 {
+            return Err(GrantsError::Refused(
+                "archive retired; use the verified new root".into(),
+            ));
+        }
         if found > SCHEMA_VERSION {
             return Err(GrantsError::SchemaTooNew {
                 found,
                 supported: SCHEMA_VERSION,
             });
         }
+        if found != SCHEMA_VERSION {
+            return Err(GrantsError::Refused(
+                "legacy or invalid registry; close clients and use migrate-archive".into(),
+            ));
+        }
         Ok(Self {
             conn,
             path,
             now: Box::new(now),
         })
+    }
+
+    /// Retire a stopped v1 registry only after the caller has verified both
+    /// copies. Recheck the exact input under the SQLite exclusive lock.
+    ///
+    /// # Errors
+    /// Any mismatch, lock, verification or signing failure aborts the transaction.
+    pub fn retire_legacy(
+        root: &Path,
+        expected_hash: &str,
+        signer: &dyn ops::Signer,
+        check: impl FnOnce() -> Result<(), GrantsError>,
+    ) -> Result<(), GrantsError> {
+        let path = root.join("grants.db");
+        let db = |e: rusqlite::Error| GrantsError::Db(e.to_string());
+        // Keep this descriptor open until after COMMIT. Closing another fd
+        // for the same inode could release SQLite's POSIX locks.
+        let mut reader = std::fs::File::open(&path).map_err(|e| GrantsError::Db(e.to_string()))?;
+        let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(db)?;
+        let registry = Self {
+            conn,
+            path,
+            now: Box::new(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64
+            }),
+        };
+        let tx =
+            rusqlite::Transaction::new_unchecked(&registry.conn, TransactionBehavior::Exclusive)
+                .map_err(db)?;
+        let mut hash = blake3::Hasher::new();
+        std::io::copy(&mut reader, &mut hash).map_err(|e| GrantsError::Db(e.to_string()))?;
+        if hash.finalize().to_hex().as_str() != expected_hash {
+            return Err(GrantsError::Refused("source registry changed".into()));
+        }
+        registry.verify_chain()?;
+        let set = registry.set()?;
+        let subjects: std::collections::BTreeSet<_> =
+            set.grants.iter().map(|g| g.subject.wire()).collect();
+        let mut changes: Vec<_> = subjects
+            .into_iter()
+            .map(|subject| ActBody::Revoca {
+                subject,
+                cell: None,
+                grant: None,
+                note: "offline retirement".into(),
+            })
+            .collect();
+        changes.extend(
+            set.asks
+                .iter()
+                .filter(|q| q.closed.is_none())
+                .map(|q| ActBody::Nega {
+                    grant: q.id.clone(),
+                    note: "offline retirement".into(),
+                }),
+        );
+        check()?;
+        registry.append_bodies(changes, signer)?;
+        registry.verify_chain()?;
+        if tx
+            .execute(
+                "UPDATE meta SET value='2147483647' WHERE key='schema_version' AND value='1'",
+                [],
+            )
+            .map_err(db)?
+            != 1
+        {
+            return Err(GrantsError::Refused("expected registry v1".into()));
+        }
+        tx.execute("INSERT INTO meta VALUES ('retired','1')", [])
+            .map_err(db)?;
+        tx.commit().map_err(db)
     }
 
     /// The file (the surfaces stat it to know whether the set moved).

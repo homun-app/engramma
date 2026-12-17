@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Offline recovery from a trusted, stopped backup. Never run the original
 //! configuration. Publish only after closing the staged SQLite connections.
+pub mod migration;
 use crate::{Cli, grantscli, output::CliError};
 use engramma_core::{ActBody, blobs};
 use engramma_sync::device::DeviceKey;
@@ -110,7 +111,12 @@ impl Review {
     }
 }
 
-fn isolate(dir: &Path, cells: &[String], src: &Path) -> Result<Review, CliError> {
+fn isolate(
+    dir: &Path,
+    cells: &[String],
+    folder: &Path,
+    originals: &Path,
+) -> Result<Review, CliError> {
     let key = DeviceKey::load_or_create(dir).map_err(|e| CliError::internal(e.to_string()))?;
     let grants = grantscli::open_root_grants(dir, &key)?;
     let mut reg = grants
@@ -202,15 +208,17 @@ fn isolate(dir: &Path, cells: &[String], src: &Path) -> Result<Review, CliError>
     for name in cells {
         let rel = PathBuf::from("cells").join(format!("{name}.sqlite"));
         let target = dir.join(&rel);
-        cold(&src.join(&rel))?;
-        fs::copy(src.join(&rel), &target)?;
-        cold(&src.join(&rel))?;
+        let origin = folder.join(format!("{name}.sqlite"));
+        cold(&origin)?;
+        migration::copy_checked(&origin, &target)?;
+        cold(&origin)?;
+        migration::integrity(&target)?;
         let cell = grants.open_cell(dir, &target)?;
         for hash in cell.referenced_blob_hashes()? {
-            if !blobs::is_valid_hash(&hash) || !src.join("blobs").symlink_metadata()?.is_dir() {
+            if !blobs::is_valid_hash(&hash) || !originals.symlink_metadata()?.is_dir() {
                 return Err(CliError::usage("invalid blob store"));
             }
-            let origin = blobs::blob_path(src, &hash);
+            let origin = originals.join(&hash);
             let dest = blobs::blob_path(dir, &hash);
             if !dest.try_exists()? {
                 file(&origin)?;
@@ -229,6 +237,48 @@ fn isolate(dir: &Path, cells: &[String], src: &Path) -> Result<Review, CliError>
         }
     }
     Ok(review)
+}
+
+fn inspect(src: &Path, prefix: &str) -> Result<Vec<String>, CliError> {
+    let db = src.join(format!("{prefix}grants.db"));
+    cold(&db)?;
+    let folder = src.join(format!("{prefix}cells"));
+    if !folder.symlink_metadata()?.is_dir() {
+        return Err(CliError::usage("invalid cells directory"));
+    }
+    let mut cells = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "sqlite") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .filter(|n| engramma_core::grants::is_cell_name(n))
+            .ok_or_else(|| CliError::usage("invalid cell name"))?;
+        cold(&path)?;
+        cells.push(name.to_string());
+    }
+    cells.sort();
+    if cells.is_empty() {
+        return Err(CliError::usage("no cells to recover"));
+    }
+    Ok(cells)
+}
+
+fn restore(src: &Path, prefix: &str, dir: &Path, cells: &[String]) -> Result<Review, CliError> {
+    let db = src.join(format!("{prefix}grants.db"));
+    let target = dir.join("grants.db");
+    migration::copy_checked(&db, &target)?;
+    cold(&db)?;
+    migration::upgrade_copy(&target)?;
+    isolate(
+        dir,
+        cells,
+        &src.join(format!("{prefix}cells")),
+        &src.join(format!("{prefix}blobs")),
+    )
 }
 
 pub fn run(cli: &Cli, backup: &Path, apply: bool) -> Result<(), CliError> {
@@ -251,30 +301,8 @@ pub fn run(cli: &Cli, backup: &Path, apply: bool) -> Result<(), CliError> {
             "choose a new destination outside the backup",
         ));
     }
-    let db = src.join("grants.db");
-    cold(&db)?;
-    let folder = src.join("cells");
-    if !folder.symlink_metadata()?.is_dir() {
-        return Err(CliError::usage("invalid cells directory"));
-    }
-    let mut cells = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let path = entry?.path();
-        if path.extension().is_none_or(|e| e != "sqlite") {
-            continue;
-        }
-        let name = path
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .filter(|n| engramma_core::grants::is_cell_name(n))
-            .ok_or_else(|| CliError::usage("invalid cell name"))?;
-        cold(&path)?;
-        cells.push(name.to_string());
-    }
-    cells.sort();
-    if cells.is_empty() {
-        return Err(CliError::usage("no cells to recover"));
-    }
+    let prefix = migration::backup_prefix(&src)?;
+    let cells = inspect(&src, prefix)?;
     let mut review = Review::default();
     if apply {
         let stage = tempfile::Builder::new()
@@ -285,9 +313,7 @@ pub fn run(cli: &Cli, backup: &Path, apply: bool) -> Result<(), CliError> {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o700))?;
         }
-        fs::copy(&db, stage.path().join("grants.db"))?;
-        cold(&db)?;
-        review = isolate(stage.path(), &cells, &src)?;
+        review = restore(&src, prefix, stage.path(), &cells)?;
         if dest.try_exists()? || dest.is_symlink() {
             return Err(CliError::usage("destination already exists"));
         }

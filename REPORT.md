@@ -3,6 +3,53 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## B1.6 · Migrazione offline con ritiro verificato · 17 dicembre 2026
+
+Fabio ha autorizzato il ritiro della memoria operativa solo dopo verifica
+integrale di nuova memoria e copia di sicurezza. [Procedura e ripresa](docs/mcp.md).
+`migrate-archive` mostra il piano. Solo `--apply-and-retire` avvia la copia
+privata completa (inclusi i segreti), ripristina da essa nella nuova
+radice con accessi sospesi e controlla i due risultati. Percorsi nuovi,
+spazio stimato per volume, niente collegamenti né modifiche ai client.
+`recover-archive` resta separato e non ritira mai l'origine.
+
+Il registro locale passa a v2, celle a schema 24. Un archivio con celle
+che hanno già applicato concessioni non ricrea un registro mancante.
+Resta il primo avvio delle celle anteriori alle concessioni. Stato sospeso
+verificato, catene, originali, integrità SQLite e impronte BLAKE3. Controllo
+dei file aperti con lsof di sistema e transazione esclusiva sul registro
+di origine. Verifica finale delle impronte, revoche firmate e versione
+di ritiro nella transazione. La nuova radice rimane bloccata dal marcatore
+fino al commit. Le vecchie sessioni devono essere chiuse e i riavvii
+disabilitati. Nessuna garanzia contro programmi con accesso ai file, copie
+ostili, operazioni già in corso o sincronizzazione.
+
+**Collaudo locale precommit**, Mac M4 24 GiB, dev offline locked, 4 job.
+20 test core e 147 CLI mirati superati, uno di latenza ignorato.
+[Prova mista](scripts/check-migration.py) con due build storiche di lavoro
+b33093b-dirty e 1efa761-dirty. Sessione viva, originale corrotto, arresto
+del migratore e alterazioni separate della copia e della destinazione
+prima del ritiro, sorgente preservata. Successo su percorsi nuovi,
+rifiuto delle riaperture storiche sulle due radici anche per anonimo e
+nuovo nome, recupero dalla copia e rifiuto dopo alterazione. Errore
+iniettato nell'ultima scrittura del registro, transazione annullata.
+
+Con 64 descrittori, prova mista 8,13 s, CPU 4,95 s, RSS sommata 67,5 MiB.
+Due passaggi PDF, 5 celle, 2 agenti, verifica di originale, origini,
+operazioni, ricevute, citazione dopo riabilitazione esplicita e revoca.
+4,19 e 3,83 s, CPU 3,01 e 2,75 s, picchi 142,3 e 137,7 MiB. Campioni
+ogni 25 ms compresi harness e figli, possibili pagine condivise e picchi
+persi. Regressioni B1 e import locale superate. Nessuna misura a freddo
+fisico o limite RAM, prova Linux, Windows, spegnimento fisico, disco
+pieno, installer, replica, UI nuova o client reale. L'applicazione della
+migrazione richiede Unix con lsof. Configurazioni e identità visibili
+nell'app restano un tema distinto.
+
+Rustfmt e Ruff mirati superati. Clippy con avvisi bloccanti si ferma
+su collapsible_if in cell/mod.rs:5990. La CLI controllata separatamente
+segnala connect/identity.rs:154 e docs/ingest.rs:1040. Tutti e tre i
+file erano invariati rispetto alla base db79d53.
+
 ## B1.5 · Recupero guidato offline e identità locali · 17 dicembre 2026
 
 Approvati recupero guidato offline, primo avvio senza diritti impliciti e

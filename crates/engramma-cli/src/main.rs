@@ -121,6 +121,15 @@ pub(crate) struct SetupArgs {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Migrate a stopped v1 archive to a NEW --root, saving a separate private backup
+    MigrateArchive {
+        source: PathBuf,
+        #[arg(long)]
+        backup: PathBuf,
+        /// Confirm clients and automatic restarts are stopped. Verify both copies then retire SOURCE.
+        #[arg(long)]
+        apply_and_retire: bool,
+    },
     /// Preview or restore a stopped offline backup into a NEW --root
     RecoverArchive {
         backup: PathBuf,
@@ -1351,6 +1360,11 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         platform::warn_if_on_windows_drive(&root(cli));
     }
     match &cli.command {
+        Command::MigrateArchive {
+            source,
+            backup,
+            apply_and_retire,
+        } => recovery::migration::run(cli, source, backup, *apply_and_retire),
         Command::RecoverArchive { backup, apply } => recovery::run(cli, backup, *apply),
         Command::AgentKey { label, rotate } => {
             let root = root(cli);

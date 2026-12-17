@@ -8,6 +8,65 @@ fatto. La proposta finisce in una coda che la ricerca
 non vede, finché non la decidi tu (o un revisore che hai configurato
 tu).
 
+### B1.6 · Migrare una memoria attiva con registro v1
+
+Prima prova su dati sintetici. Il comando riguarda archivi locali fidati
+su un solo computer, con registro e celle integri. Per un backup usa invece
+`recover-archive`, che lascia intatta la copia di partenza.
+
+Chiudi assistenti, hook, app e servizi. Sospendi riavvii automatici e
+replica. Esegui i comandi da una directory esterna alla memoria.
+Scegli due percorsi nuovi e distinti, in directory private esistenti,
+fuori dalla sorgente. Conserva la copia su un supporto protetto, se
+possibile separato. **Contiene anche chiavi e configurazioni in chiaro.**
+
+```sh
+engramma --root ./nuova migrate-archive ./vecchia --backup ./sicurezza
+```
+
+L'anteprima elenca celle e dimensione della sorgente. Non modifica
+l'archivio. Solo dopo aver controllato i percorsi e fermato gli avvii,
+conferma il ritiro permanente della sorgente.
+
+```sh
+engramma --root ./nuova migrate-archive ./vecchia --backup ./sicurezza --apply-and-retire
+```
+
+La procedura verifica spazio, file aperti tramite lsof di sistema e
+assenza di file di transazione. Rifiuta link, file speciali e percorsi
+interni non UTF-8. Stima una copia completa per destinazione più 64 MiB
+per volume. Lo spazio non è riservato. Sono richiesti filesystem locali
+con blocchi SQLite affidabili. La verifica dei processi è puntuale,
+quindi resta necessario impedire riavvii durante il passaggio.
+
+La copia contiene tutti i file con prefisso `saved-` al primo livello e
+un inventario con impronte BLAKE3. L'inventario rileva errori accidentali.
+Non autentica copie di provenienza ignota. La nuova memoria è costruita
+dalla copia con le esclusioni del recupero offline. Verifica database,
+catene, celle e originali referenziati. Le concessioni sono sospese.
+Prima del ritiro ricontrolla sorgente e due copie. Le revoche firmate e
+il blocco di versione della sorgente sono una singola transazione. I
+vecchi server compatibili con il solo registro v1 rifiutano anche la
+nuova memoria v2. Una sessione storica già attiva va sempre chiusa.
+
+Al termine usa esplicitamente la nuova radice. Rivedi i permessi e
+configura chiavi nuove. Le voci dei client e i percorsi predefiniti
+rimangono invariati. Nessun reindirizzamento o riavvio è automatico.
+
+**Interruzione.** Mantieni fermi i servizi. Una cartella con
+`.migration-pending` è bloccata. Non rimuovere manualmente quel file,
+i file SQLite o le cartelle temporanee. Controlla lo stato con
+`engramma --root ./vecchia grants list`. Se il registro è ancora v1,
+ripeti la migrazione dalla sorgente con due percorsi nuovi. Se risulta
+ritirato e la destinazione è bloccata, usa `recover-archive` sulla copia
+verificata verso un altro percorso nuovo. Se lo stato non è chiaro
+conserva tutte le copie e interrompi. Nessun ripristino automatico delle
+vecchie autorizzazioni. Non sostituire i file di una memoria aperta.
+
+Il ritiro protegge i percorsi che consultano il registro. Non cifra i
+file, non ritira testi già ricevuti e non isola programmi con i privilegi
+del proprietario. Il collaudo riguarda macOS, senza replica o client reali.
+
 ### B1.5 · Accesso locale e recupero
 
 Per ogni agente scegli un nome distinto. Un lancio manuale richiede sia

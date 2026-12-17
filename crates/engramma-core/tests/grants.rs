@@ -695,7 +695,7 @@ fn the_file_is_created_with_tight_permissions_and_a_newer_schema_is_refused() {
     match GrantRegistry::open(dir.path()) {
         Err(GrantsError::SchemaTooNew {
             found: 99,
-            supported: 1,
+            supported: 2,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -1436,4 +1436,49 @@ fn a_loose_grants_file_is_tightened_at_the_next_open() {
     let r = GrantRegistry::open(dir.path()).unwrap(/* t */);
     let mode = std::fs::metadata(r.path()).unwrap(/* t */).permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "the next open tightens a loose grants.db");
+}
+
+#[test]
+fn legacy_retirement_rolls_back_revocations_if_the_last_write_fails() {
+    let dir = common::test_dir();
+    let signer = TestDevice::new();
+    let mut reg = GrantRegistry::open(dir.path()).unwrap(/* t */);
+    reg.open_the_era(&signer).unwrap(/* t */);
+    let path = reg.path().to_owned();
+    drop(reg);
+    let db = rusqlite::Connection::open(&path).unwrap(/* t */);
+    db.execute_batch("UPDATE meta SET value='1' WHERE key='schema_version';
+        CREATE TRIGGER interrupt BEFORE INSERT ON meta WHEN NEW.key='retired'
+        BEGIN SELECT RAISE(ABORT,'interrupted'); END;").unwrap(/* t */);
+    drop(db);
+    let before = engramma_core::blobs::hash_file(&path).unwrap(/* t */).0;
+    assert!(matches!(
+        GrantRegistry::open(dir.path()),
+        Err(GrantsError::Refused(_))
+    ));
+    assert!(GrantRegistry::retire_legacy(dir.path(), "wrong", &signer, || Ok(())).is_err());
+    let err = GrantRegistry::retire_legacy(dir.path(), &before, &signer, || Ok(())).unwrap_err();
+    assert!(err.to_string().contains("interrupted"), "{err}");
+    assert_eq!(
+        before,
+        engramma_core::blobs::hash_file(&path).unwrap(/* t */).0
+    );
+}
+
+#[test]
+fn pending_migration_and_missing_registry_do_not_bootstrap_existing_cells() {
+    let dir = common::test_dir();
+    let marker = dir.path().join(".migration-pending");
+    std::fs::write(&marker, b"pending").unwrap(/* t */);
+    assert!(matches!(
+        GrantRegistry::open(dir.path()),
+        Err(GrantsError::Refused(_))
+    ));
+    std::fs::remove_file(marker).unwrap(/* t */);
+    std::fs::create_dir(dir.path().join("cells")).unwrap(/* t */);
+    std::fs::write(dir.path().join("cells/default.sqlite"), b"existing").unwrap(/* t */);
+    assert!(matches!(
+        GrantRegistry::open(dir.path()),
+        Err(GrantsError::Refused(_))
+    ));
 }
