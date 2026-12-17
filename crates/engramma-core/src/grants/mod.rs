@@ -723,6 +723,21 @@ pub struct Grant {
 }
 
 impl Grant {
+    /// Local profile mode, only on the owner's signed B1.2 grants.
+    #[must_use]
+    pub fn local_mode(&self) -> Option<&str> {
+        self.note.strip_prefix("b12 ")?.split_whitespace().nth(2)
+    }
+
+    /// Keep a pending single use bound to its first grant across profile edits.
+    #[must_use]
+    pub fn use_id(&self) -> &str {
+        self.note
+            .strip_prefix("b12 ")
+            .and_then(|s| s.split_whitespace().nth(3))
+            .unwrap_or(&self.id)
+    }
+
     /// The actions in force at `now` on `cell` (the concession's own cell
     /// when it has one), if any.
     #[must_use]

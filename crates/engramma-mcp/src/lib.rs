@@ -2,7 +2,8 @@
 
 //! `engramma mcp`: MCP server over stdio (DESIGN §8.3). Read by default;
 //! with `--write <cell> --actor <name>` (v0.5, P3) the server ALSO exposes
-//! `memory_propose` — an assistant may PROPOSE a fact, never write one.
+//! `memory_propose` — an assistant may propose a fact. A dedicated
+//! --direct stdio surface accepts separately authorised note writes.
 //!
 //! A separate stdio profile can import a PDF under a source-specific
 //! owner approval. It has no proposal route or general confirmation tool.
@@ -1092,7 +1093,7 @@ impl MemoryServer {
         // error, which echoes only what the caller sent: resolving a short id
         // must not reveal a hidden note's full id or existence.
         let not_found = || McpError::invalid_params(format!("note `{}` not found", p.id), None);
-        let mut found: Option<(&Cell, Note)> = None;
+        let mut found: Option<(&Cell, Note, i64)> = None;
         for cell_name in &cell_names {
             let cell = self.cell(cell_name)?;
             let id = match ulid::Ulid::from_string(&p.id) {
@@ -1103,21 +1104,21 @@ impl MemoryServer {
                     Err(e) => return Err(McpError::invalid_params(e.to_string(), None)),
                 },
             };
-            let Ok(note) = cell.get(&id) else {
+            let Ok((note, version)) = cell.get_versioned(&id) else {
                 continue;
             };
             if matches!(note.status, Status::Quarantined | Status::Deleted) {
                 continue;
             }
-            found = Some((cell, note));
+            found = Some((cell, note, version));
             break;
         }
-        let Some((cell, note)) = found else {
+        let Some((cell, note, version)) = found else {
             return Err(not_found());
         };
         let mut resp = serde_json::json!({
             "note": {
-                "id": note.id.to_string(),
+                "id": note.id.to_string(),"version":version,
                 "type": note.note_type.as_str(),
                 "title": note.display_title(),
                 "body": note.body,
@@ -2416,7 +2417,7 @@ impl ServerHandler for MemoryServer {
             .with_instructions(format!(
                 "{}{} access to the engramma memory engine. Exposed cells: {}. \
              Quarantined notes never appear: they wait for human confirmation.{}",
-                if self.importer.is_some() {"Read and authorised local PDF import"}else{"Read-only"},
+                if self.tool_router.has_route("memory_write") {"Read and authorised versioned note writes"}else if self.importer.is_some() {"Read and authorised local PDF import"}else{"Read-only"},
                 if self.write.is_some() { " with proposals" } else { "" },
                 self.visible_cells(None).join(", "),
                 self.write
@@ -2467,12 +2468,31 @@ pub fn run_with_import(
     actor: Option<&str>,
     importer: Option<Arc<dyn local::Importer>>,
 ) -> anyhow::Result<()> {
+    run_local(root, cells, write, actor, importer, false)
+}
+
+/// Dedicated local stdio surface. Does not grant rights or link tools.
+pub fn run_direct(
+    root: std::path::PathBuf,
+    cells: &[String],
+    actor: Option<&str>,
+) -> anyhow::Result<()> {
+    run_local(root, cells, &[], actor, None, true)
+}
+fn run_local(
+    root: std::path::PathBuf,
+    cells: &[String],
+    write: &[String],
+    actor: Option<&str>,
+    importer: Option<Arc<dyn local::Importer>>,
+    direct: bool,
+) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| anyhow::anyhow!("tokio: {e}"))?;
     rt.block_on(async move {
-        let server = if let Some(importer) = importer {
+        let server = if direct || importer.is_some() {
             let label = actor
                 .filter(|a| *a != "user" && engramma_core::grants::is_label(a))
                 .ok_or_else(|| anyhow::anyhow!("import requires an actor"))?;
@@ -2487,8 +2507,12 @@ pub fn run_with_import(
             }
             let mut server =
                 MemoryServer::open_readonly(None, opened, grants, Some(format!("mcp:{label}")))?;
-            server.importer = Some(importer);
-            server.tool_router.add_route(local::route());
+            if direct {
+                server.tool_router.add_route(local::direct_route());
+            } else {
+                server.importer = importer;
+                server.tool_router.add_route(local::route());
+            }
             server
         } else {
             MemoryServer::open(&root, cells, write, actor)?

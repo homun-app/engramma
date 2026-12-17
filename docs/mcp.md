@@ -1,10 +1,10 @@
-# Engramma via MCP — leggere e proporre (v0.5)
+# Engramma via MCP — lettura, proposte e scrittura locale
 
 Engramma espone la memoria a Claude Desktop, Claude Code e a ogni client
 MCP su stdio; dalla v0.5.2 anche **su HTTP**, per i client che si
 collegano solo a server remoti (ChatGPT, claude.ai): vedi
 `docs/http.md`. Dalla v0.5 un assistente può anche **proporre** un
-fatto: non scrive mai — la proposta finisce in una coda che la ricerca
+fatto. La proposta finisce in una coda che la ricerca
 non vede, finché non la decidi tu (o un revisore che hai configurato
 tu).
 
@@ -16,6 +16,32 @@ tu).
 | accesso | chi ha la tua shell è te | solo con un token OAuth approvato da te, per grant |
 | celle visibili | `--cells` | `--cells` ∩ grant (il token vede solo le sue) |
 | strumenti extra | — | `search`/`fetch` con `--compat chatgpt` |
+
+## Scrittura locale B1.2
+
+In un archivio sintetico con uno strumento locale già registrato, scegli
+Autonomo in Permessi oppure personalizza una cella di note. La voce
+ordinaria resta invariata. Per il collaudo usa un processo stdio dedicato
+con `mcp --actor prova --cells default --direct`. L’opzione esclude HTTP,
+`--write` e `--import-source`. Le vecchie concessioni generiche di scrittura
+da sole non attivano questa funzione.
+
+- `memory_write` con `cell` e `body` aggiunge un fatto attivo attribuito
+  all’assistente. Il limite è 65.536 byte. Evita di ripetere una richiesta
+  di aggiunta dopo una risposta persa, perché potrebbe duplicare la nota.
+- Per aggiornare anche una nota altrui, leggi `note.id` e `note.version`
+  con `memory_get`, poi passa anche `id` e `version` a `memory_write`.
+  La modifica conserva la cronologia, cambia testo, fonte e confidenza.
+  Se la versione è superata rileggi la nota. Sono escluse note nascoste,
+  eliminate o non attive e celle documentali.
+- La politica `off` riguarda le proposte. La scrittura diretta autorizzata
+  salta la coda. La lettura resta continuativa anche per le scelte singole.
+  L’aggiunta o modifica singola si consuma con il salvataggio, la proposta
+  singola al tentativo prima della ricerca dei duplicati e del revisore.
+
+Il consumo è locale alla cella e all’identità del registro. Tenere disattivati
+replica e accessi reali. Un processo con accesso alla shell può impersonare
+un’etichetta. Due bot che condividono la stessa identità condividono i diritti.
 
 ## Collaudo locale M1 e M2
 

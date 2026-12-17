@@ -6161,7 +6161,12 @@
         "enum": [
           "consultation",
           "collaborative",
-          "autonomous"
+          "autonomous",
+          "add",
+          "update",
+          "proposeonce",
+          "addonce",
+          "updateonce"
         ]
       },
       "ProfileRequest": {
@@ -6214,7 +6219,9 @@
         "required": [
           "cells",
           "applied",
-          "review"
+          "review",
+          "current",
+          "planned"
         ],
         "properties": {
           "applied": {
@@ -6223,6 +6230,18 @@
           "cells": {
             "type": "array",
             "items": {
+              "type": "string"
+            }
+          },
+          "current": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "planned": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
               "type": "string"
             }
           },
@@ -6578,6 +6597,71 @@
             "type": "string",
             "description": "The CSRF token of this session: 32 hex characters, what every\nwrite of it repeats in `X-Engramma-CSRF`.",
             "example": "7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4"
+          }
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "required": [
+          "base",
+          "future",
+          "selected",
+          "overrides",
+          "rights",
+          "policies",
+          "kinds"
+        ],
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/Profile"
+          },
+          "future": {
+            "type": "boolean"
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "policies": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "rights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "selected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

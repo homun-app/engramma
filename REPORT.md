@@ -3,6 +3,59 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## B1.2 · Eccezioni e scritture locali · 17 dicembre 2026
+
+Riprodotta su 136f3c2 la riapertura di una cella revocata e una esclusa
+al cambio di profilo globale. Ora Permessi ricostruisce le scelte dal
+registro firmato e confronta i diritti con il piano, compresa la politica
+delle proposte. La chiave dello strumento è visibile. I diritti di una
+sessione dipendono anche dai suoi argomenti statici, che l’app non legge.
+L’anteprima scade se cambiano piano, registro o stato mostrato.
+Il profilo completo sostituisce l’ambito e chiude le richieste pendenti.
+Le eccezioni esplicite restano anche quando coincidono con il profilo.
+Per i vecchi profili senza indicazione di ereditarietà, le concessioni
+nominative di profilo sono trattate prudenzialmente come eccezioni.
+
+[CLI](docs/cli.md) e [MCP](docs/mcp.md) spiegano le scelte per cella.
+Il registro conserva le azioni generali per compatibilità. La nota firmata
+della concessione contiene profilo, eccezione e modalità. L'applicazione
+dei limiti aggiuntivi avviene nel percorso locale. Il profilo stdio
+dedicato --direct deve essere attivato esplicitamente. Una scrittura
+singola impegna il suo identificativo nella transazione della nota.
+Un tentativo di proposta lo impegna prima dei duplicati e del revisore.
+Il registro generale può ancora riportare write o propose dopo il consumo.
+La schermata del profilo controlla anche il consumo locale. Un permesso
+singolo ancora valido conserva il primo identificativo al cambio profilo.
+
+### Collaudo precommit
+
+Mac M4 24 GiB, build dev offline a quattro job, dati sintetici e HOME
+temporanea. Nessuna nuova dipendenza. Chrome in italiano, 30 progetti più
+default e docs, passaggio da tutte le future alle attuali, esclusione,
+ricaricamento e passaggio da Autonomo a Collaborativo. Confermato il blocco
+anche su una nuova cella. [check-b1.py](scripts/check-b1.py) controlla
+anche cambi di profilo dopo revoca selettiva, permessi con riavvio,
+due etichette, due processi concorrenti con un solo successo, proposta
+singola, modifica di una nota altrui, rifiuto della versione superata,
+due versioni storiche e testo attuale, revoca a sessione aperta.
+Riusciti 106 test CLI mirati, 32 MCP, 580 app, lint e build app, Ruff
+e rustfmt sui file modificati. B1 9,81 s, CPU 4,19 + 1,15 s, RSS 52,1 MiB.
+[check-local-import.py](scripts/check-local-import.py) 3,02 s,
+CPU 1,61 + 0,47 s, RSS 60,6 MiB. RSS da time, non aggregata.
+Nessuna misura distinta freddo/caldo o prova su RAM ridotta, Linux,
+replica o assistenti reali. Target da 4,9 a 4,7 GiB dopo pulizia con
+blocco Cargo. df -h / segnava 49 GiB liberi prima e dopo.
+
+### Ancora aperto
+
+Lettura continuativa anche per le scritture singole. Restano da estendere
+il consenso singolo alle letture e la granularità oltre i modi disponibili,
+compreso il diritto dedicato per import. Verificare identità condivise,
+ripristino e replica del consumo, compatibilità con vecchie versioni,
+altre vie di uscita e restrizioni oltre il percorso locale. Nessuna
+cancellazione o creazione di celle in questi strumenti. B1 ancora in corso.
+Collegamenti reali e distribuzione sospesi.
+
 ## B1.1 · Permessi degli assistenti locali · 17 dicembre 2026
 
 Primo incremento sul ramo M1/M2. Prova con dati sintetici e assistenti

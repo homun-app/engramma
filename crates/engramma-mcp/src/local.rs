@@ -71,3 +71,54 @@ pub(super) fn route() -> ToolRoute<MemoryServer> {
         })
     })
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteNote {
+    cell: String,
+    body: String,
+    id: Option<String>,
+    version: Option<i64>,
+}
+
+pub(super) fn direct_route() -> ToolRoute<MemoryServer> {
+    let tool = Tool::new(
+        "memory_write",
+        "Save a fact directly. To revise an active note supply both id and version from memory_get. Never retry a stale edit without reviewing the new content.",
+        rmcp::model::object(serde_json::json!({
+            "type":"object","additionalProperties":false,"required":["cell","body"],
+            "properties":{"cell":{"type":"string"},"body":{"type":"string","maxLength":65536},"id":{"type":"string"},"version":{"type":"integer"}}
+        })),
+    );
+    ToolRoute::new_dyn(tool, |ctx: ToolCallContext<'_, MemoryServer>| {
+        Box::pin(async move {
+            let denied = || McpError::invalid_request("access_denied_or_stale_version", None);
+            let s = ctx.service;
+            let request: WriteNote = serde_json::from_value(serde_json::Value::Object(
+                ctx.arguments.clone().unwrap_or_default(),
+            ))
+            .map_err(|_| denied())?;
+            let actor = s.identity.clone().ok_or_else(denied)?;
+            if s.http
+                || !s.may_read(&actor, &request.cell)
+                || request.id.is_some() != request.version.is_some()
+            {
+                return Err(denied());
+            }
+            let cell = s.cells.get(&request.cell).ok_or_else(denied)?.clone();
+            let target = request
+                .id
+                .as_deref()
+                .map(ulid::Ulid::from_string)
+                .transpose()
+                .map_err(|_| denied())?
+                .zip(request.version);
+            let id =
+                tokio::task::spawn_blocking(move || cell.direct_note(&actor, request.body, target))
+                    .await
+                    .map_err(|_| denied())?
+                    .map_err(|_| denied())?;
+            compat_result(&serde_json::json!({"id":id.to_string()}))
+        })
+    })
+}

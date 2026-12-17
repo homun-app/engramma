@@ -11,6 +11,12 @@
   const controller = new AbortController();
   onDestroy(() => controller.abort());
   const profiles: Profile[] = ['consultation', 'collaborative', 'autonomous'];
+  const actions: Profile[] = ['proposeonce', 'add', 'update', 'addonce', 'updateonce'];
+  let current = $state<components['schemas']['Snapshot']>();
+  let planned = $state<Record<string,string>>({});
+  function describe(action: string) {
+    return t(`profile.${action as Profile | 'deny' | 'read' | 'write' | 'propose' | 'delete'}`);
+  }
   let profile = $state<Profile>('consultation');
   let cells = $state<string[]>([]);
   let scope = $state<'current' | 'future' | 'selected'>('current');
@@ -43,13 +49,26 @@
         review = '';
       } else if (mode === 'open') {
         cells = result.answer.cells;
+        current = result.answer.current;
+        profile = current.base;
+        selected = [...current.selected];
+        overrides = { ...current.overrides };
+        scope = current.future ? 'future' : selected.length === cells.length ? 'current' : 'selected';
         opened = true;
       } else if (result.answer.applied) {
         review = '';
         opened = false;
         saved = true;
         await refresh();
-      } else review = result.answer.review;
+      } else if (JSON.stringify(current) !== JSON.stringify(result.answer.current)) {
+        error = t('profile.changed');
+        opened = false;
+        review = '';
+      } else {
+        current = result.answer.current;
+        planned = result.answer.planned;
+        review = result.answer.review;
+      }
     } finally {
       busy = false;
     }
@@ -61,13 +80,35 @@
 {:else}
   <fieldset disabled={busy}>
     <legend>{t('profile.open')} · {tool.label}</legend>
+    {#if current}
+      <p>{tool.id}</p>
+      <details open={!!review}>
+        <summary>{t('profile.rights')}</summary>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>{t('profile.scope')}</th><th>{t('profile.now')}</th><th>{t('profile.policy')}</th>{#if review}<th>{t('profile.after')}</th>{/if}</tr></thead>
+            <tbody>
+              {#each cells as cell (cell)}
+                <tr>
+                  <th>{cell}</th>
+                  <td>{current.rights[cell]?.map(describe).join(', ') || describe('deny')}</td>
+                  <td>{current.kinds[cell] === 'documents' ? '—' : current.policies[cell]}</td>
+                  {#if review}<td>{describe(planned[cell] ?? 'deny')}</td>{/if}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    {/if}
     {#if review}
       <strong>{t(`profile.${profile}`)} · {t(`profile.${scope}`)}</strong>
-      <p>{included.join(', ')}</p>
+
       {#each exceptions as exception (exception)}
         {@const [cell, choice] = exception.split('=')}
         <div>{cell} → {choice === 'deny' ? t('profile.deny') : t(`profile.${choice as Profile}`)}</div>
       {/each}
+      <p>{t('profile.limits')}</p>
       <p>{t('profile.warning')}</p>
       <button type="button" class="button-quiet" onclick={() => review = ''}>{t('profile.back')}</button>
       <button type="button" class="button" onclick={() => void send('apply')}>{t('profile.apply')}</button>
@@ -96,6 +137,11 @@
               {#each profiles as option (option)}
                 <option value={option}>{t(`profile.${option}`)}</option>
               {/each}
+              {#if current?.kinds[cell] === 'memory'}
+                {#each actions as action (action)}
+                  <option value={action}>{describe(action)}</option>
+                {/each}
+              {/if}
               <option value="deny">{t('profile.deny')}</option>
             </select>
           </label>
@@ -111,6 +157,10 @@
 {#if saved}<p role="status">{t('profile.saved')}</p>{/if}
 
 <style>
+  .scroll { max-height: 21rem; overflow: auto; }
+  table { width: 100%; text-align: left; border-collapse: collapse; }
+  th, td { padding: .5rem; border-bottom: 1px solid var(--line); }
+  thead { position: sticky; top: 0; background: var(--surface); }
   fieldset { margin: 12px 0; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow-wrap: anywhere; }
   label, summary { display: block; padding: 6px 0; cursor: pointer; }
   select { max-width: 100%; color: inherit; background: var(--surface); padding: 5px; border: 1px solid var(--line); border-radius: 6px; }

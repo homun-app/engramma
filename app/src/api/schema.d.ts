@@ -1744,7 +1744,7 @@ export interface components {
             set: boolean;
         };
         /** @enum {string} */
-        Profile: "consultation" | "collaborative" | "autonomous";
+        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce";
         ProfileRequest: {
             all_future: boolean;
             exceptions: string[];
@@ -1758,6 +1758,10 @@ export interface components {
         ProfileResult: {
             applied: boolean;
             cells: string[];
+            current: components["schemas"]["Snapshot"];
+            planned: {
+                [key: string]: string;
+            };
             review: string;
         };
         /** @description A proposal of the queue, as the app reads it to decide. */
@@ -1929,6 +1933,23 @@ export interface components {
              * @example 7d1f0c9a3b5e8246a0c1d3e5f7b9a2c4
              */
             csrf: string;
+        };
+        Snapshot: {
+            base: components["schemas"]["Profile"];
+            future: boolean;
+            kinds: {
+                [key: string]: string;
+            };
+            overrides: {
+                [key: string]: string;
+            };
+            policies: {
+                [key: string]: string;
+            };
+            rights: {
+                [key: string]: string[];
+            };
+            selected: string[];
         };
         /**
          * @description v0.7.1: one client as `connect --status --json` tells of it — and as

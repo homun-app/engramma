@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Persistent local profile exceptions and a before/after permissions view.
+  Dedicated stdio note writes with version checks and optional single-use
+  add, edit or proposal permissions.
+
 - Local permission profiles with per-cell exceptions, preview and review
   reminders. PDF indexing can cover future files or one attempt on a named file.
 

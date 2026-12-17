@@ -560,6 +560,9 @@ enum Command {
         /// Opt into PDF import from an owner-approved source (stdio only)
         #[arg(long, requires="actor", conflicts_with_all=["http","write"])]
         import_source: Option<String>,
+        /// Enable versioned note writes on a dedicated local stdio connection
+        #[arg(long, requires="actor", conflicts_with_all=["http","write","import_source"])]
+        direct: bool,
         /// Exposed cells (comma-separated; without this flag no cell is exposed)
         #[arg(long, value_delimiter = ',')]
         cells: Vec<String>,
@@ -2566,6 +2569,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::LocalSource { action } => local_source::manage(&root(cli), action),
         Command::Mcp {
             import_source,
+            direct,
             cells,
             write,
             actor,
@@ -2660,6 +2664,10 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             }
             let names: Vec<String> = cells.clone();
             let writable: Vec<String> = write.clone();
+            if *direct {
+                return engramma_mcp::run_direct(root(cli), &names, actor.as_deref())
+                    .map_err(|e| CliError::internal(e.to_string()));
+            }
             if let Some(id) = import_source {
                 #[cfg(unix)]
                 return local_source::run(root(cli), id, &names, actor.as_deref());

@@ -615,6 +615,7 @@ impl Cell {
             ));
         }
 
+        let reservation = self.begin_proposal(actor)?;
         // The semantic neighbours embed OUTSIDE every lock (the engine's
         // rule), before anything is written: a failed or absent embedding
         // never fails the propose — they are hints for the human AND
@@ -813,6 +814,14 @@ impl Cell {
             }
             // v0.7.0 (tappa 3): the projection follows the registry first
             let segnaposto = super::follow_grants_locked(&mut inner)?;
+            if actor.starts_with("mcp:") && inner.judge.is_some() {
+                let now = inner.clock.wall_ms().max(segnaposto.0);
+                let current = super::grants_effect::load(&inner.conn)?
+                    .and_then(|i| super::direct::single_proposal(&i, actor, now));
+                if current != reservation {
+                    return Err(CellError::Invalid("proposal permission changed".into()));
+                }
+            }
             super::execute_op(
                 &mut inner,
                 OpKind::Propose,

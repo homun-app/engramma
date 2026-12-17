@@ -8,6 +8,7 @@
 
 pub(crate) mod bin;
 pub mod conflicts;
+mod direct;
 pub(crate) mod grants_effect;
 pub mod local_import;
 pub(crate) mod material;
@@ -4679,6 +4680,11 @@ impl Cell {
     /// # Errors
     /// [`CellError::NoteNotFound`] when missing or in the bin.
     pub fn get(&self, id: &Ulid) -> Result<Note, CellError> {
+        self.get_versioned(id).map(|(note, _)| note)
+    }
+
+    /// Read content and its optimistic concurrency token in one snapshot.
+    pub fn get_versioned(&self, id: &Ulid) -> Result<(Note, i64), CellError> {
         let inner = self.lock()?;
         let tx = inner.conn.unchecked_transaction()?;
         let id_str = id.to_string();
@@ -4694,11 +4700,13 @@ impl Cell {
                     EXISTS(SELECT 1 FROM conflict_copies cc
                            JOIN notes o ON o.id = cc.original_id
                            WHERE cc.copy_id = n.id
-                             AND o.status = 'deleted' AND cc.open = 1)
+                             AND o.status = 'deleted' AND cc.open = 1), n.version
              FROM notes n WHERE n.id = ?1",
         )?;
-        let row: (String, String, bool) = read_note
-            .query_row([&id_str], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        let row: (String, String, bool, i64) = read_note
+            .query_row([&id_str], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
             .map_err(|_| CellError::NoteNotFound(id_str.clone()))?;
         let mut note = Note::from_json(
             &serde_json::from_str::<Value>(&row.0)
@@ -4711,7 +4719,7 @@ impl Cell {
         if row.2 {
             return Err(CellError::NoteNotFound(id_str));
         }
-        Ok(note)
+        Ok((note, row.3))
     }
 
     /// All versions of a note, oldest first.

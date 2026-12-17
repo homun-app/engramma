@@ -708,10 +708,18 @@ For a linked local tool, preview with
 `engramma grants profile autonomous --tool cursor --on default,docs --except docs=consultation`.
 Repeat with --apply to replace grants in those cells. Choices are consultation
 (read), collaborative (also propose), autonomous (also write). Exceptions
-also accept deny. Instead of --on, --all-future replaces the entire scope
-including previous exceptions and covers future cells. The app always
-replaces the full scope. Review existing restrictions before confirming.
-Profiles do not change the MCP entry, tools or cell policy.
+also accept `deny` and `inherit`. Use `--all-future` for current and future
+cells. Profile changes retain named exceptions and selective revocations.
+Use `--except default=inherit` to remove an exception deliberately. The
+app replaces the full scope. Check current and planned rights before saving.
+Profiles do not change the MCP entry or cell policy.
+
+Local memory cells also accept `add`, `update`, `addonce`, `updateonce`
+and `proposeonce` as exceptions. Each includes persistent read access.
+A proposal attempt is spent before duplicate detection. A direct note
+write is spent on commit. Reapplying a profile preserves an outstanding
+single use and does not renew a spent one unless explicitly selected.
+See [local stdio writes](mcp.md) for the separate connection flags.
 
 | id | found by | a new entry is written | the entry is read from |
 |---|---|---|---|

@@ -6,6 +6,7 @@ import subprocess as sp
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -114,6 +115,111 @@ class Client:
 
 
 with archive():
+    args = connect() + ["--direct"]
+
+    def mode(option):
+        cli(
+            "grants",
+            "profile",
+            "consultation",
+            "--tool",
+            "cursor",
+            "--on",
+            "default",
+            "--except",
+            "default=" + option,
+            "--apply",
+        )
+
+    def save(client, text, **kw):
+        return client.call("write", cell="default", body=text, **kw)
+
+    def saved(answer):
+        return isinstance(answer, str) and len(json.loads(answer)["id"]) == 26
+
+    cli("policy", "set", "write=propose")
+    mode("proposeonce")
+    for first in (True, False):
+        with Client(args[:-1] + ["--write", "default"]) as c:
+            response = c.call("propose", text="Proposta712" if first else "Proposta842")
+            assert "pending" in response if first else "error" in response, response
+    with Client(args) as c:
+        assert "error" in save(c, "No123")
+        original = json.loads(c.call("search", query="Quarzo432"))["hits"][0]["note"][
+            "id"
+        ]
+        v = json.loads(c.call("get", id=original))["note"]["version"]
+        mode("addonce")
+        cli(
+            "grants",
+            "profile",
+            "autonomous",
+            "--tool",
+            "cursor",
+            "--on",
+            "default",
+            "--apply",
+        )
+        assert "error" in save(c, "No123", id=original, version=v)
+        result = save(c, "Rovere884")
+        assert saved(result), result
+        assert "error" in save(c, "No123")
+    with Client(args) as c:
+        assert "error" in save(c, "No123")
+        assert c.found("Rovere884")
+        cli(
+            "grants",
+            "profile",
+            "autonomous",
+            "--tool",
+            "cursor",
+            "--on",
+            "default",
+            "--apply",
+        )
+        assert "error" in save(c, "No123")
+        mode("updateonce")
+        assert "error" in save(c, "No123")
+        assert "error" in save(c, "No123", id=original, version=v + 1)
+        result = save(c, "Platano987", id=original, version=v)
+        assert saved(result), result
+        assert "error" in save(c, "No123", id=original, version=v + 1)
+        note = json.loads(c.call("get", id=original))["note"]
+        assert note["version"] == v + 1 and note["body"] == "Platano987", note
+        mode("addonce")
+        other = args.copy()
+        other[other.index("--actor") + 1] = "second-bot"
+        with Client(other[:-1]) as bot:
+            assert bot.found("Quarzo432") is False
+        with Client(other) as bot:
+            assert "error" in save(bot, "No123")
+        with Client(args) as rival, ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [
+                pool.submit(save, client, "Concorrenza" + str(i))
+                for i, client in enumerate((c, rival))
+            ]
+            answers = [job.result() for job in jobs]
+            assert sum(saved(answer) for answer in answers) == 1, answers
+        mode("autonomous")
+        assert "error" in save(c, "No123", id=original, version=v)
+        assert saved(save(c, "Noce555", id=original, version=v + 1))
+        assert saved(save(c, "Abete777"))
+        versions = json.loads(cli("--json", "history", original))["versions"]
+        assert [x["note"]["body"].strip() for x in versions] == [
+            "Quarzo432",
+            "Platano987",
+        ]
+        current = json.loads(c.call("get", id=original))["note"]
+        assert current["body"] == "Noce555" and current["version"] == v + 2
+        assert current["source"] == "mcp:cursor"
+        assert versions[-1]["op"]["actor"] == "mcp:cursor"
+        cli("grants", "revoke", "--tool", "cursor", "--on", "default")
+        assert "error" in save(c, "No123")
+    print(
+        "OK direct add, update another author's note, stale version, single use, restart, revoke"
+    )
+
+with archive():
     args = connect("--cells", "default,docs", "--propose")
     cli("policy", "set", "write=propose")
     with Client(args) as old:
@@ -202,6 +308,16 @@ with archive():
             assert rights(f"p{i}") == (
                 set() if i == 3 else {"read", "propose", "write"}
             )
+    switch = plan[:6]
+    switch[4] = "consultation"
+    cli(*switch, "--apply")
+    assert not rights("p3") and not rights("docs")
+    assert rights("p2") == {"read", "propose"}
+    assert rights("p4") == {"read"}
+    switch[4] = "autonomous"
+    cli(*switch, "--apply")
+    assert rights("p1") == {"read"} and not rights("p3")
+    assert rights("p4") == {"read", "propose", "write"}
     print("OK 30 cells, three profiles, preview, future cell and selective revocation")
 
 with archive():
