@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.1]
+
+This candidate is for local testing. Stop clients and automatic restarts
+before [migrating a v1 registry offline](docs/mcp.md). Keep versions
+separate and review suspended permissions before reconnecting.
+
+### Claude Code hooks
+
+- Changing the archive, executable, cells or launch credential can leave
+  a session hook pointing at the old memory. Connect now removes incompatible
+  hooks before switching entries. Choose `--hooks` to enable the index again.
+  Restart Claude Code to reload the settings.
+
 ### Local permission inspection (B1.7)
 
 - Permissions now compares known saved entries with observed local stdio

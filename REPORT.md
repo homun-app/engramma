@@ -3,6 +3,30 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## Candidato locale 0.8.0-beta.1 · 17 dicembre 2026
+
+Riprodotto su due archivi sintetici il passaggio da A a B. La nuova voce
+cercava in B ma SessionStart inseriva una nota di A nel contesto. Ora
+connect confronta i comandi riconosciuti con quelli generati per la
+configurazione richiesta, senza eseguirli. Prima della sostituzione
+rimuove gli hook incompatibili. Una voce già aggiornata può ancora
+richiedere questa pulizia. Gli hook compatibili restano attivi.
+Per abilitare l’indice su B occorre una scelta esplicita.
+
+Prova su macOS con client simulato, cambio di radice, celle e chiave,
+anteprima, hook di terzi e impostazioni illeggibili. 19 test connect_hooks,
+61 serve, 12 update_check, 585 app e 4 strumenti di rilascio superati.
+Il primo collaudo con ENGRAMMA_NO_UPDATE_CHECK impediva anche il contatto
+con il simulatore locale degli aggiornamenti. Rieseguito senza la variabile.
+Clippy workspace con avvisi bloccanti superato.
+
+Il confronto è testuale. Comandi riscritti a mano possono essere rimossi
+anche se equivalenti oppure sfuggire al riconoscimento. La modifica di
+due file e il comando del client non sono una transazione. Una sostituzione
+fallita può lasciare gli hook rimossi. Chiudere le sessioni prima di
+cambiare memoria e verificare le impostazioni. Nessun collaudo con Claude
+Code reale. Per la migrazione da v1 e i limiti vedere [MCP](docs/mcp.md).
+
 ## B1.7 · Permessi e sessioni locali · 17 dicembre 2026
 
 [Guida e limiti](docs/mcp.md). In Permessi le identità precedono le

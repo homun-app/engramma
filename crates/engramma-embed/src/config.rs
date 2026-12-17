@@ -197,7 +197,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_approved_loopback_port_can_receive_data() -> Result<(), Box<dyn std::error::Error>> {
+    fn only_the_approved_loopback_port_can_receive_data() -> Result<(), Box<dyn std::error::Error>>
+    {
         let root = tempfile::tempdir()?;
         let local = "http://127.0.0.1:8123";
         for kind in ["http", "ollama"] {

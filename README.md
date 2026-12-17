@@ -88,10 +88,11 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
 
 ## Status — a developer preview
 
-**Version `0.7.7-beta.4`.** A developer preview of the CLI, the MCP
-server and the app. The engine is stable enough to trust with real notes: the
-[data promise](#the-data-promise) is written down line by line, each line
-with the test that proves it.
+**Version `0.8.0-beta.1` is a local release candidate.** Test it with a
+separate archive and synthetic data. Keep sync and external connections
+off. An existing v1 grants registry requires [offline migration](docs/mcp.md)
+with clients and automatic restarts stopped. Updating the binary alone
+does not migrate your archive. Never mix versions on the same memory.
 
 Not stable yet: the CLI's command surface may still move, the Node.js
 binding tracks its consumer's needs ([`docs/node.md`](docs/node.md)), and
@@ -100,6 +101,9 @@ nothing is lost). The roadmap is in [`docs/DESIGN.md`](docs/DESIGN.md) § 12.
 
 ## Quick start
 
+The short installer targets the published release. The versioned commands
+below apply only once the candidate appears on the releases page.
+
 One line (macOS Apple Silicon, Linux arm64/x86_64):
 
 ```sh
@@ -107,8 +111,8 @@ curl -LsSf https://homun.app/engramma/install.sh | sh
 ```
 
 It installs the `engramma` binary, then runs `engramma setup`: it finds your
-assistants, creates your memory in `~/.engramma`, connects every one, and
-downloads the search model (once, ~420 MB).
+assistants and helps set up your memory in `~/.engramma`. Review the
+connections and optional search model download (~420 MB).
 
 If the shell says `command not found`, open a new terminal: the installer
 adds `~/.cargo/bin` to your `PATH` for the shells that start after it (or
@@ -120,13 +124,12 @@ that downloads the versioned release installer, runs it, then starts
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.1/engramma-cli-installer.sh | sh
 engramma setup
 ```
 
-That is all. Your assistants now read your memory and propose what is worth
-keeping; you decide with `engramma proposals` or on the local page
-`engramma review`. The sections below say what each step does.
+Check Permissions before using an assistant. Reading and proposing
+require separate permissions. See [local access](docs/mcp.md).
 
 ## Install
 
@@ -134,7 +137,7 @@ keeping; you decide with `engramma proposals` or on the local page
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.7.7-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.1/engramma-cli-installer.sh | sh
 ```
 
 This command installs **only** the `engramma` binary; run `engramma setup`
@@ -162,7 +165,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.7.8 is out (you have 0.7.7-beta.4) — run: engramma self update
+engramma 0.8.1 is out (you have 0.8.0-beta.1) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
