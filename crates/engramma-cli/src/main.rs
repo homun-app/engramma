@@ -2623,9 +2623,20 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             .map_err(|e| CliError::internal(format!("serve: {e}")))
         }
         Command::App { port, no_open } => {
+            let upgraded = recovery::upgrade::offer(cli)?;
             // v0.7.1: the cell BEFORE the runtime (`app` builds its own);
             // a root without it refuses here, before any server starts
             let cell = open_cell(cli)?;
+            if upgraded {
+                // A previously installed service may still point at an older CLI.
+                return serve::command::run_foreground(
+                    &root(cli),
+                    *port,
+                    *no_open,
+                    cell,
+                    cli.cell_name().to_owned(),
+                );
+            }
             serve::command::app(
                 &root(cli),
                 *port,

@@ -11,7 +11,7 @@ use std::os::unix::fs::MetadataExt;
 
 const MANIFEST: &str = "engramma-backup-v1.json";
 const PREFIX: &str = "saved-";
-type Inventory = BTreeMap<PathBuf, (String, u64)>;
+pub(super) type Inventory = BTreeMap<PathBuf, (String, u64)>;
 
 fn sql(e: rusqlite::Error) -> CliError {
     CliError::usage(format!("archive database: {e}"))
@@ -19,6 +19,10 @@ fn sql(e: rusqlite::Error) -> CliError {
 
 fn readonly(path: &Path) -> Result<Connection, CliError> {
     super::cold(path)?;
+    immutable(path)
+}
+
+fn immutable(path: &Path) -> Result<Connection, CliError> {
     // Cold snapshots only. A plain read-only connection can create -wal
     // and -shm even on an otherwise clean SQLite file.
     let mut uri =
@@ -45,7 +49,12 @@ pub(super) fn integrity(path: &Path) -> Result<(), CliError> {
 }
 
 fn version(path: &Path) -> Result<String, CliError> {
-    readonly(path)?
+    super::cold(path)?;
+    probe_version(path)
+}
+
+pub(super) fn probe_version(path: &Path) -> Result<String, CliError> {
+    immutable(path)?
         .query_row(
             "SELECT value FROM meta WHERE key='schema_version'",
             [],
@@ -85,7 +94,7 @@ pub(super) fn copy_checked(src: &Path, dst: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
-fn inventory(root: &Path) -> Result<Inventory, CliError> {
+pub(super) fn inventory(root: &Path) -> Result<Inventory, CliError> {
     scan(root, None)
 }
 
@@ -112,9 +121,17 @@ fn scan(root: &Path, locked: Option<&Inventory>) -> Result<Inventory, CliError> 
                 if meta.nlink() != 1 {
                     return Err(CliError::usage("hard links cannot be migrated"));
                 }
-                if ["-wal", "-shm", "-journal"]
-                    .iter()
-                    .any(|ext| name.ends_with(ext))
+                let empty_pair = matches!(
+                    rel.parent().and_then(Path::to_str),
+                    Some("cells" | "saved-cells")
+                ) && matches!(
+                    rel.extension().and_then(|e| e.to_str()),
+                    Some("sqlite-wal" | "sqlite-shm")
+                ) && super::empty_cell_wal(&path.with_extension("sqlite"));
+                if !empty_pair
+                    && ["-wal", "-shm", "-journal"]
+                        .iter()
+                        .any(|ext| name.ends_with(ext))
                 {
                     return Err(CliError::usage(
                         "close all services and checkpoint the archive first",
@@ -196,7 +213,7 @@ fn inventory_without_manifest(root: &Path) -> Result<Inventory, CliError> {
 // lsof exits 1 both on an empty selection and on errors. Include our own
 // known open directory as a positive control. macOS also returns 1 when
 // only some of the paths selected by +D have an open descriptor.
-fn stopped(src: &Path) -> Result<(), CliError> {
+pub(super) fn stopped(src: &Path) -> Result<(), CliError> {
     if !cfg!(unix) {
         return Err(CliError::usage(
             "cannot verify stopped archive on this platform",
@@ -277,24 +294,38 @@ fn publish(tmp: tempfile::TempDir, dst: &Path) -> Result<(), CliError> {
 }
 
 pub fn run(cli: &Cli, source: &Path, backup_path: &Path, apply: bool) -> Result<(), CliError> {
+    let dest = cli
+        .root
+        .as_deref()
+        .ok_or_else(|| CliError::usage("choose a new --root"))?;
+    migrate(cli, source, dest, backup_path, apply, None)
+}
+
+pub(super) fn migrate(
+    cli: &Cli,
+    source: &Path,
+    destination: &Path,
+    backup_path: &Path,
+    apply: bool,
+    accepted: Option<&Inventory>,
+) -> Result<(), CliError> {
     let src = source.canonicalize()?;
-    let dest = fresh(
-        cli.root
-            .as_deref()
-            .ok_or_else(|| CliError::usage("choose a new --root"))?,
-    )?;
+    let dest = fresh(destination)?;
     let bak = fresh(backup_path)?;
     if dest.starts_with(&src) || bak.starts_with(&src) || dest == bak {
         return Err(CliError::usage(
             "choose separate new paths outside the source",
         ));
     }
-    let cells = super::inspect(&src, "")?;
+    let cells = super::inspect(&src, "", true)?;
     let db = src.join("grants.db");
     if apply {
         stopped(&src)?;
     }
     let files = inventory(&src)?;
+    if let Some(expected) = accepted {
+        check(&files, expected)?;
+    }
     if version(&db)? != "1" {
         return Err(CliError::usage("migration requires an active v1 registry"));
     }
@@ -356,8 +387,18 @@ pub fn run(cli: &Cli, source: &Path, backup_path: &Path, apply: bool) -> Result<
             })
         })
         .map_err(CliError::from_registry)?;
-        fs::remove_file(dest.join(".migration-pending")).map_err(|_| CliError::internal("source retired; destination still blocked, recover the verified backup to a fresh root"))?;
-        fs::File::open(&dest)?.sync_all()?;
+        let active = if accepted.is_some() {
+            super::upgrade::exchange(&src, &dest).map_err(|e| CliError::internal(format!(
+                "v1 retired; activation failed ({e}). Recover the verified backup {bak:?} to a fresh root.")))?;
+            for dir in [src.parent(), dest.parent()].into_iter().flatten() {
+                fs::File::open(dir)?.sync_all()?;
+            }
+            &src
+        } else {
+            &dest
+        };
+        fs::remove_file(active.join(".migration-pending")).map_err(|_| CliError::internal("source retired; destination still blocked, recover the verified backup to a fresh root"))?;
+        fs::File::open(active)?.sync_all()?;
         if !cli.json {
             println!(
                 "Source retired. Backup verified. New archive ready offline, access suspended. Previous agents: {}.",
