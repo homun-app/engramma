@@ -816,6 +816,14 @@ Nessuno perde quello che ha oggi. Le installazioni esistenti partono in «libero
 
 ## 12. Tabella di marcia
 
+**Aggiornamento dicembre 2026.** La sequenza sotto conserva il piano
+originario. La beta.3 copre l’aggiornamento locale guidato. La beta.4
+estende il [contratto Node](node.md) per preparare l’integrazione con
+applicazioni ospiti. Seguono, in via proposta, fonti locali e cartelle,
+allegati, stabilizzazione della memoria personale e solo in seguito
+conoscenza derivata e collaborazione tra persone. La condivisione richiede
+prove distinte su identità, cache, revoca e consegna end-to-end.
+
 Rivista il 2026-11-14 (prima in `note-private/roadmap.md`, riportata qui alla chiusura della v0.6.1).
 
 **La visione.** Engramma non è solo «la mia memoria su più dispositivi». È anche la **memoria di un'organizzazione**, con un livello di governo come quello di Tailscale:

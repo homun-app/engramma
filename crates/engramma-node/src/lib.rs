@@ -64,6 +64,8 @@ fn split_transport(err: &Error) -> (&'static str, String) {
     match reason.strip_prefix('[').and_then(|r| r.split_once(']')) {
         Some((code, rest)) => {
             let known = [
+                "MIGRATION_REQUIRED",
+                "ARCHIVE_BLOCKED",
                 "NOT_FOUND",
                 "QUARANTINED",
                 "INVALID_NOTE",
@@ -911,6 +913,7 @@ fn search_cell(
     cell_name: &str,
     input: &SearchInput,
     embedder: Option<&Arc<dyn Embedder>>,
+    register_model: bool,
 ) -> Result<Vec<SearchHit>> {
     let mode = match input.mode.as_deref().unwrap_or("hybrid") {
         "text" => Mode::Text,
@@ -933,6 +936,21 @@ fn search_cell(
                 .map_err(cell_error)?
                 .iter()
                 .any(|m| m.model == model);
+            if !known && !register_model {
+                if matches!(mode, Mode::Vector) {
+                    return Err(transport_err(
+                        "MODEL_MISSING",
+                        "no vectors registered for this cell",
+                    ));
+                }
+                let hits = cell.search_with_now(&query, now).map_err(search_error)?;
+                return Ok(hits_to_js(
+                    cell,
+                    cell_name,
+                    hits,
+                    input.explain.unwrap_or(false),
+                ));
+            }
             if !known {
                 cell.add_model(&model, emb.dim()).map_err(cell_error)?;
             }
@@ -1327,6 +1345,53 @@ pub struct Engine {
     handle: EngineHandle,
 }
 
+#[napi(object)]
+pub struct PreflightOptions {
+    pub root: String,
+}
+
+#[napi(object)]
+pub struct PreflightResult {
+    pub code: String,
+}
+
+pub struct PreflightTask(PathBuf);
+
+fn migration_required(root: &std::path::Path) -> Result<bool> {
+    engramma_core::GrantRegistry::migration_required(root).map_err(|err| {
+        let code = match err {
+            engramma_core::grants::GrantsError::SchemaTooNew { .. } => "SCHEMA_TOO_NEW",
+            _ => "ARCHIVE_BLOCKED",
+        };
+        transport_err(code, err)
+    })
+}
+
+impl Task for PreflightTask {
+    type Output = bool;
+    type JsValue = PreflightResult;
+    fn compute(&mut self) -> Result<bool> {
+        migration_required(&self.0)
+    }
+    fn resolve(&mut self, _env: Env, required: bool) -> Result<PreflightResult> {
+        Ok(PreflightResult {
+            code: if required {
+                "MIGRATION_REQUIRED"
+            } else {
+                "READY"
+            }
+            .into(),
+        })
+    }
+    reject_recode!();
+}
+
+/// Check a stopped registry before host backups. Only READY may proceed.
+#[napi(ts_return_type = "Promise<PreflightResult>")]
+pub fn preflight(opts: PreflightOptions) -> AsyncTask<PreflightTask> {
+    AsyncTask::new(PreflightTask(PathBuf::from(opts.root)))
+}
+
 pub struct OpenTask {
     opts: EngineOptions,
 }
@@ -1337,6 +1402,12 @@ impl Task for OpenTask {
 
     fn compute(&mut self) -> Result<Self::Output> {
         let root = PathBuf::from(&self.opts.root);
+        if migration_required(&root)? {
+            return Err(transport_err(
+                "MIGRATION_REQUIRED",
+                "close clients and upgrade the archive offline",
+            ));
+        }
         std::fs::create_dir_all(root.join("cells"))
             .map_err(|e| transport_err("IO", format!("{}: {e}", root.display())))?;
         if self.opts.actor.trim().is_empty() {
@@ -1577,6 +1648,7 @@ impl Task for PullModelTask {
 }
 
 pub struct EngineSearchTask {
+    register_model: bool,
     handle: EngineHandle,
     cells: Vec<String>,
     q: SearchInput,
@@ -1598,7 +1670,7 @@ impl Task for EngineSearchTask {
         let mut fused: HashMap<String, (f64, SearchHit)> = HashMap::new();
         for name in &self.cells {
             let cell = self.handle.open_cell(name, false)?;
-            let hits = search_cell(&cell, name, &self.q, embedder.as_ref())?;
+            let hits = search_cell(&cell, name, &self.q, embedder.as_ref(), self.register_model)?;
             for (rank, hit) in hits.into_iter().take(k).enumerate() {
                 // RRF, k = 60: the scores of different cells do not compare
                 // (documented as approximate)
@@ -1806,6 +1878,12 @@ impl Task for DropCellTask {
 
 #[napi]
 impl Engine {
+    /// Bind an authenticated agent identity in the trusted host.
+    #[napi]
+    pub fn reader(&self, env: Env, actor: String) -> Result<Reader> {
+        Reader::bind(self.handle.clone(), actor).map_err(|e| recode(env, e))
+    }
+
     /// Open (or create) an engine at `root`. One per process: the model
     /// stays in RAM (~400 MB with the 97M).
     #[napi(ts_return_type = "Promise<Engine>")]
@@ -1946,6 +2024,7 @@ impl Engine {
         q: SearchInput,
     ) -> Result<AsyncTask<EngineSearchTask>> {
         Ok(AsyncTask::new(EngineSearchTask {
+            register_model: true,
             handle: self.handle.clone(),
             cells,
             q,
@@ -2475,6 +2554,9 @@ macro_rules! grants_task {
         }))
     }};
 }
+
+mod reader;
+use reader::Reader;
 
 #[napi]
 impl Grants {
@@ -3669,7 +3751,7 @@ impl Task for SearchTask {
         // v0.4.2 (P1.4): read ONCE, at compute time — the cell may have been
         // opened before the pull that fills the slot
         let embedder = embedder_now(&self.embedder)?;
-        search_cell(&self.cell, &self.name, &self.q, embedder.as_ref())
+        search_cell(&self.cell, &self.name, &self.q, embedder.as_ref(), true)
     }
 
     fn resolve(&mut self, _env: Env, hits: Vec<SearchHit>) -> Result<Vec<SearchHit>> {

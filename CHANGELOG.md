@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.4]
+
+### Embedded memory
+
+- Check stopped archives before backup or opening. The Node host can
+  distinguish a required offline upgrade from a blocked archive.
+- Give trusted hosts an actor-bound reader for active notes. Apply grants
+  before pagination and ranking and check again at result delivery.
+  Existing administrative APIs remain privileged.
+
+sync-rules: 14
+
 ## [0.8.0-beta.3] - 2026-12-18
 
 ### Guided memory upgrade

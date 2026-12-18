@@ -17,6 +17,10 @@
 //! a tool is a key pair — stay here, in the `tools` table, and never travel:
 //! what travels is the public key, which IS the tool's id, in a `collega`.
 
+#[path = "registry_preflight.rs"]
+mod preflight;
+pub use preflight::RegistryWatch;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};

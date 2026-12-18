@@ -1,5 +1,45 @@
 # engramma-node — il motore dentro Node.js ed Electron
 
+## Integrazione beta.4
+
+Con l’archivio locale fermo, attendere `preflight({root})` prima di backup,
+creazione di cartelle o apertura. Usare lo stesso percorso assoluto.
+Solo `{code:"READY"}` consente di continuare con il controllo schema delle
+celle e l’eventuale backup. Vale anche per una cartella nuova, lasciata
+assente. Con `MIGRATION_REQUIRED` tenere il servizio chiuso e seguire la
+[migrazione offline](mcp.md). Se il registro cambia, anche `Engine.open`
+può rifiutare con `error.code === "MIGRATION_REQUIRED"`. Errori, codici
+sconosciuti, `ARCHIVE_BLOCKED` e `SCHEMA_TOO_NEW` bloccano l’apertura.
+Il controllo riguarda la compatibilità del registro. Non tiene un blocco
+sull’archivio e non verifica il contenuto delle celle. La migrazione
+lascia sospesi gli accessi precedenti.
+
+Il processo fidato conserva Engine, Cell e grants per il proprietario.
+Le letture di queste API restano amministrative, anche usando cell con
+un attore di scrittura. Il processo autentica la sessione e costruisce
+`const r = engine.reader(actor)` con l’identità associata dal servizio.
+Mai accettare l’attore da input libero o esporre Engine a un agente.
+I permessi di base della radice possono comprendere tutti gli host.
+Controllarli prima di concedere accessi. Mantenere archivi separati
+per persona.
+
+- `await r.cells()` elenca solo le celle leggibili. Usare i nomi canonici.
+- `r.list(name, filter?)` pagina le note attive. `r.get(name, id)` e
+  `r.history(name, id)` richiedono l’ID completo. Per una nota assente
+  o inattiva restituiscono null o una lista vuota. Solo versioni attive.
+  Cella assente o vietata restituisce lo stesso errore `NOT_GRANTED`.
+- `r.search(names, query)` esclude le celle vietate prima di grafo e
+  graduatoria, deduplica i nomi e restituisce [] senza celle autorizzate.
+  Niente quarantena o ricerca storica. Senza modello registrato la ricerca
+  ibrida usa testo e grafo. Il lettore non crea celle o modelli. L’apertura
+  di una cella esistente può svolgere la manutenzione interna del motore.
+- Una variazione del registro durante la lettura invalida la risposta
+  anche se relativa ad altri permessi. L’host deve separare cache e
+  contesto per identità e ricontrollare prima della consegna all’utente.
+  Il modulo non può ritirare dati già restituiti al processo.
+
+## Contesto storico
+
 v0.4.6. Il collegamento in-process per Homun: un modulo **N-API**
 (napi-rs 3) che carica il motore una volta per processo. L'N-API è
 stabile tra versioni di Node ed Electron: il `.node` non va ricompilato a
