@@ -35,12 +35,17 @@ exec > >(tee "$log") 2>&1
 export CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 CARGO_PROFILE_TEST_DEBUG=0
 export PROPTEST_CASES=128 PROPTEST_RNG_SEED=20261124 ENGRAMMA_SKIP_MODEL_TESTS=1
 export ENGRAMMA_REQUIRE_APP_UI=1
-export ENGRAMMA_BIN="$CARGO_TARGET_DIR/release/engramma"
+# napi always supplies --target, even on the host. Share Cargo's release
+# artifacts between the CLI and the binding instead of compiling twice.
+triple=aarch64-apple-darwin
+export ENGRAMMA_BIN="$CARGO_TARGET_DIR/$triple/release/engramma"
 unset ENGRAMMA_TEST_ADDON
 start=$SECONDS
 run() {
   echo "[$((SECONDS-start))s] $*"
+  local begin=$SECONDS
   nice -n 19 "$@"
+  echo "Completed in $((SECONDS-begin))s"
 }
 echo "macOS arm64 $sha · $(sw_vers -productVersion) · $(rustc -V) · $(node -v)"
 echo "Model-dependent cases skipped as in hosted CI."
@@ -57,7 +62,7 @@ else
   )
   run cargo clippy --all-targets --locked -- -D warnings
   run cargo test --workspace --locked
-  run cargo build -p engramma-cli --release --locked
+  run cargo build -p engramma-cli --target "$triple" --release --locked
   [[ $("$ENGRAMMA_BIN" --version) == *"commit ${sha:0:7},"* ]] || fail "CLI commit mismatch."
   clean
   python3 -B scripts/mac-stage.py record "$stage"
@@ -70,8 +75,8 @@ fi
 )
 clean
 python3 -B scripts/mac-stage.py verify "$stage"
-printf '%s\nmacOS arm64 · %s · %ss · clippy, workspace, JS contract passed (CI model skips)\n' \
-  "$sha" "$(date -u +%FT%TZ)" "$((SECONDS-start))" > "$dir/running/result"
+printf '%s\nmacOS arm64 · %s · %ss (%s) · clippy, workspace, JS contract passed (CI model skips)\n' \
+  "$sha" "$(date -u +%FT%TZ)" "$((SECONDS-start))" "${1:-run}" > "$dir/running/result"
 rm -f "$stage"
 mv "$dir/running/result" "$proof"
 cat "$proof"

@@ -23,7 +23,7 @@ def inputs():
     tools = [
         ["git","rev-parse","HEAD"], ["sw_vers"], ["uname","-m"],
         ["rustc","-vV"], ["cargo","-V"], ["node","-v"], ["npm","-v"],
-        ["xcrun","--show-sdk-version"], ["clang","--version"],
+        ["xcrun","--sdk","macosx","--show-sdk-version"], ["clang","--version"],
     ]
     env = {k:v for k,v in os.environ.items() if k.startswith(
         ("CARGO_", "RUST", "PROPTEST_", "ENGRAMMA_", "NODE_", "npm_config_")

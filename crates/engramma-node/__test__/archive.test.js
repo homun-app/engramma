@@ -133,3 +133,26 @@ if (process.env.ENGRAMMA_SYNTHETIC_FIXTURES) {
     assert.deepEqual(await e.reader('homun:bot-7').cells(),[]);
   });
 }
+
+test('registry format changes are rejected without writes after READY', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const root = path.join(base, 'format');
+  await (await Engine.open(options(root))).close();
+  assert.equal((await preflight({root})).code, 'READY');
+  for (const [value, code] of [
+    ['1', 'MIGRATION_REQUIRED'], ['01', 'ARCHIVE_BLOCKED'],
+    ['3', 'SCHEMA_TOO_NEW'], ['2147483647', 'ARCHIVE_BLOCKED'],
+  ]) {
+    const db = new DatabaseSync(path.join(root, 'grants.db'));
+    try {
+      db.prepare("UPDATE meta SET value=? WHERE key='schema_version'").run(value);
+    } finally {
+      db.close();
+    }
+    const before = inventory(root);
+    if (value === '1') assert.equal((await preflight({root})).code, code);
+    else await assert.rejects(preflight({root}), {code});
+    await assert.rejects(Engine.open(options(root)), {code});
+    assert.deepEqual(inventory(root), before);
+  }
+});

@@ -450,11 +450,20 @@ test('C5.4: stop() during a session with many notes concludes within 5 s', async
     // counts from the first writes, ~2.5 s) and B receives session after
     // session — the service is provably BUSY, not over an empty pass
     const bulkSent = Date.now();
-    const bulk = a.cmd('put-many', {
-      cell: 'memoria',
-      count: 20000,
-      body: 'la nota che riempie la passata',
-    });
+    // A slow external disk can take more than one RPC deadline for the
+    // whole fixture. Check forward progress in chunks, with no sleep.
+    const bulk = (async () => {
+      let count = 0;
+      for (let batch = 0; batch < 4; batch++) {
+        const part = await a.cmd('put-many', {
+          cell: 'memoria', count: 5000,
+          body: `la nota che riempie la passata ${batch}`,
+        });
+        assert.equal(part.count, 5000);
+        count += part.count;
+      }
+      return {count};
+    })();
     await new Promise((r) => setTimeout(r, 2600));
     const t0 = Date.now();
     await b.cmd('stop');
