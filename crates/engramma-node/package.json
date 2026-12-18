@@ -1,6 +1,6 @@
 {
   "name": "engramma-node",
-  "version": "0.8.0-beta.3",
+  "version": "0.8.0-beta.4",
   "private": true,
   "description": "Node.js (N-API) binding of the Engramma memory engine",
   "license": "Apache-2.0",
@@ -14,8 +14,8 @@
   },
   "scripts": {
     "build": "napi build --platform --release && node scripts/dts-append.js && node -e \"require('./index.js'); console.log('addon loads')\"",
-    "test": "node --test --test-concurrency=1 __test__/engine.test.js __test__/sync.test.js __test__/sync-pair.test.js __test__/bench.test.js",
-    "test:electron": "env ELECTRON_RUN_AS_NODE=1 \"${HOMUN_ELECTRON:-node_modules/electron/dist/Electron.app/Contents/MacOS/Electron}\" --test --test-concurrency=1 __test__/engine.test.js __test__/sync.test.js __test__/sync-pair.test.js __test__/bench.test.js",
+    "test": "node --test --test-concurrency=1 __test__/archive.test.js __test__/engine.test.js __test__/sync.test.js __test__/sync-pair.test.js __test__/bench.test.js",
+    "test:electron": "env ELECTRON_RUN_AS_NODE=1 \"${HOMUN_ELECTRON:-node_modules/electron/dist/Electron.app/Contents/MacOS/Electron}\" --test --test-concurrency=1 __test__/archive.test.js __test__/engine.test.js __test__/sync.test.js __test__/sync-pair.test.js __test__/bench.test.js",
     "test:electron-main": "node scripts/electron-main-run.js",
     "pretest": "nice -n 19 env CARGO_BUILD_JOBS=2 cargo build -p engramma-cli --release",
     "pretest:electron": "nice -n 19 env CARGO_BUILD_JOBS=2 cargo build -p engramma-cli --release"

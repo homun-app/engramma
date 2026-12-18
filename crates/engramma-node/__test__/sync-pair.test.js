@@ -445,16 +445,25 @@ test('C5.4: stop() during a session with many notes concludes within 5 s', async
     await b.cmd('remember', { device: 'laptop', serve: infoA });
     await a.cmd('remember', { device: 'mac', serve: infoB });
     await b.cmd('events-on');
-    // A writes five thousand notes WITHOUT waiting for the bulk to end:
+    // A writes twenty thousand notes WITHOUT waiting for the bulk to end:
     // while it streams, A's watcher fires pass after pass (the debounce
     // counts from the first writes, ~2.5 s) and B receives session after
     // session — the service is provably BUSY, not over an empty pass
     const bulkSent = Date.now();
-    const bulk = a.cmd('put-many', {
-      cell: 'memoria',
-      count: 20000,
-      body: 'la nota che riempie la passata',
-    });
+    // A slow external disk can take more than one RPC deadline for the
+    // whole fixture. Check forward progress in chunks, with no sleep.
+    const bulk = (async () => {
+      let count = 0;
+      for (let batch = 0; batch < 4; batch++) {
+        const part = await a.cmd('put-many', {
+          cell: 'memoria', count: 5000,
+          body: `la nota che riempie la passata ${batch}`,
+        });
+        assert.equal(part.count, 5000);
+        count += part.count;
+      }
+      return {count};
+    })();
     await new Promise((r) => setTimeout(r, 2600));
     const t0 = Date.now();
     await b.cmd('stop');
@@ -466,25 +475,46 @@ test('C5.4: stop() during a session with many notes concludes within 5 s', async
     // the corpus was STILL BEING WRITTEN when stop() returned: the bulk's
     // answer lands only now, well after the stop — the sync was in
     // flight (the parent clock is enough: the reply was not queued yet)
-    const bulkDone = Date.now();
-    await bulk;
-    assert.ok(
-      Date.now() - bulkSent > 2600 && bulkDone >= stopReturned,
-      'the bulk had not answered when stop() returned',
-    );
-    assert.ok(
-      Date.now() > stopReturned + 250,
-      `il flusso era già finito prima dello stop (risposta a ${Date.now() - stopReturned} ms dallo stop)`,
-    );
-    // and the interrupted stream is not wedged: B's own pass (runOnce)
-    // resumes the pull — the silence after A's last write runs no pass
-    // by itself (the resting cycle), so the pass is B's
-    const pass = await b.cmd('runOnce');
-    const cell = (pass.cells || [])[0] || {};
-    assert.ok(
-      cell.received > 0,
-      `la ripresa non ha ricevuto nulla (${JSON.stringify(pass.cells)})`,
-    );
+    const written = await bulk;
+    assert.equal(written.count, 20000);
+    console.log('C5.4 bulk ms', Date.now() - bulkSent);
+    assert.ok(Date.now() > stopReturned + 250, 'the bulk finished before the stop');
+    // Keep the first pass assertion even when diagnosing full convergence.
+    async function resume() {
+      const start = Date.now();
+      const pass = await b.cmd('runOnce');
+      const row = pass.cells?.find(c => c.cell === 'memoria');
+      const received = row?.received ?? 0;
+      console.log('C5.4 resume', JSON.stringify({
+        ms: Date.now() - start, cells: pass.cells,
+        peers: pass.devices?.map(({reached, whyNot}) => ({reached, whyNot})),
+      }));
+      assert.equal(pass.devices?.[0]?.reached, true);
+      assert.equal(row?.refused, 0);
+      assert.equal(row?.conflicts, 0);
+      return received;
+    }
+    const first = await resume();
+    assert.ok(first > 0, 'the first pass received no notes');
+    if (process.env.ENGRAMMA_VERIFY_CONVERGENCE === '1') {
+      await b.cmd('cell', {cell:'memoria'});
+      const rows = peer => peer.cmd('list', {cell:'memoria',filter:{limit:20002}});
+      const expected = await rows(a);
+      assert.equal(expected.length,20001);
+      // A single reconciliation is frame-limited. Bound the total work
+      // and require progress on EVERY pull. Read both full lists once.
+      let received = first;
+      for (let i = 1; received < 20000 && i < 16; i++) {
+        const delta = await resume();
+        if (!delta) break; // some operations may have arrived before stop
+        received += delta;
+      }
+      const actual = await rows(b);
+      console.log('C5.4 final rows', actual.length);
+      const digest = notes => require('node:crypto').createHash('sha256')
+        .update(JSON.stringify(notes.sort((a,b)=>a.id.localeCompare(b.id)))).digest('hex');
+      assert.equal(digest(actual), digest(expected));
+    }
   } finally {
     await a.quit();
     await b.quit();

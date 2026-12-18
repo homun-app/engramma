@@ -17,6 +17,10 @@
 //! a tool is a key pair — stay here, in the `tools` table, and never travel:
 //! what travels is the public key, which IS the tool's id, in a `collega`.
 
+#[path = "registry_preflight.rs"]
+mod preflight;
+pub use preflight::RegistryWatch;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -439,12 +443,16 @@ impl GrantRegistry {
 
     /// The registry's own clock: the max ever seen, then a tick.
     fn tick(&self) -> crate::hlc::Hlc {
+        self.tick_at_least(0)
+    }
+
+    fn tick_at_least(&self, minimum: u64) -> crate::hlc::Hlc {
         let logged: Option<String> = self
             .conn
             .query_row("SELECT value FROM meta WHERE key = 'hlc'", [], |r| r.get(0))
             .ok()
             .flatten();
-        let wall = (self.now)();
+        let wall = (self.now)().max(minimum);
         let mut clock = crate::hlc::HlcClock::new(NODE, move || wall);
         if let Some(s) = logged
             && let Ok(h) = crate::hlc::Hlc::parse(&s)
@@ -684,11 +692,47 @@ impl GrantRegistry {
         Ok(acts)
     }
 
+    /// Cut permissions after the physical millisecond of a write already
+    /// observed by the host. A cell cannot push this cut more than one
+    /// millisecond beyond the registry's own time, even with a skewed peer.
+    ///
+    /// # Errors
+    /// As for append. Only restrictions and revocations are accepted.
+    pub fn append_cut_after(
+        &mut self,
+        body: ActBody,
+        signer: &dyn ops::Signer,
+        observed_ms: u64,
+    ) -> Result<Act, GrantsError> {
+        if !matches!(body, ActBody::Revoca { .. } | ActBody::Restringi { .. }) {
+            return Err(GrantsError::Refused("expected a permission cut".into()));
+        }
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(|e| GrantsError::Db(e.to_string()))?;
+        let now = (self.now)().max(self.set()?.last_ms.unwrap_or(0));
+        let minimum = observed_ms.min(now).saturating_add(1);
+        let act = self
+            .append_bodies_at(vec![body], signer, minimum)?
+            .pop()
+            .ok_or_else(|| GrantsError::Db("missing grant act".into()))?;
+        tx.commit().map_err(|e| GrantsError::Db(e.to_string()))?;
+        Ok(act)
+    }
+
     // Called only inside an immediate transaction on self.conn.
     fn append_bodies(
         &self,
         bodies: Vec<ActBody>,
         signer: &dyn ops::Signer,
+    ) -> Result<Vec<Act>, GrantsError> {
+        self.append_bodies_at(bodies, signer, 0)
+    }
+
+    fn append_bodies_at(
+        &self,
+        bodies: Vec<ActBody>,
+        signer: &dyn ops::Signer,
+        minimum: u64,
     ) -> Result<Vec<Act>, GrantsError> {
         let mut acts = Vec::with_capacity(bodies.len());
         for mut body in bodies {
@@ -715,7 +759,7 @@ impl GrantRegistry {
             let id = crate::id::new_ulid()
                 .map_err(|e| GrantsError::Db(e.to_string()))?
                 .to_string();
-            let hlc = self.tick();
+            let hlc = self.tick_at_least(minimum);
             let by = signer.device_id();
             let content = content_of(&id, &hlc, &by, &body);
             let act = Act {

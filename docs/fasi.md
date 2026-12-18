@@ -79,6 +79,22 @@ precedente la legge dalle note già al primo controllo.
 
 ## Verifica macOS prima del tag (0.8.0-beta.1)
 
+Dalla beta.4, durante lo sviluppo eseguire le prove interessate sul modulo
+compilato, ad esempio in crates/engramma-node con
+`node --test __test__/archive.test.js`. Per diagnosticare la sincronizzazione
+usare `ENGRAMMA_VERIFY_CONVERGENCE=1 node --test --test-name-pattern='C5[.]4:' __test__/sync-pair.test.js`.
+Il confronto finale include ID, stato e testo di 20.001 note. Rimane
+obbligatoria la ricezione già al primo tentativo.
+
+Riservare il giro completo al commit candidato. Se fallisce la fase Node
+dopo il successo di Rust e della CLI, usare `scripts/check-macos.sh --retry-js`
+nello stesso checkout e ambiente entro 24 ore. Verifica commit pulito,
+strumenti, impostazioni di build, CLI e file dell’interfaccia, poi reinstalla
+le dipendenze Node, ricompila il modulo e riesegue l’intero contratto JS.
+Un cambio di revisione o input richiede un giro completo. La tappa parziale
+non vale per `--check`. Conservare il log originale e quello del nuovo
+tentativo. Serve Python 3 con la libreria standard.
+
 Usare un checkout pulito su Apple Silicon del commit esatto da pubblicare.
 Con Node della versione in `app/.nvmrc` eseguire `scripts/check-macos.sh`.
 Con fnm si può usare `fnm exec --using="$(cat app/.nvmrc)" bash scripts/check-macos.sh`.
