@@ -2728,9 +2728,22 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             })?;
             let names: Vec<String> = cells.clone();
             let writable: Vec<String> = write.clone();
+            let options = engramma_mcp::LocalOptions {
+                direct: *direct,
+                #[cfg(unix)]
+                folder_lookup: Some(local_source::folder_lookup(root(cli))),
+                ..Default::default()
+            };
             if *direct {
-                return engramma_mcp::run_direct(root(cli), &names, actor.as_deref(), key)
-                    .map_err(|e| CliError::internal(e.to_string()));
+                return engramma_mcp::run_local(
+                    root(cli),
+                    &names,
+                    &[],
+                    actor.as_deref(),
+                    key,
+                    options,
+                )
+                .map_err(|e| CliError::internal(e.to_string()));
             }
             if let Some(id) = import_source {
                 #[cfg(unix)]
@@ -2738,7 +2751,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 #[cfg(not(unix))]
                 return Err(CliError::usage("local import unsupported"));
             }
-            engramma_mcp::run(root(cli), &names, &writable, actor.as_deref(), key)
+            engramma_mcp::run_local(root(cli), &names, &writable, actor.as_deref(), key, options)
                 .map_err(|e| CliError::internal(format!("mcp: {e}")))
         }
     }

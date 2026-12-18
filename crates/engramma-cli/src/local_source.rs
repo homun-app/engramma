@@ -10,7 +10,7 @@ use engramma_core::{
     cell::local_import::LocalImport,
     grants::{self, Policy},
 };
-use engramma_mcp::local::{Importer, Request};
+use engramma_mcp::local::{FolderLink, Importer, Request, item_key};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -178,8 +178,19 @@ pub fn run(
         root: root.clone(),
         id: id.to_owned(),
     };
-    engramma_mcp::run_with_import(root, cells, &[], actor, key, Some(Arc::new(adapter)))
-        .map_err(|_| CliError::internal("cannot start local importer"))
+    engramma_mcp::run_local(
+        root.clone(),
+        cells,
+        &[],
+        actor,
+        key,
+        engramma_mcp::LocalOptions {
+            importer: Some(Arc::new(adapter)),
+            folder_lookup: Some(folder_lookup(root)),
+            ..Default::default()
+        },
+    )
+    .map_err(|_| CliError::internal("cannot start local importer"))
 }
 
 type Outcome<T> = Result<T, &'static str>;
@@ -392,9 +403,7 @@ impl Adapter {
         if cell.meta().map_err(|_| DENIED)?.get("cell_id") != Some(&source.cell_id) {
             return Err(DENIED);
         }
-        let item = blake3::hash(format!("{}\0{name}", source.generation).as_bytes())
-            .to_hex()
-            .to_string();
+        let item = item_key(&source.generation, name);
         let replay = || -> Outcome<Option<Value>> {
             let saved = cell
                 .local_receipt(actor, &r.request_id, &item)
@@ -553,10 +562,22 @@ pub(crate) fn availability(
 
 use crate::folders::{FolderBody, FolderLinkOut, FolderOut};
 
+// Use the very same eligibility check as Documents. No folder path or
+// source identifier crosses the MCP output boundary.
+pub fn folder_lookup(root: PathBuf) -> engramma_mcp::FolderLookup {
+    Arc::new(move |cell_id, id| match load_folder(&root, id, cell_id) {
+        Ok(s) => FolderLink::Linked(s.generation),
+        Err(DENIED) => FolderLink::Unlinked,
+        Err(_) => FolderLink::Unknown,
+    })
+}
+
 fn load_folder(root: &Path, id: &str, cell_id: &str) -> Outcome<Source> {
     let path = config(root, id).map_err(|_| DENIED)?;
-    if !path.symlink_metadata().map_err(storage)?.is_file() {
-        return Err(DENIED);
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(DENIED),
+        _ => return Err(FAILED),
     }
     let s: Source =
         serde_json::from_reader(File::open(path).map_err(storage)?).map_err(|_| FAILED)?;

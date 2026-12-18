@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   version history when two folders diverge or a previous file returns.
 - Mark locally observed versions in MCP passage results. Keep cell
   permissions separate from source approval.
+- Distinguish locally tracked PDF copies by stable document ID in MCP
+  citations. Report linked folder counts separately from saved versions in
+  search and get, without returning folder names or paths.
 - Refuse a proposal to replace an external source before queuing it.
   Older pending proposals can still be rejected.
 

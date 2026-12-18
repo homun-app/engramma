@@ -2,6 +2,20 @@
 //! Optional stdio route. The source root and identity are never tool arguments.
 use super::*;
 
+/// A new authorization for the same source label must not revive old items.
+pub fn item_key(generation: &str, name: &str) -> String {
+    blake3::hash(format!("{generation}\0{name}").as_bytes())
+        .to_hex()
+        .to_string()
+}
+
+/// Local folder configuration, never serialized into a tool response.
+pub enum FolderLink {
+    Linked(String),
+    Unlinked,
+    Unknown,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {

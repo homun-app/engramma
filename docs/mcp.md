@@ -329,6 +329,30 @@ Lo stato considera anche le copie salvate una sola volta o scollegate. La vista
 Documenti evidenzia invece le divergenze tra le sole cartelle ancora collegate.
 Nessuno stato certifica il contenuto attuale del disco. Percorsi e storico
 delle acquisizioni sono locali. Non vengono inviati nelle citazioni.
+Per i PDF con provenienza locale registrata, anche le schede documento
+di `memory_search` e `memory_get` riportano la versione e la citazione.
+La citazione testuale termina con l’ID completo della copia tra parentesi
+quadre. Conservare il suffisso nella risposta. Per citare una pagina usare
+il passaggio, che mantiene anche `cite.document_id`, pagina e coordinate.
+L’ID resta invariato finché si conserva quella copia, anche scollegando le
+cartelle. Non è un numero progressivo e non ordina le versioni.
+
+Lo stato delle origini è indipendente da `saved_version`. Nel profilo locale
+stdio su Unix il server legge la configurazione a ogni richiesta.
+
+| `origin_status` | `linked_folders` | Significato per questa copia |
+| --- | --- | --- |
+| `linked` | intero positivo | Numero di collegamenti distinti per cui il PDF è l’ultima acquisizione di almeno un file. |
+| `retained` | 0 | Copia conservata senza tali collegamenti, anche per versioni precedenti o importazioni singole. |
+| `unknown` | null | Storico o configurazione insufficienti, oppure controllo locale non disponibile. |
+
+Il conteggio riguarda i collegamenti della vista Documenti sul dispositivo
+del server. Due autorizzazioni distinte possono riguardare lo stesso percorso.
+Un collegamento non garantisce che il file esista ancora, né concede diritti
+di aggiornamento all’assistente. Un’origine discordante resta `divergent`
+anche dopo lo scollegamento. Segnalare le differenze e citare separatamente
+le copie senza decidere in base al numero di collegamenti. Per i documenti
+senza provenienza locale registrata questi campi possono mancare.
 Non c'è interpretazione automatica delle differenze di prezzo.
 
 ## 1. Sola lettura

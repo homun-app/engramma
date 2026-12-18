@@ -481,6 +481,11 @@ with archive():
         assert [h["saved_version"] for h in result] == ["latest", "historical"]
         detail = json.loads(reader.call("get", cell="fatture", id=result[1]["note"]["id"]))
         assert detail["saved_version"] == "historical"
+        assert [h["linked_folders"] for h in result] == [1, 0]
+        assert [h["origin_status"] for h in result] == ["linked", "retained"]
+        assert detail["citation"] == result[1]["citation"]
+        assert detail["origin_status"] == "retained" and detail["linked_folders"] == 0
+        assert all(h["citation"].endswith("[" + h["cite"]["document_id"] + "]") for h in result)
     (folder / "copia.pdf").write_bytes(pdf + b"\n% second version\n")
     with client(sender) as a:
         assert send(a, "copia.pdf", "second-origin")["status"] == "origin_added"
@@ -488,4 +493,14 @@ with archive():
         result = json.loads(reader.call("search", query="Larice"))["hits"]
         assert [h["saved_version"] for h in result] == ["divergent", "divergent"]
         assert "Consegne" not in str(result) and "copia.pdf" not in str(result)
+        assert len({h["citation"] for h in result}) == 2
+        assert all(h["linked_folders"] == 1 for h in result)
+        cli("local-source", "revoke", "consegne")
+        retained = json.loads(reader.call("search", query="Larice"))["hits"]
+        assert all(h["linked_folders"] == 0 and h["origin_status"] == "retained" for h in retained)
+        assert {h["citation"] for h in retained} == {h["citation"] for h in result}
+        cli("local-source", "allow", "consegne", "mittente", "fatture", str(folder), "--approve-indexing")
+        for h in retained:
+            data = json.loads(reader.call("get", cell="fatture", id=h["note"]["id"]))
+            assert data["linked_folders"] == 0 and data["citation"] == h["citation"]
     print("A-B-A, ripetizioni e citazione", cli("--cell", "fatture", "verify").strip())
