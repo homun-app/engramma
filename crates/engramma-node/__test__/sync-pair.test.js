@@ -483,30 +483,38 @@ test('C5.4: stop() during a session with many notes concludes within 5 s', async
     async function resume() {
       const start = Date.now();
       const pass = await b.cmd('runOnce');
-      const received = pass.cells?.find(c => c.cell === 'memoria')?.received ?? 0;
+      const row = pass.cells?.find(c => c.cell === 'memoria');
+      const received = row?.received ?? 0;
       console.log('C5.4 resume', JSON.stringify({
         ms: Date.now() - start, cells: pass.cells,
         peers: pass.devices?.map(({reached, whyNot}) => ({reached, whyNot})),
       }));
+      assert.equal(pass.devices?.[0]?.reached, true);
+      assert.equal(row?.refused, 0);
+      assert.equal(row?.conflicts, 0);
       return received;
     }
     const first = await resume();
+    assert.ok(first > 0, 'the first pass received no notes');
     if (process.env.ENGRAMMA_VERIFY_CONVERGENCE === '1') {
       await b.cmd('cell', {cell:'memoria'});
       const rows = peer => peer.cmd('list', {cell:'memoria',filter:{limit:20002}});
       const expected = await rows(a);
       assert.equal(expected.length,20001);
-      let actual = await rows(b);
-      for (let i=0; actual.length < expected.length && i<7; i++) {
-        await resume();
-        actual = await rows(b);
+      // A single reconciliation is frame-limited. Bound the total work
+      // and require progress on EVERY pull. Read both full lists once.
+      let received = first;
+      for (let i = 1; received < 20000 && i < 16; i++) {
+        const delta = await resume();
+        if (!delta) break; // some operations may have arrived before stop
+        received += delta;
       }
+      const actual = await rows(b);
       console.log('C5.4 final rows', actual.length);
       const digest = notes => require('node:crypto').createHash('sha256')
         .update(JSON.stringify(notes.sort((a,b)=>a.id.localeCompare(b.id)))).digest('hex');
       assert.equal(digest(actual), digest(expected));
     }
-    assert.ok(first > 0, 'the first pass received no notes');
   } finally {
     await a.quit();
     await b.quit();
