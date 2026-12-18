@@ -61,7 +61,7 @@ def session(args, consent, expect, change=None):
         os.close(master)
 
 
-with tempfile.TemporaryDirectory(prefix="v1-auto-") as tmp:
+with tempfile.TemporaryDirectory(prefix="engramma-test-v1-auto-") as tmp:
     home = Path(tmp).resolve()
     env = dict(HOME=str(home), PATH="/usr/bin:/bin", ENGRAMMA_NO_UPDATE_CHECK="1")
     src = home / ".engramma"

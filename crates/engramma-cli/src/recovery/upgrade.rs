@@ -155,7 +155,10 @@ mod tests {
     use super::*;
     #[test]
     fn exchange_switches_nonempty_directories_or_leaves_both_intact() {
-        let home = tempfile::tempdir().unwrap();
+        let home = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap();
         let root = home.path().join("archive");
         let retired = home.path().join("private/previous");
         fs::create_dir(&root).unwrap();
