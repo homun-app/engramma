@@ -3,6 +3,22 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## Sviluppo locale 0.8.0-beta.4 · 18 dicembre 2026
+
+Il controllo Node manca nella beta.3. Il modulo in sviluppo riconosce
+un archivio sintetico della 0.7.7-beta.4, rifiuta l’apertura prima di
+creare file e apre una copia aggiornata con le autorizzazioni sospese.
+Per ripetere usare `scripts/check-node-archive.sh` con i percorsi
+assoluti delle due CLI dopo la build del modulo. Il test copre anche
+due agenti distinti e la revoca da un altro processo mentre il risultato
+attende la consegna. L’integrazione dell’host richiede prove proprie.
+
+La prova estesa C5.4 confronta la replica dopo un’interruzione durante
+20.000 scritture. Sul primo modulo di sviluppo il primo tentativo si
+è fermato dopo 45 s senza ricevere operazioni. Verificare separatamente
+lo stop, la prima ripresa e la convergenza. I test di sviluppo non
+qualificano la distribuzione.
+
 ## Candidato locale 0.8.0-beta.1 · 17 dicembre 2026
 
 Riprodotto su due archivi sintetici il passaggio da A a B. La nuova voce

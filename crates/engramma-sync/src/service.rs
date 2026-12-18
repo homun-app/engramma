@@ -1112,7 +1112,11 @@ fn worker_main(
     events: EventTx,
 ) {
     let root = root.to_path_buf();
-    let rt = match tokio::runtime::Builder::new_current_thread()
+    // SQLite and grant projection stay serialized on the LocalSet. Keep
+    // the transport alive on one independent worker while a large cell
+    // follows the peer's grants before replying to the initial hello.
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
         .enable_all()
         .build()
     {

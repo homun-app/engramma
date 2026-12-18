@@ -445,7 +445,7 @@ test('C5.4: stop() during a session with many notes concludes within 5 s', async
     await b.cmd('remember', { device: 'laptop', serve: infoA });
     await a.cmd('remember', { device: 'mac', serve: infoB });
     await b.cmd('events-on');
-    // A writes five thousand notes WITHOUT waiting for the bulk to end:
+    // A writes twenty thousand notes WITHOUT waiting for the bulk to end:
     // while it streams, A's watcher fires pass after pass (the debounce
     // counts from the first writes, ~2.5 s) and B receives session after
     // session — the service is provably BUSY, not over an empty pass
@@ -466,25 +466,38 @@ test('C5.4: stop() during a session with many notes concludes within 5 s', async
     // the corpus was STILL BEING WRITTEN when stop() returned: the bulk's
     // answer lands only now, well after the stop — the sync was in
     // flight (the parent clock is enough: the reply was not queued yet)
-    const bulkDone = Date.now();
-    await bulk;
-    assert.ok(
-      Date.now() - bulkSent > 2600 && bulkDone >= stopReturned,
-      'the bulk had not answered when stop() returned',
-    );
-    assert.ok(
-      Date.now() > stopReturned + 250,
-      `il flusso era già finito prima dello stop (risposta a ${Date.now() - stopReturned} ms dallo stop)`,
-    );
-    // and the interrupted stream is not wedged: B's own pass (runOnce)
-    // resumes the pull — the silence after A's last write runs no pass
-    // by itself (the resting cycle), so the pass is B's
-    const pass = await b.cmd('runOnce');
-    const cell = (pass.cells || [])[0] || {};
-    assert.ok(
-      cell.received > 0,
-      `la ripresa non ha ricevuto nulla (${JSON.stringify(pass.cells)})`,
-    );
+    const written = await bulk;
+    assert.equal(written.count, 20000);
+    console.log('C5.4 bulk ms', Date.now() - bulkSent);
+    assert.ok(Date.now() > stopReturned + 250, 'the bulk finished before the stop');
+    // Keep the first pass assertion even when diagnosing full convergence.
+    async function resume() {
+      const start = Date.now();
+      const pass = await b.cmd('runOnce');
+      const received = pass.cells?.find(c => c.cell === 'memoria')?.received ?? 0;
+      console.log('C5.4 resume', JSON.stringify({
+        ms: Date.now() - start, cells: pass.cells,
+        peers: pass.devices?.map(({reached, whyNot}) => ({reached, whyNot})),
+      }));
+      return received;
+    }
+    const first = await resume();
+    if (process.env.ENGRAMMA_VERIFY_CONVERGENCE === '1') {
+      await b.cmd('cell', {cell:'memoria'});
+      const rows = peer => peer.cmd('list', {cell:'memoria',filter:{limit:20002}});
+      const expected = await rows(a);
+      assert.equal(expected.length,20001);
+      let actual = await rows(b);
+      for (let i=0; actual.length < expected.length && i<7; i++) {
+        await resume();
+        actual = await rows(b);
+      }
+      console.log('C5.4 final rows', actual.length);
+      const digest = notes => require('node:crypto').createHash('sha256')
+        .update(JSON.stringify(notes.sort((a,b)=>a.id.localeCompare(b.id)))).digest('hex');
+      assert.equal(digest(actual), digest(expected));
+    }
+    assert.ok(first > 0, 'the first pass received no notes');
   } finally {
     await a.quit();
     await b.quit();
