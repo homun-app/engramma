@@ -162,6 +162,12 @@ $ ls -la engramma.darwin-arm64.node index.js index.d.ts
 `ENGRAMMA_MODEL_DIR`, predefinito `~/.cache/engramma/models`). Il
 caricatore generato cerca il `.node` accanto a sé.
 
+Su macOS arm64, dalla radice, `scripts/check-node-dev.sh` verifica il
+caricamento in Node anche con `CARGO_PROFILE_DEV_DEBUG=0`, su una copia
+temporanea separata dal pacchetto release. In entrambi i profili Cargo
+lascia intatta la tabella delle stringhe del modulo. Lo strip automatico
+può disallinearla e causare `mis-aligned LINKEDIT string pool`.
+
 I test: `npm test` (Node 24), `npm run test:electron` (l'Electron di
 Homun in modo Node, `ELECTRON_RUN_AS_NODE=1`) e `npm run
 test:electron-main` — il demone di Homun è un processo Electron **senza
