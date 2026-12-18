@@ -1882,7 +1882,6 @@ dependencies = [
  "engramma-embed",
  "engramma-sync",
  "engramma-vault",
- "mimalloc",
  "napi",
  "napi-build",
  "napi-derive",

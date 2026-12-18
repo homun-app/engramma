@@ -55,6 +55,21 @@ la consegna esterna. Il supervisore deve serializzare revoca e consegna,
 invalidare le sessioni sostituite e ricontrollare le celle autorizzate.
 Con più processi indipendenti questa consegna non è atomica.
 
+## Caricamento su macOS
+
+Dalla 0.8.0-beta.5 il modulo usa l’allocatore di sistema anche su macOS.
+Due copie native di mimalloc 3.3.2 possono usare gli stessi slot locali al
+thread durante il caricamento del secondo modulo e far terminare Node.
+La CLI mantiene il proprio allocatore. Le misure storiche sotto vanno
+riferite alle rispettive versioni.
+
+Dopo la build su Apple Silicon, `scripts/check-node-coexistence.sh`
+apre due copie fisiche del modulo e verifica lettura e scrittura su
+archivi distinti. Come argomento accetta anche il percorso assoluto
+di un’altra versione del modulo per provare entrambi gli ordini.
+Per aggiornare un’app chiudere il motore e riavviare il processo.
+Il test non abilita l’uso concorrente dello stesso archivio.
+
 ## Contesto storico
 
 v0.4.6. Il collegamento in-process per Homun: un modulo **N-API**
