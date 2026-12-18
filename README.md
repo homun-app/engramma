@@ -88,7 +88,7 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
 
 ## Status — a developer preview
 
-**[Version `0.8.0-beta.1`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.1) is a public beta.** Test it with a
+**[Version `0.8.0-beta.2`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.2) is a public beta.** Test it with a
 separate archive and synthetic data. Keep sync and external connections
 off. An existing v1 grants registry requires [offline migration](docs/mcp.md)
 with clients and automatic restarts stopped. Updating the binary alone
@@ -125,7 +125,7 @@ that downloads the versioned release installer, runs it, then starts
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.1/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.2/engramma-cli-installer.sh | sh
 engramma setup
 ```
 
@@ -138,7 +138,7 @@ require separate permissions. See [local access](docs/mcp.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.1/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.2/engramma-cli-installer.sh | sh
 ```
 
 This command installs **only** the `engramma` binary; run `engramma setup`
@@ -152,9 +152,9 @@ while only `-beta` versions exist it points at nothing. All versions are on
 the [releases page](https://github.com/homun-app/engramma/releases).
 
 The maintainer signs the Apple Silicon archive checksums and manifest.
-The 0.8.0-beta.1 binary has no Apple Developer ID signature or notarization.
-Starting with 0.8.0-beta.2, the release process requires both. macOS may
-need an internet connection to check the notarization ticket at first launch.
+The Apple Silicon executable is signed with Developer ID and notarized by
+Apple starting with 0.8.0-beta.2. Gatekeeper may need internet access to
+retrieve the ticket on first launch.
 See [verification instructions](docs/macos-release.md) before installing.
 Both Linux archives carry GitHub build attestations.
 
@@ -164,7 +164,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.8.1 is out (you have 0.8.0-beta.1) — run: engramma self update
+engramma 0.8.1 is out (you have 0.8.0-beta.2) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
