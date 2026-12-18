@@ -394,11 +394,12 @@
               {#if copies.size}
                 <th scope="col">{t('folders.origins')}</th>
                 <th scope="col">{t('folders.status')}</th>
+              {:else}
+                <th scope="col">{t('documents.col.type')}</th>
+                <th scope="col" class="num">{t('documents.col.pages')}</th>
+                <th scope="col" class="num">{t('documents.col.passages')}</th>
+                <th scope="col">{t('documents.col.date')}</th>
               {/if}
-              <th scope="col">{t('documents.col.type')}</th>
-              <th scope="col" class="num">{t('documents.col.pages')}</th>
-              <th scope="col" class="num">{t('documents.col.passages')}</th>
-              <th scope="col">{t('documents.col.date')}</th>
             </tr>
           </thead>
           <tbody>
@@ -436,6 +437,13 @@
                       <span class="ocr-note">{tCount(ocrPages(doc.page_kinds).length, 'documents.ocr.original')}</span>
                     {/if}
                   </div>
+                  {#if copies.size}
+                    <small class="metadata">
+                      {doc.kind.toUpperCase()} · {dayInWords(doc.created_at)}
+                      {#if doc.pages != null} · {tCount(doc.pages, 'documents.add.pages')}{/if}
+                      · {tCount(doc.passages, 'documents.add.passages')}
+                    </small>
+                  {/if}
                 </td>
                 {#if copies.size}
                   <td class="origins">
@@ -448,11 +456,12 @@
                     {:else}—{/if}
                   </td>
                   <td class="copy-status">{#if copy}<CopyStatus {copy}/>{:else}—{/if}</td>
+                {:else}
+                  <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
+                  <td class="num">{doc.pages ?? '—'}</td>
+                  <td class="num">{doc.passages}</td>
+                  <td class="date">{dayInWords(doc.created_at)}</td>
                 {/if}
-                <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
-                <td class="num">{doc.pages ?? '—'}</td>
-                <td class="num">{doc.passages}</td>
-                <td class="date">{dayInWords(doc.created_at)}</td>
               </tr>
             {/each}
           </tbody>
@@ -598,6 +607,8 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  .metadata {display:block;margin-top:4px;font-size:12px;color:var(--muted)}
+  .with-origins .doc-title {width:36%}
   .origins,.copy-status {min-width:145px;overflow-wrap:anywhere}
   .doc-title {
     min-width: 180px;
@@ -651,7 +662,6 @@
     .with-origins thead {position:absolute;clip-path:inset(100%)}
     .with-origins tr {padding:10px 12px;border-bottom:1px solid var(--line)}
     .with-origins td {display:block;border:0;padding:4px 0}
-    .with-origins .doc-kind-cell,.with-origins .date {display:inline-block;width:auto}
-    .with-origins td.num {display:none}
+    .with-origins .doc-title {width:auto}
   }
 </style>
