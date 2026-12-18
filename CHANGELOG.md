@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Give trusted hosts an actor-bound reader for active notes. Apply grants
   before pagination and ranking and check again at result delivery.
   Existing administrative APIs remain privileged.
+- Keep sync transport active while applying permission changes. Updated
+  peers can continue comparing large archives when a second exchange
+  still leaves differences. Older peers keep their two-round limit.
 
 sync-rules: 14
 

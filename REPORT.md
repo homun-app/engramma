@@ -16,8 +16,14 @@ attende la consegna. L’integrazione dell’host richiede prove proprie.
 La prova estesa C5.4 confronta la replica dopo un’interruzione durante
 20.000 scritture. Sul primo modulo di sviluppo il primo tentativo si
 è fermato dopo 45 s senza ricevere operazioni. Verificare separatamente
-lo stop, la prima ripresa e la convergenza. I test di sviluppo non
-qualificano la distribuzione.
+lo stop, la prima ripresa e la convergenza. Separare il trasporto
+dal lavoro locale ha permesso al primo tentativo di ricevere 4.081
+operazioni. Dopo sedici passate su una prova mancavano ancora 68 note.
+Il confronto si fermava a due scambi anche quando richiedeva di proseguire.
+La beta.4 permette fino a sedici scambi per cella con un dispositivo che
+dichiara il supporto. A partire da 2.048 differenze già individuate si
+passa al trasferimento. Il limite precedente resta per altri dispositivi.
+Le prove di sviluppo non qualificano la distribuzione.
 
 ## Candidato locale 0.8.0-beta.1 · 17 dicembre 2026
 

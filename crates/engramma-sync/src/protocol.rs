@@ -513,27 +513,25 @@ async fn cell_exchange_initiator(
             outcome.need.len()
         );
     }
-    let second = outcome.second;
-    let mut have = outcome.have;
-    let mut my_need = outcome.need;
-    // the rare second round folds into the need list (64 KiB frames make
-    // it unnecessary at our scale; correctness does not depend on skipping)
-    if let Some(second_query) = second {
+    let mut result = outcome;
+    let limit = round_limit(&answer);
+    for _ in 1..limit {
+        // Preserve the two-frame bulk budget. Continue narrowing sparse
+        // differences instead of restarting their comparison every pass.
+        let Some(query) = result.next_query() else {
+            break;
+        };
         send_frame(
             conn,
             &json!({"kind": "cell_query", "sync_id": sync_id_json(&mut_cell.sync_id()),
-                     "query": b64(&second_query)}),
+                     "query": b64(&query)}),
         )
         .await?;
-        let second_answer = recv_frame(conn).await?;
-        let reply2 = unb64(second_answer["reply"].as_str().unwrap_or(""))?;
-        let more = neg.reconcile_as_initiator(&reply2)?;
-        have.extend(more.have);
-        my_need.extend(more.need);
-        // fall through with the extended lists
-        return finish_initiator_exchange(conn, mut_cell, have, my_need, row).await;
+        let answer = recv_frame(conn).await?;
+        let reply = unb64(answer["reply"].as_str().unwrap_or(""))?;
+        result.extend(neg.reconcile_as_initiator(&reply)?);
     }
-    finish_initiator_exchange(conn, mut_cell, have, my_need, row).await
+    finish_initiator_exchange(conn, mut_cell, result.have, result.need, row).await
 }
 
 /// The initiator's tail after the RBSR math: ask for what we lack, send
@@ -634,50 +632,36 @@ async fn cell_exchange_answerer(
     if trace() {
         eprintln!("A: ids letti ({})", mut_cell.ids().len());
     }
-    let reply = neg.reconcile_as_responder(&query)?;
-    send_frame(
-        conn,
-        &json!({"kind": "cell_answer", "sync_id": sync_id_of(&offer)?,
-                 "reply": b64(&reply)}),
-    )
-    .await?;
-    // the initiator may run a second round — or close at once: when the
-    // reconciliation found nothing to exchange (have and need both empty)
-    // the initiator's ONLY next frame is the ack. Consuming it here and
-    // then waiting for another frame deadlocked the pair: the answerer
-    // parked forever on a connection the initiator would close only after
-    // the answerer's own ack, which the parked loop could never send
-    // (found by the C4 measure — every fully-synced session wedged for
-    // the whole 90 s bound).
-    let mut closed = false;
-    if let Ok(next) = recv_frame(conn).await {
+    let mut reply = neg.reconcile_as_responder(&query)?;
+    for round in 1..=MAX_ROUNDS {
+        send_frame(
+            conn,
+            &json!({"kind": "cell_answer", "sync_id": sync_id_of(&offer)?,
+                     "multi_round": true, "reply": b64(&reply)}),
+        )
+        .await?;
+        let next = recv_frame(conn).await?;
         match next.get("kind").and_then(Value::as_str) {
+            Some("cell_query") if round < MAX_ROUNDS => {
+                let query = unb64(next["query"].as_str().unwrap_or(""))?;
+                reply = neg.reconcile_as_responder(&query)?;
+                continue;
+            }
             Some("cell_query") => {
-                let q2 = unb64(next["query"].as_str().unwrap_or(""))?;
-                let r2 = neg.reconcile_as_responder(&q2)?;
-                send_frame(
-                    conn,
-                    &json!({"kind": "cell_answer", "sync_id": sync_id_of(&offer)?,
-                             "reply": b64(&r2)}),
-                )
-                .await?;
+                return Err(Error::Malformed("too many reconciliation rounds".into()));
             }
             Some("need") => serve_need(conn, mut_cell, &next, row).await?,
             Some("envelopes") => ingest_envelopes(conn, mut_cell, &next, row).await?,
-            // the ack closes the session
-            _ => closed = true,
+            // The final ack can arrive immediately on an identical set.
+            _ => return Ok(()),
         }
+        break;
     }
-    if !closed {
-        loop {
-            let Ok(msg) = recv_frame(conn).await else {
-                break;
-            };
-            match msg.get("kind").and_then(Value::as_str) {
-                Some("need") => serve_need(conn, mut_cell, &msg, row).await?,
-                Some("envelopes") => ingest_envelopes(conn, mut_cell, &msg, row).await?,
-                _ => break, // the ack closes the session
-            }
+    while let Ok(msg) = recv_frame(conn).await {
+        match msg.get("kind").and_then(Value::as_str) {
+            Some("need") => serve_need(conn, mut_cell, &msg, row).await?,
+            Some("envelopes") => ingest_envelopes(conn, mut_cell, &msg, row).await?,
+            _ => break,
         }
     }
     Ok(())
@@ -898,6 +882,33 @@ impl Reconciler {
     }
 }
 
+// A beta.3 answerer only understands one follow-up query. Unknown fields
+// in a cell_answer are ignored by older initiators.
+const MAX_ROUNDS: usize = 16;
+
+fn round_limit(answer: &Value) -> usize {
+    if answer["multi_round"].as_bool() == Some(true) {
+        MAX_ROUNDS
+    } else {
+        2
+    }
+}
+
+impl ReconcileOutcome {
+    fn next_query(&mut self) -> Option<Vec<u8>> {
+        if self.have.len() + self.need.len() >= 2048 {
+            return None;
+        }
+        self.second.take()
+    }
+
+    fn extend(&mut self, more: Self) {
+        self.have.extend(more.have);
+        self.need.extend(more.need);
+        self.second = more.second;
+    }
+}
+
 /// What the initiator's RBSR math produced: the optional second-round
 /// query, the ids the responder needs (we send them), the ids we need.
 pub struct ReconcileOutcome {
@@ -912,6 +923,42 @@ pub struct ReconcileOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_differences_continue_only_with_a_capable_answerer() -> Result<()> {
+        let items: Vec<_> = (0..20_000_u64)
+            .map(|i| {
+                let mut id = [0; 32];
+                id[..8].copy_from_slice(&i.to_be_bytes());
+                (i, id)
+            })
+            .collect();
+        let subset: Vec<_> = items.iter().copied().filter(|(i, _)| i % 10 != 0).collect();
+        let missing: Vec<_> = items
+            .iter()
+            .filter(|(i, _)| i % 10 == 0)
+            .map(|(_, id)| *id)
+            .collect();
+        let compare = |limit: usize| -> Result<Vec<[u8; 32]>> {
+            let mut a = Reconciler::initiator(subset.clone())?;
+            let mut b = Reconciler::responder(items.clone())?;
+            let answer = b.reconcile_as_responder(&a.initiate()?)?;
+            let mut result = a.reconcile_as_initiator(&answer)?;
+            for _ in 1..limit {
+                let Some(query) = result.next_query() else {
+                    break;
+                };
+                result.extend(a.reconcile_as_initiator(&b.reconcile_as_responder(&query)?)?);
+            }
+            result.need.sort_unstable();
+            Ok(result.need)
+        };
+        let legacy = round_limit(&json!({"kind":"cell_answer"}));
+        assert_eq!(legacy, 2);
+        assert!(compare(legacy)?.len() < missing.len());
+        assert_eq!(compare(round_limit(&json!({"multi_round":true})))?, missing);
+        Ok(())
+    }
 
     /// A cell that takes every envelope: the gate is not under test here,
     /// the COUNT is.
