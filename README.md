@@ -88,10 +88,10 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
 
 ## Status — a developer preview
 
-**[Version `0.8.0-beta.3`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.3) is a public beta.** Test it with a
+**[Version `0.8.0-beta.4`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.4) is a public beta.** Test it with a
 separate archive and synthetic data. Keep sync and external connections
 off. Before upgrading a v1 permissions registry, stop clients, services,
-automatic restarts and sync. After installing beta.3, run `engramma app`
+automatic restarts and sync. After installing beta.4, run `engramma app`
 in a terminal for the [guided offline upgrade](docs/mcp.md). Confirming
 permanently retires v1 after backup verification. The new memory opens
 at the same path with assistant access suspended. Review permissions
@@ -128,7 +128,7 @@ that downloads the versioned release installer, runs it, then starts
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.3/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.4/engramma-cli-installer.sh | sh
 engramma setup
 ```
 
@@ -141,7 +141,7 @@ require separate permissions. See [local access](docs/mcp.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.3/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.4/engramma-cli-installer.sh | sh
 ```
 
 This command installs **only** the `engramma` binary; run `engramma setup`
@@ -167,7 +167,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.8.1 is out (you have 0.8.0-beta.3) — run: engramma self update
+engramma 0.8.1 is out (you have 0.8.0-beta.4) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
