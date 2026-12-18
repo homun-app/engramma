@@ -5,13 +5,15 @@
   import { paths } from '../api/paths';
   import type { components } from '../api/schema';
   import { t, momentInWords } from '../i18n';
-  import { groupVersions } from '../lib/folderVersions';
+  import CopyOrigin from './CopyOrigin.svelte';
+  import CopyStatus from './CopyStatus.svelte';
+  import { type Copy, remaining, groupVersions } from '../lib/folderVersions';
   import { navigate } from '../router.svelte';
 
   type Out=components['schemas'];
   type Link=Out['FolderLinkOut'];
-  let {picker,cell,folders,versions,reload,href}:{
-    picker:boolean;cell:string;folders:Link[];versions:Out['FolderVersionOut'][];
+  let {copies,viewer,picker,cell,folders,versions,reload,href}:{
+    copies:Map<string,Copy>;viewer?:string;picker:boolean;cell:string;folders:Link[];versions:Out['FolderVersionOut'][];
     reload:()=>Promise<void>;href:(id:string)=>string;
   }=$props();
   let dialog=$state<HTMLDialogElement>();
@@ -19,8 +21,13 @@
   let preview=$state<Out['FolderOut']>(), result=$state<Out['FolderOut']>();
   let busy=$state(false), error=$state(''), removing=$state<Link>();
   let removed=$state(false);
-  const groups=$derived(groupVersions(versions));
+  const groups=$derived(viewer ? [] : groupVersions(versions));
   const links=$derived(new Map(folders.map(f=>[f.source,f])));
+  const current=$derived(viewer ? copies.get(viewer) : undefined);
+  const affected=$derived.by(()=>{
+    const source=removing?.source;
+    return source ? [...copies.values()].filter(c=>c.origins.get(source)?.link) : [];
+  });
   function start(link?:Link){
     directory='';actor='';scope='once';preview=undefined;error='';removing=link;
     dialog?.showModal();
@@ -46,6 +53,34 @@
   }
 </script>
 
+{#if viewer}
+  {#if current}
+    <article class="copy">
+      <CopyStatus copy={current}/>
+      {#if !remaining(current).length}<p>{t('folders.readable')}</p>{/if}
+      {#if current.origins.size>1}<p>{t('folders.shared')}</p>{/if}
+      {#each current.origins as [source,origin] (source)}
+        {@const link=origin.link}
+        <div class="bar row">
+          <div class="grow"><CopyOrigin name={origin.name} directory={link?.directory}/></div>
+          {#if link}<button class="button-quiet" disabled={busy} onclick={()=>start(link)}>{t('folders.revoke')}</button>{/if}
+        </div>
+      {:else}
+        <small>{t('folders.past')}</small>
+      {/each}
+      {#if current.siblings.length>1}
+        <div class="bar"><small>{t('folders.others')}</small>
+          {#each current.siblings as other (other)}
+            {#if other!==viewer}
+              <a href={href(other)} onclick={navigate}>{copies.get(other)?.label}{copies.get(other)?.suffix}</a>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+      {#if removed}<p role="status">{t('folders.removed')}</p>{/if}
+    </article>
+  {/if}
+{:else}
 <section aria-label={t('folders.title')}>
   <div class="bar">
     <button class="button-quiet" disabled={busy} onclick={()=>start()}>{t('folders.add')}</button>
@@ -100,10 +135,22 @@
     {/each}
   {/if}
 </section>
+{/if}
 <dialog bind:this={dialog} oncancel={e=>{if(busy)e.preventDefault()}}>
   <h2>{removing?t('folders.revoke'):t('folders.add')}</h2>
   {#if removing}
     <strong>{removing.directory}</strong><p>{t('folders.confirm')}</p>
+    {#if affected.length}
+      <strong>{t('folders.impact')} · {affected.length}</strong>
+      <ul>
+        {#each affected as copy (copy)}
+          {@const names=remaining(copy,removing.source)}
+          <li>{copy.label}{copy.suffix}
+            <small>{names.length?t('folders.still',{names:names.join(', ')}):t('folders.keep')}</small>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {:else}
     <p>{t('documents.cell')} · <strong>{cell}</strong></p>
     <label class="field">{t('folders.path')}
@@ -151,5 +198,7 @@
   dialog h2{margin-top:0;font-size:18px}
   dialog label{display:block;margin:12px 0}
   dialog details{max-height:160px;overflow:auto}
+  .copy{margin:12px 0;font-size:13px;overflow-wrap:anywhere}
+  ul{max-height:30vh;overflow:auto;padding-left:18px}
   .actions{margin-top:18px;justify-content:flex-end}
 </style>

@@ -27,3 +27,34 @@ export function groupVersions(rows: Version[]) {
     copies:[...new Set(history.map(v=>v.document).reverse())]
   }));
 }
+
+type Link = components['schemas']['FolderLinkOut'];
+export type Copy = {
+  label: string;
+  suffix: string;
+  origins: Map<string, { name: string; link?: Link }>;
+  siblings: string[];
+};
+
+// Only heads can provide updates. Historical acquisitions stay in the
+// history, even if their folder is still linked.
+export function copyIndex(rows: Version[], folders: Link[]) {
+  const links = new Map(folders.map(f => [f.source, f]));
+  const copies = new Map<string, Copy>();
+  for (const { history, copies: siblings } of groupVersions(rows)) {
+    const suffixes = new Map(siblings.map((id, i) => [id, siblings.length > 1 ? ' · v' + (i + 1) : '']));
+    for (const v of history) {
+      let copy = copies.get(v.document);
+      if (!copy) {
+        copy = { label: v.label, suffix: suffixes.get(v.document)!, origins: new Map(), siblings };
+        copies.set(v.document, copy);
+      }
+      if (v.latest) copy.origins.set(v.source, { name: v.folder || v.source, link: links.get(v.source) });
+    }
+  }
+  return copies;
+}
+
+export function remaining(copy: Copy, excluding?: string) {
+  return [...copy.origins.values()].filter(o => o.link && o.link.source !== excluding).map(o => o.name);
+}

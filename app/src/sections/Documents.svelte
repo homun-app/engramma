@@ -8,6 +8,9 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { copyIndex } from '../lib/folderVersions';
+  import CopyOrigin from './CopyOrigin.svelte';
+  import CopyStatus from './CopyStatus.svelte';
   import PdfFolders from './PdfFolders.svelte';
   import OcrSeries from './OcrSeries.svelte';
   import OcrEngines from './OcrEngines.svelte';
@@ -60,6 +63,7 @@
   let docs = $state<DocumentSummaryOut[]>([]);
   let folders = $state<Out['FolderLinkOut'][]>([]);
   let versions = $state<Out['FolderVersionOut'][]>([]);
+  const copies = $derived(copyIndex(versions, folders));
   let picker=$state(false);
   let loadedCell = $state('');
   let dragging = $state(false);
@@ -336,7 +340,7 @@
 
   {#if cellExists && activeCell === loadedCell}
     {#key activeCell}
-      <PdfFolders {picker} cell={activeCell} {folders} {versions} reload={readDocuments} href={docHref} />
+      <PdfFolders {copies} {picker} cell={activeCell} {folders} {versions} reload={readDocuments} href={docHref} />
     {/key}
   {/if}
 
@@ -383,10 +387,14 @@
       </div>
     {:else}
       <div class="table-wrap">
-        <table class="docs-table" aria-label={t('documents.list')}>
+        <table class="docs-table" class:with-origins={copies.size > 0} aria-label={t('documents.list')}>
           <thead>
             <tr>
               <th scope="col">{t('documents.col.title')}</th>
+              {#if copies.size}
+                <th scope="col">{t('folders.origins')}</th>
+                <th scope="col">{t('folders.status')}</th>
+              {/if}
               <th scope="col">{t('documents.col.type')}</th>
               <th scope="col" class="num">{t('documents.col.pages')}</th>
               <th scope="col" class="num">{t('documents.col.passages')}</th>
@@ -395,6 +403,7 @@
           </thead>
           <tbody>
             {#each docs as doc (doc.id)}
+              {@const copy = copies.get(doc.id)}
               <tr>
                 <td class="doc-title">
                   <div class="doc-title-inner">
@@ -403,7 +412,7 @@
                       dir="auto"
                       title={doc.full_title ?? doc.title}
                       onclick={navigate}
-                    >{doc.title}</a>
+                    >{doc.title}{copy?.suffix ?? ''}</a>
                     {#if !doc.original_present}
                       <span
                         class="missing-original"
@@ -428,6 +437,18 @@
                     {/if}
                   </div>
                 </td>
+                {#if copies.size}
+                  <td class="origins">
+                    {#if copy}
+                      {#each copy.origins as [source, origin] (source)}
+                        <CopyOrigin name={origin.name} directory={origin.link?.directory}/>
+                      {:else}
+                        {t('folders.past')}
+                      {/each}
+                    {:else}—{/if}
+                  </td>
+                  <td class="copy-status">{#if copy}<CopyStatus {copy}/>{:else}—{/if}</td>
+                {/if}
                 <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
                 <td class="num">{doc.pages ?? '—'}</td>
                 <td class="num">{doc.passages}</td>
@@ -577,6 +598,7 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  .origins,.copy-status {min-width:145px;overflow-wrap:anywhere}
   .doc-title {
     min-width: 180px;
   }
@@ -623,5 +645,13 @@
   .ocr-note {
     color: var(--muted);
     font-size: 12px;
+  }
+  @media(max-width:760px) {
+    .with-origins tbody,.with-origins tr {display:block}
+    .with-origins thead {position:absolute;clip-path:inset(100%)}
+    .with-origins tr {padding:10px 12px;border-bottom:1px solid var(--line)}
+    .with-origins td {display:block;border:0;padding:4px 0}
+    .with-origins .doc-kind-cell,.with-origins .date {display:inline-block;width:auto}
+    .with-origins td.num {display:none}
   }
 </style>

@@ -29,6 +29,8 @@
   import { apiPath, paths } from '../api/paths';
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
+  import PdfFolders from './PdfFolders.svelte';
+  import { copyIndex } from '../lib/folderVersions';
   import { documentAddress } from '../lib/address';
   import {
     ocrPages,
@@ -342,6 +344,23 @@
     currentPage = Math.min(Math.max(1, derivedPage), Math.max(1, maxPage));
   }
 
+  let origins = $state<components['schemas']['DocumentsOut']>();
+  let originError = $state(false);
+  const copies = $derived(copyIndex(origins?.versions ?? [], origins?.folders ?? []));
+  async function loadOrigins() {
+    const request = requests.begin('origins');
+    originError = false;
+    try {
+      const out = await api.get(docsCellPath(cell, paths.documents), {signal:request.signal, unreachable:false});
+      if (!request.signal.aborted) origins = out;
+    } catch {
+      if (!request.signal.aborted) {
+        origins = undefined;
+        originError = true;
+      }
+    }
+  }
+
   async function readDocument(preserveSelection = false): Promise<void> {
     const docId = id;
     const docCell = cell;
@@ -359,6 +378,7 @@
       });
       if (request.signal.aborted) return;
       detail = out;
+      if (out.document.kind === 'pdf') void loadOrigins();
       opened.name = out.document.title;
       if (!preserveSelection) {
         applyQuerySelection(out);
@@ -400,6 +420,8 @@
     historyDetail = null;
     historyError = null;
     read.begin();
+    origins = undefined;
+    originError = false;
     void readDocument();
     return () => requests.abort();
   });
@@ -762,7 +784,7 @@
       </form>
     {:else}
       <div class="doc-title-row">
-        <h2 dir="auto">{detail.document.title}</h2>
+        <h2 dir="auto">{detail.document.title}{copies.get(id)?.suffix ?? ''}</h2>
         <button
           type="button"
           class="icon-btn"
@@ -846,6 +868,14 @@
     {#if processMessage}<p role="status">{processMessage}</p>{/if}
     {#if processError}<p class="failed" role="alert">{processError}</p>{/if}
   </header>
+
+  {#if originError}<p role="status">{t('folders.unavailable')}</p>{/if}
+  {#if origins && !selecting && !reviewing}
+    {#key cell + '/' + id}
+      <PdfFolders {copies} viewer={id} picker={false} {cell} folders={origins.folders ?? []} versions={origins.versions ?? []}
+        reload={loadOrigins} href={other=>documentAddress(other,{cell:query.cell})}/>
+    {/key}
+  {/if}
 
   {#if askingForget}
     <section class="forget-panel" aria-label={t('documents.viewer.forget.ask')}>
