@@ -979,6 +979,16 @@ them `~/…`.
 
 ### `engramma self update [--check]`
 
+From 0.8.0-beta.3, interactive `update`, `self update` and `app`
+offer a [guided upgrade](mcp.md) for a stopped local v1 archive.
+Stop clients, services, sync and automatic restarts first. Enter cancels.
+Confirming permanently retires v1 after backup verification and activates
+v2 at the same path. This happens before the update request, even if the
+request subsequently fails. Review permissions and reconfigure connections,
+settings and sync. Check-only requests skip migration. Scripts and JSON
+cannot grant consent. After installing from an older CLI, run `engramma app`
+in a terminal to start the upgrade.
+
 Updates the binary with the release installer — the one of cargo-dist that
 `curl … | sh` runs (`install-path = "CARGO_HOME"`: the binary is in
 `$CARGO_HOME/bin`, and the installer leaves a receipt in

@@ -347,7 +347,7 @@ where
     run_fg(root, port, no_open, cell, cell_name)
 }
 
-fn run_foreground(
+pub(crate) fn run_foreground(
     root: &Path,
     port: Option<u16>,
     no_open: bool,

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.3]
+
+### Guided memory upgrade
+
+- After installing this version, run `engramma app` in a terminal.
+  A stopped local v1 archive can be upgraded at its existing path with
+  one confirmation. Engramma verifies a private backup before permanently
+  retiring v1. Review permissions and configure connections and sync again.
+- The same prompt applies to `engramma update` when run by this version.
+  Scripts and check-only requests never approve a migration.
+  See [offline requirements and recovery](docs/mcp.md).
+
+sync-rules: 14
+
 ## [0.8.0-beta.2] - 2026-12-18
 
 ### Apple Silicon distribution

@@ -49,6 +49,7 @@ const CARGO: &str =
 
 /// `engramma self update [--check]`.
 pub fn self_update(cli: &crate::Cli, check: bool) -> Result<(), CliError> {
+    let upgraded = !check && crate::recovery::upgrade::offer(cli)?;
     let root = crate::root(cli);
     let mut said = Said {
         check,
@@ -120,7 +121,7 @@ pub fn self_update(cli: &crate::Cli, check: bool) -> Result<(), CliError> {
     if !installed {
         return Err(not_this_binary(cli, words, &said, &updater));
     }
-    install(cli, updater, words, &said)
+    install(cli, updater, words, &said, upgraded)
 }
 
 /// With `--json`, the answer on stdout.
@@ -269,6 +270,7 @@ fn install(
     mut updater: AxoUpdater,
     words: &Words,
     said: &Said,
+    upgraded: bool,
 ) -> Result<(), CliError> {
     let tag = words.latest.tag.clone();
     let went_wrong = |e: AxoupdateError| {
@@ -301,6 +303,13 @@ fn install(
         return Err(error);
     };
     let root = crate::root(cli);
+    if upgraded {
+        println!(
+            "Updated to {}. Service left stopped after memory upgrade. Review permissions before restarting.",
+            result.new_version
+        );
+        return Ok(());
+    }
     let restarted = restart_service_if_installed(&root);
     let mut v = said.json(Some(words), None);
     v["latest"] = json!(result.new_version.to_string());

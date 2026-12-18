@@ -2,6 +2,7 @@
 //! Offline recovery from a trusted, stopped backup. Never run the original
 //! configuration. Publish only after closing the staged SQLite connections.
 pub mod migration;
+pub mod upgrade;
 use crate::{Cli, grantscli, output::CliError};
 use engramma_core::{ActBody, blobs};
 use engramma_sync::device::DeviceKey;
@@ -19,6 +20,33 @@ fn file(p: &Path) -> Result<(), CliError> {
         )));
     }
     Ok(())
+}
+
+// A stopped cell can retain its shared index after a complete checkpoint.
+// No WAL frames exist. Preserve both files in the manifest and backup, but
+// open only a verified copy of the main database in a fresh directory.
+fn empty_cell_wal(p: &Path) -> bool {
+    if p.extension().is_none_or(|e| e != "sqlite") {
+        return false;
+    }
+    let regular = |ext: &str, len| {
+        p.with_extension(ext)
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == len)
+    };
+    regular("sqlite-wal", 0)
+        && regular("sqlite-shm", 32768)
+        && p.with_extension("sqlite-journal")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn cold_cell(p: &Path, allow_empty: bool) -> Result<(), CliError> {
+    if allow_empty && empty_cell_wal(p) {
+        file(p)
+    } else {
+        cold(p)
+    }
 }
 
 fn cold(p: &Path) -> Result<(), CliError> {
@@ -209,9 +237,9 @@ fn isolate(
         let rel = PathBuf::from("cells").join(format!("{name}.sqlite"));
         let target = dir.join(&rel);
         let origin = folder.join(format!("{name}.sqlite"));
-        cold(&origin)?;
+        cold_cell(&origin, folder.ends_with("saved-cells"))?;
         migration::copy_checked(&origin, &target)?;
-        cold(&origin)?;
+        cold_cell(&origin, folder.ends_with("saved-cells"))?;
         migration::integrity(&target)?;
         let cell = grants.open_cell(dir, &target)?;
         for hash in cell.referenced_blob_hashes()? {
@@ -239,7 +267,7 @@ fn isolate(
     Ok(review)
 }
 
-fn inspect(src: &Path, prefix: &str) -> Result<Vec<String>, CliError> {
+fn inspect(src: &Path, prefix: &str, allow_empty: bool) -> Result<Vec<String>, CliError> {
     let db = src.join(format!("{prefix}grants.db"));
     cold(&db)?;
     let folder = src.join(format!("{prefix}cells"));
@@ -257,7 +285,7 @@ fn inspect(src: &Path, prefix: &str) -> Result<Vec<String>, CliError> {
             .and_then(|n| n.to_str())
             .filter(|n| engramma_core::grants::is_cell_name(n))
             .ok_or_else(|| CliError::usage("invalid cell name"))?;
-        cold(&path)?;
+        cold_cell(&path, allow_empty)?;
         cells.push(name.to_string());
     }
     cells.sort();
@@ -302,7 +330,7 @@ pub fn run(cli: &Cli, backup: &Path, apply: bool) -> Result<(), CliError> {
         ));
     }
     let prefix = migration::backup_prefix(&src)?;
-    let cells = inspect(&src, prefix)?;
+    let cells = inspect(&src, prefix, !prefix.is_empty())?;
     let mut review = Review::default();
     if apply {
         let stage = tempfile::Builder::new()

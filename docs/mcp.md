@@ -63,6 +63,33 @@ su un solo computer, con registro e celle integri. Per un backup usa invece
 
 Chiudi assistenti, hook, app e servizi. Sospendi riavvii automatici e
 replica. Esegui i comandi da una directory esterna alla memoria.
+
+
+#### Migrazione guidata dalla beta.3
+
+Dopo aver installato la beta.3, esegui `engramma app` in un terminale.
+Anche `engramma update` e `engramma self update` della beta.3 propongono
+il passaggio prima di cercare aggiornamenti. Il comando eseguito da una
+versione precedente non conosce questa procedura. Con `--check` la
+migrazione viene saltata. Con JSON o senza terminale resta bloccata.
+
+Controlla percorso, dimensione e numero di celle. Invio annulla.
+Con `y` autorizzi il ritiro permanente della v1. Su macOS e Linux,
+se il filesystem supporta lo scambio atomico e la directory superiore
+è privata, la v2 prende il posto della v1. Nella cartella adiacente
+`.engramma-upgrade-…` trovi `backup` (copia verificata con chiavi in
+chiaro) e `previous` (sorgente ritirata dopo il passaggio riuscito).
+Proteggi entrambe. Solo celle, originali referenziati e registro con
+accessi sospesi passano nella memoria attiva. Rivedi i permessi e
+riconfigura connessioni, impostazioni e replica. Al primo avvio dopo
+la conversione l’app resta in primo piano e il servizio resta fermo.
+
+In caso di interruzione dopo il ritiro, non eliminare i blocchi e
+non usare `previous`. Recupera la copia in un percorso nuovo con
+`engramma --root ./recuperata recover-archive PERCORSO_BACKUP --apply`.
+
+#### Migrazione manuale verso un altro percorso
+
 Scegli due percorsi nuovi e distinti, in directory private esistenti,
 fuori dalla sorgente. Conserva la copia su un supporto protetto, se
 possibile separato. **Contiene anche chiavi e configurazioni in chiaro.**
@@ -80,7 +107,10 @@ engramma --root ./nuova migrate-archive ./vecchia --backup ./sicurezza --apply-a
 ```
 
 La procedura verifica spazio, file aperti tramite lsof di sistema e
-assenza di file di transazione. Rifiuta link, file speciali e percorsi
+assenza di transazioni pendenti. Per una cella ferma accetta la coppia
+WAL vuoto e indice SHM di 32 KiB senza journal. Conserva entrambi nel
+backup e verifica la cella ricostruita senza i due file. Un WAL con
+dati blocca la procedura. Rifiuta link, file speciali e percorsi
 interni non UTF-8. Stima una copia completa per destinazione più 64 MiB
 per volume. Lo spazio non è riservato. Sono richiesti filesystem locali
 con blocchi SQLite affidabili. La verifica dei processi è puntuale,
