@@ -5024,7 +5024,7 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 24] = [
+const ONLY_THE_PERSON: [(&str, &str); 25] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/ocr"),
@@ -5040,6 +5040,7 @@ const ONLY_THE_PERSON: [(&str, &str); 24] = [
     ("PUT", "/api/v1/cells/{cell}/policy"),
     ("GET", "/api/v1/cells/{cell}/documents"),
     ("POST", "/api/v1/cells/{cell}/documents"),
+    ("POST", "/api/v1/cells/{cell}/documents/folders"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}"),
     ("PATCH", "/api/v1/cells/{cell}/documents/{id}"),
     ("GET", "/api/v1/cells/{cell}/documents/{id}/original"),
