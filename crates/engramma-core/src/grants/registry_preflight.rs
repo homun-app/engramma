@@ -16,6 +16,51 @@ fn metadata(p: &Path) -> Result<Option<std::fs::Metadata>, GrantsError> {
     }
 }
 
+fn immutable(path: &Path) -> Result<Connection, GrantsError> {
+    // SQLite immutable mode cannot create sidecars. Use an absolute,
+    // escaped URI so a filename cannot inject query parameters.
+    let absolute = path.canonicalize().map_err(|_| blocked())?;
+    let name = absolute
+        .to_str()
+        .ok_or_else(blocked)?
+        .replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23");
+    #[cfg(windows)]
+    let name = format!("/{}", name.trim_start_matches(r"\\?\").replace('\\', "/"));
+    Connection::open_with_flags(
+        format!("file:{name}?immutable=1"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )
+    .map_err(|_| blocked())
+}
+
+// A stopped pre-grants archive (including Homun 0.6) has no registry.
+// Do not bootstrap cells that have ever followed grants, or ignore a WAL.
+fn pre_grants(cells: &Path) -> Result<(), GrantsError> {
+    if metadata(cells)?.is_none() {
+        return Ok(());
+    }
+    for entry in cells.read_dir().map_err(|_| blocked())? {
+        let path = entry.map_err(|_| blocked())?.path();
+        if path.extension().is_none_or(|x| x != "sqlite")
+            || !metadata(&path)?.is_some_and(|m| m.is_file())
+        {
+            return Err(blocked());
+        }
+        let pristine: bool = immutable(&path)?.query_row(
+           "SELECT EXISTS(SELECT 1 FROM meta WHERE key='schema_version')
+              AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='ops')
+              AND NOT EXISTS(SELECT 1 FROM meta WHERE key IN ('grants_era','grants_set','grants_cell','grants_owed'))",
+           [], |row| row.get(0),
+        ).map_err(|_| blocked())?;
+        if !pristine {
+            return Err(blocked());
+        }
+    }
+    Ok(())
+}
+
 impl GrantRegistry {
     /// Whether a local v1 registry requires offline migration. An absent root
     /// is ready for first use. Never creates a key, database or journal.
@@ -51,33 +96,16 @@ impl GrantRegistry {
         let key = metadata(&root.join("device.key"))?;
         let Some(db) = metadata(&path)? else {
             // Missing grants on a populated root must not start a new era.
-            if key.is_some()
-                || metadata(&root.join("devices.db"))?.is_some()
-                || (cells.exists() && cells.read_dir().map_err(|_| blocked())?.next().is_some())
-            {
+            if key.is_some() || metadata(&root.join("devices.db"))?.is_some() {
                 return Err(blocked());
             }
+            pre_grants(&cells)?;
             return Ok(false);
         };
         if !db.is_file() || db.len() == 0 {
             return Err(blocked());
         }
-        // SQLite immutable mode cannot create sidecars. Use an absolute,
-        // escaped URI so a filename cannot inject query parameters.
-        let absolute = path.canonicalize().map_err(|_| blocked())?;
-        let name = absolute
-            .to_str()
-            .ok_or_else(blocked)?
-            .replace('%', "%25")
-            .replace('?', "%3F")
-            .replace('#', "%23");
-        #[cfg(windows)]
-        let name = format!("/{}", name.trim_start_matches(r"\\?\").replace('\\', "/"));
-        let conn = Connection::open_with_flags(
-            format!("file:{name}?immutable=1"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .map_err(|_| blocked())?;
+        let conn = immutable(&path)?;
         let value: String = conn
             .query_row(
                 "SELECT value FROM meta WHERE key='schema_version'",

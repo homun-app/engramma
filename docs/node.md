@@ -38,6 +38,23 @@ per persona.
   contesto per identità e ricontrollare prima della consegna all’utente.
   Il modulo non può ritirare dati già restituiti al processo.
 
+### Limiti temporali
+
+Il registro valuta le operazioni al millisecondo fisico. Il permesso
+termina all’inizio del millisecondo della revoca. Per questo la revoca
+o restrizione da Node osserva prima le celle aperte nello stesso motore.
+Se una scrittura completata ricade nel millisecondo corrente, il registro
+assegna al taglio il millisecondo logico successivo. Il giudice segue
+subito il nuovo istante. Nessuna pausa e nessun periodo di tolleranza.
+La regola non cambia gli atti già firmati, le scritture concorrenti
+su altri dispositivi o le celle con orologio oltre quello del registro.
+
+Il controllo finale di Reader copre le modifiche già confermate prima
+del controllo nativo. Una revoca dopo quel controllo può ancora precedere
+la consegna esterna. Il supervisore deve serializzare revoca e consegna,
+invalidare le sessioni sostituite e ricontrollare le celle autorizzate.
+Con più processi indipendenti questa consegna non è atomica.
+
 ## Contesto storico
 
 v0.4.6. Il collegamento in-process per Homun: un modulo **N-API**

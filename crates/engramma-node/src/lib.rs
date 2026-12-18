@@ -2288,6 +2288,28 @@ fn with_registry<T>(
     f(&mut r, now)
 }
 
+// Grant windows use physical milliseconds. Snapshot completed writes
+// before taking the registry lock. Never let a cell failure veto revocation.
+fn observed_cell_time(h: &EngineHandle) -> Result<u64> {
+    let cells: Vec<_> = h
+        .cells
+        .lock()
+        .map_err(|_| transport_err("IO", "cells lock poisoned"))?
+        .values()
+        .cloned()
+        .collect();
+    Ok(cells
+        .iter()
+        .filter_map(|cell| {
+            let meta = cell.meta().ok()?;
+            engramma_core::Hlc::parse(meta.get("hlc")?)
+                .ok()
+                .map(|t| t.physical_ms)
+        })
+        .max()
+        .unwrap_or(0))
+}
+
 /// After an act was appended: the judge reloads, and every open cell of the
 /// engine follows the registry now — what the act changes is re-derived
 /// before the promise resolves.
@@ -2774,10 +2796,11 @@ impl Grants {
                 None => vec![],
             };
             let until = until_of(until_words.as_deref())?;
+            let observed = observed_cell_time(h)?;
             let act = with_registry(h, |r, _| {
                 let set = r.set().map_err(|e| transport_err("IO", e))?;
                 let g = find_grant(&set, id.trim())?;
-                r.append(
+                r.append_cut_after(
                     engramma_core::ActBody::Restringi {
                         subject: g.subject.wire(),
                         cell: g.cell.clone(),
@@ -2787,6 +2810,7 @@ impl Grants {
                         note: note.clone(),
                     },
                     h.signer.as_ref(),
+                    observed,
                 )
                 .map_err(|e| invalid_argument(e.to_string()))
             })?;
@@ -2819,6 +2843,7 @@ impl Grants {
         let id = id.map(|s| s.trim().to_string());
         grants_task!(self, env, Vec<GrantView>, move |h: &EngineHandle| {
             let cell = cell_of(on.as_deref())?;
+            let observed = observed_cell_time(h)?;
             let before = with_registry(h, |r, now| {
                 let set = r.set().map_err(|e| transport_err("IO", e))?;
                 let before: Vec<(String, bool, Vec<String>)> = set
@@ -2850,7 +2875,7 @@ impl Grants {
                         }
                     }
                 };
-                r.append(body, h.signer.as_ref())
+                r.append_cut_after(body, h.signer.as_ref(), observed)
                     .map_err(|e| invalid_argument(e.to_string()))?;
                 Ok(before)
             })?;

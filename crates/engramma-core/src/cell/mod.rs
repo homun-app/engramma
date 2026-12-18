@@ -1077,6 +1077,17 @@ fn rebuild_the_projection(
     inner: &mut Inner,
     objects: &[String],
 ) -> Result<(usize, bool), CellError> {
+    rebuild_chunks(inner, objects, 1)
+}
+
+// The grant projection already records the outstanding walk durably.
+// Commit bounded chunks, retaining the exact interruption boundary. A
+// crash rolls back only the in-flight chunk and leaves grants_owed set.
+fn rebuild_chunks(
+    inner: &mut Inner,
+    objects: &[String],
+    chunk_size: usize,
+) -> Result<(usize, bool), CellError> {
     // v0.6.22 (tests only): the injection stops the walk after N notes —
     // the interruption is part of the contract, and the test of its own
     // binary proves the relaunch ends clean. It can never change what a
@@ -1086,15 +1097,20 @@ fn rebuild_the_projection(
         .and_then(|v| v.parse().ok());
     let mut done = 0_usize;
     let mut interrupted = false;
-    for object in objects {
+    for chunk in objects.chunks(chunk_size) {
         let tx = inner
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        material::materialize(&tx, object)?;
+        for object in chunk {
+            material::materialize(&tx, object)?;
+            done += 1;
+            if stop_after == Some(done) {
+                interrupted = true;
+                break;
+            }
+        }
         tx.commit()?;
-        done += 1;
-        if stop_after == Some(done) {
-            interrupted = true;
+        if interrupted {
             break;
         }
     }
@@ -1159,7 +1175,7 @@ fn follow_grants_locked(inner: &mut Inner) -> Result<Segnaposto, CellError> {
         CellError::Judge("the projection of the grants was not written".to_string())
     })?;
     let objects = grants_effect::objects_owed(&inner.conn, &index, &owed)?;
-    let (_, interrupted) = rebuild_the_projection(inner, &objects)?;
+    let (_, interrupted) = rebuild_chunks(inner, &objects, 64)?;
     if interrupted {
         // the owed row stays: the next open, write or session walks again
         return Ok(segnaposto);

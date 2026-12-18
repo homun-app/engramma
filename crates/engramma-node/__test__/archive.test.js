@@ -156,3 +156,39 @@ test('registry format changes are rejected without writes after READY', async ()
     assert.deepEqual(inventory(root), before);
   }
 });
+
+test('a later Node cut cannot erase an acknowledged write in the same policy millisecond', async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  for (const cut of ['revoke','restrict']) {
+    const root=path.join(base,'clock-'+cut);
+    let e=await Engine.open(options(root));
+    await e.close();
+    // Advance only the synthetic registry clock. The next grant, write
+    // and cut would all share one physical millisecond, regardless of I/O.
+    const db=new DatabaseSync(path.join(root,'grants.db'));
+    try {
+      const wall=(Date.now()+60000).toString(16).padStart(12,'0');
+      db.prepare("UPDATE meta SET value=? WHERE key='hlc'").run(wall+'00000000.engrammagrants');
+    } finally {db.close();}
+    e=await Engine.open(options(root));
+    try {
+      const c=await e.cell('clock');
+      const actor=(await e.addTool('clock-test')).actor;
+      const grant=await e.grants.concede({tool:'clock-test',on:'clock',actions:['read','write']});
+      const w=await e.cell('clock',{actor});
+      const input={body:'just committed',source:actor,confidence:'inferred'};
+      const saved=await w.put(input);
+      assert.equal(saved.status,'active');
+      if(cut==='revoke')await e.grants.revoke(grant.id);
+      else await e.grants.restrict(grant.id,{actions:['read']});
+      await assert.rejects(w.put(input),{code:'NOT_GRANTED'});
+      assert.equal((await c.get(saved.id))?.body,input.body);
+      await e.close();
+      e=await Engine.open(options(root));
+      assert.equal((await (await e.cell('clock')).get(saved.id))?.body,input.body);
+      const reader=e.reader(actor);
+      if(cut==='revoke')await assert.rejects(reader.list('clock'),{code:'NOT_GRANTED'});
+      else assert.equal((await reader.list('clock')).length,1);
+    } finally {await e.close();}
+  }
+});
