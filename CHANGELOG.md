@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Local PDF folders
+
+- Preview and import direct PDFs into an existing documents cell, once
+  or on demand until unlinked. Preserve saved copies, provenance and
+  version history when two folders diverge or a previous file returns.
+- Mark locally observed versions in MCP passage results. Keep cell
+  permissions separate from source approval.
+- Refuse a proposal to replace an external source before queuing it.
+  Older pending proposals can still be rejected.
+
 ## [0.8.0-beta.4] - 2026-12-18
 
 ### Embedded memory

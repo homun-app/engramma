@@ -8,6 +8,7 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import PdfFolders from './PdfFolders.svelte';
   import OcrSeries from './OcrSeries.svelte';
   import OcrEngines from './OcrEngines.svelte';
   import OcrLab from './OcrLab.svelte';
@@ -57,6 +58,10 @@
   const cellExists = $derived(knownCells.includes(activeCell));
 
   let docs = $state<DocumentSummaryOut[]>([]);
+  let folders = $state<Out['FolderLinkOut'][]>([]);
+  let versions = $state<Out['FolderVersionOut'][]>([]);
+  let picker=$state(false);
+  let loadedCell = $state('');
   let dragging = $state(false);
   let dragDepth = 0;
 
@@ -95,6 +100,10 @@
       (signal) => api.get(docsCellPath(cell, paths.documents), { signal }),
       (out) => {
         docs = out.documents;
+        folders = out.folders ?? [];
+        versions = out.versions ?? [];
+        picker=out.folder_picker;
+        loadedCell = cell;
         read.land();
       },
       read.fail,
@@ -324,6 +333,12 @@
       <p class="url-error" role="alert">{urlError}</p>
     {/if}
   </div>
+
+  {#if cellExists && activeCell === loadedCell}
+    {#key activeCell}
+      <PdfFolders {picker} cell={activeCell} {folders} {versions} reload={readDocuments} href={docHref} />
+    {/key}
+  {/if}
 
   {#if uploads.length > 0}
     <ul class="queue" aria-label={t('documents.add.label')} aria-live="polite">

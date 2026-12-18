@@ -137,9 +137,11 @@ esporlo: il test del contratto che legge `index.d.ts` lo controlla.
    migliori intenzioni (un'accettazione automatica è una scrittura col
    nome dell'utente che l'utente non ha fatto).
 2. **La `external` confermata è di sola lettura.** Una nota `external`
-   confermata è una fonte: il suo contenuto non si modifica, cambia
-   solo per una nuova versione che la sostituisce (il flusso correctione
-   e approvazione). Homun la legge, non la riscrive.
+   confermata è una fonte: il suo contenuto non si modifica, si importa
+   una nuova versione separata. Da beta.5 una proposta di sostituzione
+   di una fonte external restituisce CONFLICT prima della coda. Una vecchia
+   proposta pendente può essere respinta, mentre accettarla restituisce
+   CONFLICT. Homun può leggere la fonte e citare la versione originale.
 3. **Concedere e restringere, da JS, solo da un gesto dell'utente**
    (v0.7.0, § «La gestione: `engine.grants`»): `concede`, `restrict`,
    `revoke`, `answer`, `deny` sono gesti della persona, come `decide()`;

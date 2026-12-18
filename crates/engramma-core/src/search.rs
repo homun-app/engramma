@@ -1266,6 +1266,7 @@ impl Cell {
                 score: raw,
             });
         }
+        prefer_current(conn, &mut hits)?;
         let max_raw = hits.iter().map(|h| h.raw_score).fold(0.0_f64, f64::max);
         if max_raw > 0.0 {
             for h in &mut hits {
@@ -2488,6 +2489,30 @@ impl Cell {
     }
 }
 
+// Device-local evidence only. Keep both versions at full weight when two
+// origins disagree. A past version is still discoverable by its unique text.
+fn prefer_current(db: &rusqlite::Connection, hits: &mut [Hit]) -> Result<(), SearchError> {
+    if hits.is_empty() || !db.table_exists(None, "local_versions")? {
+        return Ok(());
+    }
+    let mut old = db.prepare(
+        "SELECT DISTINCT document FROM local_origins EXCEPT
+        SELECT o.document FROM local_versions v JOIN local_origins o ON o.id=v.origin
+        WHERE v.seq=(SELECT max(seq) FROM local_versions WHERE item=v.item)",
+    )?;
+    let ids = old
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    for hit in hits {
+        let id = crate::docs::parse_document_id(&hit.note).unwrap_or(hit.note.id);
+        if ids.contains(&id.to_string()) {
+            hit.raw_score *= 0.25;
+            hit.score = hit.raw_score;
+        }
+    }
+    Ok(())
+}
+
 /// The mixed pipeline (§4): BM25 and vectors in parallel, filters, fusion,
 /// graph expansion from the fused seeds, weighted rerank, abstention.
 fn semantic_pipeline(
@@ -2852,6 +2877,7 @@ fn semantic_pipeline(
         });
     }
 
+    prefer_current(conn, &mut hits)?;
     hits.retain(|h| h.raw_score > 0.0);
     hits.sort_by(|a, b| {
         b.raw_score

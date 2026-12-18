@@ -467,6 +467,20 @@ fn same_trimmed_text(
     trim_title(a_title) == trim_title(b_title) && a_body.trim() == b_body.trim()
 }
 
+// Local authoring only. Historical signed operations still replay unchanged.
+fn require_replaceable(conn: &rusqlite::Connection, target: &Ulid) -> Result<(), CellError> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notes WHERE id=?1 AND confidence='external')",
+        [target.to_string()],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(CellError::Invalid(
+            "external source is read-only; import a separate version".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The duplicate check for a proposal: `Some(existing)` when the text is
 /// already among the ACTIVE notes or the QUEUE (pending or reverted
 /// proposals). Rejected proposals are tombstones, not the queue: proposing
@@ -484,6 +498,9 @@ fn find_duplicate(
     note: &Note,
     supersede_target: Option<Ulid>,
 ) -> Result<Option<Ulid>, CellError> {
+    if let Some(target) = supersede_target {
+        require_replaceable(conn, &target)?;
+    }
     let target_str = supersede_target.map(|t| t.to_string());
     if let (Some(target), Some(id)) = (supersede_target, target_str.as_deref()) {
         let row: Option<(Option<String>, String)> = conn
@@ -1174,6 +1191,9 @@ impl Cell {
                     return Err(CellError::Db("supersede proposal without target".into()));
                 };
                 if !super::ops::note_purged(&inner.conn, &target)? {
+                    if matches!(input.action, DecisionAction::Accept { .. }) {
+                        require_replaceable(&inner.conn, &target)?;
+                    }
                     let row = super::ops::read_note_status(&inner.conn, &target)?
                         .ok_or_else(|| CellError::NoteNotFound(target.to_string()))?;
                     // v0.6.18 (F3): the rule of a git merge — a correction

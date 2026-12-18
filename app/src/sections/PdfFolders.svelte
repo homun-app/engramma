@@ -1,0 +1,155 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<script lang="ts">
+  import { api, UPLOAD_TIMEOUT_MS } from '../api/client';
+  import { docsCellPath } from '../api/cell';
+  import { paths } from '../api/paths';
+  import type { components } from '../api/schema';
+  import { t, momentInWords } from '../i18n';
+  import { groupVersions } from '../lib/folderVersions';
+  import { navigate } from '../router.svelte';
+
+  type Out=components['schemas'];
+  type Link=Out['FolderLinkOut'];
+  let {picker,cell,folders,versions,reload,href}:{
+    picker:boolean;cell:string;folders:Link[];versions:Out['FolderVersionOut'][];
+    reload:()=>Promise<void>;href:(id:string)=>string;
+  }=$props();
+  let dialog=$state<HTMLDialogElement>();
+  let directory=$state(''), actor=$state(''), scope=$state('once');
+  let preview=$state<Out['FolderOut']>(), result=$state<Out['FolderOut']>();
+  let busy=$state(false), error=$state(''), removing=$state<Link>();
+  let removed=$state(false);
+  const groups=$derived(groupVersions(versions));
+  const links=$derived(new Map(folders.map(f=>[f.source,f])));
+  function start(link?:Link){
+    directory='';actor='';scope='once';preview=undefined;error='';removing=link;
+    dialog?.showModal();
+  }
+  async function run(action:string,link?:Link){
+    if(busy)return;
+    busy=true;error='';result=undefined;removed=false;
+    try{
+      const answer=await api.send('POST',docsCellPath(cell,paths.documentFolder),
+        {action,directory,source:link?.source??null,actor:action==='link'?actor.trim():null,preview:link?.generation??preview?.preview??null},
+        {timeoutMs:UPLOAD_TIMEOUT_MS,unreachable:false});
+      if(action==='choose'){if(answer.selected){directory=answer.selected;preview=undefined}return}
+      if(action==='preview'){preview=answer;return}
+      removed=action==='revoke';
+      if(!removed) result=answer;
+      dialog?.close();
+      await reload();
+    }catch(e){
+      error=t('folders.failed')+' '+(e instanceof Error?e.message:'');
+      if(action==='link'||action==='once')preview=undefined;
+      if(action!=='preview'&&action!=='choose')await reload();
+    }finally{busy=false}
+  }
+</script>
+
+<section aria-label={t('folders.title')}>
+  <div class="bar">
+    <button class="button-quiet" disabled={busy} onclick={()=>start()}>{t('folders.add')}</button>
+    <span>{t('documents.cell')} · {cell}</span>
+    <a href="/grants" onclick={navigate}>{t('folders.permissions')}</a>
+  </div>
+  {#if busy}<p role="status">{t('folders.busy')}</p>{/if}
+  {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
+  {#if removed}<p role="status">{t('folders.removed')}</p>{/if}
+  {#if result}
+    <p role="status">{t('folders.result',{stored:result.stored,linked:result.linked,unchanged:result.unchanged,skipped:result.skipped})}</p>
+    {#each result.errors as problem (problem)}<p role="alert">{problem}</p>{/each}
+    {#each result.missing as file (file)}<p class="warning">{file} · {t('folders.missing')}</p>{/each}
+  {/if}
+  {#if folders.length}
+    <h2>{t('folders.title')}</h2>
+    {#each folders as link (link.generation)}
+      <div class="bar row">
+        <div class="grow"><strong title={link.directory}>{link.directory.split('/').pop()}</strong>
+          <small>{link.actor==='user@app'?t('folders.owner'):link.actor+' · '+link.source} · {t('folders.onDemand')}</small>
+        </div>
+        <button class="button-quiet" disabled={busy} onclick={()=>run('refresh',link)}>{t('folders.refresh')}</button>
+        <button class="button-quiet" disabled={busy} onclick={()=>start(link)}>{t('folders.revoke')}</button>
+      </div>
+    {/each}
+  {/if}
+  {#if groups.length}
+    <h2>{t('folders.versions')}</h2>
+    {#each groups as group (group.history[0]!.item)}
+      {@const divergent=new Set(group.current.filter(v=>links.has(v.source)).map(v=>v.document)).size>1}
+      <details open={divergent}>
+        <summary>{group.history[0]!.label} · {t('folders.copies',{n:group.copies.length})}
+          {#if divergent}<strong class="warning"> · {t('folders.divergent')}</strong>{/if}
+        </summary>
+        <div class="grid">
+          {#each group.current.filter(v=>links.has(v.source)) as v (v.item)}
+            <article><strong title={links.get(v.source)?.directory}>{v.folder||v.source}</strong>
+              <small>{v.label} · {t('folders.latest')}</small>
+              <a href={href(v.document)} onclick={navigate}>{t('folders.open')} · v{group.copies.indexOf(v.document)+1}</a>
+            </article>
+          {/each}
+        </div>
+        <strong>{t('folders.history')}</strong>
+        {#each group.history as v (v)}
+          <div class="bar row">
+            <span>{momentInWords(v.created.replace(' ','T')+'Z')}</span>
+            <span class="grow">{v.folder||v.source} / {v.label}{links.has(v.source)?'':' · '+t('folders.saved')}</span>
+            <a href={href(v.document)} onclick={navigate}>{t('folders.open')} · v{group.copies.indexOf(v.document)+1}</a>
+          </div>
+        {/each}
+      </details>
+    {/each}
+  {/if}
+</section>
+<dialog bind:this={dialog} oncancel={e=>{if(busy)e.preventDefault()}}>
+  <h2>{removing?t('folders.revoke'):t('folders.add')}</h2>
+  {#if removing}
+    <strong>{removing.directory}</strong><p>{t('folders.confirm')}</p>
+  {:else}
+    <p>{t('documents.cell')} · <strong>{cell}</strong></p>
+    <label class="field">{t('folders.path')}
+      <input bind:value={directory} disabled={busy} oninput={()=>preview=undefined} placeholder="/Users/…/Acquisti" />
+    </label>
+    {#if picker}<button class="button-quiet" disabled={busy} onclick={()=>run('choose')}>{t('folders.choose')}</button>{/if}
+    <p>{t('folders.scope')}</p>
+    {#if preview}
+      <details><summary>{t('folders.found',{n:preview.files.length,skipped:preview.skipped})}</summary>
+        {#each preview.files as file (file)}<small>{file}</small>{/each}
+      </details>
+      <label><input type="radio" bind:group={scope} value="once"/> {t('folders.once')}</label>
+      <label><input type="radio" bind:group={scope} value="link"/> {t('folders.always')}</label>
+      {#if scope==='link'}
+        <p>{t('folders.future')}</p>
+        <label class="field">{t('folders.actor')}<input bind:value={actor}/></label>
+      {/if}
+      <p>{t('folders.readers')}</p>
+    {/if}
+  {/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  <div class="bar actions">
+    <button class="button-quiet" disabled={busy} onclick={()=>{error='';dialog?.close()}}>{t('folders.cancel')}</button>
+    <button class="button" disabled={busy||(!removing&&(!directory||(!preview?.files.length&&scope==='once'&&!!preview)))}
+      onclick={()=>run(removing?'revoke':preview?scope:'preview',removing)}>
+      {busy?t('folders.busy'):removing?t('folders.revoke'):preview?scope==='link'?t('folders.link'):t('folders.import'):t('folders.preview')}
+    </button>
+  </div>
+</dialog>
+<style>
+  section,dialog{overflow-wrap:anywhere;font-size:13px}
+  .bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .grow{flex:1;min-width:150px}
+  .row,details{padding:10px 0;border-bottom:1px solid var(--line)}
+  h2{font-size:15px;margin:18px 0 6px}
+  summary{cursor:pointer;font-weight:500}
+  small,.bar span{color:var(--muted)}
+  small{display:block;font-size:12px;margin:5px 0}
+  a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+  .warning,[role=alert]{color:var(--warn)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px;margin:12px 0}
+  article,dialog{border:1px solid var(--line);border-radius:var(--radius-lg);padding:14px;background:var(--surface);color:var(--ink)}
+  dialog{width:min(94vw,480px);padding:22px}
+  dialog::backdrop{background:#12132055}
+  dialog h2{margin-top:0;font-size:18px}
+  dialog label{display:block;margin:12px 0}
+  dialog details{max-height:160px;overflow:auto}
+  .actions{margin-top:18px;justify-content:flex-end}
+</style>

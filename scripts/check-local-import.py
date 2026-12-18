@@ -445,3 +445,47 @@ with archive():
         assert json.loads(cli("local-source", "origins", "fatture")) == []
         assert not blob.exists()
         print("oblio e ricevute", cli("--cell", "fatture", "verify").strip())
+
+# A fresh request changes the current version. A retry of an old receipt
+# must never change it, even when the file has been restored on disk.
+with archive():
+    cli("cell", "create", "fatture", "--documents")
+    folder = home / "Consegne"
+    folder.mkdir()
+    sender = args("mittente", "fatture") + ["--import-source", "consegne"]
+    cli("grants", "concede", "--tool", "mittente", "--on", "fatture", "--actions", "importpdf")
+    cli("local-source", "allow", "consegne", "mittente", "fatture", str(folder), "--approve-indexing")
+    path = folder / "marzo.pdf"
+    path.write_bytes(pdf)
+    with client(sender) as a:
+        initial = send(a)
+        path.write_bytes(pdf + b"\n% second version\n")
+        changed = send(a, request="change")
+        assert changed["document_id"] != initial["document_id"]
+        assert send(a) == initial
+    with client(sender) as a:
+        path.write_bytes(pdf)
+        assert send(a, request="restore")["document_id"] == initial["document_id"]
+        assert send(a, request="same")["document_id"] == initial["document_id"]
+        assert send(a, request="change") == changed
+    with sqlite3.connect(home / "db/cells/fatture.sqlite") as db:
+        events = db.execute(
+            "SELECT o.document FROM local_versions v JOIN local_origins o "
+            "ON o.id=v.origin ORDER BY seq"
+        ).fetchall()
+        assert events == [(r["document_id"],) for r in (initial, changed, initial)]
+    db.close()
+    with client(args("lettore", "fatture")) as reader:
+        result = json.loads(reader.call("search", query="Larice"))["hits"]
+        assert result[0]["cite"]["document_id"] == initial["document_id"]
+        assert [h["saved_version"] for h in result] == ["latest", "historical"]
+        detail = json.loads(reader.call("get", cell="fatture", id=result[1]["note"]["id"]))
+        assert detail["saved_version"] == "historical"
+    (folder / "copia.pdf").write_bytes(pdf + b"\n% second version\n")
+    with client(sender) as a:
+        assert send(a, "copia.pdf", "second-origin")["status"] == "origin_added"
+    with client(args("lettore", "fatture")) as reader:
+        result = json.loads(reader.call("search", query="Larice"))["hits"]
+        assert [h["saved_version"] for h in result] == ["divergent", "divergent"]
+        assert "Consegne" not in str(result) and "copia.pdf" not in str(result)
+    print("A-B-A, ripetizioni e citazione", cli("--cell", "fatture", "verify").strip())

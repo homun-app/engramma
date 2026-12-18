@@ -7,6 +7,7 @@ mod alloc;
 mod connect;
 mod docs;
 mod embedding;
+mod folders;
 mod grantscli;
 mod hook;
 #[cfg(unix)]

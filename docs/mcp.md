@@ -300,6 +300,37 @@ engramma --root "$ROOT" grants revoke --tool lettore --on fatture
 
 La prima revoca blocca nuovi import e recupero ricevute. La seconda toglie al lettore l'accesso alla cella. Nessuna delle due cancella la copia salvata o ritira dati già ricevuti. L'originale resta consultabile dalla persona nell'app. Le provenienze e le ricevute sono locali. Non fare affidamento sulla loro replica o ricostruzione dal registro.
 
+### Cartelle PDF nella beta.5 locale
+
+Nella sezione Documenti scegli una cella documentale esistente e **Aggiungi cartella**.
+Su macOS puoi usare il selettore locale. Su Unix puoi inserire un percorso assoluto.
+Verifica la lista prima di importare. Fino a 1.000 PDF diretti, ciascuno entro 20 MiB.
+Una sottocartella o un link resta escluso. Una singola importazione non salva il
+permesso di riaprire la cartella. Con **Consenti sempre fino a revoca** puoi premere
+**Aggiorna** per rileggere i PDF presenti, nuovi e modificati. Nessun monitoraggio.
+Ogni file ha una transazione separata. In caso di errore o interruzione controlla
+i risultati e la lista delle cartelle prima di riprovare.
+
+Per consentire anche a un agente di importare, inserisci l'identificativo MCP
+già autorizzato a lettura e importazione PDF. Usa il codice della sorgente mostrato
+accanto all'agente per `--import-source` e `source_id`. L'agente può richiedere
+singoli file per nome. La selezione della cartella e l'aggiornamento in blocco
+spettano alla persona. **Scollega** interrompe il collegamento. I diritti di lettura
+si revocano separatamente in **Permessi**. Le copie restano consultabili.
+
+Il percorso relativo nella stessa autorizzazione identifica un'origine. Un cambio
+di nome crea una nuova origine. Una copia identica già incontrata collega le origini
+nella stessa cella. Con nomi uguali e contenuti sempre diversi restano separate.
+L'assenza di un file viene segnalata al controllo e non elimina la copia acquisita.
+La ricerca dà più peso alle ultime copie acquisite. Nei passaggi di `memory_search`
+e `memory_get`, `saved_version` può valere `latest`, `historical`, `divergent`
+(ultime copie salvate discordanti) o `unknown` (storico insufficiente).
+Lo stato considera anche le copie salvate una sola volta o scollegate. La vista
+Documenti evidenzia invece le divergenze tra le sole cartelle ancora collegate.
+Nessuno stato certifica il contenuto attuale del disco. Percorsi e storico
+delle acquisizioni sono locali. Non vengono inviati nelle citazioni.
+Non c'è interpretazione automatica delle differenze di prezzo.
+
 ## 1. Sola lettura
 
 ```

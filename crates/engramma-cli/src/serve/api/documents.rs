@@ -38,6 +38,7 @@ use crate::docs::ingest::{
     self, AddOutcome, DEFAULT_DOCS_CELL, DocumentDetail, DocumentSummary, DownloadGuard,
     ForgetOutcome, PassageView,
 };
+use crate::folders::{FolderBody, FolderLinkOut, FolderOut, FolderVersionOut};
 
 use super::session::{self, APP_ACTOR, Person, PersonUpload};
 use super::{
@@ -64,6 +65,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(
             routes!(documents, document_add).layer(DefaultBodyLimit::max(MAX_UPLOAD_BODY_LIMIT)),
         )
+        .routes(routes!(document_folder))
         .routes(routes!(document, document_rename, document_forget))
         .routes(routes!(document_original))
         .routes(routes!(document_reprocess))
@@ -136,6 +138,9 @@ impl From<DocumentSummary> for DocumentSummaryOut {
 struct DocumentsOut {
     cell: String,
     documents: Vec<DocumentSummaryOut>,
+    folder_picker: bool,
+    folders: Vec<FolderLinkOut>,
+    versions: Vec<FolderVersionOut>,
 }
 
 /// JSON request body for adding a web page snapshot via
@@ -418,7 +423,28 @@ async fn documents(
     let listed = blocking(move || -> Result<DocumentsOut, ApiError> {
         ingest::ensure_documents_kind(&cell, &cell_name).map_err(ApiError::from)?;
         let docs = ingest::list_documents(&root, &cell).map_err(ApiError::from)?;
+        let versions = cell
+            .local_versions()
+            .map_err(ApiError::from)?
+            .into_iter()
+            .map(|v| FolderVersionOut {
+                item: v.item,
+                folder: v.folder,
+                source: v.source,
+                label: v.label,
+                created: v.created,
+                document: v.document,
+                latest: v.latest,
+            })
+            .collect();
+        #[cfg(unix)]
+        let folders = crate::local_source::links(&root, &cell).map_err(ApiError::bad_request)?;
+        #[cfg(not(unix))]
+        let folders = vec![];
         Ok(DocumentsOut {
+            folder_picker: cfg!(target_os = "macos"),
+            folders,
+            versions,
             cell: cell_name,
             documents: docs.into_iter().map(DocumentSummaryOut::from).collect(),
         })
@@ -1530,4 +1556,45 @@ async fn ocr_asset(
         return Ok((headers, data).into_response());
     }
     Ok(data.into_response())
+}
+
+#[utoipa::path(
+    post,path="/api/v1/cells/{cell}/documents/folders",operation_id="document_folder",
+    summary="Preview, import, refresh or unlink a local PDF folder",
+    params(("cell"=String,Path,description=THE_CELL)),request_body=FolderBody,
+    responses(
+        (status=OK,description="Local folder result.",body=FolderOut),
+        (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+        (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+        (status=NOT_FOUND,description=ANOTHER_CELL,body=ApiErrorOut),
+        (status=BAD_REQUEST,description="Invalid folder or permission.",body=ApiErrorOut),
+        (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)
+    ),tag=Class::Person.as_str()
+)]
+async fn document_folder(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Json(body): Json<FolderBody>,
+) -> Result<Response, ApiError> {
+    #[cfg(unix)]
+    {
+        let root = state.root.clone();
+        let name = the_cell.name.clone();
+        let cell = the_cell.cell.clone();
+        let out = blocking(move || {
+            ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+            crate::local_source::folder(&root, &cell, &name, body).map_err(ApiError::bad_request)
+        })
+        .await?;
+        if out.stored > 0 {
+            state.embed.schedule_cell(the_cell.name, the_cell.cell);
+        }
+        ok(&out)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, the_cell, body);
+        Err(ApiError::bad_request("unsupported".into()))
+    }
 }

@@ -45,7 +45,7 @@ pub enum Action {
     Origins { cell: String },
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Source {
     actor: String,
     tool: String,
@@ -343,6 +343,21 @@ impl Importer for Adapter {
         r: Request,
         cancelled: &dyn Fn() -> bool,
     ) -> Outcome<Value> {
+        self.ingest(actor, cell, r, cancelled, None)
+    }
+}
+
+impl Adapter {
+    // The local owner never writes under an assistant's name. Pin the exact
+    // grant across a batch, including the gaps between consecutive files.
+    fn ingest(
+        &self,
+        actor: &str,
+        cell: &Cell,
+        r: Request,
+        cancelled: &dyn Fn() -> bool,
+        owner: Option<(&Source, bool)>,
+    ) -> Outcome<Value> {
         let name = &r.input.relative_path;
         if r.input.source_id != self.id
             || r.input.kind != "local_file"
@@ -358,9 +373,14 @@ impl Importer for Adapter {
         }
         let registry = GrantRegistry::open(&self.root).map_err(|_| DENIED)?;
         let load = || -> Outcome<Source> {
+            if let Some((source, false)) = owner {
+                return Ok(source.clone());
+            }
             let s: Source = serde_json::from_reader(File::open(&self.path).map_err(|_| DENIED)?)
                 .map_err(|_| DENIED)?;
-            if s.actor != actor || s.cell != r.cell {
+            if owner.map_or_else(|| s.actor != actor, |(expected, _)| expected != &s)
+                || s.cell != r.cell
+            {
                 return Err(DENIED);
             }
             Ok(s)
@@ -386,7 +406,9 @@ impl Importer for Adapter {
             }
         };
         let valid_source = |p: &Policy, source: &Source| {
-            !cancelled() && permitted(p, source) && load().is_ok_and(|s| &s == source)
+            !cancelled()
+                && (owner.is_some() || permitted(p, source))
+                && load().is_ok_and(|s| &s == source)
         };
         // Keep only one isolated reader in flight per archive. Revocation
         // does not acquire this lock, and can proceed during copy and parsing.
@@ -436,7 +458,13 @@ impl Importer for Adapter {
         };
         let mut limits = ReadLimits::default();
         limits.max_file_bytes = limits.max_file_bytes.min(20 * 1024 * 1024);
-        let tmp = source.snapshot(file, &|| !self.path.exists(), &self.root, limits, cancelled)?;
+        let tmp = source.snapshot(
+            file,
+            &|| !matches!(owner, Some((_, false))) && !self.path.exists(),
+            &self.root,
+            limits,
+            cancelled,
+        )?;
         if cancelled() {
             return Err("cancelled");
         }
@@ -464,6 +492,11 @@ impl Importer for Adapter {
                     source: &self.id,
                     item: &item,
                     label: name,
+                    folder: source
+                        .directory
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(""),
                     request: &r.request_id,
                     cell: &r.cell,
                     hash: &blob.hash,
@@ -516,4 +549,250 @@ pub(crate) fn availability(
     } else {
         "importpdf"
     })
+}
+
+use crate::folders::{FolderBody, FolderLinkOut, FolderOut};
+
+fn load_folder(root: &Path, id: &str, cell_id: &str) -> Outcome<Source> {
+    let path = config(root, id).map_err(|_| DENIED)?;
+    if !path.symlink_metadata().map_err(storage)?.is_file() {
+        return Err(DENIED);
+    }
+    let s: Source =
+        serde_json::from_reader(File::open(path).map_err(storage)?).map_err(|_| FAILED)?;
+    if s.cell_id != cell_id
+        || s.once.is_some()
+        || !s.approve_indexing
+        || s.expires != u64::MAX
+        || s.consumed
+    {
+        return Err(DENIED);
+    }
+    Ok(s)
+}
+pub(crate) fn links(root: &Path, cell: &Cell) -> Outcome<Vec<FolderLinkOut>> {
+    let meta = cell.meta().map_err(|_| FAILED)?;
+    let cell_id = meta.get("cell_id").ok_or(FAILED)?;
+    let mut links = vec![];
+    for entry in fs::read_dir(root).map_err(storage)? {
+        let name = entry.map_err(storage)?.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("local-source-"))
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if let Ok(s) = load_folder(root, id, cell_id) {
+            links.push(FolderLinkOut {
+                source: id.into(),
+                directory: s.directory.display().to_string(),
+                actor: s.actor,
+                generation: s.generation,
+            });
+        }
+    }
+    links.sort_by(|a, b| a.directory.cmp(&b.directory));
+    Ok(links)
+}
+
+pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> Outcome<FolderOut> {
+    let mut out = FolderOut::default();
+    let cell_id = cell
+        .meta()
+        .map_err(|_| FAILED)?
+        .remove("cell_id")
+        .ok_or(FAILED)?;
+    let registry = GrantRegistry::open(root).map_err(|_| FAILED)?;
+    let action = body.action.as_str();
+    #[cfg(target_os = "macos")]
+    if action == "choose" {
+        // Fixed script, no user-controlled interpolation. A selection does
+        // not persist permission or import anything until the explicit submit.
+        let chosen = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", "POSIX path of (choose folder)"])
+            .output()
+            .map_err(storage)?;
+        if chosen.status.success() {
+            out.selected = String::from_utf8(chosen.stdout)
+                .map_err(|_| DENIED)?
+                .trim_end_matches(['\n', '/'])
+                .to_owned();
+        }
+        return Ok(out);
+    }
+    let existing = matches!(action, "refresh" | "revoke");
+    let id = if existing {
+        body.source.ok_or(DENIED)?
+    } else {
+        engramma_core::id::new_ulid()
+            .map_err(|_| FAILED)?
+            .to_string()
+            .to_ascii_lowercase()
+    };
+    let path = config(root, &id).map_err(|_| DENIED)?;
+    let mut s = if existing {
+        let s = load_folder(root, &id, &cell_id)?;
+        if s.cell != name || body.preview.as_ref() != Some(&s.generation) {
+            return Err(DENIED);
+        }
+        if action == "revoke" {
+            registry
+                .with_stable_policy(|_| {
+                    if load_folder(root, &id, &cell_id)? != s {
+                        return Err(DENIED);
+                    }
+                    fs::remove_file(&path).map_err(storage)
+                })
+                .map_err(|_| FAILED)??;
+            return Ok(out);
+        }
+        s
+    } else {
+        if !matches!(action, "preview" | "once" | "link") {
+            return Err(DENIED);
+        }
+        let directory = PathBuf::from(body.directory.ok_or(DENIED)?);
+        if !directory.is_absolute()
+            || directory
+                .symlink_metadata()
+                .map_err(|_| DENIED)?
+                .is_symlink()
+        {
+            return Err(DENIED);
+        }
+        let directory = directory.canonicalize().map_err(|_| DENIED)?;
+        let base = root.canonicalize().map_err(storage)?;
+        if directory.starts_with(&base) || base.starts_with(&directory) {
+            return Err(DENIED);
+        }
+        let m = directory.metadata().map_err(|_| DENIED)?;
+        if !m.is_dir() {
+            return Err(DENIED);
+        }
+        Source {
+            actor: "user@app".into(),
+            tool: String::new(),
+            cell: name.into(),
+            cell_id,
+            directory,
+            dev: m.dev(),
+            ino: m.ino(),
+            expires: u64::MAX,
+            once: None,
+            consumed: false,
+            disconnect: None,
+            generation: id.clone(),
+            approve_indexing: true,
+        }
+    };
+    let check = || -> Outcome<()> {
+        let m = s.directory.symlink_metadata().map_err(|_| DENIED)?;
+        if !m.is_dir() || (m.dev(), m.ino()) != (s.dev, s.ino) {
+            return Err("changed");
+        }
+        Ok(())
+    };
+    check()?;
+    for entry in fs::read_dir(&s.directory).map_err(|_| DENIED)? {
+        let entry = entry.map_err(storage)?;
+        if let Ok(file) = entry.file_name().into_string()
+            && valid_name(&file)
+            && entry.file_type().map_err(storage)?.is_file()
+            && entry
+                .metadata()
+                .is_ok_and(|m| m.nlink() == 1 && m.dev() == s.dev && m.len() <= 20 * 1024 * 1024)
+        {
+            out.files.push(file);
+            if out.files.len() > 1000 {
+                return Err("too_many_files");
+            }
+        } else {
+            out.skipped += 1
+        }
+    }
+    check()?;
+    out.files.sort();
+    let identity = serde_json::to_vec(&(&s.cell_id, &s.directory, s.dev, s.ino, &out.files))
+        .map_err(|_| FAILED)?;
+    out.preview = blake3::hash(&identity).to_hex().to_string();
+    if action == "preview" {
+        return Ok(out);
+    }
+    if !existing && body.preview.as_ref() != Some(&out.preview) {
+        return Err("changed");
+    }
+    if action == "link" {
+        registry
+            .with_stable_policy(|p| {
+                if let Some(actor) = body.actor.filter(|a| !a.is_empty()) {
+                    if !grants::is_label(&actor) || actor == "user" {
+                        return Err(DENIED);
+                    }
+                    s.actor = format!("mcp:{actor}");
+                    s.tool = p.set().tool_of(&s.actor, now()).ok_or(DENIED)?.tool.clone();
+                    s.disconnect = disconnect_id(p, &s.tool);
+                    if !permitted(p, &s) {
+                        return Err(DENIED);
+                    }
+                }
+                if links(root, cell)?
+                    .iter()
+                    .any(|l| Path::new(&l.directory) == s.directory)
+                {
+                    return Err("already_linked");
+                }
+                let mut tmp = tempfile::NamedTempFile::new_in(root).map_err(storage)?;
+                serde_json::to_writer(&mut tmp, &s).map_err(|_| FAILED)?;
+                tmp.as_file().sync_all().map_err(storage)?;
+                tmp.persist_noclobber(&path).map_err(|_| FAILED)?;
+                Ok(())
+            })
+            .map_err(|_| FAILED)??;
+    }
+    if existing {
+        for v in cell.local_versions().map_err(|_| FAILED)? {
+            if v.latest && v.source == id && out.files.binary_search(&v.label).is_err() {
+                out.missing.push(v.label)
+            }
+        }
+    }
+    let adapter = Adapter {
+        root: root.into(),
+        path,
+        id: id.clone(),
+    };
+    for file in &out.files {
+        let request = Request {
+            cell: name.into(),
+            request_id: engramma_core::id::new_ulid()
+                .map_err(|_| FAILED)?
+                .to_string(),
+            input: engramma_mcp::local::Input {
+                kind: "local_file".into(),
+                source_id: id.clone(),
+                relative_path: file.clone(),
+            },
+        };
+        match adapter.ingest(
+            "user@app",
+            cell,
+            request,
+            &|| false,
+            Some((&s, action != "once")),
+        ) {
+            Ok(v) => match v["status"].as_str() {
+                Some("stored") => out.stored += 1,
+                Some("origin_added") => out.linked += 1,
+                _ => out.unchanged += 1,
+            },
+            Err(e) => {
+                out.errors.push(format!("{file} · {e}"));
+                if action != "once" && !adapter.path.exists() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out)
 }

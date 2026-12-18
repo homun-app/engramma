@@ -180,6 +180,9 @@ fn cell_error(e: CellError) -> Error {
                  (version {found}, supported up to {supported}): update the binding"
             ),
         ),
+        CellError::Invalid(m) if m.contains("external source is read-only") => {
+            transport_err("CONFLICT", m)
+        }
         CellError::Invalid(m) if m.contains("can only be `quarantined`") => transport_err(
             "CONFLICT",
             "an external note is born in quarantine: `confirm` promotes it",
