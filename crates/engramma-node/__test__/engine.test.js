@@ -2296,3 +2296,37 @@ test('index.d.ts declares engine.grants, addTool and the GrantsEvent union', () 
   // the rule, next to decide()'s
   assert.match(grants[0], /only from a user's gesture/i);
 });
+
+test('an authorized passage resolves only its active parent by ID', async () => {
+  const dir = root();
+  const bin = engrammaBin();
+  assert.ok(bin, 'build the matching CLI before testing passage citations');
+  const cli = (...args) => require('node:child_process').execFileSync(bin, ['--root', dir, ...args]);
+  cli('init');
+  cli('cell', 'create', 'docs', '--documents');
+  const engine = await Engine.open({ root: dir, actor: 'homun', embedder: 'none' });
+  try {
+    const cell = await engine.cell('docs', { actor: 'homun' });
+    const put = (noteType, body, extensions) =>
+      cell.put({ noteType, body, extensions, source: 'homun', confidence: 'stated' });
+    const first = await put('document', '# Atlas.pdf\n\nFirst');
+    const second = await put('document', '# Atlas.pdf\n\nSecond');
+    const passage = id => put('passage', 'Delivery\n\n## Relations\n- part_of:: [[Atlas.pdf]]',
+      { 'x-document': id, 'x-anchor': { page: 2, order: 0 } });
+    const p = await passage(second.id);
+    const reader = engine.reader('homun:bot-a');
+    const answer = await reader.passageCitation('docs', p.id);
+    assert.equal(answer.cell, 'docs');
+    await assert.rejects(reader.passageCitation('absent', p.id), { code: 'NOT_GRANTED' });
+    assert.equal(answer.documentId, second.id);
+    assert.equal(answer.passageId, p.id);
+    assert.equal(answer.page, 2);
+    assert.ok(answer.citation.endsWith('[' + second.id + ']'));
+    assert.equal(await reader.passageCitation('docs', first.id), null);
+    assert.equal(await reader.passageCitation('docs', (await passage('missing')).id), null);
+    await cell.delete(second.id);
+    assert.equal(await reader.passageCitation('docs', p.id), null);
+    await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
+    await assert.rejects(reader.passageCitation('docs', p.id), { code: 'NOT_GRANTED' });
+  } finally { await engine.close(); }
+});

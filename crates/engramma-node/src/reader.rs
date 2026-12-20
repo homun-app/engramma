@@ -164,6 +164,20 @@ fn active(cell: &CoreCell, id: &str) -> Option<Note> {
         .filter(|n| n.status == NoteStatus::Active)
 }
 
+/// Location of a passage within one saved copy. Folder links are device-local.
+#[napi(object)]
+pub struct PassageCitation {
+    pub cell: String,
+    pub passage_id: String,
+    pub document_id: String,
+    pub document: String,
+    pub page: Option<u32>,
+    pub locator: Option<String>,
+    pub bbox: Option<Vec<f64>>,
+    pub section: Option<String>,
+    pub citation: String,
+}
+
 #[napi]
 impl Reader {
     #[napi(ts_return_type = "Promise<string[]>")]
@@ -187,6 +201,58 @@ impl Reader {
             }),
         )
     }
+    /// Recheck the passage and its exact parent within one authorized cell.
+    #[napi(ts_return_type = "Promise<PassageCitation | null>")]
+    pub fn passage_citation(
+        &self,
+        env: Env,
+        name: String,
+        id: String,
+    ) -> Result<AsyncTask<ReadTask<Option<PassageCitation>>>> {
+        self.task(
+            env,
+            Some(vec![name.clone()]),
+            true,
+            Box::new(move |h, _| {
+                let (cell, _guard) = existing(h, &name)?;
+                let Some(p) = active(&cell, &id).filter(|n| n.note_type == NoteType::Passage)
+                else {
+                    return Ok(None);
+                };
+                // Legacy title matches are ambiguous for saved copies.
+                let Some(parent) = engramma_core::docs::parse_document_id(&p) else {
+                    return Ok(None);
+                };
+                let document_id = parent.to_string();
+                let Some(doc) =
+                    active(&cell, &document_id).filter(|n| n.note_type == NoteType::Document)
+                else {
+                    return Ok(None);
+                };
+                let pc = cell.passage_cite(&p).map_err(cell_error)?;
+                if pc.cite.document_id.as_deref() != Some(document_id.as_str())
+                    || pc.cite.document != doc.display_title()
+                {
+                    return Ok(None);
+                }
+                Ok(Some(PassageCitation {
+                    cell: name,
+                    passage_id: p.id.to_string(),
+                    citation: format!("{} [{document_id}]", pc.citation),
+                    document_id,
+                    document: pc.cite.document,
+                    page: pc.cite.page,
+                    locator: pc.cite.locator,
+                    bbox: pc
+                        .cite
+                        .bbox
+                        .map(|b| engramma_core::docs::round_bbox(b).to_vec()),
+                    section: pc.cite.section,
+                }))
+            }),
+        )
+    }
+
     #[napi(ts_return_type = "Promise<VersionView[]>")]
     pub fn history(
         &self,

@@ -28,6 +28,15 @@ per persona.
   `r.history(name, id)` richiedono l’ID completo. Per una nota assente
   o inattiva restituiscono null o una lista vuota. Solo versioni attive.
   Cella assente o vietata restituisce lo stesso errore `NOT_GRANTED`.
+- `await r.passageCitation(name, id)` verifica il passaggio attivo e il
+  documento attivo nella stessa cella, usando l’ID completo del passaggio
+  e il riferimento esplicito `x-document`. Restituisce `cell`, `passageId`,
+  `documentId`, `document` e `citation`, più `page`, `section`, `locator`
+  e `bbox` quando presenti. La citazione include l’ID della copia salvata.
+  Un riferimento mancante o non risolvibile restituisce null, senza scelta
+  per titolo. Cella assente o vietata restituisce `NOT_GRANTED`. Verificare
+  il permesso anche alla riapertura. La citazione non attesta un collegamento
+  attivo alla cartella di origine e non concede accesso al file sul disco.
 - `r.search(names, query)` esclude le celle vietate prima di grafo e
   graduatoria, deduplica i nomi e restituisce [] senza celle autorizzate.
   Niente quarantena o ricerca storica. Senza modello registrato la ricerca
