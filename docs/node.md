@@ -64,6 +64,40 @@ la consegna esterna. Il supervisore deve serializzare revoca e consegna,
 invalidare le sessioni sostituite e ricontrollare le celle autorizzate.
 Con più processi indipendenti questa consegna non è atomica.
 
+## Beta.5 locale · leggere una selezione esplicita
+
+[passaggi.js](../crates/engramma-node/example/passaggi.js) è un esempio per
+il client. L’applicazione sceglie attore, cella e coppie di ID completi da
+una selezione autorizzata. Non scrive nel grafo. Esempio di chiamata da
+un client nella directory del binding, con un classificatore locale simulato.
+
+```js
+const { review } = require('./example/passaggi.js');
+const result = await review(reader, 'docs', [{ documentId, passageId }], async payload => {
+  const passages = JSON.parse(payload);
+  return { assessment: 'uncertain', keys: passages.map(p => p.key) };
+});
+```
+
+Il modello riceve solo chiavi temporanee e testo dei passaggi, da trattare
+come dati non attendibili. Tenere disabilitati gli strumenti. La domanda
+è fornita dal client al classificatore. Il limite di questo esempio è di
+quattro passaggi interi e 4096 byte di JSON. Se la selezione è vuota,
+ambigua, troppo ampia o indisponibile, chiedere di rivederla. Non tagliare
+un periodo e non estendere la ricerca ad altre celle.
+
+Con `reviewed`, mostrare tutte le prove in `evidence` come testo semplice.
+La valutazione è una proposta del modello sulla sola selezione. Distinguere
+`missing` (informazione non trovata), `uncertain` (dubbio o risposta non
+valida), `conflicting` (possibile discordanza da verificare) e `supported`
+(riscontro proposto). Due date diverse possono riguardare oggetti diversi.
+Solo il client associa le citazioni, anche quando il modello cambia ordine.
+
+La rilettura controlla versioni, testo e riferimenti dopo la classificazione.
+Scartare il risultato su `changed` o errore, inclusa la revoca `NOT_GRANTED`.
+Le letture sono separate. Spetta all’applicazione controllare anche la
+validità del turno e i permessi alla consegna e alla riapertura.
+
 ## Caricamento su macOS
 
 Dalla 0.8.0-beta.5 il modulo usa l’allocatore di sistema anche su macOS.

@@ -2330,3 +2330,52 @@ test('an authorized passage resolves only its active parent by ID', async () => 
     await assert.rejects(reader.passageCitation('docs', p.id), { code: 'NOT_GRANTED' });
   } finally { await engine.close(); }
 });
+
+test('short review binds the full selection to live sources, including after inference', async () => {
+  const { review } = require('../example/passaggi.js');
+  const dir = root();
+  const cli = (...args) => require('node:child_process').execFileSync(engrammaBin(), ['--root', dir, ...args]);
+  cli('init');
+  cli('cell', 'create', 'docs', '--documents');
+  const engine = await Engine.open({ root: dir, actor: 'homun', embedder: 'none' });
+  try {
+    const cell = await engine.cell('docs', { actor: 'homun' });
+    const reader = engine.reader('homun:bot-a');
+    const put = (noteType, body, extensions) =>
+      cell.put({ noteType, body, extensions, source: 'homun', confidence: 'stated' });
+    const refs = [];
+    for (const date of ['Monday', 'Tuesday']) {
+      const doc = await put('document', '# Atlas.pdf\n\n' + date);
+      const note = await put('passage', date + '\n\n## Relations\n- part_of:: [[Atlas.pdf]]\n',
+        { 'x-document': doc.id, 'x-anchor': { page: 1, order: 0 } });
+      refs.push({ documentId: doc.id, passageId: note.id });
+    }
+    const run = (items, model = () => assert.fail('unexpected inference')) =>
+      review(reader, 'docs', items, model);
+    assert.deepEqual(await run([]), { status: 'no_selection' });
+    assert.deepEqual(await run([refs[0], refs[0]]), { status: 'ambiguous_selection' });
+    assert.deepEqual(await run([{ ...refs[0], documentId: refs[1].documentId }]), { status: 'unavailable' });
+    for (const order of [refs, [...refs].reverse()]) {
+      const result = await run(order, payload => {
+        assert.deepEqual(JSON.parse(payload), order.map((ref, i) =>
+          ({ key: 'P' + (i + 1), text: ref === refs[0] ? 'Monday' : 'Tuesday' })));
+        return { assessment: 'conflicting', keys: ['P2', 'P1'], citation: 'fake' };
+      });
+      assert.equal(result.assessment, 'conflicting');
+      assert.deepEqual(result.evidence.map(e => e.source.documentId), order.map(r => r.documentId));
+      assert.ok(result.evidence.every(e => e.source.citation.endsWith('[' + e.source.documentId + ']')));
+    }
+    for (const assessment of ['supported', 'missing', 'uncertain', 'conflicting']) {
+      const result = await run([refs[0]], () => ({ assessment, keys: ['P1'] }));
+      assert.equal(result.assessment, assessment === 'conflicting' ? 'uncertain' : assessment);
+    }
+    assert.equal((await run(refs, () => ({ assessment: 'supported', keys: ['P1', 'P9'] }))).assessment, 'uncertain');
+    assert.deepEqual(await run(refs, async () => {
+      await cell.patch(refs[0].passageId, { body: 'x'.repeat(4096) + ' not agreed' });
+    }), { status: 'changed' });
+    assert.deepEqual(await run(refs), { status: 'too_large' });
+    await assert.rejects(run([refs[1]], async () => {
+      await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
+    }), { code: 'NOT_GRANTED' });
+  } finally { await engine.close(); }
+});

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+'use strict';
+
+const { isDeepStrictEqual } = require('node:util');
+
+// The host supplies the Reader, one cell and the complete selection.
+// The model sees only local keys and text, never an Engine or a lookup tool.
+async function review(reader, cell, selection, classify) {
+  if (!Array.isArray(selection) || !selection.length) return { status: 'no_selection' };
+  if (selection.length > 4) return { status: 'too_large' };
+  const refs = Array.from(selection, item => ({
+    documentId: item?.documentId, passageId: item?.passageId,
+  }));
+  const valid = id => typeof id === 'string' && /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i.test(id);
+  if (!cell || refs.some(r => !valid(r.documentId) || !valid(r.passageId)) ||
+      new Set(refs.map(r => r.passageId)).size !== refs.length) {
+    return { status: 'ambiguous_selection' };
+  }
+
+  async function snapshot() {
+    const rows = [];
+    for (const { documentId, passageId } of refs) {
+      const note = await reader.get(cell, passageId);
+      if (note?.noteType !== 'passage' || note.id !== passageId ||
+          note.extensions['x-document'] !== documentId) return null;
+      const parent = await reader.get(cell, documentId);
+      if (parent?.noteType !== 'document' || parent.id !== documentId) return null;
+      const source = await reader.passageCitation(cell, passageId);
+      if (source?.cell !== cell || source.documentId !== documentId ||
+          source.passageId !== passageId) return null;
+      // Strip only the exact generated footer. Never truncate a clause.
+      const text = note.body.replace(/\n\n## Relations\n- part_of:: \[\[[^\n]*\]\]\n?$/, '');
+      if (!text.trim()) return null;
+      rows.push({ text, source, version: note.version, parentVersion: parent.version });
+    }
+    return rows;
+  }
+
+  const before = await snapshot();
+  if (!before) return { status: 'unavailable' };
+  const context = before.map(({ text }, i) => ({ key: 'P' + (i + 1), text }));
+  const payload = JSON.stringify(context);
+  if (Buffer.byteLength(payload) > 4096) return { status: 'too_large' };
+
+  // A proposal, never a factual verdict. Keep every selected passage visible.
+  const proposal = await classify(payload);
+  const keys = proposal?.keys;
+  const allowed = ['supported', 'missing', 'uncertain', 'conflicting'];
+  const acceptable = allowed.includes(proposal?.assessment) && Array.isArray(keys) &&
+    keys.length === context.length && context.every(row => keys.includes(row.key)) &&
+    (proposal.assessment !== 'conflicting' || context.length >= 2);
+  const assessment = acceptable ? proposal.assessment : 'uncertain';
+  const after = await snapshot();
+  if (!isDeepStrictEqual(before, after)) return { status: 'changed' };
+  return {
+    status: 'reviewed', assessment,
+    evidence: context.map((row, i) => ({ ...row, source: after[i].source })),
+  };
+}
+
+module.exports = { review };
