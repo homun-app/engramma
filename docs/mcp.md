@@ -331,9 +331,12 @@ Nessuno stato certifica il contenuto attuale del disco. Percorsi e storico
 delle acquisizioni sono locali. Non vengono inviati nelle citazioni.
 Per i PDF con provenienza locale registrata, anche le schede documento
 di `memory_search` e `memory_get` riportano la versione e la citazione.
-La citazione testuale termina con l’ID completo della copia tra parentesi
+Anche per i passaggi importati direttamente con un riferimento esplicito
+alla copia, la citazione testuale termina con l’ID completo tra parentesi
 quadre. Conservare il suffisso nella risposta. Per citare una pagina usare
 il passaggio, che mantiene anche `cite.document_id`, pagina e coordinate.
+Il solo suffisso non implica una cartella collegata. In assenza di storico
+locale i campi di versione e collegamento possono mancare.
 L’ID resta invariato finché si conserva quella copia, anche scollegando le
 cartelle. Non è un numero progressivo e non ordina le versioni.
 
@@ -613,7 +616,7 @@ Una riconnessione non ripristina diritti revocati. Controlla anche il registro.
   `"cell"`. I passaggi portano anche:
   - `"cite"`: `{ "document", "document_id", "page", "locator", "bbox", "section" }`;
   - `"citation"`: la citazione in una riga leggibile (es.
-    `"Contratto Orion.pdf, p. 4 — Recesso"`);
+    `"Contratto Orion.pdf, p. 4 — Recesso [<ID documento>]"`);
   - `"corrected"`: `true` se il passaggio è stato corretto dalla persona (l'originale e la citazione restano invariati), `false` altrimenti.
   La descrizione di `memory_search` ricorda all'assistente che i risultati
   `passage` vengono dai documenti della persona, vanno citati con `citation`, e

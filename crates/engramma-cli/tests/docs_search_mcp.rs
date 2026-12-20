@@ -393,10 +393,11 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     assert!(passage_hit["cite"]["document_id"].is_string());
     assert!(passage_hit["cite"]["bbox"].is_array());
     assert_bbox_at_most_4_decimals(&passage_hit["cite"]["bbox"]);
-    assert_eq!(
-        passage_hit["citation"].as_str(),
-        Some("Orion Spec.pdf, p. 2 — Telemetry")
-    );
+    let document = passage_hit["cite"]["document_id"].as_str().unwrap();
+    let expected = format!("Orion Spec.pdf, p. 2 — Telemetry [{document}]");
+    assert_eq!(passage_hit["citation"], expected);
+    assert!(passage_hit.get("origin_status").is_none());
+    assert!(passage_hit.get("linked_folders").is_none());
     let middle_passage_id = passage_hit["note"]["id"].as_str().unwrap().to_string();
 
     // 3. memory_search WITH `cell: "default"`: finds ONLY the note in `default`.
@@ -458,7 +459,9 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     assert_eq!(got["cite"]["document"], "Orion Spec.pdf");
     assert_eq!(got["cite"]["page"], 2);
     assert_bbox_at_most_4_decimals(&got["cite"]["bbox"]);
-    assert_eq!(got["citation"], "Orion Spec.pdf, p. 2 — Telemetry");
+    assert_eq!(got["citation"], expected);
+    assert!(got.get("origin_status").is_none());
+    assert!(got.get("linked_folders").is_none());
     let before = &got["neighbors"]["before"];
     let after = &got["neighbors"]["after"];
     assert!(before["id"].is_string(), "{got}");

@@ -852,13 +852,21 @@ struct SavedCopy {
     linked: Option<usize>,
 }
 
-impl SavedCopy {
-    fn annotate(&self, out: &mut serde_json::Value, id: &str, title: &str) {
-        let citation = out["citation"].as_str().unwrap_or(title);
-        out["citation"] = serde_json::json!(format!("{citation} [{id}]"));
-        out["saved_version"] = self.version.into();
-        out["linked_folders"] = self.linked.into();
-        out["origin_status"] = match self.linked {
+fn explicit_parent(note: &engramma_core::format::Note, id: &str) -> bool {
+    note.note_type == NoteType::Passage
+        && engramma_core::docs::parse_document_id(note)
+            .is_some_and(|parent| parent.to_string() == id)
+}
+
+// Copy identity is independent of the local folder registry. Preserve the
+// legacy fallback for a passage with no explicit parent, without minting an ID.
+fn annotate_copy(out: &mut serde_json::Value, id: &str, title: &str, state: Option<&SavedCopy>) {
+    let citation = out["citation"].as_str().unwrap_or(title);
+    out["citation"] = serde_json::json!(format!("{citation} [{id}]"));
+    if let Some(state) = state {
+        out["saved_version"] = state.version.into();
+        out["linked_folders"] = state.linked.into();
+        out["origin_status"] = match state.linked {
             None => "unknown",
             Some(0) => "retained",
             Some(_) => "linked",
@@ -1203,10 +1211,11 @@ impl MemoryServer {
                     NoteType::Document => Some(h.note.id.to_string()),
                     _ => cite.as_ref().and_then(|c| c.cite.document_id.clone()),
                 };
-                if let Some(id) = id.as_ref()
-                    && let Some(state) = states.get(cell_name).and_then(|m| m.get(id))
-                {
-                    state.annotate(&mut hit, id, h.note.display_title());
+                if let Some(id) = id.as_ref() {
+                    let state = states.get(cell_name).and_then(|m| m.get(id));
+                    if state.is_some() || explicit_parent(&h.note, id) {
+                        annotate_copy(&mut hit, id, h.note.display_title(), state);
+                    }
                 }
                 hit
             })
@@ -1295,10 +1304,12 @@ impl MemoryServer {
                 })),
             });
         }
-        if let Some(id) = document
-            && let Some(state) = saved_states(cell, self.folder_lookup.as_ref())?.get(&id)
-        {
-            state.annotate(&mut resp, &id, note.display_title());
+        if let Some(id) = document {
+            let states = saved_states(cell, self.folder_lookup.as_ref())?;
+            let state = states.get(&id);
+            if state.is_some() || explicit_parent(&note, &id) {
+                annotate_copy(&mut resp, &id, note.display_title(), state);
+            }
         }
         let visible = self.still_readable(grant.as_ref(), &tickets);
         if !cell_names.iter().all(|n| visible.contains(n)) {
@@ -2981,7 +2992,7 @@ mod saved_copy_tests {
         let states = classify_copies(&rows, |_| FolderLink::Unknown);
         for id in [A, B] {
             let mut out = serde_json::json!({"citation":"p.pdf, p. 1"});
-            states[id].annotate(&mut out, id, "p.pdf");
+            super::annotate_copy(&mut out, id, "p.pdf", Some(&states[id]));
             assert_eq!(out["citation"], format!("p.pdf, p. 1 [{id}]"));
             assert_eq!(out["saved_version"], "divergent");
             assert_eq!(out["origin_status"], "unknown");
