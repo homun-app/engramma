@@ -2385,8 +2385,8 @@ test('short review requires one explicit project and discards a stale selection'
   const doc = '01MAAXZVVZJKCJWHJ77P9T5X2R';
   const passage = '01MAAXZVX6441R9WRC70PJFRPJ';
   const groups = [
-    { projectId: 'A', cell: 'docs', selection: [{ documentId: doc, passageId: passage }] },
-    { projectId: 'B', cell: 'other', selection: [{ documentId: doc, passageId: passage }] },
+    { projectId: 'A', cell: 'docs', selection: [{ documentId: doc, passageId: passage, linkId: 'original' }] },
+    { projectId: 'B', cell: 'other', selection: [{ documentId: doc, passageId: passage, linkId: 'original' }] },
   ];
   let reads = 0;
   let revision = 1;
@@ -2410,6 +2410,9 @@ test('short review requires one explicit project and discards a stale selection'
   groups.push(groups[0]);
   assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'choose_project' });
   groups.pop();
+  groups[0].selection[0].linkId = ' ';
+  assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'ambiguous_selection' });
+  groups[0].selection[0].linkId = 'original';
   assert.equal(reads, 0);
   const pending = reviewProject(reader, current, 'A', never);
   revision++;
@@ -2434,13 +2437,13 @@ test('short review reopens only a current citation in its own project', async ()
     const doc = await put('document', '# Atlas.pdf\n\nFirst');
     const note = await put('passage', 'Delivery Monday',
       { 'x-document': doc.id, 'x-anchor': { page: 1, order: 0 } });
-    const ref = { documentId: doc.id, passageId: note.id };
+    const ref = { documentId: doc.id, passageId: note.id, linkId: 'first' };
     const groups = ['A', 'B'].map(projectId => ({ projectId, cell: 'docs', selection: [ref] }));
     let revision = 1;
     const current = () => ({ revision, groups });
     const select = async () => (await reviewProject(reader, current, 'A', () => null)).evidence[0];
     const open = item => reopenProject(reader, current, 'A', item);
-    const item = await select();
+    let item = await select();
     revision++;
     const live = await open(item);
     assert.equal(live.status, 'opened');
@@ -2449,7 +2452,16 @@ test('short review reopens only a current citation in its own project', async ()
     assert.deepEqual(await reopenProject(null, current, 'B', item), { status: 'unavailable' });
     groups[0].selection = [];
     assert.deepEqual(await reopenProject(null, current, 'A', item), { status: 'unavailable' });
-    groups[0].selection = [ref];
+    groups[0].selection = [{ ...ref, linkId: 'replacement' }];
+    revision++;
+    assert.deepEqual(await open(item), { status: 'unavailable' });
+    assert.deepEqual(await reopenProject(null, current, 'A', item), { status: 'unavailable' });
+    item = await select();
+    assert.equal(item.linkId, 'replacement');
+    assert.equal((await open(item)).status, 'opened');
+    const legacy = { ...item };
+    delete legacy.linkId;
+    assert.deepEqual(await reopenProject(null, current, 'A', legacy), { status: 'unavailable' });
     const pending = open(item);
     revision++;
     assert.deepEqual(await pending, { status: 'changed' });

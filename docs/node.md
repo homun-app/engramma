@@ -86,12 +86,21 @@ in più progetti. Nessuna associazione viene dedotta da titolo o cartella.
 
 ```js
 const { reviewProject } = require('./example/passaggi.js');
+const linkId = require('node:crypto').randomUUID(); // alla creazione del legame
 const turn = {
   revision: 1,
-  groups: [{ projectId: 'roccia', cell: 'docs', selection: [{ documentId, passageId }] }],
+  groups: [{ projectId: 'roccia', cell: 'docs', selection: [{ documentId, passageId, linkId }] }],
 };
 const response = await reviewProject(reader, () => turn, 'roccia', classify);
 ```
+
+Il client conserva `linkId` per tutta la durata del legame tra progetto
+e fonte. A ogni nuova associazione genera un ID nuovo, anche se il
+progetto e la copia hanno gli stessi ID di prima. Una citazione del
+legame precedente o priva di questo dato richiede una nuova selezione.
+Il cambio di turno da solo non interrompe il legame. Il client può
+mantenere il riferimento alla copia salvata anche dopo lo scollegamento
+della cartella di importazione. Il modello non riceve `linkId`.
 
 La funzione sincrona del client restituisce lo stato attuale del turno.
 Incrementare la revisione a ogni cambio di turno, attore, progetto o

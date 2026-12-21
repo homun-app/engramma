@@ -73,16 +73,26 @@ function scope(current, projectId) {
   return { revision, cell, selection };
 }
 
+// The host issues a fresh ID when it links a source again, even if the
+// project, cell and document IDs are unchanged.
+function hasLink(ref) {
+  return typeof ref?.linkId === 'string' && ref.linkId.trim().length > 0;
+}
+
 async function reviewProject(reader, current, projectId, classify) {
   const selected = scope(current, projectId);
   if (!selected) return { status: 'choose_project' };
   if (selected.selection.length > 4) return { status: 'too_large' };
+  if (!selected.selection.every(hasLink)) return { status: 'ambiguous_selection' };
   const initial = structuredClone(selected);
   const result = await review(reader, initial.cell, initial.selection, classify,
     () => isDeepStrictEqual(initial, scope(current, projectId)));
   if (result.status !== 'reviewed') return result;
   if (!isDeepStrictEqual(initial, scope(current, projectId))) return { status: 'changed' };
-  return { ...result, evidence: result.evidence.map(row => ({ ...row, projectId })) };
+  const evidence = result.evidence.map((row, i) => ({
+    ...row, projectId, linkId: initial.selection[i].linkId,
+  }));
+  return { ...result, evidence };
 }
 
 // Reopen a client-owned evidence row. Never display cached text on failure.
@@ -94,7 +104,9 @@ async function reopenProject(reader, current, projectId, item) {
   const { documentId, passageId } = item.source;
   const matches = selected.selection.filter(ref =>
     ref?.documentId === documentId && ref?.passageId === passageId);
-  if (matches.length !== 1) return { status: 'unavailable' };
+  if (matches.length !== 1 || !hasLink(item) || matches[0].linkId !== item.linkId) {
+    return { status: 'unavailable' };
+  }
   const initial = structuredClone(selected);
   const { text, source, version, parentVersion } = structuredClone(item);
   const rows = await snapshot(reader, initial.cell, [{ documentId, passageId }]);
