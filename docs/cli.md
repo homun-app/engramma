@@ -723,12 +723,20 @@ A proposal attempt is spent before duplicate detection. A direct note
 write reserves its use immediately before commit. A failed commit can cost a use. Reapplying a profile preserves an outstanding
 single use and does not renew a spent one unless explicitly selected.
 Use `readonce` on either kind of cell for a single search or get attempt,
-`importpdf` on a document cell for read and approved PDF intake, or `trash`
+`importpdf` on a document cell for read and approved PDF intake,
+`importdocs` for read and approved mixed-format intake, or `trash`
 on a memory cell for read and recoverable deletion. The owner uses
 `recover ID VERSION` with the last active version from `history ID`.
 Only `grants concede --tool cursor --on NAME --actions createcell` explicitly
 authorizes creation of an empty memory cell by that name. A full rollback
 can restore old permissions. Review grants before restarting clients.
+For mixed folders, review `engramma grants profile consultation --tool cursor --on docs --except docs=importdocs`
+and repeat with `--apply`. The folder must also allow all formats. Choose
+**All supported formats** in Documents or add `--all-formats` to
+`local-source allow`. Existing folders stay PDF-only. Read access covers all
+saved documents in the cell, even after unlinking. Use separate cells for
+different readers. These grants apply to local stdio import only.
+
 See [local stdio writes](mcp.md) for the separate connection flags.
 
 | id | found by | a new entry is written | the entry is read from |
