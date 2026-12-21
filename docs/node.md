@@ -91,7 +91,7 @@ const turn = {
   revision: 1,
   groups: [{ projectId: 'roccia', cell: 'docs', selection: [{ documentId, passageId, linkId }] }],
 };
-const response = await reviewProject(reader, () => turn, 'roccia', classify);
+const response = await reviewProject(reader, () => turn, 'roccia');
 ```
 
 Il client conserva `linkId` per tutta la durata del legame tra progetto
@@ -109,10 +109,20 @@ riferimenti semplici. Se manca un ID esplicito o il gruppo non è univoco,
 `choose_project` richiede una scelta prima di leggere dati. Il progetto
 non concede permessi. L’esempio non persiste i gruppi.
 
+Senza classificatore, come nella chiamata qui sopra, il client mostra
+solo i passaggi e le citazioni verificate. Con `reviewed` il valore
+`assessment: null` significa “nessuna valutazione”. Non indica che
+manchi una risposta nei documenti. Il limite è di quattro passaggi
+interi. Le verifiche di accesso e la rilettura restano attive.
+
+Per richiedere anche una proposta, passare `classify` come ultimo
+argomento di `reviewProject` o `review`. In caso di errore o annullamento
+la chiamata fallisce. Non si apre una seconda lettura automatica.
+
 Il modello riceve solo chiavi temporanee e testo dei passaggi, da trattare
 come dati non attendibili. Tenere disabilitati gli strumenti. La domanda
-è fornita dal client al classificatore. Il limite di questo esempio è di
-quattro passaggi interi e 4096 byte di JSON. Se la selezione è vuota,
+è fornita dal client al classificatore. Per il modello si applica anche
+un limite di 4096 byte di JSON. Se la selezione è vuota,
 ambigua, troppo ampia o indisponibile, chiedere di rivederla. Non tagliare
 un periodo e non estendere la ricerca ad altre celle.
 

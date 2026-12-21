@@ -39,19 +39,23 @@ async function review(reader, cell, selection, classify, isCurrent = () => true)
   const before = await snapshot(reader, cell, refs);
   if (!before) return { status: 'unavailable' };
   const context = before.map(({ text }, i) => ({ key: 'P' + (i + 1), text }));
-  const payload = JSON.stringify(context);
-  if (Buffer.byteLength(payload) > 4096) return { status: 'too_large' };
+  // No classifier means evidence only. Do not retry failed inference as a manual read.
+  let assessment = null;
+  if (classify !== undefined) {
+    const payload = JSON.stringify(context);
+    if (Buffer.byteLength(payload) > 4096) return { status: 'too_large' };
 
-  // A proposal, never a factual verdict. Keep every selected passage visible.
-  if (!isCurrent()) return { status: 'changed' };
-  const proposal = await classify(payload);
-  if (!isCurrent()) return { status: 'changed' };
-  const keys = proposal?.keys;
-  const allowed = ['supported', 'missing', 'uncertain', 'conflicting'];
-  const acceptable = allowed.includes(proposal?.assessment) && Array.isArray(keys) &&
-    keys.length === context.length && context.every(row => keys.includes(row.key)) &&
-    (proposal.assessment !== 'conflicting' || context.length >= 2);
-  const assessment = acceptable ? proposal.assessment : 'uncertain';
+    // A proposal, never a factual verdict. Keep every selected passage visible.
+    if (!isCurrent()) return { status: 'changed' };
+    const proposal = await classify(payload);
+    if (!isCurrent()) return { status: 'changed' };
+    const keys = proposal?.keys;
+    const allowed = ['supported', 'missing', 'uncertain', 'conflicting'];
+    const acceptable = allowed.includes(proposal?.assessment) && Array.isArray(keys) &&
+      keys.length === context.length && context.every(row => keys.includes(row.key)) &&
+      (proposal.assessment !== 'conflicting' || context.length >= 2);
+    assessment = acceptable ? proposal.assessment : 'uncertain';
+  }
   const after = await snapshot(reader, cell, refs);
   if (!isCurrent() || !isDeepStrictEqual(before, after)) return { status: 'changed' };
   return {

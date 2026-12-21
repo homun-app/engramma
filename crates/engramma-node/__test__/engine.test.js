@@ -2374,6 +2374,12 @@ test('short review binds the full selection to live sources, including after inf
       await cell.patch(refs[0].passageId, { body: 'x'.repeat(4096) + ' not agreed' });
     }), { status: 'changed' });
     assert.deepEqual(await run(refs), { status: 'too_large' });
+    const direct = await review(reader, 'docs', refs);
+    assert.equal(direct.status, 'reviewed');
+    assert.equal(direct.assessment, null);
+    assert.equal(direct.evidence[0].text, 'x'.repeat(4096) + ' not agreed');
+    assert.equal(direct.evidence[1].source.documentId, refs[1].documentId);
+    await assert.rejects(run([refs[1]], () => { throw Error('cancelled'); }), /cancelled/);
     await assert.rejects(run([refs[1]], async () => {
       await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
     }), { code: 'NOT_GRANTED' });
@@ -2443,7 +2449,11 @@ test('short review reopens only a current citation in its own project', async ()
     const current = () => ({ revision, groups });
     const select = async () => (await reviewProject(reader, current, 'A', () => null)).evidence[0];
     const open = item => reopenProject(reader, current, 'A', item);
+    const manual = await reviewProject(reader, current, 'A');
+    assert.equal(manual.assessment, null);
+    assert.equal((await open(manual.evidence[0])).text, 'Delivery Monday');
     let item = await select();
+    assert.deepEqual(manual.evidence[0], item);
     revision++;
     const live = await open(item);
     assert.equal(live.status, 'opened');
@@ -2476,6 +2486,7 @@ test('short review reopens only a current citation in its own project', async ()
     await cell.delete(note.id);
     assert.deepEqual(await open(fresh), { status: 'unavailable' });
     await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
+    await assert.rejects(reviewProject(reader, current, 'A'), { code: 'NOT_GRANTED' });
     await assert.rejects(open(fresh), { code: 'NOT_GRANTED' });
   } finally { await engine.close(); }
 });
