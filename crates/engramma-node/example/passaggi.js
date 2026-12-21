@@ -5,7 +5,7 @@ const { isDeepStrictEqual } = require('node:util');
 
 // The host supplies the Reader, one cell and the complete selection.
 // The model sees only local keys and text, never an Engine or a lookup tool.
-async function review(reader, cell, selection, classify) {
+async function review(reader, cell, selection, classify, isCurrent = () => true) {
   if (!Array.isArray(selection) || !selection.length) return { status: 'no_selection' };
   if (selection.length > 4) return { status: 'too_large' };
   const refs = Array.from(selection, item => ({
@@ -43,7 +43,9 @@ async function review(reader, cell, selection, classify) {
   if (Buffer.byteLength(payload) > 4096) return { status: 'too_large' };
 
   // A proposal, never a factual verdict. Keep every selected passage visible.
+  if (!isCurrent()) return { status: 'changed' };
   const proposal = await classify(payload);
+  if (!isCurrent()) return { status: 'changed' };
   const keys = proposal?.keys;
   const allowed = ['supported', 'missing', 'uncertain', 'conflicting'];
   const acceptable = allowed.includes(proposal?.assessment) && Array.isArray(keys) &&
@@ -51,11 +53,33 @@ async function review(reader, cell, selection, classify) {
     (proposal.assessment !== 'conflicting' || context.length >= 2);
   const assessment = acceptable ? proposal.assessment : 'uncertain';
   const after = await snapshot();
-  if (!isDeepStrictEqual(before, after)) return { status: 'changed' };
+  if (!isCurrent() || !isDeepStrictEqual(before, after)) return { status: 'changed' };
   return {
     status: 'reviewed', assessment,
     evidence: context.map((row, i) => ({ ...row, source: after[i].source })),
   };
 }
 
-module.exports = { review };
+// current() is a synchronous host snapshot. A project ID is a selection,
+// never a grant. Even a single available project requires a deliberate choice.
+async function reviewProject(reader, current, projectId, classify) {
+  function scope() {
+    const { revision, groups } = current();
+    if (!Number.isSafeInteger(revision) || !Array.isArray(groups)) return null;
+    const matches = groups.filter(group => group?.projectId === projectId);
+    if (matches.length !== 1) return null;
+    const { cell, selection } = matches[0];
+    if (typeof cell !== 'string' || !cell.trim() || !Array.isArray(selection)) return null;
+    return { revision, cell, selection };
+  }
+
+  if (typeof projectId !== 'string' || !projectId.trim()) return { status: 'choose_project' };
+  const selected = scope();
+  if (!selected) return { status: 'choose_project' };
+  if (selected.selection.length > 4) return { status: 'too_large' };
+  const initial = structuredClone(selected);
+  return review(reader, initial.cell, initial.selection, classify,
+    () => isDeepStrictEqual(initial, scope()));
+}
+
+module.exports = { review, reviewProject };

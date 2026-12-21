@@ -2379,3 +2379,42 @@ test('short review binds the full selection to live sources, including after inf
     }), { code: 'NOT_GRANTED' });
   } finally { await engine.close(); }
 });
+
+test('short review requires one explicit project and discards a stale selection', async () => {
+  const { reviewProject } = require('../example/passaggi.js');
+  const doc = '01MAAXZVVZJKCJWHJ77P9T5X2R';
+  const passage = '01MAAXZVX6441R9WRC70PJFRPJ';
+  const groups = [
+    { projectId: 'A', cell: 'docs', selection: [{ documentId: doc, passageId: passage }] },
+    { projectId: 'B', cell: 'other', selection: [{ documentId: doc, passageId: passage }] },
+  ];
+  let reads = 0;
+  let revision = 1;
+  const reader = {
+    async get(cell, id) {
+      reads++;
+      assert.equal(cell, 'docs');
+      return id === doc ? { noteType: 'document', id, version: 1 } :
+        { noteType: 'passage', id, version: 1, body: 'Monday', extensions: { 'x-document': doc } };
+    },
+    async passageCitation(cell, passageId) {
+      assert.equal(cell, 'docs');
+      return { cell, documentId: doc, passageId };
+    },
+  };
+  const never = () => assert.fail('unexpected inference');
+  const current = () => ({ revision, groups });
+  for (const id of [null, '', 'B ', 'unknown']) {
+    assert.deepEqual(await reviewProject(reader, current, id, never), { status: 'choose_project' });
+  }
+  groups.push(groups[0]);
+  assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'choose_project' });
+  groups.pop();
+  assert.equal(reads, 0);
+  const pending = reviewProject(reader, current, 'A', never);
+  revision++;
+  assert.deepEqual(await pending, { status: 'changed' });
+  assert.deepEqual(await reviewProject(reader, current, 'A', () => { groups[0].selection.pop(); }),
+    { status: 'changed' });
+  assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'no_selection' });
+});

@@ -79,6 +79,27 @@ const result = await review(reader, 'docs', [{ documentId, passageId }], async p
 });
 ```
 
+Quando sono presenti progetti, usare `reviewProject` per circoscrivere la
+lettura. Il client mantiene i gruppi del turno, un gruppo per progetto e
+una cella esplicita per gruppo. Una stessa copia può essere selezionata
+in più progetti. Nessuna associazione viene dedotta da titolo o cartella.
+
+```js
+const { reviewProject } = require('./example/passaggi.js');
+const turn = {
+  revision: 1,
+  groups: [{ projectId: 'roccia', cell: 'docs', selection: [{ documentId, passageId }] }],
+};
+const response = await reviewProject(reader, () => turn, 'roccia', classify);
+```
+
+La funzione sincrona del client restituisce lo stato attuale del turno.
+Incrementare la revisione a ogni cambio di turno, attore, progetto o
+selezione, anche tornando a una scelta precedente. Passare solo ID e
+riferimenti semplici. Se manca un ID esplicito o il gruppo non è univoco,
+`choose_project` richiede una scelta prima di leggere dati. Il progetto
+non concede permessi. L’esempio non persiste i gruppi.
+
 Il modello riceve solo chiavi temporanee e testo dei passaggi, da trattare
 come dati non attendibili. Tenere disabilitati gli strumenti. La domanda
 è fornita dal client al classificatore. Il limite di questo esempio è di
