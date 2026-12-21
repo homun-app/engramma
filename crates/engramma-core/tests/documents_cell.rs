@@ -448,3 +448,35 @@ fn ingest_op_accepts_misplaced_note_and_verify_names_it() {
         vr_mem.misplaced_notes
     );
 }
+
+#[test]
+fn scoped_search_rechecks_live_parents_for_stale_folder_ids() {
+    let dir = common::test_dir();
+    let docs = Cell::create_documents(&dir.path().join("docs.sqlite"), "docs", "user@cli")
+        .unwrap(/* t */);
+    let doc = make_note(47, NoteType::Document, Some("Orion"), "Orion manual.");
+    let mut passage = make_note(48, NoteType::Passage, None, "Celestial navigation.");
+    let key = doc.id.to_string();
+    passage
+        .extensions
+        .push(("x-document".into(), YamlValue::Str(key.clone())));
+    docs.put_notes(&[doc.clone(),passage.clone()],"user@cli").unwrap(/* t */);
+    let scope = [key.as_str()];
+    let searches = || {
+        [
+            docs.search_documents_text("navigation",10,&scope).unwrap(/* t */),
+            docs.search_project_text("navigation",&scope).unwrap(/* t */),
+        ]
+    };
+    for hits in searches() {
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].note.id, passage.id);
+    }
+    docs.delete_note(&doc.id,"user@cli").unwrap(/* t */);
+    for hits in searches() {
+        assert!(
+            hits.is_empty(),
+            "a passage of a deleted document must disappear"
+        );
+    }
+}

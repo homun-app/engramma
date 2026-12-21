@@ -806,17 +806,26 @@ fn bm25_from(
 ) -> Result<Vec<(String, f64)>, SearchError> {
     // Match the explicit parent used by docs::parse_document_id. Never guess
     // by title. Apply this before the BM25 window, even for a single hit.
+    // A folder snapshot can outlive a document. Check the parent in
+    // this same statement, including when a passage is still active.
     let scope = if documents.is_some() {
-        "AND CASE n.type
+        format!(
+            "AND CASE n.type
             WHEN 'document' THEN n.id
             WHEN 'passage' THEN (
                 SELECT upper(json_extract(x.value, '$[1]'))
                 FROM json_each(n.frontmatter_json, '$.x') x
                 WHERE json_extract(x.value, '$[0]') = 'x-document' LIMIT 1
             )
-         END IN (SELECT value FROM json_each(?3))"
+         END IN (
+            SELECT parent.id FROM json_each(?3) selected
+            JOIN notes parent ON parent.id = selected.value
+            WHERE parent.type = 'document' AND parent.status = 'active' AND {}
+         )",
+            crate::cell::bin::not_in_bin("parent")
+        )
     } else {
-        ""
+        String::new()
     };
     // v0.6.8 (H1): the bin's one predicate — deleted notes and the
     // copies that follow a lapide answer no search, whatever the copy's
