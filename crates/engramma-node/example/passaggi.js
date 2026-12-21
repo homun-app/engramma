@@ -3,6 +3,25 @@
 
 const { isDeepStrictEqual } = require('node:util');
 
+async function snapshot(reader, cell, refs) {
+  const rows = [];
+  for (const { documentId, passageId } of refs) {
+    const note = await reader.get(cell, passageId);
+    if (note?.noteType !== 'passage' || note.id !== passageId ||
+        note.extensions['x-document'] !== documentId) return null;
+    const parent = await reader.get(cell, documentId);
+    if (parent?.noteType !== 'document' || parent.id !== documentId) return null;
+    const source = await reader.passageCitation(cell, passageId);
+    if (source?.cell !== cell || source.documentId !== documentId ||
+        source.passageId !== passageId) return null;
+    // Strip only the exact generated footer. Never truncate a clause.
+    const text = note.body.replace(/\n\n## Relations\n- part_of:: \[\[[^\n]*\]\]\n?$/, '');
+    if (!text.trim()) return null;
+    rows.push({ text, source, version: note.version, parentVersion: parent.version });
+  }
+  return rows;
+}
+
 // The host supplies the Reader, one cell and the complete selection.
 // The model sees only local keys and text, never an Engine or a lookup tool.
 async function review(reader, cell, selection, classify, isCurrent = () => true) {
@@ -17,26 +36,7 @@ async function review(reader, cell, selection, classify, isCurrent = () => true)
     return { status: 'ambiguous_selection' };
   }
 
-  async function snapshot() {
-    const rows = [];
-    for (const { documentId, passageId } of refs) {
-      const note = await reader.get(cell, passageId);
-      if (note?.noteType !== 'passage' || note.id !== passageId ||
-          note.extensions['x-document'] !== documentId) return null;
-      const parent = await reader.get(cell, documentId);
-      if (parent?.noteType !== 'document' || parent.id !== documentId) return null;
-      const source = await reader.passageCitation(cell, passageId);
-      if (source?.cell !== cell || source.documentId !== documentId ||
-          source.passageId !== passageId) return null;
-      // Strip only the exact generated footer. Never truncate a clause.
-      const text = note.body.replace(/\n\n## Relations\n- part_of:: \[\[[^\n]*\]\]\n?$/, '');
-      if (!text.trim()) return null;
-      rows.push({ text, source, version: note.version, parentVersion: parent.version });
-    }
-    return rows;
-  }
-
-  const before = await snapshot();
+  const before = await snapshot(reader, cell, refs);
   if (!before) return { status: 'unavailable' };
   const context = before.map(({ text }, i) => ({ key: 'P' + (i + 1), text }));
   const payload = JSON.stringify(context);
@@ -52,34 +52,58 @@ async function review(reader, cell, selection, classify, isCurrent = () => true)
     keys.length === context.length && context.every(row => keys.includes(row.key)) &&
     (proposal.assessment !== 'conflicting' || context.length >= 2);
   const assessment = acceptable ? proposal.assessment : 'uncertain';
-  const after = await snapshot();
+  const after = await snapshot(reader, cell, refs);
   if (!isCurrent() || !isDeepStrictEqual(before, after)) return { status: 'changed' };
   return {
     status: 'reviewed', assessment,
-    evidence: context.map((row, i) => ({ ...row, source: after[i].source })),
+    evidence: context.map((row, i) => ({ key: row.key, ...after[i] })),
   };
 }
 
 // current() is a synchronous host snapshot. A project ID is a selection,
 // never a grant. Even a single available project requires a deliberate choice.
-async function reviewProject(reader, current, projectId, classify) {
-  function scope() {
-    const { revision, groups } = current();
-    if (!Number.isSafeInteger(revision) || !Array.isArray(groups)) return null;
-    const matches = groups.filter(group => group?.projectId === projectId);
-    if (matches.length !== 1) return null;
-    const { cell, selection } = matches[0];
-    if (typeof cell !== 'string' || !cell.trim() || !Array.isArray(selection)) return null;
-    return { revision, cell, selection };
-  }
+function scope(current, projectId) {
+  if (typeof projectId !== 'string' || !projectId.trim()) return null;
+  const { revision, groups } = current();
+  if (!Number.isSafeInteger(revision) || !Array.isArray(groups)) return null;
+  const matches = groups.filter(group => group?.projectId === projectId);
+  if (matches.length !== 1) return null;
+  const { cell, selection } = matches[0];
+  if (typeof cell !== 'string' || !cell.trim() || !Array.isArray(selection)) return null;
+  return { revision, cell, selection };
+}
 
-  if (typeof projectId !== 'string' || !projectId.trim()) return { status: 'choose_project' };
-  const selected = scope();
+async function reviewProject(reader, current, projectId, classify) {
+  const selected = scope(current, projectId);
   if (!selected) return { status: 'choose_project' };
   if (selected.selection.length > 4) return { status: 'too_large' };
   const initial = structuredClone(selected);
-  return review(reader, initial.cell, initial.selection, classify,
-    () => isDeepStrictEqual(initial, scope()));
+  const result = await review(reader, initial.cell, initial.selection, classify,
+    () => isDeepStrictEqual(initial, scope(current, projectId)));
+  if (result.status !== 'reviewed') return result;
+  if (!isDeepStrictEqual(initial, scope(current, projectId))) return { status: 'changed' };
+  return { ...result, evidence: result.evidence.map(row => ({ ...row, projectId })) };
 }
 
-module.exports = { review, reviewProject };
+// Reopen a client-owned evidence row. Never display cached text on failure.
+async function reopenProject(reader, current, projectId, item) {
+  const selected = scope(current, projectId);
+  if (!selected || item?.projectId !== projectId || item.source?.cell !== selected.cell) {
+    return { status: 'unavailable' };
+  }
+  const { documentId, passageId } = item.source;
+  const matches = selected.selection.filter(ref =>
+    ref?.documentId === documentId && ref?.passageId === passageId);
+  if (matches.length !== 1) return { status: 'unavailable' };
+  const initial = structuredClone(selected);
+  const { text, source, version, parentVersion } = structuredClone(item);
+  const rows = await snapshot(reader, initial.cell, [{ documentId, passageId }]);
+  if (!rows) return { status: 'unavailable' };
+  if (!isDeepStrictEqual(initial, scope(current, projectId)) ||
+      !isDeepStrictEqual(rows[0], { text, source, version, parentVersion })) {
+    return { status: 'changed' };
+  }
+  return { status: 'opened', ...rows[0] };
+}
+
+module.exports = { review, reviewProject, reopenProject };

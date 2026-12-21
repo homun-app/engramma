@@ -119,6 +119,22 @@ Scartare il risultato su `changed` o errore, inclusa la revoca `NOT_GRANTED`.
 Le letture sono separate. Spetta all’applicazione controllare anche la
 validità del turno e i permessi alla consegna e alla riapertura.
 
+Quando l’utente apre una citazione di progetto, usare il lettore
+dell’attore attuale e la riga originale gestita dal client.
+
+```js
+const { reopenProject } = require('./example/passaggi.js');
+const opened = await reopenProject(reader, () => turn, 'roccia', response.evidence[0]);
+```
+
+Solo con `opened.status === 'opened'` mostrare `opened.text` e
+`opened.source` riletti dalla copia salvata. Il progetto deve contenere
+ancora quella coppia di ID nella stessa cella. Un cambio di versione del
+passaggio o del documento, anche una rinomina, richiede una nuova lettura
+(`changed`). Per `unavailable` o errore non ripiegare sul testo precedente.
+Il client deve proteggere la cronologia e non accettare righe dal modello.
+Questo esempio riapre il passaggio in Engramma, senza accesso al file esterno.
+
 ## Caricamento su macOS
 
 Dalla 0.8.0-beta.5 il modulo usa l’allocatore di sistema anche su macOS.

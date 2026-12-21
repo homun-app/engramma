@@ -2418,3 +2418,52 @@ test('short review requires one explicit project and discards a stale selection'
     { status: 'changed' });
   assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'no_selection' });
 });
+
+test('short review reopens only a current citation in its own project', async () => {
+  const { reviewProject, reopenProject } = require('../example/passaggi.js');
+  const dir = root();
+  const cli = (...args) => require('node:child_process').execFileSync(engrammaBin(), ['--root', dir, ...args]);
+  cli('init');
+  cli('cell', 'create', 'docs', '--documents');
+  const engine = await Engine.open({ root: dir, actor: 'homun', embedder: 'none' });
+  try {
+    const cell = await engine.cell('docs', { actor: 'homun' });
+    const reader = engine.reader('homun:bot-a');
+    const put = (noteType, body, extensions) =>
+      cell.put({ noteType, body, extensions, source: 'homun', confidence: 'stated' });
+    const doc = await put('document', '# Atlas.pdf\n\nFirst');
+    const note = await put('passage', 'Delivery Monday',
+      { 'x-document': doc.id, 'x-anchor': { page: 1, order: 0 } });
+    const ref = { documentId: doc.id, passageId: note.id };
+    const groups = ['A', 'B'].map(projectId => ({ projectId, cell: 'docs', selection: [ref] }));
+    let revision = 1;
+    const current = () => ({ revision, groups });
+    const select = async () => (await reviewProject(reader, current, 'A', () => null)).evidence[0];
+    const open = item => reopenProject(reader, current, 'A', item);
+    const item = await select();
+    revision++;
+    const live = await open(item);
+    assert.equal(live.status, 'opened');
+    assert.equal(live.text, 'Delivery Monday');
+    assert.deepEqual(live.source, item.source);
+    assert.deepEqual(await reopenProject(null, current, 'B', item), { status: 'unavailable' });
+    groups[0].selection = [];
+    assert.deepEqual(await reopenProject(null, current, 'A', item), { status: 'unavailable' });
+    groups[0].selection = [ref];
+    const pending = open(item);
+    revision++;
+    assert.deepEqual(await pending, { status: 'changed' });
+    assert.deepEqual(await open({ ...item, text: 'Tuesday' }), { status: 'changed' });
+    await cell.patch(doc.id, { title: 'Revised' });
+    assert.deepEqual(await open(item), { status: 'changed' });
+    const revised = await select();
+    await cell.patch(note.id, { body: 'Delivery Tuesday' });
+    assert.deepEqual(await open(revised), { status: 'changed' });
+    const fresh = await select();
+    assert.equal((await open(fresh)).text, 'Delivery Tuesday');
+    await cell.delete(note.id);
+    assert.deepEqual(await open(fresh), { status: 'unavailable' });
+    await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
+    await assert.rejects(open(fresh), { code: 'NOT_GRANTED' });
+  } finally { await engine.close(); }
+});
