@@ -61,9 +61,10 @@ export function noteAddress(id: string): string {
  */
 export function documentAddress(
   id: string,
-  options: { page?: number | null | undefined; passage?: string | null | undefined; cell?: string | null | undefined } = {},
+  options: { project?: string | undefined; page?: number | null | undefined; passage?: string | null | undefined; cell?: string | null | undefined } = {},
 ): string {
   return address(`/documents/${encodeURIComponent(id)}`, {
+    project: options.project,
     page: options.page != null ? String(options.page) : undefined,
     passage: options.passage ?? undefined,
     cell: options.cell ?? undefined,

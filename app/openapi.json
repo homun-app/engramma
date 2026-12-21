@@ -629,6 +629,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "description": "Require a current source of this active project in the primary memory.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -933,6 +942,15 @@
             "in": "path",
             "description": "The document's id: whole ULID or a unique prefix/suffix.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "description": "Require a current source of this active project in the primary memory.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -1442,6 +1460,15 @@
             "in": "path",
             "description": "The document's id: whole ULID or a unique prefix/suffix.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "description": "Require a current source of this active project in the primary memory.",
+            "required": false,
             "schema": {
               "type": "string"
             }

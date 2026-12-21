@@ -69,6 +69,7 @@
   import type { PageProps } from '../sections';
   import { opened } from '../opened.svelte';
   import Failed from '../components/Failed.svelte';
+  import ProjectSources from './ProjectSources.svelte';
   import NoteStory from '../components/NoteStory.svelte';
 
   type Out = components['schemas'];
@@ -210,6 +211,10 @@
       {/if}
       {#if ended !== null}
         <p class="ended">{t('note.noLongerValid', { date: dayInWords(new Date(ended).toISOString()) })}</p>
+      {/if}
+
+      {#if note.type === 'project' && note.status === 'active'}
+        {#key note.id}<ProjectSources project={note.id}/>{/key}
       {/if}
 
       <dl class="facts">

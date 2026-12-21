@@ -2709,7 +2709,10 @@ export interface operations {
     };
     documents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require a current source of this active project in the primary memory. */
+                project_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
@@ -2935,7 +2938,10 @@ export interface operations {
     };
     document: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require a current source of this active project in the primary memory. */
+                project_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
@@ -3311,7 +3317,10 @@ export interface operations {
     };
     document_original: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require a current source of this active project in the primary memory. */
+                project_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */

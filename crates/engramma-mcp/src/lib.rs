@@ -716,6 +716,15 @@ impl MemoryServer {
                 None,
             ));
         }
+        self.active_project(name, id, grant).map(Some)
+    }
+
+    fn active_project(
+        &self,
+        name: &String,
+        id: &str,
+        grant: Option<&RequestGrant>,
+    ) -> Result<(String, String), McpError> {
         let unavailable = || McpError::invalid_request("project unavailable", None);
         if !self.visible_cells(grant).contains(name) {
             return Err(unavailable());
@@ -734,7 +743,7 @@ impl MemoryServer {
             .map_err(err)?
             .remove("cell_id")
             .ok_or_else(unavailable)?;
-        Ok(Some((identity, id.to_string())))
+        Ok((identity, id.to_string()))
     }
 
     fn search_folder(
@@ -1442,6 +1451,13 @@ struct SearchParams {
 #[derive(Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 struct GetParams {
+    /// To reopen a project source, keep all three references from discovery.
+    #[serde(default, deserialize_with = "present_folder_id")]
+    project_cell: Option<String>,
+    #[serde(default, deserialize_with = "present_folder_id")]
+    project_id: Option<String>,
+    #[serde(default, deserialize_with = "present_folder_id")]
+    folder_id: Option<String>,
     /// Cell that holds the note. May be omitted when the server exposes
     /// exactly one.
     cell: Option<String>,
@@ -1732,6 +1748,9 @@ impl MemoryServer {
     }
 
     #[tool(name = "memory_get", annotations(read_only_hint = true))]
+    /// For project sources always pass project_cell, project_id and folder_id
+    /// along with the documents cell and full document or passage id. If rejected,
+    /// refresh the project sources. Do not retry without the project.
     /// Read one note in full by id (or a unique id prefix), including its
     /// exact body, source, confidence and validity. For a document `passage`,
     /// also returns its citation (`cite`, `citation`) and the immediately
@@ -1756,13 +1775,35 @@ impl MemoryServer {
             p.validate_document_request()?;
         }
         let grant = grant_of(&ctx);
+        let project = match (&p.project_cell, &p.project_id, &p.folder_id) {
+            (None, None, None) => None,
+            (Some(memory), Some(id), Some(folder)) => {
+                p.validate_document_request()?;
+                let scope = self.active_project(memory, id, grant.as_ref())?;
+                Some((memory, id, folder, scope))
+            }
+            _ => {
+                return Err(McpError::invalid_params(
+                    "project_cell, project_id and folder_id must be supplied together",
+                    None,
+                ));
+            }
+        };
         let cell_names = self.search_cells(&p.cell, grant.as_ref())?;
         // Hidden (quarantined/deleted) and absent notes answer with the same
         // error, which echoes only what the caller sent: resolving a short id
         // must not reveal a hidden note's full id or existence.
         let not_found = || McpError::invalid_params(format!("note `{}` not found", p.id), None);
         let mut found: Option<(&Cell, Note, i64)> = None;
-        let tickets = self.claim_reads(&cell_names)?;
+        let tickets = if project.is_some() {
+            let visible = self.visible_cells(grant.as_ref());
+            if !cell_names.iter().all(|n| visible.contains(n)) {
+                return Err(not_found());
+            }
+            Vec::new()
+        } else {
+            self.claim_reads(&cell_names)?
+        };
         for cell_name in &cell_names {
             let cell = self.cell(cell_name)?;
             let id = match ulid::Ulid::from_string(&p.id) {
@@ -1836,9 +1877,23 @@ impl MemoryServer {
         } else if note.note_type == NoteType::Passage {
             resp["citation_status"] = serde_json::json!("unavailable");
         }
+        if project.is_some() && (document.is_none() || note.status != Status::Active) {
+            return Err(not_found());
+        }
         if let Some(id) = document {
-            let states = saved_states(cell, self.folder_lookup.as_ref())?;
+            let states = scoped_states(
+                cell,
+                self.folder_lookup.as_ref(),
+                project.as_ref().map(|p| &p.3),
+            )?;
             let state = states.get(&id);
+            if let Some((memory, project_id, folder, scope)) = project {
+                if !state.is_some_and(|s| s.folders.contains_key(folder))
+                    || self.active_project(memory, project_id, grant.as_ref())? != scope
+                {
+                    return Err(not_found());
+                }
+            }
             if state.is_some() || note.note_type == NoteType::Passage {
                 annotate_copy(&mut resp, &id, note.display_title(), state);
             }

@@ -26,12 +26,12 @@
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
-  import { apiPath, paths } from '../api/paths';
+  import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
   import PdfFolders from './PdfFolders.svelte';
   import { copyIndex } from '../lib/folderVersions';
-  import { documentAddress } from '../lib/address';
+  import { documentAddress, noteAddress } from '../lib/address';
   import {
     ocrPages,
     anchorLocation,
@@ -96,7 +96,8 @@
   let historyError = $state<string | null>(null);
   const historyButtons = $state<Record<string, HTMLButtonElement | undefined>>({});
 
-  const originalUrl = $derived(detail ? docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }) : '');
+  const project = $derived(query.project);
+  const originalUrl = $derived(detail ? withQuery(docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }), {project_id:project}) : '');
   let filterText = $state('');
   let processing = $state(false);
   let processMessage = $state('');
@@ -373,7 +374,7 @@
     }
     const request = requests.begin('document');
     try {
-      const out = await api.get(docsCellPath(docCell, paths.document, { id: docId }), {
+      const out = await api.get(withQuery(docsCellPath(docCell, paths.document, { id: docId }), {project_id:project}), {
         signal: request.signal,
       });
       if (request.signal.aborted) return;
@@ -403,6 +404,9 @@
   $effect(() => {
     void id;
     void cell;
+    void project;
+    detail = null;
+    opened.name = null;
     closeSelection();
     drafts = [];
     pending = [];
@@ -454,7 +458,8 @@
       documentAddress(id, {
         page: detail?.document.pages != null ? nextPage : undefined,
         passage: nextPassage,
-        cell: cellParam,
+        cell: project ? cell : cellParam,
+        project,
       }),
       { replace: true },
     );
@@ -704,6 +709,7 @@
 <h1 tabindex="-1" bind:this={title}>{t('nav.document')}</h1>
 
 <nav class="crumb-bar" aria-label={t('documents.viewer.all')}>
+  {#if project}<a class="back" href={noteAddress(project)} onclick={navigate}>← {t('project.back')}</a>{/if}
   <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
   {#if detail && !selecting && !reviewing}
     {#if detail.document.original_present}
@@ -734,8 +740,8 @@
 
 {#if missing}
   <section class="empty">
-    <h2>{t('documents.viewer.missing.title')}</h2>
-    <p>{t('documents.viewer.missing.body')}</p>
+    <h2>{project?t('project.missing'):t('documents.viewer.missing.title')}</h2>
+    <p>{project?t('project.changed'):t('documents.viewer.missing.body')}</p>
     <span>{missing}</span>
     <a href="/documents" onclick={navigate}>{t('documents.viewer.all')}</a>
   </section>
@@ -873,7 +879,7 @@
   {#if origins && !selecting && !reviewing}
     {#key cell + '/' + id}
       <PdfFolders {copies} viewer={id} picker={false} {cell} folders={origins.folders ?? []} versions={origins.versions ?? []}
-        reload={loadOrigins} href={other=>documentAddress(other,{cell:query.cell})}/>
+        reload={loadOrigins} href={other=>documentAddress(other,{cell:query.cell,project})}/>
     {/key}
   {/if}
 
