@@ -357,6 +357,36 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
         );
     }
 
+    // Catalog discovery needs no terms and returns only document metadata.
+    let catalog = mcp.call_tool(
+        30,
+        "memory_search",
+        json!({"list_documents":true,"limit":2}),
+    );
+    assert_eq!(catalog["total"], 3);
+    assert_eq!(catalog["documents"].as_array().unwrap().len(), 2);
+    assert_eq!(catalog["next_offset"], 2);
+    let tail = mcp.call_tool(
+        31,
+        "memory_search",
+        json!({
+            "list_documents":true,"document_offset":catalog["next_offset"]
+        }),
+    );
+    assert_eq!(tail["documents"].as_array().unwrap().len(), 1);
+    assert!(tail["next_offset"].is_null());
+    let mut ids = std::collections::HashSet::new();
+    for row in catalog["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(tail["documents"].as_array().unwrap())
+    {
+        assert_eq!(row["cell"], "docs");
+        assert!(ids.insert(row["document_id"].as_str().unwrap()));
+        assert!(row.get("body").is_none() && row.get("source").is_none());
+    }
+
     // 2. memory_search WITHOUT `cell` (English): finds BOTH the `default` note
     //    and the `docs` passage, ordered by score descending, with kind/cell/cite/citation.
     let res = mcp.call_tool(3, "memory_search", json!({ "query": "Orion telemetry" }));
@@ -394,6 +424,7 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     assert!(passage_hit["cite"]["bbox"].is_array());
     assert_bbox_at_most_4_decimals(&passage_hit["cite"]["bbox"]);
     let document = passage_hit["cite"]["document_id"].as_str().unwrap();
+    assert!(ids.contains(document));
     let expected = format!("Orion Spec.pdf, p. 2 — Telemetry [{document}]");
     assert_eq!(passage_hit["citation"], expected);
     assert!(passage_hit.get("origin_status").is_none());

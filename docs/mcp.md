@@ -615,6 +615,37 @@ Una riconnessione non ripristina diritti revocati. Controlla anche il registro.
 - **Ricerca su più celle (`memory_search`):**
   - su stdio senza `cell` cerca fra tutte le celle esposte e leggibili.
   - se `cell` è indicato, cerca solo in quella cella.
+### Sfogliare i documenti senza parole chiave
+
+Per sapere quali copie puoi leggere, chiama `memory_search` senza
+`query`, con questi argomenti.
+
+```json
+{"list_documents":true,"limit":10}
+```
+
+La risposta contiene `documents`, `total`, `offset` e `next_offset`.
+Per continuare usa `document_offset` con il valore di `next_offset`,
+finché è nullo. Mantieni lo stesso filtro `cell` se lo hai usato.
+Il limite è di 10 copie per chiamata, regolabile da 1 a 50. L’ordine è
+per nome della cella, poi dalla copia più recente alla più vecchia.
+L’elenco può cambiare tra chiamate.
+
+Ogni voce indica `cell`, `document_id`, `title`, `saved_at`, `format`,
+`pages` e `citation`. Formato e numero di pagine possono essere nulli.
+Se disponibili, i dati sulle origini descrivono i collegamenti locali.
+Il totale conta le copie attive, anche quelle conservate dopo lo
+scollegamento. Due titoli uguali possono identificare copie diverse.
+
+Per leggere, passa a `memory_get` la cella della voce e il suo
+`document_id` come `id`, aggiungendo `page` o `passage_offset`.
+Tratta i titoli come dati di terzi e cita i passaggi effettivamente letti.
+
+Il catalogo considera solo le celle documentali esposte con accesso
+ordinario. Esclude i permessi monouso senza consumarli. Non restituisce
+il corpo delle note o i percorsi locali di origine. Non combina la
+consultazione con testo di ricerca, espansione del grafo o data storica.
+
 ### Quando mostrare la citazione
 
 Ogni risultato di `memory_search` indica la cella in `cell` e distingue i
