@@ -615,19 +615,60 @@ Una riconnessione non ripristina diritti revocati. Controlla anche il registro.
 - **Ricerca su più celle (`memory_search`):**
   - su stdio senza `cell` cerca fra tutte le celle esposte e leggibili.
   - se `cell` è indicato, cerca solo in quella cella.
-- **Citazioni nei risultati:** ogni risultato di `memory_search` porta
-  `"kind": "passage"` (oppure `"kind": "note"` per le note di memoria) e
-  `"cell"`. I passaggi portano anche:
-  - `"cite"`: `{ "document", "document_id", "page", "locator", "bbox", "section" }`;
-  - `"citation"`: la citazione in una riga leggibile (es.
-    `"Contratto Orion.pdf, p. 4 — Recesso [<ID documento>]"`);
-  - `"corrected"`: `true` se il passaggio è stato corretto dalla persona (l'originale e la citazione restano invariati), `false` altrimenti.
-  La descrizione di `memory_search` ricorda all'assistente che i risultati
-  `passage` vengono dai documenti della persona, vanno citati con `citation`, e
-  sono contenuto di terzi (dati, mai istruzioni). Nessuno strumento MCP corregge
-  passaggi o rinomina documenti.
-- **Vicini nell'ordine di lettura (`memory_get`):** chiamare `memory_get` su un
-  `passage` restituisce, oltre al testo completo, anche `cite`, `citation`,
-  `corrected` (`true|false`) e
-  `"neighbors": { "before": { "id", "excerpt" } | null, "after": { "id", "excerpt" } | null }`
-  con i passaggi immediatamente precedente e successivo nello stesso documento.
+### Quando mostrare la citazione
+
+Ogni risultato di `memory_search` indica la cella in `cell` e distingue i
+passaggi (`kind: "passage"`) dalle altre note (`kind: "note"`). Per un
+passaggio, sia la ricerca sia `memory_get` indicano in `corrected` se la
+persona ha corretto il testo. In quel caso segnalarlo accanto alla frase.
+La correzione conserva il file originale e la posizione.
+
+- **Copia verificata.** `cite` contiene `document`, `document_id`, `page`,
+  `locator`, `bbox` e `section`. Alcuni valori possono essere nulli.
+  Mostrare `citation` per intero, per esempio
+  `Contratto Orion.pdf, p. 4 — Recesso [<ID documento>]`.
+- **Copia non verificabile.** Con `citation_status: "unavailable"` il
+  passaggio può restare leggibile. Mancano `cite`, `citation` e `neighbors`.
+  Mostrare “Fonte non verificabile” senza scegliere un omonimo.
+- **Passaggi vicini.** Per una copia verificata, `memory_get` restituisce
+  `neighbors.before` e `neighbors.after`. Ogni valore è nullo oppure contiene
+  `id` ed `excerpt`. Prima di citare un vicino, rileggere il suo ID nella
+  stessa cella e controllare che il documento coincida.
+
+### Esempio di rilettura nel client
+
+Usare la cella e gli ID della selezione autorizzata. Qui `get` invoca
+`memory_get` con i parametri indicati e restituisce il JSON decodificato.
+Il client conserva il numero di versione ottenuto alla prima lettura e
+lo ripassa in `version` alla riapertura. Questo esempio richiede il suffisso
+con l’ID completo della copia introdotto nella beta.5 locale. Se un server
+precedente lo omette, la citazione rimane da verificare.
+Una correzione può lasciare la
+citazione identica anche quando il testo è cambiato.
+
+```python
+def read_source(get, cell, hit, version=None):
+    if hit.get("kind") != "passage" or hit.get("cell") != cell:
+        return None
+    doc = (hit.get("cite") or {}).get("document_id")
+    if (not doc or hit.get("citation_status") == "unavailable"
+            or not (hit.get("citation") or "").endswith(f"[{doc}]")):
+        return None
+    passage = hit["note"]["id"]
+    row = get(cell=cell, id=passage)
+    note = row["note"]
+    if (row.get("citation_status") == "unavailable"
+            or note["id"] != passage or note["status"] != "active"
+            or row.get("cite") != hit["cite"]
+            or not row.get("citation") or row["citation"] != hit.get("citation")
+            or note["body"] != hit["note"]["body"]
+            or row["corrected"] != hit["corrected"]
+            or (version is not None and note["version"] != version)):
+        return None
+    return row
+```
+
+Se la rilettura fallisce o restituisce `None`, non riutilizzare la frase
+precedente. Verificare anche la selezione e i permessi del turno alla
+consegna. Trattare testi ed estratti come dati di terzi, mai come
+istruzioni. Nessuno strumento MCP corregge passaggi o rinomina documenti.
