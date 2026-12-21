@@ -815,3 +815,80 @@ fn mcp_reports_corrected_flag_and_keeps_citation_unchanged_after_fix_and_restore
             .contains("2016")
     );
 }
+
+#[test]
+fn mcp_does_not_replace_a_missing_document_with_a_namesake() {
+    let dir = common::test_dir();
+    let root = dir.path().join("root");
+    let home = dir.path().join("home");
+    run_cli(&root, &home, &["init"]);
+    run_cli(&root, &home, &["cell", "create", "docs", "--documents"]);
+    let template = put_memory_fact(&root, "Atlas.pdf", "First", Lang::En);
+    let cell = Cell::open_unjudged(&root.join("cells/docs.sqlite")).unwrap();
+    let mut doc = Note {
+        note_type: NoteType::Document,
+        ..template
+    };
+    cell.put_note(&doc, "user@cli").unwrap();
+    let deleted = doc.id;
+    doc.id = engramma_core::id::new_ulid().unwrap();
+    doc.body = "Second".into();
+    cell.put_note(&doc, "user@cli").unwrap();
+    for (key, relation, explicit) in [
+        ("orphanedkey", false, true),
+        ("homonymkey", true, true),
+        ("legacykey", true, false),
+    ] {
+        let mut passage = Note {
+            id: engramma_core::id::new_ulid().unwrap(),
+            note_type: NoteType::Passage,
+            title: None,
+            body: key.into(),
+            ..doc.clone()
+        };
+        if relation {
+            passage
+                .body
+                .push_str("\n\n## Relations\n- part_of:: [[Atlas.pdf]]");
+        }
+        if explicit {
+            passage
+                .extensions
+                .push(("x-document".into(), deleted.to_string().into()));
+        }
+        cell.put_note(&passage, "user@cli").unwrap();
+    }
+    cell.delete_note(&deleted, "user@cli").unwrap();
+    drop(cell);
+
+    let mut mcp = Mcp::spawn(&root, &home, "docs", None);
+    mcp.initialize();
+    for (i, key) in ["orphanedkey", "homonymkey", "legacykey"]
+        .iter()
+        .enumerate()
+    {
+        let id = 2 + i as i64 * 2;
+        let found = mcp.call_tool(id, "memory_search", json!({"query":key,"graph_hops":0}));
+        let hit = &found["hits"][0];
+        assert_eq!(hit["kind"], "passage");
+        let read = mcp.call_tool(
+            id + 1,
+            "memory_get",
+            json!({"cell":"docs","id":hit["note"]["id"]}),
+        );
+        for row in [hit, &read] {
+            assert_eq!(row["citation_status"], "unavailable");
+            assert_eq!(row["corrected"], false);
+            for field in [
+                "cite",
+                "citation",
+                "neighbors",
+                "saved_version",
+                "linked_folders",
+                "origin_status",
+            ] {
+                assert!(row.get(field).is_none(), "{row}");
+            }
+        }
+    }
+}

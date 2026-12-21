@@ -337,6 +337,10 @@ quadre. Conservare il suffisso nella risposta. Per citare una pagina usare
 il passaggio, che mantiene anche `cite.document_id`, pagina e coordinate.
 Il solo suffisso non implica una cartella collegata. In assenza di storico
 locale i campi di versione e collegamento possono mancare.
+Se il passaggio o il documento non sono attivi, oppure manca un riferimento
+esplicito a un documento risolvibile, un passaggio ancora leggibile riporta
+`citation_status: "unavailable"`. In questo caso mancano `cite`, `citation`,
+`neighbors` e i dati sulle origini. Non attribuire il testo a un PDF omonimo.
 L’ID resta invariato finché si conserva quella copia, anche scollegando le
 cartelle. Non è un numero progressivo e non ordina le versioni.
 
