@@ -561,9 +561,7 @@ async fn documents(
         }
         let documents = if let Some(text) = query.get("q") {
             if project.is_none() || text.trim().is_empty() {
-                return Err(ApiError::bad_request(
-                    "project_id and nonempty q required".into(),
-                ));
+                return Err(ApiError::bad_request("project_id and nonempty q required"));
             }
             let results = project_results(&cell, text, docs)?;
             let (after, _) = project_sources(&root, &memory, &cell, project)?;
