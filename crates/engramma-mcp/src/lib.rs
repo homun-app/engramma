@@ -695,6 +695,91 @@ impl MemoryServer {
         self.cell_or_default_named(name, grant).map(|(_, c)| c)
     }
 
+    fn search_folder(
+        &self,
+        p: &SearchParams,
+        key: &str,
+        grant: Option<&RequestGrant>,
+    ) -> Result<CallToolResult, McpError> {
+        let limit = p.limit.unwrap_or(10);
+        let invalid = || {
+            McpError::invalid_params(
+                "folder search requires query, cell and folder_id, with optional limit (1-50)",
+                None,
+            )
+        };
+        let name = p.cell.as_ref().ok_or_else(invalid)?;
+        let query = p
+            .query
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(invalid)?;
+        if p.as_of.is_some()
+            || p.graph_hops.is_some()
+            || p.document_offset.is_some()
+            || !(1..=50).contains(&limit)
+        {
+            return Err(invalid());
+        }
+        let visible = self.visible_cells(grant);
+        if !visible.contains(name) {
+            return Err(not_exposed(name, &visible));
+        }
+        let cell = self.cell(name)?;
+        if cell.kind().map_err(err)? != CellKind::Documents {
+            return Err(invalid());
+        }
+        let resolve = || saved_states(cell, self.folder_lookup.as_ref());
+        let members = |states: &HashMap<String, SavedCopy>| {
+            states
+                .iter()
+                .filter(|(_, s)| s.folders.contains_key(key))
+                .map(|(id, _)| id.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let ids = members(&resolve()?);
+        let refs: Vec<_> = ids.iter().map(String::as_str).collect();
+        let hits = cell
+            .search_documents_text(query, limit, &refs)
+            .map_err(err)?;
+        let mut verified = Vec::new();
+        for hit in hits {
+            let cite = verified_cite(cell, &hit.note)?;
+            let id = match hit.note.note_type {
+                NoteType::Document => hit.note.id.to_string(),
+                NoteType::Passage => {
+                    let Some(id) = cite.as_ref().and_then(|c| c.cite.document_id.clone()) else {
+                        continue;
+                    };
+                    id
+                }
+                _ => continue,
+            };
+            if ids.contains(&id) {
+                verified.push((hit, cite, id));
+            }
+        }
+        // A disconnect or refresh during search invalidates the ranking.
+        let states = resolve()?;
+        if members(&states) != ids || !self.visible_cells(grant).contains(name) {
+            return Err(McpError::invalid_request(
+                "folder or access changed, retry listing",
+                None,
+            ));
+        }
+        let mut rows = Vec::new();
+        for (hit, cite, id) in verified {
+            let mut row = hit_json(&hit, name, cite.as_ref());
+            annotate_copy(&mut row, &id, hit.note.display_title(), states.get(&id));
+            rows.push(row);
+        }
+        tool_ok(&serde_json::json!({
+            "query":query, "mode":"text", "cell":name, "folder_id":key,
+            "folder_status": if ids.is_empty() {"unavailable"} else {"linked"},
+            "hits":rows
+        }))
+    }
+
     fn browse_documents(
         &self,
         p: &SearchParams,
@@ -1222,7 +1307,7 @@ struct SearchParams {
     /// List connected folders with active copies, without a query.
     #[serde(default)]
     list_folders: bool,
-    /// Restrict list_documents to this opaque folder_id and its explicit cell.
+    /// Restrict query or list_documents to this opaque folder_id and its explicit cell.
     #[serde(default, deserialize_with = "present_folder_id")]
     folder_id: Option<String>,
     /// Number of folders or documents to skip when browsing (default 0).
@@ -1373,6 +1458,9 @@ impl MemoryServer {
     /// To browse by origin, set list_folders=true alone, then list_documents=true
     /// with the returned cell and folder_id. Never add counts across folders:
     /// one copy can belong to several. Unknown origins may be missing.
+    /// To search inside one listed folder pass query, cell and folder_id together,
+    /// without list flags. Text only. On folder_status unavailable, refresh the
+    /// folder list. Never retry without the filter unless asked.
     /// To discover available documents without keywords, set list_documents=true
     /// and omit query. Pass next_offset as document_offset to continue. Read a copy
     /// with memory_get using its cell and document_id as id, plus page or passage_offset.
@@ -1407,8 +1495,11 @@ impl MemoryServer {
     ) -> Result<CallToolResult, McpError> {
         let Parameters(p) = params;
         let grant = grant_of(&ctx);
-        if p.list_documents || p.list_folders || p.folder_id.is_some() {
+        if p.list_documents || p.list_folders {
             return self.browse_documents(&p, grant.as_ref());
+        }
+        if let Some(key) = &p.folder_id {
+            return self.search_folder(&p, key, grant.as_ref());
         }
         if p.document_offset.is_some() {
             return Err(McpError::invalid_params(

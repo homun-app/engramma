@@ -802,7 +802,22 @@ fn bm25_from(
     match_expr: &str,
     limit: i64,
     statuses: &str,
+    documents: Option<&[&str]>,
 ) -> Result<Vec<(String, f64)>, SearchError> {
+    // Match the explicit parent used by docs::parse_document_id. Never guess
+    // by title. Apply this before the BM25 window, even for a single hit.
+    let scope = if documents.is_some() {
+        "AND CASE n.type
+            WHEN 'document' THEN n.id
+            WHEN 'passage' THEN (
+                SELECT upper(json_extract(x.value, '$[1]'))
+                FROM json_each(n.frontmatter_json, '$.x') x
+                WHERE json_extract(x.value, '$[0]') = 'x-document' LIMIT 1
+            )
+         END IN (SELECT value FROM json_each(?3))"
+    } else {
+        ""
+    };
     // v0.6.8 (H1): the bin's one predicate — deleted notes and the
     // copies that follow a lapide answer no search, whatever the copy's
     // own state (the `include_quarantined` owner's view included: it
@@ -811,12 +826,20 @@ fn bm25_from(
         "SELECT n.id, bm25({table}, 10.0, 3.0, 2.0) FROM {table}
          JOIN notes n ON n.rowid = {table}.rowid
          WHERE {table} MATCH ?1 AND n.status IN {statuses}
-           AND {not_in_bin}
+           AND {not_in_bin} {scope}
          ORDER BY bm25({table}, 10.0, 3.0, 2.0) LIMIT ?2",
         not_in_bin = crate::cell::bin::not_in_bin("n"),
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params![match_expr, limit], |r| {
+    let ids = documents
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| SearchError::Invalid(e.to_string()))?;
+    let mut params: Vec<&dyn rusqlite::ToSql> = vec![&match_expr, &limit];
+    if let Some(ref json) = ids {
+        params.push(json);
+    }
+    let rows = stmt.query_map(params.as_slice(), |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))
     })?;
     let mut out = Vec::new();
@@ -850,6 +873,7 @@ fn bm25_candidates(
         match_expr,
         limit,
         "('active', 'superseded')",
+        None,
     )?;
     if !include_quarantined {
         return Ok(base);
@@ -860,6 +884,7 @@ fn bm25_candidates(
         match_expr,
         limit,
         "('quarantined')",
+        None,
     )?;
     // RRF over the two lists (a note lives in exactly one of them), ties
     // broken by id: every copy of a cell must fuse to the same order.
@@ -1025,6 +1050,33 @@ impl Cell {
     /// # Errors
     /// [`SearchError`] on SQL failures or invalid queries.
     pub fn search_with_now(&self, q: &Query, now: OffsetDateTime) -> Result<Vec<Hit>, SearchError> {
+        self.search_text_scoped(q, now, None)
+    }
+
+    /// Search only active documents in a supplied set and their explicit
+    /// passages. Text only, without graph expansion or external embedding.
+    ///
+    /// # Errors
+    /// Returns a search error for invalid text or database failures.
+    pub fn search_documents_text(
+        &self,
+        text: &str,
+        limit: usize,
+        ids: &[&str],
+    ) -> Result<Vec<Hit>, SearchError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = Query::text(text).k(limit).graph_hops(0);
+        self.search_text_scoped(&query, OffsetDateTime::now_utc(), Some(ids))
+    }
+
+    fn search_text_scoped(
+        &self,
+        q: &Query,
+        now: OffsetDateTime,
+        documents: Option<&[&str]>,
+    ) -> Result<Vec<Hit>, SearchError> {
         if q.text.trim().is_empty() {
             return Err(SearchError::Invalid("empty query text".into()));
         }
@@ -1059,13 +1111,25 @@ impl Cell {
         if terms.is_empty() {
             return Err(SearchError::Invalid("query has no usable terms".into()));
         }
-        let match_expr = match_expr_for(conn, &terms, q.filters.include_quarantined)?;
-        let text_hits = bm25_candidates(
-            conn,
-            &match_expr,
-            candidate_window(q.k),
-            q.filters.include_quarantined,
-        )?;
+        let text_hits = if let Some(ids) = documents {
+            // A word common elsewhere may be the only match in this folder.
+            bm25_from(
+                conn,
+                "notes_fts",
+                &or_match_expr(&terms.words),
+                i64::try_from(candidate_window(q.k)).unwrap_or(i64::MAX),
+                "('active')",
+                Some(ids),
+            )?
+        } else {
+            let match_expr = match_expr_for(conn, &terms, q.filters.include_quarantined)?;
+            bm25_candidates(
+                conn,
+                &match_expr,
+                candidate_window(q.k),
+                q.filters.include_quarantined,
+            )?
+        };
 
         // 2. Filters come BEFORE the graph expansion: only candidates that
         // pass them (status, quarantine, superseded, `as_of`) can seed the
