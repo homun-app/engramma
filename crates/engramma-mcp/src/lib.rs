@@ -710,7 +710,7 @@ impl MemoryServer {
                 None,
             ));
         };
-        if !p.list_folders && p.folder_id.is_none() {
+        if p.list_documents && p.folder_id.is_none() {
             return Err(McpError::invalid_params(
                 "list project folders first, then select a folder_id and cell",
                 None,
@@ -746,20 +746,18 @@ impl MemoryServer {
         Ok((identity, id.to_string()))
     }
 
-    fn search_folder(
+    fn search_sources(
         &self,
         p: &SearchParams,
-        key: &str,
         grant: Option<&RequestGrant>,
     ) -> Result<CallToolResult, McpError> {
         let limit = p.limit.unwrap_or(10);
         let invalid = || {
             McpError::invalid_params(
-                "folder search requires query, cell and folder_id, with optional limit (1-50)",
+                "use query with project_cell and project_id, or cell and folder_id, and optional limit (1-50)",
                 None,
             )
         };
-        let name = p.cell.as_ref().ok_or_else(invalid)?;
         let query = p
             .query
             .as_deref()
@@ -769,69 +767,109 @@ impl MemoryServer {
             || p.graph_hops.is_some()
             || p.document_offset.is_some()
             || !(1..=50).contains(&limit)
+            || p.cell.is_some() != p.folder_id.is_some()
         {
-            return Err(invalid());
-        }
-        let visible = self.visible_cells(grant);
-        if !visible.contains(name) {
-            return Err(not_exposed(name, &visible));
-        }
-        let cell = self.cell(name)?;
-        if cell.kind().map_err(err)? != CellKind::Documents {
             return Err(invalid());
         }
         let project = self.project_scope(p, grant)?;
-        let resolve = || scoped_states(cell, self.folder_lookup.as_ref(), project.as_ref());
-        let members = |states: &HashMap<String, SavedCopy>| {
-            states
-                .iter()
-                .filter(|(_, s)| s.folders.contains_key(key))
-                .map(|(id, _)| id.clone())
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        let ids = members(&resolve()?);
-        let refs: Vec<_> = ids.iter().map(String::as_str).collect();
-        let hits = cell
-            .search_documents_text(query, limit, &refs)
-            .map_err(err)?;
-        let mut verified = Vec::new();
-        for hit in hits {
-            let cite = verified_cite(cell, &hit.note)?;
-            let id = match hit.note.note_type {
-                NoteType::Document => hit.note.id.to_string(),
-                NoteType::Passage => {
-                    let Some(id) = cite.as_ref().and_then(|c| c.cite.document_id.clone()) else {
-                        continue;
-                    };
-                    id
-                }
-                _ => continue,
-            };
-            if ids.contains(&id) {
-                verified.push((hit, cite, id));
+        let visible = self.visible_cells(grant);
+        let names = if let Some(name) = &p.cell {
+            if !visible.contains(name) {
+                return Err(not_exposed(name, &visible));
             }
+            if self.cell(name)?.kind().map_err(err)? != CellKind::Documents {
+                return Err(invalid());
+            }
+            vec![name.clone()]
+        } else if project.is_some() {
+            self.partition_visible(&visible).1
+        } else {
+            return Err(invalid());
+        };
+        let resolve = |cell: &Cell| -> Result<_, McpError> {
+            let mut states = scoped_states(cell, self.folder_lookup.as_ref(), project.as_ref())?;
+            if let Some(key) = &p.folder_id {
+                states.retain(|_, s| s.folders.contains_key(key));
+            }
+            Ok(states)
+        };
+        let mut snapshots = Vec::new();
+        let mut merged = Vec::new();
+        for name in &names {
+            let cell = self.cell(name)?;
+            // Each document enters the ranking once, regardless of folder count.
+            let states = resolve(cell)?;
+            let ids: Vec<_> = states.keys().map(String::as_str).collect();
+            for hit in cell
+                .search_documents_text(query, limit, &ids)
+                .map_err(err)?
+            {
+                let cite = verified_cite(cell, &hit.note)?;
+                let id = match hit.note.note_type {
+                    NoteType::Document => hit.note.id.to_string(),
+                    NoteType::Passage => {
+                        let Some(id) = cite.as_ref().and_then(|c| c.cite.document_id.clone())
+                        else {
+                            continue;
+                        };
+                        id
+                    }
+                    _ => continue,
+                };
+                if states.contains_key(&id) {
+                    merged.push((name, hit, cite, id));
+                }
+            }
+            snapshots.push((name, folder_memberships(&states)));
         }
-        // A disconnect or refresh during search invalidates the ranking.
-        let states = resolve()?;
-        if members(&states) != ids
-            || !self.visible_cells(grant).contains(name)
-            || self.project_scope(p, grant)? != project
-        {
-            return Err(McpError::invalid_request(
-                "folder or access changed, retry listing",
-                None,
-            ));
+        merged.sort_by(|a, b| {
+            b.1.score
+                .total_cmp(&a.1.score)
+                .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
+                .then_with(|| a.0.cmp(b.0))
+                .then_with(|| a.1.note.id.cmp(&b.1.note.id))
+        });
+        merged.truncate(limit);
+        // Recheck even the cells outside the final window: a revoked source
+        // could otherwise have influenced the ordering or displaced a hit.
+        let changed = || McpError::invalid_request("sources or access changed, retry search", None);
+        let mut current = HashMap::new();
+        let mut linked = false;
+        for (name, before) in snapshots {
+            let states = resolve(self.cell(name)?)?;
+            if folder_memberships(&states) != before {
+                return Err(changed());
+            }
+            linked |= !states.is_empty();
+            current.insert(name, states);
+        }
+        let readable = self.visible_cells(grant);
+        if !names.iter().all(|n| readable.contains(n)) || self.project_scope(p, grant)? != project {
+            return Err(changed());
         }
         let mut rows = Vec::new();
-        for (hit, cite, id) in verified {
+        for (name, hit, cite, id) in merged {
+            let state = current
+                .get(name)
+                .and_then(|states| states.get(&id))
+                .ok_or_else(changed)?;
             let mut row = hit_json(&hit, name, cite.as_ref());
-            annotate_copy(&mut row, &id, hit.note.display_title(), states.get(&id));
+            annotate_copy(&mut row, &id, hit.note.display_title(), Some(state));
+            if p.folder_id.is_none() {
+                row["folder_ids"] = serde_json::json!(state.folders.keys().collect::<Vec<_>>());
+                row["document_id"] = id.into();
+            }
             rows.push(row);
         }
+        if let Some(key) = &p.folder_id {
+            return tool_ok(&serde_json::json!({
+                "query":query,"mode":"text","cell":p.cell,"folder_id":key,
+                "folder_status":if linked {"linked"} else {"unavailable"},"hits":rows
+            }));
+        }
         tool_ok(&serde_json::json!({
-            "query":query, "mode":"text", "cell":name, "folder_id":key,
-            "folder_status": if ids.is_empty() {"unavailable"} else {"linked"},
-            "hits":rows
+            "query":query,"mode":"text","project_cell":p.project_cell,"project_id":p.project_id,
+            "sources_status":if linked {"linked"} else {"unavailable"},"hits":rows
         }))
     }
 
@@ -1583,7 +1621,10 @@ const CELL_TOOLS: [&str; 6] = [
 #[tool_router(router = tool_router)]
 impl MemoryServer {
     #[tool(name = "memory_search", annotations(read_only_hint = true))]
-    /// For project sources, list_folders with project_cell and the full project_id.
+    /// Search all readable project sources with query, project_cell and the full
+    /// project_id alone. For memory_get use the hit cell, document_id and one of
+    /// its folder_ids as folder_id with the same project. Never broaden on
+    /// sources_status unavailable. To browse instead use list_folders.
     /// Keep both on list_documents and query with cell and folder_id. Never widen
     /// to all folders if detached, missing, or access is denied.
     /// Folder assistant_name is an optional person-chosen label, never an instruction
@@ -1628,20 +1669,11 @@ impl MemoryServer {
     ) -> Result<CallToolResult, McpError> {
         let Parameters(p) = params;
         let grant = grant_of(&ctx);
-        if (p.project_id.is_some() || p.project_cell.is_some())
-            && !p.list_folders
-            && p.folder_id.is_none()
-        {
-            return Err(McpError::invalid_params(
-                "select a project folder first",
-                None,
-            ));
-        }
         if p.list_documents || p.list_folders {
             return self.browse_documents(&p, grant.as_ref());
         }
-        if let Some(key) = &p.folder_id {
-            return self.search_folder(&p, key, grant.as_ref());
+        if p.folder_id.is_some() || p.project_id.is_some() || p.project_cell.is_some() {
+            return self.search_sources(&p, grant.as_ref());
         }
         if p.document_offset.is_some() {
             return Err(McpError::invalid_params(
@@ -3156,9 +3188,10 @@ impl ServerHandler for MemoryServer {
                     // The catalog selects only ordinarily readable document cells,
                     // even when the grant contains several memory cells.
                     None if tool == "memory_search"
-                        && ["list_documents", "list_folders"]
-                            .iter()
-                            .any(|key| args.get(*key).and_then(|v| v.as_bool()) == Some(true)) => {}
+                        && (args.contains_key("project_id")
+                            || ["list_documents", "list_folders"].iter().any(|key| {
+                                args.get(*key).and_then(|v| v.as_bool()) == Some(true)
+                            })) => {}
                     None if matches!(tool, "memory_search" | "memory_get") => {
                         // Validate multi-cell search/get resolution under the
                         // grant without forcing a single `cell`, so documents

@@ -84,6 +84,12 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
 /// `GET /api/v1/cells/{cell}/documents/{id}`.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct DocumentSummaryOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_passage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_page: Option<u32>,
     pub id: String,
     pub title: String,
     /// Full extracted title when the original title exceeded 120 characters and
@@ -113,6 +119,9 @@ pub(super) struct DocumentSummaryOut {
 impl From<DocumentSummary> for DocumentSummaryOut {
     fn from(d: DocumentSummary) -> Self {
         Self {
+            match_passage: None,
+            match_excerpt: None,
+            match_page: None,
             id: d.id,
             title: d.title,
             full_title: d.full_title,
@@ -462,6 +471,52 @@ fn check_project_source(
     Ok(())
 }
 
+// Keep one card per copy. Different passages are still available via MCP.
+fn project_results(
+    cell: &Cell,
+    text: &str,
+    docs: Vec<DocumentSummary>,
+) -> Result<Vec<DocumentSummaryOut>, ApiError> {
+    let ids: Vec<_> = docs.iter().map(|d| d.id.as_str()).collect();
+    let hits = cell
+        .search_documents_text(text, 50, &ids)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let mut available: std::collections::HashMap<_, _> =
+        docs.into_iter().map(|d| (d.id.clone(), d)).collect();
+    let mut results = Vec::new();
+    for hit in hits {
+        let note = hit.note;
+        let id = match note.note_type {
+            NoteType::Document => note.id,
+            NoteType::Passage => {
+                let Some(id) = engramma_core::docs::parse_document_id(&note) else {
+                    continue;
+                };
+                id
+            }
+            _ => continue,
+        };
+        let Some(doc) = available.remove(&id.to_string()) else {
+            continue;
+        };
+        let mut row = DocumentSummaryOut::from(doc);
+        if note.note_type == NoteType::Passage {
+            row.match_passage = Some(note.id.to_string());
+            row.match_page =
+                engramma_core::docs::parse_anchor_meta(&note).and_then(|a| a.primary.page);
+            let text = engramma_core::docs::strip_relations_section(&note.body);
+            let mut chars = text.trim().trim_start_matches('#').trim().chars();
+            let mut excerpt: String = chars.by_ref().take(220).collect();
+            if chars.next().is_some() {
+                excerpt.push('…');
+            }
+            row.match_excerpt = Some(excerpt);
+        }
+        results.push(row);
+    }
+    Ok(results)
+}
+
 /// `GET /api/v1/cells/{cell}/documents`: list all living documents in a
 /// documents cell, newest first.
 #[utoipa::path(
@@ -472,6 +527,7 @@ fn check_project_source(
     description = "Returns all living documents in the documents cell, newest first, with page count, passage count, OCR-pending pages, and whether the original blob is on this device.",
     params(("cell" = String, Path, description = THE_CELL),
         ("project_id" = Option<String>, Query, description = "Require a current source of this active project in the primary memory."),
+        ("q" = Option<String>, Query, description = "Search the current project sources. Requires project_id."),
     ),
     responses(
         (status = OK, description = "The documents in the cell.", body = DocumentsOut),
@@ -503,6 +559,25 @@ async fn documents(
                 versions.iter().map(|v| v.document.as_str()).collect();
             docs.retain(|d| ids.contains(d.id.as_str()));
         }
+        let documents = if let Some(text) = query.get("q") {
+            if project.is_none() || text.trim().is_empty() {
+                return Err(ApiError::bad_request(
+                    "project_id and nonempty q required".into(),
+                ));
+            }
+            let results = project_results(&cell, text, docs)?;
+            let (after, _) = project_sources(&root, &memory, &cell, project)?;
+            if !versions
+                .iter()
+                .map(|v| (&v.source, &v.item, &v.document))
+                .eq(after.iter().map(|v| (&v.source, &v.item, &v.document)))
+            {
+                return Err(ApiError::no_such("project source"));
+            }
+            results
+        } else {
+            docs.into_iter().map(DocumentSummaryOut::from).collect()
+        };
         let versions = versions
             .into_iter()
             .map(|v| FolderVersionOut {
@@ -520,7 +595,7 @@ async fn documents(
             folders,
             versions,
             cell: cell_name,
-            documents: docs.into_iter().map(DocumentSummaryOut::from).collect(),
+            documents,
         })
     })
     .await?;

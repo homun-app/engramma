@@ -638,6 +638,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search the current project sources. Requires project_id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5001,6 +5010,26 @@
           "kind": {
             "type": "string",
             "description": "Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`."
+          },
+          "match_excerpt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "match_page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "match_passage": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "mime": {
             "type": "string"

@@ -1221,6 +1221,10 @@ export interface components {
             id: string;
             /** @description Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`. */
             kind: string;
+            match_excerpt?: string | null;
+            /** Format: int32 */
+            match_page?: number | null;
+            match_passage?: string | null;
             mime: string;
             /** @description Whether the original blob is stored on this device. */
             original_present: boolean;
@@ -2712,6 +2716,8 @@ export interface operations {
             query?: {
                 /** @description Require a current source of this active project in the primary memory. */
                 project_id?: string;
+                /** @description Search the current project sources. Requires project_id. */
+                q?: string;
             };
             header?: never;
             path: {
