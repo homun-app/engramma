@@ -26,10 +26,12 @@
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
   import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
-  import { apiPath, paths } from '../api/paths';
+  import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
-  import { documentAddress } from '../lib/address';
+  import PdfFolders from './PdfFolders.svelte';
+  import { copyIndex } from '../lib/folderVersions';
+  import { documentAddress, noteAddress } from '../lib/address';
   import {
     ocrPages,
     anchorLocation,
@@ -94,7 +96,8 @@
   let historyError = $state<string | null>(null);
   const historyButtons = $state<Record<string, HTMLButtonElement | undefined>>({});
 
-  const originalUrl = $derived(detail ? docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }) : '');
+  const project = $derived(query.project);
+  const originalUrl = $derived(detail ? withQuery(docsCellPath(cell, paths.documentOriginal, { id: detail.document.id }), {project_id:project}) : '');
   let filterText = $state('');
   let processing = $state(false);
   let processMessage = $state('');
@@ -342,6 +345,23 @@
     currentPage = Math.min(Math.max(1, derivedPage), Math.max(1, maxPage));
   }
 
+  let origins = $state<components['schemas']['DocumentsOut']>();
+  let originError = $state(false);
+  const copies = $derived(copyIndex(origins?.versions ?? [], origins?.folders ?? []));
+  async function loadOrigins() {
+    const request = requests.begin('origins');
+    originError = false;
+    try {
+      const out = await api.get(withQuery(docsCellPath(cell, paths.documents), {project_id:project}), {signal:request.signal, unreachable:false});
+      if (!request.signal.aborted) origins = out;
+    } catch {
+      if (!request.signal.aborted) {
+        origins = undefined;
+        originError = true;
+      }
+    }
+  }
+
   async function readDocument(preserveSelection = false): Promise<void> {
     const docId = id;
     const docCell = cell;
@@ -354,11 +374,12 @@
     }
     const request = requests.begin('document');
     try {
-      const out = await api.get(docsCellPath(docCell, paths.document, { id: docId }), {
+      const out = await api.get(withQuery(docsCellPath(docCell, paths.document, { id: docId }), {project_id:project}), {
         signal: request.signal,
       });
       if (request.signal.aborted) return;
       detail = out;
+      void loadOrigins();
       opened.name = out.document.title;
       if (!preserveSelection) {
         applyQuerySelection(out);
@@ -383,6 +404,9 @@
   $effect(() => {
     void id;
     void cell;
+    void project;
+    detail = null;
+    opened.name = null;
     closeSelection();
     drafts = [];
     pending = [];
@@ -400,6 +424,8 @@
     historyDetail = null;
     historyError = null;
     read.begin();
+    origins = undefined;
+    originError = false;
     void readDocument();
     return () => requests.abort();
   });
@@ -432,7 +458,8 @@
       documentAddress(id, {
         page: detail?.document.pages != null ? nextPage : undefined,
         passage: nextPassage,
-        cell: cellParam,
+        cell: project ? cell : cellParam,
+        project,
       }),
       { replace: true },
     );
@@ -682,6 +709,7 @@
 <h1 tabindex="-1" bind:this={title}>{t('nav.document')}</h1>
 
 <nav class="crumb-bar" aria-label={t('documents.viewer.all')}>
+  {#if project}<a class="back" href={noteAddress(project)} onclick={navigate}>← {t('project.back')}</a>{/if}
   <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
   {#if detail && !selecting && !reviewing}
     {#if detail.document.original_present}
@@ -712,8 +740,8 @@
 
 {#if missing}
   <section class="empty">
-    <h2>{t('documents.viewer.missing.title')}</h2>
-    <p>{t('documents.viewer.missing.body')}</p>
+    <h2>{project?t('project.missing'):t('documents.viewer.missing.title')}</h2>
+    <p>{project?t('project.changed'):t('documents.viewer.missing.body')}</p>
     <span>{missing}</span>
     <a href="/documents" onclick={navigate}>{t('documents.viewer.all')}</a>
   </section>
@@ -762,7 +790,7 @@
       </form>
     {:else}
       <div class="doc-title-row">
-        <h2 dir="auto">{detail.document.title}</h2>
+        <h2 dir="auto">{detail.document.title}{copies.get(id)?.suffix ?? ''}</h2>
         <button
           type="button"
           class="icon-btn"
@@ -846,6 +874,14 @@
     {#if processMessage}<p role="status">{processMessage}</p>{/if}
     {#if processError}<p class="failed" role="alert">{processError}</p>{/if}
   </header>
+
+  {#if originError}<p role="status">{t('folders.unavailable')}</p>{/if}
+  {#if origins && !selecting && !reviewing && !(project && (editingPassageId || renamingTitle || drafts.length))}
+    {#key cell + '/' + id}
+      <PdfFolders {copies} viewer={id} picker={false} {cell} folders={origins.folders ?? []} versions={origins.versions ?? []}
+        reload={project ? () => readDocument(true) : loadOrigins} href={other=>documentAddress(other,{cell:query.cell,project})}/>
+    {/key}
+  {/if}
 
   {#if askingForget}
     <section class="forget-panel" aria-label={t('documents.viewer.forget.ask')}>

@@ -2,6 +2,23 @@
 //! Optional stdio route. The source root and identity are never tool arguments.
 use super::*;
 
+/// A new authorization for the same source label must not revive old items.
+pub fn item_key(generation: &str, name: &str) -> String {
+    blake3::hash(format!("{generation}\0{name}").as_bytes())
+        .to_hex()
+        .to_string()
+}
+
+/// Local memory cell identity -> explicitly selected project note IDs.
+pub type ProjectLinks = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
+/// Local folder configuration, never serialized into a tool response.
+pub enum FolderLink {
+    Linked(String, Option<String>, ProjectLinks),
+    Unlinked,
+    Unknown,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -37,11 +54,11 @@ pub(super) fn route() -> ToolRoute<MemoryServer> {
         "properties":{"cell":{"type":"string"},"request_id":{"type":"string","maxLength":96},
         "input":{"type":"object","additionalProperties":false,"required":["kind","source_id","relative_path"],
         "properties":{"kind":{"const":"local_file","type":"string"},"source_id":{"type":"string"},
-        "relative_path":{"type":"string","description":"A single PDF filename within the approved folder."}}}}
+        "relative_path":{"type":"string","description":"One direct filename in the approved folder. PDF only unless all formats were authorised (PDF, DOCX, XLSX, PPTX, HTML, TXT, Markdown, CSV)."}}}}
     });
     let tool = Tool::new(
         "memory_import",
-        "Add one PDF from an explicitly authorised local source. Use only on the person's request. Reuse the same request_id only when retrying the same import.",
+        "Add one supported document from an explicitly authorised local source. Use only on the person's request. Reuse the same request_id only when retrying the same import.",
         rmcp::model::object(schema),
     );
     ToolRoute::new_dyn(tool, |ctx: ToolCallContext<'_, MemoryServer>| {

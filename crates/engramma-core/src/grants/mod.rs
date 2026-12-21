@@ -55,11 +55,12 @@ pub enum Action {
     Leggiuna,
     Cestina,
     Creacella,
+    Importadocumenti,
 }
 
 impl Action {
     /// Every action, in the canonical order.
-    pub const ALL: [Action; 12] = [
+    pub const ALL: [Action; 13] = [
         Action::Leggi,
         Action::Proponi,
         Action::Scrivi,
@@ -72,6 +73,7 @@ impl Action {
         Action::Leggiuna,
         Action::Cestina,
         Action::Creacella,
+        Action::Importadocumenti,
     ];
 
     /// The wire name (the words of the user).
@@ -90,6 +92,7 @@ impl Action {
             Action::Leggiuna => "leggiuna",
             Action::Cestina => "cestina",
             Action::Creacella => "creacella",
+            Action::Importadocumenti => "importadocumenti",
         }
     }
 
@@ -122,6 +125,7 @@ impl Action {
             Action::Leggiuna => "readonce",
             Action::Cestina => "trash",
             Action::Creacella => "createcell",
+            Action::Importadocumenti => "importdocs",
         }
     }
 
@@ -149,6 +153,7 @@ impl Action {
                 | Action::Leggiuna
                 | Action::Cestina
                 | Action::Creacella
+                | Action::Importadocumenti
         )
     }
 }
@@ -1752,7 +1757,7 @@ pub struct Policy {
     schema: Schema,
     pset: PolicySet,
     authorizer: Authorizer,
-    actions: [EntityUid; 12],
+    actions: [EntityUid; 13],
     /// The entities the evaluations run with: the two groups, every actor
     /// and every cell seen so far. Rebuilt when one more enters.
     universe: RwLock<Universe>,
@@ -1845,7 +1850,7 @@ impl Policy {
             .iter()
             .map(|a| euid(&format!("Engramma::Action::\"{}\"", a.name())))
             .collect::<Result<Vec<_>, _>>()?;
-        let Ok(actions) = <[EntityUid; 12]>::try_from(actions) else {
+        let Ok(actions) = <[EntityUid; 13]>::try_from(actions) else {
             return Err(GrantsError::Judge("six actions".into()));
         };
         let watermark = set.last_ms.unwrap_or(0);

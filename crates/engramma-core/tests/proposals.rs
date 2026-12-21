@@ -2465,3 +2465,28 @@ fn the_first_open_for_writing_mends_a_reviewers_metadata_of_0_7_0() {
         "the digest every copy shares"
     );
 }
+
+#[test]
+fn confirmed_external_is_refused_before_queue_and_after_reopen() {
+    let (dir, db) = cell();
+    let mut ext = note("Originale del fornitore");
+    ext.confidence = Confidence::External;
+    ext.status = Status::Quarantined;
+    db.put_note(&ext, "import").unwrap();
+    db.confirm(&ext.id, "user@cli").unwrap();
+    let before = db.ops().unwrap().len();
+    let input = ProposalInput {
+        note: note("Riscrittura"),
+        mode: ProposalMode::Supersede(ext.id),
+        client: None,
+        reason: None,
+    };
+    assert!(
+        matches!(db.propose(&input,"mcp:claude",&Default::default()), Err(CellError::Invalid(m)) if m.contains("external source"))
+    );
+    drop(db);
+    let db = Cell::open_unjudged(&dir.path().join("c.sqlite")).unwrap();
+    assert_eq!(db.ops().unwrap().len(), before);
+    assert_eq!(db.get(&ext.id).unwrap().status, Status::Active);
+    assert!(db.proposals(&Default::default()).unwrap().is_empty());
+}

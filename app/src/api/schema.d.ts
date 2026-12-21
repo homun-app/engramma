@@ -165,6 +165,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cells/{cell}/documents/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview, import, refresh or unlink a local document folder */
+        post: operations["document_folder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cells/{cell}/documents/{id}": {
         parameters: {
             query?: never;
@@ -1202,8 +1219,12 @@ export interface components {
             full_title?: string | null;
             hash: string;
             id: string;
-            /** @description Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`. */
+            /** @description Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, `txt`, `md`, `csv`, or `file`. */
             kind: string;
+            match_excerpt?: string | null;
+            /** Format: int32 */
+            match_page?: number | null;
+            match_passage?: string | null;
             mime: string;
             /** @description Whether the original blob is stored on this device. */
             original_present: boolean;
@@ -1224,6 +1245,9 @@ export interface components {
         DocumentsOut: {
             cell: string;
             documents: components["schemas"]["DocumentSummaryOut"][];
+            folder_picker: boolean;
+            folders: components["schemas"]["FolderLinkOut"][];
+            versions: components["schemas"]["FolderVersionOut"][];
         };
         /**
          * @description v0.7.1: whether the root an entry points at is the one `serve` serves.
@@ -1254,6 +1278,45 @@ export interface components {
              * @example no such route
              */
             message: string;
+        };
+        FolderBody: {
+            action: string;
+            actor?: string | null;
+            all_formats?: boolean;
+            assistant_name?: string | null;
+            directory?: string | null;
+            preview?: string | null;
+            project_id?: string | null;
+            source?: string | null;
+        };
+        FolderLinkOut: {
+            actor: string;
+            all_formats: boolean;
+            assistant_name?: string | null;
+            directory: string;
+            generation: string;
+            project_ids: string[];
+            source: string;
+        };
+        FolderOut: {
+            errors: string[];
+            files: string[];
+            linked: number;
+            missing: string[];
+            preview: string;
+            selected: string;
+            skipped: number;
+            stored: number;
+            unchanged: number;
+        };
+        FolderVersionOut: {
+            created: string;
+            document: string;
+            folder: string;
+            item: string;
+            label: string;
+            latest: boolean;
+            source: string;
         };
         /** @description Optional JSON body of `DELETE /api/v1/cells/{cell}/documents/{id}`. */
         ForgetDocumentBody: {
@@ -1780,7 +1843,7 @@ export interface components {
             set: boolean;
         };
         /** @enum {string} */
-        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce" | "readonce" | "importpdf" | "trash";
+        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce" | "readonce" | "importpdf" | "importdocs" | "trash";
         ProfileRequest: {
             all_future: boolean;
             exceptions: string[];
@@ -2652,7 +2715,12 @@ export interface operations {
     };
     documents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require a current source of this active project in the primary memory. */
+                project_id?: string;
+                /** @description Search the current project sources. Requires project_id. */
+                q?: string;
+            };
             header?: never;
             path: {
                 /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
@@ -2804,9 +2872,84 @@ export interface operations {
             };
         };
     };
-    document: {
+    document_folder: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderBody"];
+            };
+        };
+        responses: {
+            /** @description Local folder result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderOut"];
+                };
+            };
+            /** @description Invalid folder or permission. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    document: {
+        parameters: {
+            query?: {
+                /** @description Require a current source of this active project in the primary memory. */
+                project_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
@@ -3182,7 +3325,10 @@ export interface operations {
     };
     document_original: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require a current source of this active project in the primary memory. */
+                project_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */

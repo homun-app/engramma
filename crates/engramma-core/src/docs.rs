@@ -517,6 +517,9 @@ pub fn part_of_title(note: &Note) -> Option<String> {
 #[must_use]
 pub fn short_mime_label(mime: &str) -> &'static str {
     match mime {
+        "text/plain" => "txt",
+        "text/markdown" => "md",
+        "text/csv" => "csv",
         "application/pdf" => "pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
@@ -1026,6 +1029,41 @@ impl Cell {
             bin::not_in_bin("n")
         );
         load_notes_by_sql(&inner.conn, &sql)
+    }
+
+    /// One window of active documents in the same order as [Self::documents].
+    /// Count without deserializing the rest of the library.
+    ///
+    /// # Errors
+    /// Returns a database error if the snapshot cannot be read.
+    pub fn document_page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(usize, Vec<Note>), CellError> {
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| CellError::Db("cell mutex poisoned".into()))?;
+        let tx = inner.conn.unchecked_transaction()?;
+        let from = format!(
+            "FROM notes n WHERE n.type = 'document' AND n.status = 'active' AND {}",
+            bin::not_in_bin("n")
+        );
+        let total: i64 = tx.query_row(&format!("SELECT count(*) {from}"), [], |r| r.get(0))?;
+        let total =
+            usize::try_from(total).map_err(|_| CellError::Db("invalid document count".into()))?;
+        let count = limit.min(total.saturating_sub(offset));
+        let notes = if count == 0 {
+            Vec::new()
+        } else {
+            let sql = format!(
+                "SELECT n.frontmatter_json, n.body {from} ORDER BY n.created_at DESC, n.id DESC LIMIT {count} OFFSET {offset}"
+            );
+            load_notes_by_sql(&tx, &sql)?
+        };
+        tx.commit()?;
+        Ok((total, notes))
     }
 
     /// Find a living `document` note in this cell referencing `hash` in `x-blob`.

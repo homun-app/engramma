@@ -14,6 +14,11 @@ debug = "line-tables-only"
 [profile.release.package.engramma-node]
 strip = "none"
 
+# CARGO_PROFILE_DEV_DEBUG=0 also enables Cargo's implicit debuginfo
+# stripping. Keep the same Mach-O load guarantee in low-disk dev builds.
+[profile.dev.package.engramma-node]
+strip = "none"
+
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
@@ -27,18 +32,18 @@ resolver = "2"
 members = ["crates/engramma-core", "crates/engramma-docs", "crates/engramma-embed", "crates/engramma-vault", "crates/engramma-cli", "crates/engramma-mcp", "crates/engramma-node", "crates/engramma-sync", "bench"]
 
 [workspace.package]
-version = "0.8.0-beta.4"
+version = "0.8.0-beta.5"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.95"
 repository = "https://github.com/homun-app/engramma"
 
 [workspace.dependencies]
-engramma-core = { path = "crates/engramma-core", version = "0.8.0-beta.4" }
-engramma-docs = { path = "crates/engramma-docs", version = "0.8.0-beta.4" }
-engramma-embed = { path = "crates/engramma-embed", version = "0.8.0-beta.4" }
-engramma-vault = { path = "crates/engramma-vault", version = "0.8.0-beta.4" }
-engramma-sync = { path = "crates/engramma-sync", version = "0.8.0-beta.4" }
+engramma-core = { path = "crates/engramma-core", version = "0.8.0-beta.5" }
+engramma-docs = { path = "crates/engramma-docs", version = "0.8.0-beta.5" }
+engramma-embed = { path = "crates/engramma-embed", version = "0.8.0-beta.5" }
+engramma-vault = { path = "crates/engramma-vault", version = "0.8.0-beta.5" }
+engramma-sync = { path = "crates/engramma-sync", version = "0.8.0-beta.5" }
 # `hooks`: query-progress callback, used by the bounded-walk tests; `backup`:
 # the compaction verify restores a snapshot into memory (no new crates: the
 # features only compile more of rusqlite itself).

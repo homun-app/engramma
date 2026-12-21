@@ -27,6 +27,7 @@ pub enum Profile {
     Updateonce,
     Readonce,
     Importpdf,
+    Importdocs,
     Trash,
 }
 
@@ -53,6 +54,7 @@ impl Profile {
                 Action::Importapdf,
             ],
             Self::Readonce => vec![Action::Leggiuna],
+            Self::Importdocs => vec![Leggi, Action::Importapdf, Action::Importadocumenti],
             Self::Importpdf => vec![Leggi, Action::Importapdf],
             Self::Trash => vec![Leggi, Action::Cestina],
             Self::Add | Self::Addonce => vec![Leggi, Action::Aggiungi],
@@ -186,13 +188,18 @@ impl Plan {
             }
         }
         for (cell, p) in &rules {
-            if *p == Some(Profile::Importpdf)
+            if matches!(p, Some(Profile::Importpdf | Profile::Importdocs))
                 && state.kinds.get(cell).map(String::as_str) != Some("documents")
             {
-                return Err(CliError::usage("PDF import requires a documents cell"));
+                return Err(CliError::usage("Document import requires a documents cell"));
             }
-            if p.is_some_and(|p| !p.basic() && !matches!(p, Profile::Readonce | Profile::Importpdf))
-                && state.kinds.get(cell).map(String::as_str) != Some("memory")
+            if p.is_some_and(|p| {
+                !p.basic()
+                    && !matches!(
+                        p,
+                        Profile::Readonce | Profile::Importpdf | Profile::Importdocs
+                    )
+            }) && state.kinds.get(cell).map(String::as_str) != Some("memory")
             {
                 return Err(CliError::usage("note actions require a memory cell"));
             }

@@ -357,6 +357,36 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
         );
     }
 
+    // Catalog discovery needs no terms and returns only document metadata.
+    let catalog = mcp.call_tool(
+        30,
+        "memory_search",
+        json!({"list_documents":true,"limit":2}),
+    );
+    assert_eq!(catalog["total"], 3);
+    assert_eq!(catalog["documents"].as_array().unwrap().len(), 2);
+    assert_eq!(catalog["next_offset"], 2);
+    let tail = mcp.call_tool(
+        31,
+        "memory_search",
+        json!({
+            "list_documents":true,"document_offset":catalog["next_offset"]
+        }),
+    );
+    assert_eq!(tail["documents"].as_array().unwrap().len(), 1);
+    assert!(tail["next_offset"].is_null());
+    let mut ids = std::collections::HashSet::new();
+    for row in catalog["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(tail["documents"].as_array().unwrap())
+    {
+        assert_eq!(row["cell"], "docs");
+        assert!(ids.insert(row["document_id"].as_str().unwrap()));
+        assert!(row.get("body").is_none() && row.get("source").is_none());
+    }
+
     // 2. memory_search WITHOUT `cell` (English): finds BOTH the `default` note
     //    and the `docs` passage, ordered by score descending, with kind/cell/cite/citation.
     let res = mcp.call_tool(3, "memory_search", json!({ "query": "Orion telemetry" }));
@@ -393,10 +423,12 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     assert!(passage_hit["cite"]["document_id"].is_string());
     assert!(passage_hit["cite"]["bbox"].is_array());
     assert_bbox_at_most_4_decimals(&passage_hit["cite"]["bbox"]);
-    assert_eq!(
-        passage_hit["citation"].as_str(),
-        Some("Orion Spec.pdf, p. 2 — Telemetry")
-    );
+    let document = passage_hit["cite"]["document_id"].as_str().unwrap();
+    assert!(ids.contains(document));
+    let expected = format!("Orion Spec.pdf, p. 2 — Telemetry [{document}]");
+    assert_eq!(passage_hit["citation"], expected);
+    assert!(passage_hit.get("origin_status").is_none());
+    assert!(passage_hit.get("linked_folders").is_none());
     let middle_passage_id = passage_hit["note"]["id"].as_str().unwrap().to_string();
 
     // 3. memory_search WITH `cell: "default"`: finds ONLY the note in `default`.
@@ -458,7 +490,9 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     assert_eq!(got["cite"]["document"], "Orion Spec.pdf");
     assert_eq!(got["cite"]["page"], 2);
     assert_bbox_at_most_4_decimals(&got["cite"]["bbox"]);
-    assert_eq!(got["citation"], "Orion Spec.pdf, p. 2 — Telemetry");
+    assert_eq!(got["citation"], expected);
+    assert!(got.get("origin_status").is_none());
+    assert!(got.get("linked_folders").is_none());
     let before = &got["neighbors"]["before"];
     let after = &got["neighbors"]["after"];
     assert!(before["id"].is_string(), "{got}");
@@ -476,6 +510,57 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     let got_auto = mcp.call_tool(8, "memory_get", json!({ "id": middle_passage_id }));
     assert_eq!(got_auto["note"]["id"], middle_passage_id);
     assert!(got_auto["neighbors"]["before"]["id"].is_string());
+
+    // A client can jump straight to a distant clause or walk the same copy.
+    let card = mcp.call_tool(9, "memory_get", json!({"cell":"docs","id":document}));
+    assert!(card.get("passages").is_none());
+    let first = mcp.call_tool(
+        10,
+        "memory_get",
+        json!({"cell":"docs","id":document,"passage_limit":2}),
+    );
+    let batch = &first["passages"];
+    assert_eq!(batch["total"], 3);
+    assert_eq!(batch["next_offset"], 2);
+    assert_eq!(batch["items"][0]["cite"]["page"], 1);
+    assert_eq!(batch["items"][1]["id"], middle_passage_id);
+    assert_eq!(batch["items"][1]["citation"], expected);
+    let last = mcp.call_tool(
+        11,
+        "memory_get",
+        json!({"cell":"docs","id":document,"passage_offset":batch["next_offset"]}),
+    );
+    let direct = mcp.call_tool(
+        12,
+        "memory_get",
+        json!({"cell":"docs","id":document,"page":3}),
+    );
+    assert_eq!(direct["passages"]["items"], last["passages"]["items"]);
+    assert_eq!(direct["passages"]["total"], 1);
+    assert!(last["passages"]["next_offset"].is_null());
+    let item = &direct["passages"]["items"][0];
+    assert_eq!(item["cite"]["document_id"], document);
+    assert_eq!(item["cite"]["page"], 3);
+    assert!(item["text"].as_str().unwrap().contains("five years"));
+    assert!(!item["text"].as_str().unwrap().contains("## Relations"));
+    for (i, args) in [
+        json!({"id":document,"page":1}),
+        json!({"cell":"docs","id":&document[..8],"page":1}),
+        json!({"cell":"docs","id":document,"page":0}),
+        json!({"cell":"docs","id":document,"passage_limit":13}),
+        json!({"cell":"docs","id":middle_passage_id,"page":1}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = 20 + i as i64;
+        mcp.send(&json!({"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":"memory_get","arguments":args}}));
+        let reply = mcp.read_response(n);
+        assert!(
+            reply["error"].is_object() || reply["result"]["isError"] == true,
+            "{reply}"
+        );
+    }
 
     drop(mcp);
 
@@ -811,4 +896,95 @@ fn mcp_reports_corrected_flag_and_keeps_citation_unchanged_after_fix_and_restore
             .unwrap()
             .contains("2016")
     );
+}
+
+#[test]
+fn mcp_does_not_replace_a_missing_document_with_a_namesake() {
+    let dir = common::test_dir();
+    let root = dir.path().join("root");
+    let home = dir.path().join("home");
+    run_cli(&root, &home, &["init"]);
+    run_cli(&root, &home, &["cell", "create", "docs", "--documents"]);
+    let template = put_memory_fact(&root, "Atlas.pdf", "First", Lang::En);
+    let cell = Cell::open_unjudged(&root.join("cells/docs.sqlite")).unwrap();
+    let mut doc = Note {
+        note_type: NoteType::Document,
+        ..template
+    };
+    cell.put_note(&doc, "user@cli").unwrap();
+    let deleted = doc.id;
+    doc.id = engramma_core::id::new_ulid().unwrap();
+    doc.body = "Second".into();
+    cell.put_note(&doc, "user@cli").unwrap();
+    for (key, relation, parent) in [
+        ("orphanedkey", false, Some(deleted)),
+        ("homonymkey", true, Some(deleted)),
+        ("legacykey", true, None),
+        ("currentkey", true, Some(doc.id)),
+    ] {
+        let mut passage = Note {
+            id: engramma_core::id::new_ulid().unwrap(),
+            note_type: NoteType::Passage,
+            title: None,
+            body: key.into(),
+            ..doc.clone()
+        };
+        if relation {
+            passage
+                .body
+                .push_str("\n\n## Relations\n- part_of:: [[Atlas.pdf]]");
+        }
+        if let Some(id) = parent {
+            passage.extensions.push((
+                "x-document".into(),
+                engramma_core::format::yaml::YamlValue::Str(id.to_string()),
+            ));
+        }
+        cell.put_note(&passage, "user@cli").unwrap();
+    }
+    cell.delete_note(&deleted, "user@cli").unwrap();
+    drop(cell);
+
+    let mut mcp = Mcp::spawn(&root, &home, "docs", None);
+    mcp.initialize();
+    for (i, key) in ["orphanedkey", "homonymkey", "legacykey"]
+        .iter()
+        .enumerate()
+    {
+        let id = 2 + i as i64 * 2;
+        let found = mcp.call_tool(id, "memory_search", json!({"query":key,"graph_hops":0}));
+        let hit = &found["hits"][0];
+        assert_eq!(hit["kind"], "passage");
+        let read = mcp.call_tool(
+            id + 1,
+            "memory_get",
+            json!({"cell":"docs","id":hit["note"]["id"]}),
+        );
+        for row in [hit, &read] {
+            assert_eq!(row["citation_status"], "unavailable");
+            assert_eq!(row["corrected"], false);
+            for field in [
+                "cite",
+                "citation",
+                "neighbors",
+                "saved_version",
+                "linked_folders",
+                "origin_status",
+            ] {
+                assert!(row.get(field).is_none(), "{row}");
+            }
+        }
+    }
+    let found = mcp.call_tool(
+        8,
+        "memory_search",
+        json!({"query":"currentkey","graph_hops":0}),
+    );
+    let read = mcp.call_tool(
+        9,
+        "memory_get",
+        json!({"cell":"docs","id":found["hits"][0]["note"]["id"]}),
+    );
+    assert_eq!(read["cite"]["document_id"], doc.id.to_string());
+    assert_eq!(read["neighbors"], json!({"before":null,"after":null}));
 }

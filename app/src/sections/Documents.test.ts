@@ -24,6 +24,30 @@ describe('the Documents section', () => {
     router.go('/');
   });
 
+  it('opens divergent origins and links each retained version to the corresponding document', async () => {
+    comeIn();
+    const [a,b]=[noteId(901),noteId(902)];
+    const version=(item:string, document:string, latest:boolean)=>({
+      item, document, latest, folder:item, source:item, created:'2026-12-18 17:00:00', label:'Larice.pdf',
+    });
+    stubServer([
+      [docsCellPath('docs',paths.documents), {
+        cell:'docs', documents:[],
+        folders:['buyer','office'].map(source=>({source,directory:'/'+source,actor:'user@app',generation:source,all_formats:false,project_ids:[]})),
+        versions:[version('buyer',b,true),version('office',a,true),version('buyer',a,false)],
+      }],
+      ...memory(),
+    ]);
+    render(Documents);
+    const warning=await screen.findByText(/Versions differ/);
+    expect(warning.closest('details')?.open).toBe(true);
+    for(const [index,id] of [a,b].entries()){
+      const links=screen.getAllByRole('link',{name:new RegExp('Open document · v'+(index+1))});
+      expect(links.every(link=>link.getAttribute('href')==='/documents/'+id)).toBe(true);
+    }
+    expect(screen.getByRole('link',{name:'Manage read permissions'}).getAttribute('href')).toBe('/grants');
+  });
+
   it('lists documents with metadata and marks documents whose original is not on this device', async () => {
     comeIn();
     const doc1 = noteId(901);

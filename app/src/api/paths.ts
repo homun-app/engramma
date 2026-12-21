@@ -130,6 +130,7 @@ export const paths = {
   // the cell's policy: read and written
   policy: '/api/v1/cells/{cell}/policy',
   // the documents, under a documents cell
+  documentFolder: '/api/v1/cells/{cell}/documents/folders',
   documents: '/api/v1/cells/{cell}/documents',
   document: '/api/v1/cells/{cell}/documents/{id}',
   documentPage: '/api/v1/cells/{cell}/documents/{id}/page',

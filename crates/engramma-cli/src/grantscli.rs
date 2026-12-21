@@ -167,7 +167,7 @@ pub fn revoke_oauth_tools(root: &Path, dying: &[String]) -> Result<Vec<String>, 
 pub fn action_of_word(word: &str) -> Result<Action, CliError> {
     Action::parse(word.trim()).ok_or_else(|| {
         CliError::usage(format!(
-            "`{}` is not an action: read, propose, write, delete, share, manage, add, update, importpdf, readonce, trash, createcell",
+            "`{}` is not an action: read, propose, write, delete, share, manage, add, update, importpdf, importdocs, readonce, trash, createcell",
             word.trim()
         ))
     })

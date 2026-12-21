@@ -302,9 +302,11 @@ fn concede_restrict_revoke_and_the_judges_answers() {
         .stdout_lossy();
     assert_eq!(
         said.lines().filter(|l| l.starts_with("allow")).count(),
-        12,
+        13,
         "{said}"
     );
+
+    assert!(said.lines().any(|l| l == "allow importdocs"), "{said}");
 
     // a restriction never widens: an action the grant does not hold
     f.code(
@@ -391,12 +393,13 @@ fn explain_says_that_user_x_is_an_agent() {
         4,
         "{said}"
     );
+    assert!(said.lines().any(|l| l == "deny importdocs"), "{said}");
     for word in ["read", "propose", "write", "delete"] {
         assert!(said.contains(&format!("allow {word}")), "{said}");
     }
     assert_eq!(
         said.lines().filter(|l| l.starts_with("deny")).count(),
-        8,
+        9,
         "{said}"
     );
     assert!(

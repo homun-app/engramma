@@ -24,6 +24,7 @@ def archive():
         home = Path(d).resolve()
         env = {
             "HOME": str(home),
+            "TMPDIR": str(home),
             "PATH": "/usr/bin:/bin",
             "ENGRAMMA_NO_UPDATE_CHECK": "1",
         }
@@ -445,3 +446,198 @@ with archive():
         assert json.loads(cli("local-source", "origins", "fatture")) == []
         assert not blob.exists()
         print("oblio e ricevute", cli("--cell", "fatture", "verify").strip())
+
+# A fresh request changes the current version. A retry of an old receipt
+# must never change it, even when the file has been restored on disk.
+with archive():
+    cli("cell", "create", "fatture", "--documents")
+    folder = home / "Consegne"
+    folder.mkdir()
+    sender = args("mittente", "fatture") + ["--import-source", "consegne"]
+    cli("grants", "concede", "--tool", "mittente", "--on", "fatture", "--actions", "importpdf")
+    cli("local-source", "allow", "consegne", "mittente", "fatture", str(folder), "--approve-indexing")
+    path = folder / "marzo.pdf"
+    path.write_bytes(pdf)
+    with client(sender) as a:
+        initial = send(a)
+        path.write_bytes(pdf + b"\n% second version\n")
+        changed = send(a, request="change")
+        assert changed["document_id"] != initial["document_id"]
+        assert send(a) == initial
+    with client(sender) as a:
+        path.write_bytes(pdf)
+        assert send(a, request="restore")["document_id"] == initial["document_id"]
+        assert send(a, request="same")["document_id"] == initial["document_id"]
+        assert send(a, request="change") == changed
+    with sqlite3.connect(home / "db/cells/fatture.sqlite") as db:
+        events = db.execute(
+            "SELECT o.document FROM local_versions v JOIN local_origins o "
+            "ON o.id=v.origin ORDER BY seq"
+        ).fetchall()
+        assert events == [(r["document_id"],) for r in (initial, changed, initial)]
+    db.close()
+    with client(args("lettore", "fatture")) as reader:
+        result = json.loads(reader.call("search", query="Larice"))["hits"]
+        assert result[0]["cite"]["document_id"] == initial["document_id"]
+        assert [h["saved_version"] for h in result] == ["latest", "historical"]
+        detail = json.loads(reader.call("get", cell="fatture", id=result[1]["note"]["id"]))
+        assert detail["saved_version"] == "historical"
+        assert [h["linked_folders"] for h in result] == [1, 0]
+        assert [h["origin_status"] for h in result] == ["linked", "retained"]
+        assert detail["citation"] == result[1]["citation"]
+        assert detail["origin_status"] == "retained" and detail["linked_folders"] == 0
+        assert all(h["citation"].endswith("[" + h["cite"]["document_id"] + "]") for h in result)
+    (folder / "copia.pdf").write_bytes(pdf + b"\n% second version\n")
+    with client(sender) as a:
+        assert send(a, "copia.pdf", "second-origin")["status"] == "origin_added"
+    with client(args("lettore", "fatture")) as reader:
+        result = json.loads(reader.call("search", query="Larice"))["hits"]
+        assert [h["saved_version"] for h in result] == ["divergent", "divergent"]
+        assert "Consegne" not in str(result) and "copia.pdf" not in str(result)
+        assert len({h["citation"] for h in result}) == 2
+        assert all(h["linked_folders"] == 1 for h in result)
+        cli("local-source", "revoke", "consegne")
+        retained = json.loads(reader.call("search", query="Larice"))["hits"]
+        assert all(h["linked_folders"] == 0 and h["origin_status"] == "retained" for h in retained)
+        assert {h["citation"] for h in retained} == {h["citation"] for h in result}
+        cli("local-source", "allow", "consegne", "mittente", "fatture", str(folder), "--approve-indexing")
+        for h in retained:
+            data = json.loads(reader.call("get", cell="fatture", id=h["note"]["id"]))
+            assert data["linked_folders"] == 0 and data["citation"] == h["citation"]
+    print("A-B-A, ripetizioni e citazione", cli("--cell", "fatture", "verify").strip())
+
+# Folder catalog on a live reader. Reusing the source label must not revive
+# the saved folder id, even when the new folder has the same path.
+with archive():
+    sender = args("mittente", "docs")
+    cli("grants", "concede", "--tool", "mittente", "--on", "docs", "--actions", "importpdf")
+
+    def connect(source, files):
+        directory = home / source
+        directory.mkdir(exist_ok=True)
+        cli("local-source", "allow", source, "mittente", "docs", str(directory), "--approve-indexing")
+        with client(sender + ["--import-source", source]) as writer:
+            for name, data in files:
+                (directory / name).write_bytes(data)
+                result = writer.call(
+                    "import", cell="docs", request_id=source + "-" + name.replace(".", "-"),
+                    input={"kind": "local_file", "source_id": source, "relative_path": name},
+                )
+                assert json.loads(result)["document_id"]
+
+    connect("internaa", [("Comune.pdf", pdf), ("Alias.pdf", pdf), ("Solo.pdf", pdf + b"\n% extra\n")])
+    connect("internab", [("Comune.pdf", pdf)])
+    with client(args("lettore", "docs")) as reader:
+        def browse(**params):
+            result = reader.call("search", **params)
+            assert "internaa" not in result and "internab" not in result
+            return json.loads(result)
+
+        def filtered(key):
+            return browse(list_documents=True, cell="docs", folder_id=key)
+
+        first = browse(list_folders=True, limit=1)
+        assert first["total"] == 2 and first["next_offset"] == 1
+        last = browse(list_folders=True, document_offset=first["next_offset"])
+        assert last["next_offset"] is None and not last["origins_incomplete"]
+        keys = {f["document_count"]: f["folder_id"] for f in first["folders"] + last["folders"]}
+        a, b = keys[2], keys[1]
+        assert filtered(a)["total"] == 2 and filtered(b)["total"] == 1
+        shared = filtered(b)["documents"][0]
+        assert shared in filtered(a)["documents"] and set(shared["folder_ids"]) == {a, b}
+        assert shared["linked_folders"] == 2 and browse(list_documents=True)["total"] == 2
+        def search(key, query="Larice"):
+            return browse(query=query, cell="docs", folder_id=key)
+
+        matches = search(b)
+        assert matches["mode"] == "text" and matches["folder_status"] == "linked"
+        passages = [h for h in matches["hits"] if h["kind"] == "passage"]
+        assert passages and all(h["cite"]["document_id"] == shared["document_id"] for h in passages)
+        assert search(b, "inesistentezz")["hits"] == []
+        assert "error" in reader.call("search", query="Larice", folder_id=b)
+        assert "error" in reader.call("search", query="Larice", cell="docs", folder_id=None)
+        cli("local-source", "revoke", "internaa")
+        assert filtered(a)["total"] == 0 and browse(list_folders=True)["total"] == 1
+        assert search(a)["folder_status"] == "unavailable" and not search(a)["hits"]
+        assert any(h.get("citation") == passages[0]["citation"] for h in search(b)["hits"])
+        remaining = filtered(b)["documents"][0]
+        assert remaining["folder_ids"] == [b] and remaining["linked_folders"] == 1
+        assert remaining["citation"] == shared["citation"]
+        cli("local-source", "revoke", "internab")
+        assert filtered(b)["total"] == 0 and browse(list_folders=True)["total"] == 0
+        assert not search(b)["hits"] and browse(query="Larice", cell="docs")["hits"]
+        saved = browse(list_documents=True)["documents"]
+        assert len(saved) == 2 and all(r["origin_status"] == "retained" for r in saved)
+        connect("internaa", [("Nuovo.pdf", pdf)])
+        assert filtered(a)["total"] == 0 and browse(list_folders=True)["total"] == 1
+        cli("grants", "revoke", "--tool", "lettore", "--on", "docs")
+        assert browse(list_folders=True)["total"] == 0
+        assert "error" in reader.call("search", list_documents=True, cell="docs", folder_id=b)
+        assert "error" in reader.call("search", query="Larice", cell="docs", folder_id=b)
+    print("Catalogo per cartella, copia condivisa, scollegamento, nuovo collegamento e revoca OK")
+
+def office_examples(folder):
+    """Minimal OOXML packages for the isolated document readers."""
+    import zipfile
+    def package(name, entries):
+        with zipfile.ZipFile(folder / name, "w") as archive:
+            for path, data in entries.items():
+                archive.writestr(path, data)
+
+    ns = "http://schemas.openxmlformats.org"
+    package("Lettera.docx", {
+        "word/document.xml": f'<w:document xmlns:w="{ns}/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Girasole estivo</w:t></w:r></w:p></w:body></w:document>'
+    })
+    package("Piano.pptx", {
+        "ppt/presentation.xml": f'<p:presentation xmlns:p="{ns}/presentationml/2006/main" xmlns:r="{ns}/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels": f'<Relationships xmlns="{ns}/package/2006/relationships"><Relationship Id="rId1" Type="{ns}/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml": f'<p:sld xmlns:p="{ns}/presentationml/2006/main" xmlns:a="{ns}/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Rondine migratrice</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+    })
+    package("Budget.xlsx", {
+        "[Content_Types].xml": f'<Types xmlns="{ns}/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{ns}/package/2006/relationships"><Relationship Id="rId1" Type="{ns}/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook xmlns="{ns}/spreadsheetml/2006/main" xmlns:r="{ns}/officeDocument/2006/relationships"><sheets><sheet name="Orto" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{ns}/package/2006/relationships"><Relationship Id="rId1" Type="{ns}/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{ns}/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Lavanda viola</t></is></c></row></sheetData></worksheet>',
+    })
+
+
+# The folder and the tool must both explicitly allow non-PDF imports.
+with archive():
+    folder = home / "Formati"
+    folder.mkdir()
+    office_examples(folder)
+    (folder/"firma.pdf").write_bytes(pdf)
+    sender = args("formati", "docs") + ["--import-source", "formati"]
+    for name, body in [("Piano.md", "# Vela\nLibeccio"), ("Costi.csv", "nome;prezzo\nVela;12,50"), ("note.txt", "Brezza"), ("sito.html", "<html><body><p>Maestrale</p></body></html>"), ("altro.exe", "rifiutare")]:
+        (folder / name).write_text(body, encoding="utf-8")
+
+    def profile(mode):
+        cli("grants", "profile", "consultation", "--tool", "formati", "--on", "docs", "--except", "docs=" + mode, "--apply")
+
+    def upload(writer, name):
+        return writer.call("import", cell="docs", request_id=name.replace(".", "-"),
+                           input={"kind": "local_file", "source_id": "formati", "relative_path": name})
+
+    allow = ["local-source", "allow", "formati", "formati", "docs", str(folder), "--approve-indexing"]
+    profile("importdocs")
+    cli(*allow)
+    with client(sender) as writer:
+        assert "error" in upload(writer, "Piano.md")
+    cli("local-source", "revoke", "formati")
+    cli(*allow, "--all-formats")
+    profile("importpdf")
+    with client(sender) as writer:
+        assert "error" in upload(writer, "Piano.md")
+        profile("importdocs")
+        for name in ("Piano.md", "Costi.csv", "note.txt", "sito.html","Lettera.docx","Piano.pptx","Budget.xlsx","firma.pdf"):
+            result = upload(writer, name)
+            assert isinstance(result,str) and json.loads(result)["document_id"], (name,result)
+            assert upload(writer, name) == result
+        assert "error" in upload(writer, "altro.exe")
+        for term in ("Libeccio", "Brezza", "Vela", "Maestrale", "Girasole", "Rondine", "Lavanda", "Larice"):
+            assert writer.found(term), term
+        profile("consultation")
+        assert "error" in upload(writer, "Piano.md")
+        assert writer.found("Libeccio")
+    print("PASS importdocs, PDF-only source/profile, replay, revocation")

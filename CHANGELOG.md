@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.5] - 2026-12-21
+
+### Documents and project sources
+
+- Import UTF-8 TXT, Markdown and CSV with line or record references.
+  Choose PDF only or all supported formats (including DOCX, XLSX, PPTX
+  and HTML) for each new folder. Existing approvals stay PDF-only.
+- Give paired tools the explicit `importdocs` profile for mixed sources.
+  Reading saved documents and permission to import remain separate.
+- Attach folders to project notes, browse and search across them, and
+  reopen a matching passage. MCP can list documents without a keyword,
+  distinguish folders by ID and optional alias, and search one folder
+  or a project without exposing private paths.
+
+- Preview and import direct files into an existing documents cell, once
+  or on demand until unlinked. Preserve saved copies, provenance and
+  version history when two folders diverge or a previous file returns.
+- Mark locally observed versions in MCP passage results. Keep cell
+  permissions separate from source approval.
+- Distinguish locally tracked copies by stable document ID in MCP
+  citations. Report linked folder counts separately from saved versions in
+  search and get, without returning folder names or paths.
+- Refuse a proposal to replace an external source before queuing it.
+  Older pending proposals can still be rejected.
+
+sync-rules: 14
+
 ## [0.8.0-beta.4] - 2026-12-18
 
 ### Embedded memory

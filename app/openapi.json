@@ -3,7 +3,7 @@
   "info": {
     "title": "Engramma — the local API of the app",
     "description": "The local JSON API of `engramma serve`, for the app. It listens on the loopback only — `http://127.0.0.1:<port>`, or `http://[::1]:<port>` — and this document is served from there: nothing leaves the computer.\n\n**The way in.** `engramma app` prints an entry URL, `GET /enter?token=<64 hex characters>`, good ONCE: opened, it becomes the session cookie `engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent on to a clean address. `POST /mint`, with the `mint_secret` of `serve.json` as the bearer, hands `engramma app` a fresh one. Without the cookie every `/api/…` request is 401 `UNAUTHORIZED`, an unknown path included: nobody hears of this memory before being in.\n\n**A write** — anything but `GET`, `HEAD` and `OPTIONS` — carries three things, or it is 403 `FORBIDDEN`: the request's own `Origin` (`http://` and the very `Host` it was sent to), the `csrf` of `GET /api/v1/session` repeated in the header `X-Engramma-CSRF`, and `Content-Type: application/json`. Every body refuses a key that is not one of its own: 400 `BAD_REQUEST`, and nothing is read or written. A `Host` that is not this server's own loopback address is 403 on every route, a read included. A route that exists, called with a method it does not take, is 405 with the code `NOT_FOUND`.\n\n**One shape for every error:** `{\"error\":{\"code\":<CODE>,\"message\":<English>}}`. The codes: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `ENGINE` (the server could not answer) — and the engine's own on the writes: `NOTE_PURGED`, `STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`. The message says what, in English.\n\n**Who a route is for** is the tag of its operation. `person`: only the person — deciding a proposal, restoring a note, cancelling decisions, the concessions and their requests, the policy of the cell — never asked of a tool. Who signs: the decision, the restore, the single revert and the policy are signed `user@app`; the four acts of the grants are signed by the device; the bulk revert is signed `user@bulk-revert`. `person-or-tool`: a read. Today it is behind the person's session like everything under `/api/v1`; from v0.7.1-b the tools share these routes, each request with the signature of its own key (RFC 9421). `session`: the way in and the mint, outside the API and behind no session of the person's.\n\n**Ids** are ULIDs, **dates** RFC 3339 in UTC, a **day** `YYYY-MM-DD`. The cell of every path under `/api/v1/cells/{cell}` is the primary cell this server serves (`--cell`) or any documents cell of the root: any other name is 404. One server, one data root.",
-    "version": "0.8.0-beta.4"
+    "version": "0.8.0-beta.5"
   },
   "paths": {
     "/api/v1/asks/{id}/approve": {
@@ -629,6 +629,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "description": "Require a current source of this active project in the primary memory.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search the current project sources. Requires project_id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -819,6 +837,98 @@
         }
       }
     },
+    "/api/v1/cells/{cell}/documents/folders": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Preview, import, refresh or unlink a local document folder",
+        "operationId": "document_folder",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Local folder result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid folder or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cells/{cell}/documents/{id}": {
       "get": {
         "tags": [
@@ -841,6 +951,15 @@
             "in": "path",
             "description": "The document's id: whole ULID or a unique prefix/suffix.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "description": "Require a current source of this active project in the primary memory.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -1350,6 +1469,15 @@
             "in": "path",
             "description": "The document's id: whole ULID or a unique prefix/suffix.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "description": "Require a current source of this active project in the primary memory.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -4881,7 +5009,27 @@
           },
           "kind": {
             "type": "string",
-            "description": "Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`."
+            "description": "Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, `txt`, `md`, `csv`, or `file`."
+          },
+          "match_excerpt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "match_page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "match_passage": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "mime": {
             "type": "string"
@@ -4939,7 +5087,10 @@
         "description": "What `GET /api/v1/cells/{cell}/documents` answers.",
         "required": [
           "cell",
-          "documents"
+          "documents",
+          "folder_picker",
+          "folders",
+          "versions"
         ],
         "properties": {
           "cell": {
@@ -4949,6 +5100,21 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DocumentSummaryOut"
+            }
+          },
+          "folder_picker": {
+            "type": "boolean"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderLinkOut"
+            }
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderVersionOut"
             }
           }
         }
@@ -4978,6 +5144,188 @@
             "type": "string",
             "description": "For the person, in English.",
             "example": "no such route"
+          }
+        }
+      },
+      "FolderBody": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "all_formats": {
+            "type": "boolean"
+          },
+          "assistant_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "directory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FolderLinkOut": {
+        "type": "object",
+        "required": [
+          "all_formats",
+          "source",
+          "directory",
+          "actor",
+          "generation",
+          "project_ids"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "all_formats": {
+            "type": "boolean"
+          },
+          "assistant_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "directory": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "string"
+          },
+          "project_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "FolderOut": {
+        "type": "object",
+        "required": [
+          "selected",
+          "preview",
+          "files",
+          "skipped",
+          "stored",
+          "unchanged",
+          "linked",
+          "errors",
+          "missing"
+        ],
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "linked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "preview": {
+            "type": "string"
+          },
+          "selected": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "FolderVersionOut": {
+        "type": "object",
+        "required": [
+          "folder",
+          "item",
+          "source",
+          "label",
+          "document",
+          "created",
+          "latest"
+        ],
+        "properties": {
+          "created": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "latest": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
           }
         }
       },
@@ -6342,6 +6690,7 @@
           "updateonce",
           "readonce",
           "importpdf",
+          "importdocs",
           "trash"
         ]
       },

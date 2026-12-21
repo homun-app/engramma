@@ -417,6 +417,8 @@ const READS_THE_NOTES: &[&str] = &[
     "history",
     "note_version",
     "search",
+    "search_documents_text",
+    "search_project_text",
     "search_with_now",
     "search_semantic",
     "search_semantic_with_now",
@@ -534,6 +536,13 @@ fn the_bin_copy_appears_in_no_public_read() {
         "control: the alive note is searchable"
     );
     // search_with_now: the same path, an explicit clock
+    // These two reads only admit documents. Even the taken copy of
+    // an ordinary memory note must stay outside the document scope.
+    walked.push("search_documents_text");
+    let scope = [copy_s.as_str()];
+    assert!(b.search_documents_text("occhiello turchino", 10, &scope).unwrap(/* t */).is_empty());
+    walked.push("search_project_text");
+    assert!(b.search_project_text("occhiello turchino", &scope).unwrap(/* t */).is_empty());
     walked.push("search_with_now");
     let now = OffsetDateTime::from_unix_timestamp(1_810_000_000).unwrap(/* fixed */);
     let hits = b
@@ -858,6 +867,13 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
             q.filters.include_quarantined
         );
     }
+    // These two reads only admit documents. Even the taken copy of
+    // an ordinary memory note must stay outside the document scope.
+    walked.push("search_documents_text");
+    let scope = [copy_s.as_str()];
+    assert!(b.search_documents_text("occhiello turchino", 10, &scope).unwrap(/* t */).is_empty());
+    walked.push("search_project_text");
+    assert!(b.search_project_text("occhiello turchino", &scope).unwrap(/* t */).is_empty());
     walked.push("search_with_now");
     let now = OffsetDateTime::from_unix_timestamp(1_810_000_000).unwrap(/* fixed */);
     let hits = b

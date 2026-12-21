@@ -7,6 +7,7 @@ mod alloc;
 mod connect;
 mod docs;
 mod embedding;
+mod folders;
 mod grantscli;
 mod hook;
 #[cfg(unix)]
@@ -577,7 +578,7 @@ enum Command {
         #[command(subcommand)]
         action: OauthAction,
     },
-    /// Manage local PDF import permissions and inspect origins (owner only)
+    /// Manage local document import permissions and inspect origins (owner only)
     #[cfg(unix)]
     LocalSource {
         #[command(subcommand)]
@@ -588,7 +589,7 @@ enum Command {
         /// Private launch file from connect or agent-key (stdio only)
         #[arg(long, conflicts_with = "http")]
         agent_key: Option<PathBuf>,
-        /// Opt into PDF import from an owner-approved source (stdio only)
+        /// Opt into document import from an owner-approved source (stdio only)
         #[arg(long, requires="actor", conflicts_with_all=["http","write"])]
         import_source: Option<String>,
         /// Enable versioned note writes on a dedicated local stdio connection
@@ -782,7 +783,7 @@ enum GrantsAction {
         /// The cell (`--on`); every cell when left out
         #[arg(long)]
         on: Option<String>,
-        /// read, propose, add, update, importpdf, readonce, trash, createcell, write, delete (comma-separated)
+        /// read, propose, add, update, importpdf, importdocs, readonce, trash, createcell, write, delete (comma-separated)
         #[arg(long, value_delimiter = ',')]
         actions: Vec<String>,
         /// When it ends: YYYY-MM-DD, +30d, +12h or never (the default)
@@ -1017,7 +1018,7 @@ enum MailboxAction {
 
 #[derive(Subcommand)]
 enum DocsAction {
-    /// Add one or more document files (PDF, DOCX, PPTX, XLSX, HTML) or web URLs
+    /// Add one or more document files (PDF, DOCX, PPTX, XLSX, HTML, TXT, Markdown, CSV) or web URLs
     Add {
         /// File paths or HTTP(S) URLs to add
         #[arg(required = true)]
@@ -2727,9 +2728,22 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             })?;
             let names: Vec<String> = cells.clone();
             let writable: Vec<String> = write.clone();
+            let options = engramma_mcp::LocalOptions {
+                direct: *direct,
+                #[cfg(unix)]
+                folder_lookup: Some(local_source::folder_lookup(root(cli))),
+                ..Default::default()
+            };
             if *direct {
-                return engramma_mcp::run_direct(root(cli), &names, actor.as_deref(), key)
-                    .map_err(|e| CliError::internal(e.to_string()));
+                return engramma_mcp::run_local(
+                    root(cli),
+                    &names,
+                    &[],
+                    actor.as_deref(),
+                    key,
+                    options,
+                )
+                .map_err(|e| CliError::internal(e.to_string()));
             }
             if let Some(id) = import_source {
                 #[cfg(unix)]
@@ -2737,7 +2751,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 #[cfg(not(unix))]
                 return Err(CliError::usage("local import unsupported"));
             }
-            engramma_mcp::run(root(cli), &names, &writable, actor.as_deref(), key)
+            engramma_mcp::run_local(root(cli), &names, &writable, actor.as_deref(), key, options)
                 .map_err(|e| CliError::internal(format!("mcp: {e}")))
         }
     }

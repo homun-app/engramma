@@ -38,6 +38,7 @@ use crate::docs::ingest::{
     self, AddOutcome, DEFAULT_DOCS_CELL, DocumentDetail, DocumentSummary, DownloadGuard,
     ForgetOutcome, PassageView,
 };
+use crate::folders::{FolderBody, FolderLinkOut, FolderOut, FolderVersionOut};
 
 use super::session::{self, APP_ACTOR, Person, PersonUpload};
 use super::{
@@ -64,6 +65,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(
             routes!(documents, document_add).layer(DefaultBodyLimit::max(MAX_UPLOAD_BODY_LIMIT)),
         )
+        .routes(routes!(document_folder))
         .routes(routes!(document, document_rename, document_forget))
         .routes(routes!(document_original))
         .routes(routes!(document_reprocess))
@@ -82,6 +84,12 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
 /// `GET /api/v1/cells/{cell}/documents/{id}`.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct DocumentSummaryOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_passage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_page: Option<u32>,
     pub id: String,
     pub title: String,
     /// Full extracted title when the original title exceeded 120 characters and
@@ -89,7 +97,7 @@ pub(super) struct DocumentSummaryOut {
     pub full_title: Option<String>,
     pub source: String,
     pub mime: String,
-    /// Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`.
+    /// Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, `txt`, `md`, `csv`, or `file`.
     pub kind: &'static str,
     pub hash: String,
     pub size: u64,
@@ -111,6 +119,9 @@ pub(super) struct DocumentSummaryOut {
 impl From<DocumentSummary> for DocumentSummaryOut {
     fn from(d: DocumentSummary) -> Self {
         Self {
+            match_passage: None,
+            match_excerpt: None,
+            match_page: None,
             id: d.id,
             title: d.title,
             full_title: d.full_title,
@@ -136,6 +147,9 @@ impl From<DocumentSummary> for DocumentSummaryOut {
 struct DocumentsOut {
     cell: String,
     documents: Vec<DocumentSummaryOut>,
+    folder_picker: bool,
+    folders: Vec<FolderLinkOut>,
+    versions: Vec<FolderVersionOut>,
 }
 
 /// JSON request body for adding a web page snapshot via
@@ -388,6 +402,121 @@ struct DocPath {
 // Handlers
 // ---------------------------------------------------------------------------
 
+// Owner-only view. A retained copy is still readable directly but is no
+// longer a project source unless another selected folder still supplies it.
+fn project_sources(
+    root: &Path,
+    memory: &Cell,
+    cell: &Cell,
+    project: Option<&String>,
+) -> Result<
+    (
+        Vec<engramma_core::cell::local_import::LocalVersion>,
+        Vec<FolderLinkOut>,
+    ),
+    ApiError,
+> {
+    let mut versions = cell.local_versions().map_err(ApiError::from)?;
+    #[cfg(unix)]
+    let mut folders =
+        crate::local_source::links(root, cell, Some(memory)).map_err(ApiError::bad_request)?;
+    #[cfg(not(unix))]
+    let mut folders: Vec<FolderLinkOut> = {
+        let _ = root;
+        vec![]
+    };
+    if let Some(project) = project {
+        let missing = || ApiError::no_such("project source");
+        let id = Ulid::from_string(project).map_err(|_| missing())?;
+        let note = memory.get(&id).map_err(|_| missing())?;
+        if memory.kind().map_err(ApiError::from)? != CellKind::Memory
+            || note.status != Status::Active
+            || note.note_type != NoteType::Project
+        {
+            return Err(missing());
+        }
+        folders.retain(|f| f.project_ids.contains(project));
+        for folder in &mut folders {
+            folder.project_ids.retain(|id| id == project);
+        }
+        let current: std::collections::HashMap<_, _> = folders
+            .iter()
+            .map(|f| (f.source.as_str(), f.generation.as_str()))
+            .collect();
+        versions.retain(|v| {
+            v.latest
+                && current.get(v.source.as_str()).is_some_and(|generation| {
+                    engramma_mcp::local::item_key(generation, &v.label) == v.item
+                })
+        });
+    }
+    Ok((versions, folders))
+}
+
+fn check_project_source(
+    root: &Path,
+    memory: &Cell,
+    cell: &Cell,
+    project: Option<&String>,
+    doc: &str,
+) -> Result<(), ApiError> {
+    if project.is_some()
+        && !project_sources(root, memory, cell, project)?
+            .0
+            .iter()
+            .any(|v| v.document == doc)
+    {
+        return Err(ApiError::no_such("project source"));
+    }
+    Ok(())
+}
+
+// Keep one card per copy. Different passages are still available via MCP.
+fn project_results(
+    cell: &Cell,
+    text: &str,
+    docs: Vec<DocumentSummary>,
+) -> Result<Vec<DocumentSummaryOut>, ApiError> {
+    let ids: Vec<_> = docs.iter().map(|d| d.id.as_str()).collect();
+    let hits = cell
+        .search_project_text(text, &ids)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let mut available: std::collections::HashMap<_, _> =
+        docs.into_iter().map(|d| (d.id.clone(), d)).collect();
+    let mut results = Vec::new();
+    for hit in hits {
+        let note = hit.note;
+        let id = match note.note_type {
+            NoteType::Document => note.id,
+            NoteType::Passage => {
+                let Some(id) = engramma_core::docs::parse_document_id(&note) else {
+                    continue;
+                };
+                id
+            }
+            _ => continue,
+        };
+        let Some(doc) = available.remove(&id.to_string()) else {
+            continue;
+        };
+        let mut row = DocumentSummaryOut::from(doc);
+        if note.note_type == NoteType::Passage {
+            row.match_passage = Some(note.id.to_string());
+            row.match_page =
+                engramma_core::docs::parse_anchor_meta(&note).and_then(|a| a.primary.page);
+            let text = engramma_core::docs::strip_relations_section(&note.body);
+            let mut chars = text.trim().trim_start_matches('#').trim().chars();
+            let mut excerpt: String = chars.by_ref().take(220).collect();
+            if chars.next().is_some() {
+                excerpt.push('…');
+            }
+            row.match_excerpt = Some(excerpt);
+        }
+        results.push(row);
+    }
+    Ok(results)
+}
+
 /// `GET /api/v1/cells/{cell}/documents`: list all living documents in a
 /// documents cell, newest first.
 #[utoipa::path(
@@ -396,7 +525,10 @@ struct DocPath {
     operation_id = "documents",
     summary = "List the documents in a documents cell",
     description = "Returns all living documents in the documents cell, newest first, with page count, passage count, OCR-pending pages, and whether the original blob is on this device.",
-    params(("cell" = String, Path, description = THE_CELL)),
+    params(("cell" = String, Path, description = THE_CELL),
+        ("project_id" = Option<String>, Query, description = "Require a current source of this active project in the primary memory."),
+        ("q" = Option<String>, Query, description = "Search the current project sources. Requires project_id."),
+    ),
     responses(
         (status = OK, description = "The documents in the cell.", body = DocumentsOut),
         (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
@@ -411,16 +543,57 @@ async fn documents(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
     the_cell: TheCell,
+    axum::extract::Query(query): axum::extract::Query<super::query::Args>,
 ) -> Result<Response, ApiError> {
+    let memory = state.cell.clone();
     let root = state.root.clone();
     let cell_name = the_cell.name;
     let cell = the_cell.cell;
     let listed = blocking(move || -> Result<DocumentsOut, ApiError> {
         ingest::ensure_documents_kind(&cell, &cell_name).map_err(ApiError::from)?;
-        let docs = ingest::list_documents(&root, &cell).map_err(ApiError::from)?;
+        let mut docs = ingest::list_documents(&root, &cell).map_err(ApiError::from)?;
+        let project = query.get("project_id");
+        let (versions, folders) = project_sources(&root, &memory, &cell, project)?;
+        if project.is_some() {
+            let ids: std::collections::HashSet<_> =
+                versions.iter().map(|v| v.document.as_str()).collect();
+            docs.retain(|d| ids.contains(d.id.as_str()));
+        }
+        let documents = if let Some(text) = query.get("q") {
+            if project.is_none() || text.trim().is_empty() {
+                return Err(ApiError::bad_request("project_id and nonempty q required"));
+            }
+            let results = project_results(&cell, text, docs)?;
+            let (after, _) = project_sources(&root, &memory, &cell, project)?;
+            if !versions
+                .iter()
+                .map(|v| (&v.source, &v.item, &v.document))
+                .eq(after.iter().map(|v| (&v.source, &v.item, &v.document)))
+            {
+                return Err(ApiError::no_such("project source"));
+            }
+            results
+        } else {
+            docs.into_iter().map(DocumentSummaryOut::from).collect()
+        };
+        let versions = versions
+            .into_iter()
+            .map(|v| FolderVersionOut {
+                item: v.item,
+                folder: v.folder,
+                source: v.source,
+                label: v.label,
+                created: v.created,
+                document: v.document,
+                latest: v.latest,
+            })
+            .collect();
         Ok(DocumentsOut {
+            folder_picker: cfg!(target_os = "macos"),
+            folders,
+            versions,
             cell: cell_name,
-            documents: docs.into_iter().map(DocumentSummaryOut::from).collect(),
+            documents,
         })
     })
     .await?;
@@ -649,6 +822,7 @@ async fn stream_body_to_temp_file(
     params(
         ("cell" = String, Path, description = THE_CELL),
         ("id" = String, Path, description = "The document's id: whole ULID or a unique prefix/suffix."),
+        ("project_id" = Option<String>, Query, description = "Require a current source of this active project in the primary memory."),
     ),
     responses(
         (status = OK, description = "The document and its passages.", body = DocumentDetailOut),
@@ -665,7 +839,9 @@ async fn document(
     _person: Person,
     the_cell: TheCell,
     Params(path): Params<DocPath>,
+    axum::extract::Query(query): axum::extract::Query<super::query::Args>,
 ) -> Result<Response, ApiError> {
+    let memory = state.cell.clone();
     let root = state.root.clone();
     let cell_name = the_cell.name;
     let cell = the_cell.cell;
@@ -686,6 +862,7 @@ async fn document(
             )
             .map_err(ApiError::from)?
         };
+        check_project_source(&root, &memory, &cell, query.get("project_id"), &doc_id_str)?;
         Ok(DocumentDetailOut::from_detail(
             cell_name,
             detail,
@@ -708,6 +885,7 @@ async fn document(
     params(
         ("cell" = String, Path, description = THE_CELL),
         ("id" = String, Path, description = "The document's id: whole ULID or a unique prefix/suffix."),
+        ("project_id" = Option<String>, Query, description = "Require a current source of this active project in the primary memory."),
     ),
     responses(
         (status = OK, description = "The original document bytes.", body = Vec<u8>, content_type = "application/octet-stream"),
@@ -724,7 +902,9 @@ async fn document_original(
     _person: Person,
     the_cell: TheCell,
     Params(path): Params<DocPath>,
+    axum::extract::Query(query): axum::extract::Query<super::query::Args>,
 ) -> Result<Response, ApiError> {
+    let memory = state.cell.clone();
     let root = state.root.clone();
     let cell_name = the_cell.name;
     let cell = the_cell.cell;
@@ -749,6 +929,13 @@ async fn document_original(
             let bytes = std::fs::read(&path)
                 .map_err(|e| ApiError::engine(format!("read original blob: {e}")))?;
             let download_name = download_filename(&doc.source, doc.display_title(), &blob.mime);
+            check_project_source(
+                &root,
+                &memory,
+                &cell,
+                query.get("project_id"),
+                &doc_id.to_string(),
+            )?;
             Ok((bytes, blob.mime, download_name))
         })
         .await?;
@@ -1251,6 +1438,10 @@ fn download_filename(source: &str, title: &str, mime: &str) -> String {
         safe = trimmed.to_string();
     }
     let ext = match short_mime_label(mime) {
+        "txt" => Some(".txt"),
+        "md" if safe.to_ascii_lowercase().ends_with(".markdown") => None,
+        "md" => Some(".md"),
+        "csv" => Some(".csv"),
         "pdf" => Some(".pdf"),
         "docx" => Some(".docx"),
         "pptx" => Some(".pptx"),
@@ -1530,4 +1721,47 @@ async fn ocr_asset(
         return Ok((headers, data).into_response());
     }
     Ok(data.into_response())
+}
+
+#[utoipa::path(
+    post,path="/api/v1/cells/{cell}/documents/folders",operation_id="document_folder",
+    summary="Preview, import, refresh or unlink a local document folder",
+    params(("cell"=String,Path,description=THE_CELL)),request_body=FolderBody,
+    responses(
+        (status=OK,description="Local folder result.",body=FolderOut),
+        (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+        (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+        (status=NOT_FOUND,description=ANOTHER_CELL,body=ApiErrorOut),
+        (status=BAD_REQUEST,description="Invalid folder or permission.",body=ApiErrorOut),
+        (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)
+    ),tag=Class::Person.as_str()
+)]
+async fn document_folder(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Json(body): Json<FolderBody>,
+) -> Result<Response, ApiError> {
+    #[cfg(unix)]
+    {
+        let root = state.root.clone();
+        let name = the_cell.name.clone();
+        let cell = the_cell.cell.clone();
+        let memory = state.cell.clone();
+        let out = blocking(move || {
+            ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+            crate::local_source::folder(&root, &cell, &name, body, &memory)
+                .map_err(ApiError::bad_request)
+        })
+        .await?;
+        if out.stored > 0 {
+            state.embed.schedule_cell(the_cell.name, the_cell.cell);
+        }
+        ok(&out)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (state, the_cell, body);
+        Err(ApiError::bad_request("unsupported".into()))
+    }
 }

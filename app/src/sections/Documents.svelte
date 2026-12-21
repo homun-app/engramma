@@ -8,6 +8,10 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { copyIndex } from '../lib/folderVersions';
+  import CopyOrigin from './CopyOrigin.svelte';
+  import CopyStatus from './CopyStatus.svelte';
+  import PdfFolders from './PdfFolders.svelte';
   import OcrSeries from './OcrSeries.svelte';
   import OcrEngines from './OcrEngines.svelte';
   import OcrLab from './OcrLab.svelte';
@@ -57,6 +61,11 @@
   const cellExists = $derived(knownCells.includes(activeCell));
 
   let docs = $state<DocumentSummaryOut[]>([]);
+  let folders = $state<Out['FolderLinkOut'][]>([]);
+  let versions = $state<Out['FolderVersionOut'][]>([]);
+  const copies = $derived(copyIndex(versions, folders));
+  let picker=$state(false);
+  let loadedCell = $state('');
   let dragging = $state(false);
   let dragDepth = 0;
 
@@ -95,6 +104,10 @@
       (signal) => api.get(docsCellPath(cell, paths.documents), { signal }),
       (out) => {
         docs = out.documents;
+        folders = out.folders ?? [];
+        versions = out.versions ?? [];
+        picker=out.folder_picker;
+        loadedCell = cell;
         read.land();
       },
       read.fail,
@@ -300,7 +313,7 @@
         class="file-input"
         type="file"
         multiple
-        accept=".pdf,.docx,.pptx,.xlsx,.html,.htm,.xhtml"
+        accept=".pdf,.docx,.pptx,.xlsx,.html,.htm,.xhtml,.txt,.md,.markdown,.csv"
         bind:this={fileInput}
         onchange={onFilePick}
       />
@@ -324,6 +337,12 @@
       <p class="url-error" role="alert">{urlError}</p>
     {/if}
   </div>
+
+  {#if cellExists && activeCell === loadedCell}
+    {#key activeCell}
+      <PdfFolders {copies} {picker} cell={activeCell} {folders} {versions} reload={readDocuments} href={docHref} />
+    {/key}
+  {/if}
 
   {#if uploads.length > 0}
     <ul class="queue" aria-label={t('documents.add.label')} aria-live="polite">
@@ -368,18 +387,24 @@
       </div>
     {:else}
       <div class="table-wrap">
-        <table class="docs-table" aria-label={t('documents.list')}>
+        <table class="docs-table" class:with-origins={copies.size > 0} aria-label={t('documents.list')}>
           <thead>
             <tr>
               <th scope="col">{t('documents.col.title')}</th>
-              <th scope="col">{t('documents.col.type')}</th>
-              <th scope="col" class="num">{t('documents.col.pages')}</th>
-              <th scope="col" class="num">{t('documents.col.passages')}</th>
-              <th scope="col">{t('documents.col.date')}</th>
+              {#if copies.size}
+                <th scope="col">{t('folders.origins')}</th>
+                <th scope="col">{t('folders.status')}</th>
+              {:else}
+                <th scope="col">{t('documents.col.type')}</th>
+                <th scope="col" class="num">{t('documents.col.pages')}</th>
+                <th scope="col" class="num">{t('documents.col.passages')}</th>
+                <th scope="col">{t('documents.col.date')}</th>
+              {/if}
             </tr>
           </thead>
           <tbody>
             {#each docs as doc (doc.id)}
+              {@const copy = copies.get(doc.id)}
               <tr>
                 <td class="doc-title">
                   <div class="doc-title-inner">
@@ -388,7 +413,7 @@
                       dir="auto"
                       title={doc.full_title ?? doc.title}
                       onclick={navigate}
-                    >{doc.title}</a>
+                    >{doc.title}{copy?.suffix ?? ''}</a>
                     {#if !doc.original_present}
                       <span
                         class="missing-original"
@@ -412,11 +437,31 @@
                       <span class="ocr-note">{tCount(ocrPages(doc.page_kinds).length, 'documents.ocr.original')}</span>
                     {/if}
                   </div>
+                  {#if copies.size}
+                    <small class="metadata">
+                      {doc.kind.toUpperCase()} · {dayInWords(doc.created_at)}
+                      {#if doc.pages != null} · {tCount(doc.pages, 'documents.add.pages')}{/if}
+                      · {tCount(doc.passages, 'documents.add.passages')}
+                    </small>
+                  {/if}
                 </td>
-                <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
-                <td class="num">{doc.pages ?? '—'}</td>
-                <td class="num">{doc.passages}</td>
-                <td class="date">{dayInWords(doc.created_at)}</td>
+                {#if copies.size}
+                  <td class="origins">
+                    {#if copy}
+                      {#each copy.origins as [source, origin] (source)}
+                        <CopyOrigin name={origin.name} directory={origin.link?.directory}/>
+                      {:else}
+                        {t('folders.past')}
+                      {/each}
+                    {:else}—{/if}
+                  </td>
+                  <td class="copy-status">{#if copy}<CopyStatus {copy}/>{:else}—{/if}</td>
+                {:else}
+                  <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
+                  <td class="num">{doc.pages ?? '—'}</td>
+                  <td class="num">{doc.passages}</td>
+                  <td class="date">{dayInWords(doc.created_at)}</td>
+                {/if}
               </tr>
             {/each}
           </tbody>
@@ -562,6 +607,9 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  .metadata {display:block;margin-top:4px;font-size:12px;color:var(--muted)}
+  .with-origins .doc-title {width:36%}
+  .origins,.copy-status {min-width:145px;overflow-wrap:anywhere}
   .doc-title {
     min-width: 180px;
   }
@@ -608,5 +656,12 @@
   .ocr-note {
     color: var(--muted);
     font-size: 12px;
+  }
+  @media(max-width:760px) {
+    .with-origins tbody,.with-origins tr {display:block}
+    .with-origins thead {position:absolute;clip-path:inset(100%)}
+    .with-origins tr {padding:10px 12px;border-bottom:1px solid var(--line)}
+    .with-origins td {display:block;border:0;padding:4px 0}
+    .with-origins .doc-title {width:auto}
   }
 </style>

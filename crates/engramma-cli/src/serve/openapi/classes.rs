@@ -145,7 +145,11 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (Method::GET, "/api/v1/ocr/assets/{file}", Class::Person),
     (Method::GET, "/api/v1/models", Class::PersonOrTool),
     (Method::GET, "/api/v1/updates", Class::PersonOrTool),
-    // the documents (person-only in stage 1)
+    (
+        Method::POST,
+        "/api/v1/cells/{cell}/documents/folders",
+        Class::Person,
+    ),
     (Method::GET, "/api/v1/cells/{cell}/documents", Class::Person),
     (
         Method::POST,

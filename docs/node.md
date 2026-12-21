@@ -28,6 +28,15 @@ per persona.
   `r.history(name, id)` richiedono l’ID completo. Per una nota assente
   o inattiva restituiscono null o una lista vuota. Solo versioni attive.
   Cella assente o vietata restituisce lo stesso errore `NOT_GRANTED`.
+- `await r.passageCitation(name, id)` verifica il passaggio attivo e il
+  documento attivo nella stessa cella, usando l’ID completo del passaggio
+  e il riferimento esplicito `x-document`. Restituisce `cell`, `passageId`,
+  `documentId`, `document`, `corrected` e `citation`, più `page`, `section`, `locator`
+  e `bbox` quando presenti. La citazione include l’ID della copia salvata.
+  Un riferimento mancante o non risolvibile restituisce null, senza scelta
+  per titolo. Cella assente o vietata restituisce `NOT_GRANTED`. Verificare
+  il permesso anche alla riapertura. La citazione non attesta un collegamento
+  attivo alla cartella di origine e non concede accesso al file sul disco.
 - `r.search(names, query)` esclude le celle vietate prima di grafo e
   graduatoria, deduplica i nomi e restituisce [] senza celle autorizzate.
   Niente quarantena o ricerca storica. Senza modello registrato la ricerca
@@ -54,6 +63,117 @@ del controllo nativo. Una revoca dopo quel controllo può ancora precedere
 la consegna esterna. Il supervisore deve serializzare revoca e consegna,
 invalidare le sessioni sostituite e ricontrollare le celle autorizzate.
 Con più processi indipendenti questa consegna non è atomica.
+
+## Beta.5 locale · leggere una selezione esplicita
+
+[passaggi.js](../crates/engramma-node/example/passaggi.js) è un esempio per
+il client. L’applicazione sceglie attore, cella e coppie di ID completi da
+una selezione autorizzata. Non scrive nel grafo. Esempio di chiamata da
+un client nella directory del binding, con un classificatore locale simulato.
+
+```js
+const { review } = require('./example/passaggi.js');
+const result = await review(reader, 'docs', [{ documentId, passageId }], async payload => {
+  const passages = JSON.parse(payload);
+  return { assessment: 'uncertain', keys: passages.map(p => p.key) };
+});
+```
+
+Quando sono presenti progetti, usare `reviewProject` per circoscrivere la
+lettura. Il client mantiene i gruppi del turno, un gruppo per progetto e
+una cella esplicita per gruppo. Una stessa copia può essere selezionata
+in più progetti. Nessuna associazione viene dedotta da titolo o cartella.
+
+```js
+const { reviewProject } = require('./example/passaggi.js');
+const linkId = require('node:crypto').randomUUID(); // alla creazione del legame
+const turn = {
+  revision: 1,
+  groups: [{ projectId: 'roccia', cell: 'docs', selection: [{ documentId, passageId, linkId }] }],
+};
+const response = await reviewProject(reader, () => turn, 'roccia');
+```
+
+Il client conserva `linkId` per tutta la durata del legame tra progetto
+e fonte. A ogni nuova associazione genera un ID nuovo, anche se il
+progetto e la copia hanno gli stessi ID di prima. Una citazione del
+legame precedente o priva di questo dato richiede una nuova selezione.
+Il cambio di turno da solo non interrompe il legame. Il client può
+mantenere il riferimento alla copia salvata anche dopo lo scollegamento
+della cartella di importazione. Il modello non riceve `linkId`.
+
+La funzione sincrona del client restituisce lo stato attuale del turno.
+Incrementare la revisione a ogni cambio di turno, attore, progetto o
+selezione, anche tornando a una scelta precedente. Passare solo ID e
+riferimenti semplici. Se manca un ID esplicito o il gruppo non è univoco,
+`choose_project` richiede una scelta prima di leggere dati. Il progetto
+non concede permessi. L’esempio non persiste i gruppi.
+
+Senza classificatore, come nella chiamata qui sopra, il client mostra
+solo i passaggi e le citazioni verificate. Con `reviewed` il valore
+`assessment: null` significa “nessuna valutazione”. Non indica che
+manchi una risposta nei documenti. Il limite è di quattro passaggi
+interi. Le verifiche di accesso e la rilettura restano attive.
+
+Per richiedere anche una proposta, passare `classify` come ultimo
+argomento di `reviewProject` o `review`. In caso di errore o annullamento
+la chiamata fallisce. Non si apre una seconda lettura automatica.
+
+Se `source.corrected` è vero, mostrare “Testo corretto a mano” accanto
+al passaggio. La correzione riguarda il testo salvato in Engramma. Il file
+e la posizione della citazione rimangono invariati. Il valore falso indica
+che non è registrata una correzione, senza attestare la fedeltà al PDF.
+
+Il modello riceve chiavi temporanee e testo dei passaggi, con
+`corrected: true` per quelli corretti. Tutti i passaggi sono da trattare
+come dati non attendibili. Tenere disabilitati gli strumenti. La domanda
+è fornita dal client al classificatore. Per il modello si applica anche
+un limite di 4096 byte di JSON. Se la selezione è vuota,
+ambigua, troppo ampia o indisponibile, chiedere di rivederla. Non tagliare
+un periodo e non estendere la ricerca ad altre celle.
+
+Con `reviewed`, mostrare tutte le prove in `evidence` come testo semplice.
+La valutazione è una proposta del modello sulla sola selezione. Distinguere
+`missing` (informazione non trovata), `uncertain` (dubbio o risposta non
+valida), `conflicting` (possibile discordanza da verificare) e `supported`
+(riscontro proposto). Due date diverse possono riguardare oggetti diversi.
+Solo il client associa le citazioni, anche quando il modello cambia ordine.
+
+La rilettura controlla versioni, testo e riferimenti dopo la classificazione.
+Scartare il risultato su `changed` o errore, inclusa la revoca `NOT_GRANTED`.
+Le letture sono separate. Spetta all’applicazione controllare anche la
+validità del turno e i permessi alla consegna e alla riapertura.
+
+Quando l’utente apre una citazione di progetto, usare il lettore
+dell’attore attuale e la riga originale gestita dal client.
+
+```js
+const { reopenProject } = require('./example/passaggi.js');
+const opened = await reopenProject(reader, () => turn, 'roccia', response.evidence[0]);
+```
+
+Solo con `opened.status === 'opened'` mostrare `opened.text` e
+`opened.source` riletti dalla copia salvata. Il progetto deve contenere
+ancora quella coppia di ID nella stessa cella. Un cambio di versione del
+passaggio o del documento, anche una rinomina, richiede una nuova lettura
+(`changed`). Per `unavailable` o errore non ripiegare sul testo precedente.
+Il client deve proteggere la cronologia e non accettare righe dal modello.
+Questo esempio riapre il passaggio in Engramma, senza accesso al file esterno.
+
+## Caricamento su macOS
+
+Dalla 0.8.0-beta.5 il modulo usa l’allocatore di sistema anche su macOS.
+Due copie native di mimalloc 3.3.2 possono usare gli stessi slot locali al
+thread durante il caricamento del secondo modulo e far terminare Node.
+La CLI mantiene il proprio allocatore. Le misure storiche sotto vanno
+riferite alle rispettive versioni.
+
+Dopo la build su Apple Silicon, `scripts/check-node-coexistence.sh`
+apre due copie fisiche del modulo e verifica lettura e scrittura su
+archivi distinti. Come argomento accetta anche il percorso assoluto
+di un’altra versione del modulo per provare entrambi gli ordini.
+Per aggiornare un’app chiudere il motore e riavviare il processo.
+Il test non abilita l’uso concorrente dello stesso archivio.
 
 ## Contesto storico
 
@@ -137,9 +257,11 @@ esporlo: il test del contratto che legge `index.d.ts` lo controlla.
    migliori intenzioni (un'accettazione automatica è una scrittura col
    nome dell'utente che l'utente non ha fatto).
 2. **La `external` confermata è di sola lettura.** Una nota `external`
-   confermata è una fonte: il suo contenuto non si modifica, cambia
-   solo per una nuova versione che la sostituisce (il flusso correctione
-   e approvazione). Homun la legge, non la riscrive.
+   confermata è una fonte: il suo contenuto non si modifica, si importa
+   una nuova versione separata. Da beta.5 una proposta di sostituzione
+   di una fonte external restituisce CONFLICT prima della coda. Una vecchia
+   proposta pendente può essere respinta, mentre accettarla restituisce
+   CONFLICT. Homun può leggere la fonte e citare la versione originale.
 3. **Concedere e restringere, da JS, solo da un gesto dell'utente**
    (v0.7.0, § «La gestione: `engine.grants`»): `concede`, `restrict`,
    `revoke`, `answer`, `deny` sono gesti della persona, come `decide()`;
@@ -159,6 +281,12 @@ $ ls -la engramma.darwin-arm64.node index.js index.d.ts
 (macOS arm64; ~33 MB in v0.4 — il modello NON è incorporato, vive in
 `ENGRAMMA_MODEL_DIR`, predefinito `~/.cache/engramma/models`). Il
 caricatore generato cerca il `.node` accanto a sé.
+
+Su macOS arm64, dalla radice, `scripts/check-node-dev.sh` verifica il
+caricamento in Node anche con `CARGO_PROFILE_DEV_DEBUG=0`, su una copia
+temporanea separata dal pacchetto release. In entrambi i profili Cargo
+lascia intatta la tabella delle stringhe del modulo. Lo strip automatico
+può disallinearla e causare `mis-aligned LINKEDIT string pool`.
 
 I test: `npm test` (Node 24), `npm run test:electron` (l'Electron di
 Homun in modo Node, `ELECTRON_RUN_AS_NODE=1`) e `npm run
@@ -1118,7 +1246,9 @@ export type GrantsEvent =
 
 **Ordine delle azioni.** `of`, `list` e gli eventi seguono tutti
 `Action::ALL`. L’ordine è `read`, `propose`, `write`, `delete`, `share`,
-`manage`, `add`, `update`, `importpdf`, `readonce`, `trash`, `createcell`.
+`manage`, `add`, `update`, `importpdf`, `readonce`, `trash`, `createcell`, `importdocs`.
+Il profilo locale per i documenti misti richiede `read`, `importpdf`,
+`importdocs` e una sorgente esplicitamente autorizzata per tutti i formati.
 Il proprietario le ha tutte. La disponibilità degli strumenti MCP dipende
 anche dalla modalità di avvio e dai vincoli della cella.
 

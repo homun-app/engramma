@@ -2129,7 +2129,7 @@ test('engine.grants: the concessions round trip — of, explain, concede, restri
     // the owner never asks; the errors of use
     assert.deepEqual(await e.grants.of('homun:user', 'mem'), [
       'read', 'propose', 'write', 'delete', 'share', 'manage',
-      'add', 'update', 'importpdf', 'readonce', 'trash', 'createcell',
+      'add', 'update', 'importpdf', 'readonce', 'trash', 'createcell', 'importdocs',
     ]);
     await assert.rejects(
       () => e.grants.concede({ tool: 'my-tool', on: 'mem', actions: ['manage'] }),
@@ -2295,4 +2295,207 @@ test('index.d.ts declares engine.grants, addTool and the GrantsEvent union', () 
   }
   // the rule, next to decide()'s
   assert.match(grants[0], /only from a user's gesture/i);
+});
+
+test('an authorized passage resolves only its active parent by ID', async () => {
+  const dir = root();
+  const bin = engrammaBin();
+  assert.ok(bin, 'build the matching CLI before testing passage citations');
+  const cli = (...args) => require('node:child_process').execFileSync(bin, ['--root', dir, ...args]);
+  cli('init');
+  cli('cell', 'create', 'docs', '--documents');
+  const engine = await Engine.open({ root: dir, actor: 'homun', embedder: 'none' });
+  try {
+    const cell = await engine.cell('docs', { actor: 'homun' });
+    const put = (noteType, body, extensions) =>
+      cell.put({ noteType, body, extensions, source: 'homun', confidence: 'stated' });
+    const first = await put('document', '# Atlas.pdf\n\nFirst');
+    const second = await put('document', '# Atlas.pdf\n\nSecond');
+    const passage = id => put('passage', 'Delivery\n\n## Relations\n- part_of:: [[Atlas.pdf]]',
+      { 'x-document': id, 'x-anchor': { page: 2, order: 0 } });
+    const p = await passage(second.id);
+    const reader = engine.reader('homun:bot-a');
+    const answer = await reader.passageCitation('docs', p.id);
+    assert.equal(answer.cell, 'docs');
+    await assert.rejects(reader.passageCitation('absent', p.id), { code: 'NOT_GRANTED' });
+    assert.equal(answer.documentId, second.id);
+    assert.equal(answer.passageId, p.id);
+    assert.equal(answer.page, 2);
+    assert.equal(answer.corrected, false);
+    await cell.patch(p.id, { extensions: { 'x-corrected': true } });
+    const updated = await reader.passageCitation('docs', p.id);
+    assert.deepEqual(updated, { ...answer, corrected: true });
+    const { review } = require('../example/passaggi.js');
+    const result = await review(reader, 'docs', [{ documentId: second.id, passageId: p.id }], payload => {
+      assert.deepEqual(JSON.parse(payload), [{ key: 'P1', text: 'Delivery', corrected: true }]);
+    });
+    assert.equal(result.evidence[0].source.corrected, true);
+    assert.ok(answer.citation.endsWith('[' + second.id + ']'));
+    assert.equal(await reader.passageCitation('docs', first.id), null);
+    assert.equal(await reader.passageCitation('docs', (await passage('missing')).id), null);
+    await cell.delete(second.id);
+    assert.equal(await reader.passageCitation('docs', p.id), null);
+    await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
+    await assert.rejects(reader.passageCitation('docs', p.id), { code: 'NOT_GRANTED' });
+  } finally { await engine.close(); }
+});
+
+test('short review binds the full selection to live sources, including after inference', async () => {
+  const { review } = require('../example/passaggi.js');
+  const dir = root();
+  const cli = (...args) => require('node:child_process').execFileSync(engrammaBin(), ['--root', dir, ...args]);
+  cli('init');
+  cli('cell', 'create', 'docs', '--documents');
+  const engine = await Engine.open({ root: dir, actor: 'homun', embedder: 'none' });
+  try {
+    const cell = await engine.cell('docs', { actor: 'homun' });
+    const reader = engine.reader('homun:bot-a');
+    const put = (noteType, body, extensions) =>
+      cell.put({ noteType, body, extensions, source: 'homun', confidence: 'stated' });
+    const refs = [];
+    for (const date of ['Monday', 'Tuesday']) {
+      const doc = await put('document', '# Atlas.pdf\n\n' + date);
+      const note = await put('passage', date + '\n\n## Relations\n- part_of:: [[Atlas.pdf]]\n',
+        { 'x-document': doc.id, 'x-anchor': { page: 1, order: 0 } });
+      refs.push({ documentId: doc.id, passageId: note.id });
+    }
+    const run = (items, model = () => assert.fail('unexpected inference')) =>
+      review(reader, 'docs', items, model);
+    assert.deepEqual(await run([]), { status: 'no_selection' });
+    assert.deepEqual(await run([refs[0], refs[0]]), { status: 'ambiguous_selection' });
+    assert.deepEqual(await run([{ ...refs[0], documentId: refs[1].documentId }]), { status: 'unavailable' });
+    for (const order of [refs, [...refs].reverse()]) {
+      const result = await run(order, payload => {
+        assert.deepEqual(JSON.parse(payload), order.map((ref, i) =>
+          ({ key: 'P' + (i + 1), text: ref === refs[0] ? 'Monday' : 'Tuesday' })));
+        return { assessment: 'conflicting', keys: ['P2', 'P1'], citation: 'fake' };
+      });
+      assert.equal(result.assessment, 'conflicting');
+      assert.deepEqual(result.evidence.map(e => e.source.documentId), order.map(r => r.documentId));
+      assert.ok(result.evidence.every(e => e.source.citation.endsWith('[' + e.source.documentId + ']')));
+    }
+    for (const assessment of ['supported', 'missing', 'uncertain', 'conflicting']) {
+      const result = await run([refs[0]], () => ({ assessment, keys: ['P1'] }));
+      assert.equal(result.assessment, assessment === 'conflicting' ? 'uncertain' : assessment);
+    }
+    assert.equal((await run(refs, () => ({ assessment: 'supported', keys: ['P1', 'P9'] }))).assessment, 'uncertain');
+    assert.deepEqual(await run(refs, async () => {
+      await cell.patch(refs[0].passageId, { body: 'x'.repeat(4096) + ' not agreed' });
+    }), { status: 'changed' });
+    assert.deepEqual(await run(refs), { status: 'too_large' });
+    const direct = await review(reader, 'docs', refs);
+    assert.equal(direct.status, 'reviewed');
+    assert.equal(direct.assessment, null);
+    assert.equal(direct.evidence[0].text, 'x'.repeat(4096) + ' not agreed');
+    assert.equal(direct.evidence[1].source.documentId, refs[1].documentId);
+    await assert.rejects(run([refs[1]], () => { throw Error('cancelled'); }), /cancelled/);
+    await assert.rejects(run([refs[1]], async () => {
+      await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
+    }), { code: 'NOT_GRANTED' });
+  } finally { await engine.close(); }
+});
+
+test('short review requires one explicit project and discards a stale selection', async () => {
+  const { reviewProject } = require('../example/passaggi.js');
+  const doc = '01MAAXZVVZJKCJWHJ77P9T5X2R';
+  const passage = '01MAAXZVX6441R9WRC70PJFRPJ';
+  const groups = [
+    { projectId: 'A', cell: 'docs', selection: [{ documentId: doc, passageId: passage, linkId: 'original' }] },
+    { projectId: 'B', cell: 'other', selection: [{ documentId: doc, passageId: passage, linkId: 'original' }] },
+  ];
+  let reads = 0;
+  let revision = 1;
+  const reader = {
+    async get(cell, id) {
+      reads++;
+      assert.equal(cell, 'docs');
+      return id === doc ? { noteType: 'document', id, version: 1 } :
+        { noteType: 'passage', id, version: 1, body: 'Monday', extensions: { 'x-document': doc } };
+    },
+    async passageCitation(cell, passageId) {
+      assert.equal(cell, 'docs');
+      return { cell, documentId: doc, passageId, corrected: false };
+    },
+  };
+  const never = () => assert.fail('unexpected inference');
+  const current = () => ({ revision, groups });
+  for (const id of [null, '', 'B ', 'unknown']) {
+    assert.deepEqual(await reviewProject(reader, current, id, never), { status: 'choose_project' });
+  }
+  groups.push(groups[0]);
+  assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'choose_project' });
+  groups.pop();
+  groups[0].selection[0].linkId = ' ';
+  assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'ambiguous_selection' });
+  groups[0].selection[0].linkId = 'original';
+  assert.equal(reads, 0);
+  const pending = reviewProject(reader, current, 'A', never);
+  revision++;
+  assert.deepEqual(await pending, { status: 'changed' });
+  assert.deepEqual(await reviewProject(reader, current, 'A', () => { groups[0].selection.pop(); }),
+    { status: 'changed' });
+  assert.deepEqual(await reviewProject(reader, current, 'A', never), { status: 'no_selection' });
+});
+
+test('short review reopens only a current citation in its own project', async () => {
+  const { reviewProject, reopenProject } = require('../example/passaggi.js');
+  const dir = root();
+  const cli = (...args) => require('node:child_process').execFileSync(engrammaBin(), ['--root', dir, ...args]);
+  cli('init');
+  cli('cell', 'create', 'docs', '--documents');
+  const engine = await Engine.open({ root: dir, actor: 'homun', embedder: 'none' });
+  try {
+    const cell = await engine.cell('docs', { actor: 'homun' });
+    const reader = engine.reader('homun:bot-a');
+    const put = (noteType, body, extensions) =>
+      cell.put({ noteType, body, extensions, source: 'homun', confidence: 'stated' });
+    const doc = await put('document', '# Atlas.pdf\n\nFirst');
+    const note = await put('passage', 'Delivery Monday',
+      { 'x-document': doc.id, 'x-anchor': { page: 1, order: 0 } });
+    const ref = { documentId: doc.id, passageId: note.id, linkId: 'first' };
+    const groups = ['A', 'B'].map(projectId => ({ projectId, cell: 'docs', selection: [ref] }));
+    let revision = 1;
+    const current = () => ({ revision, groups });
+    const select = async () => (await reviewProject(reader, current, 'A', () => null)).evidence[0];
+    const open = item => reopenProject(reader, current, 'A', item);
+    const manual = await reviewProject(reader, current, 'A');
+    assert.equal(manual.assessment, null);
+    assert.equal((await open(manual.evidence[0])).text, 'Delivery Monday');
+    let item = await select();
+    assert.deepEqual(manual.evidence[0], item);
+    revision++;
+    const live = await open(item);
+    assert.equal(live.status, 'opened');
+    assert.equal(live.text, 'Delivery Monday');
+    assert.deepEqual(live.source, item.source);
+    assert.deepEqual(await reopenProject(null, current, 'B', item), { status: 'unavailable' });
+    groups[0].selection = [];
+    assert.deepEqual(await reopenProject(null, current, 'A', item), { status: 'unavailable' });
+    groups[0].selection = [{ ...ref, linkId: 'replacement' }];
+    revision++;
+    assert.deepEqual(await open(item), { status: 'unavailable' });
+    assert.deepEqual(await reopenProject(null, current, 'A', item), { status: 'unavailable' });
+    item = await select();
+    assert.equal(item.linkId, 'replacement');
+    assert.equal((await open(item)).status, 'opened');
+    const legacy = { ...item };
+    delete legacy.linkId;
+    assert.deepEqual(await reopenProject(null, current, 'A', legacy), { status: 'unavailable' });
+    const pending = open(item);
+    revision++;
+    assert.deepEqual(await pending, { status: 'changed' });
+    assert.deepEqual(await open({ ...item, text: 'Tuesday' }), { status: 'changed' });
+    await cell.patch(doc.id, { title: 'Revised' });
+    assert.deepEqual(await open(item), { status: 'changed' });
+    const revised = await select();
+    await cell.patch(note.id, { body: 'Delivery Tuesday' });
+    assert.deepEqual(await open(revised), { status: 'changed' });
+    const fresh = await select();
+    assert.equal((await open(fresh)).text, 'Delivery Tuesday');
+    await cell.delete(note.id);
+    assert.deepEqual(await open(fresh), { status: 'unavailable' });
+    await engine.grants.revoke((await engine.grants.list()).grants.find(g => g.subject === 'host:*').id);
+    await assert.rejects(reviewProject(reader, current, 'A'), { code: 'NOT_GRANTED' });
+    await assert.rejects(open(fresh), { code: 'NOT_GRANTED' });
+  } finally { await engine.close(); }
 });

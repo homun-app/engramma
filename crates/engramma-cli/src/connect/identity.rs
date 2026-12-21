@@ -25,7 +25,7 @@ fn now_ms() -> u64 {
 }
 
 /// The actions a tool may hold, by their English names.
-pub const AGENT_ACTIONS: [Action; 10] = [
+pub const AGENT_ACTIONS: [Action; 11] = [
     Action::Leggi,
     Action::Proponi,
     Action::Scrivi,
@@ -36,6 +36,7 @@ pub const AGENT_ACTIONS: [Action; 10] = [
     Action::Leggiuna,
     Action::Cestina,
     Action::Creacella,
+    Action::Importadocumenti,
 ];
 
 /// What `actor` holds on `cells`.

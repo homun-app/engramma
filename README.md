@@ -301,7 +301,8 @@ with OAuth 2.1 (for ChatGPT and claude.ai): [`docs/mcp.md`](docs/mcp.md).
 
 ## Your documents
 
-Keep PDFs, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), and web page
+Keep PDFs, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`),
+UTF-8 text (`.txt`), Markdown (`.md`, `.markdown`), CSV, and web page
 snapshots alongside your memory — stored immutably on your computer and cited
 down to the page, slide, sheet range, and bounding box:
 

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 /// registry changes until the cell transaction has committed.
 pub struct LocalImport<'a> {
     pub source: &'a str,
+    pub folder: &'a str,
     pub item: &'a str,
     pub label: &'a str,
     pub request: &'a str,
@@ -19,6 +20,17 @@ pub struct LocalImport<'a> {
 
 fn installed(db: &Connection) -> Result<bool, CellError> {
     Ok(db.table_exists(None, "local_origins")?)
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct LocalVersion {
+    pub folder: String,
+    pub item: String,
+    pub source: String,
+    pub label: String,
+    pub document: String,
+    pub created: String,
+    pub latest: bool,
 }
 
 impl Cell {
@@ -32,12 +44,14 @@ impl Cell {
         let Some((doc, passages)) = notes.split_first() else {
             return Err(CellError::Invalid("empty import".into()));
         };
-        if !actor
-            .strip_prefix("mcp:")
-            .is_some_and(|s| s != "user" && crate::grants::is_label(s))
+        if actor != "user@app"
+            && !actor
+                .strip_prefix("mcp:")
+                .is_some_and(|s| s != "user" && crate::grants::is_label(s))
             || doc.note_type != crate::format::NoteType::Document
-            || parse_blob_meta(doc)
-                .is_none_or(|b| b.hash != input.hash || b.mime != "application/pdf")
+            || parse_blob_meta(doc).is_none_or(|b| {
+                b.hash != input.hash || crate::docs::short_mime_label(&b.mime) == "file"
+            })
             || notes.iter().any(|n| {
                 n.status != crate::Status::Quarantined
                     || n.confidence != crate::Confidence::External
@@ -53,6 +67,37 @@ impl Cell {
         }
         self.put_checked(notes, actor, None, Some(input))
             .map(|_| ())
+    }
+
+    /// Changes only, in commit order. A restored document can occur more than once.
+    pub fn local_versions(&self) -> Result<Vec<LocalVersion>, CellError> {
+        let inner = self.lock()?;
+        let db = &inner.conn;
+        if !installed(db)? {
+            return Ok(vec![]);
+        }
+        let sql = if db.table_exists(None, "local_versions")? {
+            "SELECT v.seq,o.item,o.source,o.label,o.document,v.created,v.seq=(SELECT max(seq) FROM local_versions WHERE item=o.item),v.folder FROM local_versions v JOIN local_origins o ON o.id=v.origin"
+        } else {
+            "SELECT o.rowid,o.item,o.source,o.label,o.document,o.created,0,'' FROM local_origins o"
+        };
+        let mut stmt = db.prepare(&format!(
+            "{sql} JOIN notes n ON n.id=o.document WHERE n.status='active' AND {} ORDER BY 1 DESC",
+            bin::not_in_bin("n")
+        ))?;
+        Ok(stmt
+            .query_map([], |r| {
+                Ok(LocalVersion {
+                    item: r.get(1)?,
+                    source: r.get(2)?,
+                    label: r.get(3)?,
+                    document: r.get(4)?,
+                    created: r.get(5)?,
+                    latest: r.get(6)?,
+                    folder: r.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?)
     }
 
     /// A replay is valid only for the same arguments and a living document.
@@ -116,6 +161,11 @@ impl Cell {
 
 pub(super) fn purge(db: &Connection, id: &str) -> Result<(), CellError> {
     if installed(db)? {
+        if db.table_exists(None, "local_versions")? {
+            // Keep a gap so forgetting the head cannot promote an older copy.
+            db.execute("UPDATE local_versions SET origin=NULL,folder='' WHERE origin IN (SELECT id FROM local_origins WHERE document=?1)",[id])?;
+            db.execute("DELETE FROM local_versions WHERE origin IS NULL AND NOT EXISTS(SELECT 1 FROM local_origins WHERE item=local_versions.item AND document<>?1)",[id])?;
+        }
         db.execute("DELETE FROM local_origins WHERE document=?1", [id])?;
         // Reserve the request key, but erase the old response and content digests.
         db.execute(
@@ -140,6 +190,12 @@ impl LocalImport<'_> {
             UNIQUE(document,item));
             CREATE TABLE IF NOT EXISTS local_receipts(actor TEXT,request TEXT,item TEXT,document TEXT,
             hash TEXT,receipt TEXT,PRIMARY KEY(actor,request));")?;
+        if !db.table_exists(None, "local_versions")? {
+            db.execute_batch("CREATE TABLE local_versions(seq INTEGER PRIMARY KEY,item TEXT NOT NULL,origin TEXT,folder TEXT NOT NULL DEFAULT '',created TEXT DEFAULT CURRENT_TIMESTAMP);
+              CREATE INDEX local_version_item ON local_versions(item,seq);
+              INSERT INTO local_versions(item,origin,created) SELECT item,id,created FROM local_origins ORDER BY rowid;
+              INSERT INTO local_versions(item,origin) SELECT item,NULL FROM local_origins GROUP BY item HAVING COUNT(*)>1;")?;
+        }
         let sql = format!(
             "SELECT n.frontmatter_json,n.body FROM notes n WHERE n.type='document'
              AND n.status='active' AND {} AND instr(n.frontmatter_json,'{}')>0",
@@ -170,6 +226,7 @@ impl LocalImport<'_> {
             params![doc, self.item],
             |r| r.get(0),
         )?;
+        db.execute("INSERT INTO local_versions(item,origin,folder) SELECT ?1,?2,?3 WHERE (SELECT origin FROM local_versions WHERE item=?1 ORDER BY seq DESC LIMIT 1) IS NOT ?2",params![self.item,origin,self.folder])?;
         let status = if existing.is_none() {
             "stored"
         } else if added == 1 {
