@@ -1047,7 +1047,9 @@ impl Cell {
             "FROM notes n WHERE n.type = 'document' AND n.status = 'active' AND {}",
             bin::not_in_bin("n")
         );
-        let total: usize = tx.query_row(&format!("SELECT count(*) {from}"), [], |r| r.get(0))?;
+        let total: i64 = tx.query_row(&format!("SELECT count(*) {from}"), [], |r| r.get(0))?;
+        let total =
+            usize::try_from(total).map_err(|_| CellError::Db("invalid document count".into()))?;
         let count = limit.min(total.saturating_sub(offset));
         let notes = if count == 0 {
             Vec::new()
