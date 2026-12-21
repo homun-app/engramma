@@ -479,7 +479,7 @@ fn project_results(
 ) -> Result<Vec<DocumentSummaryOut>, ApiError> {
     let ids: Vec<_> = docs.iter().map(|d| d.id.as_str()).collect();
     let hits = cell
-        .search_documents_text(text, 50, &ids)
+        .search_project_text(text, &ids)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     let mut available: std::collections::HashMap<_, _> =
         docs.into_iter().map(|d| (d.id.clone(), d)).collect();

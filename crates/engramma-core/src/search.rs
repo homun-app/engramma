@@ -1071,6 +1071,22 @@ impl Cell {
         self.search_text_scoped(&query, OffsetDateTime::now_utc(), Some(ids))
     }
 
+    /// Search a project's copies once per cell. Prefer actual passages to
+    /// duplicate document summaries, retaining title-only matches.
+    ///
+    /// # Errors
+    /// Returns a search error for invalid text or database failures.
+    pub fn search_project_text(&self, text: &str, ids: &[&str]) -> Result<Vec<Hit>, SearchError> {
+        let mut hits = self.search_documents_text(text, 50, ids)?;
+        let cited: BTreeSet<_> = hits
+            .iter()
+            .filter(|h| h.note.note_type == NoteType::Passage)
+            .filter_map(|h| crate::docs::parse_document_id(&h.note))
+            .collect();
+        hits.retain(|h| h.note.note_type != NoteType::Document || !cited.contains(&h.note.id));
+        Ok(hits)
+    }
+
     fn search_text_scoped(
         &self,
         q: &Query,

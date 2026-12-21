@@ -800,10 +800,13 @@ impl MemoryServer {
             // Each document enters the ranking once, regardless of folder count.
             let states = resolve(cell)?;
             let ids: Vec<_> = states.keys().map(String::as_str).collect();
-            for hit in cell
-                .search_documents_text(query, limit, &ids)
-                .map_err(err)?
-            {
+            let hits = if p.folder_id.is_none() {
+                cell.search_project_text(query, &ids)
+            } else {
+                cell.search_documents_text(query, limit, &ids)
+            }
+            .map_err(err)?;
+            for hit in hits {
                 let cite = verified_cite(cell, &hit.note)?;
                 let id = match hit.note.note_type {
                     NoteType::Document => hit.note.id.to_string(),
