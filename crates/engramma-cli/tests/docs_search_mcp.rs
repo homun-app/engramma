@@ -480,6 +480,57 @@ fn mcp_and_cli_multi_cell_search_citations_neighbors_and_multilingual() {
     assert_eq!(got_auto["note"]["id"], middle_passage_id);
     assert!(got_auto["neighbors"]["before"]["id"].is_string());
 
+    // A client can jump straight to a distant clause or walk the same copy.
+    let card = mcp.call_tool(9, "memory_get", json!({"cell":"docs","id":document}));
+    assert!(card.get("passages").is_none());
+    let first = mcp.call_tool(
+        10,
+        "memory_get",
+        json!({"cell":"docs","id":document,"passage_limit":2}),
+    );
+    let batch = &first["passages"];
+    assert_eq!(batch["total"], 3);
+    assert_eq!(batch["next_offset"], 2);
+    assert_eq!(batch["items"][0]["cite"]["page"], 1);
+    assert_eq!(batch["items"][1]["id"], middle_passage_id);
+    assert_eq!(batch["items"][1]["citation"], expected);
+    let last = mcp.call_tool(
+        11,
+        "memory_get",
+        json!({"cell":"docs","id":document,"passage_offset":batch["next_offset"]}),
+    );
+    let direct = mcp.call_tool(
+        12,
+        "memory_get",
+        json!({"cell":"docs","id":document,"page":3}),
+    );
+    assert_eq!(direct["passages"]["items"], last["passages"]["items"]);
+    assert_eq!(direct["passages"]["total"], 1);
+    assert!(last["passages"]["next_offset"].is_null());
+    let item = &direct["passages"]["items"][0];
+    assert_eq!(item["cite"]["document_id"], document);
+    assert_eq!(item["cite"]["page"], 3);
+    assert!(item["text"].as_str().unwrap().contains("five years"));
+    assert!(!item["text"].as_str().unwrap().contains("## Relations"));
+    for (i, args) in [
+        json!({"id":document,"page":1}),
+        json!({"cell":"docs","id":&document[..8],"page":1}),
+        json!({"cell":"docs","id":document,"page":0}),
+        json!({"cell":"docs","id":document,"passage_limit":13}),
+        json!({"cell":"docs","id":middle_passage_id,"page":1}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = 20 + i as i64;
+        mcp.send(&json!({"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":"memory_get","arguments":args}}));
+        let reply = mcp.read_response(n);
+        assert!(
+            reply["error"].is_object() || reply["result"]["isError"] == true,
+            "{reply}"
+        );
+    }
+
     drop(mcp);
 
     // --- CLI `engramma search` checks ---
