@@ -762,11 +762,36 @@ Non allargare automaticamente la ricerca. Per una copia condivisa
 `folder_ids` elenca solo le origini selezionate, mentre `linked_folders`
 continua a contare i collegamenti della copia sul dispositivo.
 
-La ricerca ordinaria nella memoria continua a cercare solo nella cella
-indicata. La lettura diretta con `memory_get` resta soggetta ai permessi
-della cella del documento. Prima di riutilizzare una citazione come fonte
-del progetto verifica nuovamente la presenza della copia nel relativo
-elenco. Rimuovere il legame non revoca la lettura diretta.
+### Aprire una fonte dalla nota di progetto
+
+Apri la nota attiva di tipo Progetto. **Fonti del progetto** mostra ogni
+copia una volta per cella, insieme alle cartelle di progetto che la
+forniscono. Le cartelle omonime hanno suffissi distinti. Seleziona un titolo
+per aprire la copia e **Torna al progetto** per rientrare nella nota.
+**Aggiorna fonti** rilegge l'elenco. Il lettore verifica il collegamento
+all'apertura del documento e alla richiesta del PDF originale.
+
+Una copia condivisa resta apribile dalla nota finché almeno una cartella
+collegata al progetto la fornisce. Dopo la rimozione dell'ultima origine
+il vecchio indirizzo dal progetto non apre la copia. La persona può
+ancora consultarla da Documenti se è conservata. Le autorizzazioni degli
+assistenti sono distinte dalla sessione della persona.
+
+Con MCP usa `memory_get` conservando il progetto e la specifica cartella
+selezionata. Usa gli identificatori restituiti dal catalogo, ad esempio
+
+```json
+{"project_cell":"default","project_id":"01MA597CQT3WDCQ6YYF9H8SDJK","cell":"docs","folder_id":"9cccf2e20be40a12dc40820964f32121","id":"01MA597BNFQXRWSXR0QM9SHBM4","page":1}
+```
+
+Per una citazione puntuale puoi passare l'ID completo del passaggio
+omettendo `page`. In entrambe le forme il server verifica il legame
+della copia con la cartella specifica, il progetto attivo e la lettura
+ordinaria delle due celle. In caso di rifiuto aggiorna le fonti del progetto
+prima di scegliere un'altra origine. Non riprovare rimuovendo i filtri.
+La lettura diretta fuori dal progetto continua a dipendere dai diritti
+sulla cella documentale. Le revoche valgono per le nuove richieste e
+non cancellano il materiale già consegnato.
 
 ### Quando mostrare la citazione
 
