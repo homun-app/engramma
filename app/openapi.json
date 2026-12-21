@@ -842,7 +842,7 @@
         "tags": [
           "person"
         ],
-        "summary": "Preview, import, refresh or unlink a local PDF folder",
+        "summary": "Preview, import, refresh or unlink a local document folder",
         "operationId": "document_folder",
         "parameters": [
           {
@@ -5009,7 +5009,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`."
+            "description": "Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, `txt`, `md`, `csv`, or `file`."
           },
           "match_excerpt": {
             "type": [
@@ -5162,6 +5162,9 @@
               "null"
             ]
           },
+          "all_formats": {
+            "type": "boolean"
+          },
           "assistant_name": {
             "type": [
               "string",
@@ -5198,6 +5201,7 @@
       "FolderLinkOut": {
         "type": "object",
         "required": [
+          "all_formats",
           "source",
           "directory",
           "actor",
@@ -5207,6 +5211,9 @@
         "properties": {
           "actor": {
             "type": "string"
+          },
+          "all_formats": {
+            "type": "boolean"
           },
           "assistant_name": {
             "type": [
@@ -6683,6 +6690,7 @@
           "updateonce",
           "readonce",
           "importpdf",
+          "importdocs",
           "trash"
         ]
       },

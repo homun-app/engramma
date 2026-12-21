@@ -517,6 +517,9 @@ pub fn part_of_title(note: &Note) -> Option<String> {
 #[must_use]
 pub fn short_mime_label(mime: &str) -> &'static str {
     match mime {
+        "text/plain" => "txt",
+        "text/markdown" => "md",
+        "text/csv" => "csv",
         "application/pdf" => "pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",

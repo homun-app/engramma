@@ -7,6 +7,8 @@ use utoipa::ToSchema;
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FolderBody {
+    #[serde(default)]
+    pub all_formats: bool,
     pub action: String,
     pub directory: Option<String>,
     pub source: Option<String>,
@@ -29,6 +31,7 @@ pub struct FolderOut {
 }
 #[derive(Serialize, ToSchema)]
 pub struct FolderLinkOut {
+    pub all_formats: bool,
     pub source: String,
     pub directory: String,
     pub assistant_name: Option<String>,

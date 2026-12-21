@@ -18,6 +18,7 @@
     reload:()=>Promise<void>;href:(id:string)=>string;
   }=$props();
   let dialog=$state<HTMLDialogElement>();
+  let allFormats=$state(true);
   let directory=$state(''), actor=$state(''), scope=$state('once');
   let preview=$state<Out['FolderOut']>(), result=$state<Out['FolderOut']>();
   let busy=$state(false), error=$state(''), removing=$state<Link>();
@@ -44,7 +45,7 @@
   function start(link?:Link,edit?:Link,project?:Link){
     projectLink=project;
     naming=edit;alias=edit?.assistant_name??'';
-    directory='';actor='';scope='once';preview=undefined;error='';removing=link;
+    allFormats=true;directory='';actor='';scope='once';preview=undefined;error='';removing=link;
     dialog?.showModal();
   }
   async function run(action:string,link?:Link,project_id?:string){
@@ -52,7 +53,7 @@
     busy=true;error='';result=undefined;removed=false;
     try{
       const answer=await api.send('POST',docsCellPath(cell,paths.documentFolder),
-        {action,project_id,directory,assistant_name:action==='name'||action==='link'?alias.trim():undefined,source:link?.source??null,actor:action==='link'?actor.trim():null,preview:link?.generation??preview?.preview??null},
+        {action,all_formats:link?.all_formats??allFormats,project_id,directory,assistant_name:action==='name'||action==='link'?alias.trim():undefined,source:link?.source??null,actor:action==='link'?actor.trim():null,preview:link?.generation??preview?.preview??null},
         {timeoutMs:UPLOAD_TIMEOUT_MS,unreachable:false});
       if(action==='choose'){if(answer.selected){directory=answer.selected;preview=undefined}return}
       if(action==='preview'){preview=answer;return}
@@ -115,7 +116,7 @@
     {#each folders as link (link.generation)}
       <div class="bar row">
         <div class="grow"><strong title={link.directory}>{link.directory.split('/').pop()}</strong>
-          <small>{link.actor==='user@app'?t('folders.owner'):link.actor+' · '+link.source} · {t('folders.onDemand')}</small>
+          <small>{link.actor==='user@app'?t('folders.owner'):link.actor+' · '+link.source} · {link.all_formats?t('folders.all'):t('folders.pdfOnly')} · {t('folders.onDemand')}</small>
         </div>
         <button class="button-quiet" disabled={busy} onclick={()=>chooseProject(link)}>{t('folders.projects')}{link.project_ids?.length?' · '+link.project_ids.length:''}</button>
         <button class="button-quiet" disabled={busy} onclick={()=>start(undefined,link)}>{t('folders.assistantName')}{link.assistant_name?' · '+link.assistant_name:''}</button>
@@ -177,7 +178,7 @@
         {:else}
           {#if !error}<p>{t('folders.noProject')}</p>{/if}
         {/each}
-        {#each projectLink.project_ids.filter(id=>!projects.some(n=>n.id===id)) as id}
+        {#each projectLink.project_ids.filter(id=>!projects.some(n=>n.id===id)) as id (id)}
           <div class="bar row"><span class="grow">{t('folders.unavailable')} · …{id.slice(-8)}</span>
             <button class="button-quiet" onclick={()=>run('detach',projectLink,id)}>{t('folders.detach')}</button>
           </div>
@@ -206,6 +207,13 @@
       <input bind:value={directory} disabled={busy} oninput={()=>preview=undefined} placeholder="/Users/…/Acquisti" />
     </label>
     {#if picker}<button class="button-quiet" disabled={busy} onclick={()=>run('choose')}>{t('folders.choose')}</button>{/if}
+    <label class="field">{t('folders.formats')}
+      <select bind:value={allFormats} disabled={busy} onchange={()=>preview=undefined}>
+        <option value={true}>{t('folders.all')}</option>
+        <option value={false}>{t('folders.pdfOnly')}</option>
+      </select>
+    </label>
+    {#if allFormats}<small>PDF · Word (.docx) · Excel (.xlsx) · PowerPoint (.pptx) · HTML · TXT · Markdown (.md, .markdown) · CSV</small>{/if}
     <p>{t('folders.scope')}</p>
     {#if preview}
       <details><summary>{t('folders.found',{n:preview.files.length,skipped:preview.skipped})}</summary>

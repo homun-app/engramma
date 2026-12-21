@@ -42,27 +42,7 @@
     return () => controller.abort();
   });
 
-  // Group by exact copy, even when titles or folder names are identical.
-  function group(list: List) {
-    const labels = new Map(list.folders.map(f =>
-      [f.source, f.assistant_name || f.directory.split('/').pop() || list.cell]));
-    const counts = new Map<string, number>();
-    for (const label of labels.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
-    for (const f of list.folders) {
-      const label = labels.get(f.source)!;
-      if (counts.get(label)! > 1) labels.set(f.source, label+' …'+f.generation.slice(-6));
-    }
-    const names = new Map<string, Set<string>>();
-    const empty = new Map(labels);
-    for (const v of list.versions) {
-      const label = labels.get(v.source);
-      if (!label) continue;
-      empty.delete(v.source);
-      if (!names.has(v.document)) names.set(v.document, new Set());
-      names.get(v.document)!.add(label);
-    }
-    return { names, empty: [...empty.values()].join(' · ') };
-  }
+  import { projectOrigins } from '../lib/folderVersions';
 </script>
 
 <svelte:window onfocus={() => refresh++}/>
@@ -85,7 +65,7 @@
       <p role="status">{t('project.results',{n:lists.reduce((n,list)=>n+list.documents.length,0),query})}</p>
     {/if}
     {#each lists as list (list.cell)}
-      {@const sources = group(list)}
+      {@const sources = projectOrigins(list)}
       {#each list.documents as doc (doc.id)}
         <a class="source" href={documentAddress(doc.id,{cell:list.cell,project,page:doc.match_page,passage:doc.match_passage})} onclick={navigate}>
           <strong dir="auto">{doc.title}</strong>

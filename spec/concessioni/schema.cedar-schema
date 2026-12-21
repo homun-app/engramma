@@ -57,6 +57,7 @@ namespace Engramma {
     };
     action aggiungi appliesTo { principal: [Agent], resource: [Cell], context: Context, };
     action aggiorna appliesTo { principal: [Agent], resource: [Cell], context: Context, };
+    action importadocumenti appliesTo { principal: [Agent], resource: [Cell], context: Context, };
     action importapdf appliesTo { principal: [Agent], resource: [Cell], context: Context, };
     action leggiuna appliesTo { principal: [Agent], resource: [Cell], context: Context, };
     action cestina appliesTo { principal: [Agent], resource: [Cell], context: Context, };

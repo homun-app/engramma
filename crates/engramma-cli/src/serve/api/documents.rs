@@ -97,7 +97,7 @@ pub(super) struct DocumentSummaryOut {
     pub full_title: Option<String>,
     pub source: String,
     pub mime: String,
-    /// Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`.
+    /// Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, `txt`, `md`, `csv`, or `file`.
     pub kind: &'static str,
     pub hash: String,
     pub size: u64,
@@ -1438,6 +1438,10 @@ fn download_filename(source: &str, title: &str, mime: &str) -> String {
         safe = trimmed.to_string();
     }
     let ext = match short_mime_label(mime) {
+        "txt" => Some(".txt"),
+        "md" if safe.to_ascii_lowercase().ends_with(".markdown") => None,
+        "md" => Some(".md"),
+        "csv" => Some(".csv"),
         "pdf" => Some(".pdf"),
         "docx" => Some(".docx"),
         "pptx" => Some(".pptx"),
@@ -1721,7 +1725,7 @@ async fn ocr_asset(
 
 #[utoipa::path(
     post,path="/api/v1/cells/{cell}/documents/folders",operation_id="document_folder",
-    summary="Preview, import, refresh or unlink a local PDF folder",
+    summary="Preview, import, refresh or unlink a local document folder",
     params(("cell"=String,Path,description=THE_CELL)),request_body=FolderBody,
     responses(
         (status=OK,description="Local folder result.",body=FolderOut),

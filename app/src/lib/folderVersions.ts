@@ -58,3 +58,25 @@ export function copyIndex(rows: Version[], folders: Link[]) {
 export function remaining(copy: Copy, excluding?: string) {
   return [...copy.origins.values()].filter(o => o.link && o.link.source !== excluding).map(o => o.name);
 }
+
+// Group by exact copy, even when titles or folder names are identical.
+export function projectOrigins(list: components['schemas']['DocumentsOut']) {
+  const labels = new Map(list.folders.map(f =>
+    [f.source, f.assistant_name || f.directory.split('/').pop() || list.cell]));
+  const counts = new Map<string, number>();
+  for (const label of labels.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+  for (const f of list.folders) {
+    const label = labels.get(f.source)!;
+    if (counts.get(label)! > 1) labels.set(f.source, label+' …'+f.generation.slice(-6));
+  }
+  const names = new Map<string, Set<string>>();
+  const empty = new Map(labels);
+  for (const v of list.versions) {
+    const label = labels.get(v.source);
+    if (!label) continue;
+    empty.delete(v.source);
+    if (!names.has(v.document)) names.set(v.document, new Set());
+    names.get(v.document)!.add(label);
+  }
+  return { names, empty: [...empty.values()].join(' · ') };
+}

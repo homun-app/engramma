@@ -24,7 +24,7 @@
     noProposals:'access.noProposals', noDirect:'access.noDirect', noSource:'access.noSource',
     read:'profile.read', propose:'profile.propose', write:'profile.write', delete:'profile.delete',
     readonce:'profile.readonce', add:'access.add', update:'access.update', trash:'access.trash',
-    importpdf:'access.importpdf', pdfonce:'access.pdfonce', createcell:'profile.createcell',
+    importdocs:'access.importdocs', doconce:'access.doconce', importpdf:'access.importpdf', pdfonce:'access.pdfonce', createcell:'profile.createcell',
     proposeonce:'access.proposeonce', addonce:'access.addonce', updateonce:'access.updateonce',
     spent:'access.spent', off:'access.off', auto:'access.auto', confirm:'access.confirm',
     blocked:'access.blocked', unknown:'access.unknown', current:'access.current',

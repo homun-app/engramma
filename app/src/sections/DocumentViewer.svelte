@@ -352,7 +352,7 @@
     const request = requests.begin('origins');
     originError = false;
     try {
-      const out = await api.get(docsCellPath(cell, paths.documents), {signal:request.signal, unreachable:false});
+      const out = await api.get(withQuery(docsCellPath(cell, paths.documents), {project_id:project}), {signal:request.signal, unreachable:false});
       if (!request.signal.aborted) origins = out;
     } catch {
       if (!request.signal.aborted) {
@@ -379,7 +379,7 @@
       });
       if (request.signal.aborted) return;
       detail = out;
-      if (out.document.kind === 'pdf') void loadOrigins();
+      void loadOrigins();
       opened.name = out.document.title;
       if (!preserveSelection) {
         applyQuerySelection(out);

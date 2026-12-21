@@ -24,6 +24,7 @@ def archive():
         home = Path(d).resolve()
         env = {
             "HOME": str(home),
+            "TMPDIR": str(home),
             "PATH": "/usr/bin:/bin",
             "ENGRAMMA_NO_UPDATE_CHECK": "1",
         }
@@ -574,3 +575,69 @@ with archive():
         assert "error" in reader.call("search", list_documents=True, cell="docs", folder_id=b)
         assert "error" in reader.call("search", query="Larice", cell="docs", folder_id=b)
     print("Catalogo per cartella, copia condivisa, scollegamento, nuovo collegamento e revoca OK")
+
+def office_examples(folder):
+    """Minimal OOXML packages for the isolated document readers."""
+    import zipfile
+    def package(name, entries):
+        with zipfile.ZipFile(folder / name, "w") as archive:
+            for path, data in entries.items():
+                archive.writestr(path, data)
+
+    ns = "http://schemas.openxmlformats.org"
+    package("Lettera.docx", {
+        "word/document.xml": f'<w:document xmlns:w="{ns}/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Girasole estivo</w:t></w:r></w:p></w:body></w:document>'
+    })
+    package("Piano.pptx", {
+        "ppt/presentation.xml": f'<p:presentation xmlns:p="{ns}/presentationml/2006/main" xmlns:r="{ns}/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels": f'<Relationships xmlns="{ns}/package/2006/relationships"><Relationship Id="rId1" Type="{ns}/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml": f'<p:sld xmlns:p="{ns}/presentationml/2006/main" xmlns:a="{ns}/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Rondine migratrice</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+    })
+    package("Budget.xlsx", {
+        "[Content_Types].xml": f'<Types xmlns="{ns}/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{ns}/package/2006/relationships"><Relationship Id="rId1" Type="{ns}/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook xmlns="{ns}/spreadsheetml/2006/main" xmlns:r="{ns}/officeDocument/2006/relationships"><sheets><sheet name="Orto" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{ns}/package/2006/relationships"><Relationship Id="rId1" Type="{ns}/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{ns}/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Lavanda viola</t></is></c></row></sheetData></worksheet>',
+    })
+
+
+# The folder and the tool must both explicitly allow non-PDF imports.
+with archive():
+    folder = home / "Formati"
+    folder.mkdir()
+    office_examples(folder)
+    (folder/"firma.pdf").write_bytes(pdf)
+    sender = args("formati", "docs") + ["--import-source", "formati"]
+    for name, body in [("Piano.md", "# Vela\nLibeccio"), ("Costi.csv", "nome;prezzo\nVela;12,50"), ("note.txt", "Brezza"), ("sito.html", "<html><body><p>Maestrale</p></body></html>"), ("altro.exe", "rifiutare")]:
+        (folder / name).write_text(body, encoding="utf-8")
+
+    def profile(mode):
+        cli("grants", "profile", "consultation", "--tool", "formati", "--on", "docs", "--except", "docs=" + mode, "--apply")
+
+    def upload(writer, name):
+        return writer.call("import", cell="docs", request_id=name.replace(".", "-"),
+                           input={"kind": "local_file", "source_id": "formati", "relative_path": name})
+
+    allow = ["local-source", "allow", "formati", "formati", "docs", str(folder), "--approve-indexing"]
+    profile("importdocs")
+    cli(*allow)
+    with client(sender) as writer:
+        assert "error" in upload(writer, "Piano.md")
+    cli("local-source", "revoke", "formati")
+    cli(*allow, "--all-formats")
+    profile("importpdf")
+    with client(sender) as writer:
+        assert "error" in upload(writer, "Piano.md")
+        profile("importdocs")
+        for name in ("Piano.md", "Costi.csv", "note.txt", "sito.html","Lettera.docx","Piano.pptx","Budget.xlsx","firma.pdf"):
+            result = upload(writer, name)
+            assert isinstance(result,str) and json.loads(result)["document_id"], (name,result)
+            assert upload(writer, name) == result
+        assert "error" in upload(writer, "altro.exe")
+        for term in ("Libeccio", "Brezza", "Vela", "Maestrale", "Girasole", "Rondine", "Lavanda", "Larice"):
+            assert writer.found(term), term
+        profile("consultation")
+        assert "error" in upload(writer, "Piano.md")
+        assert writer.found("Libeccio")
+    print("PASS importdocs, PDF-only source/profile, replay, revocation")

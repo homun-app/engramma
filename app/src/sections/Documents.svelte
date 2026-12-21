@@ -313,7 +313,7 @@
         class="file-input"
         type="file"
         multiple
-        accept=".pdf,.docx,.pptx,.xlsx,.html,.htm,.xhtml"
+        accept=".pdf,.docx,.pptx,.xlsx,.html,.htm,.xhtml,.txt,.md,.markdown,.csv"
         bind:this={fileInput}
         onchange={onFilePick}
       />

@@ -767,7 +767,7 @@ fn mime_detection_works_without_extension_and_rejects_unsupported() {
     // Plain text file -> Unsupported
     let txt = dir.path().join("notes.txt");
     fs::write(&txt, b"Just plain text, not HTML.").expect(/* t */ "write");
-    assert!(matches!(detect_mime(&txt), Err(ReadError::Unsupported(_))));
+    assert_eq!(detect_mime(&txt).ok(), Some("text/plain"));
 
     // Generic non-Office ZIP -> Unsupported
     let plain_zip = dir.path().join("archive.zip");
@@ -1082,4 +1082,63 @@ fn pdf_small_picture_and_central_text_are_not_ocr_candidates() {
     let doc = read(&path, MIME_PDF).unwrap();
     assert_eq!(doc.page_kinds[1], engramma_docs::PageKind::Graphic);
     assert_eq!(doc.page_kinds[3], engramma_docs::PageKind::Digital);
+}
+
+#[test]
+fn text_formats_keep_locators_and_reject_binary() {
+    let dir = temp_dir();
+    for (name, input, reader, locator, sample) in [
+        (
+            "Appunti.TXT",
+            "\u{feff}Città\r\n\r\nNovità",
+            "txt@1",
+            "line 3",
+            "Novità",
+        ),
+        (
+            "Piano.md",
+            "# Bilancio\nRisorse",
+            "markdown@1",
+            "line 2",
+            "Risorse",
+        ),
+        (
+            "Piano.markdown",
+            "# Titolo\nCosti",
+            "markdown@1",
+            "line 2",
+            "Costi",
+        ),
+        (
+            "Prezzi.csv",
+            "voce;prezzo\n\"Tè; verde\";1,30",
+            "csv@1",
+            "record 2",
+            "Tè; verde",
+        ),
+        (
+            "Note.csv",
+            "id,note\n1,\"uno, due\nrighe\"\n2,tre",
+            "csv@1",
+            "record 3",
+            "tre",
+        ),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, input).expect(/* test */ "write");
+        let doc = read(&path, "auto").expect(/* test */ "read");
+        assert_eq!(doc.reader, reader);
+        let last = doc.blocks.last().expect(/* test */ "block");
+        assert_eq!(last.anchor.locator.as_deref(), Some(locator));
+        assert!(last.text.contains(sample));
+        if name == "Piano.md" {
+            assert_eq!(last.section.as_deref(), Some("Bilancio"));
+        }
+        assert!(!chunk(&doc, 500).is_empty());
+    }
+    let path = dir.path().join("bad.txt");
+    for data in [b"abc\0binary".as_slice(), b"broken\xff", b"   "] {
+        fs::write(&path, data).expect(/* test */ "write");
+        assert!(read(&path, "auto").is_err());
+    }
 }

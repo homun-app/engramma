@@ -1246,7 +1246,9 @@ export type GrantsEvent =
 
 **Ordine delle azioni.** `of`, `list` e gli eventi seguono tutti
 `Action::ALL`. L’ordine è `read`, `propose`, `write`, `delete`, `share`,
-`manage`, `add`, `update`, `importpdf`, `readonce`, `trash`, `createcell`.
+`manage`, `add`, `update`, `importpdf`, `readonce`, `trash`, `createcell`, `importdocs`.
+Il profilo locale per i documenti misti richiede `read`, `importpdf`,
+`importdocs` e una sorgente esplicitamente autorizzata per tutti i formati.
 Il proprietario le ha tutte. La disponibilità degli strumenti MCP dipende
 anche dalla modalità di avvio e dai vincoli della cella.
 

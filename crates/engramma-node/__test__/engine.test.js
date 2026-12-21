@@ -2129,7 +2129,7 @@ test('engine.grants: the concessions round trip — of, explain, concede, restri
     // the owner never asks; the errors of use
     assert.deepEqual(await e.grants.of('homun:user', 'mem'), [
       'read', 'propose', 'write', 'delete', 'share', 'manage',
-      'add', 'update', 'importpdf', 'readonce', 'trash', 'createcell',
+      'add', 'update', 'importpdf', 'readonce', 'trash', 'createcell', 'importdocs',
     ]);
     await assert.rejects(
       () => e.grants.concede({ tool: 'my-tool', on: 'mem', actions: ['manage'] }),

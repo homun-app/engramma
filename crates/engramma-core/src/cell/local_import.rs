@@ -49,8 +49,9 @@ impl Cell {
                 .strip_prefix("mcp:")
                 .is_some_and(|s| s != "user" && crate::grants::is_label(s))
             || doc.note_type != crate::format::NoteType::Document
-            || parse_blob_meta(doc)
-                .is_none_or(|b| b.hash != input.hash || b.mime != "application/pdf")
+            || parse_blob_meta(doc).is_none_or(|b| {
+                b.hash != input.hash || crate::docs::short_mime_label(&b.mime) == "file"
+            })
             || notes.iter().any(|n| {
                 n.status != crate::Status::Quarantined
                     || n.confidence != crate::Confidence::External

@@ -22,6 +22,7 @@ zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # HTML reader-mode extraction + panic-free Markdown serialization (MIT, pure
 # Rust, edition 2024; re-exports `dom_query` with the `markdown` feature).
 dom_smoothie = "0.20"
+csv = "1.4"
 
 [dev-dependencies]
 serde_json.workspace = true

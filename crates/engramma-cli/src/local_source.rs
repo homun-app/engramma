@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Local owner commands and the stdio PDF adapter. The MCP client supplies
+//! Local owner commands and the stdio document adapter. The MCP client supplies
 //! neither the directory nor the actor. Source changes share the grants gate.
 use crate::{
     docs::{ReadLimits, ingest},
@@ -28,11 +28,14 @@ pub enum Action {
         actor: String,
         cell: String,
         directory: PathBuf,
-        /// Preapprove indexing of new external PDFs from this folder by this tool.
+        /// Include Word, Excel, PowerPoint, HTML, TXT, Markdown and CSV. Requires the importdocs profile.
+        #[arg(long)]
+        all_formats: bool,
+        /// Preapprove indexing of new external documents from this folder by this tool.
         /// Required. The assistant itself cannot confirm or edit any note.
         #[arg(long, required = true)]
         approve_indexing: bool,
-        /// Allow a single attempt on this direct PDF. A saved receipt remains readable.
+        /// Allow a single attempt on this direct file. A saved receipt remains readable.
         #[arg(long)]
         once: Option<String>,
         /// Legacy scripts can still request an expiry. Otherwise valid until revoked.
@@ -47,6 +50,8 @@ pub enum Action {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Source {
+    #[serde(default)]
+    all_formats: bool,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     projects: engramma_mcp::local::ProjectLinks,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,13 +109,14 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
             directory,
             ttl,
             once,
+            all_formats,
             approve_indexing,
         } => {
             let path = config(root, id)?;
             if actor == "user"
                 || !grants::is_label(actor)
                 || *ttl == Some(0)
-                || once.as_ref().is_some_and(|f| !valid_name(f))
+                || once.as_ref().is_some_and(|f| !valid_name(f, *all_formats))
                 || !grants::is_cell_name(cell)
             {
                 return Err(CliError::usage("invalid permission"));
@@ -135,6 +141,7 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                         .tool_of(&actor, now())
                         .ok_or_else(|| CliError::usage("link the tool first"))?;
                     let source = Source {
+                        all_formats: *all_formats,
                         projects: Default::default(),
                         assistant_name: None,
                         once: once.clone(),
@@ -209,13 +216,14 @@ fn storage(e: std::io::Error) -> &'static str {
         FAILED
     }
 }
-fn valid_name(name: &str) -> bool {
+fn valid_name(name: &str, all_formats: bool) -> bool {
     !name.starts_with('.')
         && name.len() <= 255
         && name.trim() == name
         && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
-        && name.to_ascii_lowercase().ends_with(".pdf")
+        && engramma_docs::file_mime(Path::new(name))
+            .is_some_and(|m| all_formats || m == engramma_docs::MIME_PDF)
 }
 
 // A label and its key can be reused after disconnect. A new profile must
@@ -234,6 +242,10 @@ fn permitted(policy: &Policy, s: &Source) -> bool {
             .set()
             .tool_of(&s.actor, t)
             .is_some_and(|b| b.tool == s.tool)
+        && (!s.all_formats
+            || policy
+                .judge_cached(&s.actor, &s.cell, grants::Action::Importadocumenti, t)
+                .is_ok_and(|v| v.permits()))
         && [grants::Action::Leggi, grants::Action::Importapdf]
             .iter()
             .all(|a| {
@@ -384,7 +396,6 @@ impl Adapter {
                 .request_id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-            || !valid_name(name)
         {
             return Err(DENIED);
         }
@@ -403,7 +414,8 @@ impl Adapter {
             Ok(s)
         };
         let mut source = load()?;
-        if source.once.as_ref().is_some_and(|f| f != name) {
+        if !valid_name(name, source.all_formats) || source.once.as_ref().is_some_and(|f| f != name)
+        {
             return Err(DENIED);
         }
         if cell.meta().map_err(|_| DENIED)?.get("cell_id") != Some(&source.cell_id) {
@@ -488,7 +500,7 @@ impl Adapter {
         }
         let (hash, size) = blobs::hash_file(tmp.path()).map_err(|_| FAILED)?;
         let blob = blobs::BlobRef { hash, size };
-        let notes = ingest::prepare_local_pdf(tmp.path(), name, &blob, limits)
+        let notes = ingest::prepare_local_document(tmp.path(), name, &blob, limits)
             .map_err(|_| "reader_failed")?;
         let _reservation = ingest::reserve_blobs(&self.root).map_err(|_| FAILED)?;
         registry
@@ -535,7 +547,7 @@ impl Adapter {
     }
 }
 
-/// Check source authorisation without opening a PDF, reserving a use or
+/// Check source authorisation without opening a file, reserving a use or
 /// accessing the external directory. File availability is checked at import.
 pub(crate) fn availability(
     root: &Path,
@@ -559,7 +571,13 @@ pub(crate) fn availability(
     {
         return Some("blocked");
     }
-    Some(if s.once.is_some() {
+    Some(if s.all_formats {
+        if s.once.is_some() {
+            "doconce"
+        } else {
+            "importdocs"
+        }
+    } else if s.once.is_some() {
         "pdfonce"
     } else {
         "importpdf"
@@ -641,6 +659,7 @@ pub(crate) fn links(
         };
         if let Ok(s) = load_folder(root, id, cell_id) {
             links.push(FolderLinkOut {
+                all_formats: s.all_formats,
                 project_ids: identity
                     .as_ref()
                     .and_then(|id| s.projects.get(id))
@@ -791,6 +810,7 @@ pub(crate) fn folder(
             return Err(DENIED);
         }
         Source {
+            all_formats: body.all_formats,
             projects: Default::default(),
             assistant_name: if action == "link" {
                 assistant_name(body.assistant_name.as_deref().unwrap_or_default())?
@@ -823,7 +843,7 @@ pub(crate) fn folder(
     for entry in fs::read_dir(&s.directory).map_err(|_| DENIED)? {
         let entry = entry.map_err(storage)?;
         if let Ok(file) = entry.file_name().into_string()
-            && valid_name(&file)
+            && valid_name(&file, s.all_formats)
             && entry.file_type().map_err(storage)?.is_file()
             && entry
                 .metadata()
@@ -839,8 +859,15 @@ pub(crate) fn folder(
     }
     check()?;
     out.files.sort();
-    let identity = serde_json::to_vec(&(&s.cell_id, &s.directory, s.dev, s.ino, &out.files))
-        .map_err(|_| FAILED)?;
+    let identity = serde_json::to_vec(&(
+        &s.cell_id,
+        &s.directory,
+        s.dev,
+        s.ino,
+        s.all_formats,
+        &out.files,
+    ))
+    .map_err(|_| FAILED)?;
     out.preview = blake3::hash(&identity).to_hex().to_string();
     if action == "preview" {
         return Ok(out);

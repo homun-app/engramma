@@ -26,8 +26,8 @@ use engramma_core::format::yaml::YamlValue;
 use engramma_core::format::{At, Lang, Note, NoteType};
 use engramma_core::{Cell, CellKind, Confidence, RootCells, Status};
 use engramma_docs::{
-    Anchor, DEFAULT_MAX_TOKENS, MIME_DOCX, MIME_HTML, MIME_PDF, MIME_PPTX, MIME_XLSX, PassageDraft,
-    ReadDocument, ReadError, chunk_with,
+    Anchor, DEFAULT_MAX_TOKENS, MIME_CSV, MIME_DOCX, MIME_HTML, MIME_MD, MIME_PDF, MIME_PPTX,
+    MIME_TXT, MIME_XLSX, PassageDraft, ReadDocument, ReadError, chunk_with, file_mime,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -302,7 +302,9 @@ pub fn add_local_file(
         &source,
         &filename,
         "file",
-        "auto",
+        file_mime(Path::new(&filename))
+            .filter(|m| matches!(*m, MIME_TXT | MIME_MD | MIME_CSV))
+            .unwrap_or("auto"),
         is_html_ext,
         limits,
         count_tokens,
@@ -986,6 +988,9 @@ fn mime_for_reader(reader: &str) -> &'static str {
         "docx" => MIME_DOCX,
         "pptx" => MIME_PPTX,
         "xlsx" => MIME_XLSX,
+        "txt" => MIME_TXT,
+        "markdown" => MIME_MD,
+        "csv" => MIME_CSV,
         "html-reader" => MIME_HTML,
         _ => "application/octet-stream",
     }
@@ -1024,14 +1029,19 @@ pub(crate) fn reserve_blobs(root: &Path) -> Result<File, CliError> {
 }
 
 /// Prepare an isolated snapshot without making its bytes visible in the store.
-pub(crate) fn prepare_local_pdf(
+pub(crate) fn prepare_local_document(
     path: &Path,
     name: &str,
     blob: &blobs::BlobRef,
     limits: ReadLimits,
 ) -> Result<Vec<Note>, CliError> {
-    let doc = read_isolated(path, MIME_PDF, limits).map_err(read_error_to_cli)?;
-    if mime_for_reader(&doc.reader) != MIME_PDF {
+    let mime = file_mime(Path::new(name)).ok_or_else(|| CliError::usage("unsupported"))?;
+    let hint = match mime {
+        MIME_TXT | MIME_MD | MIME_CSV | MIME_HTML | MIME_PDF => mime,
+        _ => "auto",
+    };
+    let doc = read_isolated(path, hint, limits).map_err(read_error_to_cli)?;
+    if mime_for_reader(&doc.reader) != mime {
         return Err(CliError::usage("unsupported"));
     }
     let drafts = chunk_with(
@@ -1046,7 +1056,7 @@ pub(crate) fn prepare_local_pdf(
         full.as_deref(),
         &format!("file:{name}"),
         "file",
-        MIME_PDF,
+        mime,
         blob,
         &doc,
         &drafts,

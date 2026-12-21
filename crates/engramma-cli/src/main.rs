@@ -578,7 +578,7 @@ enum Command {
         #[command(subcommand)]
         action: OauthAction,
     },
-    /// Manage local PDF import permissions and inspect origins (owner only)
+    /// Manage local document import permissions and inspect origins (owner only)
     #[cfg(unix)]
     LocalSource {
         #[command(subcommand)]
@@ -589,7 +589,7 @@ enum Command {
         /// Private launch file from connect or agent-key (stdio only)
         #[arg(long, conflicts_with = "http")]
         agent_key: Option<PathBuf>,
-        /// Opt into PDF import from an owner-approved source (stdio only)
+        /// Opt into document import from an owner-approved source (stdio only)
         #[arg(long, requires="actor", conflicts_with_all=["http","write"])]
         import_source: Option<String>,
         /// Enable versioned note writes on a dedicated local stdio connection
@@ -783,7 +783,7 @@ enum GrantsAction {
         /// The cell (`--on`); every cell when left out
         #[arg(long)]
         on: Option<String>,
-        /// read, propose, add, update, importpdf, readonce, trash, createcell, write, delete (comma-separated)
+        /// read, propose, add, update, importpdf, importdocs, readonce, trash, createcell, write, delete (comma-separated)
         #[arg(long, value_delimiter = ',')]
         actions: Vec<String>,
         /// When it ends: YYYY-MM-DD, +30d, +12h or never (the default)
@@ -1018,7 +1018,7 @@ enum MailboxAction {
 
 #[derive(Subcommand)]
 enum DocsAction {
-    /// Add one or more document files (PDF, DOCX, PPTX, XLSX, HTML) or web URLs
+    /// Add one or more document files (PDF, DOCX, PPTX, XLSX, HTML, TXT, Markdown, CSV) or web URLs
     Add {
         /// File paths or HTTP(S) URLs to add
         #[arg(required = true)]

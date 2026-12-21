@@ -1922,12 +1922,11 @@ impl MemoryServer {
                 project.as_ref().map(|p| &p.3),
             )?;
             let state = states.get(&id);
-            if let Some((memory, project_id, folder, scope)) = project {
-                if !state.is_some_and(|s| s.folders.contains_key(folder))
-                    || self.active_project(memory, project_id, grant.as_ref())? != scope
-                {
-                    return Err(not_found());
-                }
+            if let Some((memory, project_id, folder, scope)) = project
+                && (!state.is_some_and(|s| s.folders.contains_key(folder))
+                    || self.active_project(memory, project_id, grant.as_ref())? != scope)
+            {
+                return Err(not_found());
             }
             if state.is_some() || note.note_type == NoteType::Passage {
                 annotate_copy(&mut resp, &id, note.display_title(), state);

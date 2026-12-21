@@ -139,6 +139,7 @@
               {/each}
               <option value="readonce">{t('profile.readonce')}</option>
               {#if current?.kinds[cell] === 'documents'}
+                <option value="importdocs">{t('profile.importdocs')}</option>
                 <option value="importpdf">{t('profile.importpdf')}</option>
               {:else if current?.kinds[cell] === 'memory'}
                 {#each actions as action (action)}

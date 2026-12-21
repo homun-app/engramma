@@ -174,7 +174,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview, import, refresh or unlink a local PDF folder */
+        /** Preview, import, refresh or unlink a local document folder */
         post: operations["document_folder"];
         delete?: never;
         options?: never;
@@ -1219,7 +1219,7 @@ export interface components {
             full_title?: string | null;
             hash: string;
             id: string;
-            /** @description Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, or `file`. */
+            /** @description Short format label: `pdf`, `docx`, `pptx`, `xlsx`, `html`, `txt`, `md`, `csv`, or `file`. */
             kind: string;
             match_excerpt?: string | null;
             /** Format: int32 */
@@ -1282,6 +1282,7 @@ export interface components {
         FolderBody: {
             action: string;
             actor?: string | null;
+            all_formats?: boolean;
             assistant_name?: string | null;
             directory?: string | null;
             preview?: string | null;
@@ -1290,6 +1291,7 @@ export interface components {
         };
         FolderLinkOut: {
             actor: string;
+            all_formats: boolean;
             assistant_name?: string | null;
             directory: string;
             generation: string;
@@ -1841,7 +1843,7 @@ export interface components {
             set: boolean;
         };
         /** @enum {string} */
-        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce" | "readonce" | "importpdf" | "trash";
+        Profile: "consultation" | "collaborative" | "autonomous" | "add" | "update" | "proposeonce" | "addonce" | "updateonce" | "readonce" | "importpdf" | "importdocs" | "trash";
         ProfileRequest: {
             all_future: boolean;
             exceptions: string[];

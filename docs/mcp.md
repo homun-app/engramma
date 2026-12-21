@@ -300,19 +300,49 @@ engramma --root "$ROOT" grants revoke --tool lettore --on fatture
 
 La prima revoca blocca nuovi import e recupero ricevute. La seconda toglie al lettore l'accesso alla cella. Nessuna delle due cancella la copia salvata o ritira dati già ricevuti. L'originale resta consultabile dalla persona nell'app. Le provenienze e le ricevute sono locali. Non fare affidamento sulla loro replica o ricostruzione dal registro.
 
-### Cartelle PDF nella beta.5 locale
+### Cartelle documentali nella beta.5 locale
+
+Nella finestra **Aggiungi cartella** scegli **Solo PDF** o **Tutti i formati supportati**.
+La seconda opzione comprende PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx),
+HTML (.html, .htm, .xhtml), testo (.txt), Markdown (.md, .markdown) e CSV.
+Per i tre nuovi formati usa UTF-8, anche con BOM. Per CSV usa colonne regolari
+separate da virgola, punto e virgola o tabulazione. Le citazioni indicano
+la riga di testo o il record CSV, contando la prima riga come record 1.
+Le cartelle già autorizzate rimangono limitate ai PDF. Per ampliare una cartella
+scollegala, verifica nuovamente l’elenco, ricollegala e riassociala al progetto.
+
+Per un assistente abbinato scegli nei permessi della cella documentale
+**Leggi e aggiungi tutti i formati supportati da una sorgente autorizzata**.
+Il profilo `importdocs` comprende `read`, `importpdf` e l’estensione `importdocs`.
+Il profilo `importpdf` da solo resta limitato alle sorgenti PDF. Leggere la cella
+significa poter consultare **tutte** le copie già salvate, di qualsiasi formato.
+Per limitare la lettura usa celle separate. Collegare un progetto non concede diritti.
+
+Esempio CLI per uno strumento già abbinato e una nuova sorgente. Controlla prima
+il piano perché il profilo sostituisce le concessioni dello strumento sulla cella.
+
+```sh
+engramma grants profile consultation --tool prova --on fatture --except fatture=importdocs
+engramma grants profile consultation --tool prova --on fatture --except fatture=importdocs --apply
+engramma local-source allow consegne prova fatture /percorso/consegne --approve-indexing --all-formats
+```
+
+Senza `--all-formats` la sorgente resta limitata ai PDF. Aggiungi per esempio
+`--once costi.csv` per un solo tentativo. L’avvio stdio con `--import-source`
+e la richiesta `memory_import` restano quelli descritti sopra.
+
 
 Nella sezione Documenti scegli una cella documentale esistente e **Aggiungi cartella**.
 Su macOS puoi usare il selettore locale. Su Unix puoi inserire un percorso assoluto.
-Verifica la lista prima di importare. Fino a 1.000 PDF diretti, ciascuno entro 20 MiB.
+Verifica la lista prima di importare. Fino a 1.000 file diretti, ciascuno entro 20 MiB.
 Una sottocartella o un link resta escluso. Una singola importazione non salva il
 permesso di riaprire la cartella. Con **Consenti sempre fino a revoca** puoi premere
-**Aggiorna** per rileggere i PDF presenti, nuovi e modificati. Nessun monitoraggio.
+**Aggiorna** per rileggere i file presenti, nuovi e modificati. Nessun monitoraggio.
 Ogni file ha una transazione separata. In caso di errore o interruzione controlla
 i risultati e la lista delle cartelle prima di riprovare.
 
 Per consentire anche a un agente di importare, inserisci l'identificativo MCP
-già autorizzato a lettura e importazione PDF. Usa il codice della sorgente mostrato
+già autorizzato a lettura e importazione dei formati scelti. Usa il codice della sorgente mostrato
 accanto all'agente per `--import-source` e `source_id`. L'agente può richiedere
 singoli file per nome. La selezione della cartella e l'aggiornamento in blocco
 spettano alla persona. **Scollega** interrompe il collegamento. I diritti di lettura
@@ -329,7 +359,7 @@ Lo stato considera anche le copie salvate una sola volta o scollegate. La vista
 Documenti evidenzia invece le divergenze tra le sole cartelle ancora collegate.
 Nessuno stato certifica il contenuto attuale del disco. Percorsi e storico
 delle acquisizioni sono locali. Non vengono inviati nelle citazioni.
-Per i PDF con provenienza locale registrata, anche le schede documento
+Per i documenti con provenienza locale registrata, anche le schede documento
 di `memory_search` e `memory_get` riportano la versione e la citazione.
 Anche per i passaggi importati direttamente con un riferimento esplicito
 alla copia, la citazione testuale termina con l’ID completo tra parentesi
@@ -685,7 +715,7 @@ Se `origins_incomplete` è vero, alcune origini della selezione non sono
 verificabili. Un elenco vuoto non prova l'assenza di copie salvate.
 
 Nel catalogo `folder_ids` indica i collegamenti verificati per la copia.
-Un PDF condiviso compare una volta in ogni cartella e una sola volta nel
+Un documento condiviso compare una volta in ogni cartella e una sola volta nel
 catalogo generale della cella. Per unire risultati usa `cell` e
 `document_id`. Dopo lo scollegamento il vecchio filtro restituisce zero
 risultati, anche se si autorizza di nuovo la stessa directory. Le altre
@@ -730,7 +760,7 @@ memoria aperta. Puoi scegliere più cartelle per lo stesso progetto o
 riutilizzare una cartella in più progetti. Per i nomi uguali controlla
 il suffisso dell’ID. **Rimuovi dal progetto** elimina solo l’associazione.
 **Scollega** interrompe il collegamento della cartella e ne rimuove anche
-le associazioni locali. I PDF salvati restano nella cella documentale.
+le associazioni locali. I documenti salvati restano nella cella documentale.
 
 La scelta è locale al dispositivo, salvata con il collegamento della
 cartella. Usa l’identità della cella e l’ID completo della nota. Non copia
@@ -800,7 +830,7 @@ copia una volta per cella, insieme alle cartelle di progetto che la
 forniscono. Le cartelle omonime hanno suffissi distinti. Seleziona un titolo
 per aprire la copia e **Torna al progetto** per rientrare nella nota.
 **Aggiorna fonti** rilegge l'elenco. Il lettore verifica il collegamento
-all'apertura del documento e alla richiesta del PDF originale.
+all'apertura del documento e alla richiesta del file originale.
 
 Una copia condivisa resta apribile dalla nota finché almeno una cartella
 collegata al progetto la fornisce. Dopo la rimozione dell'ultima origine

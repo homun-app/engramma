@@ -88,7 +88,8 @@ JSON: `{"root": "<path>"}`.
 registry); JSON: `{"ok": "<name>"}`.
 
 ### `docs add|list|show|fix|rename|forget`
-Manage PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), and HTML
+Manage PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), UTF-8 text
+(`.txt`), Markdown (`.md`, `.markdown`), CSV and HTML
 documents or web page snapshots inside a documents cell (default `--cell docs`,
 created automatically on first `add`). Files are always parsed inside an
 isolated child process (`nice 19`, 120 s timeout, 200 MiB and 2 000-page

@@ -14,7 +14,28 @@ mod html;
 mod ooxml;
 mod pdf;
 mod pptx;
+mod text;
 mod xlsx;
+pub const MIME_TXT: &str = "text/plain";
+pub const MIME_MD: &str = "text/markdown";
+pub const MIME_CSV: &str = "text/csv";
+
+/// Only these extensions can be selected by a local folder permission.
+pub fn file_mime(path: &Path) -> Option<&'static str> {
+    Some(
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "pdf" => MIME_PDF,
+            "docx" => MIME_DOCX,
+            "xlsx" => MIME_XLSX,
+            "pptx" => MIME_PPTX,
+            "html" | "htm" | "xhtml" => MIME_HTML,
+            "txt" => MIME_TXT,
+            "md" | "markdown" => MIME_MD,
+            "csv" => MIME_CSV,
+            _ => return None,
+        },
+    )
+}
 
 pub use chunk::{DEFAULT_MAX_TOKENS, PassageDraft, chunk, chunk_with, estimate_tokens};
 
@@ -176,7 +197,7 @@ pub enum ReadError {
 ///
 /// # Errors
 /// [`ReadError::Io`] if the file cannot be opened; [`ReadError::Unsupported`]
-/// when the format is not one of PDF, DOCX, PPTX, XLSX, or HTML.
+/// when the format is not one of PDF, DOCX, PPTX, XLSX, TXT, Markdown, CSV, or HTML.
 pub fn detect_mime(path: &Path) -> Result<&'static str, ReadError> {
     let mut file = File::open(path)?;
     let mut head = [0_u8; 4096];
@@ -205,6 +226,9 @@ pub fn detect_mime(path: &Path) -> Result<&'static str, ReadError> {
         ));
     }
 
+    if let Some(mime @ (MIME_TXT | MIME_MD | MIME_CSV)) = file_mime(path) {
+        return Ok(mime);
+    }
     // 3. HTML: magic markup prefix, or `.html`/`.htm`/`.xhtml` extension with
     //    non-binary text content.
     if looks_like_html(trimmed) {
@@ -263,6 +287,7 @@ pub fn read_with_limits(
     };
 
     let mut doc = match resolved {
+        MIME_TXT | MIME_MD | MIME_CSV => text::read(path, resolved)?,
         MIME_PDF => pdf::read(path, max_pages)?,
         MIME_DOCX => docx::read(path)?,
         MIME_PPTX => pptx::read(path, max_pages)?,
