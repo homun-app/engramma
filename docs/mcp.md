@@ -762,6 +762,37 @@ Non allargare automaticamente la ricerca. Per una copia condivisa
 `folder_ids` elenca solo le origini selezionate, mentre `linked_folders`
 continua a contare i collegamenti della copia sul dispositivo.
 
+### Cercare in tutte le fonti di un progetto
+
+Nella nota usa **Cerca in tutte le fonti del progetto**. Il lettore mostra
+una scheda per copia e cella. Se un passaggio corrisponde alla ricerca,
+vedi un estratto e puoi aprire quel passaggio. Per i risultati che
+corrispondono solo alla scheda del documento si apre la copia. **Tutte le
+fonti** ripristina l’elenco. **Aggiorna fonti** ripete la ricerca corrente.
+
+In MCP una chiamata a `memory_search` cerca nelle origini attuali del
+progetto in tutte le celle documentali esposte con lettura ordinaria.
+Usa l’ID completo della nota attiva e ometti `cell` e `folder_id`.
+
+```json
+{"project_cell":"default","project_id":"01MA597CQT3WDCQ6YYF9H8SDJK","query":"garanzia","limit":10}
+```
+
+La ricerca testuale locale considera fino a 50 risultati per cella prima
+di raggruppare le copie. Mantiene i passaggi distinti, evitando di ripetere
+lo stesso passaggio per più origini o di aggiungere il riepilogo quando
+c’è già un passaggio della copia. MCP combina i risultati per punteggio
+e applica un solo limite finale da 1 a 50, di norma 10. Gli indici e
+i punteggi restano locali alle singole celle. Per riaprire una copia usa
+`cell`, `document_id` come `id`, uno degli identificatori di `folder_ids`
+come `folder_id` e gli stessi riferimenti del progetto con `memory_get`.
+
+Con `sources_status: "linked"` e risultati vuoti nessun testo ha trovato
+corrispondenza. Con `sources_status: "unavailable"` non ci sono copie
+verificabili e leggibili dal progetto. Un accesso revocato alla memoria
+rende la richiesta non valida. Se le origini cambiano durante la ricerca
+riprova nel progetto, senza passare alla ricerca generale.
+
 ### Aprire una fonte dalla nota di progetto
 
 Apri la nota attiva di tipo Progetto. **Fonti del progetto** mostra ogni
