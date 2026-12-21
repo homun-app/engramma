@@ -876,10 +876,10 @@
   </header>
 
   {#if originError}<p role="status">{t('folders.unavailable')}</p>{/if}
-  {#if origins && !selecting && !reviewing}
+  {#if origins && !selecting && !reviewing && !(project && (editingPassageId || renamingTitle || drafts.length))}
     {#key cell + '/' + id}
       <PdfFolders {copies} viewer={id} picker={false} {cell} folders={origins.folders ?? []} versions={origins.versions ?? []}
-        reload={loadOrigins} href={other=>documentAddress(other,{cell:query.cell,project})}/>
+        reload={project ? () => readDocument(true) : loadOrigins} href={other=>documentAddress(other,{cell:query.cell,project})}/>
     {/key}
   {/if}
 

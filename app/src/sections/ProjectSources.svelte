@@ -35,15 +35,26 @@
     return () => controller.abort();
   });
 
-  function names(list: List, id?: string) {
-    const sources = new Set(list.versions.filter(v => v.document === id).map(v => v.source));
-    const populated = new Set(list.versions.map(v => v.source));
-    return list.folders.filter(f => id ? sources.has(f.source) : !populated.has(f.source))
-      .map(f => {
-        const name = f.assistant_name || f.directory.split('/').pop();
-        const duplicate = list.folders.filter(other => (other.assistant_name || other.directory.split('/').pop()) === name).length > 1;
-        return duplicate ? name+' …'+f.generation.slice(-6) : name;
-      }).join(' · ');
+  // Group by exact copy, even when titles or folder names are identical.
+  function group(list: List) {
+    const labels = new Map(list.folders.map(f =>
+      [f.source, f.assistant_name || f.directory.split('/').pop() || list.cell]));
+    const counts = new Map<string, number>();
+    for (const label of labels.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+    for (const f of list.folders) {
+      const label = labels.get(f.source)!;
+      if (counts.get(label)! > 1) labels.set(f.source, label+' …'+f.generation.slice(-6));
+    }
+    const names = new Map<string, Set<string>>();
+    const empty = new Map(labels);
+    for (const v of list.versions) {
+      const label = labels.get(v.source);
+      if (!label) continue;
+      empty.delete(v.source);
+      if (!names.has(v.document)) names.set(v.document, new Set());
+      names.get(v.document)!.add(label);
+    }
+    return { names, empty: [...empty.values()].join(' · ') };
   }
 </script>
 
@@ -58,13 +69,14 @@
     {#if failed}<p role="alert">{t('project.failed')}</p>{/if}
     {#if !failed && !lists.length}<p>{t('project.empty')}</p>{/if}
     {#each lists as list (list.cell)}
+      {@const sources = group(list)}
       {#each list.documents as doc (doc.id)}
         <a class="source" href={documentAddress(doc.id,{cell:list.cell,project})} onclick={navigate}>
           <strong dir="auto">{doc.title}</strong>
-          <small>{names(list,doc.id)} · {list.cell} · …{doc.id.slice(-8)}</small>
+          <small>{[...(sources.names.get(doc.id) ?? [])].join(' · ')} · {list.cell} · …{doc.id.slice(-8)}</small>
         </a>
       {/each}
-      {#if names(list)}<p>{names(list)} · {t('project.emptyFolder')}</p>{/if}
+      {#if sources.empty}<p>{sources.empty} · {t('project.emptyFolder')}</p>{/if}
     {/each}
   {/if}
   <a href="/documents" onclick={navigate}>{t('project.manage')}</a>
