@@ -722,6 +722,52 @@ Dopo lo scollegamento una copia condivisa resta reperibile attraverso
 l'altra cartella con la stessa citazione. Dopo l'ultimo scollegamento resta
 consultabile tramite la ricerca generale se si possiedono ancora i permessi.
 
+### Collegare una cartella a un progetto
+
+In **Documenti** scegli **Progetti** accanto a una cartella già collegata.
+Premi **Collega al progetto** sulla nota attiva di tipo Progetto nella
+memoria aperta. Puoi scegliere più cartelle per lo stesso progetto o
+riutilizzare una cartella in più progetti. Per i nomi uguali controlla
+il suffisso dell’ID. **Rimuovi dal progetto** elimina solo l’associazione.
+**Scollega** interrompe il collegamento della cartella e ne rimuove anche
+le associazioni locali. I PDF salvati restano nella cella documentale.
+
+La scelta è locale al dispositivo, salvata con il collegamento della
+cartella. Usa l’identità della cella e l’ID completo della nota. Non copia
+testi, non scrive nella nota, non crea archi nel grafo e non assegna diritti.
+Un progetto non più attivo non consente di consultare le sue fonti.
+È possibile rimuovere dalla cartella anche un riferimento non disponibile.
+
+Su MCP stdio esponi entrambe le celle con lettura ordinaria. Cerca la nota
+nella memoria e verifica che sia di tipo `project`. Per vedere le cartelle
+scelte dalla persona chiama `memory_search` con i riferimenti effettivi,
+per esempio
+
+```json
+{"list_folders":true,"project_cell":"default","project_id":"01MA597CQT3WDCQ6YYF9H8SDJK"}
+```
+
+Per sfogliare i documenti o cercare nella cartella scelta mantieni i due
+campi di progetto e aggiungi la coppia restituita `cell` e `folder_id`.
+
+```json
+{"project_cell":"default","project_id":"01MA597CQT3WDCQ6YYF9H8SDJK","cell":"docs","folder_id":"9cccf2e20be40a12dc40820964f32121","query":"garanzia"}
+```
+
+Per l’elenco sostituisci `query` con `"list_documents":true`.
+Se il progetto non è accessibile, la richiesta fallisce. Se manca la
+lettura dei documenti, le relative cartelle sono escluse dal catalogo.
+Un elenco vuoto indica che non ci sono fonti verificabili e accessibili.
+Non allargare automaticamente la ricerca. Per una copia condivisa
+`folder_ids` elenca solo le origini selezionate, mentre `linked_folders`
+continua a contare i collegamenti della copia sul dispositivo.
+
+La ricerca ordinaria nella memoria continua a cercare solo nella cella
+indicata. La lettura diretta con `memory_get` resta soggetta ai permessi
+della cella del documento. Prima di riutilizzare una citazione come fonte
+del progetto verifica nuovamente la presenza della copia nel relativo
+elenco. Rimuovere il legame non revoca la lettura diretta.
+
 ### Quando mostrare la citazione
 
 Ogni risultato di `memory_search` indica la cella in `cell` e distingue i
