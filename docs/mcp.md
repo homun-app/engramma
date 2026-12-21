@@ -651,7 +651,12 @@ consultazione con testo di ricerca, espansione del grafo o data storica.
 Con `memory_search` chiedi prima le cartelle collegate che hanno almeno
 una copia attiva verificata. Per ogni voce di `folders` trovi la cella,
 un identificatore opaco, il numero di copie distinte, un titolo di esempio
-e il nome facoltativo `assistant_name`.
+e il nome facoltativo `assistant_name`. Il titolo può essere identico
+in cartelle diverse. Non usarlo come chiave.
+
+```json
+{"list_folders":true}
+```
 
 In **Documenti**, scegli **Nome per gli assistenti** sulla cartella collegata
 oppure compila il campo quando la colleghi. Ad esempio, puoi usare
