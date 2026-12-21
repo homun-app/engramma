@@ -504,3 +504,59 @@ with archive():
             data = json.loads(reader.call("get", cell="fatture", id=h["note"]["id"]))
             assert data["linked_folders"] == 0 and data["citation"] == h["citation"]
     print("A-B-A, ripetizioni e citazione", cli("--cell", "fatture", "verify").strip())
+
+# Folder catalog on a live reader. Reusing the source label must not revive
+# the saved folder id, even when the new folder has the same path.
+with archive():
+    sender = args("mittente", "docs")
+    cli("grants", "concede", "--tool", "mittente", "--on", "docs", "--actions", "importpdf")
+
+    def connect(source, files):
+        directory = home / source
+        directory.mkdir(exist_ok=True)
+        cli("local-source", "allow", source, "mittente", "docs", str(directory), "--approve-indexing")
+        with client(sender + ["--import-source", source]) as writer:
+            for name, data in files:
+                (directory / name).write_bytes(data)
+                result = writer.call(
+                    "import", cell="docs", request_id=source + "-" + name.replace(".", "-"),
+                    input={"kind": "local_file", "source_id": source, "relative_path": name},
+                )
+                assert json.loads(result)["document_id"]
+
+    connect("internaa", [("Comune.pdf", pdf), ("Alias.pdf", pdf), ("Solo.pdf", pdf + b"\n% extra\n")])
+    connect("internab", [("Comune.pdf", pdf)])
+    with client(args("lettore", "docs")) as reader:
+        def browse(**params):
+            result = reader.call("search", **params)
+            assert "internaa" not in result and "internab" not in result
+            return json.loads(result)
+
+        def filtered(key):
+            return browse(list_documents=True, cell="docs", folder_id=key)
+
+        first = browse(list_folders=True, limit=1)
+        assert first["total"] == 2 and first["next_offset"] == 1
+        last = browse(list_folders=True, document_offset=first["next_offset"])
+        assert last["next_offset"] is None and not last["origins_incomplete"]
+        keys = {f["document_count"]: f["folder_id"] for f in first["folders"] + last["folders"]}
+        a, b = keys[2], keys[1]
+        assert filtered(a)["total"] == 2 and filtered(b)["total"] == 1
+        shared = filtered(b)["documents"][0]
+        assert shared in filtered(a)["documents"] and set(shared["folder_ids"]) == {a, b}
+        assert shared["linked_folders"] == 2 and browse(list_documents=True)["total"] == 2
+        cli("local-source", "revoke", "internaa")
+        assert filtered(a)["total"] == 0 and browse(list_folders=True)["total"] == 1
+        remaining = filtered(b)["documents"][0]
+        assert remaining["folder_ids"] == [b] and remaining["linked_folders"] == 1
+        assert remaining["citation"] == shared["citation"]
+        cli("local-source", "revoke", "internab")
+        assert filtered(b)["total"] == 0 and browse(list_folders=True)["total"] == 0
+        saved = browse(list_documents=True)["documents"]
+        assert len(saved) == 2 and all(r["origin_status"] == "retained" for r in saved)
+        connect("internaa", [("Nuovo.pdf", pdf)])
+        assert filtered(a)["total"] == 0 and browse(list_folders=True)["total"] == 1
+        cli("grants", "revoke", "--tool", "lettore", "--on", "docs")
+        assert browse(list_folders=True)["total"] == 0
+        assert "error" in reader.call("search", list_documents=True, cell="docs", folder_id=b)
+    print("Catalogo per cartella, copia condivisa, scollegamento, nuovo collegamento e revoca OK")

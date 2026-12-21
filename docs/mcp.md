@@ -646,6 +646,39 @@ ordinario. Esclude i permessi monouso senza consumarli. Non restituisce
 il corpo delle note o i percorsi locali di origine. Non combina la
 consultazione con testo di ricerca, espansione del grafo o data storica.
 
+### Sfogliare per cartella di origine
+
+Con `memory_search` chiedi prima le cartelle collegate che hanno almeno
+una copia attiva verificata. Per ogni voce di `folders` trovi la cella,
+un identificatore opaco, il numero di copie distinte e un titolo di esempio.
+Il titolo può essere identico in cartelle diverse. Non usarlo come chiave.
+
+```json
+{"list_folders":true}
+```
+
+Per aprirne una passa a `memory_search` la coppia restituita, ad esempio
+
+```json
+{"list_documents":true,"cell":"docs","folder_id":"9cccf2e20be40a12dc40820964f32121"}
+```
+
+Entrambe le viste usano `limit`, `document_offset` e `next_offset`.
+Le cartelle sono ordinate per cella e identificatore, le copie filtrate
+per ID decrescente. Il riferimento identifica un collegamento locale.
+Non contiene il percorso, il nome della directory o il codice di importazione.
+Se `origins_incomplete` è vero, alcune origini della selezione non sono
+verificabili. Un elenco vuoto non prova l'assenza di copie salvate.
+
+Nel catalogo `folder_ids` indica i collegamenti verificati per la copia.
+Un PDF condiviso compare una volta in ogni cartella e una sola volta nel
+catalogo generale della cella. Per unire risultati usa `cell` e
+`document_id`. Dopo lo scollegamento il vecchio filtro restituisce zero
+risultati, anche se si autorizza di nuovo la stessa directory. Le altre
+origini rimangono valide. Dopo l'ultimo scollegamento la copia resta
+nel catalogo generale con `origin_status` pari a `retained`, se lo stato
+è verificabile. Lettura e citazione mantengono lo stesso ID.
+
 ### Quando mostrare la citazione
 
 Ogni risultato di `memory_search` indica la cella in `cell` e distingue i
