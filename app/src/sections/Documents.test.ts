@@ -33,7 +33,7 @@ describe('the Documents section', () => {
     stubServer([
       [docsCellPath('docs',paths.documents), {
         cell:'docs', documents:[],
-        folders:['buyer','office'].map(source=>({source,directory:'/'+source,actor:'user@app',generation:source})),
+        folders:['buyer','office'].map(source=>({source,directory:'/'+source,actor:'user@app',generation:source,project_ids:[]})),
         versions:[version('buyer',b,true),version('office',a,true),version('buyer',a,false)],
       }],
       ...memory(),

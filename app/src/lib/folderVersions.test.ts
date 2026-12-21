@@ -14,7 +14,7 @@ it('keeps three changes but two copies on a return to the first PDF',()=>{
   expect(g!.current).toEqual([row('a','A')]);
 });
 
-const link=(source:string)=>({source,actor:'user@app',directory:'/'+source,generation:source});
+const link=(source:string)=>({source,actor:'user@app',directory:'/'+source,generation:source,project_ids:[]});
 it('keeps one copy with two origins through both disconnections',()=>{
   const rows=[row('a','A'),row('b','A'),row('b','A',false)];
   const all=copyIndex(rows,[link('a'),link('b')]);

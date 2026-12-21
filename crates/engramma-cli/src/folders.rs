@@ -13,6 +13,7 @@ pub struct FolderBody {
     pub assistant_name: Option<String>,
     pub actor: Option<String>,
     pub preview: Option<String>,
+    pub project_id: Option<String>,
 }
 #[derive(Serialize, ToSchema, Default)]
 pub struct FolderOut {
@@ -33,6 +34,7 @@ pub struct FolderLinkOut {
     pub assistant_name: Option<String>,
     pub actor: String,
     pub generation: String,
+    pub project_ids: Vec<String>,
 }
 #[derive(Serialize, ToSchema)]
 pub struct FolderVersionOut {

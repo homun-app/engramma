@@ -9,9 +9,12 @@ pub fn item_key(generation: &str, name: &str) -> String {
         .to_string()
 }
 
+/// Local memory cell identity -> explicitly selected project note IDs.
+pub type ProjectLinks = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
 /// Local folder configuration, never serialized into a tool response.
 pub enum FolderLink {
-    Linked(String, Option<String>),
+    Linked(String, Option<String>, ProjectLinks),
     Unlinked,
     Unknown,
 }

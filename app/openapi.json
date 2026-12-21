@@ -5124,6 +5124,12 @@
               "null"
             ]
           },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "type": [
               "string",
@@ -5139,7 +5145,8 @@
           "source",
           "directory",
           "actor",
-          "generation"
+          "generation",
+          "project_ids"
         ],
         "properties": {
           "actor": {
@@ -5156,6 +5163,12 @@
           },
           "generation": {
             "type": "string"
+          },
+          "project_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "source": {
             "type": "string"

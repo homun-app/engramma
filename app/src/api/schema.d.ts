@@ -1281,6 +1281,7 @@ export interface components {
             assistant_name?: string | null;
             directory?: string | null;
             preview?: string | null;
+            project_id?: string | null;
             source?: string | null;
         };
         FolderLinkOut: {
@@ -1288,6 +1289,7 @@ export interface components {
             assistant_name?: string | null;
             directory: string;
             generation: string;
+            project_ids: string[];
             source: string;
         };
         FolderOut: {

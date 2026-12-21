@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
   import { api, UPLOAD_TIMEOUT_MS } from '../api/client';
-  import { docsCellPath } from '../api/cell';
-  import { paths } from '../api/paths';
+  import { cellPath, docsCellPath } from '../api/cell';
+  import { allNotes, PAGE } from '../lib/allnotes';
+  import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { t, momentInWords } from '../i18n';
   import CopyOrigin from './CopyOrigin.svelte';
@@ -20,6 +21,16 @@
   let directory=$state(''), actor=$state(''), scope=$state('once');
   let preview=$state<Out['FolderOut']>(), result=$state<Out['FolderOut']>();
   let busy=$state(false), error=$state(''), removing=$state<Link>();
+  let projectLink=$state<Link>(), projects=$state<Out['NoteOut'][]>([]);
+  async function chooseProject(link:Link){
+    start(undefined,undefined,link);
+    busy=true;projects=[];
+    try {
+      const notes=await allNotes(cursor=>api.get(withQuery(cellPath(paths.notes),{type:'project',limit:PAGE,cursor})),Number.MAX_SAFE_INTEGER);
+      projects=notes.filter(n=>n.type==='project'&&n.status==='active');
+    }catch{error=t('folders.failed')}
+    finally{busy=false}
+  }
   let naming=$state<Link>(), alias=$state('');
   const invalidName=$derived(!!alias.trim() && (!/^[\p{L}\p{N} _&'’()-]+$/u.test(alias.trim()) || !/[\p{L}\p{N}]/u.test(alias.trim()) || [...alias.trim()].length>64));
   let removed=$state(false);
@@ -30,22 +41,23 @@
     const source=removing?.source;
     return source ? [...copies.values()].filter(c=>c.origins.get(source)?.link) : [];
   });
-  function start(link?:Link,edit?:Link){
+  function start(link?:Link,edit?:Link,project?:Link){
+    projectLink=project;
     naming=edit;alias=edit?.assistant_name??'';
     directory='';actor='';scope='once';preview=undefined;error='';removing=link;
     dialog?.showModal();
   }
-  async function run(action:string,link?:Link){
+  async function run(action:string,link?:Link,project_id?:string){
     if(busy)return;
     busy=true;error='';result=undefined;removed=false;
     try{
       const answer=await api.send('POST',docsCellPath(cell,paths.documentFolder),
-        {action,directory,assistant_name:action==='name'||action==='link'?alias.trim():undefined,source:link?.source??null,actor:action==='link'?actor.trim():null,preview:link?.generation??preview?.preview??null},
+        {action,project_id,directory,assistant_name:action==='name'||action==='link'?alias.trim():undefined,source:link?.source??null,actor:action==='link'?actor.trim():null,preview:link?.generation??preview?.preview??null},
         {timeoutMs:UPLOAD_TIMEOUT_MS,unreachable:false});
       if(action==='choose'){if(answer.selected){directory=answer.selected;preview=undefined}return}
       if(action==='preview'){preview=answer;return}
       removed=action==='revoke';
-      if(!removed&&action!=='name') result=answer;
+      if(!removed&&!project_id&&action!=='name') result=answer;
       dialog?.close();
       await reload();
     }catch(e){
@@ -105,6 +117,7 @@
         <div class="grow"><strong title={link.directory}>{link.directory.split('/').pop()}</strong>
           <small>{link.actor==='user@app'?t('folders.owner'):link.actor+' · '+link.source} · {t('folders.onDemand')}</small>
         </div>
+        <button class="button-quiet" disabled={busy} onclick={()=>chooseProject(link)}>{t('folders.projects')}{link.project_ids?.length?' · '+link.project_ids.length:''}</button>
         <button class="button-quiet" disabled={busy} onclick={()=>start(undefined,link)}>{t('folders.assistantName')}{link.assistant_name?' · '+link.assistant_name:''}</button>
         <button class="button-quiet" disabled={busy} onclick={()=>run('refresh',link)}>{t('folders.refresh')}</button>
         <button class="button-quiet" disabled={busy} onclick={()=>start(link)}>{t('folders.revoke')}</button>
@@ -148,8 +161,30 @@
   {#if invalidName}<p role="alert">{t('folders.nameInvalid')}</p>{/if}
 {/snippet}
 <dialog bind:this={dialog} oncancel={e=>{if(busy)e.preventDefault()}}>
-  <h2>{naming?t('folders.assistantName'):removing?t('folders.revoke'):t('folders.add')}</h2>
-  {#if naming}
+  <h2>{projectLink?t('folders.projects'):naming?t('folders.assistantName'):removing?t('folders.revoke'):t('folders.add')}</h2>
+  {#if projectLink}
+    <strong>{projectLink.directory}</strong>
+    <p>{t('folders.projectHelp')}</p>
+    {#if busy}<p role="status">{t('folders.busy')}</p>
+    {:else}
+      <div class="project-list">
+        {#each projects as project (project.id)}
+          {@const attached=projectLink.project_ids.includes(project.id)}
+          <div class="bar row">
+            <div class="grow">{project.title||project.body.slice(0,80)}<small>…{project.id.slice(-8)}</small></div>
+            <button class="button-quiet" onclick={()=>run(attached?'detach':'attach',projectLink,project.id)}>{t(attached?'folders.detach':'folders.attach')}</button>
+          </div>
+        {:else}
+          {#if !error}<p>{t('folders.noProject')}</p>{/if}
+        {/each}
+        {#each projectLink.project_ids.filter(id=>!projects.some(n=>n.id===id)) as id}
+          <div class="bar row"><span class="grow">{t('folders.unavailable')} · …{id.slice(-8)}</span>
+            <button class="button-quiet" onclick={()=>run('detach',projectLink,id)}>{t('folders.detach')}</button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {:else if naming}
     <strong>{naming.directory}</strong>
     {@render nameField()}
   {:else if removing}
@@ -189,10 +224,12 @@
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="bar actions">
     <button class="button-quiet" disabled={busy} onclick={()=>{error='';dialog?.close()}}>{t('folders.cancel')}</button>
+    {#if !projectLink}
     <button class="button" disabled={busy||((!!naming||scope==='link')&&invalidName)||(!naming&&!removing&&(!directory||(!preview?.files.length&&scope==='once'&&!!preview)))}
       onclick={()=>run(naming?'name':removing?'revoke':preview?scope:'preview',naming??removing)}>
       {busy?t('folders.busy'):naming?t('folders.saveName'):removing?t('folders.revoke'):preview?scope==='link'?t('folders.link'):t('folders.import'):t('folders.preview')}
     </button>
+    {/if}
   </div>
 </dialog>
 <style>
@@ -215,5 +252,6 @@
   dialog details{max-height:160px;overflow:auto}
   .copy{margin:12px 0;font-size:13px;overflow-wrap:anywhere}
   ul{max-height:30vh;overflow:auto;padding-left:18px}
+  .project-list{max-height:45vh;overflow:auto}
   .actions{margin-top:18px;justify-content:flex-end}
 </style>

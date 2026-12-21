@@ -47,6 +47,8 @@ pub enum Action {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Source {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    projects: engramma_mcp::local::ProjectLinks,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assistant_name: Option<String>,
     actor: String,
@@ -133,6 +135,7 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                         .tool_of(&actor, now())
                         .ok_or_else(|| CliError::usage("link the tool first"))?;
                     let source = Source {
+                        projects: Default::default(),
                         assistant_name: None,
                         once: once.clone(),
                         consumed: false,
@@ -592,6 +595,7 @@ pub fn folder_lookup(root: PathBuf) -> engramma_mcp::FolderLookup {
             s.assistant_name
                 .as_deref()
                 .and_then(|n| assistant_name(n).ok().flatten()),
+            s.projects,
         ),
         Err(DENIED) => FolderLink::Unlinked,
         Err(_) => FolderLink::Unknown,
@@ -617,7 +621,12 @@ fn load_folder(root: &Path, id: &str, cell_id: &str) -> Outcome<Source> {
     }
     Ok(s)
 }
-pub(crate) fn links(root: &Path, cell: &Cell) -> Outcome<Vec<FolderLinkOut>> {
+pub(crate) fn links(
+    root: &Path,
+    cell: &Cell,
+    memory: Option<&Cell>,
+) -> Outcome<Vec<FolderLinkOut>> {
+    let identity = memory.and_then(|m| m.meta().ok()?.remove("cell_id"));
     let meta = cell.meta().map_err(|_| FAILED)?;
     let cell_id = meta.get("cell_id").ok_or(FAILED)?;
     let mut links = vec![];
@@ -632,6 +641,13 @@ pub(crate) fn links(root: &Path, cell: &Cell) -> Outcome<Vec<FolderLinkOut>> {
         };
         if let Ok(s) = load_folder(root, id, cell_id) {
             links.push(FolderLinkOut {
+                project_ids: identity
+                    .as_ref()
+                    .and_then(|id| s.projects.get(id))
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect(),
                 assistant_name: s.assistant_name,
                 source: id.into(),
                 directory: s.directory.display().to_string(),
@@ -644,7 +660,13 @@ pub(crate) fn links(root: &Path, cell: &Cell) -> Outcome<Vec<FolderLinkOut>> {
     Ok(links)
 }
 
-pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> Outcome<FolderOut> {
+pub(crate) fn folder(
+    root: &Path,
+    cell: &Cell,
+    name: &str,
+    body: FolderBody,
+    memory: &Cell,
+) -> Outcome<FolderOut> {
     let mut out = FolderOut::default();
     let cell_id = cell
         .meta()
@@ -669,7 +691,7 @@ pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> 
         }
         return Ok(out);
     }
-    let existing = matches!(action, "refresh" | "revoke" | "name");
+    let existing = matches!(action, "refresh" | "revoke" | "name" | "attach" | "detach");
     let id = if existing {
         body.source.ok_or(DENIED)?
     } else {
@@ -684,17 +706,49 @@ pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> 
         if s.cell != name || body.preview.as_ref() != Some(&s.generation) {
             return Err(DENIED);
         }
-        if action == "name" {
-            let alias = assistant_name(body.assistant_name.as_deref().ok_or(DENIED)?)?;
+        if matches!(action, "name" | "attach" | "detach") {
+            let mut updated = s.clone();
+            if action == "name" {
+                updated.assistant_name =
+                    assistant_name(body.assistant_name.as_deref().ok_or(DENIED)?)?;
+            } else {
+                if memory.kind().map_err(|_| FAILED)? != engramma_core::CellKind::Memory {
+                    return Err(DENIED);
+                }
+                let identity = memory
+                    .meta()
+                    .map_err(|_| FAILED)?
+                    .remove("cell_id")
+                    .ok_or(DENIED)?;
+                let id = ulid::Ulid::from_string(body.project_id.as_deref().ok_or(DENIED)?)
+                    .map_err(|_| DENIED)?;
+                if action == "attach" {
+                    let note = memory.get(&id).map_err(|_| DENIED)?;
+                    if note.status != engramma_core::format::Status::Active
+                        || note.note_type != engramma_core::format::NoteType::Project
+                    {
+                        return Err(DENIED);
+                    }
+                    updated
+                        .projects
+                        .entry(identity)
+                        .or_default()
+                        .insert(id.to_string());
+                } else if let Some(ids) = updated.projects.get_mut(&identity) {
+                    ids.remove(&id.to_string());
+                    if ids.is_empty() {
+                        updated.projects.remove(&identity);
+                    }
+                }
+            }
             registry
                 .with_stable_policy(|_| {
-                    let mut current = load_folder(root, &id, &cell_id)?;
+                    let current = load_folder(root, &id, &cell_id)?;
                     if current != s {
                         return Err(DENIED);
                     }
-                    current.assistant_name = alias;
                     let mut tmp = tempfile::NamedTempFile::new_in(root).map_err(storage)?;
-                    serde_json::to_writer(&mut tmp, &current).map_err(|_| FAILED)?;
+                    serde_json::to_writer(&mut tmp, &updated).map_err(|_| FAILED)?;
                     tmp.as_file().sync_all().map_err(storage)?;
                     tmp.persist(&path).map_err(|e| storage(e.error))?;
                     Ok(())
@@ -737,6 +791,7 @@ pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> 
             return Err(DENIED);
         }
         Source {
+            projects: Default::default(),
             assistant_name: if action == "link" {
                 assistant_name(body.assistant_name.as_deref().unwrap_or_default())?
             } else {
@@ -807,7 +862,7 @@ pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> 
                         return Err(DENIED);
                     }
                 }
-                if links(root, cell)?
+                if links(root, cell, None)?
                     .iter()
                     .any(|l| Path::new(&l.directory) == s.directory)
                 {

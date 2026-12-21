@@ -420,6 +420,8 @@ async fn documents(
     let root = state.root.clone();
     let cell_name = the_cell.name;
     let cell = the_cell.cell;
+    #[cfg(unix)]
+    let memory = state.cell.clone();
     let listed = blocking(move || -> Result<DocumentsOut, ApiError> {
         ingest::ensure_documents_kind(&cell, &cell_name).map_err(ApiError::from)?;
         let docs = ingest::list_documents(&root, &cell).map_err(ApiError::from)?;
@@ -438,7 +440,8 @@ async fn documents(
             })
             .collect();
         #[cfg(unix)]
-        let folders = crate::local_source::links(&root, &cell).map_err(ApiError::bad_request)?;
+        let folders = crate::local_source::links(&root, &cell, Some(&memory))
+            .map_err(ApiError::bad_request)?;
         #[cfg(not(unix))]
         let folders = vec![];
         Ok(DocumentsOut {
@@ -1584,7 +1587,8 @@ async fn document_folder(
         let cell = the_cell.cell.clone();
         let out = blocking(move || {
             ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
-            crate::local_source::folder(&root, &cell, &name, body).map_err(ApiError::bad_request)
+            crate::local_source::folder(&root, &cell, &name, body, &state.cell)
+                .map_err(ApiError::bad_request)
         })
         .await?;
         if out.stored > 0 {
