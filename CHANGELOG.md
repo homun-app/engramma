@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.5] - 2026-12-21
+
 ### Documents and project sources
 
 - Import UTF-8 TXT, Markdown and CSV with line or record references.
@@ -28,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   search and get, without returning folder names or paths.
 - Refuse a proposal to replace an external source before queuing it.
   Older pending proposals can still be rejected.
+
+sync-rules: 14
 
 ## [0.8.0-beta.4] - 2026-12-18
 
