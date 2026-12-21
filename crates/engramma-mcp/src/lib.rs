@@ -701,13 +701,15 @@ impl MemoryServer {
         grant: Option<&RequestGrant>,
     ) -> Result<CallToolResult, McpError> {
         let limit = p.limit.unwrap_or(10);
-        if !(1..=50).contains(&limit)
+        if p.list_documents == p.list_folders
+            || (p.folder_id.is_some() && (!p.list_documents || p.cell.is_none()))
+            || !(1..=50).contains(&limit)
             || p.query.as_ref().is_some_and(|q| !q.trim().is_empty())
             || p.as_of.is_some()
             || p.graph_hops.is_some()
         {
             return Err(McpError::invalid_params(
-                "list_documents accepts only cell, document_offset and limit (1-50)",
+                "choose list_folders or list_documents with optional cell, document_offset and limit (1-50). folder_id requires list_documents and cell",
                 None,
             ));
         }
@@ -726,16 +728,49 @@ impl MemoryServer {
         let offset = p.document_offset.unwrap_or(0);
         let mut total = 0usize;
         let mut documents = Vec::new();
+        let mut incomplete = false;
         for name in &names {
             let cell = self.cell(name)?;
-            let (count, docs) = cell
-                .document_page(offset.saturating_sub(total), limit - documents.len())
-                .map_err(err)?;
-            total += count;
-            if docs.is_empty() {
-                continue;
+            let skip = offset.saturating_sub(total);
+            let take = limit - documents.len();
+            let states;
+            let docs;
+            if p.list_folders || p.folder_id.is_some() {
+                states = saved_states(cell, self.folder_lookup.as_ref())?;
+                incomplete |= states.values().any(|state| state.linked.is_none());
+                let folders = folder_index(&states);
+                if let Some(key) = &p.folder_id {
+                    let Some(ids) = folders.get(key) else {
+                        continue;
+                    };
+                    total += ids.len();
+                    docs = ids
+                        .iter()
+                        .rev()
+                        .skip(skip)
+                        .take(take)
+                        .map(|id| catalog_document(cell, id))
+                        .collect::<Result<Vec<_>, _>>()?;
+                } else {
+                    total += folders.len();
+                    for (key, ids) in folders.iter().skip(skip).take(take) {
+                        let example = catalog_document(cell, ids.last().expect("nonempty folder"))?;
+                        documents.push(serde_json::json!({
+                            "cell": name, "folder_id": key,
+                            "document_count": ids.len(), "example_title": example.display_title()
+                        }));
+                    }
+                    continue;
+                }
+            } else {
+                let (count, page) = cell.document_page(skip, take).map_err(err)?;
+                total += count;
+                if page.is_empty() {
+                    continue;
+                }
+                states = saved_states(cell, self.folder_lookup.as_ref())?;
+                docs = page;
             }
-            let states = saved_states(cell, self.folder_lookup.as_ref())?;
             for doc in docs {
                 let blob = engramma_core::docs::parse_blob_meta(&doc);
                 let id = doc.id.to_string();
@@ -747,6 +782,9 @@ impl MemoryServer {
                     "pages": blob.as_ref().and_then(|b| b.pages),
                     "saved_at": doc.created_at.to_db_string(),
                 });
+                if let Some(state) = states.get(&id) {
+                    row["folder_ids"] = serde_json::json!(state.folders);
+                }
                 annotate_copy(&mut row, &id, doc.display_title(), states.get(&id));
                 documents.push(row);
             }
@@ -759,10 +797,20 @@ impl MemoryServer {
             ));
         }
         let end = offset.saturating_add(documents.len());
-        tool_ok(&serde_json::json!({
-            "mode": "documents", "documents": documents, "total": total,
+        let mode = if p.list_folders {
+            "folders"
+        } else {
+            "documents"
+        };
+        let mut result = serde_json::json!({
+            "mode": mode, "total": total,
             "offset": offset, "next_offset": (end < total).then_some(end),
-        }))
+        });
+        result[mode] = documents.into();
+        if p.list_folders || p.folder_id.is_some() {
+            result["origins_incomplete"] = incomplete.into();
+        }
+        tool_ok(&result)
     }
 
     /// Resolve detail, explicit search and legacy HTTP search:
@@ -920,6 +968,37 @@ pub type FolderLookup = Arc<dyn Fn(&str, &str) -> local::FolderLink + Send + Syn
 struct SavedCopy {
     version: &'static str,
     linked: Option<usize>,
+    folders: Vec<String>,
+}
+
+// Only verified current links. Never expose a filesystem name, source key
+// or generation. Each copy occurs once per link, even with multiple filenames.
+fn folder_index(
+    states: &HashMap<String, SavedCopy>,
+) -> std::collections::BTreeMap<&str, Vec<&str>> {
+    let mut index = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for (doc, state) in states {
+        for folder in &state.folders {
+            index.entry(folder).or_default().push(doc);
+        }
+    }
+    for ids in index.values_mut() {
+        ids.sort_unstable();
+    }
+    index
+}
+
+fn catalog_document(cell: &Cell, id: &str) -> Result<Note, McpError> {
+    let doc = cell
+        .get(&ulid::Ulid::from_string(id).map_err(err)?)
+        .map_err(err)?;
+    if doc.note_type != NoteType::Document || doc.status != Status::Active {
+        return Err(McpError::invalid_request(
+            "catalog changed, retry listing",
+            None,
+        ));
+    }
+    Ok(doc)
 }
 
 // A title match can select a different copy after deletion. Only expose
@@ -986,7 +1065,7 @@ fn classify_copies(
     use std::collections::HashSet;
     // Cache only for this request. A folder may be disconnected between calls.
     let mut links = HashMap::new();
-    let mut origins: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut origins: HashMap<&str, std::collections::BTreeSet<String>> = HashMap::new();
     let mut unknown = HashSet::new();
     let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut latest = HashSet::new();
@@ -1000,7 +1079,11 @@ fn classify_copies(
                 FolderLink::Linked(generation)
                     if local::item_key(generation, &row.label) == row.item =>
                 {
-                    origins.entry(&row.document).or_default().insert(source);
+                    let key = blake3::hash(format!("folder-v1\0{generation}\0{source}").as_bytes());
+                    origins
+                        .entry(&row.document)
+                        .or_default()
+                        .insert(key.to_hex()[..32].to_owned());
                 }
                 FolderLink::Unknown => {
                     unknown.insert(row.document.as_str());
@@ -1036,12 +1119,17 @@ fn classify_copies(
             } else {
                 "latest"
             };
-            let linked = (count != 0 && !unknown.contains(doc))
-                .then(|| origins.get(doc).map_or(0, HashSet::len));
+            let folders: Vec<_> = origins
+                .remove(doc)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            let linked = (count != 0 && !unknown.contains(doc)).then_some(folders.len());
             states.insert(
                 doc.to_owned(),
                 SavedCopy {
                     version: state,
+                    folders,
                     linked,
                 },
             );
@@ -1109,7 +1197,12 @@ fn tool_ok(value: &serde_json::Value) -> Result<CallToolResult, McpError> {
 }
 
 // ---------------------------------------------------------------------------
-// The read tools (unchanged surface, now with their annotations)
+// Reject explicit null instead of silently widening a filtered request.
+fn present_folder_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+// The read tools
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize, JsonSchema)]
@@ -1118,12 +1211,18 @@ struct SearchParams {
     /// Cell to search. Must be one of the exposed cells; when omitted,
     /// stdio searches all currently readable notes and documents.
     cell: Option<String>,
-    /// Natural-language query. Omit only when list_documents is true.
+    /// Natural-language query. Omit when browsing documents or folders.
     query: Option<String>,
     /// Browse active saved documents without a query or reading their text.
     #[serde(default)]
     list_documents: bool,
-    /// Number of documents to skip when browsing (default 0).
+    /// List connected folders with active copies, without a query.
+    #[serde(default)]
+    list_folders: bool,
+    /// Restrict list_documents to this opaque folder_id and its explicit cell.
+    #[serde(default, deserialize_with = "present_folder_id")]
+    folder_id: Option<String>,
+    /// Number of folders or documents to skip when browsing (default 0).
     document_offset: Option<usize>,
     /// Maximum results (default 10).
     #[serde(default)]
@@ -1266,6 +1365,9 @@ const CELL_TOOLS: [&str; 6] = [
 #[tool_router(router = tool_router)]
 impl MemoryServer {
     #[tool(name = "memory_search", annotations(read_only_hint = true))]
+    /// To browse by origin, set list_folders=true alone, then list_documents=true
+    /// with the returned cell and folder_id. Never add counts across folders:
+    /// one copy can belong to several. Unknown origins may be missing.
     /// To discover available documents without keywords, set list_documents=true
     /// and omit query. Pass next_offset as document_offset to continue. Read a copy
     /// with memory_get using its cell and document_id as id, plus page or passage_offset.
@@ -1300,7 +1402,7 @@ impl MemoryServer {
     ) -> Result<CallToolResult, McpError> {
         let Parameters(p) = params;
         let grant = grant_of(&ctx);
-        if p.list_documents {
+        if p.list_documents || p.list_folders || p.folder_id.is_some() {
             return self.browse_documents(&p, grant.as_ref());
         }
         if p.document_offset.is_some() {
@@ -2777,7 +2879,9 @@ impl ServerHandler for MemoryServer {
                     // The catalog selects only ordinarily readable document cells,
                     // even when the grant contains several memory cells.
                     None if tool == "memory_search"
-                        && args.get("list_documents").and_then(|v| v.as_bool()) == Some(true) => {}
+                        && ["list_documents", "list_folders"]
+                            .iter()
+                            .any(|key| args.get(*key).and_then(|v| v.as_bool()) == Some(true)) => {}
                     None if matches!(tool, "memory_search" | "memory_get") => {
                         // Validate multi-cell search/get resolution under the
                         // grant without forcing a single `cell`, so documents
