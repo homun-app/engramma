@@ -1314,15 +1314,22 @@ impl MemoryServer {
             document = pc.cite.document_id.clone();
             resp["cite"] = cite_json(&pc);
             resp["citation"] = serde_json::json!(pc.citation);
+            // The core's legacy reading order may include title-only links.
+            // Never attach such an excerpt to an otherwise verified citation.
+            let same_copy = |n: &engramma_core::docs::PassageNeighbor| {
+                let Ok(id) = ulid::Ulid::from_string(&n.id) else {
+                    return false;
+                };
+                cell.get(&id).is_ok_and(|neighbor| {
+                    neighbor.note_type == NoteType::Passage
+                        && neighbor.status == Status::Active
+                        && engramma_core::docs::parse_document_id(&neighbor)
+                            .is_some_and(|parent| Some(parent.to_string()) == document)
+                })
+            };
             resp["neighbors"] = serde_json::json!({
-                "before": neighbors.before.map(|n| serde_json::json!({
-                    "id": n.id,
-                    "excerpt": n.excerpt,
-                })),
-                "after": neighbors.after.map(|n| serde_json::json!({
-                    "id": n.id,
-                    "excerpt": n.excerpt,
-                })),
+                "before": neighbors.before.filter(same_copy),
+                "after": neighbors.after.filter(same_copy),
             });
         } else if note.note_type == NoteType::Passage {
             resp["citation_status"] = serde_json::json!("unavailable");

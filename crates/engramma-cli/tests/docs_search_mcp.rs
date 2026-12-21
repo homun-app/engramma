@@ -834,10 +834,11 @@ fn mcp_does_not_replace_a_missing_document_with_a_namesake() {
     doc.id = engramma_core::id::new_ulid().unwrap();
     doc.body = "Second".into();
     cell.put_note(&doc, "user@cli").unwrap();
-    for (key, relation, explicit) in [
-        ("orphanedkey", false, true),
-        ("homonymkey", true, true),
-        ("legacykey", true, false),
+    for (key, relation, parent) in [
+        ("orphanedkey", false, Some(deleted)),
+        ("homonymkey", true, Some(deleted)),
+        ("legacykey", true, None),
+        ("currentkey", true, Some(doc.id)),
     ] {
         let mut passage = Note {
             id: engramma_core::id::new_ulid().unwrap(),
@@ -851,10 +852,11 @@ fn mcp_does_not_replace_a_missing_document_with_a_namesake() {
                 .body
                 .push_str("\n\n## Relations\n- part_of:: [[Atlas.pdf]]");
         }
-        if explicit {
-            passage
-                .extensions
-                .push(("x-document".into(), deleted.to_string().into()));
+        if let Some(id) = parent {
+            passage.extensions.push((
+                "x-document".into(),
+                engramma_core::format::yaml::YamlValue::Str(id.to_string()),
+            ));
         }
         cell.put_note(&passage, "user@cli").unwrap();
     }
@@ -891,4 +893,16 @@ fn mcp_does_not_replace_a_missing_document_with_a_namesake() {
             }
         }
     }
+    let found = mcp.call_tool(
+        8,
+        "memory_search",
+        json!({"query":"currentkey","graph_hops":0}),
+    );
+    let read = mcp.call_tool(
+        9,
+        "memory_get",
+        json!({"cell":"docs","id":found["hits"][0]["note"]["id"]}),
+    );
+    assert_eq!(read["cite"]["document_id"], doc.id.to_string());
+    assert_eq!(read["neighbors"], json!({"before":null,"after":null}));
 }
