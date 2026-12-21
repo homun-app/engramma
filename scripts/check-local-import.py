@@ -545,13 +545,26 @@ with archive():
         shared = filtered(b)["documents"][0]
         assert shared in filtered(a)["documents"] and set(shared["folder_ids"]) == {a, b}
         assert shared["linked_folders"] == 2 and browse(list_documents=True)["total"] == 2
+        def search(key, query="Larice"):
+            return browse(query=query, cell="docs", folder_id=key)
+
+        matches = search(b)
+        assert matches["mode"] == "text" and matches["folder_status"] == "linked"
+        passages = [h for h in matches["hits"] if h["kind"] == "passage"]
+        assert passages and all(h["cite"]["document_id"] == shared["document_id"] for h in passages)
+        assert search(b, "inesistentezz")["hits"] == []
+        assert "error" in reader.call("search", query="Larice", folder_id=b)
+        assert "error" in reader.call("search", query="Larice", cell="docs", folder_id=None)
         cli("local-source", "revoke", "internaa")
         assert filtered(a)["total"] == 0 and browse(list_folders=True)["total"] == 1
+        assert search(a)["folder_status"] == "unavailable" and not search(a)["hits"]
+        assert any(h.get("citation") == passages[0]["citation"] for h in search(b)["hits"])
         remaining = filtered(b)["documents"][0]
         assert remaining["folder_ids"] == [b] and remaining["linked_folders"] == 1
         assert remaining["citation"] == shared["citation"]
         cli("local-source", "revoke", "internab")
         assert filtered(b)["total"] == 0 and browse(list_folders=True)["total"] == 0
+        assert not search(b)["hits"] and browse(query="Larice", cell="docs")["hits"]
         saved = browse(list_documents=True)["documents"]
         assert len(saved) == 2 and all(r["origin_status"] == "retained" for r in saved)
         connect("internaa", [("Nuovo.pdf", pdf)])
@@ -559,4 +572,5 @@ with archive():
         cli("grants", "revoke", "--tool", "lettore", "--on", "docs")
         assert browse(list_folders=True)["total"] == 0
         assert "error" in reader.call("search", list_documents=True, cell="docs", folder_id=b)
+        assert "error" in reader.call("search", query="Larice", cell="docs", folder_id=b)
     print("Catalogo per cartella, copia condivisa, scollegamento, nuovo collegamento e revoca OK")

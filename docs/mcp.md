@@ -693,6 +693,35 @@ origini rimangono valide. Dopo l'ultimo scollegamento la copia resta
 nel catalogo generale con `origin_status` pari a `retained`, se lo stato
 è verificabile. Lettura e citazione mantengono lo stesso ID.
 
+### Cercare dentro una cartella
+
+Dopo aver scelto una voce di `list_folders`, chiama `memory_search`
+con la cella e l'identificatore restituiti. Ometti i parametri di elenco.
+
+```json
+{"cell":"docs","folder_id":"9cccf2e20be40a12dc40820964f32121","query":"garanzia","limit":5}
+```
+
+Se più cartelle hanno lo stesso nome, controlla il contenuto con
+`list_documents` e chiedi quale usare se resta un dubbio. Non inviare
+un nome al posto dell'identificatore. Il filtro è una scelta di ricerca,
+i permessi di lettura restano quelli della cella.
+
+La ricerca testuale locale seleziona le copie attive collegate e i passaggi
+con un riferimento esplicito a quelle copie prima del limite dei candidati.
+Il limite dei risultati va da 1 a 50, con valore iniziale 10. Questa modalità
+non usa modelli, grafo o data storica. Le statistiche dell'indice testuale
+restano quelle della cella.
+
+Con `folder_status: "linked"` e `hits: []` la ricerca non ha trovato
+corrispondenze nella cartella. Con `folder_status: "unavailable"` non ci
+sono più copie verificabili per il riferimento scelto. Aggiorna l'elenco
+senza allargare automaticamente la ricerca. Se cambiano le copie durante
+la richiesta il server può chiedere di ripetere la selezione.
+Dopo lo scollegamento una copia condivisa resta reperibile attraverso
+l'altra cartella con la stessa citazione. Dopo l'ultimo scollegamento resta
+consultabile tramite la ricerca generale se si possiedono ancora i permessi.
+
 ### Quando mostrare la citazione
 
 Ogni risultato di `memory_search` indica la cella in `cell` e distingue i
