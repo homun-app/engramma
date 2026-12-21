@@ -740,7 +740,7 @@ impl MemoryServer {
                 incomplete |= states.values().any(|state| state.linked.is_none());
                 let folders = folder_index(&states);
                 if let Some(key) = &p.folder_id {
-                    let Some(ids) = folders.get(key) else {
+                    let Some(ids) = folders.get(key.as_str()) else {
                         continue;
                     };
                     total += ids.len();
@@ -754,7 +754,8 @@ impl MemoryServer {
                 } else {
                     total += folders.len();
                     for (key, ids) in folders.iter().skip(skip).take(take) {
-                        let example = catalog_document(cell, ids.last().expect("nonempty folder"))?;
+                        let Some(id) = ids.last() else { continue };
+                        let example = catalog_document(cell, id)?;
                         documents.push(serde_json::json!({
                             "cell": name, "folder_id": key,
                             "document_count": ids.len(), "example_title": example.display_title()
