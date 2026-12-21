@@ -47,6 +47,8 @@ pub enum Action {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Source {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assistant_name: Option<String>,
     actor: String,
     tool: String,
     cell: String,
@@ -131,6 +133,7 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                         .tool_of(&actor, now())
                         .ok_or_else(|| CliError::usage("link the tool first"))?;
                     let source = Source {
+                        assistant_name: None,
                         once: once.clone(),
                         consumed: false,
                         disconnect: disconnect_id(p, &binding.tool),
@@ -562,11 +565,34 @@ pub(crate) fn availability(
 
 use crate::folders::{FolderBody, FolderLinkOut, FolderOut};
 
+// Only an explicit, short display name can leave the device via MCP.
+// Never fall back to the directory, even for existing or malformed records.
+fn assistant_name(value: &str) -> Outcome<Option<String>> {
+    let name = value.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.chars().count() > 64
+        || !name.chars().any(char::is_alphanumeric)
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -_&'’()".contains(c))
+    {
+        return Err("invalid_assistant_name");
+    }
+    Ok(Some(name.to_owned()))
+}
+
 // Use the very same eligibility check as Documents. No folder path or
 // source identifier crosses the MCP output boundary.
 pub fn folder_lookup(root: PathBuf) -> engramma_mcp::FolderLookup {
     Arc::new(move |cell_id, id| match load_folder(&root, id, cell_id) {
-        Ok(s) => FolderLink::Linked(s.generation),
+        Ok(s) => FolderLink::Linked(
+            s.generation,
+            s.assistant_name
+                .as_deref()
+                .and_then(|n| assistant_name(n).ok().flatten()),
+        ),
         Err(DENIED) => FolderLink::Unlinked,
         Err(_) => FolderLink::Unknown,
     })
@@ -606,6 +632,7 @@ pub(crate) fn links(root: &Path, cell: &Cell) -> Outcome<Vec<FolderLinkOut>> {
         };
         if let Ok(s) = load_folder(root, id, cell_id) {
             links.push(FolderLinkOut {
+                assistant_name: s.assistant_name,
                 source: id.into(),
                 directory: s.directory.display().to_string(),
                 actor: s.actor,
@@ -642,7 +669,7 @@ pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> 
         }
         return Ok(out);
     }
-    let existing = matches!(action, "refresh" | "revoke");
+    let existing = matches!(action, "refresh" | "revoke" | "name");
     let id = if existing {
         body.source.ok_or(DENIED)?
     } else {
@@ -656,6 +683,24 @@ pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> 
         let s = load_folder(root, &id, &cell_id)?;
         if s.cell != name || body.preview.as_ref() != Some(&s.generation) {
             return Err(DENIED);
+        }
+        if action == "name" {
+            let alias = assistant_name(body.assistant_name.as_deref().ok_or(DENIED)?)?;
+            registry
+                .with_stable_policy(|_| {
+                    let mut current = load_folder(root, &id, &cell_id)?;
+                    if current != s {
+                        return Err(DENIED);
+                    }
+                    current.assistant_name = alias;
+                    let mut tmp = tempfile::NamedTempFile::new_in(root).map_err(storage)?;
+                    serde_json::to_writer(&mut tmp, &current).map_err(|_| FAILED)?;
+                    tmp.as_file().sync_all().map_err(storage)?;
+                    tmp.persist(&path).map_err(|e| storage(e.error))?;
+                    Ok(())
+                })
+                .map_err(|_| FAILED)??;
+            return Ok(out);
         }
         if action == "revoke" {
             registry
@@ -692,6 +737,11 @@ pub(crate) fn folder(root: &Path, cell: &Cell, name: &str, body: FolderBody) -> 
             return Err(DENIED);
         }
         Source {
+            assistant_name: if action == "link" {
+                assistant_name(body.assistant_name.as_deref().unwrap_or_default())?
+            } else {
+                None
+            },
             actor: "user@app".into(),
             tool: String::new(),
             cell: name.into(),

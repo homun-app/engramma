@@ -1278,12 +1278,14 @@ export interface components {
         FolderBody: {
             action: string;
             actor?: string | null;
+            assistant_name?: string | null;
             directory?: string | null;
             preview?: string | null;
             source?: string | null;
         };
         FolderLinkOut: {
             actor: string;
+            assistant_name?: string | null;
             directory: string;
             generation: string;
             source: string;

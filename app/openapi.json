@@ -5106,6 +5106,12 @@
               "null"
             ]
           },
+          "assistant_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "directory": {
             "type": [
               "string",
@@ -5138,6 +5144,12 @@
         "properties": {
           "actor": {
             "type": "string"
+          },
+          "assistant_name": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "directory": {
             "type": "string"

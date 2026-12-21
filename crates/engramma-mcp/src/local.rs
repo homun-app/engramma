@@ -11,7 +11,7 @@ pub fn item_key(generation: &str, name: &str) -> String {
 
 /// Local folder configuration, never serialized into a tool response.
 pub enum FolderLink {
-    Linked(String),
+    Linked(String, Option<String>),
     Unlinked,
     Unknown,
 }

@@ -20,6 +20,8 @@
   let directory=$state(''), actor=$state(''), scope=$state('once');
   let preview=$state<Out['FolderOut']>(), result=$state<Out['FolderOut']>();
   let busy=$state(false), error=$state(''), removing=$state<Link>();
+  let naming=$state<Link>(), alias=$state('');
+  const invalidName=$derived(!!alias.trim() && (!/^[\p{L}\p{N} _&'’()-]+$/u.test(alias.trim()) || !/[\p{L}\p{N}]/u.test(alias.trim()) || [...alias.trim()].length>64));
   let removed=$state(false);
   const groups=$derived(viewer ? [] : groupVersions(versions));
   const links=$derived(new Map(folders.map(f=>[f.source,f])));
@@ -28,7 +30,8 @@
     const source=removing?.source;
     return source ? [...copies.values()].filter(c=>c.origins.get(source)?.link) : [];
   });
-  function start(link?:Link){
+  function start(link?:Link,edit?:Link){
+    naming=edit;alias=edit?.assistant_name??'';
     directory='';actor='';scope='once';preview=undefined;error='';removing=link;
     dialog?.showModal();
   }
@@ -37,12 +40,12 @@
     busy=true;error='';result=undefined;removed=false;
     try{
       const answer=await api.send('POST',docsCellPath(cell,paths.documentFolder),
-        {action,directory,source:link?.source??null,actor:action==='link'?actor.trim():null,preview:link?.generation??preview?.preview??null},
+        {action,directory,assistant_name:action==='name'||action==='link'?alias.trim():undefined,source:link?.source??null,actor:action==='link'?actor.trim():null,preview:link?.generation??preview?.preview??null},
         {timeoutMs:UPLOAD_TIMEOUT_MS,unreachable:false});
       if(action==='choose'){if(answer.selected){directory=answer.selected;preview=undefined}return}
       if(action==='preview'){preview=answer;return}
       removed=action==='revoke';
-      if(!removed) result=answer;
+      if(!removed&&action!=='name') result=answer;
       dialog?.close();
       await reload();
     }catch(e){
@@ -102,6 +105,7 @@
         <div class="grow"><strong title={link.directory}>{link.directory.split('/').pop()}</strong>
           <small>{link.actor==='user@app'?t('folders.owner'):link.actor+' · '+link.source} · {t('folders.onDemand')}</small>
         </div>
+        <button class="button-quiet" disabled={busy} onclick={()=>start(undefined,link)}>{t('folders.assistantName')}{link.assistant_name?' · '+link.assistant_name:''}</button>
         <button class="button-quiet" disabled={busy} onclick={()=>run('refresh',link)}>{t('folders.refresh')}</button>
         <button class="button-quiet" disabled={busy} onclick={()=>start(link)}>{t('folders.revoke')}</button>
       </div>
@@ -136,9 +140,19 @@
   {/if}
 </section>
 {/if}
+{#snippet nameField()}
+  <label class="field">{t('folders.assistantName')}
+    <input bind:value={alias} disabled={busy} aria-invalid={invalidName} aria-describedby="folder-name-help"/>
+  </label>
+  <small id="folder-name-help">{t('folders.nameHelp')}</small>
+  {#if invalidName}<p role="alert">{t('folders.nameInvalid')}</p>{/if}
+{/snippet}
 <dialog bind:this={dialog} oncancel={e=>{if(busy)e.preventDefault()}}>
-  <h2>{removing?t('folders.revoke'):t('folders.add')}</h2>
-  {#if removing}
+  <h2>{naming?t('folders.assistantName'):removing?t('folders.revoke'):t('folders.add')}</h2>
+  {#if naming}
+    <strong>{naming.directory}</strong>
+    {@render nameField()}
+  {:else if removing}
     <strong>{removing.directory}</strong><p>{t('folders.confirm')}</p>
     {#if affected.length}
       <strong>{t('folders.impact')} · {affected.length}</strong>
@@ -165,6 +179,7 @@
       <label><input type="radio" bind:group={scope} value="once"/> {t('folders.once')}</label>
       <label><input type="radio" bind:group={scope} value="link"/> {t('folders.always')}</label>
       {#if scope==='link'}
+        {@render nameField()}
         <p>{t('folders.future')}</p>
         <label class="field">{t('folders.actor')}<input bind:value={actor}/></label>
       {/if}
@@ -174,9 +189,9 @@
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="bar actions">
     <button class="button-quiet" disabled={busy} onclick={()=>{error='';dialog?.close()}}>{t('folders.cancel')}</button>
-    <button class="button" disabled={busy||(!removing&&(!directory||(!preview?.files.length&&scope==='once'&&!!preview)))}
-      onclick={()=>run(removing?'revoke':preview?scope:'preview',removing)}>
-      {busy?t('folders.busy'):removing?t('folders.revoke'):preview?scope==='link'?t('folders.link'):t('folders.import'):t('folders.preview')}
+    <button class="button" disabled={busy||((!!naming||scope==='link')&&invalidName)||(!naming&&!removing&&(!directory||(!preview?.files.length&&scope==='once'&&!!preview)))}
+      onclick={()=>run(naming?'name':removing?'revoke':preview?scope:'preview',naming??removing)}>
+      {busy?t('folders.busy'):naming?t('folders.saveName'):removing?t('folders.revoke'):preview?scope==='link'?t('folders.link'):t('folders.import'):t('folders.preview')}
     </button>
   </div>
 </dialog>

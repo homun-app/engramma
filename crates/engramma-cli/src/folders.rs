@@ -10,6 +10,7 @@ pub struct FolderBody {
     pub action: String,
     pub directory: Option<String>,
     pub source: Option<String>,
+    pub assistant_name: Option<String>,
     pub actor: Option<String>,
     pub preview: Option<String>,
 }
@@ -29,6 +30,7 @@ pub struct FolderOut {
 pub struct FolderLinkOut {
     pub source: String,
     pub directory: String,
+    pub assistant_name: Option<String>,
     pub actor: String,
     pub generation: String,
 }
