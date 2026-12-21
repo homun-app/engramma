@@ -169,6 +169,8 @@ fn active(cell: &CoreCell, id: &str) -> Option<Note> {
 pub struct PassageCitation {
     pub cell: String,
     pub passage_id: String,
+    /// True when the current passage text has a recorded human correction.
+    pub corrected: bool,
     pub document_id: String,
     pub document: String,
     pub page: Option<u32>,
@@ -238,6 +240,7 @@ impl Reader {
                 Ok(Some(PassageCitation {
                     cell: name,
                     passage_id: p.id.to_string(),
+                    corrected: engramma_core::docs::is_corrected(&p),
                     citation: format!("{} [{document_id}]", pc.citation),
                     document_id,
                     document: pc.cite.document,

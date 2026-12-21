@@ -13,7 +13,8 @@ async function snapshot(reader, cell, refs) {
     if (parent?.noteType !== 'document' || parent.id !== documentId) return null;
     const source = await reader.passageCitation(cell, passageId);
     if (source?.cell !== cell || source.documentId !== documentId ||
-        source.passageId !== passageId) return null;
+        source.passageId !== passageId ||
+        source.corrected !== (note.extensions['x-corrected'] === true)) return null;
     // Strip only the exact generated footer. Never truncate a clause.
     const text = note.body.replace(/\n\n## Relations\n- part_of:: \[\[[^\n]*\]\]\n?$/, '');
     if (!text.trim()) return null;
@@ -23,7 +24,7 @@ async function snapshot(reader, cell, refs) {
 }
 
 // The host supplies the Reader, one cell and the complete selection.
-// The model sees only local keys and text, never an Engine or a lookup tool.
+// The model sees only local keys, text and correction flags, never an Engine or a lookup tool.
 async function review(reader, cell, selection, classify, isCurrent = () => true) {
   if (!Array.isArray(selection) || !selection.length) return { status: 'no_selection' };
   if (selection.length > 4) return { status: 'too_large' };
@@ -38,7 +39,9 @@ async function review(reader, cell, selection, classify, isCurrent = () => true)
 
   const before = await snapshot(reader, cell, refs);
   if (!before) return { status: 'unavailable' };
-  const context = before.map(({ text }, i) => ({ key: 'P' + (i + 1), text }));
+  const context = before.map(({ text, source }, i) => ({
+    key: 'P' + (i + 1), text, ...(source.corrected ? { corrected: true } : {}),
+  }));
   // No classifier means evidence only. Do not retry failed inference as a manual read.
   let assessment = null;
   if (classify !== undefined) {

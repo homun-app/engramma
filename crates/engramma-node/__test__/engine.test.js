@@ -2321,6 +2321,15 @@ test('an authorized passage resolves only its active parent by ID', async () => 
     assert.equal(answer.documentId, second.id);
     assert.equal(answer.passageId, p.id);
     assert.equal(answer.page, 2);
+    assert.equal(answer.corrected, false);
+    await cell.patch(p.id, { extensions: { 'x-corrected': true } });
+    const updated = await reader.passageCitation('docs', p.id);
+    assert.deepEqual(updated, { ...answer, corrected: true });
+    const { review } = require('../example/passaggi.js');
+    const result = await review(reader, 'docs', [{ documentId: second.id, passageId: p.id }], payload => {
+      assert.deepEqual(JSON.parse(payload), [{ key: 'P1', text: 'Delivery', corrected: true }]);
+    });
+    assert.equal(result.evidence[0].source.corrected, true);
     assert.ok(answer.citation.endsWith('[' + second.id + ']'));
     assert.equal(await reader.passageCitation('docs', first.id), null);
     assert.equal(await reader.passageCitation('docs', (await passage('missing')).id), null);
@@ -2405,7 +2414,7 @@ test('short review requires one explicit project and discards a stale selection'
     },
     async passageCitation(cell, passageId) {
       assert.equal(cell, 'docs');
-      return { cell, documentId: doc, passageId };
+      return { cell, documentId: doc, passageId, corrected: false };
     },
   };
   const never = () => assert.fail('unexpected inference');

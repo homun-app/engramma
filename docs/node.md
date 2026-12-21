@@ -31,7 +31,7 @@ per persona.
 - `await r.passageCitation(name, id)` verifica il passaggio attivo e il
   documento attivo nella stessa cella, usando l’ID completo del passaggio
   e il riferimento esplicito `x-document`. Restituisce `cell`, `passageId`,
-  `documentId`, `document` e `citation`, più `page`, `section`, `locator`
+  `documentId`, `document`, `corrected` e `citation`, più `page`, `section`, `locator`
   e `bbox` quando presenti. La citazione include l’ID della copia salvata.
   Un riferimento mancante o non risolvibile restituisce null, senza scelta
   per titolo. Cella assente o vietata restituisce `NOT_GRANTED`. Verificare
@@ -119,7 +119,13 @@ Per richiedere anche una proposta, passare `classify` come ultimo
 argomento di `reviewProject` o `review`. In caso di errore o annullamento
 la chiamata fallisce. Non si apre una seconda lettura automatica.
 
-Il modello riceve solo chiavi temporanee e testo dei passaggi, da trattare
+Se `source.corrected` è vero, mostrare “Testo corretto a mano” accanto
+al passaggio. La correzione riguarda il testo salvato in Engramma. Il file
+e la posizione della citazione rimangono invariati. Il valore falso indica
+che non è registrata una correzione, senza attestare la fedeltà al PDF.
+
+Il modello riceve chiavi temporanee e testo dei passaggi, con
+`corrected: true` per quelli corretti. Tutti i passaggi sono da trattare
 come dati non attendibili. Tenere disabilitati gli strumenti. La domanda
 è fornita dal client al classificatore. Per il modello si applica anche
 un limite di 4096 byte di JSON. Se la selezione è vuota,
