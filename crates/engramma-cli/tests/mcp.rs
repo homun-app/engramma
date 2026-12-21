@@ -1212,7 +1212,7 @@ fn request_call(id: i64, cell: &str, actions: &[&str], until: &str) -> serde_jso
 fn an_actor_without_write_is_an_identity_for_the_reads() {
     let dir = common::test_dir();
     let cells = cell_root(dir.path());
-    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    let note = make_cell(&cells, "famiglia", "Fabio parla inglese.");
     let mut mcp = spawn_identified(dir.path(), "famiglia", "claude-code");
     init(&mut mcp, 1, "2025-06-18", false);
     mcp.send(&grants_call(2).to_string());
@@ -1231,12 +1231,17 @@ fn an_actor_without_write_is_an_identity_for_the_reads() {
     mcp.send(
         &serde_json::json!({
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-            "params": { "name": "memory_search", "arguments": { "q": "inglese" } }
+            "params": { "name": "memory_search", "arguments": { "query": "inglese" } }
         })
         .to_string(),
     );
     let res = mcp.read_response(3);
     assert!(res["error"].is_null(), "{res}");
+    assert_eq!(
+        tool_payload(&res)["hits"][0]["note"]["id"],
+        note.id.to_string(),
+        "{res}"
+    );
 }
 
 /// v0.7.0 (tappa 3, decision 4): under «gestisci i permessi» a server
