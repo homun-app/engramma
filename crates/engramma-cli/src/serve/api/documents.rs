@@ -1585,6 +1585,7 @@ async fn document_folder(
         let root = state.root.clone();
         let name = the_cell.name.clone();
         let cell = the_cell.cell.clone();
+        let memory = state.cell.clone();
         let out = blocking(move || {
             ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
             crate::local_source::folder(&root, &cell, &name, body, &memory)
