@@ -657,6 +657,7 @@ mod tests {
 
     fn wanted() -> Wanted {
         Wanted {
+            credential_root: None,
             bin: PathBuf::from("/bin/engramma"),
             head: vec!["mcp".into()],
             cells: vec!["default".into()],

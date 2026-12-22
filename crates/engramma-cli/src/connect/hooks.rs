@@ -519,6 +519,7 @@ mod tests {
             head.extend(["--root".to_string(), root.to_string()]);
         }
         Wanted {
+            credential_root: None,
             bin: PathBuf::from("/bin/engramma"),
             head,
             cells: vec!["default".to_string()],
