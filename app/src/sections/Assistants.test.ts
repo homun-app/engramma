@@ -85,7 +85,7 @@ describe('Assistants', () => {
     const page = container.querySelector<HTMLElement>('#main')!;
     expect(page.querySelector('button, form, input')).toBeNull();
     expect(within(page).queryByRole('button')).toBeNull();
-    expect(screen.getByText(/This page only reads/)).toBeTruthy();
+    expect(screen.getByText(/Launch corrections require separate confirmation/)).toBeTruthy();
   });
 
   it('the clients are in their groups, each with its state, its identity and where its entry is', async () => {

@@ -246,6 +246,78 @@
         }
       }
     },
+    "/api/v1/assistants/repair": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Review or repair a local assistant launch without changing permissions",
+        "operationId": "repair",
+        "requestBody": {
+          "description": "Review token omitted for preview.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reviewed launch settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepairResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or stale plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "tags": [
@@ -7065,6 +7137,61 @@
           }
         },
         "additionalProperties": false
+      },
+      "RepairRequest": {
+        "type": "object",
+        "required": [
+          "client",
+          "tool",
+          "direct"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "direct": {
+            "type": "boolean"
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RepairResult": {
+        "type": "object",
+        "required": [
+          "before",
+          "after",
+          "review",
+          "applied"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/LaunchSettings"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "backup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "$ref": "#/components/schemas/LaunchSettings"
+          },
+          "review": {
+            "type": "string"
+          }
+        }
       },
       "ReprocessBody": {
         "type": "object",

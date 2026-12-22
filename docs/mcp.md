@@ -8,6 +8,37 @@ fatto. La proposta finisce in una coda che la ricerca
 non vede, finché non la decidi tu (o un revisore che hai configurato
 tu).
 
+### Beta.6 · Configurare più assistenti e correggere un avvio
+
+In **Assistenti**, «Da autorizzare» indica un collegamento riconosciuto
+senza permessi. Usa **Configura insieme** oppure seleziona le righe.
+Scegli un profilo e le celle, poi controlla il riepilogo per ciascun assistente.
+La conferma sostituisce i permessi nelle celle indicate. Se nel frattempo
+il registro è cambiato, rivedi il gruppo. Le celle documentali ricevono
+al massimo la lettura. L’importazione resta separata.
+
+Se una riga indica **Avvio da aggiornare**, apri **Correggi avvio**.
+Confronta le celle esposte e la modalità di scrittura. Quando sono consentite
+entrambe, scegli tra proposte e modifiche dirette. Ogni avvio usa una sola
+modalità. Le proposte seguono la politica della cella, che può anche
+approvarle automaticamente. Le modifiche dirette richiedono i relativi
+permessi e possono riguardare note altrui.
+
+Chiudi il client prima di premere **Salva avvio**. Vengono modificati solo
+gli argomenti della voce locale `engramma` già autenticata nello stesso
+archivio e con lo stesso eseguibile. I permessi restano invariati. Sono
+esclusi gli avvii di importazione, le identità ambigue, i file non
+riconosciuti e i collegamenti simbolici al file. Sono supportati JSON
+valido e TOML. Un file modificato dopo il riepilogo richiede un nuovo
+controllo. Per tornare indietro chiudi il client, confronta eventuali
+modifiche successive e ripristina la copia `engramma-*.bak` indicata nella
+stessa cartella. La copia contiene l’intera configurazione privata del
+client. Conservala con la stessa attenzione dell’originale.
+
+Riapri l’assistente, avvia una nuova sessione e premi **Aggiorna verifica**.
+Controlla le azioni disponibili per ciascuna cella. Se la scrittura è
+disattivata nella cella, correggere l’avvio non la abilita.
+
 ### B1.7 · Verificare un assistente locale
 
 In **Permessi → Gli strumenti** apri **Identità pubblica** per confrontare

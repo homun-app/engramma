@@ -43,6 +43,7 @@ use utoipa_axum::routes;
 
 use serde_json::{Map, Value};
 
+use crate::connect::access::repair::{RepairRequest, RepairResult};
 use crate::grantscli;
 use crate::output::CliError;
 use crate::profiles::{GroupRequest, GroupResult, ProfileRequest, ProfileResult};
@@ -64,6 +65,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(grants))
         .routes(routes!(profile))
         .routes(routes!(profiles))
+        .routes(routes!(repair))
         .routes(routes!(restrict))
         .routes(routes!(revoke))
         .routes(routes!(approve))
@@ -414,6 +416,28 @@ async fn profiles(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
     Json(body): Json<Object<GroupRequest>>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let result = blocking(move || body.0.execute(&root)).await?;
+    ok(&result)
+}
+
+#[utoipa::path(
+    post, path="/api/v1/assistants/repair",operation_id="repair",
+    summary="Review or repair a local assistant launch without changing permissions",
+    request_body(content=RepairRequest,description="Review token omitted for preview."),
+    responses(
+        (status=OK,description="Reviewed launch settings.",body=RepairResult),
+        (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+        (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+        (status=BAD_REQUEST,description="Invalid or stale plan.",body=ApiErrorOut),
+        (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)
+    ),tag=Class::Person.as_str(),
+)]
+async fn repair(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(body): Json<Object<RepairRequest>>,
 ) -> Result<Response, ApiError> {
     let root = state.root.clone();
     let result = blocking(move || body.0.execute(&root)).await?;

@@ -94,10 +94,20 @@ export function assistantRow(client: Out['StatusRow'], view: Out['GrantsView']):
       ? sessions[0]!.available
       : undefined;
   const launch = saved.settings;
+  const modes = grants.flatMap(g => g.actions);
+  const both = modes.includes('propose') && modes.some(a => ['add', 'update', 'trash'].includes(a));
   for (const grant of grants) {
     if (!grant.cell) continue;
     if (!launch.cells.includes(grant.cell) && !grant.actions.includes('createcell'))
       return { ...base, effective, state: 'settings', detail: 'batch.missing' };
+  }
+  // Direct editing and proposals cannot coexist in one stdio launch.
+  // A deliberate choice of one mode must not prompt an endless repair loop.
+  if (both && (launch.direct || launch.write.length > 0) &&
+      (launch.direct || grants.every(g => !g.cell || !g.actions.includes('propose') || launch.write.includes(g.cell))))
+    return { ...base, effective, state: 'limited', detail: 'repair.alternative' };
+  for (const grant of grants) {
+    if (!grant.cell) continue;
     if (grant.actions.includes('propose') && !launch.write.includes(grant.cell))
       return { ...base, effective, state: 'settings', detail: 'access.noProposals' };
     if (!launch.direct && grant.actions.some((a) => ['add', 'update', 'trash'].includes(a)))

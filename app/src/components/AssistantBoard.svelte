@@ -3,6 +3,7 @@
   import type { components } from '../api/schema';
   import { t } from '../i18n';
   import { assistantRow, describe, type Target, type State } from '../lib/assistantAccess';
+  import LaunchRepair from './LaunchRepair.svelte';
   import GroupEditor from './GroupEditor.svelte';
   import SessionAccess from './SessionAccess.svelte';
   type Out = components['schemas'];
@@ -15,6 +16,8 @@
   let editing = $state<Target[]>([]);
   let filter = $state<State | ''>('');
   let saved = $state('');
+  let repairing = $state<Target>();
+  let repaired = $state('');
   let busy = $state(false);
   const rows = $derived(clients.map((c) => assistantRow(c, view)));
   const visible = $derived(rows.filter((r) => !filter || r.state === filter));
@@ -22,7 +25,7 @@
   const pending = $derived(visible.flatMap((r) => (r.state === 'pending' && r.target ? [r.target] : [])));
   const states = $derived([...new Set(rows.map((r) => r.state))]);
   function start(group: Target[]) {
-    saved = '';
+    saved = repaired = '';
     editing = group;
   }
   async function reload() {
@@ -42,7 +45,14 @@
   }
 </script>
 
-{#if editing.length}
+{#if repairing}
+  <LaunchRepair target={repairing} grants={view.grants} cancel={() => (repairing = undefined)}
+    done={async (backup) => {
+      repaired = repairing!.client.name + ' · ' + t('repair.done') + ' ' + backup;
+      repairing = undefined;
+      await reload();
+    }} />
+{:else if editing.length}
   <GroupEditor targets={editing} {done} cancel={() => (editing = [])} />
 {:else}
   <div class="bar">
@@ -59,6 +69,7 @@
       disabled={busy}>{t('access.refresh')}</button
     >
   </div>
+  {#if repaired}<p role="status">{repaired}</p>{/if}
   {#if saved}<p role="status">{saved} · {t('batch.done')}</p>{/if}
   {#if view.access?.incomplete}<p>{t('batch.partial')}</p>{/if}
   {#if pending.length && !selected.length}
@@ -114,6 +125,12 @@
         <strong dir="auto">{client.name}</strong>
         <div>
           <span class="state" data-state={row.state}>{t(`batch.${row.state}`)}</span><small>{t(row.detail)}</small>
+          {#if target && (row.state === 'settings' || row.detail === 'repair.alternative') && !target.saved.settings.source}
+            <button class="button-quiet" disabled={busy} onclick={() => {
+              saved = repaired = '';
+              repairing = target;
+            }}>{t(row.detail === 'repair.alternative' ? 'repair.switch' : 'repair.title')}</button>
+          {/if}
         </div>
         <div class="effective">
           {#if row.state === 'pending' || row.state === 'offline'}

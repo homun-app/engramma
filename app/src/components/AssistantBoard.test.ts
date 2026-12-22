@@ -147,3 +147,30 @@ it('stops the batch if a launcher changes after review', async () => {
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(request).toHaveBeenCalledOnce();
 });
+
+it('requires a separate launch review and never posts a grant to repair the client', async () => {
+  comeIn();
+  const agent = agents[0]!;
+  const grants = [{ ...GRANT_IN_FORCE, subject: agent.tool, cell: 'studio', actions: ['read', 'propose'] }];
+  const sent: unknown[] = [];
+  stubServer(memory({ assistants: { clients }, grants: { ...view, grants } }, [
+    apiPath(paths.repair), ({ body }) => {
+      sent.push(body);
+      return { before: settings, after: { ...settings, write: ['studio'] }, review: 'launch', applied: sent.length === 3, backup: 'original.bak' };
+    },
+  ]));
+  await api.start();
+  const refresh = vi.fn(async () => {});
+  render(AssistantBoard, { clients, view: { ...view, grants }, refresh });
+  const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+  await click('Fix launch');
+  await screen.findByText('After restart');
+  await click('Cancel');
+  const plan = { client: clients[0]!.id, tool: agent.tool, direct: false, review: null };
+  expect(sent).toEqual([plan]);
+  await click('Fix launch');
+  await click('Save launch');
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(sent).toEqual([plan, plan, { ...plan, review: 'launch' }]);
+  expect(await screen.findByText(/original.bak/)).toBeTruthy();
+});

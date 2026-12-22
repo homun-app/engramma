@@ -4255,6 +4255,7 @@ fn a_stranger_cannot_write_the_grants() {
     let writes = [
         format!("{ACCESS}/grants/profile"),
         format!("{ACCESS}/grants/profiles"),
+        format!("{ACCESS}/assistants/repair"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
         format!("{ACCESS}/asks/{request}/approve"),
@@ -5025,10 +5026,11 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 26] = [
+const ONLY_THE_PERSON: [(&str, &str); 27] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/grants/profiles"),
+    ("POST", "/api/v1/assistants/repair"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
@@ -5881,4 +5883,94 @@ fn group_profile_eight_tools_reject_a_stale_review_and_apply_one_read_each() {
         assert_eq!(row["current"]["rights"]["default"], json!(["readonce"]));
     }
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn launch_repair_is_reviewed_without_grant_or_identity_changes() {
+    use serde_json::json;
+    let stage = Stage::new();
+    let dir = stage.home.join(".cursor");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| {
+        let out = stage.run(args);
+        assert!(out.status.success(), "{}", said(&out));
+    };
+    run(&["policy", "set", "write=propose"]);
+    run(&["grants", "revoke", "--all-hosts"]);
+    run(&[
+        "connect",
+        "--client",
+        "cursor",
+        "--cells",
+        "default",
+        "--no-propose",
+        "--no-hooks",
+        "--yes",
+    ]);
+    run(&["cell", "create", "studio"]);
+    run(&[
+        "grants",
+        "profile",
+        "--tool",
+        "cursor",
+        "--on",
+        "default,studio",
+        "autonomous",
+        "--apply",
+    ]);
+    let key = cli_json(&stage, &["grants", "tools", "--json"])["tools"][0]["id"].clone();
+    let file = dir.join("mcp.json");
+    let original = std::fs::read_to_string(&file).unwrap();
+    let before = acts(&stage.root).len();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/assistants/repair");
+    let send = |data: &Value| app.write(&path, &data.to_string());
+    let mut body = json!({"client":"cursor","tool":key,"direct":true});
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let result = preview.json();
+    assert_eq!(result["after"]["direct"], true);
+    assert_eq!(result["after"]["cells"], json!(["default", "studio"]));
+    assert!(!preview.body.contains("agent-key"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    body["review"] = result["review"].clone();
+    body["direct"] = json!(false);
+    assert_eq!(send(&body).status, 400);
+    body["direct"] = json!(true);
+    std::fs::write(&file, format!("{original}\n")).unwrap();
+    assert_eq!(send(&body).status, 400);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{original}\n")
+    );
+    body["review"] = Value::Null;
+    body["review"] = send(&body).json()["review"].clone();
+    let saved = send(&body);
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(saved.json()["applied"], true);
+    assert_eq!(
+        std::fs::read_to_string(dir.join(saved.json()["backup"].as_str().unwrap())).unwrap(),
+        format!("{original}\n")
+    );
+    assert_eq!(send(&body).status, 400);
+    body["direct"] = json!(false);
+    body["review"] = Value::Null;
+    let proposal = send(&body).json();
+    assert_eq!(proposal["after"]["direct"], false);
+    assert_eq!(proposal["after"]["write"], json!(["default"]));
+    assert_eq!(acts(&stage.root).len(), before);
+    body["review"] = proposal["review"].clone();
+    run(&[
+        "grants",
+        "profile",
+        "--tool",
+        "cursor",
+        "--on",
+        "default",
+        "consultation",
+        "--apply",
+    ]);
+    assert_eq!(send(&body).status, 400);
 }

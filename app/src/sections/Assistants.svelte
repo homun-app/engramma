@@ -11,8 +11,8 @@
       cannot root — something else sits under the name — is connected to
       no memory this server can name: it stays with the other memories,
       never among the found.
-      Only reviewed local registry changes are writable. The app never
-      edits a client's files. Keep the read-only diagnostics independent
+      Launch repairs require separate review from registry changes. Only the owner
+      can update existing launch arguments. Keep the read-only diagnostics independent
       when no local launch inspection is available.
       A client nobody found is not listed by the server: nothing to show.
       A computer with no assistant says how to start.
