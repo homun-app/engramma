@@ -348,7 +348,10 @@ mod tests {
     }
     #[test]
     fn changed_and_linked_files_are_not_replaced() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .expect("tempdir");
         let path = dir.path().join("config");
         fs::write(&path, "changed").expect("fixture");
         assert!(replace(&path, "original", "new").is_none());
