@@ -11,12 +11,9 @@
       cannot root — something else sits under the name — is connected to
       no memory this server can name: it stays with the other memories,
       never among the found.
-      THE PAGE ONLY READS. The app never writes in the files of a client:
-      they hold the secrets of other services, and a session of the
-      browser that wrote them would widen the surface of attack. To
-      connect an assistant, or to disconnect one, the person runs the
-      command of the CLI in a terminal — said on the page, and on every
-      row.
+      Only reviewed local registry changes are writable. The app never
+      edits a client's files. Keep the read-only diagnostics independent
+      when no local launch inspection is available.
       A client nobody found is not listed by the server: nothing to show.
       A computer with no assistant says how to start.
       Every name, every path and every word of a client comes from the
@@ -29,6 +26,8 @@
 
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import AssistantBoard from '../components/AssistantBoard.svelte';
+  import { waiting } from '../waiting.svelte';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
   import { apiPath, paths } from '../api/paths';
@@ -80,15 +79,25 @@
   /** The title of the page: it takes the focus when the alert of a failed read goes with the focus inside it. */
   let title = $state<HTMLHeadingElement>();
 
+  let view = $state<Out['GrantsView']>();
+  let unavailable = $state(false);
   function readClients(): Promise<void> {
     return load(
       requests.begin('clients'),
-      (signal) => api.get(apiPath(paths.assistants), { signal }),
+      async (signal) => {
+        const answer = await api.get(apiPath(paths.assistants), { signal });
+        if (!answer.clients.length) return { ...answer, grants: undefined };
+        const grants = await api.get(apiPath(paths.grants), { signal }).catch(() => undefined);
+        return { ...answer, grants };
+      },
       (answer) => {
         clients = answer.clients;
+        view = answer.grants;
+        unavailable = !!clients.length && !view;
+        if (view) waiting.asks = view.queue.length;
         read.land();
       },
-      read.fail,
+      (message) => { view = undefined; read.fail(message); },
     );
   }
 
@@ -109,7 +118,20 @@
 <Failed title={t('assistants.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
 
 {#if read.shown}
-  <p class="intro">{t('assistants.intro')}</p>
+  {#if view?.access}
+    <AssistantBoard {clients} {view} refresh={readClients} />
+    <details>
+      <summary>{t('batch.details')}</summary>
+      {@render diagnostics()}
+    </details>
+  {:else}
+    {#if unavailable}<p role="alert">{t('batch.failed')}</p>{/if}
+    <p class="intro">{t('assistants.intro')}</p>
+    {@render diagnostics()}
+  {/if}
+{/if}
+
+{#snippet diagnostics()}
   {#if clients.length > 0}
     {#each groups as group (group.id)}
       <section class="group" aria-labelledby="assistants-{group.id}">
@@ -175,9 +197,10 @@
       <p><code>engramma connect</code></p>
     </div>
   {/if}
-{/if}
+{/snippet}
 
 <style>
+  summary { cursor:pointer; color:var(--link); }
   .intro {
     margin: 0;
     max-width: 72ch;

@@ -150,6 +150,29 @@ impl Plan {
             .lock()
             .map_err(|_| CliError::internal("grants lock poisoned"))?;
         let stamp = reg.fingerprint().map_err(CliError::from_registry)?;
+        let mut change = self.prepare(root, &reg, &stamp, expected, false)?;
+        commit(
+            &mut reg,
+            &stamp,
+            std::slice::from_mut(&mut change),
+            grants,
+            self.apply,
+        )?;
+        let mut info = change.info;
+        info["current"] = serde_json::json!(change.result.current);
+        info["planned"] = serde_json::json!(change.result.planned);
+        info["review"] = serde_json::json!(change.result.review);
+        Ok(info)
+    }
+
+    fn prepare(
+        &self,
+        root: &std::path::Path,
+        reg: &engramma_core::GrantRegistry,
+        stamp: &str,
+        expected: Option<(&str, Option<&str>)>,
+        patch: bool,
+    ) -> Result<Change, CliError> {
         let set = reg.set().map_err(CliError::from_registry)?;
         let actor = format!("mcp:{}", self.tool);
         let id = &set
@@ -177,6 +200,20 @@ impl Plan {
             .collect::<std::collections::BTreeSet<_>>();
         let cells = cell_names(root)?;
         let state = snapshot(root, &set, &actor, id, &cells)?;
+        if patch {
+            // The group editor may reduce rights, never implicitly add
+            // import permissions to a documents cell.
+            for (name, mode) in &mut rules {
+                match state.kinds.get(name).map(String::as_str) {
+                    Some("documents") if mode.is_some_and(Profile::basic) => {
+                        *mode = Some(Profile::Consultation);
+                        explicit.insert(name.clone());
+                    }
+                    Some("documents" | "memory") => (),
+                    _ => return Err(CliError::usage("expected an existing cell")),
+                }
+            }
+        }
         if expected.is_none() {
             for (cell, mode) in &state.overrides {
                 if (self.all_future || rules.contains_key(cell)) && explicit.insert(cell.clone()) {
@@ -281,7 +318,7 @@ impl Plan {
         // The app sets the complete scope. A switch from "future" to
         // selected cells must also remove the previous wildcard, including
         // rights on cells outside the new selection. CLI --on is a patch.
-        let full = expected.is_some() || self.all_future;
+        let full = (!patch && expected.is_some()) || self.all_future;
         if full {
             replace(None, self.all_future.then_some(self.profile));
         }
@@ -299,11 +336,64 @@ impl Plan {
                 });
             }
         }
-        let validate = |s: &Set| -> Result<(), engramma_core::GrantsError> {
-            for (cell, profile) in &rules {
+        let info = serde_json::json!({"actor":actor,"tool":id,"applied":self.apply,"replace_all_including_future":self.all_future,"replace":rows,
+            "notice":"Replaces previous rights and pending requests in scope until revoked. Autonomous includes edits to others' notes and PDF import from approved sources. Single reads spend one attempt per cell. MCP tools and cell policy may further limit access."});
+        let planned = cells
+            .iter()
+            .filter(|c| full || rules.contains_key(*c))
+            .map(|c| {
+                let mode = rules
+                    .get(c)
+                    .copied()
+                    .unwrap_or(self.all_future.then_some(self.profile));
+                (c.clone(), mode.map_or("deny".into(), Profile::name))
+            })
+            .collect();
+        let result = ProfileResult {
+            current: state,
+            planned,
+            review: digest,
+            applied: self.apply,
+            cells,
+        };
+        Ok(Change {
+            info,
+            actor,
+            rules,
+            bodies,
+            result,
+        })
+    }
+}
+
+struct Change {
+    info: serde_json::Value,
+    actor: String,
+    rules: BTreeMap<String, Option<Profile>>,
+    bodies: Vec<ActBody>,
+    result: ProfileResult,
+}
+
+// Validate all resulting rights in the same writer transaction, even for
+// preview. No separately committed prefix if one assistant cannot be changed.
+fn commit(
+    reg: &mut engramma_core::GrantRegistry,
+    stamp: &str,
+    changes: &mut [Change],
+    grants: &RootGrants,
+    apply: bool,
+) -> Result<(), CliError> {
+    let bodies = changes
+        .iter_mut()
+        .flat_map(|c| std::mem::take(&mut c.bodies))
+        .collect();
+    reg.review_batch(Some(stamp), bodies, grants.signer.as_ref(), apply, |r| {
+        let set = r.set()?;
+        for change in changes {
+            for (cell, profile) in &change.rules {
                 let allowed = profile.map(Profile::actions).unwrap_or_default();
                 for a in crate::connect::identity::AGENT_ACTIONS {
-                    if s.permits(&actor, cell, a, s.last_ms.unwrap_or_default())
+                    if set.permits(&change.actor, cell, a, set.last_ms.unwrap_or_default())
                         != allowed.contains(&a)
                     {
                         return Err(engramma_core::GrantsError::Refused(
@@ -312,39 +402,14 @@ impl Plan {
                     }
                 }
             }
-            Ok(())
-        };
-        reg.review_batch(
-            Some(&stamp),
-            bodies,
-            grants.signer.as_ref(),
-            self.apply,
-            |r| validate(&r.set()?),
-        )
-        .map_err(CliError::from_registry)?;
-        if self.apply {
-            grants.handle.mark_dirty();
         }
-        let info = serde_json::json!({"actor":actor,"tool":id,"applied":self.apply,"replace_all_including_future":self.all_future,"replace":rows,
-            "notice":"Replaces previous rights and pending requests in scope until revoked. Autonomous includes edits to others' notes and PDF import from approved sources. Single reads spend one attempt per cell. MCP tools and cell policy may further limit access."});
-        let mut info = info;
-        info["current"] = serde_json::json!(state);
-        info["planned"] = serde_json::json!(
-            cells
-                .iter()
-                .filter(|c| full || rules.contains_key(*c))
-                .map(|c| {
-                    let mode = rules
-                        .get(c)
-                        .copied()
-                        .unwrap_or(self.all_future.then_some(self.profile));
-                    (c, mode.map_or("deny".into(), Profile::name))
-                })
-                .collect::<BTreeMap<_, _>>()
-        );
-        info["review"] = serde_json::json!(digest);
-        Ok(info)
+        Ok(())
+    })
+    .map_err(CliError::from_registry)?;
+    if apply {
+        grants.handle.mark_dirty();
     }
+    Ok(())
 }
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]
@@ -570,4 +635,118 @@ fn snapshot(
         out.rights.insert(c.clone(), rights);
     }
     Ok(out)
+}
+
+// Unlike the full profile editor, this operation only patches existing
+// named cells. The review binds every identity, the scope and the registry.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantTarget {
+    tool: String,
+    key: String,
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRequest {
+    targets: Vec<AssistantTarget>,
+    on: Vec<String>,
+    profile: GroupProfile,
+    review: Option<String>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct GroupResult {
+    applied: bool,
+    review: String,
+    tools: BTreeMap<String, ProfileResult>,
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum GroupProfile {
+    Consultation,
+    Collaborative,
+    Autonomous,
+    Readonce,
+    Deny,
+}
+
+impl GroupRequest {
+    pub fn execute(self, root: &std::path::Path) -> Result<GroupResult, CliError> {
+        let profile = match self.profile {
+            GroupProfile::Deny => None,
+            GroupProfile::Consultation => Some(Profile::Consultation),
+            GroupProfile::Collaborative => Some(Profile::Collaborative),
+            GroupProfile::Autonomous => Some(Profile::Autonomous),
+            GroupProfile::Readonce => Some(Profile::Readonce),
+        };
+        use std::collections::BTreeSet;
+        if self.targets.is_empty()
+            || self.targets.len() > 32
+            || self.on.is_empty()
+            || self.on.iter().collect::<BTreeSet<_>>().len() != self.on.len()
+            || (profile == Some(Profile::Readonce) && self.on.len() != 1)
+        {
+            return Err(CliError::usage("invalid group or scope"));
+        }
+        let key = engramma_sync::device::DeviceKey::load_or_create(root)
+            .map_err(|e| CliError::internal(e.to_string()))?;
+        let grants = crate::grantscli::open_root_grants(root, &key)?;
+        let mut reg = grants
+            .registry
+            .lock()
+            .map_err(|_| CliError::internal("grants lock"))?;
+        let stamp = reg.fingerprint().map_err(CliError::from_registry)?;
+        let mut seen = BTreeSet::new();
+        let mut changes = Vec::new();
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"engramma.assistants.patch.v1");
+        let exceptions = match profile {
+            None => self.on.iter().map(|name| format!("{name}=deny")).collect(),
+            Some(Profile::Readonce) => vec![format!("{}=readonce", self.on[0])],
+            _ => Vec::new(),
+        };
+        for target in &self.targets {
+            if !seen.insert(&target.key) {
+                return Err(CliError::usage("duplicate assistant"));
+            }
+            let plan = Plan {
+                tool: target.tool.clone(),
+                on: self.on.clone(),
+                all_future: false,
+                apply: false,
+                profile: profile
+                    .filter(|p| p.basic())
+                    .unwrap_or(Profile::Consultation),
+                exceptions: exceptions.clone(),
+            };
+            let change = plan.prepare(root, &reg, &stamp, Some((&target.key, None)), true)?;
+            hash.update(change.result.review.as_bytes());
+            changes.push(change);
+        }
+        let review = hash.finalize().to_hex().to_string();
+        let applied = self.review.is_some();
+        if self.review.is_some_and(|r| r != review) {
+            return Err(CliError::usage(
+                "permissions or selection changed, review again",
+            ));
+        }
+        commit(&mut reg, &stamp, &mut changes, &grants, applied)?;
+        let tools = self
+            .targets
+            .into_iter()
+            .zip(changes)
+            .map(|(target, mut change)| {
+                change.result.applied = applied;
+                change.result.review.clear();
+                (target.key, change.result)
+            })
+            .collect();
+        Ok(GroupResult {
+            applied,
+            review,
+            tools,
+        })
+    }
 }

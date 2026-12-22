@@ -45,7 +45,7 @@ use serde_json::{Map, Value};
 
 use crate::grantscli;
 use crate::output::CliError;
-use crate::profiles::{ProfileRequest, ProfileResult};
+use crate::profiles::{GroupRequest, GroupResult, ProfileRequest, ProfileResult};
 
 use super::session::Person;
 use super::{
@@ -63,6 +63,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
     OpenApiRouter::new()
         .routes(routes!(grants))
         .routes(routes!(profile))
+        .routes(routes!(profiles))
         .routes(routes!(restrict))
         .routes(routes!(revoke))
         .routes(routes!(approve))
@@ -391,6 +392,28 @@ async fn profile(
     AxumState(state): AxumState<Arc<State>>,
     _person: Person,
     Json(body): Json<Object<ProfileRequest>>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let result = blocking(move || body.0.execute(&root)).await?;
+    ok(&result)
+}
+
+#[utoipa::path(
+    post, path="/api/v1/grants/profiles",operation_id="profiles",
+    summary="Preview or apply selected cells for local tools atomically",
+    request_body(content=GroupRequest,description="Review token omitted for preview."),
+    responses(
+        (status=OK,description="Profile result.",body=GroupResult),
+        (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+        (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+        (status=BAD_REQUEST,description="Invalid or stale plan.",body=ApiErrorOut),
+        (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)
+    ),tag=Class::Person.as_str(),
+)]
+async fn profiles(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(body): Json<Object<GroupRequest>>,
 ) -> Result<Response, ApiError> {
     let root = state.root.clone();
     let result = blocking(move || body.0.execute(&root)).await?;

@@ -4254,6 +4254,7 @@ fn a_stranger_cannot_write_the_grants() {
     let app = App::enter(&server);
     let writes = [
         format!("{ACCESS}/grants/profile"),
+        format!("{ACCESS}/grants/profiles"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
         format!("{ACCESS}/asks/{request}/approve"),
@@ -5024,9 +5025,10 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 25] = [
+const ONLY_THE_PERSON: [(&str, &str); 26] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
+    ("POST", "/api/v1/grants/profiles"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
@@ -5735,5 +5737,148 @@ fn profile_requires_an_unchanged_review_and_identity() {
     assert_eq!(applied.status, 200, "{}", applied.body);
     assert_eq!(app.write(&path, &body.to_string()).status, 400);
     assert_eq!(acts(&stage.root).len(), before.len() + 3);
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn group_profile_is_atomic_reviewed_and_scoped() {
+    use serde_json::json;
+    let stage = Stage::new();
+    concede_read_propose(&stage);
+    cli_json(&stage, &["grants", "tool", "add", "second", "--json"]);
+    cli_json(&stage, &["cell", "create", "docs", "--documents", "--json"]);
+    cli_json(&stage, &["cell", "create", "studio", "--json"]);
+    cli_json(
+        &stage,
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--on",
+            "studio",
+            "--actions",
+            "read",
+            "--json",
+        ],
+    );
+    let list = cli_json(&stage, &["grants", "tools", "--json"]);
+    let targets: Vec<_> = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| json!({"key":t["id"],"tool":t["label"]}))
+        .collect();
+    assert_eq!(targets.len(), 2);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/grants/profiles");
+    let send = |data: &Value| app.write(&path, &data.to_string());
+    let mut body = json!({"targets":targets,"profile":"collaborative","on":["default","docs"]});
+    let before = acts(&stage.root).len();
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let plan = preview.json();
+    for row in plan["tools"].as_object().unwrap().values() {
+        assert_eq!(
+            row["planned"],
+            json!({"default":"collaborative","docs":"consultation"})
+        );
+    }
+    body["review"] = plan["review"].clone();
+    for invalid in [
+        json!([targets[0], targets[0]]),
+        json!([targets[1]]),
+        json!([targets[0],{"key":targets[1]["key"],"tool":"unknown"}]),
+    ] {
+        let mut changed = body.clone();
+        changed["targets"] = invalid;
+        assert_eq!(send(&changed).status, 400);
+    }
+    let mut changed = body.clone();
+    changed["profile"] = json!("autonomous");
+    assert_eq!(send(&changed).status, 400);
+    assert_eq!(acts(&stage.root).len(), before);
+    let result = send(&body);
+    assert_eq!(result.status, 200, "{}", result.body);
+    assert_eq!(send(&body).status, 400);
+    let mut revoke = json!({"targets":targets,"profile":"deny","on":["default"]});
+    let view = send(&revoke).json();
+    for t in &targets {
+        let rights = &view["tools"][t["key"].as_str().unwrap()]["current"]["rights"];
+        assert_eq!(rights["default"], json!(["read", "propose"]));
+        assert_eq!(rights["docs"], json!(["read"]));
+        if t["tool"] == "claude" {
+            assert_eq!(rights["studio"], json!(["read"]));
+        }
+    }
+    revoke["review"] = view["review"].clone();
+    assert_eq!(send(&revoke).status, 200);
+    revoke["review"] = Value::Null;
+    let next = send(&revoke).json();
+    for row in next["tools"].as_object().unwrap().values() {
+        assert_eq!(row["current"]["rights"]["default"], json!([]));
+        assert_eq!(row["current"]["rights"]["docs"], json!(["read"]));
+    }
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn group_profile_eight_tools_reject_a_stale_review_and_apply_one_read_each() {
+    use serde_json::json;
+    let stage = Stage::new();
+    for n in 0..8 {
+        cli_json(
+            &stage,
+            &["grants", "tool", "add", &format!("client-{n}"), "--json"],
+        );
+    }
+    let list = cli_json(&stage, &["grants", "tools", "--json"]);
+    let targets: Vec<_> = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| json!({"key":t["id"],"tool":t["label"]}))
+        .collect();
+    assert_eq!(targets.len(), 8);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/grants/profiles");
+    let send = |data: &Value| app.write(&path, &data.to_string());
+    let mut body = json!({"targets":targets,"profile":"readonce","on":["default"]});
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    body["review"] = preview.json()["review"].clone();
+    cli_json(
+        &stage,
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "client-7",
+            "--on",
+            "default",
+            "--actions",
+            "read",
+            "--json",
+        ],
+    );
+    let before = acts(&stage.root).len();
+    assert_eq!(send(&body).status, 400);
+    assert_eq!(acts(&stage.root).len(), before);
+    body["review"] = Value::Null;
+    let new = send(&body).json();
+    assert_eq!(new["tools"].as_object().unwrap().len(), 8);
+    body["review"] = new["review"].clone();
+    let result = send(&body);
+    assert_eq!(result.status, 200, "{}", result.body);
+    body["review"] = Value::Null;
+    let after = send(&body).json();
+    assert_eq!(after["tools"].as_object().unwrap().len(), 8);
+    for row in after["tools"].as_object().unwrap().values() {
+        assert_eq!(row["current"]["rights"]["default"], json!(["readonce"]));
+    }
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }
