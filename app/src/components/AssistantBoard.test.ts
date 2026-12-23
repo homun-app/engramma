@@ -44,6 +44,7 @@ it('previews both identities, leaves cancellation inert and only applies the rev
           return {
             tools: Object.fromEntries(tools.map((t) => [t.id, result])),
             review: 'seen',
+            until_ms: sent.length === 1 ? 1800000000000 : 1800518400000,
             applied: sent.length === 3,
           };
         },
@@ -63,7 +64,9 @@ it('previews both identities, leaves cancellation inert and only applies the rev
     }
     await fireEvent.click(await screen.findByLabelText(/Read and propose notes/));
     await fireEvent.change(screen.getByLabelText('Cells'), { target: { value: 'all' } });
+    await click(step === 1 ? '24 hours' : '7 days');
     await click('Review permissions');
+    expect(await screen.findByText(/Expires on/)).toBeTruthy();
     expect(await screen.findByText('Confirm for 2 assistants')).toBeTruthy();
     expect(sent).toHaveLength(step);
     if (step === 1) await click('Cancel');
@@ -76,9 +79,9 @@ it('previews both identities, leaves cancellation inert and only applies the rev
     profile: 'collaborative',
   };
   expect(sent).toEqual([
-    { ...plan, review: null },
-    { ...plan, review: null },
-    { ...plan, review: 'seen' },
+    { ...plan, hours: 24, review: null },
+    { ...plan, hours: 168, review: null },
+    { ...plan, hours: 168, until_ms: 1800518400000, review: 'seen' },
   ]);
 });
 

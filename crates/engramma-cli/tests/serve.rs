@@ -5777,7 +5777,16 @@ fn group_profile_is_atomic_reviewed_and_scoped() {
     let app = App::enter(&server);
     let path = format!("{ACCESS}/grants/profiles");
     let send = |data: &Value| app.write(&path, &data.to_string());
-    let mut body = json!({"targets":targets,"profile":"collaborative","on":["default","docs"]});
+    let mut body =
+        json!({"targets":targets,"profile":"collaborative","on":["default","docs"],"hours":24});
+    for hours in [0, 1, 25, 169] {
+        let mut bad = body.clone();
+        bad["hours"] = json!(hours);
+        assert_eq!(send(&bad).status, 400);
+    }
+    let mut week = body.clone();
+    week["hours"] = json!(168);
+    let deadline = send(&week).json()["until_ms"].as_u64().unwrap();
     let before = acts(&stage.root).len();
     let preview = send(&body);
     assert_eq!(preview.status, 200, "{}", preview.body);
@@ -5789,6 +5798,12 @@ fn group_profile_is_atomic_reviewed_and_scoped() {
         );
     }
     body["review"] = plan["review"].clone();
+    assert_eq!(send(&body).status, 400);
+    let end = plan["until_ms"].as_u64().unwrap();
+    assert!((518_390_000..=518_400_000).contains(&(deadline - end)));
+    body["until_ms"] = json!(end - 1);
+    assert_eq!(send(&body).status, 400);
+    body["until_ms"] = json!(end);
     for invalid in [
         json!([targets[0], targets[0]]),
         json!([targets[1]]),
@@ -5805,6 +5820,15 @@ fn group_profile_is_atomic_reviewed_and_scoped() {
     let result = send(&body);
     assert_eq!(result.status, 200, "{}", result.body);
     assert_eq!(send(&body).status, 400);
+    assert_eq!(
+        acts(&stage.root)
+            .iter()
+            .skip(before)
+            .filter(|a| matches!(a.body,
+        engramma_core::grants::ActBody::Concedi {until_ms: Some(t), ..} if t == end))
+            .count(),
+        4
+    );
     let mut revoke = json!({"targets":targets,"profile":"deny","on":["default"]});
     let view = send(&revoke).json();
     for t in &targets {

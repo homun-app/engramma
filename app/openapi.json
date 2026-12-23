@@ -5781,6 +5781,14 @@
           "profile"
         ],
         "properties": {
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
           "on": {
             "type": "array",
             "items": {
@@ -5801,6 +5809,14 @@
             "items": {
               "$ref": "#/components/schemas/AssistantTarget"
             }
+          },
+          "until_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -5827,6 +5843,14 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "until_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

@@ -20,7 +20,7 @@
   let cells = $state<string[]>([]);
   let checked = $state<string[]>([]);
   let kinds = $state<Record<string, string>>({});
-  let once = $state(false);
+  let duration = $state<'once' | 24 | 168 | null>(null);
   let busy = $state(false);
   let error = $state('');
   let preview = $state<Out['GroupResult']>();
@@ -30,7 +30,8 @@
   const plan = $derived<Out['GroupRequest']>({
     targets: targets.map(({ tool }) => ({ tool: tool.label, key: tool.id })),
     on,
-    profile: canOnce && once ? 'readonce' : profile,
+    ...(profile !== 'deny' && typeof duration === 'number' ? { hours: duration } : {}),
+    profile: canOnce && duration === 'once' ? 'readonce' : profile,
   });
 
   function mode(cell: string) {
@@ -104,6 +105,7 @@
         }
         const result = await write(controller, 'POST', apiPath(paths.profiles), {
           ...plan,
+          ...(preview?.until_ms ? { until_ms: preview.until_ms } : {}),
           review: action === 'apply' ? preview!.review : null,
         });
         if (!result) return;
@@ -117,6 +119,7 @@
           return;
         }
         if (
+          Boolean(plan.hours) !== Boolean(result.answer.until_ms) ||
           targets.some(({ tool }) => {
             const row = result.answer.tools[tool.id];
             return (
@@ -194,7 +197,8 @@
     </div>
     <h3>{t('batch.changes')}</h3>
     <p>{t('batch.warning')} {t('batch.other')}</p>
-    {#if plan.profile !== 'deny'}<p>{plan.profile === 'readonce' ? t('batch.onceInfo') : t('batch.always')}</p>{/if}
+    {#if preview.until_ms}<p><strong>{t('six.until')} {new Date(preview.until_ms).toLocaleString()}</strong> · {t('six.replace')}</p>
+    {:else if plan.profile !== 'deny'}<p>{plan.profile === 'readonce' ? t('batch.onceInfo') : t('batch.always')}</p>{/if}
     <p>
       {t('batch.launch')}
       {#if targets.some((target) => limits(target, preview!.tools[target.tool.id]!).length)}{t('batch.fix')}{/if}
@@ -205,7 +209,7 @@
       <div class="box">
         {#each choices as choice (choice)}
           <label class="choice">
-            <input type="radio" name="profile" value={choice} bind:group={profile} onchange={() => (once = false)} />
+            <input type="radio" name="profile" value={choice} bind:group={profile} onchange={() => { if (duration === 'once') duration = null; }} />
             <span><strong>{describe(choice)}</strong><small>{t(`batch.${choice}`)}</small></span>
           </label>
         {/each}
@@ -217,7 +221,7 @@
           bind:value={scope}
           onchange={() => {
             checked = [];
-            once = false;
+            if (duration === 'once') duration = null;
           }}
         >
           <option value="some">{t('profile.selected')}</option>
@@ -231,7 +235,7 @@
           <div class="bar cell">
             {#if scope === 'all'}<span>{c}</span>
             {:else}<label
-                ><input type="checkbox" value={c} bind:group={checked} onchange={() => (once = false)} />{c}</label
+                ><input type="checkbox" value={c} bind:group={checked} onchange={() => { if (duration === 'once') duration = null; }} />{c}</label
               >{/if}
             <small>{on.includes(c) ? describe(mode(c)) : t('batch.keep')}</small>
           </div>
@@ -240,14 +244,14 @@
       {#if profile !== 'deny'}
         <div class="bar">
           <h3 class="duration">{t('batch.duration')}</h3>
-          {#if canOnce}
-            <div class="segment" role="group" aria-label={t('batch.duration')}>
-              <button aria-pressed={once} onclick={()=>once=true}>{t('batch.once')}</button>
-              <button aria-pressed={!once} onclick={()=>once=false}>{t('batch.always')}</button>
-            </div>
-          {:else}{t('batch.always')}{/if}
+          <div class="segment" role="group" aria-label={t('batch.duration')}>
+            {#if canOnce}<button aria-pressed={duration === 'once'} onclick={()=>duration='once'}>{t('batch.once')}</button>{/if}
+            <button aria-pressed={duration===24} onclick={()=>duration=24}>{t('six.day')}</button>
+            <button aria-pressed={duration===168} onclick={()=>duration=168}>{t('six.week')}</button>
+            <button aria-pressed={duration===null} onclick={()=>duration=null}>{t('batch.always')}</button>
+          </div>
         </div>
-        {#if canOnce && once}<p>{t('batch.onceInfo')}</p>{/if}
+        {#if canOnce && duration === 'once'}<p>{t('batch.onceInfo')}</p>{/if}
         {#if on.some((c) => kinds[c] === 'documents')}<p>{t('batch.docs')}</p>{/if}
       {/if}
       <p>{t('batch.other')}</p>
@@ -267,6 +271,7 @@
 
 </dialog>
 <style>
+  .segment { flex-wrap:wrap; }
   fieldset .box .choice,fieldset .box .cell{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
   fieldset .box .choice:has(:checked),fieldset .box .cell:has(:checked){background:var(--accent-soft);border-color:var(--link)}
   fieldset .choice,fieldset .cell label{cursor:pointer}

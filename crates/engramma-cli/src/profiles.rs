@@ -652,11 +652,14 @@ pub struct GroupRequest {
     targets: Vec<AssistantTarget>,
     on: Vec<String>,
     profile: GroupProfile,
+    hours: Option<u16>,
+    until_ms: Option<u64>,
     review: Option<String>,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct GroupResult {
+    until_ms: Option<u64>,
     applied: bool,
     review: String,
     tools: BTreeMap<String, ProfileResult>,
@@ -702,6 +705,26 @@ impl GroupRequest {
         let mut changes = Vec::new();
         let mut hash = blake3::Hasher::new();
         hash.update(b"engramma.assistants.patch.v1");
+        // Freeze the deadline at preview. Confirmation never renews the lease.
+        let now = crate::grantscli::now_ms();
+        let until_ms = match (self.hours, self.until_ms, self.review.is_some()) {
+            (None, None, _) => None,
+            (Some(hours @ (24 | 168)), end, applying)
+                if profile.is_some()
+                    && profile != Some(Profile::Readonce)
+                    && end.is_some() == applying =>
+            {
+                let latest = now + u64::from(hours) * 3_600_000;
+                let deadline = end.unwrap_or(latest);
+                if deadline <= now || deadline > latest {
+                    return Err(CliError::usage("invalid deadline, review again"));
+                }
+                hash.update(&hours.to_le_bytes());
+                hash.update(&deadline.to_le_bytes());
+                Some(deadline)
+            }
+            _ => return Err(CliError::usage("invalid permission duration")),
+        };
         let exceptions = match profile {
             None => self.on.iter().map(|name| format!("{name}=deny")).collect(),
             Some(Profile::Readonce) => vec![format!("{}=readonce", self.on[0])],
@@ -721,7 +744,12 @@ impl GroupRequest {
                     .unwrap_or(Profile::Consultation),
                 exceptions: exceptions.clone(),
             };
-            let change = plan.prepare(root, &reg, &stamp, Some((&target.key, None)), true)?;
+            let mut change = plan.prepare(root, &reg, &stamp, Some((&target.key, None)), true)?;
+            for body in &mut change.bodies {
+                if let ActBody::Concedi { until_ms: end, .. } = body {
+                    *end = until_ms;
+                }
+            }
             hash.update(change.result.review.as_bytes());
             changes.push(change);
         }
@@ -744,6 +772,7 @@ impl GroupRequest {
             })
             .collect();
         Ok(GroupResult {
+            until_ms,
             applied,
             review,
             tools,

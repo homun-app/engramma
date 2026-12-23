@@ -1433,10 +1433,14 @@ export interface components {
         /** @enum {string} */
         GroupProfile: "consultation" | "collaborative" | "autonomous" | "readonce" | "deny";
         GroupRequest: {
+            /** Format: int32 */
+            hours?: number | null;
             on: string[];
             profile: components["schemas"]["GroupProfile"];
             review?: string | null;
             targets: components["schemas"]["AssistantTarget"][];
+            /** Format: int64 */
+            until_ms?: number | null;
         };
         GroupResult: {
             applied: boolean;
@@ -1444,6 +1448,8 @@ export interface components {
             tools: {
                 [key: string]: components["schemas"]["ProfileResult"];
             };
+            /** Format: int64 */
+            until_ms?: number | null;
         };
         /**
          * @description A result of a search: its kind, cell, score, note, and (for passages)
