@@ -3766,17 +3766,20 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
 /// `engramma model use`, shared with `setup`. Back comes the model id and
 /// the configuration file, for the words of the command.
 pub(crate) fn use_model(cli: &Cli, cell: &Cell, id: &str) -> Result<(String, PathBuf), CliError> {
+    use_model_at(&root(cli), cell, id)
+}
+
+fn use_model_at(root: &Path, cell: &Cell, id: &str) -> Result<(String, PathBuf), CliError> {
     let model_root = engramma_embed::spec::model_root();
     let (spec, _dir) = engramma_embed::spec::resolve(&model_root, id)
         .map_err(|e| CliError::usage(e.to_string()))?;
-    cell.add_model(&spec.model_id(), spec.dim)?;
     // The configuration follows the choice: <root>/config.json now embeds
     // with this model (remote embedders are configured by writing the file
     // by hand, see docs/cli.md). v0.7.0.1: surgically — the file is the
     // root's and says more than the embedder now (`update_check`): what else
     // is written there stays, and a file that is not plain JSON is left as
     // it is (said), never written over.
-    let cfg_path = root(cli).join("config.json");
+    let cfg_path = root.join("config.json");
     let cfg = engramma_embed::config::EmbedderConfig {
         kind: "builtin".into(),
         model: spec.id.clone(),
@@ -3799,6 +3802,7 @@ pub(crate) fn use_model(cli: &Cli, cell: &Cell, id: &str) -> Result<(String, Pat
         serde_json::to_value(&cfg).unwrap_or_default(),
     )
     .map_err(|e| CliError::usage(format!("{shown} is not a configuration: {e}")))?;
+    cell.add_model(&spec.model_id(), spec.dim)?;
     doc.write()?;
     Ok((spec.model_id(), cfg_path))
 }

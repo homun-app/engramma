@@ -1903,6 +1903,7 @@ async fn the_typed_routes_answer_what_the_typed_structs_write() {
     assert_eq!(
         models,
         serde_json::json!({
+            "builtin": engramma_embed::ModelSpec::builtin_models().into_iter().map(|m|m.id).collect::<Vec<_>>(),
             "model_root": model_root.display().to_string(),
             "models": rows,
             "warnings": warnings,

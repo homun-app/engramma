@@ -740,9 +740,9 @@ mod tests {
             CLASSES.len() + 2,
             "every operation was walked: the rows of the table, the way in and the mint"
         );
-        // 46 each of 401/403, 44 of 500, 32 each of 400/404, 5 of 409 and one 413.
+        // Includes four additional owner operations with 401, 403, 400 and 500, plus 404 for audit.
         assert_eq!(
-            refusals, 219,
+            refusals, 236,
             "every refusal the annotations declare — to recount: the 4xx and \
              5xx `(status = …)` of the seven files of routes"
         );

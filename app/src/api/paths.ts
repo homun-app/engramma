@@ -157,6 +157,7 @@ export const paths = {
   reviewers: '/api/v1/reviewers',
   audit: '/api/v1/verify',
   pullModel: '/api/v1/models/pull',
+  useModel: '/api/v1/models/use',
   models: '/api/v1/models',
   ocr: '/api/v1/ocr',
   ocrAsset: '/api/v1/ocr/assets/{file}',

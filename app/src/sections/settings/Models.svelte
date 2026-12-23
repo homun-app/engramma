@@ -21,16 +21,18 @@
 
   let { served, models, answered, refresh }: Props = $props();
   let selected = $state('');
+  let activating = $state(false);
   let busy = $state(false);
   let success = $state('');
   let error = $state('');
   const controller = new AbortController();
   onDestroy(() => controller.abort());
-  async function download(id: string) {
+  async function run(id: string) {
     if (busy || selected !== id) return;
     busy = true;
     try {
-      await api.send('POST', apiPath(paths.pullModel), {id}, {signal: controller.signal, timeoutMs: 1800000});
+      if (activating) await api.send('POST', apiPath(paths.useModel), {id}, {signal: controller.signal, timeoutMs: 180000});
+      else await api.send('POST', apiPath(paths.pullModel), {id}, {signal: controller.signal, timeoutMs: 1800000});
       success = id;
       await refresh();
     } catch { error = id; }
@@ -89,17 +91,20 @@
               </dd>
             </div>
           </dl>
-          {#if models.builtin?.includes(model.id) && !model.downloaded}
+          {#if models.builtin?.includes(model.id)}
             {#if selected===model.id}
-              <p>{t('six.pullInfo')}</p>
-              <button class="button" disabled={busy} onclick={()=>download(model.id)}>{t(busy?'six.pulling':'six.pullConfirm')}</button>
+              <p>{t(activating?'six.useInfo':'six.pullInfo')}</p>
+              <button class="button" disabled={busy} onclick={()=>run(model.id)}>{t(activating?(busy?'six.using':'six.useConfirm'):(busy?'six.pulling':'six.pullConfirm'))}</button>
               <button class="button-quiet" disabled={busy} onclick={()=>selected=''}>{t('profile.cancel')}</button>
             {:else}
-              <button class="button-quiet pull" disabled={busy} onclick={()=>{selected=model.id;error=success='';}}>{t('six.pull')}</button>
+              <button class="button-quiet" class:pull={!model.downloaded} class:activate={model.downloaded} disabled={busy} onclick={()=>{activating=model.downloaded;selected=model.id;error=success='';}}>{t(model.downloaded?'six.use':'six.pull')}</button>
             {/if}
           {/if}
-          {#if success===model.id}<p role="status">{t('six.pulled')}</p>{/if}
-          {#if error===model.id}<p role="alert">{t('six.pullFailure')}</p>{/if}
+          {#if success===model.id}<p role="status">{t(activating?'six.scheduled':'six.pulled')}</p>{/if}
+          {#if error===model.id}<p role="alert">{t(activating?'six.useFailure':'six.pullFailure')}</p>{/if}
+          {#if model.state==='building'}
+            <button class="button-quiet" disabled={busy} onclick={()=>refresh()}>{t('six.refreshModels')}</button>
+          {/if}
           <details>
             <summary>{t('six.technical')}</summary>
             <dl class="facts">

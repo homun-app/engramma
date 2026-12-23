@@ -3922,7 +3922,7 @@ fn the_access_routes_answer() {
     let value = read(&format!("{ACCESS}/models"));
     assert_eq!(
         keys(&value),
-        ["model_root", "models", "warnings"],
+        ["builtin", "model_root", "models", "warnings"],
         "{value}"
     );
     assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
@@ -4258,6 +4258,7 @@ fn a_stranger_cannot_write_the_grants() {
         format!("{ACCESS}/assistants/repair"),
         format!("{ACCESS}/verify"),
         format!("{ACCESS}/models/pull"),
+        format!("{ACCESS}/models/use"),
         format!("{ACCESS}/assistants/link"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
@@ -4992,7 +4993,7 @@ fn a_broken_model_folder_is_named_in_warnings() {
     let value = answer.json();
     assert_eq!(
         keys(&value),
-        ["model_root", "models", "warnings"],
+        ["builtin", "model_root", "models", "warnings"],
         "{value}"
     );
     assert_eq!(value["model_root"], models.display().to_string(), "{value}");
@@ -5029,13 +5030,14 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 31] = [
+const ONLY_THE_PERSON: [(&str, &str); 32] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/grants/profiles"),
     ("POST", "/api/v1/assistants/repair"),
     ("POST", "/api/v1/verify"),
     ("POST", "/api/v1/models/pull"),
+    ("POST", "/api/v1/models/use"),
     ("POST", "/api/v1/assistants/link"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
@@ -6127,6 +6129,12 @@ fn model_commands_limit_inputs() {
         app.write(&path, r#"{"id":"granite-embedding-97m-multilingual-r2"}"#)
             .status,
         500
+    );
+    let select = format!("{ACCESS}/models/use");
+    assert_eq!(
+        app.write(&select, r#"{"id":"granite-embedding-97m-multilingual-r2"}"#)
+            .status,
+        400
     );
     assert!(!stage.root.join("config.json").exists());
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));

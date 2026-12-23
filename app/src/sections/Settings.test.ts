@@ -719,6 +719,9 @@ describe('Settings', () => {
     expect(models.getByText('Confirm download')).toBeTruthy();
     await fireEvent.click(models.getByRole('button', {name:'Cancel'}));
     expect(models.queryByText('Confirm download')).toBeNull();
+    await fireEvent.click(models.getByRole('button',{name:'Use and index'}));
+    expect(models.getByText('Confirm model')).toBeTruthy();
+    await fireEvent.click(models.getByRole('button',{name:'Cancel'}));
   });
 
   it('the warnings of a folder that cannot be read are said, in the server’s words — and a binary with no model says so', async () => {

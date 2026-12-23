@@ -214,7 +214,7 @@
 <div class="model-section" class:secondary={!health}>
 <section class="part" aria-labelledby="settings-models">
   <h2 id="settings-models">{t('settings.models.title')}</h2>
-  <Models refresh={readModels} {served} {models} answered={reads.models.answered} />
+  <Models refresh={()=>{for(const row of cells) row.audit=undefined; return readModels();}} {served} {models} answered={reads.models.answered} />
 </section>
 
 {#if served}

@@ -76,6 +76,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(assistants))
         .routes(routes!(reviewers))
         .routes(routes!(models))
+        .routes(routes!(select_model))
         .routes(routes!(pull_model))
         .routes(routes!(verify_cell))
         .routes(routes!(updates))
@@ -564,6 +565,7 @@ struct AuditOut {
     responses((status=OK,body=AuditOut,description="Integrity and separate vector coverage"),
     (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
     (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Invalid cell request",body=ApiErrorOut),
     (status=NOT_FOUND,description=ANOTHER_CELL,body=ApiErrorOut),
     (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
 async fn verify_cell(
@@ -661,6 +663,35 @@ async fn pull_model(_person: Person, Json(body): Json<ModelChoice>) -> Result<Re
                 "Download or verification failed",
             ))
         })?;
+        Ok::<_, ApiError>(ModelResult {
+            model: spec.model_id(),
+        })
+    })
+    .await?;
+    ok(&result)
+}
+
+#[utoipa::path(post,path="/api/v1/models/use",operation_id="select_model",
+    summary="Select a verified model and schedule vector indexing",request_body=ModelChoice,
+    responses((status=OK,body=ModelResult,description="Verified local model"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Unknown model or busy",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn select_model(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(body): Json<ModelChoice>,
+) -> Result<Response, ApiError> {
+    let spec = builtin(&body.id)?;
+    let result = blocking(move || {
+        let _guard = MODEL_ACTION
+            .try_lock()
+            .map_err(|_| ApiError::bad_request("Model operation in progress"))?;
+        let loaded = engramma_embed::Builtin::load(&engramma_embed::model_root(), &spec)
+            .map_err(|_| ApiError::bad_request("Missing or unusable model files"))?;
+        crate::use_model_at(&state.root, &state.cell, &spec.id).map_err(ApiError::from)?;
+        state.embed.select(Arc::new(loaded));
         Ok::<_, ApiError>(ModelResult {
             model: spec.model_id(),
         })

@@ -163,6 +163,22 @@ impl BackgroundEmbed {
         }
     }
 
+    /// Replace the cached model (including a previous missing configuration).
+    pub(super) fn select(self: &Arc<Self>, model: Arc<dyn Embedder>) {
+        let _load = self.loading.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = {
+            let mut guard = self.lock_state();
+            guard.warned_unusable = false;
+            guard.generation = guard.generation.wrapping_add(1);
+            if let Some(timer) = guard.release_timer.take() {
+                timer.abort();
+            }
+            std::mem::replace(&mut guard.slot, EmbedderSlot::Loaded(model))
+        };
+        self.schedule();
+        drop(previous);
+    }
+
     /// Schedule a background embedding pass after a write.
     ///
     /// Never blocks the caller and never awaits: returns immediately so the
