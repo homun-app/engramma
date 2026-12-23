@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local, owner-only inspection. A saved command is data, never executed.
 //! Only known launcher parameters leave this module, never raw arguments.
+pub(crate) mod repair;
 use super::{CLIENTS, Container, Entry, Machine};
 use crate::grantscli::{ToolOut, now_ms};
 use clap::Parser;

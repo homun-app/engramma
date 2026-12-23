@@ -167,6 +167,9 @@ pub fn shell_word(a: &OsStr) -> String {
 /// run: the same for every client, but for the `--actor`.
 #[derive(Clone, Debug)]
 pub struct Wanted {
+    /// Resolve once from the CLI. Synthetic command templates have no
+    /// credential store and never inspect the developer's default root.
+    pub(super) credential_root: Option<PathBuf>,
     /// The binary: `current_exe()`, canonical — absolute in every
     /// configuration, whatever folder the client starts it from.
     pub bin: PathBuf,
@@ -217,6 +220,7 @@ impl Wanted {
             .cloned()
             .collect();
         Ok(Self {
+            credential_root: Some(super::detect::absolute(&crate::root(cli))),
             bin,
             head,
             cells: memory_cells,
@@ -241,13 +245,7 @@ impl Wanted {
     }
 
     pub fn key_path(&self, client: &str) -> Option<PathBuf> {
-        let root = self
-            .head
-            .windows(2)
-            .find(|a| a[0] == "--root")
-            .map(|a| PathBuf::from(&a[1]))
-            .unwrap_or_else(crate::default_root);
-        engramma_mcp::credential::path(&root, client)
+        engramma_mcp::credential::path(self.credential_root.as_deref()?, client)
     }
 
     /// The entry for a client: its identity is the last argument.
@@ -357,6 +355,7 @@ mod tests {
     #[test]
     fn an_app_on_windows_starts_engramma_inside_wsl() {
         let w = Wanted {
+            credential_root: None,
             bin: PathBuf::from("/home/claudio/.cargo/bin/engramma"),
             head: vec!["mcp".into()],
             cells: vec!["default".into()],

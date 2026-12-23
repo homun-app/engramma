@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.6] - 2026-12-22
+
+### Local assistants
+
+- Distinguish a connected client with no permissions from a running session
+  with verified access. Show limitations per cell and when a restart is due.
+- Select several assistants, review the profile and cells, then confirm one
+  atomic permission change. Unselected cells keep their grants.
+- Fix an existing local launch after a separate review in Assistants. Close
+  the client, compare the cells and write mode, save, then restart and
+  refresh. Engramma backs up the original next to the file. To undo, close
+  the client and restore the backup after checking for later changes.
+  The repair preserves permissions, policies, identity and other MCP
+  servers. Proposals and direct edits require different launch modes.
+  Import launches and ambiguous identities are excluded.
+
+sync-rules: 14
+
 ## [0.8.0-beta.5] - 2026-12-21
 
 ### Documents and project sources

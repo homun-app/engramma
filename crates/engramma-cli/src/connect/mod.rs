@@ -1755,6 +1755,7 @@ mod tests {
     #[test]
     fn choices_split_the_list_from_the_already_connected() {
         let w = Wanted {
+            credential_root: None,
             bin: std::path::PathBuf::from("/bin/engramma"),
             head: vec!["mcp".into()],
             cells: vec!["default".into()],

@@ -4254,6 +4254,8 @@ fn a_stranger_cannot_write_the_grants() {
     let app = App::enter(&server);
     let writes = [
         format!("{ACCESS}/grants/profile"),
+        format!("{ACCESS}/grants/profiles"),
+        format!("{ACCESS}/assistants/repair"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
         format!("{ACCESS}/asks/{request}/approve"),
@@ -5024,9 +5026,11 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 25] = [
+const ONLY_THE_PERSON: [(&str, &str); 27] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
+    ("POST", "/api/v1/grants/profiles"),
+    ("POST", "/api/v1/assistants/repair"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
@@ -5736,4 +5740,237 @@ fn profile_requires_an_unchanged_review_and_identity() {
     assert_eq!(app.write(&path, &body.to_string()).status, 400);
     assert_eq!(acts(&stage.root).len(), before.len() + 3);
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn group_profile_is_atomic_reviewed_and_scoped() {
+    use serde_json::json;
+    let stage = Stage::new();
+    concede_read_propose(&stage);
+    cli_json(&stage, &["grants", "tool", "add", "second", "--json"]);
+    cli_json(&stage, &["cell", "create", "docs", "--documents", "--json"]);
+    cli_json(&stage, &["cell", "create", "studio", "--json"]);
+    cli_json(
+        &stage,
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "claude",
+            "--on",
+            "studio",
+            "--actions",
+            "read",
+            "--json",
+        ],
+    );
+    let list = cli_json(&stage, &["grants", "tools", "--json"]);
+    let targets: Vec<_> = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| json!({"key":t["id"],"tool":t["label"]}))
+        .collect();
+    assert_eq!(targets.len(), 2);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/grants/profiles");
+    let send = |data: &Value| app.write(&path, &data.to_string());
+    let mut body = json!({"targets":targets,"profile":"collaborative","on":["default","docs"]});
+    let before = acts(&stage.root).len();
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let plan = preview.json();
+    for row in plan["tools"].as_object().unwrap().values() {
+        assert_eq!(
+            row["planned"],
+            json!({"default":"collaborative","docs":"consultation"})
+        );
+    }
+    body["review"] = plan["review"].clone();
+    for invalid in [
+        json!([targets[0], targets[0]]),
+        json!([targets[1]]),
+        json!([targets[0],{"key":targets[1]["key"],"tool":"unknown"}]),
+    ] {
+        let mut changed = body.clone();
+        changed["targets"] = invalid;
+        assert_eq!(send(&changed).status, 400);
+    }
+    let mut changed = body.clone();
+    changed["profile"] = json!("autonomous");
+    assert_eq!(send(&changed).status, 400);
+    assert_eq!(acts(&stage.root).len(), before);
+    let result = send(&body);
+    assert_eq!(result.status, 200, "{}", result.body);
+    assert_eq!(send(&body).status, 400);
+    let mut revoke = json!({"targets":targets,"profile":"deny","on":["default"]});
+    let view = send(&revoke).json();
+    for t in &targets {
+        let rights = &view["tools"][t["key"].as_str().unwrap()]["current"]["rights"];
+        assert_eq!(rights["default"], json!(["read", "propose"]));
+        assert_eq!(rights["docs"], json!(["read"]));
+        if t["tool"] == "claude" {
+            assert_eq!(rights["studio"], json!(["read"]));
+        }
+    }
+    revoke["review"] = view["review"].clone();
+    assert_eq!(send(&revoke).status, 200);
+    revoke["review"] = Value::Null;
+    let next = send(&revoke).json();
+    for row in next["tools"].as_object().unwrap().values() {
+        assert_eq!(row["current"]["rights"]["default"], json!([]));
+        assert_eq!(row["current"]["rights"]["docs"], json!(["read"]));
+    }
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn group_profile_eight_tools_reject_a_stale_review_and_apply_one_read_each() {
+    use serde_json::json;
+    let stage = Stage::new();
+    for n in 0..8 {
+        cli_json(
+            &stage,
+            &["grants", "tool", "add", &format!("client-{n}"), "--json"],
+        );
+    }
+    let list = cli_json(&stage, &["grants", "tools", "--json"]);
+    let targets: Vec<_> = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| json!({"key":t["id"],"tool":t["label"]}))
+        .collect();
+    assert_eq!(targets.len(), 8);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/grants/profiles");
+    let send = |data: &Value| app.write(&path, &data.to_string());
+    let mut body = json!({"targets":targets,"profile":"readonce","on":["default"]});
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    body["review"] = preview.json()["review"].clone();
+    cli_json(
+        &stage,
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "client-7",
+            "--on",
+            "default",
+            "--actions",
+            "read",
+            "--json",
+        ],
+    );
+    let before = acts(&stage.root).len();
+    assert_eq!(send(&body).status, 400);
+    assert_eq!(acts(&stage.root).len(), before);
+    body["review"] = Value::Null;
+    let new = send(&body).json();
+    assert_eq!(new["tools"].as_object().unwrap().len(), 8);
+    body["review"] = new["review"].clone();
+    let result = send(&body);
+    assert_eq!(result.status, 200, "{}", result.body);
+    body["review"] = Value::Null;
+    let after = send(&body).json();
+    assert_eq!(after["tools"].as_object().unwrap().len(), 8);
+    for row in after["tools"].as_object().unwrap().values() {
+        assert_eq!(row["current"]["rights"]["default"], json!(["readonce"]));
+    }
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn launch_repair_is_reviewed_without_grant_or_identity_changes() {
+    use serde_json::json;
+    let stage = Stage::new();
+    let dir = stage.home.join(".cursor");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| {
+        let out = stage.run(args);
+        assert!(out.status.success(), "{}", said(&out));
+    };
+    run(&["policy", "set", "write=propose"]);
+    run(&["grants", "revoke", "--all-hosts"]);
+    run(&[
+        "connect",
+        "--client",
+        "cursor",
+        "--cells",
+        "default",
+        "--no-propose",
+        "--no-hooks",
+        "--yes",
+    ]);
+    run(&["cell", "create", "studio"]);
+    run(&[
+        "grants",
+        "profile",
+        "--tool",
+        "cursor",
+        "--on",
+        "default,studio",
+        "autonomous",
+        "--apply",
+    ]);
+    let key = cli_json(&stage, &["grants", "tools", "--json"])["tools"][0]["id"].clone();
+    let file = dir.join("mcp.json");
+    let original = std::fs::read_to_string(&file).unwrap();
+    let before = acts(&stage.root).len();
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/assistants/repair");
+    let send = |data: &Value| app.write(&path, &data.to_string());
+    let mut body = json!({"client":"cursor","tool":key,"direct":true});
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let result = preview.json();
+    assert_eq!(result["after"]["direct"], true);
+    assert_eq!(result["after"]["cells"], json!(["default", "studio"]));
+    assert!(!preview.body.contains("agent-key"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    body["review"] = result["review"].clone();
+    body["direct"] = json!(false);
+    assert_eq!(send(&body).status, 400);
+    body["direct"] = json!(true);
+    std::fs::write(&file, format!("{original}\n")).unwrap();
+    assert_eq!(send(&body).status, 400);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{original}\n")
+    );
+    body["review"] = Value::Null;
+    body["review"] = send(&body).json()["review"].clone();
+    let saved = send(&body);
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(saved.json()["applied"], true);
+    assert_eq!(
+        std::fs::read_to_string(dir.join(saved.json()["backup"].as_str().unwrap())).unwrap(),
+        format!("{original}\n")
+    );
+    assert_eq!(send(&body).status, 400);
+    body["direct"] = json!(false);
+    body["review"] = Value::Null;
+    let proposal = send(&body).json();
+    assert_eq!(proposal["after"]["direct"], false);
+    assert_eq!(proposal["after"]["write"], json!(["default"]));
+    assert_eq!(acts(&stage.root).len(), before);
+    body["review"] = proposal["review"].clone();
+    run(&[
+        "grants",
+        "profile",
+        "--tool",
+        "cursor",
+        "--on",
+        "default",
+        "consultation",
+        "--apply",
+    ]);
+    assert_eq!(send(&body).status, 400);
 }

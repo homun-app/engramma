@@ -21,10 +21,10 @@ engramma-core.workspace = true
 engramma-docs.workspace = true
 engramma-sync.workspace = true
 engramma-vault.workspace = true
-engramma-mcp = { path = "../engramma-mcp", version = "0.8.0-beta.5" }
+engramma-mcp = { path = "../engramma-mcp", version = "0.8.0-beta.6" }
 clap.workspace = true
 anyhow.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 time.workspace = true
 ulid.workspace = true
 tokio.workspace = true

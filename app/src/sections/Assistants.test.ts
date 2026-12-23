@@ -4,7 +4,7 @@
 // server: the clients of the computer in three groups — connected to this
 // memory, connected to another one, found and not connected —, each row
 // with its state, its identity, where its entry is, what it carries apart
-// and the command to copy. The page only shows: nothing on it writes — the
+// and the command to copy. Without verified launches only diagnostics are available. The
 // app never touches the files of a client, which hold the secrets of other
 // services. A computer with no assistant says how to start; a read that
 // fails offers «Try again», and the focus goes to the title of the page.
@@ -51,7 +51,7 @@ describe('Assistants', () => {
     setLang('en');
   });
 
-  it('assistants_only_show_and_offer_the_command', async () => {
+  it('without an inspection only show diagnostics and the command', async () => {
     comeIn();
     stubServer(memory({ assistants: { clients: CLIENTS } }));
     router.go('/assistants');
@@ -85,7 +85,7 @@ describe('Assistants', () => {
     const page = container.querySelector<HTMLElement>('#main')!;
     expect(page.querySelector('button, form, input')).toBeNull();
     expect(within(page).queryByRole('button')).toBeNull();
-    expect(screen.getByText(/This page only reads/)).toBeTruthy();
+    expect(screen.getByText(/Launch corrections require separate confirmation/)).toBeTruthy();
   });
 
   it('the clients are in their groups, each with its state, its identity and where its entry is', async () => {
@@ -250,7 +250,7 @@ describe('Assistants', () => {
     // the same address, once more, and nothing else; the answer lands: the alert goes, the clients are there
     expect(await screen.findByRole('region', { name: 'Connected to this memory' })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(server.asked).toEqual([ASKED(), ASKED()]);
+    expect(server.asked).toEqual([ASKED(), ASKED(), apiPath(paths.grants)]);
     // and the focus went to the title of the page
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.getAttribute('tabindex')).toBe('-1');
