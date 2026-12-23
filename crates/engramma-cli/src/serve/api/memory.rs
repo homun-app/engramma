@@ -862,7 +862,8 @@ async fn search(
                         );
                         let supported =
                             relevance::supported(&q.text, &content, cosine, lexical, corroborated);
-                        (!supported).then_some("uncertain")
+                        (!supported || relevance::trailing(cosine, best, lexical))
+                            .then_some("uncertain")
                     };
                 }
                 (cosine, out)

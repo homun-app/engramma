@@ -9,6 +9,12 @@ pub(super) fn in_window(score: f64, best: f64) -> bool {
     score >= 0.78 && score + 0.05 + f64::EPSILON >= best
 }
 
+// A weak vector-only match has less support if the best candidate is
+// clearly ahead. Use the same gap as the engine's weak-margin test.
+pub(super) fn trailing(score: Option<f64>, best: f64, lexical: bool) -> bool {
+    !lexical && score.is_some_and(|s| s < 0.82 && best - s > 0.03)
+}
+
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -167,6 +173,13 @@ mod tests {
             false,
             false
         ));
+    }
+    #[test]
+    fn only_demote_isolated_low_semantic_matches() {
+        assert!(super::trailing(Some(0.815), 0.855, false));
+        assert!(!super::trailing(Some(0.815), 0.83, false));
+        assert!(!super::trailing(Some(0.815), 0.855, true));
+        assert!(!super::trailing(None, 0.855, false));
     }
     #[test]
     fn calibrated_window() {
