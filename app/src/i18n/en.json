@@ -45,6 +45,8 @@
   "six.linkConfirm": "Confirm connection",
   "six.unlinkConfirm": "Confirm disconnection",
   "six.linkUnsupported": "Check this configuration in the terminal. No changes applied.",
+  "six.motion": "Graph animations",
+  "six.reduce": "Reduced",
   "six.add": "Add",
   "six.note": "Note",
   "six.close": "Close",

@@ -14,6 +14,7 @@
 
 <script lang="ts">
   import { followSystem, keptLang, setLang, t } from '../../i18n';
+  import { graph, reduceGraph } from '../../lib/still.svelte';
   import { setTheme, theme } from '../../theme.svelte';
 
   /** What is chosen for the language: the system's, or one kept — read when the part comes, and written by each choice. */
@@ -51,6 +52,13 @@
     </div>
   {/each}
 
+  <div class="motion">
+    <strong>{t('six.motion')}</strong>
+    <div class="segment" role="group" aria-label={t('six.motion')}>
+      <button aria-pressed={!graph.reduced} onclick={()=>reduceGraph(false)}>{t('settings.theme.system')}</button>
+      <button aria-pressed={graph.reduced} onclick={()=>reduceGraph(true)}>{t('six.reduce')}</button>
+    </div>
+  </div>
   <div class="field compact">
     <label for="settings-language">{t('settings.language')}</label>
     <select id="settings-language" value={chosen} onchange={(event) => language(event.currentTarget.value)}>
@@ -70,7 +78,8 @@
 </div>
 
 <style>
-  .setting{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 0}
+  .motion{border-top:1px solid var(--line)}
+  .motion,.setting{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 0}
   .setting+.setting{border-top:1px solid var(--line)}
   .compact{display:none}
   @media(max-width:480px){.setting{display:none}.compact{display:grid;gap:6px;margin:10px 0}}

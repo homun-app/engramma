@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { graph } from './still.svelte';
+
 // The map in motion: the feel of a graph that lives — a node taken by the
 // pointer and dragged, its neighbours following on their threads, and
 // everything going back where it was when it is let go; the map opening
@@ -157,5 +159,5 @@ export function motion(
 
 /** Whether the person asked the system for less motion — or the page cannot tell: then nothing moves of itself. */
 export function stillness(): boolean {
-  return typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return graph.reduced || typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
