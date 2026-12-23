@@ -145,9 +145,9 @@ fn replace(path: &Path, old: &str, new: &str) -> Option<String> {
     Some(name)
 }
 
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 impl RepairRequest {
     pub(crate) fn execute(self, root: &Path) -> Result<RepairResult, CliError> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.lock().map_err(|_| refused())?;
         let root = super::super::absolute(root);
         let view = grantscli::grants_view(&root, grantscli::now_ms())?;
@@ -306,6 +306,196 @@ impl RepairRequest {
             after,
             review,
             applied: backup.is_some(),
+            backup,
+        })
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LinkRequest {
+    client: String,
+    disconnect: bool,
+    review: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(crate) struct LinkResult {
+    cell: String,
+    affected: Vec<String>,
+    review: String,
+    applied: bool,
+    backup: Option<String>,
+}
+
+impl LinkRequest {
+    pub(crate) fn execute(self, root: &Path, cell: String) -> Result<LinkResult, CliError> {
+        use super::super::{Wanted, identity, open_grants, plan};
+        let _guard = LOCK.lock().map_err(|_| refused())?;
+        let root = super::super::absolute(root);
+        let machine = Machine::local_files();
+        let client = CLIENTS
+            .iter()
+            .find(|c| c.id == self.client)
+            .ok_or_else(refused)?;
+        let mut seen = plan::see(client, &machine).ok_or_else(refused)?;
+        // Local files only. Never invoke a third-party executable from the web app.
+        seen.program = None;
+        let locations = client.locations(&machine);
+        let [loc] = locations.as_slice() else {
+            return Err(refused());
+        };
+        if !seen.shadows.is_empty() || client.id == "claude-code" {
+            return Err(refused());
+        }
+        let path = loc.path.as_deref().ok_or_else(refused)?;
+        let snapshot = || -> Result<Option<String>, CliError> {
+            match path.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                _ => read(path).map(Some).ok_or_else(refused),
+            }
+        };
+        let old = snapshot()?;
+        if let (Some(text), Container::Json(keys)) = (&old, &loc.container) {
+            let mut section = text.as_str();
+            for key in *keys {
+                let map = fields(section).ok_or_else(refused)?;
+                let Some(next) = map.get(*key) else { break };
+                section = next.get();
+            }
+            fields(section).ok_or_else(refused)?;
+        }
+        let grants = open_grants(&root)?;
+        let fingerprint = || {
+            grants
+                .registry
+                .lock()
+                .map_err(|_| refused())?
+                .fingerprint()
+                .map_err(CliError::from_registry)
+        };
+        let stamp = fingerprint()?;
+        let view = grantscli::grants_view(&root, grantscli::now_ms())?;
+        let actor = format!("mcp:{}", client.id);
+        let tools: Vec<_> = view
+            .tools
+            .iter()
+            .filter(|t| t.label == client.id || t.actor.as_ref() == Some(&actor))
+            .collect();
+        let mut affected = Vec::new();
+        if let [tool] = tools.as_slice() {
+            if tool.source != "stdio"
+                || tool.client.is_some()
+                || tool.actor.as_ref() != Some(&actor)
+                || tool.label != client.id
+            {
+                return Err(refused());
+            }
+            let inspection = inspect(&root, &view.tools).ok_or_else(refused)?;
+            let agent = inspection
+                .agents
+                .iter()
+                .find(|a| a.tool == tool.id)
+                .ok_or_else(refused)?;
+            if agent.unverified || inspection.incomplete {
+                return Err(refused());
+            }
+            for g in view
+                .grants
+                .iter()
+                .filter(|g| g.in_force && g.subject == tool.id)
+            {
+                affected.push(g.cell.clone().unwrap_or_else(|| "*".into()));
+            }
+            if self.disconnect {
+                let [launch] = agent.saved.as_slice() else {
+                    return Err(refused());
+                };
+                if launch.client != client.name
+                    || !matches!(launch.state.as_str(), "current" | "implicit")
+                    || seen.current.entry().and_then(Entry::actor).as_ref() != Some(&actor)
+                {
+                    return Err(refused());
+                }
+            } else if !agent.saved.is_empty() || !agent.sessions.is_empty() || !affected.is_empty()
+            {
+                return Err(refused());
+            }
+        } else if self.disconnect || !tools.is_empty() {
+            return Err(refused());
+        }
+        if !self.disconnect && !matches!(seen.current, plan::Current::Missing) {
+            return Err(refused());
+        }
+        let bin = std::env::current_exe().map_err(|_| refused())?;
+        let review = blake3::hash(
+            &serde_json::to_vec(&(
+                client.id,
+                self.disconnect,
+                &root,
+                path,
+                &old,
+                &stamp,
+                &cell,
+                &bin,
+                &affected,
+            ))
+            .map_err(|_| refused())?,
+        )
+        .to_hex()
+        .to_string();
+        let applied = self.review.is_some();
+        let mut backup = None;
+        if let Some(token) = self.review {
+            if token != review || fingerprint()? != stamp || snapshot()? != old {
+                return Err(refused());
+            }
+            let copy = if self.disconnect {
+                identity::revoke_reviewed(&grants, client.id, Some(&stamp))?;
+                engramma_mcp::credential::revoke(&root, client.id).map_err(|_| refused())?;
+                if snapshot()? != old {
+                    return Err(refused());
+                }
+                plan::remove(&seen, &machine)
+                    .map_err(|_| refused())?
+                    .ok_or_else(refused)?
+                    .backup
+            } else {
+                // Register an identity only. Do not finish a CLI consent plan.
+                let wanted = Wanted {
+                    credential_root: Some(root.clone()),
+                    bin,
+                    head: vec!["mcp".into(), "--root".into(), root.display().to_string()],
+                    cells: vec![cell.clone()],
+                    docs_cells: vec![],
+                    propose: false,
+                    distro: None,
+                };
+                {
+                    let mut reg = grants.registry.lock().map_err(|_| refused())?;
+                    reg.link_tool(client.id, "stdio", None, None, grants.signer.as_ref())
+                        .map_err(CliError::from_registry)?;
+                    engramma_mcp::credential::issue(&root, client.id, &reg)
+                        .map_err(|_| refused())?;
+                }
+                if snapshot()? != old {
+                    return Err(refused());
+                }
+                let written = plan::write(&seen, &machine, &wanted).map_err(|_| refused())?;
+                if plan::read_current(client, &machine).entry()
+                    != Some(&wanted.entry_for(client.id))
+                {
+                    return Err(refused());
+                }
+                written.backup
+            };
+            backup = copy.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        }
+        Ok(LinkResult {
+            cell,
+            affected,
+            review,
+            applied,
             backup,
         })
     }

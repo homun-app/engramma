@@ -6,6 +6,7 @@
   import { holderOf } from '../lib/holder';
   import { momentInWords, t } from '../i18n';
   import { assistantRow, describe, type Target, type State } from '../lib/assistantAccess';
+  import AssistantLink from './AssistantLink.svelte';
   import LaunchRepair from './LaunchRepair.svelte';
   import GroupEditor from './GroupEditor.svelte';
   import SessionAccess from './SessionAccess.svelte';
@@ -39,6 +40,7 @@
   let filter = $state<State | ''>('');
   let saved = $state('');
   let repairing = $state<Target>();
+  let linking = $state<Out['StatusRow']>();
   let repaired = $state('');
   let busy = $state(false);
   const rows = $derived(clients.map((c) => assistantRow(c, view)));
@@ -75,6 +77,13 @@
       await reload();
     }} />
 {:else}
+  {#if linking}
+    <AssistantLink client={linking} cancel={() => (linking = undefined)} done={async (backup) => {
+      repaired = linking!.name + ' · ' + t('six.linkDone') + ' ' + backup;
+      linking = undefined;
+      await reload();
+    }} />
+  {/if}
   {#if editing.length}
     <GroupEditor targets={editing} {done} cancel={() => (editing = [])} />
   {/if}
@@ -173,6 +182,9 @@
         <div class="status">
           <small>{client.connected?t('six.connected'):t('six.offline')}</small>
           <span class="state" data-state={row.state}>{t(`batch.${row.state}`)}</span><small>{t(row.detail)}</small>
+          {#if (target || row.state === 'offline') && ['cursor','claude-desktop','codex','gemini','zcode','grok'].includes(client.id)}
+            <button class="button-quiet" disabled={busy} onclick={()=>{saved=repaired=''; linking=client;}}>{t(client.connected ? 'six.unlink' : 'six.link')}</button>
+          {/if}
           {#if target && (row.state === 'settings' || row.detail === 'repair.alternative') && !target.saved.settings.source}
             <button class="button-quiet" disabled={busy} onclick={() => {
               saved = repaired = '';
@@ -218,7 +230,7 @@
             <summary>{t('batch.show')}</summary>
             {#if row.agent && view.access}<SessionAccess agent={row.agent} checked={view.access.checked} />{/if}
             {#if row.state === 'settings'}<p>{t('batch.fix')}</p>{/if}
-            {#if !client.connected}<code>engramma connect --client {client.id}</code>{/if}
+            {#if !client.connected}<code>engramma connect --client {client.id}</code>{:else if target}<code>engramma disconnect {client.id}</code>{/if}
           </details>
         {/if}
       </div>

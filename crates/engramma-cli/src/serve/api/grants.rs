@@ -43,7 +43,7 @@ use utoipa_axum::routes;
 
 use serde_json::{Map, Value};
 
-use crate::connect::access::repair::{RepairRequest, RepairResult};
+use crate::connect::access::repair::{LinkRequest, LinkResult, RepairRequest, RepairResult};
 use crate::grantscli;
 use crate::output::CliError;
 use crate::profiles::{GroupRequest, GroupResult, ProfileRequest, ProfileResult};
@@ -66,6 +66,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(profile))
         .routes(routes!(profiles))
         .routes(routes!(repair))
+        .routes(routes!(link_client))
         .routes(routes!(restrict))
         .routes(routes!(revoke))
         .routes(routes!(approve))
@@ -441,5 +442,27 @@ async fn repair(
 ) -> Result<Response, ApiError> {
     let root = state.root.clone();
     let result = blocking(move || body.0.execute(&root)).await?;
+    ok(&result)
+}
+#[utoipa::path(
+    post, path="/api/v1/assistants/link",operation_id="link_client",
+    summary="Review a local connection or disconnect and revoke",
+    request_body(content=LinkRequest,description="Review token omitted for preview."),
+    responses(
+        (status=OK,description="Reviewed launch settings.",body=LinkResult),
+        (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+        (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+        (status=BAD_REQUEST,description="Invalid or stale plan.",body=ApiErrorOut),
+        (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)
+    ),tag=Class::Person.as_str(),
+)]
+async fn link_client(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(body): Json<Object<LinkRequest>>,
+) -> Result<Response, ApiError> {
+    let root = state.root.clone();
+    let cell = state.cell_name.clone();
+    let result = blocking(move || body.0.execute(&root, cell)).await?;
     ok(&result)
 }

@@ -64,6 +64,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistants/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review a local connection or disconnect and revoke */
+        post: operations["link_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistants/repair": {
         parameters: {
             query?: never;
@@ -1517,6 +1534,18 @@ export interface components {
             source?: string | null;
             write: string[];
         };
+        LinkRequest: {
+            client: string;
+            disconnect: boolean;
+            review?: string | null;
+        };
+        LinkResult: {
+            affected: string[];
+            applied: boolean;
+            backup?: string | null;
+            cell: string;
+            review: string;
+        };
         /** @description What `POST /mint` answers: the way in, good once. */
         MintedOut: {
             /**
@@ -2502,6 +2531,67 @@ export interface operations {
                 };
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    link_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Review token omitted for preview. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Reviewed launch settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkResult"];
+                };
+            };
+            /** @description Invalid or stale plan. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
             403: {
                 headers: {
                     [name: string]: unknown;

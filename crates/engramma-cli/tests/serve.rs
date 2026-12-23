@@ -4256,6 +4256,7 @@ fn a_stranger_cannot_write_the_grants() {
         format!("{ACCESS}/grants/profile"),
         format!("{ACCESS}/grants/profiles"),
         format!("{ACCESS}/assistants/repair"),
+        format!("{ACCESS}/assistants/link"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
         format!("{ACCESS}/asks/{request}/approve"),
@@ -5026,14 +5027,16 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 27] = [
+const ONLY_THE_PERSON: [(&str, &str); 29] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/grants/profiles"),
     ("POST", "/api/v1/assistants/repair"),
+    ("POST", "/api/v1/assistants/link"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
+    ("POST", "/api/v1/cells/{cell}/notes"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
     ("POST", "/api/v1/cells/{cell}/decisions/{op}/revert"),
@@ -5997,4 +6000,69 @@ fn launch_repair_is_reviewed_without_grant_or_identity_changes() {
         "--apply",
     ]);
     assert_eq!(send(&body).status, 400);
+}
+
+#[test]
+fn local_link_reviews_files_and_keeps_permissions_separate() {
+    use serde_json::json;
+    let stage = Stage::new();
+    let dir = stage.home.join(".cursor");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("mcp.json");
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let send = |data: &Value| app.write(&format!("{ACCESS}/assistants/link"), &data.to_string());
+    let mut body = json!({"client":"cursor","disconnect":false});
+    let before = cli_json(&stage, &["grants", "list", "--json"]);
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    assert!(!file.exists());
+    body["review"] = preview.json()["review"].clone();
+    std::fs::write(&file, r#"{"keep": 1}"#).unwrap();
+    assert_eq!(send(&body).status, 400);
+    body["review"] = Value::Null;
+    body["review"] = send(&body).json()["review"].clone();
+    let done = send(&body);
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(done.json()["applied"], true);
+    assert!(done.json()["backup"].is_string());
+    assert_eq!(send(&body).status, 400);
+    assert_eq!(
+        cli_json(&stage, &["grants", "list", "--json"])["grants"],
+        before["grants"]
+    );
+    let mut cut = json!({"client":"cursor","disconnect":true});
+    let preview = send(&cut);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    cut["review"] = preview.json()["review"].clone();
+    let grant = stage.run(&[
+        "grants",
+        "profile",
+        "--tool",
+        "cursor",
+        "--on",
+        "default",
+        "consultation",
+        "--apply",
+    ]);
+    assert!(grant.status.success(), "{}", said(&grant));
+    assert_eq!(send(&cut).status, 400);
+    cut["review"] = Value::Null;
+    let updated = send(&cut).json();
+    assert_eq!(updated["affected"], json!(["default"]));
+    cut["review"] = updated["review"].clone();
+    assert_eq!(send(&cut).json()["applied"], true);
+    let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["keep"], 1);
+    assert!(saved["mcpServers"]["engramma"].is_null());
+    let grants = cli_json(&stage, &["grants", "list", "--json", "--tool", "cursor"]);
+    assert!(
+        grants["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["in_force"] == false)
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }

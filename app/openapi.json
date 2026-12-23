@@ -246,6 +246,78 @@
         }
       }
     },
+    "/api/v1/assistants/link": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Review a local connection or disconnect and revoke",
+        "operationId": "link_client",
+        "requestBody": {
+          "description": "Review token omitted for preview.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reviewed launch settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or stale plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/assistants/repair": {
       "post": {
         "tags": [
@@ -6045,6 +6117,60 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "LinkRequest": {
+        "type": "object",
+        "required": [
+          "client",
+          "disconnect"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "disconnect": {
+            "type": "boolean"
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkResult": {
+        "type": "object",
+        "required": [
+          "cell",
+          "affected",
+          "review",
+          "applied"
+        ],
+        "properties": {
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "backup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cell": {
+            "type": "string"
+          },
+          "review": {
+            "type": "string"
           }
         }
       },
