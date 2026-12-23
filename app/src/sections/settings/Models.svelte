@@ -1,26 +1,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-<!-- The Embedding model, READ-ONLY in this version: where the models are
-      kept, each one as `model list --json` says of it — its id, the full
-      identifier every vector is stamped with, its dimensions, its size,
-      whether it is on this computer, and the state the served cell gives
-      it —, and the commands of the CLI to download one and to use it. The
-      «download and use» of the design stays with the terminal: the page
-      offers the command, and writes nothing. What the API does not
-      answer, the page does not invent: how many notes carry the vector
-      of a model — the engine says it in the report of `verify` alone.
-      The warnings of a folder of the model root that cannot be read are
-      said, in the server's words. A part of Impostazioni
-      (`sections/Settings.svelte`), which reads the models and hands them
-      here. The ids and the paths are the machine's: they are text. -->
-
 <script lang="ts">
   import type { components } from '../../api/schema';
   import { lang, t, tCount } from '../../i18n';
 
+  import { onDestroy } from 'svelte';
+  import { api } from '../../api/client';
+  import { apiPath, paths } from '../../api/paths';
   type Out = components['schemas'];
 
   interface Props {
+    refresh: () => Promise<void>;
     /** Whether the server serves this part: it is read, and drawn, only then. */
     served: boolean;
     /** The models — null until an answer is held. */
@@ -29,7 +19,23 @@
     answered: boolean;
   }
 
-  let { served, models, answered }: Props = $props();
+  let { served, models, answered, refresh }: Props = $props();
+  let selected = $state('');
+  let busy = $state(false);
+  let success = $state('');
+  let error = $state('');
+  const controller = new AbortController();
+  onDestroy(() => controller.abort());
+  async function download(id: string) {
+    if (busy || selected !== id) return;
+    busy = true;
+    try {
+      await api.send('POST', apiPath(paths.pullModel), {id}, {signal: controller.signal, timeoutMs: 1800000});
+      success = id;
+      await refresh();
+    } catch { error = id; }
+    finally { busy = false; selected = ''; }
+  }
 
   /** The size of a model in words — megabytes, or gigabytes from a thousand million —, in the figures of the language. */
   function sizeInWords(bytes: number): string {
@@ -44,7 +50,7 @@
   <p class="muted">{t('settings.notServed')}</p>
 {:else if answered && models}
   <details><summary>{t('six.technical')}</summary>
-  <p class="muted">{t('settings.models.readOnly')}</p>
+  <p class="muted">{t('six.modelHelp')}</p>
   <p class="where"><span>{t('settings.models.root')}</span> <code dir="auto">{models.model_root}</code></p>
   </details>
 
@@ -83,6 +89,17 @@
               </dd>
             </div>
           </dl>
+          {#if models.builtin?.includes(model.id) && !model.downloaded}
+            {#if selected===model.id}
+              <p>{t('six.pullInfo')}</p>
+              <button class="button" disabled={busy} onclick={()=>download(model.id)}>{t(busy?'six.pulling':'six.pullConfirm')}</button>
+              <button class="button-quiet" disabled={busy} onclick={()=>selected=''}>{t('profile.cancel')}</button>
+            {:else}
+              <button class="button-quiet pull" disabled={busy} onclick={()=>{selected=model.id;error=success='';}}>{t('six.pull')}</button>
+            {/if}
+          {/if}
+          {#if success===model.id}<p role="status">{t('six.pulled')}</p>{/if}
+          {#if error===model.id}<p role="alert">{t('six.pullFailure')}</p>{/if}
           <details>
             <summary>{t('six.technical')}</summary>
             <dl class="facts">

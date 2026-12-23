@@ -4257,6 +4257,7 @@ fn a_stranger_cannot_write_the_grants() {
         format!("{ACCESS}/grants/profiles"),
         format!("{ACCESS}/assistants/repair"),
         format!("{ACCESS}/verify"),
+        format!("{ACCESS}/models/pull"),
         format!("{ACCESS}/assistants/link"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
@@ -5028,12 +5029,13 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 30] = [
+const ONLY_THE_PERSON: [(&str, &str); 31] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/grants/profiles"),
     ("POST", "/api/v1/assistants/repair"),
     ("POST", "/api/v1/verify"),
+    ("POST", "/api/v1/models/pull"),
     ("POST", "/api/v1/assistants/link"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
@@ -6101,5 +6103,31 @@ fn audit_only_served_cells_matches_cli() {
             assert_eq!(reply.json()[k], reference[k], "{cell} {k}");
         }
     }
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn model_commands_limit_inputs() {
+    let stage = Stage::new();
+    let mut command = stage.command(&["serve"]);
+    command
+        .env("ENGRAMMA_MODEL_DIR", stage.home.join("empty-models"))
+        .env("ENGRAMMA_MODEL_BASE", "http://127.0.0.1:1");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/models/pull");
+    for body in [
+        r#"{"id":"other"}"#,
+        r#"{"id":"granite-embedding-97m-multilingual-r2","base":"invalid"}"#,
+    ] {
+        assert_eq!(app.write(&path, body).status, 400);
+    }
+    assert_eq!(
+        app.write(&path, r#"{"id":"granite-embedding-97m-multilingual-r2"}"#)
+            .status,
+        500
+    );
+    assert!(!stage.root.join("config.json").exists());
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }

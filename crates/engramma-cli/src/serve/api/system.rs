@@ -76,6 +76,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(assistants))
         .routes(routes!(reviewers))
         .routes(routes!(models))
+        .routes(routes!(pull_model))
         .routes(routes!(verify_cell))
         .routes(routes!(updates))
         .routes(routes!(policy_show, policy_put))
@@ -468,6 +469,7 @@ fn reviewers_of(root: &Path) -> Result<ReviewersOut, ApiError> {
 /// What `GET /models` answers.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct ModelsOut {
+    builtin: Vec<String>,
     /// Where the models are kept on this computer.
     model_root: String,
     /// As `model list --json`: the models this binary knows, each with
@@ -516,6 +518,10 @@ async fn models(
         let model_root = engramma_embed::spec::model_root();
         let (models, warnings) = model_rows(&model_root, &states);
         Ok::<_, ApiError>(ModelsOut {
+            builtin: engramma_embed::spec::ModelSpec::builtin_models()
+                .into_iter()
+                .map(|m| m.id)
+                .collect(),
             model_root: model_root.display().to_string(),
             models,
             warnings,
@@ -610,6 +616,57 @@ async fn verify_cell(
     })
     .await?;
     ok(&report)
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ModelChoice {
+    id: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct ModelResult {
+    model: String,
+}
+
+static MODEL_ACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn builtin(id: &str) -> Result<engramma_embed::spec::ModelSpec, ApiError> {
+    engramma_embed::spec::ModelSpec::builtin_models()
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| ApiError::bad_request("Unknown built-in model"))
+}
+
+#[utoipa::path(post,path="/api/v1/models/pull",operation_id="pull_model",
+    summary="Download and verify a pinned model without selecting it",request_body=ModelChoice,
+    responses((status=OK,body=ModelResult,description="Verified local model"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Unknown model or busy",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn pull_model(_person: Person, Json(body): Json<ModelChoice>) -> Result<Response, ApiError> {
+    let spec = builtin(&body.id)?;
+    let result = blocking(move || {
+        let _guard = MODEL_ACTION
+            .try_lock()
+            .map_err(|_| ApiError::bad_request("Model operation in progress"))?;
+        engramma_embed::pull::pull(
+            &engramma_embed::spec::model_root(),
+            &spec,
+            crate::model_base().as_deref(),
+            std::time::Duration::from_secs(600),
+        )
+        .map_err(|_| {
+            ApiError::from(crate::output::CliError::internal(
+                "Download or verification failed",
+            ))
+        })?;
+        Ok::<_, ApiError>(ModelResult {
+            model: spec.model_id(),
+        })
+    })
+    .await?;
+    ok(&result)
 }
 
 // the updates

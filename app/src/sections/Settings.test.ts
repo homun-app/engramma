@@ -638,7 +638,7 @@ describe('Settings', () => {
     expect(said.textContent).toContain('Some of the settings could not be read.');
     expect(within(said).getByText('reviewers.yaml: mapping values are not allowed in this context').closest('[lang="en"]')).toBeTruthy();
     expect(screen.getByRole('form', { name: 'Policy' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Embedding model' }).textContent).toContain('Read-only here');
+    expect(screen.getByRole('region', { name: 'Embedding model' }).textContent).toContain('Built-in models are checked');
     expect(part('Reviewers').queryByText('The app lists them and does not change them')).toBeNull();
     expect(times(server, POLICY_PATH())).toBe(1);
     expect(times(server, REVIEWERS_PATH())).toBe(1);
@@ -685,7 +685,7 @@ describe('Settings', () => {
     expect((policy.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('the models: where they are kept, each with what the server says of it, and the commands of the CLI — read-only', async () => {
+  it('the models: where they are kept, each with what the server says of it, and reviewed downloads', async () => {
     comeIn();
     stubServer(memory());
     router.go('/settings');
@@ -693,7 +693,7 @@ describe('Settings', () => {
     const models = part('Embedding model');
     await models.findByText('granite-embedding-311m-multilingual-r2@44399559');
 
-    expect(models.getByText('Read-only here: to download and use a model, run its two commands in a terminal.')).toBeTruthy();
+    expect(models.getByText('Built-in models are checked before use. Find terminal commands in the details.')).toBeTruthy();
     expect(models.getByText('The models are kept in')).toBeTruthy();
     expect(models.getByText(MODELS.model_root).tagName).toBe('CODE');
 
@@ -715,7 +715,10 @@ describe('Settings', () => {
     expect(within(big!).getByText('the memory knows nothing of it')).toBeTruthy();
     expect(within(big!).getByText('engramma model pull granite-embedding-311m-multilingual-r2')).toBeTruthy();
     expect(within(big!).getByText('engramma model use granite-embedding-311m-multilingual-r2')).toBeTruthy();
-    expect(models.queryByRole('button')).toBeNull();
+    await fireEvent.click(models.getByRole('button', {name:'Download'}));
+    expect(models.getByText('Confirm download')).toBeTruthy();
+    await fireEvent.click(models.getByRole('button', {name:'Cancel'}));
+    expect(models.queryByText('Confirm download')).toBeNull();
   });
 
   it('the warnings of a folder that cannot be read are said, in the server’s words — and a binary with no model says so', async () => {

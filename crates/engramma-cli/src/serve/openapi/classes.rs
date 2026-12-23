@@ -131,6 +131,7 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (Method::POST, "/api/v1/grants/profiles", Class::Person),
     (Method::POST, "/api/v1/assistants/repair", Class::Person),
     (Method::POST, "/api/v1/verify", Class::Person),
+    (Method::POST, "/api/v1/models/pull", Class::Person),
     (Method::POST, "/api/v1/assistants/link", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/restrict", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/revoke", Class::Person),

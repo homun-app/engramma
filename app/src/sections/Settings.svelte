@@ -2,8 +2,7 @@
 
 <!-- Impostazioni — the Settings: four parts under the title of the page,
       each a section of its own component — the Policy (editable), the
-      Reviewers (read-only), the Embedding model (read-only in this
-      version), the Appearance (the language and the theme). A page that
+      Reviewers (read-only), the Embedding model, the Appearance (the language and the theme). A page that
       had grown past one file, as Decisions did: the reads, the one alert
       and the boxed sections stay here.
       EACH PART IS READ ONLY WHEN THE SERVER SERVES THE PAGE: the
@@ -215,7 +214,7 @@
 <div class="model-section" class:secondary={!health}>
 <section class="part" aria-labelledby="settings-models">
   <h2 id="settings-models">{t('settings.models.title')}</h2>
-  <Models {served} {models} answered={reads.models.answered} />
+  <Models refresh={readModels} {served} {models} answered={reads.models.answered} />
 </section>
 
 {#if served}
