@@ -4256,6 +4256,7 @@ fn a_stranger_cannot_write_the_grants() {
         format!("{ACCESS}/grants/profile"),
         format!("{ACCESS}/grants/profiles"),
         format!("{ACCESS}/assistants/repair"),
+        format!("{ACCESS}/verify"),
         format!("{ACCESS}/assistants/link"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
@@ -5027,11 +5028,12 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 29] = [
+const ONLY_THE_PERSON: [(&str, &str); 30] = [
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/grants/profiles"),
     ("POST", "/api/v1/assistants/repair"),
+    ("POST", "/api/v1/verify"),
     ("POST", "/api/v1/assistants/link"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
@@ -6064,5 +6066,40 @@ fn local_link_reviews_files_and_keeps_permissions_separate() {
             .iter()
             .all(|g| g["in_force"] == false)
     );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn audit_only_served_cells_matches_cli() {
+    use serde_json::json;
+    let stage = Stage::new();
+    cli_json(&stage, &["cell", "create", "docs", "--documents", "--json"]);
+    cli_json(&stage, &["cell", "create", "other", "--json"]);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    for cell in ["default", "docs", "other", "missing"] {
+        let reply = app.write(
+            &format!("{ACCESS}/verify"),
+            &json!({"cell":cell}).to_string(),
+        );
+        if matches!(cell, "other" | "missing") {
+            assert_eq!(reply.status, 404);
+            continue;
+        }
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let reference = cli_json(&stage, &["--cell", cell, "verify", "--json"]);
+        for k in [
+            "ok",
+            "ops",
+            "fts_ok",
+            "replay_ok",
+            "hash_chain_ok",
+            "coverage",
+            "awaits_catch_up",
+        ] {
+            assert_eq!(reply.json()[k], reference[k], "{cell} {k}");
+        }
+    }
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }

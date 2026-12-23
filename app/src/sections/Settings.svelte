@@ -44,7 +44,23 @@
   let { section, query }: { section: PageProps['section']; query?: PageProps['query'] } = $props();
   const health = $derived(query?.tab === 'health');
   const preferences = $derived(query?.tab === 'preferences');
-  type Cell = {label:string; href:string; count?:number; error?:boolean};
+  import { write } from '../lib/write';
+  const auditRequest = new AbortController();
+  onDestroy(() => auditRequest.abort());
+  let auditing = $state('');
+  async function audit(row: Cell) {
+    if (auditing) return;
+    auditing = row.label;
+    row.audit = undefined;
+    row.failure = '';
+    try {
+      const result = await write(auditRequest, 'POST', apiPath(paths.audit), { cell: row.label });
+      if (result?.ok) row.audit = result.answer;
+      else if (result) row.failure = result.message;
+    } catch { row.failure = t('six.unexpected'); }
+    finally { auditing = ''; }
+  }
+  type Cell = {audit?:Out['AuditOut']; failure?:string; label:string; href:string; count?:number; error?:boolean};
   let cells = $state<Cell[]>([]);
   import {address} from '../lib/address';
   import {navigate} from '../router.svelte';
@@ -164,6 +180,22 @@
         <strong>{row.label}</strong>
         <span>{row.error?t('six.unexpected'):row.count===undefined?'…': t('six.readable')+' · '+tCount(row.count,row.href==='/notes'?'home.sky.notes':'six.documents')}</span>
       </a>
+      <button class="button-quiet audit" disabled={!!auditing} onclick={()=>audit(row)}>
+        {auditing===row.label?t('six.checking'):t('six.audit')} · {row.label}
+      </button>
+      {#if row.failure}<p role="alert">{row.failure}</p>{/if}
+      {#if row.audit}
+        {@const report=row.audit}
+        <div class="report" role="status">
+          <strong>{t(report.ok?'six.passed':'six.failed')}</strong> · {t('six.operations')} {report.ops}
+          <p>{t('six.chain')} {report.hash_chain_ok?'✓':'✗'} · {t('six.index')} {report.fts_ok?'✓':'✗'} · {t('six.snap')} {report.snapshot_ok?'✓':'✗'}</p>
+          <p>{report.replay==='chain'?t('six.auditChain'):t(report.replay==='full'?'six.auditFull':'six.auditSnapshot')+(report.replay_ok?' ✓':' ✗')}</p>
+          {#if report.awaits_catch_up}<p>{t('six.pendingIndex')}</p>{/if}
+          {#each report.coverage as c (c.model)}
+            <p>{t('six.vectors')} · {c.covered}/{c.living} · {c.model} ({c.state})</p>
+          {:else}<p>{t('six.noVectors')}</p>{/each}
+        </div>
+      {/if}
     {/each}
   </section>
 {:else}
@@ -216,6 +248,8 @@
   .cell-state:nth-child(odd) strong:before{background:#865adc}
   .cell-state:nth-child(4n) strong:before{background:#16887a}
 
+  .report{margin:.5rem 0 1rem;padding:1rem;background:var(--panel);border-radius:14px;overflow-wrap:anywhere}
+  .report p{margin:.3rem 0}
   .cell-state{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;width:100%;padding:12px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--link)}
   .cell-state span{color:var(--muted)}
   /* a part: a boxed section under its heading — what its content looks like is the part's own */

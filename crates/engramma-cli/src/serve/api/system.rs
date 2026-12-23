@@ -76,6 +76,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(assistants))
         .routes(routes!(reviewers))
         .routes(routes!(models))
+        .routes(routes!(verify_cell))
         .routes(routes!(updates))
         .routes(routes!(policy_show, policy_put))
 }
@@ -525,6 +526,92 @@ async fn models(
 }
 
 // ---------------------------------------------------------------------------
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct VerifyCell {
+    cell: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CoverageOut {
+    model: String,
+    state: String,
+    covered: usize,
+    living: usize,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct AuditOut {
+    ok: bool,
+    ops: usize,
+    replay: String,
+    hash_chain_ok: bool,
+    replay_ok: bool,
+    fts_ok: bool,
+    snapshot_ok: bool,
+    awaits_catch_up: bool,
+    coverage: Vec<CoverageOut>,
+}
+
+#[utoipa::path(post,path="/api/v1/verify",operation_id="verify_cell",
+    summary="Audit a served cell without repair",request_body=VerifyCell,
+    responses((status=OK,body=AuditOut,description="Integrity and separate vector coverage"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=NOT_FOUND,description=ANOTHER_CELL,body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn verify_cell(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(body): Json<VerifyCell>,
+) -> Result<Response, ApiError> {
+    let report = blocking(move || {
+        use engramma_core::{Cell, CellKind, cell::Replay};
+        let name = body.cell;
+        if !engramma_core::grants::is_cell_name(&name)
+            || engramma_core::snapshot_of(&format!("{name}.sqlite")).is_some()
+        {
+            return Err(ApiError::no_such("cell"));
+        }
+        let path = state.root.join("cells").join(format!("{name}.sqlite"));
+        if !path.is_file() {
+            return Err(ApiError::no_such("cell"));
+        }
+        let cell = Cell::open_as_is(&path).map_err(|_| ApiError::no_such("cell"))?;
+        if name != state.cell_name && cell.kind()? != CellKind::Documents {
+            return Err(ApiError::no_such("cell"));
+        }
+        let r = cell.verify()?;
+        Ok(AuditOut {
+            ok: r.ok(),
+            ops: r.ops,
+            hash_chain_ok: r.hash_chain_ok,
+            replay_ok: r.replay_ok,
+            fts_ok: r.fts_ok,
+            snapshot_ok: r.snapshot_ok,
+            awaits_catch_up: r.awaits_catch_up(),
+            replay: match r.replay {
+                Replay::Full => "full",
+                Replay::FromSnapshot { .. } => "snapshot",
+                Replay::ChainOnly { .. } => "chain",
+            }
+            .into(),
+            coverage: r
+                .coverage
+                .into_iter()
+                .map(|c| CoverageOut {
+                    model: c.model,
+                    state: c.state.as_str().into(),
+                    covered: c.covered,
+                    living: c.living,
+                })
+                .collect(),
+        })
+    })
+    .await?;
+    ok(&report)
+}
+
 // the updates
 // ---------------------------------------------------------------------------
 

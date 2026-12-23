@@ -820,6 +820,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Audit a served cell without repair */
+        post: operations["verify_cell"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/enter": {
         parameters: {
             query?: never;
@@ -1001,6 +1018,17 @@ export interface components {
              */
             clients: components["schemas"]["StatusRow"][];
         };
+        AuditOut: {
+            awaits_catch_up: boolean;
+            coverage: components["schemas"]["CoverageOut"][];
+            fts_ok: boolean;
+            hash_chain_ok: boolean;
+            ok: boolean;
+            ops: number;
+            replay: string;
+            replay_ok: boolean;
+            snapshot_ok: boolean;
+        };
         BTreeMap: {
             [key: string]: string[];
         };
@@ -1101,6 +1129,12 @@ export interface components {
              * @example The agreement takes effect on 27 April 2018.
              */
             body: string;
+        };
+        CoverageOut: {
+            covered: number;
+            living: number;
+            model: string;
+            state: string;
         };
         /** @description A personal note. Identity, status, source and timestamps always come from the server. */
         CreateNoteBody: {
@@ -2328,6 +2362,9 @@ export interface components {
              *     spells them.
              */
             state: string;
+        };
+        VerifyCell: {
+            cell: string;
         };
         /** @description One version of a note's story. */
         VersionOut: {
@@ -5571,6 +5608,66 @@ export interface operations {
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    verify_cell: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyCell"];
+            };
+        };
+        responses: {
+            /** @description Integrity and separate vector coverage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

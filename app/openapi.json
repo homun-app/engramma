@@ -4249,6 +4249,77 @@
         }
       }
     },
+    "/api/v1/verify": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Audit a served cell without repair",
+        "operationId": "verify_cell",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyCell"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Integrity and separate vector coverage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/enter": {
       "get": {
         "tags": [
@@ -4648,6 +4719,53 @@
           }
         }
       },
+      "AuditOut": {
+        "type": "object",
+        "required": [
+          "ok",
+          "ops",
+          "replay",
+          "hash_chain_ok",
+          "replay_ok",
+          "fts_ok",
+          "snapshot_ok",
+          "awaits_catch_up",
+          "coverage"
+        ],
+        "properties": {
+          "awaits_catch_up": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverageOut"
+            }
+          },
+          "fts_ok": {
+            "type": "boolean"
+          },
+          "hash_chain_ok": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "ops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "replay": {
+            "type": "string"
+          },
+          "replay_ok": {
+            "type": "boolean"
+          },
+          "snapshot_ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "BTreeMap": {
         "type": "object",
         "additionalProperties": {
@@ -4889,6 +5007,31 @@
           }
         },
         "additionalProperties": false
+      },
+      "CoverageOut": {
+        "type": "object",
+        "required": [
+          "model",
+          "state",
+          "covered",
+          "living"
+        ],
+        "properties": {
+          "covered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "living": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
       },
       "CreateNoteBody": {
         "type": "object",
@@ -8139,6 +8282,18 @@
             "description": "`outdated`, `current`, `off` or `failed`, as `connect --status`\nspells them."
           }
         }
+      },
+      "VerifyCell": {
+        "type": "object",
+        "required": [
+          "cell"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "VersionOut": {
         "type": "object",

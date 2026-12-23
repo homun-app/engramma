@@ -155,6 +155,7 @@ export const paths = {
   deny: '/api/v1/asks/{id}/deny',
   // the settings
   reviewers: '/api/v1/reviewers',
+  audit: '/api/v1/verify',
   models: '/api/v1/models',
   ocr: '/api/v1/ocr',
   ocrAsset: '/api/v1/ocr/assets/{file}',
