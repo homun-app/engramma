@@ -742,7 +742,7 @@ mod tests {
         );
         // 46 each of 401/403, 44 of 500, 32 each of 400/404, 5 of 409 and one 413.
         assert_eq!(
-            refusals, 214,
+            refusals, 219,
             "every refusal the annotations declare — to recount: the 4xx and \
              5xx `(status = …)` of the seven files of routes"
         );

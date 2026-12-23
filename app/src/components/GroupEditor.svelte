@@ -228,7 +228,7 @@
       </div>
       {#if profile !== 'deny'}
         <div class="bar">
-          <h3>{t('batch.duration')}</h3>
+          <h3 class="duration">{t('batch.duration')}</h3>
           {#if canOnce}
             <select aria-label={t('batch.duration')} bind:value={once}>
               <option value={false}>{t('batch.always')}</option><option value={true}>{t('batch.once')}</option>
@@ -254,6 +254,12 @@
 </div>
 
 <style>
+  fieldset .box .choice,fieldset .box .cell{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+  fieldset .box .choice:has(:checked),fieldset .box .cell:has(:checked){background:var(--accent-soft);border-color:var(--link)}
+  fieldset .choice,fieldset .cell label{cursor:pointer}
+  fieldset legend::before,fieldset h3::before{display:inline-grid;place-items:center;border-radius:20px;background:var(--accent-soft);color:var(--link);width:25px;height:25px;margin-right:8px;content:"1"}
+  fieldset h3::before{content:"2"}
+  fieldset .duration::before{content:"3"}
   .editor {
     width: 100%;
     max-width: 800px;

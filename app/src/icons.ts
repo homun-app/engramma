@@ -6,6 +6,11 @@
 // glyphs of a system font are not the same on every computer, these are.
 
 export const icons = {
+  folder: "M3 19V5h7l2 3h9v11Z",
+  person: "M8 8a4 4 0 1 1 8 0 4 4 0 1 1-8 0M4 21a8 7 0 0 1 16 0",
+  tag: "M3 3h9l9 9-9 9-9-9ZM8 7v1",
+  calendar: "M3 5h18v16H3ZM7 3v4m10-4v4M3 10h18",
+  cell: "M12 2l9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10",
   home: 'M3.5 11.5 12 4l8.5 7.5M5.5 10v10.5h13V10',
   search: 'M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.8 15.8 20.5 20.5',
   documents: 'M5.5 4.5h9l4 4v11h-13zM14.5 4.5v4h4M8.5 11.5h7M8.5 15h5',

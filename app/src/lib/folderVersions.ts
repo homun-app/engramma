@@ -60,7 +60,7 @@ export function remaining(copy: Copy, excluding?: string) {
 }
 
 // Group by exact copy, even when titles or folder names are identical.
-export function projectOrigins(list: components['schemas']['DocumentsOut']) {
+export function folderLabels(list: components['schemas']['DocumentsOut']) {
   const labels = new Map(list.folders.map(f =>
     [f.source, f.assistant_name || f.directory.split('/').pop() || list.cell]));
   const counts = new Map<string, number>();
@@ -69,6 +69,11 @@ export function projectOrigins(list: components['schemas']['DocumentsOut']) {
     const label = labels.get(f.source)!;
     if (counts.get(label)! > 1) labels.set(f.source, label+' …'+f.generation.slice(-6));
   }
+  return labels;
+}
+
+export function projectOrigins(list: components['schemas']['DocumentsOut']) {
+  const labels = folderLabels(list);
   const names = new Map<string, Set<string>>();
   const empty = new Map(labels);
   for (const v of list.versions) {

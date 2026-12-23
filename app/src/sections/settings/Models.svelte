@@ -43,8 +43,10 @@
 {#if !served}
   <p class="muted">{t('settings.notServed')}</p>
 {:else if answered && models}
+  <details><summary>{t('six.technical')}</summary>
   <p class="muted">{t('settings.models.readOnly')}</p>
   <p class="where"><span>{t('settings.models.root')}</span> <code dir="auto">{models.model_root}</code></p>
+  </details>
 
   {#if models.warnings.length > 0}
     <div class="warnings">
@@ -67,14 +69,6 @@
           <p class="who"><b dir="auto">{model.id}</b></p>
           <dl class="facts">
             <div>
-              <dt>{t('settings.models.identifier')}</dt>
-              <dd><code dir="auto">{model.model_id}</code></dd>
-            </div>
-            <div>
-              <dt>{t('settings.models.vectors')}</dt>
-              <dd dir="auto">{tCount(model.dim, 'settings.models.dimensions')}</dd>
-            </div>
-            <div>
               <dt>{t('settings.models.bytes')}</dt>
               <dd dir="auto">{sizeInWords(model.bytes)}</dd>
             </div>
@@ -89,6 +83,18 @@
               </dd>
             </div>
           </dl>
+          <details>
+            <summary>{t('six.technical')}</summary>
+            <dl class="facts">
+            <div>
+              <dt>{t('settings.models.identifier')}</dt>
+              <dd><code dir="auto">{model.model_id}</code></dd>
+            </div>
+            <div>
+              <dt>{t('settings.models.vectors')}</dt>
+              <dd dir="auto">{tCount(model.dim, 'settings.models.dimensions')}</dd>
+            </div>
+            </dl>
           <!-- the CLI's own commands: to download it, when it is not there; to use it -->
           <p class="commands">
             {#if !model.downloaded}
@@ -96,6 +102,7 @@
             {/if}
             <span><span class="label">{t('settings.models.use')}</span> <code>engramma model use {model.id}</code></span>
           </p>
+          </details>
         </li>
       {/each}
     </ul>

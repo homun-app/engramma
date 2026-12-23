@@ -361,8 +361,8 @@ mod tests {
                 .iter()
                 .filter(|(_, _, class)| matches!(class, Class::Person))
                 .count(),
-            27,
-            "twelve writes, twelve document routes, two OCR routes and the local inspection"
+            28,
+            "thirteen writes, twelve document routes, two OCR routes and the local inspection"
         );
         assert_eq!(
             Class::Person.as_str(),

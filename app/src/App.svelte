@@ -1,43 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-
-<!-- The frame of every screen: a side panel — the mark and the word of
-     the brand on top, the way home, then one entry per section the
-     server serves, named in words: the main entries — Home, Search,
-     Decisions, Memory — stand under the mark with no heading of their
-     own, and the other groups under the heading of theirs — and the
-     page beside it. Where proposals or requests wait, their count
-     stands after the name; where a version is out, a dot. The count and
-     the dot say nothing themselves: the entry's NAME says what waits
-     («Decisions, 3 proposals wait») — the pages that read them tell it
-     (`waiting`), the side only listens. At the foot, the device the page
-     speaks to, named for what it is: its name on the network — a
-     person's name, often — only at the pointer; above it, the way to the
-     docs — the page of homun.app about the section in view, in the
-     language in use (`lib/docs`), opened in a tab of its own.
-     An entry is in view — `aria-current="page"` — when the page shown is
-     its own, or a page within its section: a note is of the Memory — the
-     Notes —, and the Decisions — the registry of what was decided — are of
-     the entry of the Decisions, whose own page is the Queue. The entry of
-     the Search says its key (⌘K, or Ctrl+K off a Mac): the way there from
-     anywhere, the box in the focus — for the eye in a key cap a reader
-     does not hear, for a reader in `aria-keyshortcuts`. There is no other
-     box to jump from: the entry is the way. The title of the tab names the
-     page — and, when a page has something open (`opened`: a note), that
-     first, cut where it is long.
-     While the session loads only the skeleton is drawn; when it has
-     expired the way in takes the place of everything; when the server
-     does not answer, that page does; an address that is no page says
-     so, with the way back — the shared block `.empty` of `theme.css`.
-     Every link is `navigate`'s, from the router: a step in the history,
-     never a reload. The first thing of the page is the way to skip the
-     side. No style is written from here: the CSP of `serve` allows none
-     — a class, or a variable of the theme. -->
-
 <script lang="ts">
   import Badge from './components/Badge.svelte';
   import Expired from './components/Expired.svelte';
   import Icon from './components/Icon.svelte';
-  import Mark from './components/Mark.svelte';
+  import Add from './components/six/Add.svelte';
+  import SearchBox from './components/SearchBox.svelte';
+  import { address } from './lib/address';
   import Unreachable from './components/Unreachable.svelte';
   import { lang, t, tCount } from './i18n';
   import { docsAddress } from './lib/docs';
@@ -62,6 +30,26 @@
   });
 
   const route = $derived(router.current);
+  const id = $derived(route?.section.id);
+  const management = $derived(!!id && ['queue','decisions','settings','assistants','grants','devices','updates'].includes(id));
+  let viewport = $state(0);
+  const pinned = $derived(management && viewport>=1000);
+  let expanded = $state(false);
+  let collapsed = $state(false);
+  function toggleMenu(){
+    if (!management && viewport>=1000 && session.capabilities?.sections.includes('memory')) {
+      router.go('/queue?tab=overview');
+    } else if (pinned) collapsed=!collapsed;
+    else expanded=!expanded;
+  }
+  let opener = $state<HTMLButtonElement>();
+  let drawer = $state<HTMLElement>();
+  $effect(()=>{ void router.path; void router.query; expanded=false; collapsed=false; });
+  function away(e:PointerEvent) {
+    if (expanded && e.target instanceof Node && !drawer?.contains(e.target) && !opener?.contains(e.target)) expanded=false;
+  }
+  function search(question:string) {router.go(question ? address('/search',{q:question}) : '/search');}
+
 
   /** The page of the docs that explains the section in view, in the language in use: the overview where no section is. */
   const docs = $derived(docsAddress(route?.section.id ?? null, lang.current));
@@ -130,6 +118,12 @@
 
   /** ⌘K — Ctrl+K off a Mac —: the search, from anywhere. */
   function jumped(event: KeyboardEvent): void {
+    if (document.querySelector('dialog[open]')) return;
+    if (event.key === 'Escape' && (expanded || (pinned && !collapsed && drawer?.contains(document.activeElement)))) {expanded=false; collapsed=true; opener?.focus();return;}
+    if(event.key==='/' && !event.metaKey && !event.ctrlKey && !event.altKey && !(event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) {
+      event.preventDefault();
+      document.querySelector<HTMLInputElement>('.ask input')?.focus(); return;
+    }
     if (event.defaultPrevented || event.altKey || event.shiftKey) return;
     if (!(mac ? event.metaKey : event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
     event.preventDefault();
@@ -171,20 +165,50 @@
   });
 </script>
 
-<svelte:window onkeydown={jumped} />
+<svelte:window bind:innerWidth={viewport} onkeydown={jumped} onpointerdown={away} />
 
 {#if session.state === 'expired'}
   <Expired />
 {:else if session.state === 'unreachable'}
   <Unreachable />
 {:else}
-  <div class="app">
+  <div class="app" class:management class:expanded class:collapsed>
     <a class="skip sr-only" href="#main">{t('app.skip')}</a>
-    <nav class="side" aria-label={t('nav.label')}>
+    <header class="topbar">
       <a class="brand" href="/" aria-label={t('app.name')} onclick={navigate}>
-        <Mark />
-        <span class="word" aria-hidden="true">Engramma</span>
+        <span class="lockup" aria-hidden="true"></span>
       </a>
+      {#if session.state === 'ready'}
+        {#if id !== 'search' && id !== 'home' && id !== 'notes' && session.capabilities?.sections.includes('memory')}
+          <SearchBox onAsk={search}/>
+        {/if}
+        <div class="tools">
+          <Add/>
+          <button class="manage" bind:this={opener} aria-expanded={pinned?!collapsed:expanded} aria-controls="sections" aria-label={t('six.manage')} onclick={toggleMenu}>
+            <Icon name="settings" size="sm"/><span>{t('six.manage')}</span>
+            {#if queueWaits || asksWaits}<b>{(queueWaits??0)+(asksWaits??0)}</b>{/if}
+          </button>
+        </div>
+      {/if}
+    </header>
+    <div class="side" id="sections" bind:this={drawer}>
+      {#if session.state === 'ready'}
+        <div class="shortcuts">
+          <strong>{t('six.manage')}</strong>
+          {#each menu.flatMap(m=>m.entries) as item (item.id)}
+            {#if item.id === 'queue' || item.id === 'assistants' || item.id === 'settings'}
+              {#if item.id === 'settings'}
+                <button class:on={id==='settings' && router.query.tab==='health'} onclick={()=>router.go('/settings?tab=health')}> {t('six.health')} </button>
+              {/if}
+              <button class:on={id===item.id && router.query.tab!=='health'} onclick={()=>router.go(item.route+(item.id==='settings'?'?tab=preferences':item.id==='queue'?'?tab=overview':''))}>
+                {t(item.id==='queue'?'six.todo':item.id==='assistants'?'six.who':'six.preferences')}
+              </button>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+      <nav aria-label={t('nav.label')}>
+      <a class="brand" href="/" onclick={navigate} aria-label={t('app.name')}><span class="lockup"></span></a>
       {#if session.state === 'loading'}
         <div class="ghost" aria-hidden="true"></div>
         <div class="ghost" aria-hidden="true"></div>
@@ -205,7 +229,7 @@
                   aria-label={called(section)}
                   aria-current={inView(route?.section ?? null, section) ? 'page' : undefined}
                   aria-keyshortcuts={section.id === 'search' ? shortcut : undefined}
-                  onclick={navigate}
+                  onclick={(e)=>{expanded=false;navigate(e);}}
                 >
                   <Icon name={section.icon} />
                   <span class="name">{t(`nav.${section.id}`)}</span>
@@ -238,9 +262,19 @@
           <span class="conn ghost" aria-hidden="true"></span>
         {/if}
       </div>
-    </nav>
+      </nav>
+    </div>
 
-    <main class="main" id="main" tabindex="-1" bind:this={main}>
+    {#if route && session.state === 'ready'}
+      <div class="trail">
+        {#if id !== 'home'}<button aria-label={t('six.back')} onclick={()=>{if (history.state?.engramma) history.back(); else router.go('/');}}>←</button>{/if}
+        <span>{t('six.you')}</span>
+        <a href="/" onclick={navigate}>{t('six.home')}</a>
+        {#if id !== 'home'}<span>›</span><strong>{docsOf}</strong>{/if}
+        {#if id === 'home'}<small>{t('six.graphHint')}</small>{:else if id === 'search' && route.query.q}<small>{t('six.searchHint')}</small>{/if}
+      </div>
+    {/if}
+    <main class="main" class:wide={id==='home'||id==='search'||id==='note'} id="main" tabindex="-1" bind:this={main}>
       {#if session.state === 'loading'}
         <p class="sr-only" role="status">{t('app.loading')}</p>
         <div class="skeleton" aria-hidden="true">
@@ -262,8 +296,7 @@
 
 <style>
   .app {
-    display: grid;
-    grid-template-columns: 224px 1fr;
+    --bar: 74px; --trail: 42px;
     min-height: 100vh;
     background: var(--bg);
     color: var(--ink);
@@ -272,10 +305,10 @@
   /* the side: a panel of the theme a step off the page, its entries
      named in words, in their groups; nothing scrolls in it but itself */
   .side {
-    position: sticky;
-    top: 0;
+    position: fixed;
+    top: var(--bar);
     box-sizing: border-box;
-    height: 100vh;
+    height: calc(100dvh - var(--bar)); width:244px; z-index:12; visibility:hidden;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -287,13 +320,13 @@
     display: flex;
     align-items: center;
     gap: 9px;
-    margin-bottom: 14px;
+    margin-bottom: 0;
     padding: 6px 8px;
     border-radius: var(--radius);
     color: var(--ink);
     text-decoration: none;
   }
-  .word {
+  .trail strong {
     font-weight: 600;
     font-size: 14px;
     letter-spacing: -0.01em;
@@ -417,32 +450,6 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, #4cb782 22%, transparent);
   }
 
-  /* the page: its title is the bar on top of it — a line of 44, a hairline under it, held there as the page scrolls */
-  .main {
-    min-width: 0;
-    box-sizing: border-box;
-    padding: 0 32px 40px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    outline: none;
-  }
-
-  .main > :global(h1:first-child) {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    height: 44px;
-    margin: 0 -32px 4px;
-    padding: 0 32px;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg);
-    font-size: 13.5px;
-    font-weight: 600;
-    letter-spacing: 0;
-  }
   .skeleton {
     padding-top: 22px;
   }
@@ -475,32 +482,35 @@
   }
 
   /* narrow: the side keeps its signs, its words go */
-  @media (max-width: 760px) {
-    .app {
-      grid-template-columns: 56px 1fr;
-    }
-    .word,
-    .heading,
-    .name,
-    .count,
-    .foot {
-      display: none;
-    }
-    .entry,
-    .brand {
-      justify-content: center;
-      padding: 0;
-    }
-    .main {
-      padding: 0 16px 24px;
-    }
-    .main > :global(h1:first-child) {
-      margin: 0 -16px 4px;
-      padding: 0 16px;
-    }
-    /* the key of the search goes with the words: the entry keeps its sign */
-    .entry kbd {
-      display: none;
-    }
+
+  .topbar,.tools,.manage,.trail {display:flex;align-items:center;gap:12px}
+  .topbar{height:var(--bar);padding:0 20px;position:sticky;top:0;z-index:11;background:var(--surface);border-bottom:1px solid var(--line);box-sizing:border-box;justify-content:space-between}
+  .lockup{display:block;width:clamp(112px,14vw,176px);aspect-ratio:1908/298;background:url('/engramma-lockup-light.svg') center/contain no-repeat}
+  :global(html[data-theme=dark]) .lockup{background-image:url('/engramma-lockup-dark.svg')}
+  @media(prefers-color-scheme:dark){:global(html:not([data-theme=light])) .lockup{background-image:url('/engramma-lockup-dark.svg')}}
+  .manage,.trail button{background:transparent;color:var(--muted);font:inherit;border:0;cursor:pointer;gap:6px;padding:8px;font-weight:600}
+  .manage b{background:#664ada;color:white;border-radius:20px;padding:0 6px}
+  .manage:hover,.manage[aria-expanded=true]{background:var(--accent-soft);border-radius:18px}
+  .expanded .side{visibility:visible;right:0;background:var(--surface);box-shadow:0 20px 36px #172a521a}
+  .trail{height:var(--trail);background:var(--surface);border-bottom:1px solid var(--line);padding:0 24px;color:var(--muted);font-size:13px;gap:9px;box-sizing:border-box}
+  .trail a{border-radius:14px;padding:3px 10px;text-decoration:none;background:var(--accent-soft);font-weight:600;color:var(--link)}
+  .trail small{margin-left:auto;font-size:12px}
+  .main{display:flex;flex-direction:column;gap:16px;box-sizing:border-box;max-width:1180px;padding:30px 4vw;margin:auto;min-width:0;outline:none}
+  .main.wide{max-width:none;padding:0;gap:0}
+  .main :global(h1){margin:0;font-size:27px;font-weight:650;letter-spacing:-.7px}
+  .wide > :global(h1){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .side .entry:is([href="/queue"],[href="/assistants"],[href="/settings"]){display:none}
+  .side nav{display:flex;flex-direction:column;flex:1}
+  .side .brand{display:none}
+  .shortcuts{display:grid;gap:4px;padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:14px}
+  .shortcuts strong{font-size:18px;padding:12px}
+  .shortcuts button{font:inherit;text-align:left;background:transparent;color:inherit;border:none;border-radius:12px;padding:10px 12px;cursor:pointer;font-weight:600}
+  .shortcuts button:hover,.shortcuts button.on{background:var(--accent-soft);color:var(--link)}
+  @media(min-width:1000px){
+    .management:not(.collapsed) .side{visibility:visible;left:0;right:auto;top:calc(var(--bar) + var(--trail));height:calc(100dvh - var(--bar) - var(--trail));box-shadow:none}
+    .management:not(.collapsed) .main{margin-left:244px}
+    .management .manage[aria-expanded=true]{background:var(--ink);color:var(--surface);padding-inline:14px}
   }
+  @media(max-width:980px){.manage span,.trail small{display:none}.topbar{padding:0 8px}.tools{gap:4px}}
+  @media(max-width:720px){.app{--bar:108px;--trail:36px}.topbar{align-items:flex-start;padding-top:8px}.trail{padding:0 10px}.lockup{width:132px}}
 </style>

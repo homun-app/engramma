@@ -3,7 +3,7 @@
 //! v0.7.1: the memory over the API — the routes under
 //! `/api/v1/cells/{cell}` that read the cell (the numbers of the home,
 //! the islands, the queue, the notes and one note, the search, the graph,
-//! the timeline, the tags) and the one that writes a note (a restore).
+//! the timeline, the tags) and the writes by the person (creation and restore).
 //! The decisions on the queue and on the registry are
 //! [`super::decisions`].
 //!
@@ -24,8 +24,8 @@
 //!
 //! v0.7.1: every handler carries its `#[utoipa::path]` — what the query
 //! takes (read by hand, [`query`]), what it answers — and its class as
-//! the tag of its operation: a read is [`Class::PersonOrTool`], the one
-//! write, the restore, [`Class::Person`].
+//! the tag of its operation: a read is [`Class::PersonOrTool`], each
+//! write [`Class::Person`].
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -64,7 +64,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(overview))
         .routes(routes!(islands))
         .routes(routes!(proposals))
-        .routes(routes!(notes))
+        .routes(routes!(notes, create_note))
         .routes(routes!(note))
         .routes(routes!(restore))
         .routes(routes!(search))
@@ -545,6 +545,79 @@ struct RestoreBody {
     /// The version to bring back: one of the `history` of the note.
     #[schema(example = 1)]
     version: i64,
+}
+
+/// A personal note. Identity, status, source and timestamps always come from the server.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateNoteBody {
+    body: String,
+    title: Option<String>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CreatedNoteOut {
+    id: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/cells/{cell}/notes",
+    operation_id = "createNote",
+    summary = "Save a note written by the person in the active memory",
+    params(("cell" = String, Path, description = THE_CELL)),
+    request_body = CreateNoteBody,
+    responses(
+        (status = OK, description = "The new note.", body = CreatedNoteOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "Invalid or empty note.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
+async fn create_note(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Json(input): Json<CreateNoteBody>,
+) -> Result<Response, ApiError> {
+    if the_cell.name != state.cell_name {
+        return Err(ApiError::not_found());
+    }
+    let title = input
+        .title
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if input.body.trim().is_empty() || title.as_ref().is_some_and(|s| s.contains(['\n', '\r'])) {
+        return Err(ApiError::bad_request(
+            "Expected a non-empty note and a single-line title",
+        ));
+    }
+    let id = engine(&the_cell.cell, move |cell| {
+        if cell.kind().map_err(ApiError::from)? != CellKind::Memory {
+            return Err(ApiError::not_found());
+        }
+        let id = engramma_core::id::new_ulid().map_err(|e| ApiError::engine(e.to_string()))?;
+        let note = crate::build_note(
+            id,
+            crate::At(OffsetDateTime::now_utc()),
+            input.body,
+            NoteType::Note,
+            title,
+            vec![],
+            None,
+            None,
+            APP_ACTOR,
+            crate::Confidence::Stated,
+        );
+        cell.put_note(&note, APP_ACTOR).map_err(ApiError::from)?;
+        Ok(CreatedNoteOut { id: id.to_string() })
+    })
+    .await?;
+    state.embed.schedule();
+    ok(&id)
 }
 
 /// `POST /notes/{id}/restore`: a previous version becomes the note again.

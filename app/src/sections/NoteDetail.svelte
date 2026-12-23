@@ -60,7 +60,7 @@
   import { paths } from '../api/paths';
   import type { components } from '../api/schema';
   import { confidenceName, CONFIDENCES, dayInWords, momentInWords, SOURCES, sourceName, t, typeName, type Key } from '../i18n';
-  import { noteAddress } from '../lib/address';
+  import { address, noteAddress } from '../lib/address';
   import { isPast, noLongerHoldsFrom, noteName, shortId } from '../lib/graph';
   import { decisionOn } from '../lib/registry';
   import { Requests, load } from '../lib/requests';
@@ -70,6 +70,8 @@
   import { opened } from '../opened.svelte';
   import Failed from '../components/Failed.svelte';
   import ProjectSources from './ProjectSources.svelte';
+  import Orbit from '../components/six/Orbit.svelte';
+  import { tagPoint, type Point } from '../lib/scene';
   import NoteStory from '../components/NoteStory.svelte';
 
   type Out = components['schemas'];
@@ -104,6 +106,13 @@
 
   const note = $derived(detail?.note ?? null);
   /** From when it no longer holds, when that is behind today; else null. */
+  const links = $derived.by<Point[]>(()=>note ? [
+    ...Array.from(new Set(Array.from(note.body.matchAll(/\[\[([^[\]\n]{1,160})\]\]/g),m=>m[1]!.trim()).filter(Boolean)),
+      (label):Point=>({label,kind:t('six.related'),icon:'note',href:address('/search',{q:label})})),
+    ...note.tags.map(tagPoint),
+    ...note.supersedes.map((key):Point=>({label:shortId(key),href:noteAddress(key),kind:t('note.supersedes'),icon:'note'})),
+    ...(detail?.superseded_by ? [{label:shortId(detail.superseded_by),href:noteAddress(detail.superseded_by),kind:t('note.supersededBy'),icon:'note' as const}] : [])
+  ] : []);
   const ended = $derived(note !== null && isPast(note.valid_to, now) ? noLongerHoldsFrom(note.valid_to) : null);
   /** What the note says of itself, when it is not simply in force. */
   /** The words of a status — looked up among the page's own, never among what every object inherits: the word came from the network. */
@@ -200,6 +209,7 @@
   </section>
 {:else}
   {#if note && detail && read.shown}
+    <div class="six-split">
     <article class="note" class:faded={ended !== null}>
       <h2 class="name" dir="auto">{noteName(note)}</h2>
       <p class="text" dir="auto">{note.body}</p>
@@ -294,6 +304,8 @@
         resetKey={id}
       />
     </article>
+    <div class="orbit-box"><Orbit label={noteName(note)} kind={typeName(note.type)} points={links}/></div>
+    </div>
   {/if}
 {/if}
 
@@ -302,7 +314,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 14px 16px;
+    padding: clamp(18px,3vw,48px);
     border-radius: 12px;
     background: var(--surface);
     border: 1px solid var(--line);

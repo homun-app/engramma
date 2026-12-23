@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Local app
+
+- Keep search at hand, open numbered results from the graph and follow a
+  citation to the saved passage or the full document. The complete graph
+  and the activity summary remain available.
+- Save a personal note or drop files and choose their documents cell.
+  Creating a note requires the person session and uses the active memory.
+- Group pending work, assistant access, cell and model status, and
+  preferences under Management. Existing grant and review rules still apply.
+
 ## [0.8.0-beta.6] - 2026-12-22
 
 ### Local assistants

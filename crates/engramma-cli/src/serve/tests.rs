@@ -38,7 +38,7 @@ const BASE: &str = "http://127.0.0.1:41723";
 /// The closed CSP of the API: the review page's, plus what the app loads
 /// from here and from nowhere else.
 const CSP: &str = concat!(
-    "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; ",
+    "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; ",
     "base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
 );
 
@@ -1324,10 +1324,10 @@ async fn every_refusal_of_the_memory_has_one_shape() {
             .send_body(Method::POST, DECISION, &headers, r#"{"decision":"maybe"}"#)
             .await,
     );
-    // 405: a write on a route that takes reads
+    // 405: PUT is not a supported notes operation
     refused.push(
         client
-            .send(Method::POST, &format!("{API}/notes"), &headers)
+            .send(Method::PUT, &format!("{API}/notes"), &headers)
             .await,
     );
 
@@ -3530,4 +3530,36 @@ async fn passage_correct_and_document_rename_enforce_guards_preserve_anchor_and_
             .unwrap(/* t */)
             .starts_with("Orion Revised Charter")
     );
+}
+
+#[tokio::test]
+async fn app_note_requires_person_and_preserves_authorship() {
+    let client = Client::enter(Server::fresh()).await;
+    let path = format!("{API}/notes");
+    let headers = client.write_headers();
+    let body = r#"{"title":"Project","body":"A new note"}"#;
+    assert_ne!(
+        client
+            .send_body(Method::POST, &path, &[], body)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    for invalid in [r#"{"body":" "}"#, r#"{"body":"hi","source":"other"}"#] {
+        assert_eq!(
+            client
+                .send_body(Method::POST, &path, &headers, invalid)
+                .await
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let answer = client.send_body(Method::POST, &path, &headers, body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let json: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    let target = format!("{path}/{}", json["id"].as_str().unwrap());
+    let saved = client.send(Method::GET, &target, &headers).await;
+    let json: serde_json::Value = serde_json::from_str(&saved.body).unwrap();
+    assert_eq!(json["note"]["source"], "user@app");
+    assert_eq!(json["note"]["body"], "A new note");
 }

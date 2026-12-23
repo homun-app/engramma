@@ -369,7 +369,8 @@ export interface paths {
          */
         get: operations["notes"];
         put?: never;
-        post?: never;
+        /** Save a note written by the person in the active memory */
+        post: operations["createNote"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1083,6 +1084,14 @@ export interface components {
              * @example The agreement takes effect on 27 April 2018.
              */
             body: string;
+        };
+        /** @description A personal note. Identity, status, source and timestamps always come from the server. */
+        CreateNoteBody: {
+            body: string;
+            title?: string | null;
+        };
+        CreatedNoteOut: {
+            id: string;
         };
         /** @description One day of the queue. */
         DayOut: {
@@ -3957,6 +3966,78 @@ export interface operations {
                 };
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    createNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNoteBody"];
+            };
+        };
+        responses: {
+            /** @description The new note. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedNoteOut"];
+                };
+            };
+            /** @description Invalid or empty note. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
             403: {
                 headers: {
                     [name: string]: unknown;

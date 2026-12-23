@@ -51,7 +51,7 @@
   import Timeline from '../components/Timeline.svelte';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
-  import { cellPath, DEFAULT_DOCS_CELL, defaultDocsCell } from '../api/cell';
+  import { cellPath, defaultDocsCell } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { lang, t, tCount, typeGroup, typeName } from '../i18n';
@@ -79,6 +79,16 @@
   type Island = { kind: 'tag' | 'type'; key: string };
 
   /** How many hits, how many notes of an island, the map holds. */
+  import Orbit from '../components/six/Orbit.svelte';
+  import { notePoint, type Point } from '../lib/scene';
+  let fullMap = $state(false);
+  const orbitPoints = $derived.by<Point[]>(()=>[
+    ...notes.map(notePoint),
+    ...passageGroups.flatMap(group=>group.hits.map((hit):Point=>({
+      label:group.documentTitle, href:passageHref(hit), kind:t('nav.document')+' · '+(hit.cell ?? defaultDocsCell()),
+      icon:'documents',reason:citeChip(hit).location || undefined
+    })))
+  ]);
   const LIMIT = 40;
   /** How far a walk goes at most: the server's cap. */
   const FARTHEST = 3;
@@ -209,6 +219,7 @@
     return listedNotes?.notes ?? [];
   });
   /** How near each note is to the question: the score of its hit, in the question's way alone. */
+  const layered = $derived(way==='question' && orbitPoints.length>0);
   const scores = $derived(new Map(way === 'question' ? noteHits.map((hit) => [hit.note.id, hit.score] as const) : []));
   /** Whether the map has something to draw. */
   const drawn = $derived(way === 'islands' ? islands !== null : (graph?.nodes.length ?? 0) > 0);
@@ -404,7 +415,7 @@
   function passageHref(hit: HitOut): string {
     const docId = hit.cite?.document_id ?? hit.note.id;
     const cellParam =
-      hit.cell && hit.cell !== defaultDocsCell() && hit.cell !== DEFAULT_DOCS_CELL
+      hit.cell && hit.cell !== defaultDocsCell()
         ? hit.cell
         : undefined;
     return documentAddress(docId, {
@@ -494,13 +505,16 @@
       {/each}
     </div>
   {/if}
+  {#if layered && !passagesOnly}
+    <button class="button-quiet" aria-pressed={fullMap} onclick={()=>fullMap=!fullMap}>{fullMap?t('six.levels'):t('six.map')}</button>
+  {/if}
 </nav>
 
 <Failed title={t('search.failed.title')} message={map.failed} again={map.again} onGone={() => title?.focus()} />
 
 <!-- the map's alert takes the place of the stage -->
 {#if map.failed === null}
-  <div class="stage" class:solo={!columnStands} class:passages-only={passagesOnly}>
+  <div class="stage" class:solo={!columnStands} class:passages-only={passagesOnly} class:layered={layered && !fullMap}>
     {#if columnStands}
       <aside class="list" aria-label={listName} bind:this={column}>
         <h2>
@@ -518,7 +532,7 @@
         {#if list.failed === null}
           {#if notes.length > 0}
             <ul aria-label={listName} bind:this={cardsOf}>
-              {#each notes as note (note.id)}
+              {#each notes as note,i (note.id)}
                 <!-- the pointer and the focus on a card light its point on the map: for the eye — the card says all it says -->
                 <li
                   data-note={note.id}
@@ -528,6 +542,7 @@
                   onfocusin={() => (pointed = { id: note.id, from: 'list' })}
                   onfocusout={() => (pointed = null)}
                 >
+                  {#if layered}<b class="rank">{i+1}</b>{/if}
                   <NoteCard {note} {now} score={scores.get(note.id)} />
                 </li>
               {/each}
@@ -547,6 +562,7 @@
                       {@const chip = citeChip(hit)}
                       <li class="passage-hit">
                         <div class="passage-hit-head">
+                          <b class="rank">{notes.length+passageGroups.flatMap(g=>g.hits).indexOf(hit)+1}</b>
                           <a
                             class="citation"
                             href={passageHref(hit)}
@@ -568,8 +584,13 @@
         {/if}
       </aside>
     {/if}
+    {#if layered && !fullMap}
+      <div class="orbit-box">
+        <Orbit label={text ?? ''} kind={t('six.query')} points={orbitPoints} ranked/>
+      </div>
+    {/if}
     {#if !passagesOnly}
-      <div class="canvas">
+      <div class="canvas" class:secondary={layered && !fullMap}>
         {#if drawn && sky && sky.points.length > 0}
           <div class="living">
             <NoteGraph
@@ -603,6 +624,16 @@
 {/if}
 
 <style>
+  .way{padding:10px 24px}
+  .rank{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:20px;background:var(--accent-soft);color:var(--link);margin-right:6px}
+  .stage.layered{grid-template-columns:minmax(0,45.5fr) minmax(0,54.5fr);border-radius:0;border:none}
+  .stage.layered .list{background:var(--surface);padding:18px 3vw;max-height:calc(100dvh - var(--bar) - var(--trail) - 65px);box-sizing:border-box}
+  .stage.layered .list li[data-note]{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:start;border-bottom:1px solid var(--line);padding:12px 0}
+  .stage.layered .canvas.secondary{grid-column:1/-1;min-height:0}
+  .secondary :global(.living),.secondary :global(.nothing){display:none}
+  .stage.layered .orbit-box{height:calc(100dvh - var(--bar) - var(--trail) - 98px)}
+  @media(max-width:940px){.stage.layered{grid-template-columns:1fr}.stage.layered .orbit-box{grid-row:1;height:42dvh}.stage.layered .list{max-height:none}}
+
   /* the way taken: the crumbs of the focuses, and how far the walk goes */
   .way {
     display: flex;

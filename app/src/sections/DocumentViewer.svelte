@@ -25,13 +25,15 @@
   import type { Region } from '../lib/region';
   import PdfViewer from '../components/PdfViewer.svelte';
   import { ApiError, api } from '../api/client';
-  import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
+  import { defaultDocsCell, docsCellPath } from '../api/cell';
   import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
   import PdfFolders from './PdfFolders.svelte';
-  import { copyIndex } from '../lib/folderVersions';
-  import { documentAddress, noteAddress } from '../lib/address';
+  import { copyIndex, folderLabels } from '../lib/folderVersions';
+  import Orbit from '../components/six/Orbit.svelte';
+  import type { Point } from '../lib/scene';
+  import { address, documentAddress, noteAddress } from '../lib/address';
   import {
     ocrPages,
     anchorLocation,
@@ -346,6 +348,30 @@
   }
 
   let origins = $state<components['schemas']['DocumentsOut']>();
+  let citationOpen = $state(false);
+  const excerpt = $derived(citationOpen && query.passage ? detail?.passages.find(p=>p.id===activePassageId) : undefined);
+  const neighbours = $derived.by<Point[]>(()=>{
+    if(!detail || !excerpt) return [];
+    const points:Point[]=[];
+    if(project) points.push({label:t('type.project'),kind:t('six.related'),icon:'note',href:noteAddress(project)});
+    else {
+      points.push({label:cell,kind:t('documents.cell'),icon:'cell',href:address('/documents',{cell})});
+      if(origins){
+        const labels=folderLabels(origins);
+        const sources=new Set(origins.versions.filter(v=>v.document===id).map(v=>v.source));
+        for(const f of origins.folders) if(sources.has(f.source)) points.push({
+          label:labels.get(f.source) || t('six.folder'),kind:t('six.folder'),icon:'folder',
+          href:address('/documents',{cell,folder:f.generation})
+        });
+      }
+    }
+    const index=detail.passages.indexOf(excerpt);
+    for(const passage of detail.passages.slice(Math.max(index-2,0),index+3)){
+      if(passage.id!==excerpt.id) points.push({label:passage.text.slice(0,85),kind:t('nav.document'),icon:'documents',
+        href:documentAddress(id,{cell,project,passage:passage.id})});
+    }
+    return points;
+  });
   let originError = $state(false);
   const copies = $derived(copyIndex(origins?.versions ?? [], origins?.folders ?? []));
   async function loadOrigins() {
@@ -385,7 +411,8 @@
         applyQuerySelection(out);
       }
       read.land();
-      if (!preserveSelection && activePassageId) {
+      if (!preserveSelection) citationOpen = !!query.passage;
+      if (!preserveSelection && activePassageId && !citationOpen) {
         void scrollPassageIntoView(activePassageId);
       }
     } catch (error) {
@@ -453,7 +480,7 @@
   }
 
   function syncAddress(nextPage: number, nextPassage: string | null): void {
-    const cellParam = cell !== defaultDocsCell() && cell !== DEFAULT_DOCS_CELL ? cell : undefined;
+    const cellParam = cell !== defaultDocsCell() ? cell : undefined;
     router.go(
       documentAddress(id, {
         page: detail?.document.pages != null ? nextPage : undefined,
@@ -746,6 +773,17 @@
     <a href="/documents" onclick={navigate}>{t('documents.viewer.all')}</a>
   </section>
 {:else if detail}
+  {#if excerpt}
+    <section class="six-split citation">
+      <div class="quote">
+        <small>{t('six.excerpt')}</small>
+        <h2 dir="auto">{detail.document.title}{copies.get(id)?.suffix ?? ''}</h2>
+        <blockquote dir="auto">{excerpt.text}</blockquote>
+        <button class="button" onclick={()=>{const selected=excerpt.id; citationOpen=false; void scrollPassageIntoView(selected);}}>{t('nav.document')} ↓</button>
+      </div>
+      <div class="constellation"><Orbit label={detail.document.title} kind={t('nav.document')} points={neighbours}/></div>
+    </section>
+  {/if}
   <header class="doc-head">
     {#if renamingTitle}
       <form
@@ -1280,6 +1318,11 @@
 {/if}
 
 <style>
+  .citation{border:1px solid var(--line);border-radius:20px;overflow:hidden}
+  .constellation{height:clamp(340px,52vh,560px)}
+  .quote{padding:24px;overflow-wrap:anywhere;min-width:0}
+  .quote small{color:var(--link);font-weight:600}
+  blockquote{margin:20px 0;padding:14px;border-left:3px solid var(--link);background:var(--accent-soft);white-space:pre-wrap;max-height:30vh;overflow:auto;line-height:1.6}
   .crumb-bar {
     display: flex;
     align-items: center;

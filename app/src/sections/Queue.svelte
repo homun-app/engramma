@@ -51,7 +51,8 @@
   import { DECIDE_AND_EDIT, queueItems, queueName, type QueueItem, type QueuePayload } from '../lib/queue';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
-  import { router } from '../router.svelte';
+  import { session } from '../session.svelte';
+  import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { waiting } from '../waiting.svelte';
 
@@ -225,7 +226,19 @@
   }
 </script>
 
-<h1 tabindex="-1" bind:this={title}>{t('queue.title')}</h1>
+<h1 tabindex="-1" bind:this={title}>{t(router.query.tab==='overview'?'six.todo':'queue.title')}</h1>
+{#if router.query.tab==='overview' && session.capabilities}
+  {@const cap=session.capabilities}
+  <div class="summary">
+    {#if cap.sections.includes('settings')}
+      <a href="/settings?tab=health" onclick={navigate}>{t('six.cells')} <b>{1+(cap.sections.includes('documents')?cap.documents_cells.length:0)} · {t('six.models')} →</b></a>
+    {/if}
+    {#if cap.sections.includes('grants')}
+      <a href="/assistants" onclick={navigate}>{t('nav.assistants')} <b>{t('six.who')} →</b></a>
+      <a href="/grants" onclick={navigate}>{t('nav.grants')} <b>{waiting.asks==null?t('six.view'):tCount(waiting.asks,'grants.asks.count')} →</b></a>
+    {/if}
+  </div>
+{/if}
 
 <DecisionsTabs {section} />
 
@@ -265,6 +278,10 @@
 <svelte:window onkeydown={keys} />
 
 <style>
+  .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}
+  .summary a{padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface);display:grid;gap:8px;color:var(--muted);text-decoration:none}
+  .summary a:hover{border-color:var(--link)}
+  .summary b{font-weight:600;color:var(--link)}
   /* how many wait, and the keys that act on them */
   .said {
     margin: 0;

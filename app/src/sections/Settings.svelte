@@ -24,10 +24,10 @@
   import { onDestroy, onMount } from 'svelte';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
-  import { cellPath } from '../api/cell';
-  import { apiPath, paths } from '../api/paths';
+  import { cellPath, docsCellPath } from '../api/cell';
+  import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
-  import { t } from '../i18n';
+  import { t, tCount } from '../i18n';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
   import { session } from '../session.svelte';
@@ -41,7 +41,36 @@
   type Out = components['schemas'];
 
   /** The page is handed where it is: its section says what the server has to serve for it. */
-  let { section }: { section: PageProps['section'] } = $props();
+  let { section, query }: { section: PageProps['section']; query?: PageProps['query'] } = $props();
+  const health = $derived(query?.tab === 'health');
+  const preferences = $derived(query?.tab === 'preferences');
+  type Cell = {label:string; href:string; count?:number; error?:boolean};
+  let cells = $state<Cell[]>([]);
+  import {address} from '../lib/address';
+  import {navigate} from '../router.svelte';
+  $effect(()=>{
+    const cap=session.capabilities;
+    if (!health || !served || !cap) return;
+    const controller=new AbortController();
+    const options={signal:controller.signal,unreachable:false};
+    const targets = [
+      ...(cap.sections.includes('memory') ? [{label:cap.cell,href:'/notes', read:async()=> (await api.get(withQuery(cellPath(paths.overview),{since:new Date().toISOString().slice(0,10)}),options)).notes_total}] : []),
+      ...(cap.sections.includes('documents') ? cap.documents_cells.map(cell=>({label:cell,href:address('/documents',{cell}),read:async()=> (await api.get(docsCellPath(cell,paths.documents),options)).documents.length})) : [])
+    ];
+    cells=targets.map(({label,href})=>({label,href}));
+    let next=0;
+    async function check(){
+      while(!controller.signal.aborted && next<targets.length){
+        const index=next++;
+        try{
+          const count=await targets[index]!.read();
+          if(!controller.signal.aborted) cells[index]!.count=count;
+        }catch{if(!controller.signal.aborted) cells[index]!.error=true;}
+      }
+    }
+    void check(); void check();
+    return ()=>controller.abort();
+  });
 
   /** Whether the server serves what this page reads: the capability of the section, among the ones the server names. */
   const served = $derived(session.capabilities?.sections.includes(section.capability) ?? false);
@@ -115,10 +144,21 @@
   });
 </script>
 
-<h1 tabindex="-1" bind:this={title}>{t('nav.settings')}</h1>
+<h1 tabindex="-1" bind:this={title}>{t(health?'six.health':preferences?'six.preferences':'nav.settings')}</h1>
 
 <Failed title={t('settings.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
 
+{#if health}
+  <section class="part">
+    <h2>{t('six.cells')}</h2>
+    {#each cells as row (row.href)}
+      <a class="cell-state" href={row.href} onclick={navigate}>
+        <strong>{row.label}</strong>
+        <span>{row.error?t('six.unexpected'):row.count===undefined?'…': t('six.readable')+' · '+tCount(row.count,row.href==='/notes'?'home.sky.notes':'six.documents')}</span>
+      </a>
+    {/each}
+  </section>
+{:else}
 <section class="part" aria-labelledby="settings-policy">
   <!-- it takes the focus after a save, when the way that held it closes -->
   <h2 id="settings-policy" tabindex="-1" bind:this={policyHeading}>{t('settings.policy')}</h2>
@@ -130,6 +170,8 @@
   <Reviewers {served} {reviewers} answered={reads.reviewers.answered} />
 </section>
 
+{/if}
+{#if !preferences}
 <section class="part" aria-labelledby="settings-models">
   <h2 id="settings-models">{t('settings.models.title')}</h2>
   <Models {served} {models} answered={reads.models.answered} />
@@ -142,19 +184,24 @@
   </section>
 {/if}
 
+{/if}
+{#if !health}
 <section class="part" aria-labelledby="settings-appearance">
   <h2 id="settings-appearance">{t('settings.appearance')}</h2>
   <Appearance />
 </section>
 
+{/if}
 <style>
+  .cell-state{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;width:100%;padding:12px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--link)}
+  .cell-state span{color:var(--muted)}
   /* a part: a boxed section under its heading — what its content looks like is the part's own */
   .part {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 6px;
-    padding: 12px 14px;
+    gap: 12px;
+    padding: 20px;
     border-radius: 12px;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -162,7 +209,7 @@
   }
   .part h2 {
     margin: 0;
-    font-size: 14px;
+    font-size: 17px;
     font-weight: 650;
   }
   /* what the parts share: a line of the page's own, quieter; a hint under a field */
