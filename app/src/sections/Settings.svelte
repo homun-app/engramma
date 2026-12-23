@@ -146,6 +146,14 @@
 
 <h1 tabindex="-1" bind:this={title}>{t(health?'six.health':preferences?'six.preferences':'nav.settings')}</h1>
 
+<p class="intro">{t(health?'six.healthIntro':'six.prefIntro')}</p>
+{#if !health}
+<section class="part" aria-labelledby="settings-appearance">
+  <h2 id="settings-appearance">{t('settings.appearance')}</h2>
+  <Appearance />
+</section>
+
+{/if}
 <Failed title={t('settings.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
 
 {#if health}
@@ -172,6 +180,7 @@
 
 {/if}
 {#if !preferences}
+<div class="model-section" class:secondary={!health}>
 <section class="part" aria-labelledby="settings-models">
   <h2 id="settings-models">{t('settings.models.title')}</h2>
   <Models {served} {models} answered={reads.models.answered} />
@@ -183,33 +192,47 @@
     <Ocr />
   </section>
 {/if}
-
+</div>
 {/if}
-{#if !health}
-<section class="part" aria-labelledby="settings-appearance">
-  <h2 id="settings-appearance">{t('settings.appearance')}</h2>
-  <Appearance />
-</section>
-
-{/if}
+  {#if session.capabilities?.sections.includes('grants') && health}
+    <a href="/assistants" onclick={navigate}>{t('six.who')} →</a>
+  {/if}
+  {#if !health}
+    <div class="more">
+      {#each ['devices','updates'] as sub (sub)}
+        {#if session.capabilities?.sections.includes(sub)}
+          <a href={'/'+sub} onclick={navigate}>{t(sub==='devices'?'nav.devices':'nav.updates')} →</a>
+        {/if}
+      {/each}
+    </div>
+  {/if}
 <style>
+  .model-section{display:grid;gap:16px;min-width:0}
+  .model-section.secondary{order:1}
+
+  .more{display:flex;flex-wrap:wrap;gap:18px}
+  .intro{margin:-8px 0 6px;font-size:15px;color:var(--muted)}
+  .cell-state strong:before{content:'';display:inline-block;width:9px;height:9px;border-radius:20px;background:var(--blue);margin-right:8px}
+  .cell-state:nth-child(odd) strong:before{background:#865adc}
+  .cell-state:nth-child(4n) strong:before{background:#16887a}
+
   .cell-state{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;width:100%;padding:12px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--link)}
   .cell-state span{color:var(--muted)}
   /* a part: a boxed section under its heading — what its content looks like is the part's own */
   .part {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 12px;
     padding: 20px;
-    border-radius: 12px;
+    border-radius: 20px;
     background: var(--surface);
     border: 1px solid var(--line);
     min-width: 0;
   }
   .part h2 {
     margin: 0;
-    font-size: 17px;
+    color:var(--muted);letter-spacing:.1em;text-transform:uppercase;font-size:12px;
     font-weight: 650;
   }
   /* what the parts share: a line of the page's own, quieter; a hint under a field */

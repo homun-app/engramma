@@ -189,4 +189,9 @@
     font-size: 12.5px;
     overflow-wrap: anywhere;
   }
+
+  ul.models{width:100%;gap:0}
+  ul.models li{padding:14px 0;border-radius:0;border-top:1px solid var(--line);background:transparent}
+  .models .facts{gap:16px}
+
 </style>

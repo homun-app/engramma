@@ -19,6 +19,13 @@
   let busy = $state(false), error = $state(false), dragging = $state(false);
   const memory = $derived(session.capabilities?.sections.includes('memory'));
   const documents = $derived(session.capabilities?.sections.includes('documents'));
+  function shortcut(event:KeyboardEvent) {
+    if (event.key.toLowerCase()!=='n'||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey) return;
+    if (document.querySelector('dialog[open]') || !(memory||documents)) return;
+    if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]')) return;
+    event.preventDefault();
+    open();
+  }
   function open(list: File[] = []) {
     if (busy) return;
     if (!dialog.open) {
@@ -47,7 +54,7 @@
       if (!documents) return;
       pending.batch = { files, cell };
       dialog.close();
-      router.go('/documents');
+      router.go('/documents?cell='+encodeURIComponent(cell));
       await tick();
       pending.batch = null;
       return;
@@ -65,10 +72,10 @@
   }
 </script>
 
-<svelte:window ondragover={over} ondragleave={(e)=>{if (!e.relatedTarget) dragging=false;}} ondrop={drop}/>
+<svelte:window onkeydown={shortcut} ondragover={over} ondragleave={(e)=>{if (!e.relatedTarget) dragging=false;}} ondrop={drop}/>
 {#if dragging}<div class="veil">{t('documents.add.drop')}</div>{/if}
 {#if memory || documents}
-  <button class="add" onclick={()=>open()} aria-label={t('six.add')}><b>＋</b><span>{t('six.add')}</span></button>
+  <button class="add" onclick={()=>open()} aria-label={t('six.add')}><b>＋</b><span>{t('six.add')}</span><kbd aria-hidden="true">N</kbd></button>
 {/if}
 <dialog bind:this={dialog} aria-label={t('six.add')} oncancel={(e)=>{if (busy) e.preventDefault();}} onclose={()=>files=[]}>
   <div class="choices">
@@ -97,6 +104,9 @@
   <button class="button" disabled={busy || (note ? !body.trim() : !files.length)} onclick={save}>{note?t('six.save'):t('six.import')}</button>
 </dialog>
 <style>
+  kbd{background:#ffffff30;color:white;border:0;font:inherit;font-size:12px}
+  @media(max-width:1190px){kbd{display:none}}
+
   .add,.choices button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border:0;border-radius:22px;font:inherit;font-weight:580;cursor:pointer;background:var(--panel);color:var(--ink)}
   .add,.choices [aria-pressed=true]{color:white;background:var(--blue)}
   dialog{width:min(480px,88vw);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:20px;padding:22px;box-shadow:0 12px 70px #11225835;box-sizing:border-box;overflow-wrap:anywhere}

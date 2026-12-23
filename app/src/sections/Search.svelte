@@ -514,7 +514,7 @@
 
 <!-- the map's alert takes the place of the stage -->
 {#if map.failed === null}
-  <div class="stage" class:solo={!columnStands} class:passages-only={passagesOnly} class:layered={layered && !fullMap}>
+  <div class="stage" class:solo={!columnStands} class:passages-only={passagesOnly} class:ranked={layered} class:layered={layered && !fullMap}>
     {#if columnStands}
       <aside class="list" aria-label={listName} bind:this={column}>
         <h2>
@@ -524,7 +524,7 @@
           {:else if way === 'focus' && focus !== undefined}
             {t('search.notes')} <span dir="auto">{entityName(focus)}</span>
           {:else}
-            {t('search.answer')}
+            {layered?t('six.found',{n:orbitPoints.length}):t('search.answer')}
           {/if}
         </h2>
         <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
@@ -624,23 +624,24 @@
 {/if}
 
 <style>
-  .way{padding:10px 24px}
+
   .rank{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:20px;background:var(--accent-soft);color:var(--link);margin-right:6px}
   .stage.layered{grid-template-columns:minmax(0,45.5fr) minmax(0,54.5fr);border-radius:0;border:none}
-  .stage.layered .list{background:var(--surface);padding:18px 3vw;max-height:calc(100dvh - var(--bar) - var(--trail) - 65px);box-sizing:border-box}
-  .stage.layered .list li[data-note]{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:start;border-bottom:1px solid var(--line);padding:12px 0}
+  .stage.ranked .list{background:var(--surface);padding:18px 3vw;max-height:calc(100dvh - var(--bar) - var(--trail) - 54px);box-sizing:border-box}
+  .stage.ranked .list li[data-note]{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:start;border-bottom:1px solid var(--line);padding:12px 0}
   .stage.layered .canvas.secondary{grid-column:1/-1;min-height:0}
   .secondary :global(.living),.secondary :global(.nothing){display:none}
-  .stage.layered .orbit-box{height:calc(100dvh - var(--bar) - var(--trail) - 98px)}
-  @media(max-width:940px){.stage.layered{grid-template-columns:1fr}.stage.layered .orbit-box{grid-row:1;height:42dvh}.stage.layered .list{max-height:none}}
+  .stage.layered .orbit-box{position:relative;top:auto;height:calc(100dvh - var(--bar) - var(--trail) - 54px)}
+  @media(max-width:940px){.stage.layered{grid-template-columns:1fr}.stage.layered .orbit-box{grid-row:1;height:42dvh}.stage.ranked .list{max-height:none}}
 
   /* the way taken: the crumbs of the focuses, and how far the walk goes */
+  .stage.layered .list .passage-hit{background:var(--surface);border-radius:14px}
   .way {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 12px;
-    padding: 2px 0 10px;
+    padding: 6px 3vw;
     border-bottom: 1px solid var(--line);
   }
   .crumbs {
@@ -712,6 +713,7 @@
      the whole width of the page the same islands were drawn twice the
      size, their names 26 pixels high — the eye saw it */
   .stage.solo {
+    margin-inline:auto;
     width: 100%;
     max-width: 860px;
   }

@@ -348,6 +348,13 @@
   }
 
   let origins = $state<components['schemas']['DocumentsOut']>();
+  let copied = $state<{id:string; ok:boolean}>();
+  async function copyExcerpt(id:string, text:string){
+    try{
+      await navigator.clipboard.writeText(text);
+      copied={id,ok:true};
+    }catch{copied={id,ok:false};}
+  }
   let citationOpen = $state(false);
   const excerpt = $derived(citationOpen && query.passage ? detail?.passages.find(p=>p.id===activePassageId) : undefined);
   const neighbours = $derived.by<Point[]>(()=>{
@@ -737,7 +744,7 @@
 
 <nav class="crumb-bar" aria-label={t('documents.viewer.all')}>
   {#if project}<a class="back" href={noteAddress(project)} onclick={navigate}>← {t('project.back')}</a>{/if}
-  <a class="back" href="/documents" onclick={navigate}>← {t('documents.viewer.all')}</a>
+  <a class="back" href={address('/documents',{cell})} onclick={navigate}>← {t('documents.viewer.all')}</a>
   {#if detail && !selecting && !reviewing}
     {#if detail.document.original_present}
       <button type="button" class="button" disabled={locked || processing || !!hasOcr || protectedEdits || askingForget || forgetting || renamingTitle || !!editingPassageId || !!historyPassageId} onclick={reprocess}>
@@ -770,16 +777,24 @@
     <h2>{project?t('project.missing'):t('documents.viewer.missing.title')}</h2>
     <p>{project?t('project.changed'):t('documents.viewer.missing.body')}</p>
     <span>{missing}</span>
-    <a href="/documents" onclick={navigate}>{t('documents.viewer.all')}</a>
+    <a href={address('/documents',{cell})} onclick={navigate}>{t('documents.viewer.all')}</a>
   </section>
 {:else if detail}
   {#if excerpt}
     <section class="six-split citation">
       <div class="quote">
-        <small>{t('six.excerpt')}</small>
+        <small>{t('nav.document')} · {cell}</small>
         <h2 dir="auto">{detail.document.title}{copies.get(id)?.suffix ?? ''}</h2>
-        <blockquote dir="auto">{excerpt.text}</blockquote>
-        <button class="button" onclick={()=>{const selected=excerpt.id; citationOpen=false; void scrollPassageIntoView(selected);}}>{t('nav.document')} ↓</button>
+        <blockquote dir="auto"><small>{t('six.excerpt')}</small>{excerpt.text}</blockquote>
+        <h3>{t('nav.document')}</h3>
+        <p dir="auto">{detail.document.title} · {cell}</p>
+        <button class="button" onclick={()=>{const selected=excerpt.id; citationOpen=false; void scrollPassageIntoView(selected);}}>{t('six.openDoc')} ↓</button>
+        <button class="button-quiet" onclick={()=>copyExcerpt(excerpt.id,excerpt.text)}>{t('six.copyQuote')}</button>
+        {#if copied?.id===excerpt.id}<p role="status">{t(copied.ok?'six.copied':'six.copyFailed')}</p>{/if}
+        <h3>{t('six.related')} · {neighbours.length}</h3>
+        {#each neighbours as point,i (i)}
+          <a href={point.href} onclick={navigate}>{point.label} · {point.kind} →</a>
+        {/each}
       </div>
       <div class="constellation"><Orbit label={detail.document.title} kind={t('nav.document')} points={neighbours}/></div>
     </section>
@@ -1318,11 +1333,17 @@
 {/if}
 
 <style>
-  .citation{border:1px solid var(--line);border-radius:20px;overflow:hidden}
-  .constellation{height:clamp(340px,52vh,560px)}
-  .quote{padding:24px;overflow-wrap:anywhere;min-width:0}
-  .quote small{color:var(--link);font-weight:600}
-  blockquote{margin:20px 0;padding:14px;border-left:3px solid var(--link);background:var(--accent-soft);white-space:pre-wrap;max-height:30vh;overflow:auto;line-height:1.6}
+  .citation{border-bottom:1px solid var(--line)}
+  .constellation{height:calc(100dvh - var(--bar) - var(--trail));min-height:360px;position:sticky;top:var(--bar)}
+  .quote{padding:clamp(20px,3vw,48px);overflow-wrap:anywhere;min-width:0}
+  .quote h2{font-size:clamp(23px,2vw,32px);letter-spacing:-.04em;margin:8px 0}
+  .quote small,.quote h3{color:var(--muted);font-size:12px;font-weight:620;letter-spacing:.08em;text-transform:uppercase}
+  .quote h3{margin:28px 0 8px;padding-top:20px;border-top:1px solid var(--line)}
+  .quote a{display:block;color:var(--link);padding:12px 0;text-decoration:none}
+  .quote button{margin:4px 4px 4px 0}
+  blockquote{margin:28px 0;padding:16px;border:1px solid var(--thread);border-radius:14px;background:var(--accent-soft);white-space:pre-wrap;max-height:38vh;overflow:auto;line-height:1.6;font-size:16px}
+  blockquote small{display:block;color:var(--link);margin-bottom:8px}
+  @media(max-width:940px){.constellation{position:relative;top:auto;height:42dvh}}
   .crumb-bar {
     display: flex;
     align-items: center;
@@ -1750,4 +1771,8 @@
     color: var(--muted);
     font-size: 12.5px;
   }
+
+  .viewer-grid .pane{border-radius:18px;background:var(--surface);border:1px solid var(--line)}
+  .doc-head{padding-bottom:18px;border-bottom:1px solid var(--line)}
+
 </style>

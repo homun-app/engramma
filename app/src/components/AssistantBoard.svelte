@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import { SvelteMap } from 'svelte/reactivity';
   import type { components } from '../api/schema';
-  import { t } from '../i18n';
+  import { navigate } from '../router.svelte';
+  import { holderOf } from '../lib/holder';
+  import { momentInWords, t } from '../i18n';
   import { assistantRow, describe, type Target, type State } from '../lib/assistantAccess';
   import LaunchRepair from './LaunchRepair.svelte';
   import GroupEditor from './GroupEditor.svelte';
@@ -12,6 +15,25 @@
     view,
     refresh,
   }: { clients: Out['StatusRow'][]; view: Out['GrantsView']; refresh: () => Promise<void> } = $props();
+  let byCell = $state(false);
+  const scopes = $derived.by(() => {
+    const groups = new SvelteMap<string, {label:string; entries:{subject:string; holder:string; tract:Out['TractOut']; id:string}[]}>();
+    const now = view.access?.checked;
+    for (const grant of view.grants) {
+      if (!grant.in_force) continue;
+      const holder = holderOf(grant.subject,view.tools);
+      for (const [i,tract] of grant.tracts.entries()) {
+        if (now===undefined || !(Date.parse(tract.from)<=now && (!tract.until || now<Date.parse(tract.until)))) continue;
+        const cells = tract.cells;
+        const key = JSON.stringify(cells);
+        const label = typeof cells==='string' ? cells==='*'?t('grants.tract.cells.every'):cells :
+          t('grants.tract.cells.except',{cells:cells.except.join(', ')});
+        if (!groups.has(key)) groups.set(key,{label,entries:[]});
+        groups.get(key)!.entries.push({subject:grant.subject,holder:holder.kind==='everyone'?t('grants.holder.everyone'):holder.name,tract,id:grant.id+'-'+i});
+      }
+    }
+    return groups;
+  });
   let selected = $state<string[]>([]);
   let editing = $state<Target[]>([]);
   let filter = $state<State | ''>('');
@@ -52,12 +74,13 @@
       repairing = undefined;
       await reload();
     }} />
-{:else if editing.length}
-  <GroupEditor targets={editing} {done} cancel={() => (editing = [])} />
 {:else}
+  {#if editing.length}
+    <GroupEditor targets={editing} {done} cancel={() => (editing = [])} />
+  {/if}
   <div class="bar">
     <div>
-      <h2>{t('batch.title')}</h2>
+      <h2 class="sr-only">{t('batch.title')}</h2>
       <p>{t('batch.info')}</p>
     </div>
     <button
@@ -84,6 +107,30 @@
       >
     </div>
   {/if}
+  <div class="bar">
+    <div class="segment">
+      <button aria-pressed={!byCell} onclick={()=>byCell=false}>{t('six.byAgent')}</button>
+      <button aria-pressed={byCell} onclick={()=>byCell=true}>{t('six.byCell')}</button>
+    </div>
+    <a class="registry" href="/grants" onclick={navigate}>{t('six.openRegistry')} →</a>
+  </div>
+  {#if byCell}
+    <p>{t('six.recordHint')}</p>
+    {#each scopes as [key,group] (key)}
+      <section class="scope">
+        <h2>{group.label}</h2>
+        {#each group.entries as entry (entry.id)}
+          <div class="bar">
+            <strong>{entry.holder}</strong>
+            <span>{entry.tract.actions.map(describe).join(' · ') || t('grants.tract.actions.none')}</span>
+            <small>{entry.tract.until?t('grants.until',{when:momentInWords(entry.tract.until)}):t('grants.forever')}</small>
+          </div>
+        {/each}
+      </section>
+    {:else}
+      <p>{t('grants.concessions.empty')}</p>
+    {/each}
+  {:else}
   <div class="bar">
     <select aria-label={t('assistants.state')} bind:value={filter} onchange={() => (selected = [])}>
       <option value="">{t('batch.all')} ({rows.length})</option>
@@ -113,7 +160,7 @@
         indeterminate={selected.length > 0 && selected.length < targets.length}
         onchange={(e) => (selected = e.currentTarget.checked ? targets.map((x) => x.client.id) : [])}
       />
-      <span>{t('batch.assistant')}</span><span>{t('assistants.state')}</span><span>{t('batch.effective')}</span>
+      <span>{t('batch.pick')}</span>
     </div>
     {#each visible as row (row.client.id)}
       {@const client = row.client}
@@ -123,7 +170,8 @@
           <input type="checkbox" aria-label={client.name} value={client.id} bind:group={selected} disabled={busy} />
         {:else}<span></span>{/if}
         <strong dir="auto">{client.name}</strong>
-        <div>
+        <div class="status">
+          <small>{client.connected?t('six.connected'):t('six.offline')}</small>
           <span class="state" data-state={row.state}>{t(`batch.${row.state}`)}</span><small>{t(row.detail)}</small>
           {#if target && (row.state === 'settings' || row.detail === 'repair.alternative') && !target.saved.settings.source}
             <button class="button-quiet" disabled={busy} onclick={() => {
@@ -133,6 +181,7 @@
           {/if}
         </div>
         <div class="effective">
+          <small>{t('batch.effective')}</small>
           {#if row.state === 'pending' || row.state === 'offline'}
             {t('profile.deny')}
           {:else if row.effective?.length}
@@ -148,6 +197,22 @@
         {#if target}<button class="button-quiet" disabled={busy} onclick={() => start([target])}
             >{t(row.state === 'pending' ? 'batch.configure' : 'batch.edit')}</button
           >{/if}
+        {#if target}
+          {@const assigned = Array.from(scopes.values()).flatMap(group => group.entries
+              .filter(entry => entry.subject===target.tool.id)
+              .map(entry => ({...entry,label:group.label})))}
+          {#if assigned.length}
+            <div class="rights">
+              <small>{t('six.record')}</small>
+              {#each assigned as entry (entry.id)}
+                <div>
+                  <strong>{entry.tract.actions.map(describe).join(' · ')}</strong> · {entry.label}
+                  <small>{entry.tract.until?t('grants.until',{when:momentInWords(entry.tract.until)}):t('grants.forever')}</small>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {/if}
         {#if row.state !== 'pending'}
           <details>
             <summary>{t('batch.show')}</summary>
@@ -159,9 +224,14 @@
       </div>
     {/each}
   </div>
+  {/if}
 {/if}
 
 <style>
+  .scope{background:var(--surface);padding:20px;border:1px solid var(--line);border-radius:20px;overflow-wrap:anywhere}
+  .scope .bar{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+  .registry{color:var(--link);text-decoration:none;font-weight:550}
+
   .bar {
     display: flex;
     align-items: center;
@@ -197,34 +267,20 @@
     padding: 7px;
     max-width: 100%;
   }
-  .board,
-  .notice {
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--surface);
-    overflow: hidden;
-  }
+  .board{display:grid;gap:14px}
+  .notice{border:1px solid var(--line);border-radius:16px}
   .notice {
     color: var(--warn);
     padding: 14px 17px;
     border-color: color-mix(in srgb, var(--warn) 30%, var(--surface));
     background: color-mix(in srgb, var(--warn) 6%, var(--surface));
   }
-  .line {
-    display: grid;
-    grid-template-columns: 20px minmax(110px, 1fr) minmax(160px, 1.3fr) minmax(110px, 1fr) auto;
-    gap: 4px 12px;
-    align-items: center;
-    padding: 14px 17px;
-    overflow-wrap: anywhere;
-  }
-  .line + .line {
-    border-top: 1px solid var(--line);
-  }
-  .heading {
-    background: var(--panel);
-    padding-block: 10px;
-  }
+  .line{display:grid;grid-template-columns:20px 1fr 1fr auto;align-items:center;gap:12px;padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:20px;overflow-wrap:anywhere}
+  .line strong{font-size:18px;grid-column:2/4}
+  .line .status,.line .effective{align-self:stretch;background:var(--panel);padding:12px 16px;grid-row:2;border-radius:12px}
+  .line .status{grid-column:1/3}
+  .line .effective{grid-column:3/-1}
+  .heading{display:flex;padding:0 12px;border:0;background:transparent}
   .chosen {
     background: var(--accent-soft);
   }
@@ -236,7 +292,7 @@
     cursor: pointer;
   }
   .line > button {
-    justify-self: end;
+    justify-self: end;grid-area:1/4;
   }
   .state,
   strong {
@@ -276,20 +332,17 @@
     cursor: pointer;
     color: var(--link);
   }
-  @media (max-width: 950px) {
-    .line {
-      grid-template-columns: 18px 1fr auto;
-      padding: 12px;
-      gap: 6px 9px;
-    }
-    .line > div {
-      grid-column: 2/-1;
-    }
-    .line > button {
-      grid-area: 1/3;
-    }
-    .heading span:nth-child(n + 3) {
-      display: none;
-    }
+  @media(max-width:620px){
+    .line{grid-template-columns:18px minmax(0,1fr) auto;padding:12px;gap:8px}
+    .line strong{grid-column:2;font-size:16px}
+    .line .status,.line .effective{grid-column:1/-1;grid-row:auto}
+    .line > button{grid-area:1/3}
   }
+
+  .line .rights{grid-column:1/-1}
+  .line .rights strong{font-size:14px}
+  .rights div{padding:9px 0;border-bottom:1px solid var(--line)}
+  .rights small{display:inline}
+  .rights div small{margin-left:8px}
+
 </style>

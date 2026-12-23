@@ -303,6 +303,14 @@
         reload={readNote}
         resetKey={id}
       />
+    {#if links.length}
+      <section class="connections">
+        <h3>{t('six.related')} · {links.length}</h3>
+        {#each links as point,i (i)}
+          <a href={point.href} onclick={navigate}>{point.label}<small>{point.kind} →</small></a>
+        {/each}
+      </section>
+    {/if}
     </article>
     <div class="orbit-box"><Orbit label={noteName(note)} kind={typeName(note.type)} points={links}/></div>
     </div>
@@ -310,14 +318,16 @@
 {/if}
 
 <style>
+  .connections h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .connections a{display:flex;justify-content:space-between;gap:10px;padding:14px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--ink);overflow-wrap:anywhere}
+  .connections small{color:var(--link)}
+
   .note {
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: clamp(18px,3vw,48px);
-    border-radius: 12px;
     background: var(--surface);
-    border: 1px solid var(--line);
   }
   /* what no longer holds: faded by colour, not by light — a text under an opacity loses the contrast it was given.
      The name keeps `--ink`, the facts theirs: `--muted` does not pass on `--paper-light`. The body is 5.07:1 in
@@ -407,4 +417,8 @@
   .note a {
     color: var(--link);
   }
+
+  .note .name{font-size:clamp(23px,2vw,32px);line-height:1.2;letter-spacing:-.04em}
+  .note .text{font-size:16px;line-height:1.6;margin:10px 0 16px}
+
 </style>

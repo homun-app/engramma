@@ -414,7 +414,7 @@
   <div class="intro">
     <h2>{t('six.question')}</h2>
     <p>{t('six.try')}</p>
-    <div class="suggestions">
+    <div class="suggestions topics">
       {#each topics as topic (topic.href)}
         <a href={topic.href} onclick={navigate}># {topic.label}</a>
       {/each}
@@ -445,11 +445,14 @@
 
 
     {#if empty}<p>{t('home.empty.title')} {t('home.empty.body')}</p>{/if}
-    <div class="suggestions">
+    <details class="collections">
+      <summary>{t('six.cells')} · {cells.length}</summary>
+      <div class="suggestions">
       {#each cells as cell (cell.href)}
         <a href={cell.href} onclick={navigate}>{cell.kind} · {cell.label}</a>
       {/each}
-    </div>
+      </div>
+    </details>
     <a class="review" href="/queue?tab=overview" onclick={navigate}>{t('six.pending')}{#if reads.proposals.answered && !reads.proposals.failed} · {proposals.length}{/if} <span>{t('six.manage')} →</span></a>
   </div>
   <div class="orbit-box">
@@ -548,6 +551,11 @@
 
 </details>
 <style>
+  .intro .topics{flex-direction:column;align-items:start}
+  .intro .topics a{padding:5px 13px}
+  .collections{margin:18px 0;color:var(--muted);font-size:13px}
+  .collections summary{cursor:pointer}
+
   .intro{padding:clamp(18px,3vw,48px);min-width:0;background:var(--surface);overflow-wrap:anywhere}
   .intro>h2{font-size:clamp(23px,2.1vw,34px);letter-spacing:-.9px;line-height:1.2;margin:0}
   .intro>p{font-size:15px;color:var(--muted);max-width:48ch}

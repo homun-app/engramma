@@ -141,9 +141,16 @@
       heading?.focus();
     }
   }
-  onMount(() => void send('open'));
+  let drawer: HTMLDialogElement;
+  onMount(() => {
+    if (drawer.showModal) drawer.showModal();
+    else drawer.open = true;
+    void send('open');
+    return () => drawer.close?.();
+  });
 </script>
 
+<dialog bind:this={drawer} aria-label={t('six.who')} oncancel={(event)=>{event.preventDefault();if(!busy) cancel();}}>
 <div class="editor">
   <div class="bar">
     <button
@@ -159,7 +166,11 @@
   <h2 tabindex="-1" bind:this={heading}>
     {preview ? t('batch.review') : targets.length === 1 ? t('batch.one') : t('batch.many', { n: targets.length })}
   </h2>
-  <p>{targets.map((x) => x.client.name).join(' · ')}</p>
+  <div class="recipients">
+    {#each targets as target (target.tool.id)}
+      <span>{target.client.name}</span>
+    {/each}
+  </div>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if preview}
     <div class="box">
@@ -230,9 +241,10 @@
         <div class="bar">
           <h3 class="duration">{t('batch.duration')}</h3>
           {#if canOnce}
-            <select aria-label={t('batch.duration')} bind:value={once}>
-              <option value={false}>{t('batch.always')}</option><option value={true}>{t('batch.once')}</option>
-            </select>
+            <div class="segment" role="group" aria-label={t('batch.duration')}>
+              <button aria-pressed={once} onclick={()=>once=true}>{t('batch.once')}</button>
+              <button aria-pressed={!once} onclick={()=>once=false}>{t('batch.always')}</button>
+            </div>
           {:else}{t('batch.always')}{/if}
         </div>
         {#if canOnce && once}<p>{t('batch.onceInfo')}</p>{/if}
@@ -253,6 +265,7 @@
   </div>
 </div>
 
+</dialog>
 <style>
   fieldset .box .choice,fieldset .box .cell{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
   fieldset .box .choice:has(:checked),fieldset .box .cell:has(:checked){background:var(--accent-soft);border-color:var(--link)}
@@ -389,4 +402,22 @@
       gap: 3px;
     }
   }
+
+  dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(540px,100%);height:100dvh;max-width:none;max-height:none;box-sizing:border-box;padding:20px;border:0;background:var(--surface);color:var(--ink);overflow-y:auto}
+  dialog::backdrop{background:#10182b55;backdrop-filter:blur(3px)}
+  .editor .end{position:sticky;bottom:-20px;background:var(--panel);margin:18px -20px -20px;padding:18px 20px;border-top:1px solid var(--line)}
+  fieldset .box{border:none;background:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px}
+  fieldset .box .choice,fieldset .box .cell{padding:10px;margin:0}
+
+
+  dialog .editor{display:flex;flex-direction:column;min-height:calc(100dvh - 40px)}
+  dialog .editor .end{margin-top:auto}
+  dialog .editor fieldset{margin-bottom:20px}
+  dialog .editor .choice{align-items:flex-start}
+  dialog .editor .choice input{margin-top:3px}
+
+
+  .recipients{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+  .recipients span{background:var(--accent-soft);border:1px solid var(--thread);border-radius:24px;padding:5px 12px;font-weight:550}
+
 </style>

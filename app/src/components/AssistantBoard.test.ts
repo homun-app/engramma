@@ -174,3 +174,19 @@ it('requires a separate launch review and never posts a grant to repair the clie
   expect(sent).toEqual([plan, plan, { ...plan, review: 'launch' }]);
   expect(await screen.findByText(/original.bak/)).toBeTruthy();
 });
+
+it('groups saved permissions by their current scope without including expired or future rights', async () => {
+  const grant = { ...GRANT_IN_FORCE, subject: tools[0]!.id, tracts: [
+    { ...GRANT_IN_FORCE.tracts[0]!, cells: 'expired' },
+    { ...GRANT_IN_FORCE.tracts[1]!, cells: 'studio' },
+    { ...GRANT_IN_FORCE.tracts[1]!, from: '2027-01-01T00:00:00Z', cells: 'future' },
+  ] };
+  const registry = { ...view, access: { ...view.access, checked: Date.parse('2026-12-10T00:00:00Z') }, grants: [grant] };
+  render(AssistantBoard, { clients, view: registry, refresh: vi.fn() });
+  await fireEvent.click(screen.getByRole('button', { name: 'By cell' }));
+  expect(screen.getByRole('heading', { name: 'studio' })).toBeTruthy();
+  expect(screen.queryByText('expired')).toBeNull();
+  expect(screen.queryByText('future')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'By assistant' }));
+  expect(screen.getByLabelText(clients[0]!.name)).toBeTruthy();
+});

@@ -7,6 +7,7 @@
      status (reading, passages created, pages waiting for OCR). -->
 
 <script lang="ts">
+  import Orbit from '../components/six/Orbit.svelte';
   import { pending } from '../lib/pending.svelte';
   import { untrack, onDestroy } from 'svelte';
   import { copyIndex } from '../lib/folderVersions';
@@ -26,7 +27,7 @@
   import { ocrPages, isHttpUrl, type DocumentSummaryOut } from '../lib/documents';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
-  import { navigate } from '../router.svelte';
+  import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { session } from '../session.svelte';
 
@@ -55,6 +56,10 @@
   const knownCells = $derived(session.capabilities?.documents_cells ?? []);
   /** Selected documents cell name (defaults to first existing cell, else `docs`). */
   let chosenCell = $state<string | null>(null);
+  $effect(() => {
+    void query?.cell;
+    if (router.path==='/documents') chosenCell=null;
+  });
   const activeCell = $derived(
     chosenCell && (knownCells.length === 0 || knownCells.includes(chosenCell))
       ? chosenCell
@@ -286,6 +291,8 @@
   }
 </script>
 
+<div class="six-split collection">
+  <div class="shelf">
 <h1 tabindex="-1" bind:this={title}>{section ? t(`nav.${section.id}`) : t('documents.title')}</h1>
 
 {#if import.meta.env.VITE_OCR_ENGINES}
@@ -319,7 +326,11 @@
         <select
           id="docs-cell"
           value={activeCell}
-          onchange={(e) => (chosenCell = (e.currentTarget as HTMLSelectElement).value)}
+          onchange={(e) => {
+            const cell=e.currentTarget.value;
+            chosenCell=cell;
+            if (router.path==='/documents') router.go('/documents?cell='+encodeURIComponent(cell));
+          }}
         >
           {#each knownCells as name (name)}
             <option value={name}>{name}</option>
@@ -481,8 +492,8 @@
                   <td class="copy-status">{#if copy}<CopyStatus {copy}/>{:else}—{/if}</td>
                 {:else}
                   <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
-                  <td class="num">{doc.pages ?? '—'}</td>
-                  <td class="num">{doc.passages}</td>
+                  <td class="num" data-caption={t('documents.col.pages')}>{doc.pages ?? '—'}</td>
+                  <td class="num" data-caption={t('documents.col.passages')}>{doc.passages}</td>
                   <td class="date">{dayInWords(doc.created_at)}</td>
                 {/if}
               </tr>
@@ -493,6 +504,14 @@
     {/if}
   {/if}
 </section>
+
+  </div>
+  <div class="orbit-box">
+    <Orbit label={activeCell} kind={t('nav.documents')} points={read.answered && !read.failed ? shownDocs.map(doc=>({
+      label:doc.title+(copies.get(doc.id)?.suffix ?? ''),kind:doc.kind.toUpperCase(),icon:'documents',href:docHref(doc.id),reason:tCount(doc.passages,'documents.add.passages')
+    })) : []}/>
+  </div>
+</div>
 
 <style>
   .docs-page {

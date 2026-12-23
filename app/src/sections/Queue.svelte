@@ -51,8 +51,8 @@
   import { DECIDE_AND_EDIT, queueItems, queueName, type QueueItem, type QueuePayload } from '../lib/queue';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
-  import { session } from '../session.svelte';
-  import { navigate, router } from '../router.svelte';
+  import Overview from '../components/six/Overview.svelte';
+  import { router } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { waiting } from '../waiting.svelte';
 
@@ -226,19 +226,10 @@
   }
 </script>
 
-<h1 tabindex="-1" bind:this={title}>{t(router.query.tab==='overview'?'six.todo':'queue.title')}</h1>
-{#if router.query.tab==='overview' && session.capabilities}
-  {@const cap=session.capabilities}
-  <div class="summary">
-    {#if cap.sections.includes('settings')}
-      <a href="/settings?tab=health" onclick={navigate}>{t('six.cells')} <b>{1+(cap.sections.includes('documents')?cap.documents_cells.length:0)} · {t('six.models')} →</b></a>
-    {/if}
-    {#if cap.sections.includes('grants')}
-      <a href="/assistants" onclick={navigate}>{t('nav.assistants')} <b>{t('six.who')} →</b></a>
-      <a href="/grants" onclick={navigate}>{t('nav.grants')} <b>{waiting.asks==null?t('six.view'):tCount(waiting.asks,'grants.asks.count')} →</b></a>
-    {/if}
-  </div>
-{/if}
+<h1 tabindex="-1" bind:this={title}>
+  {router.query.tab!=='overview'?t('queue.title'):!read.answered || read.failed?t('six.todo'):items.length?t('six.reviewCount',{n:items.length}):t('six.empty')}
+</h1>
+{#if router.path==='/queue'}<Overview/>{/if}
 
 <DecisionsTabs {section} />
 
@@ -252,7 +243,7 @@
     {#if items.length > 0}<span class="keys">{t('queue.keys')}</span>{/if}
   </div>
   {#if items.length > 0}
-    <div class="sheet">
+    <div class="sheet" class:overview={router.query.tab==='overview'}>
       <!-- the inbox: every proposal a line — who asks and what — and the one chosen read whole beside it. Choosing one is what j and k do -->
       <nav class="index" aria-label={t('queue.index')}>
         {#each items as item, index (item.id)}
@@ -278,11 +269,6 @@
 <svelte:window onkeydown={keys} />
 
 <style>
-  .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}
-  .summary a{padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface);display:grid;gap:8px;color:var(--muted);text-decoration:none}
-  .summary a:hover{border-color:var(--link)}
-  .summary b{font-weight:600;color:var(--link)}
-  /* how many wait, and the keys that act on them */
   .said {
     margin: 0;
     display: flex;
@@ -302,7 +288,7 @@
   /* the inbox: the index on the left, the proposal chosen read whole on the right */
   .sheet {
     display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-columns: min(32%,260px) minmax(0, 1fr);
     min-height: 480px;
     border-radius: var(--radius-lg);
     background: var(--bg);
@@ -411,4 +397,11 @@
       display: none;
     }
   }
+
+  .sheet.overview{display:block;min-height:0;border:0;background:transparent}
+  .overview .index{display:none}
+  .overview .rows{display:grid;gap:12px}
+  .overview .rows > :global(li),.overview .rows > :global(li:not([aria-current='true'])){display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:18px;border:1px solid var(--line);border-radius:18px;background:var(--surface)}
+  .overview .rows > :global(li[aria-current='true']){border-color:var(--thread)}
+
 </style>

@@ -61,7 +61,7 @@
         <line class="dashed" x1={x(parent.x)} y1={y(parent.y)} x2={x(moon.x)} y2={y(moon.y)} />
       {/each}
       <foreignObject x={cx-d.centroW/2} y={cy+d.cy-d.centroH/2} width={d.centroW} height={d.centroH}>
-        <div class="core" title={label}><small>{kind}</small><strong dir="auto">{label}</strong></div>
+        <div class="core" class:ranked title={label}><small>{kind}</small><strong dir="auto">{label}</strong></div>
       </foreignObject>
       {#each d.carte as p,i (p.key)}
         {@const node = visible[i]!}
@@ -86,6 +86,9 @@
       {/each}
     </svg>
   {/if}
+  <div class="legend" aria-hidden="true">
+    <span>{t('six.current')}</span><span>{t('six.near')}</span>{#if !ranked}<span>{t('six.far')}</span>{/if}
+  </div>
   <div class="tools">
     {#if hidden>0}<span>{t('six.more',{n:hidden})}</span>{/if}
     <button aria-label={t('six.in')} onclick={()=>zoom=Math.min(3,zoom*1.25)} disabled={zoom>=3}>+</button>
@@ -118,4 +121,13 @@
   .tools button,.tools span{background:var(--surface);border:1px solid var(--line);color:var(--ink);padding:4px 9px;border-radius:8px;font-size:15px;cursor:pointer}
   .tools span{font-size:12px}
   @media(max-width:1023px),(max-height:650px){strong{line-clamp:1;-webkit-line-clamp:1}}
+
+  .legend{position:absolute;bottom:14px;left:12px;background:var(--surface);color:var(--muted);padding:6px 10px;display:flex;gap:10px;font-size:11px;border-radius:20px}
+  .legend span:before{content:'';display:inline-block;width:12px;height:7px;border-radius:4px;background:var(--line);margin-right:5px}
+  .legend span:first-child:before,.node.first .glyph{background:var(--blue);color:white}
+  .legend span:nth-child(2):before{background:var(--surface);border:1px solid var(--thread)}
+  .core.ranked{color:var(--ink);background:var(--surface);border:2px solid var(--blue)}
+  .core.ranked small{color:var(--link)}
+  @media(max-width:1060px),(max-height:660px){.legend{display:none}}
+
 </style>
