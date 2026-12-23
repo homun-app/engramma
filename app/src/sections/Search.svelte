@@ -82,13 +82,9 @@
   import Orbit from '../components/six/Orbit.svelte';
   import { notePoint, type Point } from '../lib/scene';
   let fullMap = $state(false);
-  const orbitPoints = $derived.by<Point[]>(()=>[
-    ...notes.map(notePoint),
-    ...passageGroups.flatMap(group=>group.hits.map((hit):Point=>({
-      label:group.documentTitle, href:passageHref(hit), kind:t('nav.document')+' · '+(hit.cell ?? defaultDocsCell()),
-      icon:'documents',reason:citeChip(hit).location || undefined
-    })))
-  ]);
+  function headerLink(hit?: HitOut) {
+    return hit?.note.type==='document'?documentAddress(hit.note.id,{cell:hit.cell}):undefined;
+  }
   const LIMIT = 40;
   /** How far a walk goes at most: the server's cap. */
   const FARTHEST = 3;
@@ -219,6 +215,16 @@
     return listedNotes?.notes ?? [];
   });
   /** How near each note is to the question: the score of its hit, in the question's way alone. */
+  const notePoints = $derived(notes.map((note,i)=>{
+    const point=notePoint(note);
+    return {...point,href:headerLink(noteHits[i])??point.href};
+  }));
+  const passagesFirst = $derived(found?.hits[0]?.kind==='passage');
+  const passagePoints = $derived(passageGroups.flatMap(group=>group.hits.map((hit):Point=>({
+      label:group.documentTitle, href:passageHref(hit), kind:t('nav.document')+' · '+(hit.cell ?? defaultDocsCell()),
+      icon:'documents',reason:citeChip(hit).location || undefined
+    }))));
+  const orbitPoints = $derived(passagesFirst?[...passagePoints,...notePoints]:[...notePoints,...passagePoints]);
   const layered = $derived(way==='question' && orbitPoints.length>0);
   const scores = $derived(new Map(way === 'question' ? noteHits.map((hit) => [hit.note.id, hit.score] as const) : []));
   /** Whether the map has something to draw. */
@@ -465,6 +471,42 @@
   onDestroy(() => typing.stop());
 </script>
 
+{#snippet passages()}
+          {#if passageGroups.length > 0}
+            <section class="passage-groups" aria-label={t('search.passages.heading')}>
+              <h3 class="groups-heading">{t('search.passages.heading')}</h3>
+              {#each passageGroups as group (group.key)}
+                {@const groupLabel = tCount(group.hits.length, 'search.passages.from', { document: group.documentTitle })}
+                <details class="doc-group" open>
+                  <summary dir="auto" title={group.documentTitle}>
+                    <span class="doc-group-title">{groupLabel}</span>
+                  </summary>
+                  <ul class="doc-passages">
+                    {#each group.hits as hit (hit.note.id)}
+                      {@const chip = citeChip(hit)}
+                      <li class="passage-hit">
+                        <div class="passage-hit-head">
+                          <b class="rank">{(passagesFirst?0:notes.length)+passageGroups.flatMap(g=>g.hits).indexOf(hit)+1}</b>
+                          <a
+                            class="citation"
+                            href={passageHref(hit)}
+                            onclick={navigate}
+                            title={chip.full}
+                            aria-label={t('search.passages.open', { citation: chip.full })}
+                            dir="auto"
+                          ><span class="cite-doc">{chip.title}</span>{#if chip.location}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-loc">{chip.location}</span>{/if}{#if chip.section}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-sec">{chip.section}</span>{/if}</a>
+                          <span class="passage-score" title={t('search.score')}>{formatScore(hit.score)}</span>
+                        </div>
+                        <p class="passage-excerpt" dir="auto">{stripRelations(hit.note.body)}</p>
+                      </li>
+                    {/each}
+                  </ul>
+                </details>
+              {/each}
+            </section>
+          {/if}
+{/snippet}
+
 <h1 tabindex="-1" bind:this={title}>{t('search.title')}</h1>
 
 <SearchBox value={query.q ?? ''} onType={(text) => typing.type(text)} onAsk={(question) => typing.enter(question)} />
@@ -530,6 +572,7 @@
         <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
         <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
         {#if list.failed === null}
+          {#if passagesFirst}{@render passages()}{/if}
           {#if notes.length > 0}
             <ul aria-label={listName} bind:this={cardsOf}>
               {#each notes as note,i (note.id)}
@@ -542,45 +585,13 @@
                   onfocusin={() => (pointed = { id: note.id, from: 'list' })}
                   onfocusout={() => (pointed = null)}
                 >
-                  {#if layered}<b class="rank">{i+1}</b>{/if}
-                  <NoteCard {note} {now} score={scores.get(note.id)} />
+                  {#if layered}<b class="rank">{(passagesFirst?passagePoints.length:0)+i+1}</b>{/if}
+                  <NoteCard {note} {now} href={headerLink(noteHits[i])} score={scores.get(note.id)} />
                 </li>
               {/each}
             </ul>
           {/if}
-          {#if passageGroups.length > 0}
-            <section class="passage-groups" aria-label={t('search.passages.heading')}>
-              <h3 class="groups-heading">{t('search.passages.heading')}</h3>
-              {#each passageGroups as group (group.key)}
-                {@const groupLabel = tCount(group.hits.length, 'search.passages.from', { document: group.documentTitle })}
-                <details class="doc-group" open>
-                  <summary dir="auto" title={group.documentTitle}>
-                    <span class="doc-group-title">{groupLabel}</span>
-                  </summary>
-                  <ul class="doc-passages">
-                    {#each group.hits as hit (hit.note.id)}
-                      {@const chip = citeChip(hit)}
-                      <li class="passage-hit">
-                        <div class="passage-hit-head">
-                          <b class="rank">{notes.length+passageGroups.flatMap(g=>g.hits).indexOf(hit)+1}</b>
-                          <a
-                            class="citation"
-                            href={passageHref(hit)}
-                            onclick={navigate}
-                            title={chip.full}
-                            aria-label={t('search.passages.open', { citation: chip.full })}
-                            dir="auto"
-                          ><span class="cite-doc">{chip.title}</span>{#if chip.location}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-loc">{chip.location}</span>{/if}{#if chip.section}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-sec">{chip.section}</span>{/if}</a>
-                          <span class="passage-score" title={t('search.score')}>{formatScore(hit.score)}</span>
-                        </div>
-                        <p class="passage-excerpt" dir="auto">{stripRelations(hit.note.body)}</p>
-                      </li>
-                    {/each}
-                  </ul>
-                </details>
-              {/each}
-            </section>
-          {/if}
+          {#if !passagesFirst}{@render passages()}{/if}
         {/if}
       </aside>
     {/if}

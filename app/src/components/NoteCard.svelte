@@ -32,13 +32,14 @@
 
   interface Props {
     note: NoteOut;
+    href?: string | undefined;
     /** The day viewed, in milliseconds: today unless the page looks at another. */
     now?: number;
     /** How near the note is to a question, from 0 to 1: said beside its title, when there was a question. */
     score?: number | undefined;
   }
 
-  let { note, now = Date.now(), score }: Props = $props();
+  let { note, href, now = Date.now(), score }: Props = $props();
   /** The score in the figures of the language in use, two decimals. */
   const scored = $derived(
     score === undefined ? null : new Intl.NumberFormat(lang.current, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(score),
@@ -52,7 +53,7 @@
 <article class="card" class:faded={ended !== null}>
   <div class="head">
     <h3 class="cut">
-      <a href={noteAddress(note.id)} dir="auto" onclick={navigate}>{name}</a>
+      <a href={href ?? noteAddress(note.id)} dir="auto" onclick={navigate}>{name}</a>
     </h3>
     {#if scored !== null}
       <span class="score" title={t('search.score')}>{scored}</span>

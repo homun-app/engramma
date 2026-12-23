@@ -3563,3 +3563,43 @@ async fn app_note_requires_person_and_preserves_authorship() {
     assert_eq!(json["note"]["source"], "user@app");
     assert_eq!(json["note"]["body"], "A new note");
 }
+
+#[tokio::test]
+async fn app_hybrid_search_uses_ready_vectors_and_falls_back_per_cell() {
+    for case in ["matching", "mismatch", "unavailable"] {
+        let (index, _) = FakeServeEmbedder::new("index@1");
+        let (query, calls) = match case {
+            "matching" => FakeServeEmbedder::new("index@1"),
+            "mismatch" => FakeServeEmbedder::new("other@1"),
+            _ => FakeServeEmbedder::failing("index@1"),
+        };
+        let (loader, _) = counting_loader(query);
+        let server = Server::with_embedder(loader);
+        let id = put(&server, &note("veterinario", &[]));
+        server.cell().add_model("index@1", 8).unwrap(/* t */);
+        server.cell().embed_pending(index.as_ref(), 32).unwrap(/* t */);
+        let client = Client::enter(server.clone()).await;
+        let found = client
+            .read(&format!("{API}/search?q=animaldoctor"))
+            .await
+            .json();
+        if case == "matching" {
+            assert_eq!(found["hits"][0]["note"]["id"], id.to_string(), "{found}");
+        } else {
+            assert_eq!(found["hits"], serde_json::json!([]));
+        }
+        let literal = client
+            .read(&format!("{API}/search?q=veterinario"))
+            .await
+            .json();
+        assert_eq!(
+            literal["hits"][0]["note"]["id"],
+            id.to_string(),
+            "{case}: {literal}"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
+            case != "mismatch"
+        );
+    }
+}

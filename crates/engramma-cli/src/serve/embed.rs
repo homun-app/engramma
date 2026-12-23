@@ -84,6 +84,7 @@ pub(super) struct BackgroundEmbed {
     cell: Cell,
     idle_timeout: Duration,
     state: Mutex<WorkerState>,
+    loading: Mutex<()>,
     #[cfg(test)]
     loader: Option<EmbedderLoader>,
 }
@@ -106,6 +107,7 @@ impl BackgroundEmbed {
             root,
             cell,
             idle_timeout: IDLE_RELEASE_TIMEOUT,
+            loading: Mutex::new(()),
             state: Mutex::new(WorkerState {
                 running: false,
                 again: false,
@@ -140,6 +142,7 @@ impl BackgroundEmbed {
             root,
             cell,
             idle_timeout,
+            loading: Mutex::new(()),
             state: Mutex::new(WorkerState {
                 running: false,
                 again: false,
@@ -225,11 +228,24 @@ impl BackgroundEmbed {
         engramma_embed::config::load_embedder(&self.root)
     }
 
+    /// A read may be the only activity after startup. Re-arm the same idle
+    /// timer as writes so a query never pins the model for the server lifetime.
+    pub(super) fn for_search(self: &Arc<Self>) -> Option<Arc<dyn Embedder>> {
+        let model = self.get_or_load()?;
+        let mut guard = self.lock_state();
+        if !guard.running {
+            self.arm_idle_release_locked(&mut guard);
+        }
+        Some(model)
+    }
+
     /// Return the configured embedder, loading it on demand when unloaded.
     ///
     /// Must only be called from a blocking thread, never directly on the
     /// async runtime.
     pub(super) fn get_or_load(&self) -> Option<Arc<dyn Embedder>> {
+        // Cold searches and the writer share one load, even for simultaneous requests.
+        let _loading = self.loading.lock().unwrap_or_else(|e| e.into_inner());
         {
             let guard = self.lock_state();
             match &guard.slot {

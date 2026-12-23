@@ -749,8 +749,34 @@ async fn search(
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
         for (cell_name, cell) in &target_cells {
             q.graph_hops = u8::from(cell.kind().map_err(ApiError::from)? == CellKind::Memory);
-            let cell_hits = cell.search(&q).map_err(ApiError::from)?;
+            let ready = cell
+                .models()
+                .map_err(ApiError::from)?
+                .into_iter()
+                .find(|m| m.state == engramma_core::ModelState::Ready);
+            let semantic = ready
+                .and_then(|m| {
+                    state_bg
+                        .embed
+                        .for_search()
+                        .filter(|model| model.model_id() == m.model)
+                })
+                .map(engramma_core::search::Semantic::new);
+            let cell_hits = match semantic {
+                None => cell.search(&q)?,
+                Some(sem) => match cell.search_semantic(&q, &sem) {
+                    Ok(outcome) => outcome.hits,
+                    // Model inference can fail independently of the text index.
+                    Err(engramma_core::SearchError::Invalid(_)) => cell.search(&q)?,
+                    Err(error) => return Err(error.into()),
+                },
+            };
             for hit in cell_hits {
+                // A document header contains administrative text ("Passages: 1").
+                // Retain title matches but never suggest it by vector proximity alone.
+                if hit.note.note_type == NoteType::Document && hit.explain.bm25_rank.is_none() {
+                    continue;
+                }
                 let cite = if hit.note.note_type == NoteType::Passage {
                     Some(cell.passage_cite(&hit.note).map_err(ApiError::from)?)
                 } else {
@@ -764,6 +790,20 @@ async fn search(
             merged.sort_by(|a, b| {
                 b.1.score
                     .total_cmp(&a.1.score)
+                    // Each cell normalises its best result to 1. Compare evidence
+                    // before using the cell name as a deterministic tie breaker.
+                    .then_with(|| {
+                        b.1.explain
+                            .bm25_rank
+                            .is_some()
+                            .cmp(&a.1.explain.bm25_rank.is_some())
+                    })
+                    .then_with(|| {
+                        b.1.explain
+                            .cosine
+                            .unwrap_or(-1.0)
+                            .total_cmp(&a.1.explain.cosine.unwrap_or(-1.0))
+                    })
                     .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
                     .then_with(|| a.0.cmp(&b.0))
                     .then_with(|| a.1.note.id.cmp(&b.1.note.id))
