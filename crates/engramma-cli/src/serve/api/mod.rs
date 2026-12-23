@@ -766,6 +766,12 @@ pub(super) struct CiteOut {
 /// structured and human-readable citation.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct HitOut {
+    /// Candidate lists contributing to this result: text, vector, graph.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<&'static str>,
+    /// A weak match should be checked against its source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weak: Option<bool>,
     /// `"note"` for memory notes, `"passage"` for document passages.
     #[schema(example = "note")]
     pub kind: &'static str,
@@ -810,6 +816,8 @@ impl HitOut {
         Self {
             kind,
             cell,
+            signals: hit.explain.lists.clone(),
+            weak: hit.explain.support.map(|s| s == "weak"),
             score: hit.score,
             note: NoteOut::from(&hit.note),
             cite,

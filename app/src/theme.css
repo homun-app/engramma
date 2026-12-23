@@ -509,8 +509,8 @@ kbd {
 .app .main .stage.ranked .card{padding:0 6px;border:0;display:block}
 .app .main .stage.ranked .card .body{margin:5px 0;line-height:1.55}
 .app .stage.ranked .card .tags,.app .stage.ranked .card .chip{display:inline-flex;color:var(--muted);border:0;background:transparent;padding:0 5px 0 0;margin:0;font-size:12px}
-.app .stage.ranked .list li[data-note]:first-child{border-radius:16px;background:var(--panel);padding-inline:10px}
-.app .stage.ranked .list li[data-note]:first-child .rank{background:var(--blue);color:white}
+.app .stage.ranked .list:not(:has(.passage-groups + ul)) li[data-note]:first-child{border-radius:16px;background:var(--panel);padding-inline:10px}
+.app .stage.ranked .list:not(:has(.passage-groups + ul)) li[data-note]:first-child .rank{background:var(--blue);color:white}
 .app .main .stage.ranked .list h2{font-size:clamp(22px,2vw,30px);letter-spacing:-.04em;margin-bottom:12px}
 .app:has(dialog[open]){overflow:hidden}
 body:has(dialog[open]){overflow:hidden}
@@ -549,3 +549,5 @@ body:has(dialog[open]){overflow:hidden}
 .app .stage.ranked .list .card .head h3{font-size:15px;letter-spacing:-.02em}
 .app .stage.ranked .list .card .head a{color:var(--ink)}
 .app .stage.ranked .list .card .head a:hover{color:var(--link)}
+
+.app .stage.ranked .list .passage-groups:has(+ ul) .doc-group:first-of-type .passage-hit:first-child .rank{background:var(--blue);color:white}

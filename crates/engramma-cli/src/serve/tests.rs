@@ -3585,6 +3585,13 @@ async fn app_hybrid_search_uses_ready_vectors_and_falls_back_per_cell() {
             .json();
         if case == "matching" {
             assert_eq!(found["hits"][0]["note"]["id"], id.to_string(), "{found}");
+            assert!(
+                found["hits"][0]["signals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "vector")
+            );
         } else {
             assert_eq!(found["hits"], serde_json::json!([]));
         }
@@ -3592,6 +3599,7 @@ async fn app_hybrid_search_uses_ready_vectors_and_falls_back_per_cell() {
             .read(&format!("{API}/search?q=veterinario"))
             .await
             .json();
+        assert_eq!(literal["hits"][0]["signals"][0], "text");
         assert_eq!(
             literal["hits"][0]["note"]["id"],
             id.to_string(),

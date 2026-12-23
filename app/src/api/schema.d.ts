@@ -1475,6 +1475,10 @@ export interface components {
              * @example 1
              */
             score: number;
+            /** @description Candidate lists contributing to this result: text, vector, graph. */
+            signals?: string[];
+            /** @description A weak match should be checked against its source. */
+            weak?: boolean | null;
         };
         Inspection: {
             agents: components["schemas"]["AgentAccess"][];

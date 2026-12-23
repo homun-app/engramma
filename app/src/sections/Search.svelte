@@ -471,6 +471,16 @@
   onDestroy(() => typing.stop());
 </script>
 
+ {#snippet reason(hit: HitOut | undefined)}
+  {#if hit?.signals?.length}
+    <p class="why-match">
+      <strong>{t('why.inline')}</strong>
+      {hit.signals.map(signal => signal==='text'?t('six.matchText'):signal==='vector'?t('six.matchVector'):signal==='graph'?t('six.matchGraph'):null).filter(Boolean).join(' · ')}
+      {#if hit.weak}<span>{t('six.matchWeak')}</span>{/if}
+    </p>
+  {/if}
+{/snippet}
+
 {#snippet passages()}
           {#if passageGroups.length > 0}
             <section class="passage-groups" aria-label={t('search.passages.heading')}>
@@ -498,6 +508,7 @@
                           <span class="passage-score" title={t('search.score')}>{formatScore(hit.score)}</span>
                         </div>
                         <p class="passage-excerpt" dir="auto">{stripRelations(hit.note.body)}</p>
+                        {@render reason(hit)}
                       </li>
                     {/each}
                   </ul>
@@ -587,6 +598,7 @@
                 >
                   {#if layered}<b class="rank">{(passagesFirst?passagePoints.length:0)+i+1}</b>{/if}
                   <NoteCard {note} {now} href={headerLink(noteHits[i])} score={scores.get(note.id)} />
+                  {@render reason(noteHits[i])}
                 </li>
               {/each}
             </ul>
@@ -635,6 +647,10 @@
 {/if}
 
 <style>
+  .why-match{grid-column:2/-1;color:var(--muted);font-size:12px;margin:6px;line-height:1.55}
+  .why-match strong{color:var(--ink)}
+  .why-match span{display:block;color:var(--warn)}
+
 
   .rank{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:20px;background:var(--accent-soft);color:var(--link);margin-right:6px}
   .stage.layered{grid-template-columns:minmax(0,45.5fr) minmax(0,54.5fr);border-radius:0;border:none}

@@ -805,10 +805,12 @@ describe('the Search', () => {
         search: {
           query: 'notice',
           hits: [
-            BIG.search.hits[0]!,
+            { ...BIG.search.hits[0]!, signals: ['text','graph'] },
             {
               kind: 'passage',
               cell: 'docs',
+              signals: ['vector'],
+              weak: true,
               score: 0.94,
               note: passageNote(p1Id, 'Termination requires thirty days written notice.'),
               cite: {
@@ -846,6 +848,9 @@ describe('the Search', () => {
     // Summary header groups the two passages under their document and carries full title in title=.
     const summaryText = await screen.findByText('2 passages from Orion Contract.pdf');
     expect(summaryText).toBeTruthy();
+    expect(screen.getByText(/matching words · graph connection/)).toBeTruthy();
+    expect(screen.getByText(/similar meaning/)).toBeTruthy();
+    expect(screen.getByText('Weak match, check the source.')).toBeTruthy();
     expect(summaryText.closest('summary')?.getAttribute('title')).toBe('Orion Contract.pdf');
 
     // Passages stay off the memory map: only the 1 memory note is drawn on the map.
