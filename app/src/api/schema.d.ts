@@ -1566,6 +1566,11 @@ export interface components {
              * @example 1
              */
             score: number;
+            /**
+             * @description Hidden by default in the app. "related" is outside the global
+             *     similarity window, "uncertain" lacks evidence for this question.
+             */
+            secondary?: string | null;
             /** @description Candidate lists contributing to this result: text, vector, graph. */
             signals?: string[];
             /** @description A weak match should be checked against its source. */

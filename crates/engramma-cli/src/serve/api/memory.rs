@@ -46,6 +46,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::query::{self, Args};
+use super::relevance;
 use super::session::{APP_ACTOR, Person};
 use super::{
     A_WRITE_WITHOUT_GUARDS, ANOTHER_CELL, ApiError, ApiErrorOut, Class, FOREIGN_HOST, HitOut,
@@ -747,6 +748,7 @@ async fn search(
         }
 
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        let mut calibrated = std::collections::HashSet::new();
         for (cell_name, cell) in &target_cells {
             q.graph_hops = u8::from(cell.kind().map_err(ApiError::from)? == CellKind::Memory);
             let ready = cell
@@ -765,7 +767,12 @@ async fn search(
             let cell_hits = match semantic {
                 None => cell.search(&q)?,
                 Some(sem) => match cell.search_semantic(&q, &sem) {
-                    Ok(outcome) => outcome.hits,
+                    Ok(outcome) => {
+                        if sem.embedder.model_id() == relevance::MODEL {
+                            calibrated.insert(cell_name.as_str());
+                        }
+                        outcome.hits
+                    }
                     // Model inference can fail independently of the text index.
                     Err(engramma_core::SearchError::Invalid(_)) => cell.search(&q)?,
                     Err(error) => return Err(error.into()),
@@ -808,13 +815,68 @@ async fn search(
                     .then_with(|| a.0.cmp(&b.0))
                     .then_with(|| a.1.note.id.cmp(&b.1.note.id))
             });
-            merged.truncate(limit);
         }
 
-        Ok(merged
+        // All semantic cells use the same loaded embedder. Only compare
+        // their raw similarities, never their per-cell normalised scores.
+        let best = merged
+            .iter()
+            .filter_map(|(_, h, _)| h.explain.cosine)
+            .max_by(f64::total_cmp)
+            .filter(|_| !calibrated.is_empty());
+        // A group of near-duplicate vectors can outrank the sole literal
+        // match. Preserve cross-language paraphrases when text is absent.
+        let corroborated = best.is_some_and(|peak| {
+            merged.iter().any(|(_, h, _)| {
+                h.explain.bm25_rank.is_some()
+                    && h.explain
+                        .cosine
+                        .is_some_and(|c| relevance::in_window(c, peak))
+            })
+        });
+        let mut ranked: Vec<_> = merged
             .into_iter()
-            .map(|(cell_name, hit, cite)| HitOut::from_hit(&hit, cell_name, cite))
-            .collect())
+            .map(|(cell_name, hit, cite)| {
+                let cosine = hit.explain.cosine;
+                let lexical = hit.explain.bm25_rank.is_some();
+                let mut out = HitOut::from_hit(&hit, cell_name, cite);
+                if let Some(best) = best
+                    && calibrated.contains(out.cell.as_str())
+                {
+                    // A lexical candidate outside the vector shortlist has no
+                    // cosine. Check the answer cues without inventing a distance.
+                    out.secondary = if cosine
+                        .is_some_and(|score| !relevance::in_window(score, best))
+                    {
+                        Some("related")
+                    } else {
+                        let body = hit
+                            .note
+                            .body
+                            .split_once("\n## Relations")
+                            .map_or(hit.note.body.as_str(), |(text, _)| text);
+                        let content = format!(
+                            "{}\n{}",
+                            hit.note.title.as_deref().unwrap_or_default(),
+                            body
+                        );
+                        let supported =
+                            relevance::supported(&q.text, &content, cosine, lexical, corroborated);
+                        (!supported).then_some("uncertain")
+                    };
+                }
+                (cosine, out)
+            })
+            .collect();
+        if best.is_some() {
+            ranked.sort_by(|(ca, a), (cb, b)| {
+                a.secondary
+                    .is_some()
+                    .cmp(&b.secondary.is_some())
+                    .then_with(|| cb.partial_cmp(ca).unwrap_or(std::cmp::Ordering::Equal))
+            });
+        }
+        Ok(ranked.into_iter().take(limit).map(|(_, out)| out).collect())
     })
     .await?;
     ok(&SearchOut {

@@ -6275,6 +6275,13 @@
             "description": "Normalised for display: the best hit is `1.0`.",
             "example": 1
           },
+          "secondary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hidden by default in the app. \"related\" is outside the global\nsimilarity window, \"uncertain\" lacks evidence for this question."
+          },
           "signals": {
             "type": "array",
             "items": {

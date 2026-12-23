@@ -149,7 +149,11 @@
   );
 
   /** The answers that are the page's, by what they were asked. */
-  const found = $derived(answer !== null && answer.q === text ? answer.out : null);
+  const response = $derived(answer !== null && answer.q === text ? answer.out : null);
+  let expanded = $state(false);
+  const primary = $derived(response?.hits.filter(hit => !hit.secondary) ?? []);
+  const hiddenCount = $derived((response?.hits.length ?? 0) - primary.length);
+  const found = $derived(response && !expanded && hiddenCount ? { ...response, hits: primary } : response);
   const walked = $derived(walk !== null && walk.entity === focus ? walk.out : null);
   const told = $derived(story !== null && story.entity === focus ? story.out : null);
   const listedNotes = $derived(
@@ -304,6 +308,7 @@
           signal,
         }),
       (out) => {
+        expanded = false;
         answer = { q: question, out };
         map.land();
       },
@@ -558,6 +563,11 @@
       {/each}
     </div>
   {/if}
+  {#if way === 'question' && hiddenCount && map.failed === null}
+    <button class="button-quiet" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+      {expanded ? t('search.hideRelated') : t('search.showRelated', { n: hiddenCount })}
+    </button>
+  {/if}
   {#if layered && !passagesOnly}
     <button class="button-quiet" aria-pressed={fullMap} onclick={()=>fullMap=!fullMap}>{fullMap?t('six.levels'):t('six.map')}</button>
   {/if}
@@ -633,7 +643,7 @@
             onFocus={focusOn}
           />
         {:else if map.answered && passageGroups.length === 0}
-          <p class="nothing">{t('search.nothing')}</p>
+          <p class="nothing">{way === 'question' && hiddenCount ? t('search.uncertain') : t('search.nothing')}</p>
         {/if}
         {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && passageGroups.length === 0 && list.failed === null && settled}
           <p class="nothing under">{t('search.nothing')}</p>

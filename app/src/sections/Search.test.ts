@@ -1028,3 +1028,16 @@ describe('the Search', () => {
     expect(screen.getByText('Today')).toBeTruthy();
   });
 });
+
+it('keeps uncertain hits off the map and list until requested', async () => {
+  comeIn();
+  const hit = { ...BIG.search.hits[0]!, secondary: 'uncertain' as const };
+  stubServer(memory({ search: { query: 'green tea', hits: [hit] } }));
+  render(Search, { query: { q: 'green tea' } });
+  expect(await screen.findByText('No clear match found.')).toBeTruthy();
+  expect(screen.queryByRole('complementary')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: /Show other results/ }));
+  expect(await screen.findByRole('complementary')).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: /Hide other results/ }));
+  expect(screen.queryByRole('complementary')).toBeNull();
+});
