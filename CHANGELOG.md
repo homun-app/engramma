@@ -12,8 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   built-in Granite 97M model. A result also found by its text may be
   further away. The test only compares scores, so it treats every language
   the same and can show related content that does not hold the answer.
-  Other candidates stay available under "Show other results". Command-line,
-  MCP and Node searches are unchanged.
+  Other candidates stay available under "Show other results".
 - Keep search at hand, open numbered results from the graph and follow a
   citation to the saved passage or the full document. The complete graph
   and the activity summary remain available.
@@ -34,6 +33,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Disconnecting revokes its permissions and removes the local connection.
 - Say why a result was found and flag weak evidence. Reduce the graph's
   motion in Preferences.
+
+### Assistants and command line
+
+- Rank results from several cells by closeness in meaning when a local
+  model is ready. Each cell's first result used to count as a perfect
+  match, so unrelated cells could push the right note out of the list.
+  The order within a single cell and text-only searches are unchanged.
+- Tell assistants to look in memory before answering a question that may
+  concern something the user saved, to search with the whole question
+  instead of keywords, and to say when memory has no answer.
 
 ## [0.8.0-beta.6] - 2026-12-22
 

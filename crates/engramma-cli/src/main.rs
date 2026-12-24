@@ -1932,14 +1932,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 merged.retain(|(_, h, _)| h.explain.support != Some("weak"));
             }
             if target_cells.len() > 1 {
-                merged.sort_by(|a, b| {
-                    b.1.score
-                        .total_cmp(&a.1.score)
-                        .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
-                        .then_with(|| a.0.cmp(&b.0))
-                        .then_with(|| a.1.note.id.cmp(&b.1.note.id))
-                });
-                merged.truncate(*k);
+                // One embedder serves every cell here, so their cosines compare.
+                engramma_core::search::merge_cells(&mut merged, *k);
             }
 
             let chosen = match mode.as_deref() {

@@ -1457,7 +1457,8 @@ struct SearchParams {
     /// Cell to search. Must be one of the exposed cells; when omitted,
     /// stdio searches all currently readable notes and documents.
     cell: Option<String>,
-    /// Natural-language query. Omit when browsing documents or folders.
+    /// The user's question as a full sentence, not keywords. Omit when browsing
+    /// documents or folders.
     query: Option<String>,
     /// Browse active saved documents without a query or reading their text.
     #[serde(default)]
@@ -1624,6 +1625,13 @@ const CELL_TOOLS: [&str; 6] = [
 #[tool_router(router = tool_router)]
 impl MemoryServer {
     #[tool(name = "memory_search", annotations(read_only_hint = true))]
+    /// Look in the user's own notes and documents. Call this BEFORE answering
+    /// when a question may touch something they saved: people, places, plans,
+    /// things they own, prices, dates, codes, preferences. A short question
+    /// such as "when is the party?" may refer to a saved note. Put the whole
+    /// question in `query` as a sentence, in the user's words: single keywords
+    /// can miss notes written in another language. Results come best first. If none answers, say it is not in memory
+    /// and do not present a merely similar result as the answer.
     /// Search all readable project sources with query, project_cell and the full
     /// project_id alone. For memory_get use the hit cell, document_id and one of
     /// its folder_ids as folder_id with the same project. Never broaden on
@@ -1707,7 +1715,7 @@ impl MemoryServer {
             q.filters.as_of = Some(v.start());
         }
 
-        // One search per cell, then merge by score descending and keep `limit`.
+        // One search per cell, then merge and keep `limit`.
         let mut any_hybrid = false;
         let mut states = HashMap::new();
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
@@ -1741,17 +1749,9 @@ impl MemoryServer {
                 let cite = verified_cite(cell, &hit.note)?;
                 merged.push((cell_name.clone(), hit, cite));
             }
-            if cell_names.len() > 1 {
-                merged.sort_by(|a, b| {
-                    b.1.score
-                        .total_cmp(&a.1.score)
-                        .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
-                        .then_with(|| a.0.cmp(&b.0))
-                        .then_with(|| a.1.note.id.cmp(&b.1.note.id))
-                });
-                merged.truncate(limit);
-            }
         }
+        // One embedder serves every cell here, so their cosines compare.
+        engramma_core::search::merge_cells(&mut merged, limit);
         let visible = self.still_readable(grant.as_ref(), &tickets);
         // A dropped cell could otherwise affect truncation, mode and order.
         if cell_names.iter().any(|name| !visible.contains(name)) {
@@ -3219,7 +3219,13 @@ impl ServerHandler for MemoryServer {
             ))
             .with_instructions(format!(
                 "{}{} access to the engramma memory engine. Exposed cells: {}. \
-             Quarantined notes never appear: they wait for human confirmation.{}",
+             Quarantined notes never appear: they wait for human confirmation.\n\
+             This is the user's own memory, shared by their assistants. Before you answer \
+             a question that may concern them or something they saved, even a short one that \
+             sounds general (a price, a place, a date, a person), call `memory_search` first, \
+             with the whole question as a sentence rather than keywords. \
+             Try other words once if nothing fits. Keep what memory says apart from what you \
+             know yourself, and say so when memory has no answer.{}",
                 if self.tool_router.has_route("memory_write") {"Read and authorised versioned note writes"}else if self.importer.is_some() {"Read and authorised local PDF import"}else{"Read-only"},
                 if self.write.is_some() { " with proposals" } else { "" },
                 self.visible_cells(None).join(", "),
