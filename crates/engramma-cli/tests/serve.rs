@@ -5030,7 +5030,8 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 32] = [
+const ONLY_THE_PERSON: [(&str, &str); 33] = [
+    ("GET", "/api/v1/indexing"),
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/grants/profiles"),
@@ -5201,7 +5202,7 @@ fn person_routes_are_exactly_these() {
         let docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
         assert_eq!(
             matches!(class, Class::Person),
-            write || docs_route || *path == "/api/v1/grants",
+            write || docs_route || matches!(*path, "/api/v1/grants" | "/api/v1/indexing"),
             "{method} {path}: check the person-only routes including the local inspection"
         );
         assert!(path.starts_with("/api/v1/"), "{path}: under the API");

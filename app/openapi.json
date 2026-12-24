@@ -3827,6 +3827,67 @@
         }
       }
     },
+    "/api/v1/indexing": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Local model and current search coverage of the served cells",
+        "operationId": "indexing",
+        "responses": {
+          "200": {
+            "description": "Availability by cell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexingOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unreadable model configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/models": {
       "get": {
         "tags": [
@@ -5065,6 +5126,42 @@
           }
         }
       },
+      "CellIndex": {
+        "type": "object",
+        "required": [
+          "name",
+          "total",
+          "missing",
+          "pending",
+          "active",
+          "failed"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "boolean"
+          },
+          "missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitingContent"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "CiteOut": {
         "type": "object",
         "description": "Structured citation attached to a `passage` search hit.",
@@ -6295,6 +6392,26 @@
               "null"
             ],
             "description": "A weak match should be checked against its source."
+          }
+        }
+      },
+      "IndexingOut": {
+        "type": "object",
+        "required": [
+          "cells"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CellIndex"
+            }
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -8504,6 +8621,21 @@
             "type": "integer",
             "format": "int64",
             "description": "The version: from 1, one more per change."
+          }
+        }
+      },
+      "WaitingContent": {
+        "type": "object",
+        "required": [
+          "title",
+          "modified"
+        ],
+        "properties": {
+          "modified": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

@@ -749,34 +749,29 @@ async fn search(
 
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
         let mut calibrated = std::collections::HashSet::new();
+        let configured = state_bg.embed.configured()?;
+        let semantic = if let Some(id) = &configured {
+            state_bg
+                .embed
+                .for_search()
+                .filter(|e| e.model_id() == id)
+                .map(engramma_core::Semantic::new)
+        } else {
+            None
+        };
         for (cell_name, cell) in &target_cells {
             q.graph_hops = u8::from(cell.kind().map_err(ApiError::from)? == CellKind::Memory);
-            let ready = cell
-                .models()
-                .map_err(ApiError::from)?
-                .into_iter()
-                .find(|m| m.state == engramma_core::ModelState::Ready);
-            let semantic = ready
-                .and_then(|m| {
-                    state_bg
-                        .embed
-                        .for_search()
-                        .filter(|model| model.model_id() == m.model)
-                })
-                .map(engramma_core::search::Semantic::new);
-            let cell_hits = match semantic {
-                None => cell.search(&q)?,
-                Some(sem) => match cell.search_semantic(&q, &sem) {
-                    Ok(outcome) => {
-                        if sem.embedder.model_id() == relevance::MODEL {
-                            calibrated.insert(cell_name.as_str());
-                        }
-                        outcome.hits
+            let cell_hits = match &semantic {
+                Some(sem) => {
+                    if sem.embedder.model_id() == relevance::MODEL {
+                        calibrated.insert(cell_name.as_str());
                     }
-                    // Model inference can fail independently of the text index.
-                    Err(engramma_core::SearchError::Invalid(_)) => cell.search(&q)?,
-                    Err(error) => return Err(error.into()),
-                },
+                    cell.search_indexed(&q, sem)?.hits
+                }
+                None if configured.is_some() => {
+                    return Err(ApiError::bad_request("Configured search model unavailable"));
+                }
+                None => cell.search(&q)?,
             };
             for hit in cell_hits {
                 // A document header contains administrative text ("Passages: 1").
@@ -876,6 +871,11 @@ async fn search(
                     .cmp(&b.secondary.is_some())
                     .then_with(|| cb.partial_cmp(ca).unwrap_or(std::cmp::Ordering::Equal))
             });
+        }
+        if state_bg.embed.configured()? != configured {
+            return Err(ApiError::bad_request(
+                "Search model changed. Please search again.",
+            ));
         }
         Ok(ranked.into_iter().take(limit).map(|(_, out)| out).collect())
     })

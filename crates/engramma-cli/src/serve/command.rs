@@ -123,6 +123,7 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
     // Catch up any notes still missing vectors in the background, after the
     // port is open and `serve.json` is on disk.
     state.embed.schedule_startup();
+    state.embed.watch();
     let served = axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown)
         .await;

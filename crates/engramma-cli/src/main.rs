@@ -3030,13 +3030,15 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
             let grants = grantscli::open_root_grants(&r, &key)?;
             let judge = grants.handle.as_judge();
             let cells = engramma_core::RootCells::new(&r, judge);
-            let kind = if *documents {
-                cells.create_documents(&path, name, USER_AT_CLI)?;
-                engramma_core::CellKind::Documents
+            let created = if *documents {
+                cells.create_documents(&path, name, USER_AT_CLI)?
             } else {
-                cells.create(&path, name, USER_AT_CLI)?;
-                engramma_core::CellKind::Memory
+                cells.create(&path, name, USER_AT_CLI)?
             };
+            let kind = created.kind()?;
+            if let Some(spec) = embedding::local_spec(&r) {
+                embedding::align(&created, &spec)?;
+            }
             if cli.json {
                 print_json(&serde_json::json!({
                     "ok": name,
@@ -3762,7 +3764,7 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
     }
 }
 
-/// Set the cell's embedding model to `id` — the operation of
+/// Set the archive embedding model to `id` — the operation of
 /// `engramma model use`, shared with `setup`. Back comes the model id and
 /// the configuration file, for the words of the command.
 pub(crate) fn use_model(cli: &Cli, cell: &Cell, id: &str) -> Result<(String, PathBuf), CliError> {
@@ -3802,8 +3804,20 @@ fn use_model_at(root: &Path, cell: &Cell, id: &str) -> Result<(String, PathBuf),
         serde_json::to_value(&cfg).unwrap_or_default(),
     )
     .map_err(|e| CliError::usage(format!("{shown} is not a configuration: {e}")))?;
-    cell.add_model(&spec.model_id(), spec.dim)?;
+    // Check access to existing cells before replacing the shared selection.
+    let mut others = Vec::new();
+    for name in embedding::archive_names(root) {
+        if name != cell.cell_name() {
+            others.push(open_cell_armed(
+                &root.join("cells").join(format!("{name}.sqlite")),
+            )?);
+        }
+    }
     doc.write()?;
+    embedding::align(cell, &spec)?;
+    for other in others {
+        embedding::align(&other, &spec)?;
+    }
     Ok((spec.model_id(), cfg_path))
 }
 

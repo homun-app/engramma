@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import Indexing from './components/six/Indexing.svelte';
   import Badge from './components/Badge.svelte';
   import Expired from './components/Expired.svelte';
   import Icon from './components/Icon.svelte';
@@ -284,6 +285,7 @@
         {/if}
         {#if id !== 'home'}<span>›</span><strong>{id==='search' && router.query.q ? docsOf+' «'+router.query.q+'»' : opened.name || docsOf}</strong>{/if}
         {/if}
+        {#if id==='home'||id==='search'}<Indexing />{/if}
         {#if id === 'home'}<small>{t('six.graphHint')}</small>{:else if id === 'search' && route.query.q}<small>{t('six.searchHint')}</small>{/if}
       </div>
     {/if}
@@ -524,6 +526,8 @@
   .trail{height:var(--trail);background:var(--surface);border-bottom:1px solid var(--line);padding:0 24px;color:var(--muted);font-size:13px;gap:9px;box-sizing:border-box}
   .trail a{border-radius:14px;padding:3px 10px;text-decoration:none;background:var(--accent-soft);font-weight:600;color:var(--link)}
   .trail small{margin-left:auto;font-size:12px}
+  .trail:has(:global(.indicator)) small{display:none}
+  @media(max-width:720px){.trail:has(:global(.indicator))>span,.trail:has(:global(.indicator))>strong{display:none}}
   .main{display:flex;flex-direction:column;gap:16px;box-sizing:border-box;max-width:1180px;padding:30px 4vw;margin:auto;min-width:0;outline:none}
   .main.wide{max-width:none;padding:0;gap:0}
   .main :global(h1){margin:0;font-size:27px;font-weight:650;letter-spacing:-.7px}

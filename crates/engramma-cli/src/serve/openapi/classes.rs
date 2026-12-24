@@ -150,6 +150,7 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (Method::GET, "/api/v1/reviewers", Class::PersonOrTool),
     (Method::POST, "/api/v1/ocr", Class::Person),
     (Method::GET, "/api/v1/ocr/assets/{file}", Class::Person),
+    (Method::GET, "/api/v1/indexing", Class::Person),
     (Method::GET, "/api/v1/models", Class::PersonOrTool),
     (Method::GET, "/api/v1/updates", Class::PersonOrTool),
     (

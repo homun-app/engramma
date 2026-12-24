@@ -18,9 +18,11 @@ pub mod ops;
 // notes)
 pub(crate) mod overview;
 pub mod policy;
+pub(crate) mod progress;
 pub mod proposals;
 pub mod schema;
 pub mod vectors;
+pub use progress::IndexProgress;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -921,6 +923,7 @@ pub(crate) struct Inner {
     pub(crate) signer_gate: Option<SignerGate>,
     /// Lazily built on the first semantic search (opening a cell stays ≤ 50 ms).
     pub(crate) index: Option<IndexState>,
+    pub(crate) progress: Option<progress::Cached>,
     /// Lazily built on the first graph walk (same reason).
     pub(crate) graph: Option<GraphState>,
     /// Own writes since the graph index was last used.
@@ -1116,6 +1119,7 @@ fn rebuild_chunks(
     }
     if done > 0 {
         inner.index = None;
+        inner.progress = None;
         inner.graph = None;
         inner.graph_dirt = GraphDirt::default();
         inner.lang_hist = None;
@@ -1502,6 +1506,7 @@ impl Cell {
         // query embeddings of a cell whose files are about to be unlinked,
         // and the pending-scrub bookkeeping (those WAL frames go too)
         inner.index = None;
+        inner.progress = None;
         inner.graph = None;
         inner.graph_dirt = GraphDirt::default();
         inner.lang_hist = None;
@@ -1566,6 +1571,7 @@ impl Cell {
                 signer: None,
                 signer_gate: None,
                 index: None,
+                progress: None,
                 graph: None,
                 graph_dirt: GraphDirt::default(),
                 lang_hist: None,

@@ -689,6 +689,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local model and current search coverage of the served cells */
+        get: operations["indexing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/models": {
         parameters: {
             query?: never;
@@ -1121,6 +1138,14 @@ export interface components {
             cell: string;
             limits: string[];
             registry: string[];
+        };
+        CellIndex: {
+            active: boolean;
+            failed: boolean;
+            missing: number;
+            name: string;
+            pending: components["schemas"]["WaitingContent"][];
+            total: number;
         };
         /** @description Structured citation attached to a `passage` search hit. */
         CiteOut: {
@@ -1575,6 +1600,10 @@ export interface components {
             signals?: string[];
             /** @description A weak match should be checked against its source. */
             weak?: boolean | null;
+        };
+        IndexingOut: {
+            cells: components["schemas"]["CellIndex"][];
+            model?: string | null;
         };
         Inspection: {
             agents: components["schemas"]["AgentAccess"][];
@@ -2422,6 +2451,10 @@ export interface components {
              * @description The version: from 1, one more per change.
              */
             version: number;
+        };
+        WaitingContent: {
+            modified: boolean;
+            title: string;
         };
         /**
          * @description Who may propose: `off`, no proposal enters; `propose`, every proposal
@@ -5290,6 +5323,62 @@ export interface operations {
             };
             /** @description No such concession. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    indexing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Availability by cell */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingOut"];
+                };
+            };
+            /** @description Unreadable model configuration */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

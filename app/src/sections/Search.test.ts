@@ -74,6 +74,20 @@ describe('the Search', () => {
     router.go('/');
   });
 
+  it('shows incomplete search and identifies excluded content', async () => {
+    comeIn();
+    stubServer(memory({}, [paths.indexing, { model:'granite@1', cells:[{
+      name:'contratti', total:2, missing:1, active:false, failed:false,
+      pending:[{title:'Polizza.pdf',modified:true}]
+    }] }]));
+    router.go('/search?q=garage');
+    render(App);
+    expect(await screen.findByText('Partial search')).toBeTruthy();
+    expect(screen.getByRole('button',{name:/Indexing.*50%/})).toBeTruthy();
+    expect(screen.getByText('Polizza.pdf')).toBeTruthy();
+    expect(screen.getByText(/Changed, awaiting update/)).toBeTruthy();
+  });
+
   it('search_at_marks_superseded', async () => {
     comeIn();
     stubServer(memory());

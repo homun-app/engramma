@@ -54,6 +54,7 @@ enum EmbedderSlot {
 /// The mutex is never held across model loading, SQLite/embedding work,
 /// stderr logging, or dropping the model weights.
 struct WorkerState {
+    rescan: bool,
     running: bool,
     again: bool,
     slot: EmbedderSlot,
@@ -64,6 +65,8 @@ struct WorkerState {
     release_timer: Option<tokio::task::AbortHandle>,
     /// Additional cells (such as documents cells) with writes to embed.
     extra_cells: HashMap<String, Cell>,
+    failures: std::collections::HashSet<String>,
+    active: Option<String>,
 }
 
 /// What `<root>/config.json` says about the embedder before any weights are
@@ -109,6 +112,7 @@ impl BackgroundEmbed {
             idle_timeout: IDLE_RELEASE_TIMEOUT,
             loading: Mutex::new(()),
             state: Mutex::new(WorkerState {
+                rescan: false,
                 running: false,
                 again: false,
                 slot: EmbedderSlot::Unloaded,
@@ -116,6 +120,8 @@ impl BackgroundEmbed {
                 generation: 0,
                 release_timer: None,
                 extra_cells: HashMap::new(),
+                failures: Default::default(),
+                active: None,
             }),
             #[cfg(test)]
             loader: None,
@@ -144,6 +150,7 @@ impl BackgroundEmbed {
             idle_timeout,
             loading: Mutex::new(()),
             state: Mutex::new(WorkerState {
+                rescan: false,
                 running: false,
                 again: false,
                 slot: EmbedderSlot::Unloaded,
@@ -151,6 +158,8 @@ impl BackgroundEmbed {
                 generation: 0,
                 release_timer: None,
                 extra_cells: HashMap::new(),
+                failures: Default::default(),
+                active: None,
             }),
             loader: Some(loader),
         })
@@ -175,8 +184,35 @@ impl BackgroundEmbed {
             }
             std::mem::replace(&mut guard.slot, EmbedderSlot::Loaded(model))
         };
-        self.schedule();
+        // Force a fresh inventory even if a previous pass is still running.
+        self.lock_state().rescan = true;
+        self.schedule_startup();
         drop(previous);
+    }
+
+    pub(super) fn status(&self, name: &str) -> (bool, bool) {
+        let g = self.lock_state();
+        (
+            g.active.as_deref() == Some(name),
+            g.failures.contains(name) || matches!(g.slot, EmbedderSlot::Disabled),
+        )
+    }
+
+    /// The archive config, not an individual cell, determines the search mode.
+    pub(super) fn configured(&self) -> Result<Option<String>, super::ApiError> {
+        match self.startup_config_model() {
+            StartupConfig::Known(id) => Ok(Some(id)),
+            StartupConfig::None => Ok(None),
+            StartupConfig::Unknown => {
+                #[cfg(test)]
+                if self.loader.is_some() {
+                    return Ok(target_model(&self.cell)?.map(|m| m.model));
+                }
+                Err(super::ApiError::bad_request(
+                    "Embedding configuration unavailable",
+                ))
+            }
+        }
     }
 
     /// Schedule a background embedding pass after a write.
@@ -197,6 +233,52 @@ impl BackgroundEmbed {
             guard.extra_cells.insert(name, cell);
         }
         self.enqueue(false);
+    }
+
+    /// Pick up cells and imports created outside this process. Poll file
+    /// stamps only. A matching stamp never opens a cell or loads weights.
+    pub(super) fn watch(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut last = None;
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let Some(worker) = weak.upgrade() else { break };
+                let result = tokio::task::spawn_blocking(move || {
+                    let spec = crate::embedding::local_spec(&worker.root)?;
+                    let mut stamp = Vec::new();
+                    for name in crate::embedding::archive_names(&worker.root) {
+                        let file = worker.root.join("cells").join(format!("{name}.sqlite"));
+                        let wal = file.with_extension("sqlite-wal");
+                        let modified = |p: &std::path::Path| {
+                            std::fs::metadata(p)
+                                .ok()
+                                .filter(|m| m.len() > 0)
+                                .and_then(|m| m.modified().ok())
+                        };
+                        stamp.push((name, modified(&file), modified(&wal)));
+                    }
+                    let signature = (spec.model_id(), stamp);
+                    if last.as_ref() != Some(&signature) {
+                        let _load = worker.loading.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut g = worker.lock_state();
+                        if matches!(&g.slot,EmbedderSlot::Loaded(m) if m.model_id()!=signature.0)
+                            || matches!(g.slot, EmbedderSlot::Disabled)
+                        {
+                            g.slot = EmbedderSlot::Unloaded;
+                        }
+                        if g.running {
+                            return last;
+                        }
+                        drop(g);
+                        worker.schedule_startup();
+                    }
+                    Some(signature)
+                })
+                .await;
+                last = result.unwrap_or_default();
+            }
+        });
     }
 
     /// Schedule the startup catch-up check in the background.
@@ -329,7 +411,8 @@ impl BackgroundEmbed {
         let panic_guard = ResetOnPanic(self);
 
         loop {
-            if check_pending_first {
+            let rescan = std::mem::take(&mut self.lock_state().rescan);
+            if rescan || check_pending_first {
                 check_pending_first = false;
                 if !self.has_startup_work() {
                     if self.finish_or_continue() {
@@ -367,8 +450,22 @@ impl BackgroundEmbed {
             StartupConfig::Known(id) => Some(id),
             StartupConfig::Unknown => None,
         };
+        let local = crate::embedding::local_spec(&self.root);
         let mut any_work = self.cell_has_pending_work(&self.cell, configured_model.as_deref());
-        for doc_name in crate::connect::document_cells(&self.root) {
+        let names = if local.is_some() {
+            crate::embedding::archive_names(&self.root)
+        } else {
+            crate::connect::document_cells(&self.root)
+        };
+        if local.is_some() {
+            self.lock_state()
+                .extra_cells
+                .retain(|name, _| names.binary_search(name).is_ok());
+        }
+        for doc_name in names {
+            if doc_name == self.cell.cell_name() {
+                continue;
+            }
             let path = self.root.join("cells").join(format!("{doc_name}.sqlite"));
             let Ok(ro) = Cell::open_as_is(&path) else {
                 continue;
@@ -385,6 +482,16 @@ impl BackgroundEmbed {
     }
 
     fn cell_has_pending_work(&self, cell: &Cell, configured_model: Option<&str>) -> bool {
+        if let Some(spec) = crate::embedding::local_spec(&self.root)
+            && configured_model == Some(spec.model_id().as_str())
+            && target_model(cell).is_ok_and(|m| {
+                m.is_none_or(|row| {
+                    row.model != spec.model_id() || row.state == engramma_core::ModelState::Building
+                })
+            })
+        {
+            return true;
+        }
         let target = match target_model(cell) {
             Ok(Some(t)) => t,
             Ok(None) => return false,
@@ -413,13 +520,7 @@ impl BackgroundEmbed {
             return StartupConfig::Unknown;
         }
         match engramma_embed::config::load_config(&self.root) {
-            Ok(None) => {
-                let mut guard = self.lock_state();
-                if matches!(guard.slot, EmbedderSlot::Unloaded) {
-                    guard.slot = EmbedderSlot::Disabled;
-                }
-                StartupConfig::None
-            }
+            Ok(None) => StartupConfig::None,
             Ok(Some(cfg)) => match cfg.kind.as_str() {
                 "http" => StartupConfig::Known(format!("http:{}", cfg.model)),
                 "ollama" => StartupConfig::Known(format!("ollama:{}", cfg.model)),
@@ -521,7 +622,8 @@ impl BackgroundEmbed {
             let guard = self.lock_state();
             guard.extra_cells.values().cloned().collect()
         };
-        let primary_needs = !matches!(target_model(&self.cell), Ok(None));
+        let local = crate::embedding::local_spec(&self.root);
+        let primary_needs = local.is_some() || !matches!(target_model(&self.cell), Ok(None));
         let extra_needs = extras.iter().any(|cell| {
             !matches!(target_model(cell), Ok(None))
                 || (cell.kind().ok() == Some(CellKind::Documents)
@@ -533,11 +635,28 @@ impl BackgroundEmbed {
         let Some(embedder) = self.get_or_load() else {
             return false;
         };
+        if local
+            .as_ref()
+            .is_some_and(|s| s.model_id() != embedder.model_id())
+        {
+            return false;
+        }
         let mut more_remaining = false;
         for (cell, allow_auto_register) in
             std::iter::once((&self.cell, false)).chain(extras.iter().map(|c| (c, true)))
         {
-            if allow_auto_register
+            let name = cell.cell_name();
+            if let Some(spec) = &local {
+                if crate::embedding::local_spec(&self.root)
+                    .is_none_or(|current| current.model_id() != spec.model_id())
+                {
+                    break;
+                }
+                if crate::embedding::align(cell, spec).is_err() {
+                    self.lock_state().failures.insert(name);
+                    continue;
+                }
+            } else if allow_auto_register
                 && cell.kind().ok() == Some(CellKind::Documents)
                 && cell.models().is_ok_and(|m| m.is_empty())
                 && let Err(e) = cell.add_model(embedder.model_id(), embedder.dim())
@@ -545,7 +664,18 @@ impl BackgroundEmbed {
                 eprintln!("engramma serve: register model on documents cell: {e}");
                 continue;
             }
-            match embed_pending_if_target(cell, Some(embedder.as_ref()), WRITE_EMBED_BATCH) {
+            self.lock_state().active = Some(name.clone());
+            let pass = embed_pending_if_target(cell, Some(embedder.as_ref()), WRITE_EMBED_BATCH);
+            {
+                let mut g = self.lock_state();
+                g.active = None;
+                if pass.is_err() {
+                    g.failures.insert(name);
+                } else {
+                    g.failures.remove(&name);
+                }
+            }
+            match pass {
                 Ok(Some(report)) if report.remaining > 0 && report.done > 0 => {
                     more_remaining = true;
                 }

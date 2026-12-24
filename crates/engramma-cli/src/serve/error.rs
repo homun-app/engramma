@@ -742,7 +742,7 @@ mod tests {
         );
         // Includes four additional owner operations with 401, 403, 400 and 500, plus 404 for audit.
         assert_eq!(
-            refusals, 236,
+            refusals, 240,
             "every refusal the annotations declare — to recount: the 4xx and \
              5xx `(status = …)` of the seven files of routes"
         );

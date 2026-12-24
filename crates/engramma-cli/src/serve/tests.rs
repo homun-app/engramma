@@ -3566,7 +3566,7 @@ async fn app_note_requires_person_and_preserves_authorship() {
 }
 
 #[tokio::test]
-async fn app_hybrid_search_uses_ready_vectors_and_falls_back_per_cell() {
+async fn app_search_never_falls_back_to_unindexed_text() {
     for case in ["matching", "mismatch", "unavailable"] {
         let (index, _) = FakeServeEmbedder::new("index@1");
         let (query, calls) = match case {
@@ -3580,11 +3580,19 @@ async fn app_hybrid_search_uses_ready_vectors_and_falls_back_per_cell() {
         server.cell().add_model("index@1", 8).unwrap(/* t */);
         server.cell().embed_pending(index.as_ref(), 32).unwrap(/* t */);
         let client = Client::enter(server.clone()).await;
+        let pending = put(&server, &note("parcheggio in attesa", &[]));
+        let status = client.read("/api/v1/indexing").await.json();
+        assert_eq!(status["cells"][0]["missing"], 1, "{status}");
+        if case != "matching" {
+            let failed = client.read(&format!("{API}/search?q=veterinario")).await;
+            assert_eq!(failed.status, StatusCode::BAD_REQUEST);
+            continue;
+        }
         let found = client
             .read(&format!("{API}/search?q=animaldoctor"))
             .await
             .json();
-        if case == "matching" {
+        {
             assert_eq!(found["hits"][0]["note"]["id"], id.to_string(), "{found}");
             assert!(
                 found["hits"][0]["signals"]
@@ -3593,13 +3601,18 @@ async fn app_hybrid_search_uses_ready_vectors_and_falls_back_per_cell() {
                     .iter()
                     .any(|s| s == "vector")
             );
-        } else {
-            assert_eq!(found["hits"], serde_json::json!([]));
         }
         let literal = client
             .read(&format!("{API}/search?q=veterinario"))
             .await
             .json();
+        let partial = client
+            .read(&format!("{API}/search?q=parcheggio"))
+            .await
+            .json();
+        assert!(
+            partial["hits"].as_array().unwrap(/* t */).iter().all(|h|h["note"]["id"]!=pending.to_string())
+        );
         assert_eq!(literal["hits"][0]["signals"][0], "text");
         assert_eq!(
             literal["hits"][0]["note"]["id"],
@@ -3609,6 +3622,42 @@ async fn app_hybrid_search_uses_ready_vectors_and_falls_back_per_cell() {
         assert_eq!(
             calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
             case != "mismatch"
+        );
+    }
+}
+
+#[tokio::test]
+async fn incomplete_document_is_one_excluded_source_across_all_branches() {
+    let (model, _) = FakeServeEmbedder::new("index@1");
+    let (loader, _) = counting_loader(model.clone());
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("index@1",8).unwrap(/* t */);
+    let docs = create_docs_cell_in(&server.state.root, "contratti");
+    seed_html_document(
+        &server.state.root,
+        &docs,
+        "Garage.html",
+        b"<html>Garage</html>",
+        "Garage parking",
+        "Garage receipts",
+    );
+    let client = Client::enter(server.clone()).await;
+    for step in 0..3 {
+        if step == 1 {
+            docs.add_model("index@1",8).unwrap(/* t */);
+            docs.embed_pending(model.as_ref(),2).unwrap(/* t */);
+        } else if step == 2 {
+            docs.embed_pending(model.as_ref(),10).unwrap(/* t */);
+        }
+        let status = client.read("/api/v1/indexing").await.json();
+        let row = &status["cells"][1];
+        assert_eq!(row["total"], 1, "{status}");
+        assert_eq!(row["missing"], if step < 2 { 1 } else { 0 }, "{status}");
+        let result = client.read(&format!("{API}/search?q=garage")).await.json();
+        assert_eq!(
+            result["hits"].as_array().unwrap(/* t */).is_empty(),
+            step < 2,
+            "{result}"
         );
     }
 }

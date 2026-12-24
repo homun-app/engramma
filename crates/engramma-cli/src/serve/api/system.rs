@@ -76,6 +76,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(assistants))
         .routes(routes!(reviewers))
         .routes(routes!(models))
+        .routes(routes!(indexing))
         .routes(routes!(select_model))
         .routes(routes!(pull_model))
         .routes(routes!(verify_cell))
@@ -466,6 +467,74 @@ fn reviewers_of(root: &Path) -> Result<ReviewersOut, ApiError> {
 // ---------------------------------------------------------------------------
 // the models
 // ---------------------------------------------------------------------------
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct WaitingContent {
+    title: String,
+    modified: bool,
+}
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CellIndex {
+    name: String,
+    total: usize,
+    missing: usize,
+    pending: Vec<WaitingContent>,
+    active: bool,
+    failed: bool,
+}
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct IndexingOut {
+    model: Option<String>,
+    cells: Vec<CellIndex>,
+}
+
+/// Only the person's served cells. Never expose a different memory or a
+/// quarantined title. The summary and search share the same freshness check.
+#[utoipa::path(get,path="/api/v1/indexing",operation_id="indexing",
+    summary="Local model and current search coverage of the served cells",
+    responses((status=OK,body=IndexingOut,description="Availability by cell"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=FOREIGN_HOST,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Unreadable model configuration",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn indexing(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+) -> Result<Response, ApiError> {
+    let out = blocking(move || {
+        let model = state.embed.configured()?;
+        let mut cells = Vec::new();
+        if let Some(id) = &model {
+            let mut names = state.documents_cells();
+            names.retain(|n| n != &state.cell_name);
+            names.insert(0, state.cell_name.clone());
+            for name in names {
+                let cell = state.open_served_cell(&name)?;
+                let progress = cell.index_progress(id)?;
+                let (active, failed) = state.embed.status(&name);
+                let pending = progress
+                    .pending
+                    .iter()
+                    .map(|(title, modified)| WaitingContent {
+                        title: title.chars().take(180).collect(),
+                        modified: *modified,
+                    })
+                    .collect();
+                cells.push(CellIndex {
+                    name,
+                    total: progress.total,
+                    missing: progress.pending.len(),
+                    pending,
+                    active,
+                    failed,
+                });
+            }
+        }
+        Ok::<_, ApiError>(IndexingOut { model, cells })
+    })
+    .await?;
+    ok(&out)
+}
 
 /// What `GET /models` answers.
 #[derive(serde::Serialize, utoipa::ToSchema)]

@@ -47,6 +47,7 @@
   import MemoryMap from '../components/Map.svelte';
   import NoteGraph from '../components/NoteGraph.svelte';
   import NoteCard from '../components/NoteCard.svelte';
+  import { indexing } from '../indexing.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import Timeline from '../components/Timeline.svelte';
   import Failed from '../components/Failed.svelte';
@@ -301,6 +302,7 @@
   }
 
   function ask(question: string, day: Date | null): Promise<void> {
+    indexing.refresh?.();
     return load(
       requests.begin('question'),
       (signal) =>
@@ -382,7 +384,13 @@
     const day = at;
     const island = opened;
     if (entity !== undefined) return lookAround(entity, steps);
-    if (question !== undefined) return ask(question, day);
+    if (question !== undefined) {
+      // Re-read this question when coverage changes, never on a stable poll.
+      void indexing.missing;
+      void indexing.model;
+      void indexing.failed;
+      return ask(question, day);
+    }
     if (island) return open(island);
     return seeIslands();
   }
@@ -573,6 +581,11 @@
   {/if}
 </nav>
 
+{#if way === 'question' && indexing.partial}
+  <div class="partial"><b>{t('index.incomplete')}</b>
+    <button onclick={()=>indexing.open?.()}>{indexing.failed?t('index.check'):tCount(indexing.missing,'index.see')} →</button>
+  </div>
+{/if}
 <Failed title={t('search.failed.title')} message={map.failed} again={map.again} onGone={() => title?.focus()} />
 
 <!-- the map's alert takes the place of the stage -->
@@ -643,7 +656,7 @@
             onFocus={focusOn}
           />
         {:else if map.answered && passageGroups.length === 0}
-          <p class="nothing">{way === 'question' && hiddenCount ? t('search.uncertain') : t('search.nothing')}</p>
+          <p class="nothing">{way === 'question' && indexing.partial ? t('index.partial') : way === 'question' && hiddenCount ? t('search.uncertain') : t('search.nothing')}</p>
         {/if}
         {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && passageGroups.length === 0 && list.failed === null && settled}
           <p class="nothing under">{t('search.nothing')}</p>
@@ -657,6 +670,8 @@
 {/if}
 
 <style>
+  .partial{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;background:var(--panel);padding:9px 14px;color:var(--warn);font-size:13px}
+  .partial button{cursor:pointer;background:transparent;border:0;color:var(--link);font:inherit;font-weight:600}
   .why-match{grid-column:2/-1;color:var(--muted);font-size:12px;margin:6px;line-height:1.55}
   .why-match strong{color:var(--ink)}
   .why-match span{display:block;color:var(--warn)}
