@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Local app
 
+- Show the results closest to the best match first when search uses the
+  built-in Granite 97M model. A result also found by its text may be
+  further away. The test only compares scores, so it treats every language
+  the same and can show related content that does not hold the answer.
+  Other candidates stay available under "Show other results". Command-line,
+  MCP and Node searches are unchanged.
 - Keep search at hand, open numbered results from the graph and follow a
   citation to the saved passage or the full document. The complete graph
   and the activity summary remain available.

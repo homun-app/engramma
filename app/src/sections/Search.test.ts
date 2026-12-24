@@ -1043,9 +1043,9 @@ describe('the Search', () => {
   });
 });
 
-it('keeps uncertain hits off the map and list until requested', async () => {
+it('keeps related hits off the map and list until requested', async () => {
   comeIn();
-  const hit = { ...BIG.search.hits[0]!, secondary: 'uncertain' as const };
+  const hit = { ...BIG.search.hits[0]!, secondary: 'related' as const };
   stubServer(memory({ search: { query: 'green tea', hits: [hit] } }));
   render(Search, { query: { q: 'green tea' } });
   expect(await screen.findByText('No clear match found.')).toBeTruthy();

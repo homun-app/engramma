@@ -819,47 +819,17 @@ async fn search(
             .filter_map(|(_, h, _)| h.explain.cosine)
             .max_by(f64::total_cmp)
             .filter(|_| !calibrated.is_empty());
-        // A group of near-duplicate vectors can outrank the sole literal
-        // match. Preserve cross-language paraphrases when text is absent.
-        let corroborated = best.is_some_and(|peak| {
-            merged.iter().any(|(_, h, _)| {
-                h.explain.bm25_rank.is_some()
-                    && h.explain
-                        .cosine
-                        .is_some_and(|c| relevance::in_window(c, peak))
-            })
-        });
         let mut ranked: Vec<_> = merged
             .into_iter()
             .map(|(cell_name, hit, cite)| {
                 let cosine = hit.explain.cosine;
-                let lexical = hit.explain.bm25_rank.is_some();
+                let text_rank = hit.explain.bm25_rank;
                 let mut out = HitOut::from_hit(&hit, cell_name, cite);
                 if let Some(best) = best
                     && calibrated.contains(out.cell.as_str())
+                    && !relevance::is_primary(cosine, best, text_rank)
                 {
-                    // A lexical candidate outside the vector shortlist has no
-                    // cosine. Check the answer cues without inventing a distance.
-                    out.secondary = if cosine
-                        .is_some_and(|score| !relevance::in_window(score, best))
-                    {
-                        Some("related")
-                    } else {
-                        let body = hit
-                            .note
-                            .body
-                            .split_once("\n## Relations")
-                            .map_or(hit.note.body.as_str(), |(text, _)| text);
-                        let content = format!(
-                            "{}\n{}",
-                            hit.note.title.as_deref().unwrap_or_default(),
-                            body
-                        );
-                        let supported =
-                            relevance::supported(&q.text, &content, cosine, lexical, corroborated);
-                        (!supported || relevance::trailing(cosine, best, lexical))
-                            .then_some("uncertain")
-                    };
+                    out.secondary = Some("related");
                 }
                 (cosine, out)
             })

@@ -767,8 +767,8 @@ pub(super) struct CiteOut {
 /// structured and human-readable citation.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct HitOut {
-    /// Hidden by default in the app. "related" is outside the global
-    /// similarity window, "uncertain" lacks evidence for this question.
+    /// Hidden by default in the app: "related" is too far from the best
+    /// result of this search.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secondary: Option<&'static str>,
     /// Candidate lists contributing to this result: text, vector, graph.

@@ -6377,7 +6377,7 @@
               "string",
               "null"
             ],
-            "description": "Hidden by default in the app. \"related\" is outside the global\nsimilarity window, \"uncertain\" lacks evidence for this question."
+            "description": "Hidden by default in the app: \"related\" is too far from the best\nresult of this search."
           },
           "signals": {
             "type": "array",

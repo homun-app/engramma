@@ -1592,8 +1592,8 @@ export interface components {
              */
             score: number;
             /**
-             * @description Hidden by default in the app. "related" is outside the global
-             *     similarity window, "uncertain" lacks evidence for this question.
+             * @description Hidden by default in the app: "related" is too far from the best
+             *     result of this search.
              */
             secondary?: string | null;
             /** @description Candidate lists contributing to this result: text, vector, graph. */
