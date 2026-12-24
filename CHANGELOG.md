@@ -21,6 +21,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Creating a note requires the person session and uses the active memory.
 - Group pending work, assistant access, cell and model status, and
   preferences under Management. Existing grant and review rules still apply.
+- Download a pinned built-in model from Health after confirmation. Its
+  files are verified before use. Select it to index the archive in the
+  running app, new cells included.
+- Show how much of each cell is indexed. With a local model selected, the
+  app only returns notes that are up to date and documents whose passages
+  are all ready, and says when a search is partial.
+- Check a cell's integrity and vector coverage from Health, without repair.
+- Limit an assistant's permissions to 24 hours or 7 days. The previous
+  permissions do not resume at expiry.
+- Connect an assistant to a cell separately from its permissions.
+  Disconnecting revokes its permissions and removes the local connection.
+- Say why a result was found and flag weak evidence. Reduce the graph's
+  motion in Preferences.
 
 ## [0.8.0-beta.6] - 2026-12-22
 
