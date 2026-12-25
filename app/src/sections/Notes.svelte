@@ -41,6 +41,9 @@
       this page (`Requests`), and a newer one supersedes the older. -->
 
 <script lang="ts">
+  import Orbit from '../components/six/Orbit.svelte';
+  import { notePoint } from '../lib/scene';
+  import { session } from '../session.svelte';
   import { onDestroy, onMount } from 'svelte';
   import Failed from '../components/Failed.svelte';
   import NoteCard from '../components/NoteCard.svelte';
@@ -272,6 +275,8 @@
   });
 </script>
 
+<div class="six-split collection">
+  <div class="shelf">
 <h1 tabindex="-1" bind:this={title}>{t('nav.notes')}</h1>
 
 <SearchBox onAsk={(question) => router.go(question ? address('/search', { q: question }) : '/search')} />
@@ -369,6 +374,12 @@
     {/if}
   </div>
 {/if}
+
+  </div>
+  <div class="orbit-box">
+    <Orbit label={session.capabilities?.cell ?? t('nav.notes')} kind={t('six.active')} points={read.failed?[]:notes.map(notePoint)}/>
+  </div>
+</div>
 
 <style>
   .unlisted span {

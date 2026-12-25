@@ -3,7 +3,7 @@
   "info": {
     "title": "Engramma — the local API of the app",
     "description": "The local JSON API of `engramma serve`, for the app. It listens on the loopback only — `http://127.0.0.1:<port>`, or `http://[::1]:<port>` — and this document is served from there: nothing leaves the computer.\n\n**The way in.** `engramma app` prints an entry URL, `GET /enter?token=<64 hex characters>`, good ONCE: opened, it becomes the session cookie `engramma_app_<port>` (HttpOnly, SameSite=Strict) and the browser is sent on to a clean address. `POST /mint`, with the `mint_secret` of `serve.json` as the bearer, hands `engramma app` a fresh one. Without the cookie every `/api/…` request is 401 `UNAUTHORIZED`, an unknown path included: nobody hears of this memory before being in.\n\n**A write** — anything but `GET`, `HEAD` and `OPTIONS` — carries three things, or it is 403 `FORBIDDEN`: the request's own `Origin` (`http://` and the very `Host` it was sent to), the `csrf` of `GET /api/v1/session` repeated in the header `X-Engramma-CSRF`, and `Content-Type: application/json`. Every body refuses a key that is not one of its own: 400 `BAD_REQUEST`, and nothing is read or written. A `Host` that is not this server's own loopback address is 403 on every route, a read included. A route that exists, called with a method it does not take, is 405 with the code `NOT_FOUND`.\n\n**One shape for every error:** `{\"error\":{\"code\":<CODE>,\"message\":<English>}}`. The codes: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `ENGINE` (the server could not answer) — and the engine's own on the writes: `NOTE_PURGED`, `STALE_TARGET`, `PROPOSAL_REJECTED`, `NOT_GRANTED`. The message says what, in English.\n\n**Who a route is for** is the tag of its operation. `person`: only the person — deciding a proposal, restoring a note, cancelling decisions, the concessions and their requests, the policy of the cell — never asked of a tool. Who signs: the decision, the restore, the single revert and the policy are signed `user@app`; the four acts of the grants are signed by the device; the bulk revert is signed `user@bulk-revert`. `person-or-tool`: a read. Today it is behind the person's session like everything under `/api/v1`; from v0.7.1-b the tools share these routes, each request with the signature of its own key (RFC 9421). `session`: the way in and the mint, outside the API and behind no session of the person's.\n\n**Ids** are ULIDs, **dates** RFC 3339 in UTC, a **day** `YYYY-MM-DD`. The cell of every path under `/api/v1/cells/{cell}` is the primary cell this server serves (`--cell`) or any documents cell of the root: any other name is 404. One server, one data root.",
-    "version": "0.8.0-beta.6"
+    "version": "0.8.0-beta.7"
   },
   "paths": {
     "/api/v1/asks/{id}/approve": {
@@ -225,6 +225,78 @@
           },
           "403": {
             "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assistants/link": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Review a local connection or disconnect and revoke",
+        "operationId": "link_client",
+        "requestBody": {
+          "description": "Review token omitted for preview.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reviewed launch settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or stale plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2305,6 +2377,96 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Save a note written by the person in the active memory",
+        "operationId": "createNote",
+        "parameters": [
+          {
+            "name": "cell",
+            "in": "path",
+            "description": "The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The new note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedNoteOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or empty note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/cells/{cell}/notes/{id}": {
@@ -3665,6 +3827,67 @@
         }
       }
     },
+    "/api/v1/indexing": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Local model and current search coverage of the served cells",
+        "operationId": "indexing",
+        "responses": {
+          "200": {
+            "description": "Availability by cell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexingOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unreadable model configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/models": {
       "get": {
         "tags": [
@@ -3696,6 +3919,148 @@
           },
           "403": {
             "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/pull": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Download and verify a pinned model without selecting it",
+        "operationId": "pull_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified local model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown model or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/use": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Select a verified model and schedule vector indexing",
+        "operationId": "select_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified local model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown model or busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4066,6 +4431,87 @@
           },
           "403": {
             "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/verify": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Audit a served cell without repair",
+        "operationId": "verify_cell",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyCell"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Integrity and separate vector coverage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cell request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4486,6 +4932,53 @@
           }
         }
       },
+      "AuditOut": {
+        "type": "object",
+        "required": [
+          "ok",
+          "ops",
+          "replay",
+          "hash_chain_ok",
+          "replay_ok",
+          "fts_ok",
+          "snapshot_ok",
+          "awaits_catch_up",
+          "coverage"
+        ],
+        "properties": {
+          "awaits_catch_up": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverageOut"
+            }
+          },
+          "fts_ok": {
+            "type": "boolean"
+          },
+          "hash_chain_ok": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "ops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "replay": {
+            "type": "string"
+          },
+          "replay_ok": {
+            "type": "boolean"
+          },
+          "snapshot_ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "BTreeMap": {
         "type": "object",
         "additionalProperties": {
@@ -4633,6 +5126,42 @@
           }
         }
       },
+      "CellIndex": {
+        "type": "object",
+        "required": [
+          "name",
+          "total",
+          "missing",
+          "pending",
+          "active",
+          "failed"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "boolean"
+          },
+          "missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitingContent"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "CiteOut": {
         "type": "object",
         "description": "Structured citation attached to a `passage` search hit.",
@@ -4727,6 +5256,61 @@
           }
         },
         "additionalProperties": false
+      },
+      "CoverageOut": {
+        "type": "object",
+        "required": [
+          "model",
+          "state",
+          "covered",
+          "living"
+        ],
+        "properties": {
+          "covered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "living": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateNoteBody": {
+        "type": "object",
+        "description": "A personal note. Identity, status, source and timestamps always come from the server.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreatedNoteOut": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
       },
       "DayOut": {
         "type": "object",
@@ -5661,6 +6245,14 @@
           "profile"
         ],
         "properties": {
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
           "on": {
             "type": "array",
             "items": {
@@ -5681,6 +6273,14 @@
             "items": {
               "$ref": "#/components/schemas/AssistantTarget"
             }
+          },
+          "until_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -5707,6 +6307,14 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "until_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -5763,6 +6371,47 @@
             "format": "double",
             "description": "Normalised for display: the best hit is `1.0`.",
             "example": 1
+          },
+          "secondary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hidden by default in the app: \"related\" is too far from the best\nresult of this search."
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Candidate lists contributing to this result: text, vector, graph."
+          },
+          "weak": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A weak match should be checked against its source."
+          }
+        }
+      },
+      "IndexingOut": {
+        "type": "object",
+        "required": [
+          "cells"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CellIndex"
+            }
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -5890,6 +6539,60 @@
           }
         }
       },
+      "LinkRequest": {
+        "type": "object",
+        "required": [
+          "client",
+          "disconnect"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "disconnect": {
+            "type": "boolean"
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkResult": {
+        "type": "object",
+        "required": [
+          "cell",
+          "affected",
+          "review",
+          "applied"
+        ],
+        "properties": {
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "backup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cell": {
+            "type": "string"
+          },
+          "review": {
+            "type": "string"
+          }
+        }
+      },
       "MintedOut": {
         "type": "object",
         "description": "What `POST /mint` answers: the way in, good once.",
@@ -5903,6 +6606,18 @@
             "example": "http://127.0.0.1:43110/enter?token=<64 hex characters>"
           }
         }
+      },
+      "ModelChoice": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ModelOut": {
         "type": "object",
@@ -5953,15 +6668,33 @@
           }
         }
       },
+      "ModelResult": {
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          }
+        }
+      },
       "ModelsOut": {
         "type": "object",
         "description": "What `GET /models` answers.",
         "required": [
+          "builtin",
           "model_root",
           "models",
           "warnings"
         ],
         "properties": {
+          "builtin": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "model_root": {
             "type": "string",
             "description": "Where the models are kept on this computer."
@@ -7856,6 +8589,18 @@
           }
         }
       },
+      "VerifyCell": {
+        "type": "object",
+        "required": [
+          "cell"
+        ],
+        "properties": {
+          "cell": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "VersionOut": {
         "type": "object",
         "description": "One version of a note's story.",
@@ -7876,6 +8621,21 @@
             "type": "integer",
             "format": "int64",
             "description": "The version: from 1, one more per change."
+          }
+        }
+      },
+      "WaitingContent": {
+        "type": "object",
+        "required": [
+          "title",
+          "modified"
+        ],
+        "properties": {
+          "modified": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

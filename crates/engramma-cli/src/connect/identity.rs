@@ -296,6 +296,14 @@ pub enum Revoked {
 
 /// Revoke everything the client's tool holds, on every cell.
 pub fn revoke(grants: &RootGrants, client: &str) -> Result<Revoked, CliError> {
+    revoke_reviewed(grants, client, None)
+}
+
+pub(super) fn revoke_reviewed(
+    grants: &RootGrants,
+    client: &str,
+    stamp: Option<&str>,
+) -> Result<Revoked, CliError> {
     let actor = format!("{}{client}", engramma_core::grants::MCP_PREFIX);
     let mut reg = grants
         .registry
@@ -330,7 +338,7 @@ pub fn revoke(grants: &RootGrants, client: &str) -> Result<Revoked, CliError> {
             note: note.clone(),
         });
     }
-    reg.append_batch(None, changes, grants.signer.as_ref())
+    reg.append_batch(stamp, changes, grants.signer.as_ref())
         .map_err(CliError::from_registry)?;
     drop(reg);
     grants.handle.mark_dirty();

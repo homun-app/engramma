@@ -352,7 +352,7 @@ mod tests {
             let is_docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
             assert_eq!(
                 matches!(class, Class::Person),
-                is_write || is_docs_route || *path == "/api/v1/grants",
+                is_write || is_docs_route || matches!(*path, "/api/v1/grants" | "/api/v1/indexing"),
                 "{method} {path}: check the person-only routes including the local inspection"
             );
         }
@@ -361,8 +361,8 @@ mod tests {
                 .iter()
                 .filter(|(_, _, class)| matches!(class, Class::Person))
                 .count(),
-            27,
-            "twelve writes, twelve document routes, two OCR routes and the local inspection"
+            33,
+            "person-only operations include local indexing and grants inspection"
         );
         assert_eq!(
             Class::Person.as_str(),

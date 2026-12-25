@@ -27,6 +27,7 @@
   import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from 'd3-zoom';
   import { onDestroy } from 'svelte';
   import { t, tCount } from '../i18n';
+  import { graph as motionPreference } from '../lib/still.svelte';
   import { stillness } from '../lib/motion';
   import { nameAlpha, placeNames, pointAt, radiusOf, rankOf, type GraphPoint, type Name, type NoteGraph } from '../lib/notegraph';
 
@@ -502,7 +503,7 @@
       }}
       onclick={clicked}
     ></canvas>
-    <p class="hint" class:on={hinted} aria-hidden="true">{t('graph.wheel')}</p>
+    <p class="hint" class:reduced={motionPreference.reduced} class:on={hinted} aria-hidden="true">{t('graph.wheel')}</p>
     <span class="probe" hidden bind:this={probe}></span>
   </div>
   <!-- the points for a reader and the keyboard: a button each, read and not seen — the canvas rings the one in the focus -->
@@ -587,6 +588,7 @@
   .hint.on {
     opacity: 1;
   }
+  .hint.reduced {transition:none}
   @media (prefers-reduced-motion: reduce) {
     .hint {
       transition: none;

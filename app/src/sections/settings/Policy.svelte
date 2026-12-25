@@ -181,6 +181,9 @@
         {/each}
       </select>
     </div>
+    <details class="advanced" open={form.write==='auto' || changed}>
+      <summary>{t('six.rules')}</summary>
+      <div class="options">
     <div class="field">
       <label for="settings-reviewer">{t('settings.policy.reviewer')}</label>
       <input
@@ -244,6 +247,8 @@
       {/if}
     </div>
     <p class="hint">{t('settings.policy.empty')}</p>
+      </div>
+    </details>
     <button type="submit" class="button" disabled={!changed || toSend.invalid || writing} aria-busy={writing}>
       {t('settings.policy.save')}
     </button>
@@ -258,6 +263,9 @@
 {/if}
 
 <style>
+  .advanced{width:100%;border-top:1px solid var(--line);padding-top:12px}
+  .advanced summary{cursor:pointer;font-weight:550;color:var(--link)}
+  .options{display:flex;flex-wrap:wrap;gap:14px;padding-top:14px}
   .policy {
     display: flex;
     flex-wrap: wrap;
@@ -286,7 +294,7 @@
     font-size: 13px;
   }
   /* the last hint spans the form: it is the form's own, not a field's */
-  .policy > .hint {
+  .options > .hint {
     flex-basis: 100%;
   }
   /* what the server said of a save: a line that speaks, and is nothing before */

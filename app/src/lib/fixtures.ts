@@ -683,6 +683,7 @@ export const REVIEWERS: Out['ReviewersOut'] = {
 
 /** The two builtin models: the small one is on this computer and serves the cell; the big one was never downloaded. */
 export const MODELS: Out['ModelsOut'] = {
+  builtin: ['granite-embedding-97m-multilingual-r2','granite-embedding-311m-multilingual-r2'],
   model_root: '/home/gaia/.cache/engramma/models',
   models: [
     {

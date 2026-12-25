@@ -113,7 +113,7 @@
   });
 </script>
 
-<h1 tabindex="-1" bind:this={title}>{t(`nav.${section.id}`)}</h1>
+<h1 tabindex="-1" bind:this={title}>{view?.access?t('six.who'):t(`nav.${section.id}`)}</h1>
 
 <Failed title={t('assistants.failed.title')} message={read.failed} again={read.again} onGone={() => title?.focus()} />
 

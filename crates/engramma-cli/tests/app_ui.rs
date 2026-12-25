@@ -33,7 +33,7 @@ use stage::{Server, Stage, get, get_with, head_with, post};
 /// string the fence answers with on every route — this task does not move
 /// it: the interface fits the CSP it found.
 const CSP: &str = concat!(
-    "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; ",
+    "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; ",
     "base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
 );
 

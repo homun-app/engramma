@@ -10,8 +10,8 @@
    The direction is a quiet tool (2026-12-09, the person chose it over
    the first one): surfaces that differ by a step of grey, hairlines
    instead of boxes, one desaturated indigo as the only accent, and the
-   map — a constellation — as the one bold thing. Fonts are the system's
-   (Inter where it is installed): the CSP of `serve` loads none.
+   map — a constellation — as the one bold thing. Inter is served locally
+   with a system fallback.
 
    Text on the page — computed (WCAG 2.x) on 2026-12-09:
      --ink   light 17.3:1 on --bg, 17.9:1 on --surface; dark 16.7:1, 15.6:1
@@ -461,3 +461,93 @@ kbd {
   font-family: inherit;
   text-align: center;
 }
+
+/* The local font ships with its OFL license. No remote font requests. */
+@font-face {
+  font-family: 'Inter Variable';
+  src: url('/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --blue: #3a5bd9;
+  --link: light-dark(#294cce,#aabfff);
+  --accent-soft: light-dark(#eaf0ff,#1c2a49);
+  --ink: light-dark(#141b2a,#eef1fc);
+  --panel: light-dark(#f4f6fb,#161c2b);
+  --wash: light-dark(#f5f7fc,#111729);
+  --line: light-dark(#e2e7f1,#30394a);
+  --radius: 10px;
+  --radius-lg: 16px;
+}
+.six-split{display:grid;grid-template-columns:minmax(0,45.5fr) minmax(0,54.5fr);align-items:start;background:var(--surface)}
+.orbit-box{position:sticky;top:var(--bar);min-height:320px;height:calc(100dvh - var(--bar) - var(--trail));border-left:1px solid var(--line);min-width:0}
+.app form.ask{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:13;width:min(47vw,720px);align-items:center}
+.app form.ask input{height:50px;border-radius:32px;background-color:var(--panel);font-size:16px;padding-right:52px}
+.app form.ask button{position:absolute;right:9px;width:34px;padding:0;overflow:hidden;font-size:0;gap:0;border:none;background:none;justify-content:center}
+.app form.ask kbd{font-size:13px}
+.app form.ask input:focus{background-color:var(--surface)}
+@media(max-width:980px){.app form.ask{width:43vw}}
+@media(max-width:940px){.six-split{grid-template-columns:100%}.orbit-box{position:relative;top:auto;height:42dvh;grid-row:1}}
+@media(max-width:720px){.app form.ask{top:53px;width:calc(100% - 24px)}.app form.ask input{height:44px;font-size:15px}}
+
+/* Shared controls for the memory and management views */
+.app .button,.app .button-quiet{border-radius:999px;font-weight:580;min-height:32px}
+.app .tabs ul,.segment{background:var(--wash);border-radius:24px;padding:3px;display:inline-flex;flex-wrap:wrap;gap:2px}
+.app .tabs a,.segment button,.segment a{background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:550;border:none;cursor:pointer;text-decoration:none;padding:6px 12px;border-radius:22px;height:auto}
+.app .tabs a[aria-current=page],.segment [aria-pressed=true],.segment [aria-current=page]{background:var(--ink);color:var(--surface)}
+.management .empty,.management .main>.part,.management .main>details{border-radius:20px;border:1px solid var(--line);background:var(--surface);padding:18px}
+.management .main>details summary{cursor:pointer;color:var(--link)}
+.app .main>*{min-width:0}
+.app .main .field select,.app .main .field input:not([type=checkbox],[type=radio]){border-radius:12px}
+.app .main>.part{border-radius:20px}
+.app .main>.part h2{letter-spacing:.04em}
+.app .main .card .score,.app .main .passage-score{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.app .main:has(>.citation){max-width:none;padding-top:0}
+.app .main>.citation{order:-2;margin-inline:-4vw}
+.app .main:has(>.citation)>h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.app .main .stage.ranked .card{padding:0 6px;border:0;display:block}
+.app .main .stage.ranked .card .body{margin:5px 0;line-height:1.55}
+.app .stage.ranked .card .tags,.app .stage.ranked .card .chip{display:inline-flex;color:var(--muted);border:0;background:transparent;padding:0 5px 0 0;margin:0;font-size:12px}
+.app .stage.ranked .list:not(:has(.passage-groups + ul)) li[data-note]:first-child{border-radius:16px;background:var(--panel);padding-inline:10px}
+.app .stage.ranked .list:not(:has(.passage-groups + ul)) li[data-note]:first-child .rank{background:var(--blue);color:white}
+.app .main .stage.ranked .list h2{font-size:clamp(22px,2vw,30px);letter-spacing:-.04em;margin-bottom:12px}
+.app:has(dialog[open]){overflow:hidden}
+body:has(dialog[open]){overflow:hidden}
+@media(min-width:981px) and (max-width:1120px){.app form.ask{width:40vw}}
+
+.collection .shelf{display:flex;flex-direction:column;gap:18px;padding:clamp(16px,3vw,44px);min-width:0}
+.collection .shelf .filters{border-radius:16px;background:var(--panel);border:0;gap:12px}
+.collection .shelf .filters .field{flex:1 1 124px;min-width:0}
+.collection .shelf .filters :is(select,input){width:100%}
+.collection .shelf .dropzone{border-radius:18px;padding:18px;background:var(--panel)}
+.collection .shelf .notes .card{padding:14px 0;border-radius:0}
+.collection .shelf .notes .card:hover{background:var(--wash)}
+.collection .shelf .notes .chip{border:none;background:none;padding:0 6px 0 0}
+.collection .shelf .notes .tags{display:inline-flex}
+.collection .shelf .table-wrap{border:0;border-radius:0}
+.collection .shelf .docs-table:not(.with-origins) :is(thead,tbody,tr,td){display:block}
+.collection .shelf .docs-table:not(.with-origins) thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.collection .shelf .docs-table:not(.with-origins) tr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid var(--line)}
+.collection .shelf .docs-table:not(.with-origins) td{padding:0;border:none;color:var(--muted)}
+.collection .shelf .docs-table:not(.with-origins) .doc-title{flex-basis:100%}
+.collection .shelf .doc-title a{font-size:15px;font-weight:620;white-space:normal;overflow-wrap:anywhere}
+.collection .shelf .docs-table:not(.with-origins) .num{width:auto}
+.collection .shelf .docs-table:not(.with-origins) .num:before{content:attr(data-caption) ' '}
+.app .stage{box-sizing:border-box}
+.app .stage.passages-only.layered{grid-template-columns:minmax(0,45.5fr) minmax(0,54.5fr)}
+@media(max-width:940px){.app .stage.passages-only.layered{grid-template-columns:1fr}}
+.management .policy>.field{width:100%;min-width:0}
+.management .policy .field select{max-width:100%;width:100%}
+.management .policy .options>.field{max-width:100%}
+.management .policy .options{overflow-wrap:anywhere}
+
+.management .main .filters{border-radius:18px;background:var(--surface)}
+.management .main .decision,.management .main .row,.management .main .client{border-radius:16px}
+.management .main .part .rows{gap:12px}
+.app .stage.ranked .list{min-width:0}
+.app .stage.ranked .list .card .head h3{font-size:15px;letter-spacing:-.02em}
+.app .stage.ranked .list .card .head a{color:var(--ink)}
+.app .stage.ranked .list .card .head a:hover{color:var(--link)}
+
+.app .stage.ranked .list .passage-groups:has(+ ul) .doc-group:first-of-type .passage-hit:first-child .rank{background:var(--blue);color:white}

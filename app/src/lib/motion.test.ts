@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { expect, it } from 'vitest';
+import { reduceGraph } from './still.svelte';
+import { expect, it, vi } from 'vitest';
 import { motion, stillness, type Spots } from './motion';
 
 const HOMES = [
@@ -56,4 +57,19 @@ it('a motion stopped tells nothing more, and a page that cannot ask for less mot
   expect(told).toEqual([]);
   // jsdom has no matchMedia: the page cannot tell what the person asked, so nothing moves of itself
   expect(stillness()).toBe(true);
+});
+
+it('allows reducing graph motion without overriding a system request', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  try {
+    reduceGraph(true);
+    expect(stillness()).toBe(true);
+    reduceGraph(false);
+    expect(stillness()).toBe(false);
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    expect(stillness()).toBe(true);
+  } finally {
+    reduceGraph(false);
+    vi.unstubAllGlobals();
+  }
 });

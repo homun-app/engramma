@@ -3922,7 +3922,7 @@ fn the_access_routes_answer() {
     let value = read(&format!("{ACCESS}/models"));
     assert_eq!(
         keys(&value),
-        ["model_root", "models", "warnings"],
+        ["builtin", "model_root", "models", "warnings"],
         "{value}"
     );
     assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
@@ -4256,6 +4256,10 @@ fn a_stranger_cannot_write_the_grants() {
         format!("{ACCESS}/grants/profile"),
         format!("{ACCESS}/grants/profiles"),
         format!("{ACCESS}/assistants/repair"),
+        format!("{ACCESS}/verify"),
+        format!("{ACCESS}/models/pull"),
+        format!("{ACCESS}/models/use"),
+        format!("{ACCESS}/assistants/link"),
         format!("{ACCESS}/grants/{grant}/revoke"),
         format!("{ACCESS}/grants/{grant}/restrict"),
         format!("{ACCESS}/asks/{request}/approve"),
@@ -4989,7 +4993,7 @@ fn a_broken_model_folder_is_named_in_warnings() {
     let value = answer.json();
     assert_eq!(
         keys(&value),
-        ["model_root", "models", "warnings"],
+        ["builtin", "model_root", "models", "warnings"],
         "{value}"
     );
     assert_eq!(value["model_root"], models.display().to_string(), "{value}");
@@ -5026,14 +5030,20 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 27] = [
+const ONLY_THE_PERSON: [(&str, &str); 33] = [
+    ("GET", "/api/v1/indexing"),
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
     ("POST", "/api/v1/grants/profiles"),
     ("POST", "/api/v1/assistants/repair"),
+    ("POST", "/api/v1/verify"),
+    ("POST", "/api/v1/models/pull"),
+    ("POST", "/api/v1/models/use"),
+    ("POST", "/api/v1/assistants/link"),
     ("POST", "/api/v1/ocr"),
     ("GET", "/api/v1/ocr/assets/{file}"),
     ("POST", "/api/v1/cells/{cell}/proposals/{id}/decision"),
+    ("POST", "/api/v1/cells/{cell}/notes"),
     ("POST", "/api/v1/cells/{cell}/notes/{id}/restore"),
     ("POST", "/api/v1/cells/{cell}/decisions/revert"),
     ("POST", "/api/v1/cells/{cell}/decisions/{op}/revert"),
@@ -5192,7 +5202,7 @@ fn person_routes_are_exactly_these() {
         let docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
         assert_eq!(
             matches!(class, Class::Person),
-            write || docs_route || *path == "/api/v1/grants",
+            write || docs_route || matches!(*path, "/api/v1/grants" | "/api/v1/indexing"),
             "{method} {path}: check the person-only routes including the local inspection"
         );
         assert!(path.starts_with("/api/v1/"), "{path}: under the API");
@@ -5777,7 +5787,16 @@ fn group_profile_is_atomic_reviewed_and_scoped() {
     let app = App::enter(&server);
     let path = format!("{ACCESS}/grants/profiles");
     let send = |data: &Value| app.write(&path, &data.to_string());
-    let mut body = json!({"targets":targets,"profile":"collaborative","on":["default","docs"]});
+    let mut body =
+        json!({"targets":targets,"profile":"collaborative","on":["default","docs"],"hours":24});
+    for hours in [0, 1, 25, 169] {
+        let mut bad = body.clone();
+        bad["hours"] = json!(hours);
+        assert_eq!(send(&bad).status, 400);
+    }
+    let mut week = body.clone();
+    week["hours"] = json!(168);
+    let deadline = send(&week).json()["until_ms"].as_u64().unwrap();
     let before = acts(&stage.root).len();
     let preview = send(&body);
     assert_eq!(preview.status, 200, "{}", preview.body);
@@ -5789,6 +5808,12 @@ fn group_profile_is_atomic_reviewed_and_scoped() {
         );
     }
     body["review"] = plan["review"].clone();
+    assert_eq!(send(&body).status, 400);
+    let end = plan["until_ms"].as_u64().unwrap();
+    assert!((518_390_000..=518_400_000).contains(&(deadline - end)));
+    body["until_ms"] = json!(end - 1);
+    assert_eq!(send(&body).status, 400);
+    body["until_ms"] = json!(end);
     for invalid in [
         json!([targets[0], targets[0]]),
         json!([targets[1]]),
@@ -5805,6 +5830,15 @@ fn group_profile_is_atomic_reviewed_and_scoped() {
     let result = send(&body);
     assert_eq!(result.status, 200, "{}", result.body);
     assert_eq!(send(&body).status, 400);
+    assert_eq!(
+        acts(&stage.root)
+            .iter()
+            .skip(before)
+            .filter(|a| matches!(a.body,
+        engramma_core::grants::ActBody::Concedi {until_ms: Some(t), ..} if t == end))
+            .count(),
+        4
+    );
     let mut revoke = json!({"targets":targets,"profile":"deny","on":["default"]});
     let view = send(&revoke).json();
     for t in &targets {
@@ -5973,4 +6007,136 @@ fn launch_repair_is_reviewed_without_grant_or_identity_changes() {
         "--apply",
     ]);
     assert_eq!(send(&body).status, 400);
+}
+
+#[test]
+fn local_link_reviews_files_and_keeps_permissions_separate() {
+    use serde_json::json;
+    let stage = Stage::new();
+    let dir = stage.home.join(".cursor");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("mcp.json");
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let send = |data: &Value| app.write(&format!("{ACCESS}/assistants/link"), &data.to_string());
+    let mut body = json!({"client":"cursor","disconnect":false});
+    let before = cli_json(&stage, &["grants", "list", "--json"]);
+    let preview = send(&body);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    assert!(!file.exists());
+    body["review"] = preview.json()["review"].clone();
+    std::fs::write(&file, r#"{"keep": 1}"#).unwrap();
+    assert_eq!(send(&body).status, 400);
+    body["review"] = Value::Null;
+    body["review"] = send(&body).json()["review"].clone();
+    let done = send(&body);
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(done.json()["applied"], true);
+    assert!(done.json()["backup"].is_string());
+    assert_eq!(send(&body).status, 400);
+    assert_eq!(
+        cli_json(&stage, &["grants", "list", "--json"])["grants"],
+        before["grants"]
+    );
+    let mut cut = json!({"client":"cursor","disconnect":true});
+    let preview = send(&cut);
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    cut["review"] = preview.json()["review"].clone();
+    let grant = stage.run(&[
+        "grants",
+        "profile",
+        "--tool",
+        "cursor",
+        "--on",
+        "default",
+        "consultation",
+        "--apply",
+    ]);
+    assert!(grant.status.success(), "{}", said(&grant));
+    assert_eq!(send(&cut).status, 400);
+    cut["review"] = Value::Null;
+    let updated = send(&cut).json();
+    assert_eq!(updated["affected"], json!(["default"]));
+    cut["review"] = updated["review"].clone();
+    assert_eq!(send(&cut).json()["applied"], true);
+    let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["keep"], 1);
+    assert!(saved["mcpServers"]["engramma"].is_null());
+    let grants = cli_json(&stage, &["grants", "list", "--json", "--tool", "cursor"]);
+    assert!(
+        grants["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["in_force"] == false)
+    );
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn audit_only_served_cells_matches_cli() {
+    use serde_json::json;
+    let stage = Stage::new();
+    cli_json(&stage, &["cell", "create", "docs", "--documents", "--json"]);
+    cli_json(&stage, &["cell", "create", "other", "--json"]);
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    for cell in ["default", "docs", "other", "missing"] {
+        let reply = app.write(
+            &format!("{ACCESS}/verify"),
+            &json!({"cell":cell}).to_string(),
+        );
+        if matches!(cell, "other" | "missing") {
+            assert_eq!(reply.status, 404);
+            continue;
+        }
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let reference = cli_json(&stage, &["--cell", cell, "verify", "--json"]);
+        for k in [
+            "ok",
+            "ops",
+            "fts_ok",
+            "replay_ok",
+            "hash_chain_ok",
+            "coverage",
+            "awaits_catch_up",
+        ] {
+            assert_eq!(reply.json()[k], reference[k], "{cell} {k}");
+        }
+    }
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+#[test]
+fn model_commands_limit_inputs() {
+    let stage = Stage::new();
+    let mut command = stage.command(&["serve"]);
+    command
+        .env("ENGRAMMA_MODEL_DIR", stage.home.join("empty-models"))
+        .env("ENGRAMMA_MODEL_BASE", "http://127.0.0.1:1");
+    let server = Server::start_with(&stage, "serve", &mut command);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let path = format!("{ACCESS}/models/pull");
+    for body in [
+        r#"{"id":"other"}"#,
+        r#"{"id":"granite-embedding-97m-multilingual-r2","base":"invalid"}"#,
+    ] {
+        assert_eq!(app.write(&path, body).status, 400);
+    }
+    assert_eq!(
+        app.write(&path, r#"{"id":"granite-embedding-97m-multilingual-r2"}"#)
+            .status,
+        500
+    );
+    let select = format!("{ACCESS}/models/use");
+    assert_eq!(
+        app.write(&select, r#"{"id":"granite-embedding-97m-multilingual-r2"}"#)
+            .status,
+        400
+    );
+    assert!(!stage.root.join("config.json").exists());
+    assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
 }

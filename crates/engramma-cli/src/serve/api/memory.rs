@@ -3,7 +3,7 @@
 //! v0.7.1: the memory over the API — the routes under
 //! `/api/v1/cells/{cell}` that read the cell (the numbers of the home,
 //! the islands, the queue, the notes and one note, the search, the graph,
-//! the timeline, the tags) and the one that writes a note (a restore).
+//! the timeline, the tags) and the writes by the person (creation and restore).
 //! The decisions on the queue and on the registry are
 //! [`super::decisions`].
 //!
@@ -24,8 +24,8 @@
 //!
 //! v0.7.1: every handler carries its `#[utoipa::path]` — what the query
 //! takes (read by hand, [`query`]), what it answers — and its class as
-//! the tag of its operation: a read is [`Class::PersonOrTool`], the one
-//! write, the restore, [`Class::Person`].
+//! the tag of its operation: a read is [`Class::PersonOrTool`], each
+//! write [`Class::Person`].
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -46,6 +46,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::query::{self, Args};
+use super::relevance;
 use super::session::{APP_ACTOR, Person};
 use super::{
     A_WRITE_WITHOUT_GUARDS, ANOTHER_CELL, ApiError, ApiErrorOut, Class, FOREIGN_HOST, HitOut,
@@ -64,7 +65,7 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(overview))
         .routes(routes!(islands))
         .routes(routes!(proposals))
-        .routes(routes!(notes))
+        .routes(routes!(notes, create_note))
         .routes(routes!(note))
         .routes(routes!(restore))
         .routes(routes!(search))
@@ -547,6 +548,79 @@ struct RestoreBody {
     version: i64,
 }
 
+/// A personal note. Identity, status, source and timestamps always come from the server.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateNoteBody {
+    body: String,
+    title: Option<String>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CreatedNoteOut {
+    id: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/cells/{cell}/notes",
+    operation_id = "createNote",
+    summary = "Save a note written by the person in the active memory",
+    params(("cell" = String, Path, description = THE_CELL)),
+    request_body = CreateNoteBody,
+    responses(
+        (status = OK, description = "The new note.", body = CreatedNoteOut),
+        (status = UNAUTHORIZED, description = NO_SESSION, body = ApiErrorOut),
+        (status = FORBIDDEN, description = A_WRITE_WITHOUT_GUARDS, body = ApiErrorOut),
+        (status = NOT_FOUND, description = ANOTHER_CELL, body = ApiErrorOut),
+        (status = BAD_REQUEST, description = "Invalid or empty note.", body = ApiErrorOut),
+        (status = INTERNAL_SERVER_ERROR, description = INTERNAL, body = ApiErrorOut),
+    ),
+    tag = Class::Person.as_str(),
+)]
+async fn create_note(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    the_cell: TheCell,
+    Json(input): Json<CreateNoteBody>,
+) -> Result<Response, ApiError> {
+    if the_cell.name != state.cell_name {
+        return Err(ApiError::not_found());
+    }
+    let title = input
+        .title
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if input.body.trim().is_empty() || title.as_ref().is_some_and(|s| s.contains(['\n', '\r'])) {
+        return Err(ApiError::bad_request(
+            "Expected a non-empty note and a single-line title",
+        ));
+    }
+    let id = engine(&the_cell.cell, move |cell| {
+        if cell.kind().map_err(ApiError::from)? != CellKind::Memory {
+            return Err(ApiError::not_found());
+        }
+        let id = engramma_core::id::new_ulid().map_err(|e| ApiError::engine(e.to_string()))?;
+        let note = crate::build_note(
+            id,
+            crate::At(OffsetDateTime::now_utc()),
+            input.body,
+            NoteType::Note,
+            title,
+            vec![],
+            None,
+            None,
+            APP_ACTOR,
+            crate::Confidence::Stated,
+        );
+        cell.put_note(&note, APP_ACTOR).map_err(ApiError::from)?;
+        Ok(CreatedNoteOut { id: id.to_string() })
+    })
+    .await?;
+    state.embed.schedule();
+    ok(&id)
+}
+
 /// `POST /notes/{id}/restore`: a previous version becomes the note again.
 /// The person's act, signed `user@app`.
 #[utoipa::path(
@@ -674,10 +748,37 @@ async fn search(
         }
 
         let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        let mut calibrated = std::collections::HashSet::new();
+        let configured = state_bg.embed.configured()?;
+        let semantic = if let Some(id) = &configured {
+            state_bg
+                .embed
+                .for_search()
+                .filter(|e| e.model_id() == id)
+                .map(engramma_core::Semantic::new)
+        } else {
+            None
+        };
         for (cell_name, cell) in &target_cells {
             q.graph_hops = u8::from(cell.kind().map_err(ApiError::from)? == CellKind::Memory);
-            let cell_hits = cell.search(&q).map_err(ApiError::from)?;
+            let cell_hits = match &semantic {
+                Some(sem) => {
+                    if sem.embedder.model_id() == relevance::MODEL {
+                        calibrated.insert(cell_name.as_str());
+                    }
+                    cell.search_indexed(&q, sem)?.hits
+                }
+                None if configured.is_some() => {
+                    return Err(ApiError::bad_request("Configured search model unavailable"));
+                }
+                None => cell.search(&q)?,
+            };
             for hit in cell_hits {
+                // A document header contains administrative text ("Passages: 1").
+                // Retain title matches but never suggest it by vector proximity alone.
+                if hit.note.note_type == NoteType::Document && hit.explain.bm25_rank.is_none() {
+                    continue;
+                }
                 let cite = if hit.note.note_type == NoteType::Passage {
                     Some(cell.passage_cite(&hit.note).map_err(ApiError::from)?)
                 } else {
@@ -691,17 +792,62 @@ async fn search(
             merged.sort_by(|a, b| {
                 b.1.score
                     .total_cmp(&a.1.score)
+                    // Each cell normalises its best result to 1. Compare evidence
+                    // before using the cell name as a deterministic tie breaker.
+                    .then_with(|| {
+                        b.1.explain
+                            .bm25_rank
+                            .is_some()
+                            .cmp(&a.1.explain.bm25_rank.is_some())
+                    })
+                    .then_with(|| {
+                        b.1.explain
+                            .cosine
+                            .unwrap_or(-1.0)
+                            .total_cmp(&a.1.explain.cosine.unwrap_or(-1.0))
+                    })
                     .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
                     .then_with(|| a.0.cmp(&b.0))
                     .then_with(|| a.1.note.id.cmp(&b.1.note.id))
             });
-            merged.truncate(limit);
         }
 
-        Ok(merged
+        // All semantic cells use the same loaded embedder. Only compare
+        // their raw similarities, never their per-cell normalised scores.
+        let best = merged
+            .iter()
+            .filter_map(|(_, h, _)| h.explain.cosine)
+            .max_by(f64::total_cmp)
+            .filter(|_| !calibrated.is_empty());
+        let mut ranked: Vec<_> = merged
             .into_iter()
-            .map(|(cell_name, hit, cite)| HitOut::from_hit(&hit, cell_name, cite))
-            .collect())
+            .map(|(cell_name, hit, cite)| {
+                let cosine = hit.explain.cosine;
+                let text_rank = hit.explain.bm25_rank;
+                let mut out = HitOut::from_hit(&hit, cell_name, cite);
+                if let Some(best) = best
+                    && calibrated.contains(out.cell.as_str())
+                    && !relevance::is_primary(cosine, best, text_rank)
+                {
+                    out.secondary = Some("related");
+                }
+                (cosine, out)
+            })
+            .collect();
+        if best.is_some() {
+            ranked.sort_by(|(ca, a), (cb, b)| {
+                a.secondary
+                    .is_some()
+                    .cmp(&b.secondary.is_some())
+                    .then_with(|| cb.partial_cmp(ca).unwrap_or(std::cmp::Ordering::Equal))
+            });
+        }
+        if state_bg.embed.configured()? != configured {
+            return Err(ApiError::bad_request(
+                "Search model changed. Please search again.",
+            ));
+        }
+        Ok(ranked.into_iter().take(limit).map(|(_, out)| out).collect())
     })
     .await?;
     ok(&SearchOut {

@@ -20,7 +20,7 @@
   let cells = $state<string[]>([]);
   let checked = $state<string[]>([]);
   let kinds = $state<Record<string, string>>({});
-  let once = $state(false);
+  let duration = $state<'once' | 24 | 168 | null>(null);
   let busy = $state(false);
   let error = $state('');
   let preview = $state<Out['GroupResult']>();
@@ -30,7 +30,8 @@
   const plan = $derived<Out['GroupRequest']>({
     targets: targets.map(({ tool }) => ({ tool: tool.label, key: tool.id })),
     on,
-    profile: canOnce && once ? 'readonce' : profile,
+    ...(profile !== 'deny' && typeof duration === 'number' ? { hours: duration } : {}),
+    profile: canOnce && duration === 'once' ? 'readonce' : profile,
   });
 
   function mode(cell: string) {
@@ -104,6 +105,7 @@
         }
         const result = await write(controller, 'POST', apiPath(paths.profiles), {
           ...plan,
+          ...(preview?.until_ms ? { until_ms: preview.until_ms } : {}),
           review: action === 'apply' ? preview!.review : null,
         });
         if (!result) return;
@@ -117,6 +119,7 @@
           return;
         }
         if (
+          Boolean(plan.hours) !== Boolean(result.answer.until_ms) ||
           targets.some(({ tool }) => {
             const row = result.answer.tools[tool.id];
             return (
@@ -141,9 +144,16 @@
       heading?.focus();
     }
   }
-  onMount(() => void send('open'));
+  let drawer: HTMLDialogElement;
+  onMount(() => {
+    if (drawer.showModal) drawer.showModal();
+    else drawer.open = true;
+    void send('open');
+    return () => drawer.close?.();
+  });
 </script>
 
+<dialog bind:this={drawer} aria-label={t('six.who')} oncancel={(event)=>{event.preventDefault();if(!busy) cancel();}}>
 <div class="editor">
   <div class="bar">
     <button
@@ -159,7 +169,11 @@
   <h2 tabindex="-1" bind:this={heading}>
     {preview ? t('batch.review') : targets.length === 1 ? t('batch.one') : t('batch.many', { n: targets.length })}
   </h2>
-  <p>{targets.map((x) => x.client.name).join(' · ')}</p>
+  <div class="recipients">
+    {#each targets as target (target.tool.id)}
+      <span>{target.client.name}</span>
+    {/each}
+  </div>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if preview}
     <div class="box">
@@ -183,7 +197,8 @@
     </div>
     <h3>{t('batch.changes')}</h3>
     <p>{t('batch.warning')} {t('batch.other')}</p>
-    {#if plan.profile !== 'deny'}<p>{plan.profile === 'readonce' ? t('batch.onceInfo') : t('batch.always')}</p>{/if}
+    {#if preview.until_ms}<p><strong>{t('six.until')} {new Date(preview.until_ms).toLocaleString()}</strong> · {t('six.replace')}</p>
+    {:else if plan.profile !== 'deny'}<p>{plan.profile === 'readonce' ? t('batch.onceInfo') : t('batch.always')}</p>{/if}
     <p>
       {t('batch.launch')}
       {#if targets.some((target) => limits(target, preview!.tools[target.tool.id]!).length)}{t('batch.fix')}{/if}
@@ -194,7 +209,7 @@
       <div class="box">
         {#each choices as choice (choice)}
           <label class="choice">
-            <input type="radio" name="profile" value={choice} bind:group={profile} onchange={() => (once = false)} />
+            <input type="radio" name="profile" value={choice} bind:group={profile} onchange={() => { if (duration === 'once') duration = null; }} />
             <span><strong>{describe(choice)}</strong><small>{t(`batch.${choice}`)}</small></span>
           </label>
         {/each}
@@ -206,7 +221,7 @@
           bind:value={scope}
           onchange={() => {
             checked = [];
-            once = false;
+            if (duration === 'once') duration = null;
           }}
         >
           <option value="some">{t('profile.selected')}</option>
@@ -220,7 +235,7 @@
           <div class="bar cell">
             {#if scope === 'all'}<span>{c}</span>
             {:else}<label
-                ><input type="checkbox" value={c} bind:group={checked} onchange={() => (once = false)} />{c}</label
+                ><input type="checkbox" value={c} bind:group={checked} onchange={() => { if (duration === 'once') duration = null; }} />{c}</label
               >{/if}
             <small>{on.includes(c) ? describe(mode(c)) : t('batch.keep')}</small>
           </div>
@@ -228,14 +243,15 @@
       </div>
       {#if profile !== 'deny'}
         <div class="bar">
-          <h3>{t('batch.duration')}</h3>
-          {#if canOnce}
-            <select aria-label={t('batch.duration')} bind:value={once}>
-              <option value={false}>{t('batch.always')}</option><option value={true}>{t('batch.once')}</option>
-            </select>
-          {:else}{t('batch.always')}{/if}
+          <h3 class="duration">{t('batch.duration')}</h3>
+          <div class="segment" role="group" aria-label={t('batch.duration')}>
+            {#if canOnce}<button aria-pressed={duration === 'once'} onclick={()=>duration='once'}>{t('batch.once')}</button>{/if}
+            <button aria-pressed={duration===24} onclick={()=>duration=24}>{t('six.day')}</button>
+            <button aria-pressed={duration===168} onclick={()=>duration=168}>{t('six.week')}</button>
+            <button aria-pressed={duration===null} onclick={()=>duration=null}>{t('batch.always')}</button>
+          </div>
         </div>
-        {#if canOnce && once}<p>{t('batch.onceInfo')}</p>{/if}
+        {#if canOnce && duration === 'once'}<p>{t('batch.onceInfo')}</p>{/if}
         {#if on.some((c) => kinds[c] === 'documents')}<p>{t('batch.docs')}</p>{/if}
       {/if}
       <p>{t('batch.other')}</p>
@@ -253,7 +269,15 @@
   </div>
 </div>
 
+</dialog>
 <style>
+  .segment { flex-wrap:wrap; }
+  fieldset .box .choice,fieldset .box .cell{padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+  fieldset .box .choice:has(:checked),fieldset .box .cell:has(:checked){background:var(--accent-soft);border-color:var(--link)}
+  fieldset .choice,fieldset .cell label{cursor:pointer}
+  fieldset legend::before,fieldset h3::before{display:inline-grid;place-items:center;border-radius:20px;background:var(--accent-soft);color:var(--link);width:25px;height:25px;margin-right:8px;content:"1"}
+  fieldset h3::before{content:"2"}
+  fieldset .duration::before{content:"3"}
   .editor {
     width: 100%;
     max-width: 800px;
@@ -383,4 +407,22 @@
       gap: 3px;
     }
   }
+
+  dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(540px,100%);height:100dvh;max-width:none;max-height:none;box-sizing:border-box;padding:20px;border:0;background:var(--surface);color:var(--ink);overflow-y:auto}
+  dialog::backdrop{background:#10182b55;backdrop-filter:blur(3px)}
+  .editor .end{position:sticky;bottom:-20px;background:var(--panel);margin:18px -20px -20px;padding:18px 20px;border-top:1px solid var(--line)}
+  fieldset .box{border:none;background:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px}
+  fieldset .box .choice,fieldset .box .cell{padding:10px;margin:0}
+
+
+  dialog .editor{display:flex;flex-direction:column;min-height:calc(100dvh - 40px)}
+  dialog .editor .end{margin-top:auto}
+  dialog .editor fieldset{margin-bottom:20px}
+  dialog .editor .choice{align-items:flex-start}
+  dialog .editor .choice input{margin-top:3px}
+
+
+  .recipients{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+  .recipients span{background:var(--accent-soft);border:1px solid var(--thread);border-radius:24px;padding:5px 12px;font-weight:550}
+
 </style>

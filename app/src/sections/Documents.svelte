@@ -7,7 +7,9 @@
      status (reading, passages created, pages waiting for OCR). -->
 
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import Orbit from '../components/six/Orbit.svelte';
+  import { pending } from '../lib/pending.svelte';
+  import { untrack, onDestroy } from 'svelte';
   import { copyIndex } from '../lib/folderVersions';
   import CopyOrigin from './CopyOrigin.svelte';
   import CopyStatus from './CopyStatus.svelte';
@@ -17,7 +19,7 @@
   import OcrLab from './OcrLab.svelte';
   import Failed from '../components/Failed.svelte';
   import { ApiError, UPLOAD_TIMEOUT_MS, api } from '../api/client';
-  import { DEFAULT_DOCS_CELL, defaultDocsCell, docsCellPath } from '../api/cell';
+  import { defaultDocsCell, docsCellPath } from '../api/cell';
   import { apiPath, paths } from '../api/paths';
   import type { components } from '../api/schema';
   import { dayInWords, t, tCount } from '../i18n';
@@ -25,17 +27,18 @@
   import { ocrPages, isHttpUrl, type DocumentSummaryOut } from '../lib/documents';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
-  import { navigate } from '../router.svelte';
+  import { navigate, router } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { session } from '../session.svelte';
 
   type Out = components['schemas'];
 
-  let { section }: Partial<PageProps> = $props();
+  let { section, query }: Partial<PageProps> = $props();
 
   type UploadItem = {
     id: number;
     label: string;
+    cell: string;
     file?: File;
     url?: string;
     state: 'queued' | 'reading' | 'done' | 'error';
@@ -53,16 +56,26 @@
   const knownCells = $derived(session.capabilities?.documents_cells ?? []);
   /** Selected documents cell name (defaults to first existing cell, else `docs`). */
   let chosenCell = $state<string | null>(null);
+  $effect(() => {
+    void query?.cell;
+    if (router.path==='/documents') chosenCell=null;
+  });
   const activeCell = $derived(
     chosenCell && (knownCells.length === 0 || knownCells.includes(chosenCell))
       ? chosenCell
-      : defaultDocsCell(),
+      : query?.cell && knownCells.includes(query.cell) ? query.cell : defaultDocsCell(),
   );
   const cellExists = $derived(knownCells.includes(activeCell));
 
   let docs = $state<DocumentSummaryOut[]>([]);
   let folders = $state<Out['FolderLinkOut'][]>([]);
   let versions = $state<Out['FolderVersionOut'][]>([]);
+  const selectedFolder = $derived(folders.find(f=>f.generation===query?.folder));
+  const shownDocs = $derived.by(()=>{
+    if (!selectedFolder) return docs;
+    const ids = new Set(versions.filter(v=>v.source===selectedFolder.source).map(v=>v.document));
+    return docs.filter(doc=>ids.has(doc.id));
+  });
   const copies = $derived(copyIndex(versions, folders));
   let picker=$state(false);
   let loadedCell = $state('');
@@ -132,11 +145,21 @@
     requests.abort();
   });
 
+  $effect(() => {
+    const batch = pending.batch;
+    if (!batch) return;
+    pending.batch = null;
+    untrack(() => {
+      chosenCell = batch.cell;
+      if (activeCell === batch.cell) enqueueFiles(batch.files);
+    });
+  });
+
   function enqueueFiles(list: FileList | File[]): void {
     const files = Array.from(list);
     if (files.length === 0) return;
     const added: UploadItem[] = files.map((file) => ({
-      id: nextUploadId++,
+      id: nextUploadId++, cell: activeCell,
       label: file.name,
       file,
       state: 'queued',
@@ -155,7 +178,7 @@
     urlError = null;
     urlInput = '';
     const item: UploadItem = {
-      id: nextUploadId++,
+      id: nextUploadId++, cell: activeCell,
       label: trimmed,
       url: trimmed,
       state: 'queued',
@@ -177,7 +200,7 @@
         const next = [...uploads].reverse().find((it) => it.state === 'queued');
         if (!next) break;
         updateItem(next.id, { state: 'reading' });
-        const targetCell = activeCell;
+        const targetCell = next.cell;
         try {
           const out = next.file
             ? await api.upload(
@@ -250,8 +273,8 @@
     }
   }
 
-  function docHref(id: string): string {
-    const cellParam = activeCell !== defaultDocsCell() && activeCell !== DEFAULT_DOCS_CELL ? activeCell : undefined;
+  function docHref(id: string, cell=activeCell): string {
+    const cellParam = cell !== defaultDocsCell() ? cell : undefined;
     return documentAddress(id, { cell: cellParam });
   }
 
@@ -268,6 +291,8 @@
   }
 </script>
 
+<div class="six-split collection">
+  <div class="shelf">
 <h1 tabindex="-1" bind:this={title}>{section ? t(`nav.${section.id}`) : t('documents.title')}</h1>
 
 {#if import.meta.env.VITE_OCR_ENGINES}
@@ -280,6 +305,11 @@
   {/if}
 {/if}
 
+{#if selectedFolder}
+  <p>{t('six.folder')} · {selectedFolder.assistant_name || selectedFolder.directory}
+    <a href={'/documents?cell='+encodeURIComponent(activeCell)} onclick={navigate}>{t('six.view')}</a>
+  </p>
+{/if}
 <section
   class="docs-page"
   class:dragging
@@ -296,7 +326,11 @@
         <select
           id="docs-cell"
           value={activeCell}
-          onchange={(e) => (chosenCell = (e.currentTarget as HTMLSelectElement).value)}
+          onchange={(e) => {
+            const cell=e.currentTarget.value;
+            chosenCell=cell;
+            if (router.path==='/documents') router.go('/documents?cell='+encodeURIComponent(cell));
+          }}
         >
           {#each knownCells as name (name)}
             <option value={name}>{name}</option>
@@ -360,7 +394,7 @@
               {t('documents.add.reading')}
             {:else if item.state === 'done' && item.result}
               {doneSummary(item.result)}
-              <a class="job-open" href={docHref(item.result.id)} onclick={navigate}>
+              <a class="job-open" href={docHref(item.result.id,item.cell)} onclick={navigate}>
                 {t('documents.add.open')}
               </a>
             {:else if item.state === 'error'}
@@ -380,7 +414,7 @@
   />
 
   {#if read.failed === null && read.answered}
-    {#if docs.length === 0}
+    {#if shownDocs.length === 0}
       <div class="empty">
         <h2>{t('documents.empty.title')}</h2>
         <p>{t('documents.empty.body')}</p>
@@ -403,7 +437,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each docs as doc (doc.id)}
+            {#each shownDocs as doc (doc.id)}
               {@const copy = copies.get(doc.id)}
               <tr>
                 <td class="doc-title">
@@ -458,8 +492,8 @@
                   <td class="copy-status">{#if copy}<CopyStatus {copy}/>{:else}—{/if}</td>
                 {:else}
                   <td class="doc-kind-cell"><span class="chip doc-kind">{doc.kind.toUpperCase()}</span></td>
-                  <td class="num">{doc.pages ?? '—'}</td>
-                  <td class="num">{doc.passages}</td>
+                  <td class="num" data-caption={t('documents.col.pages')}>{doc.pages ?? '—'}</td>
+                  <td class="num" data-caption={t('documents.col.passages')}>{doc.passages}</td>
                   <td class="date">{dayInWords(doc.created_at)}</td>
                 {/if}
               </tr>
@@ -470,6 +504,14 @@
     {/if}
   {/if}
 </section>
+
+  </div>
+  <div class="orbit-box">
+    <Orbit label={activeCell} kind={t('nav.documents')} points={read.answered && !read.failed ? shownDocs.map(doc=>({
+      label:doc.title+(copies.get(doc.id)?.suffix ?? ''),kind:doc.kind.toUpperCase(),icon:'documents',href:docHref(doc.id),reason:tCount(doc.passages,'documents.add.passages')
+    })) : []}/>
+  </div>
+</div>
 
 <style>
   .docs-page {

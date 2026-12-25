@@ -47,11 +47,12 @@
   import MemoryMap from '../components/Map.svelte';
   import NoteGraph from '../components/NoteGraph.svelte';
   import NoteCard from '../components/NoteCard.svelte';
+  import { indexing } from '../indexing.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import Timeline from '../components/Timeline.svelte';
   import Failed from '../components/Failed.svelte';
   import { api } from '../api/client';
-  import { cellPath, DEFAULT_DOCS_CELL, defaultDocsCell } from '../api/cell';
+  import { cellPath, defaultDocsCell } from '../api/cell';
   import { paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { lang, t, tCount, typeGroup, typeName } from '../i18n';
@@ -79,6 +80,12 @@
   type Island = { kind: 'tag' | 'type'; key: string };
 
   /** How many hits, how many notes of an island, the map holds. */
+  import Orbit from '../components/six/Orbit.svelte';
+  import { notePoint, type Point } from '../lib/scene';
+  let fullMap = $state(false);
+  function headerLink(hit?: HitOut) {
+    return hit?.note.type==='document'?documentAddress(hit.note.id,{cell:hit.cell}):undefined;
+  }
   const LIMIT = 40;
   /** How far a walk goes at most: the server's cap. */
   const FARTHEST = 3;
@@ -143,7 +150,11 @@
   );
 
   /** The answers that are the page's, by what they were asked. */
-  const found = $derived(answer !== null && answer.q === text ? answer.out : null);
+  const response = $derived(answer !== null && answer.q === text ? answer.out : null);
+  let expanded = $state(false);
+  const primary = $derived(response?.hits.filter(hit => !hit.secondary) ?? []);
+  const hiddenCount = $derived((response?.hits.length ?? 0) - primary.length);
+  const found = $derived(response && !expanded && hiddenCount ? { ...response, hits: primary } : response);
   const walked = $derived(walk !== null && walk.entity === focus ? walk.out : null);
   const told = $derived(story !== null && story.entity === focus ? story.out : null);
   const listedNotes = $derived(
@@ -209,6 +220,17 @@
     return listedNotes?.notes ?? [];
   });
   /** How near each note is to the question: the score of its hit, in the question's way alone. */
+  const notePoints = $derived(notes.map((note,i)=>{
+    const point=notePoint(note);
+    return {...point,href:headerLink(noteHits[i])??point.href};
+  }));
+  const passagesFirst = $derived(found?.hits[0]?.kind==='passage');
+  const passagePoints = $derived(passageGroups.flatMap(group=>group.hits.map((hit):Point=>({
+      label:group.documentTitle, href:passageHref(hit), kind:t('nav.document')+' · '+(hit.cell ?? defaultDocsCell()),
+      icon:'documents',reason:citeChip(hit).location || undefined
+    }))));
+  const orbitPoints = $derived(passagesFirst?[...passagePoints,...notePoints]:[...notePoints,...passagePoints]);
+  const layered = $derived(way==='question' && orbitPoints.length>0);
   const scores = $derived(new Map(way === 'question' ? noteHits.map((hit) => [hit.note.id, hit.score] as const) : []));
   /** Whether the map has something to draw. */
   const drawn = $derived(way === 'islands' ? islands !== null : (graph?.nodes.length ?? 0) > 0);
@@ -280,6 +302,7 @@
   }
 
   function ask(question: string, day: Date | null): Promise<void> {
+    indexing.refresh?.();
     return load(
       requests.begin('question'),
       (signal) =>
@@ -287,6 +310,7 @@
           signal,
         }),
       (out) => {
+        expanded = false;
         answer = { q: question, out };
         map.land();
       },
@@ -360,7 +384,13 @@
     const day = at;
     const island = opened;
     if (entity !== undefined) return lookAround(entity, steps);
-    if (question !== undefined) return ask(question, day);
+    if (question !== undefined) {
+      // Re-read this question when coverage changes, never on a stable poll.
+      void indexing.missing;
+      void indexing.model;
+      void indexing.failed;
+      return ask(question, day);
+    }
     if (island) return open(island);
     return seeIslands();
   }
@@ -404,7 +434,7 @@
   function passageHref(hit: HitOut): string {
     const docId = hit.cite?.document_id ?? hit.note.id;
     const cellParam =
-      hit.cell && hit.cell !== defaultDocsCell() && hit.cell !== DEFAULT_DOCS_CELL
+      hit.cell && hit.cell !== defaultDocsCell()
         ? hit.cell
         : undefined;
     return documentAddress(docId, {
@@ -454,6 +484,53 @@
   onDestroy(() => typing.stop());
 </script>
 
+ {#snippet reason(hit: HitOut | undefined)}
+  {#if hit?.signals?.length}
+    <p class="why-match">
+      <strong>{t('why.inline')}</strong>
+      {hit.signals.map(signal => signal==='text'?t('six.matchText'):signal==='vector'?t('six.matchVector'):signal==='graph'?t('six.matchGraph'):null).filter(Boolean).join(' · ')}
+      {#if hit.weak}<span>{t('six.matchWeak')}</span>{/if}
+    </p>
+  {/if}
+{/snippet}
+
+{#snippet passages()}
+          {#if passageGroups.length > 0}
+            <section class="passage-groups" aria-label={t('search.passages.heading')}>
+              <h3 class="groups-heading">{t('search.passages.heading')}</h3>
+              {#each passageGroups as group (group.key)}
+                {@const groupLabel = tCount(group.hits.length, 'search.passages.from', { document: group.documentTitle })}
+                <details class="doc-group" open>
+                  <summary dir="auto" title={group.documentTitle}>
+                    <span class="doc-group-title">{groupLabel}</span>
+                  </summary>
+                  <ul class="doc-passages">
+                    {#each group.hits as hit (hit.note.id)}
+                      {@const chip = citeChip(hit)}
+                      <li class="passage-hit">
+                        <div class="passage-hit-head">
+                          <b class="rank">{(passagesFirst?0:notes.length)+passageGroups.flatMap(g=>g.hits).indexOf(hit)+1}</b>
+                          <a
+                            class="citation"
+                            href={passageHref(hit)}
+                            onclick={navigate}
+                            title={chip.full}
+                            aria-label={t('search.passages.open', { citation: chip.full })}
+                            dir="auto"
+                          ><span class="cite-doc">{chip.title}</span>{#if chip.location}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-loc">{chip.location}</span>{/if}{#if chip.section}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-sec">{chip.section}</span>{/if}</a>
+                          <span class="passage-score" title={t('search.score')}>{formatScore(hit.score)}</span>
+                        </div>
+                        <p class="passage-excerpt" dir="auto">{stripRelations(hit.note.body)}</p>
+                        {@render reason(hit)}
+                      </li>
+                    {/each}
+                  </ul>
+                </details>
+              {/each}
+            </section>
+          {/if}
+{/snippet}
+
 <h1 tabindex="-1" bind:this={title}>{t('search.title')}</h1>
 
 <SearchBox value={query.q ?? ''} onType={(text) => typing.type(text)} onAsk={(question) => typing.enter(question)} />
@@ -494,13 +571,26 @@
       {/each}
     </div>
   {/if}
+  {#if way === 'question' && hiddenCount && map.failed === null}
+    <button class="button-quiet" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+      {expanded ? t('search.hideRelated') : t('search.showRelated', { n: hiddenCount })}
+    </button>
+  {/if}
+  {#if layered && !passagesOnly}
+    <button class="button-quiet" aria-pressed={fullMap} onclick={()=>fullMap=!fullMap}>{fullMap?t('six.levels'):t('six.map')}</button>
+  {/if}
 </nav>
 
+{#if way === 'question' && indexing.partial}
+  <div class="partial"><b>{t('index.incomplete')}</b>
+    <button onclick={()=>indexing.open?.()}>{indexing.failed?t('index.check'):tCount(indexing.missing,'index.see')} →</button>
+  </div>
+{/if}
 <Failed title={t('search.failed.title')} message={map.failed} again={map.again} onGone={() => title?.focus()} />
 
 <!-- the map's alert takes the place of the stage -->
 {#if map.failed === null}
-  <div class="stage" class:solo={!columnStands} class:passages-only={passagesOnly}>
+  <div class="stage" class:solo={!columnStands} class:passages-only={passagesOnly} class:ranked={layered} class:layered={layered && !fullMap}>
     {#if columnStands}
       <aside class="list" aria-label={listName} bind:this={column}>
         <h2>
@@ -510,15 +600,16 @@
           {:else if way === 'focus' && focus !== undefined}
             {t('search.notes')} <span dir="auto">{entityName(focus)}</span>
           {:else}
-            {t('search.answer')}
+            {layered?t('six.found',{n:orbitPoints.length}):t('search.answer')}
           {/if}
         </h2>
         <!-- in its column, under a branch of the page's: taken with the column, the alert is gone before its effect runs and says nothing (`Failed.svelte`) — so the page keeps the rule for its column, and asks the document before the DOM updates (`columnStands`) -->
         <Failed title={t('search.list.failed')} message={list.failed} again={list.again} onGone={() => title?.focus()} />
         {#if list.failed === null}
+          {#if passagesFirst}{@render passages()}{/if}
           {#if notes.length > 0}
             <ul aria-label={listName} bind:this={cardsOf}>
-              {#each notes as note (note.id)}
+              {#each notes as note,i (note.id)}
                 <!-- the pointer and the focus on a card light its point on the map: for the eye — the card says all it says -->
                 <li
                   data-note={note.id}
@@ -528,48 +619,24 @@
                   onfocusin={() => (pointed = { id: note.id, from: 'list' })}
                   onfocusout={() => (pointed = null)}
                 >
-                  <NoteCard {note} {now} score={scores.get(note.id)} />
+                  {#if layered}<b class="rank">{(passagesFirst?passagePoints.length:0)+i+1}</b>{/if}
+                  <NoteCard {note} {now} href={headerLink(noteHits[i])} score={scores.get(note.id)} />
+                  {@render reason(noteHits[i])}
                 </li>
               {/each}
             </ul>
           {/if}
-          {#if passageGroups.length > 0}
-            <section class="passage-groups" aria-label={t('search.passages.heading')}>
-              <h3 class="groups-heading">{t('search.passages.heading')}</h3>
-              {#each passageGroups as group (group.key)}
-                {@const groupLabel = tCount(group.hits.length, 'search.passages.from', { document: group.documentTitle })}
-                <details class="doc-group" open>
-                  <summary dir="auto" title={group.documentTitle}>
-                    <span class="doc-group-title">{groupLabel}</span>
-                  </summary>
-                  <ul class="doc-passages">
-                    {#each group.hits as hit (hit.note.id)}
-                      {@const chip = citeChip(hit)}
-                      <li class="passage-hit">
-                        <div class="passage-hit-head">
-                          <a
-                            class="citation"
-                            href={passageHref(hit)}
-                            onclick={navigate}
-                            title={chip.full}
-                            aria-label={t('search.passages.open', { citation: chip.full })}
-                            dir="auto"
-                          ><span class="cite-doc">{chip.title}</span>{#if chip.location}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-loc">{chip.location}</span>{/if}{#if chip.section}<span class="cite-sep" aria-hidden="true">{CITE_SEP}</span><span class="cite-sec">{chip.section}</span>{/if}</a>
-                          <span class="passage-score" title={t('search.score')}>{formatScore(hit.score)}</span>
-                        </div>
-                        <p class="passage-excerpt" dir="auto">{stripRelations(hit.note.body)}</p>
-                      </li>
-                    {/each}
-                  </ul>
-                </details>
-              {/each}
-            </section>
-          {/if}
+          {#if !passagesFirst}{@render passages()}{/if}
         {/if}
       </aside>
     {/if}
+    {#if layered && !fullMap}
+      <div class="orbit-box">
+        <Orbit label={text ?? ''} kind={t('six.query')} points={orbitPoints} ranked/>
+      </div>
+    {/if}
     {#if !passagesOnly}
-      <div class="canvas">
+      <div class="canvas" class:secondary={layered && !fullMap}>
         {#if drawn && sky && sky.points.length > 0}
           <div class="living">
             <NoteGraph
@@ -589,7 +656,7 @@
             onFocus={focusOn}
           />
         {:else if map.answered && passageGroups.length === 0}
-          <p class="nothing">{t('search.nothing')}</p>
+          <p class="nothing">{way === 'question' && indexing.partial ? t('index.partial') : way === 'question' && hiddenCount ? t('search.uncertain') : t('search.nothing')}</p>
         {/if}
         {#if drawn && map.answered && way !== 'islands' && notes.length === 0 && passageGroups.length === 0 && list.failed === null && settled}
           <p class="nothing under">{t('search.nothing')}</p>
@@ -603,13 +670,30 @@
 {/if}
 
 <style>
+  .partial{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;background:var(--panel);padding:9px 14px;color:var(--warn);font-size:13px}
+  .partial button{cursor:pointer;background:transparent;border:0;color:var(--link);font:inherit;font-weight:600}
+  .why-match{grid-column:2/-1;color:var(--muted);font-size:12px;margin:6px;line-height:1.55}
+  .why-match strong{color:var(--ink)}
+  .why-match span{display:block;color:var(--warn)}
+
+
+  .rank{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:20px;background:var(--accent-soft);color:var(--link);margin-right:6px}
+  .stage.layered{grid-template-columns:minmax(0,45.5fr) minmax(0,54.5fr);border-radius:0;border:none}
+  .stage.ranked .list{background:var(--surface);padding:18px 3vw;max-height:calc(100dvh - var(--bar) - var(--trail) - 54px);box-sizing:border-box}
+  .stage.ranked .list li[data-note]{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:start;border-bottom:1px solid var(--line);padding:12px 0}
+  .stage.layered .canvas.secondary{grid-column:1/-1;min-height:0}
+  .secondary :global(.living),.secondary :global(.nothing){display:none}
+  .stage.layered .orbit-box{position:relative;top:auto;height:calc(100dvh - var(--bar) - var(--trail) - 54px)}
+  @media(max-width:940px){.stage.layered{grid-template-columns:1fr}.stage.layered .orbit-box{grid-row:1;height:42dvh}.stage.ranked .list{max-height:none}}
+
   /* the way taken: the crumbs of the focuses, and how far the walk goes */
+  .stage.layered .list .passage-hit{background:var(--surface);border-radius:14px}
   .way {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 12px;
-    padding: 2px 0 10px;
+    padding: 6px 3vw;
     border-bottom: 1px solid var(--line);
   }
   .crumbs {
@@ -681,6 +765,7 @@
      the whole width of the page the same islands were drawn twice the
      size, their names 26 pixels high — the eye saw it */
   .stage.solo {
+    margin-inline:auto;
     width: 100%;
     max-width: 860px;
   }

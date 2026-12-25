@@ -74,6 +74,20 @@ describe('the Search', () => {
     router.go('/');
   });
 
+  it('shows incomplete search and identifies excluded content', async () => {
+    comeIn();
+    stubServer(memory({}, [paths.indexing, { model:'granite@1', cells:[{
+      name:'contratti', total:2, missing:1, active:false, failed:false,
+      pending:[{title:'Polizza.pdf',modified:true}]
+    }] }]));
+    router.go('/search?q=garage');
+    render(App);
+    expect(await screen.findByText('Partial search')).toBeTruthy();
+    expect(screen.getByRole('button',{name:/Indexing.*50%/})).toBeTruthy();
+    expect(screen.getByText('Polizza.pdf')).toBeTruthy();
+    expect(screen.getByText(/Changed, awaiting update/)).toBeTruthy();
+  });
+
   it('search_at_marks_superseded', async () => {
     comeIn();
     stubServer(memory());
@@ -805,10 +819,12 @@ describe('the Search', () => {
         search: {
           query: 'notice',
           hits: [
-            BIG.search.hits[0]!,
+            { ...BIG.search.hits[0]!, signals: ['text','graph'] },
             {
               kind: 'passage',
               cell: 'docs',
+              signals: ['vector'],
+              weak: true,
               score: 0.94,
               note: passageNote(p1Id, 'Termination requires thirty days written notice.'),
               cite: {
@@ -846,6 +862,9 @@ describe('the Search', () => {
     // Summary header groups the two passages under their document and carries full title in title=.
     const summaryText = await screen.findByText('2 passages from Orion Contract.pdf');
     expect(summaryText).toBeTruthy();
+    expect(screen.getByText(/matching words · graph connection/)).toBeTruthy();
+    expect(screen.getByText(/similar meaning/)).toBeTruthy();
+    expect(screen.getByText('Weak match, check the source.')).toBeTruthy();
     expect(summaryText.closest('summary')?.getAttribute('title')).toBe('Orion Contract.pdf');
 
     // Passages stay off the memory map: only the 1 memory note is drawn on the map.
@@ -1022,4 +1041,17 @@ describe('the Search', () => {
     expect(lit()).toEqual(['Gaia prefers green tea']);
     expect(screen.getByText('Today')).toBeTruthy();
   });
+});
+
+it('keeps related hits off the map and list until requested', async () => {
+  comeIn();
+  const hit = { ...BIG.search.hits[0]!, secondary: 'related' as const };
+  stubServer(memory({ search: { query: 'green tea', hits: [hit] } }));
+  render(Search, { query: { q: 'green tea' } });
+  expect(await screen.findByText('No clear match found.')).toBeTruthy();
+  expect(screen.queryByRole('complementary')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: /Show other results/ }));
+  expect(await screen.findByRole('complementary')).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: /Hide other results/ }));
+  expect(screen.queryByRole('complementary')).toBeNull();
 });

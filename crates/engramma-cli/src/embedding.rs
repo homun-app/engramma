@@ -5,6 +5,44 @@
 use engramma_core::embed::Embedder;
 use engramma_core::{Cell, CellError, EmbedPendingReport, ModelRow, ModelState};
 
+/// A shared local model can be registered without opening weights. Never
+/// expand a remote provider's scope to additional cells.
+pub(crate) fn local_spec(root: &std::path::Path) -> Option<engramma_embed::ModelSpec> {
+    let cfg = engramma_embed::config::load_config(root).ok()??;
+    if cfg.kind != "builtin" {
+        return None;
+    }
+    engramma_embed::resolve(&engramma_embed::model_root(), &cfg.model)
+        .ok()
+        .map(|(spec, _)| spec)
+}
+
+pub(crate) fn archive_names(root: &std::path::Path) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(files) = std::fs::read_dir(root.join("cells")) {
+        for entry in files.flatten() {
+            let file = entry.file_name();
+            if entry.file_type().is_ok_and(|t| t.is_file())
+                && let Some(file) = file.to_str()
+                && let Some(name) = file.strip_suffix(".sqlite")
+                && engramma_core::snapshot_of(file).is_none()
+                && engramma_core::grants::is_cell_name(name)
+            {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+pub(crate) fn align(cell: &Cell, spec: &engramma_embed::ModelSpec) -> Result<(), CellError> {
+    if target_model(cell)?.is_none_or(|m| m.model != spec.model_id()) {
+        cell.align_local_model(&spec.model_id(), spec.dim)?;
+    }
+    Ok(())
+}
+
 /// Maximum notes embedded in a single post-write pass.
 pub(crate) const WRITE_EMBED_BATCH: usize = 512;
 

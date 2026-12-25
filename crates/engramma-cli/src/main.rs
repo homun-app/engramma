@@ -1932,14 +1932,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 merged.retain(|(_, h, _)| h.explain.support != Some("weak"));
             }
             if target_cells.len() > 1 {
-                merged.sort_by(|a, b| {
-                    b.1.score
-                        .total_cmp(&a.1.score)
-                        .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
-                        .then_with(|| a.0.cmp(&b.0))
-                        .then_with(|| a.1.note.id.cmp(&b.1.note.id))
-                });
-                merged.truncate(*k);
+                // One embedder serves every cell here, so their cosines compare.
+                engramma_core::search::merge_cells(&mut merged, *k);
             }
 
             let chosen = match mode.as_deref() {
@@ -3030,13 +3024,15 @@ fn run_cell(cli: &Cli, action: &CellAction) -> Result<(), CliError> {
             let grants = grantscli::open_root_grants(&r, &key)?;
             let judge = grants.handle.as_judge();
             let cells = engramma_core::RootCells::new(&r, judge);
-            let kind = if *documents {
-                cells.create_documents(&path, name, USER_AT_CLI)?;
-                engramma_core::CellKind::Documents
+            let created = if *documents {
+                cells.create_documents(&path, name, USER_AT_CLI)?
             } else {
-                cells.create(&path, name, USER_AT_CLI)?;
-                engramma_core::CellKind::Memory
+                cells.create(&path, name, USER_AT_CLI)?
             };
+            let kind = created.kind()?;
+            if let Some(spec) = embedding::local_spec(&r) {
+                embedding::align(&created, &spec)?;
+            }
             if cli.json {
                 print_json(&serde_json::json!({
                     "ok": name,
@@ -3762,21 +3758,24 @@ fn run_model(cli: &Cli, action: &ModelAction) -> Result<(), CliError> {
     }
 }
 
-/// Set the cell's embedding model to `id` — the operation of
+/// Set the archive embedding model to `id` — the operation of
 /// `engramma model use`, shared with `setup`. Back comes the model id and
 /// the configuration file, for the words of the command.
 pub(crate) fn use_model(cli: &Cli, cell: &Cell, id: &str) -> Result<(String, PathBuf), CliError> {
+    use_model_at(&root(cli), cell, id)
+}
+
+fn use_model_at(root: &Path, cell: &Cell, id: &str) -> Result<(String, PathBuf), CliError> {
     let model_root = engramma_embed::spec::model_root();
     let (spec, _dir) = engramma_embed::spec::resolve(&model_root, id)
         .map_err(|e| CliError::usage(e.to_string()))?;
-    cell.add_model(&spec.model_id(), spec.dim)?;
     // The configuration follows the choice: <root>/config.json now embeds
     // with this model (remote embedders are configured by writing the file
     // by hand, see docs/cli.md). v0.7.0.1: surgically — the file is the
     // root's and says more than the embedder now (`update_check`): what else
     // is written there stays, and a file that is not plain JSON is left as
     // it is (said), never written over.
-    let cfg_path = root(cli).join("config.json");
+    let cfg_path = root.join("config.json");
     let cfg = engramma_embed::config::EmbedderConfig {
         kind: "builtin".into(),
         model: spec.id.clone(),
@@ -3799,7 +3798,20 @@ pub(crate) fn use_model(cli: &Cli, cell: &Cell, id: &str) -> Result<(String, Pat
         serde_json::to_value(&cfg).unwrap_or_default(),
     )
     .map_err(|e| CliError::usage(format!("{shown} is not a configuration: {e}")))?;
+    // Check access to existing cells before replacing the shared selection.
+    let mut others = Vec::new();
+    for name in embedding::archive_names(root) {
+        if name != cell.cell_name() {
+            others.push(open_cell_armed(
+                &root.join("cells").join(format!("{name}.sqlite")),
+            )?);
+        }
+    }
     doc.write()?;
+    embedding::align(cell, &spec)?;
+    for other in others {
+        embedding::align(&other, &spec)?;
+    }
     Ok((spec.model_id(), cfg_path))
 }
 

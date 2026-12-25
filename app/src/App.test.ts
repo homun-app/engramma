@@ -88,6 +88,33 @@ describe('the frame', () => {
     waiting.queue = null;
   });
 
+  it('keeps the four management destinations separate from the full directory', async () => {
+    served(ALL);
+    render(App);
+    await fireEvent.click(screen.getByRole('button', { name: 'Manage' }));
+    expect(router.path).toBe('/queue');
+    expect(router.query.tab).toBe('overview');
+    const panel = document.querySelector('#sections')!;
+    expect(panel.querySelector('nav')).toBeNull();
+    expect(rail().closest('details')?.open).toBe(false);
+    const buttons = Array.from(panel.querySelectorAll('button'));
+    expect(buttons.map(b => b.firstChild?.textContent?.trim())).toEqual([
+      'To do', 'Who can do what', 'Memory health', 'Preferences',
+    ]);
+    for (const [index, path, tab] of [
+      [1, '/assistants', undefined], [2, '/settings', 'health'],
+      [3, '/settings', 'preferences'], [0, '/queue', 'overview'],
+    ] as const) {
+      await fireEvent.click(buttons[index]!);
+      expect(router.path).toBe(path);
+      expect(router.query.tab).toBe(tab);
+      expect(panel.querySelectorAll('[aria-current=page]')).toHaveLength(1);
+      expect(buttons[index]!.getAttribute('aria-current')).toBe('page');
+    }
+    await fireEvent.click(screen.getByRole('button', { name: 'Manage' }));
+    expect(router.path).toBe('/');
+  });
+
   it('expired_screen_names_the_command', () => {
     session.state = 'expired';
     render(App);

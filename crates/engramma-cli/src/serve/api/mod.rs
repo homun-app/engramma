@@ -43,6 +43,7 @@ mod documents;
 mod grants;
 mod memory;
 mod query;
+mod relevance;
 mod system;
 
 use std::collections::HashMap;
@@ -766,6 +767,16 @@ pub(super) struct CiteOut {
 /// structured and human-readable citation.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct HitOut {
+    /// Hidden by default in the app: "related" is too far from the best
+    /// result of this search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary: Option<&'static str>,
+    /// Candidate lists contributing to this result: text, vector, graph.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<&'static str>,
+    /// A weak match should be checked against its source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weak: Option<bool>,
     /// `"note"` for memory notes, `"passage"` for document passages.
     #[schema(example = "note")]
     pub kind: &'static str,
@@ -810,6 +821,9 @@ impl HitOut {
         Self {
             kind,
             cell,
+            secondary: None,
+            signals: hit.explain.lists.clone(),
+            weak: hit.explain.support.map(|s| s == "weak"),
             score: hit.score,
             note: NoteOut::from(&hit.note),
             cite,

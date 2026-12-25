@@ -38,7 +38,7 @@ const BASE: &str = "http://127.0.0.1:41723";
 /// The closed CSP of the API: the review page's, plus what the app loads
 /// from here and from nowhere else.
 const CSP: &str = concat!(
-    "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; ",
+    "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; ",
     "base-uri 'none'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
 );
 
@@ -1324,10 +1324,10 @@ async fn every_refusal_of_the_memory_has_one_shape() {
             .send_body(Method::POST, DECISION, &headers, r#"{"decision":"maybe"}"#)
             .await,
     );
-    // 405: a write on a route that takes reads
+    // 405: PUT is not a supported notes operation
     refused.push(
         client
-            .send(Method::POST, &format!("{API}/notes"), &headers)
+            .send(Method::PUT, &format!("{API}/notes"), &headers)
             .await,
     );
 
@@ -1903,6 +1903,7 @@ async fn the_typed_routes_answer_what_the_typed_structs_write() {
     assert_eq!(
         models,
         serde_json::json!({
+            "builtin": engramma_embed::ModelSpec::builtin_models().into_iter().map(|m|m.id).collect::<Vec<_>>(),
             "model_root": model_root.display().to_string(),
             "models": rows,
             "warnings": warnings,
@@ -3530,4 +3531,133 @@ async fn passage_correct_and_document_rename_enforce_guards_preserve_anchor_and_
             .unwrap(/* t */)
             .starts_with("Orion Revised Charter")
     );
+}
+
+#[tokio::test]
+async fn app_note_requires_person_and_preserves_authorship() {
+    let client = Client::enter(Server::fresh()).await;
+    let path = format!("{API}/notes");
+    let headers = client.write_headers();
+    let body = r#"{"title":"Project","body":"A new note"}"#;
+    assert_ne!(
+        client
+            .send_body(Method::POST, &path, &[], body)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    for invalid in [r#"{"body":" "}"#, r#"{"body":"hi","source":"other"}"#] {
+        assert_eq!(
+            client
+                .send_body(Method::POST, &path, &headers, invalid)
+                .await
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let answer = client.send_body(Method::POST, &path, &headers, body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let json: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    let target = format!("{path}/{}", json["id"].as_str().unwrap());
+    let saved = client.send(Method::GET, &target, &headers).await;
+    let json: serde_json::Value = serde_json::from_str(&saved.body).unwrap();
+    assert_eq!(json["note"]["source"], "user@app");
+    assert_eq!(json["note"]["body"], "A new note");
+}
+
+#[tokio::test]
+async fn app_search_never_falls_back_to_unindexed_text() {
+    for case in ["matching", "mismatch", "unavailable"] {
+        let (index, _) = FakeServeEmbedder::new("index@1");
+        let (query, calls) = match case {
+            "matching" => FakeServeEmbedder::new("index@1"),
+            "mismatch" => FakeServeEmbedder::new("other@1"),
+            _ => FakeServeEmbedder::failing("index@1"),
+        };
+        let (loader, _) = counting_loader(query);
+        let server = Server::with_embedder(loader);
+        let id = put(&server, &note("veterinario", &[]));
+        server.cell().add_model("index@1", 8).unwrap(/* t */);
+        server.cell().embed_pending(index.as_ref(), 32).unwrap(/* t */);
+        let client = Client::enter(server.clone()).await;
+        let pending = put(&server, &note("parcheggio in attesa", &[]));
+        let status = client.read("/api/v1/indexing").await.json();
+        assert_eq!(status["cells"][0]["missing"], 1, "{status}");
+        if case != "matching" {
+            let failed = client.read(&format!("{API}/search?q=veterinario")).await;
+            assert_eq!(failed.status, StatusCode::BAD_REQUEST);
+            continue;
+        }
+        let found = client
+            .read(&format!("{API}/search?q=animaldoctor"))
+            .await
+            .json();
+        {
+            assert_eq!(found["hits"][0]["note"]["id"], id.to_string(), "{found}");
+            assert!(
+                found["hits"][0]["signals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s == "vector")
+            );
+        }
+        let literal = client
+            .read(&format!("{API}/search?q=veterinario"))
+            .await
+            .json();
+        let partial = client
+            .read(&format!("{API}/search?q=parcheggio"))
+            .await
+            .json();
+        assert!(
+            partial["hits"].as_array().unwrap(/* t */).iter().all(|h|h["note"]["id"]!=pending.to_string())
+        );
+        assert_eq!(literal["hits"][0]["signals"][0], "text");
+        assert_eq!(
+            literal["hits"][0]["note"]["id"],
+            id.to_string(),
+            "{case}: {literal}"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
+            case != "mismatch"
+        );
+    }
+}
+
+#[tokio::test]
+async fn incomplete_document_is_one_excluded_source_across_all_branches() {
+    let (model, _) = FakeServeEmbedder::new("index@1");
+    let (loader, _) = counting_loader(model.clone());
+    let server = Server::with_embedder(loader);
+    server.cell().add_model("index@1",8).unwrap(/* t */);
+    let docs = create_docs_cell_in(&server.state.root, "contratti");
+    seed_html_document(
+        &server.state.root,
+        &docs,
+        "Garage.html",
+        b"<html>Garage</html>",
+        "Garage parking",
+        "Garage receipts",
+    );
+    let client = Client::enter(server.clone()).await;
+    for step in 0..3 {
+        if step == 1 {
+            docs.add_model("index@1",8).unwrap(/* t */);
+            docs.embed_pending(model.as_ref(),2).unwrap(/* t */);
+        } else if step == 2 {
+            docs.embed_pending(model.as_ref(),10).unwrap(/* t */);
+        }
+        let status = client.read("/api/v1/indexing").await.json();
+        let row = &status["cells"][1];
+        assert_eq!(row["total"], 1, "{status}");
+        assert_eq!(row["missing"], if step < 2 { 1 } else { 0 }, "{status}");
+        let result = client.read(&format!("{API}/search?q=garage")).await.json();
+        assert_eq!(
+            result["hits"].as_array().unwrap(/* t */).is_empty(),
+            step < 2,
+            "{result}"
+        );
+    }
 }

@@ -44,6 +44,7 @@ it('previews both identities, leaves cancellation inert and only applies the rev
           return {
             tools: Object.fromEntries(tools.map((t) => [t.id, result])),
             review: 'seen',
+            until_ms: sent.length === 1 ? 1800000000000 : 1800518400000,
             applied: sent.length === 3,
           };
         },
@@ -63,7 +64,9 @@ it('previews both identities, leaves cancellation inert and only applies the rev
     }
     await fireEvent.click(await screen.findByLabelText(/Read and propose notes/));
     await fireEvent.change(screen.getByLabelText('Cells'), { target: { value: 'all' } });
+    await click(step === 1 ? '24 hours' : '7 days');
     await click('Review permissions');
+    expect(await screen.findByText(/Expires on/)).toBeTruthy();
     expect(await screen.findByText('Confirm for 2 assistants')).toBeTruthy();
     expect(sent).toHaveLength(step);
     if (step === 1) await click('Cancel');
@@ -76,9 +79,9 @@ it('previews both identities, leaves cancellation inert and only applies the rev
     profile: 'collaborative',
   };
   expect(sent).toEqual([
-    { ...plan, review: null },
-    { ...plan, review: null },
-    { ...plan, review: 'seen' },
+    { ...plan, hours: 24, review: null },
+    { ...plan, hours: 168, review: null },
+    { ...plan, hours: 168, until_ms: 1800518400000, review: 'seen' },
   ]);
 });
 
@@ -173,4 +176,20 @@ it('requires a separate launch review and never posts a grant to repair the clie
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(sent).toEqual([plan, plan, { ...plan, review: 'launch' }]);
   expect(await screen.findByText(/original.bak/)).toBeTruthy();
+});
+
+it('groups saved permissions by their current scope without including expired or future rights', async () => {
+  const grant = { ...GRANT_IN_FORCE, subject: tools[0]!.id, tracts: [
+    { ...GRANT_IN_FORCE.tracts[0]!, cells: 'expired' },
+    { ...GRANT_IN_FORCE.tracts[1]!, cells: 'studio' },
+    { ...GRANT_IN_FORCE.tracts[1]!, from: '2027-01-01T00:00:00Z', cells: 'future' },
+  ] };
+  const registry = { ...view, access: { ...view.access, checked: Date.parse('2026-12-10T00:00:00Z') }, grants: [grant] };
+  render(AssistantBoard, { clients, view: registry, refresh: vi.fn() });
+  await fireEvent.click(screen.getByRole('button', { name: 'By cell' }));
+  expect(screen.getByRole('heading', { name: 'studio' })).toBeTruthy();
+  expect(screen.queryByText('expired')).toBeNull();
+  expect(screen.queryByText('future')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'By assistant' }));
+  expect(screen.getByLabelText(clients[0]!.name)).toBeTruthy();
 });

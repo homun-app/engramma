@@ -185,7 +185,11 @@ pub fn open_or_create_docs_cell(
         .map_err(|e| CliError::internal(e.to_string()))?;
     let grants = grantscli::open_root_grants(root, &key)?;
     let cells = RootCells::new(root, grants.handle.as_judge());
-    cells.create_documents(&path, cell_name, actor)?;
+    let created = cells.create_documents(&path, cell_name, actor)?;
+    if let Some(spec) = crate::embedding::local_spec(root) {
+        crate::embedding::align(&created, &spec)?;
+    }
+    drop(created);
     let cell = crate::open_cell_armed(&path)?;
     Ok((cell, true))
 }

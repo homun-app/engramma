@@ -100,7 +100,7 @@ class Router {
    * before and the step after still lead where they led.
    */
   go(url: string, { replace = false }: { replace?: boolean } = {}): void {
-    window.history[replace ? 'replaceState' : 'pushState'](null, '', url);
+    window.history[replace ? 'replaceState' : 'pushState'](replace ? history.state : { engramma:true }, '', url);
     this.follow();
   }
 

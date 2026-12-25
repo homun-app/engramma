@@ -73,6 +73,7 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
         "/api/v1/cells/{cell}/notes",
         Class::PersonOrTool,
     ),
+    (Method::POST, "/api/v1/cells/{cell}/notes", Class::Person),
     (
         Method::GET,
         "/api/v1/cells/{cell}/notes/{id}",
@@ -129,6 +130,10 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (Method::POST, "/api/v1/grants/profile", Class::Person),
     (Method::POST, "/api/v1/grants/profiles", Class::Person),
     (Method::POST, "/api/v1/assistants/repair", Class::Person),
+    (Method::POST, "/api/v1/verify", Class::Person),
+    (Method::POST, "/api/v1/models/pull", Class::Person),
+    (Method::POST, "/api/v1/models/use", Class::Person),
+    (Method::POST, "/api/v1/assistants/link", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/restrict", Class::Person),
     (Method::POST, "/api/v1/grants/{id}/revoke", Class::Person),
     (Method::POST, "/api/v1/asks/{id}/approve", Class::Person),
@@ -145,6 +150,7 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (Method::GET, "/api/v1/reviewers", Class::PersonOrTool),
     (Method::POST, "/api/v1/ocr", Class::Person),
     (Method::GET, "/api/v1/ocr/assets/{file}", Class::Person),
+    (Method::GET, "/api/v1/indexing", Class::Person),
     (Method::GET, "/api/v1/models", Class::PersonOrTool),
     (Method::GET, "/api/v1/updates", Class::PersonOrTool),
     (

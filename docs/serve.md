@@ -482,6 +482,7 @@ operation in the document:
 | GET | `/api/v1/cells/{cell}/islands?limit=` | person-or-tool | the groups the living notes form, and their bridges |
 | GET | `/api/v1/cells/{cell}/proposals` | person-or-tool | the queue: what waits for a decision |
 | GET | `/api/v1/cells/{cell}/notes?q&tag&type&actor&since&until&limit&cursor` | person-or-tool | a page of the notes, and the cursor of the next |
+| POST | `/api/v1/cells/{cell}/notes` | **person** | save a personal note (`{"body":"…","title":"…"}`, title optional) in the active memory; the server sets author, source, status and dates |
 | GET | `/api/v1/cells/{cell}/notes/{id}` | person-or-tool | a note by its id, with the versions before, and the note that corrected it (`superseded_by`) |
 | POST | `/api/v1/cells/{cell}/notes/{id}/restore` | **person** | a previous version becomes the note again (`{version}`) |
 | GET | `/api/v1/cells/{cell}/search?q&at&limit` | person-or-tool | the notes (and, when searching the primary memory cell, passages merged across every documents cell in the root) that answer a text, with `kind`, `cell`, `cite` and `citation` on passages |
@@ -499,10 +500,15 @@ operation in the document:
 | POST | `/api/v1/asks/{id}/deny` | **person** | say no to a request |
 | GET | `/api/v1/devices` | person-or-tool | the devices of the root, and how the served cell stands in the sync |
 | GET | `/api/v1/assistants` | person-or-tool | the assistants on this computer, as `connect --status` reads them — and which of their entries point at the root served |
+| POST | `/api/v1/assistants/link` | **person** | review a local connection with `{"client":"…","disconnect":false}`, then confirm by sending the returned `review`. With `disconnect: true` it also revokes the assistant's permissions |
 | GET | `/api/v1/cells/{cell}/policy` | person-or-tool | the policy of the cell, as `policy show --json` |
 | PUT | `/api/v1/cells/{cell}/policy` | **person** | change the policy of the cell, a field at a time |
 | GET | `/api/v1/reviewers` | person-or-tool | the reviewers by name and kind — nothing else of them |
 | GET | `/api/v1/models` | person-or-tool | the embedding models and the state the cell gives each, as `model list --json` |
+| POST | `/api/v1/models/pull` | **person** | download a pinned built-in model (`{"id":"…"}`) and verify its files, without selecting it |
+| POST | `/api/v1/models/use` | **person** | select a verified local model for the archive (`{"id":"…"}`) and schedule indexing |
+| GET | `/api/v1/indexing` | **person** | the selected local model and how much of each served cell search can find |
+| POST | `/api/v1/verify` | **person** | check a cell's operation chain, text index and vectors (`{"cell":"…"}`), without repair |
 | GET | `/api/v1/updates` | person-or-tool | what is installed, and the release that is out |
 | GET | `/api/v1/cells/{cell}/documents` | **person** | all living documents in a documents cell, newest first |
 | POST | `/api/v1/cells/{cell}/documents` | **person** | add a file (`application/octet-stream` + `X-Engramma-Filename`, up to 200 MiB) or a URL snapshot (`{"url":"…"}`); parses in the isolated reader child, writes atomically as `user@app`, and embeds in the background |
@@ -518,8 +524,7 @@ operation in the document:
 | DELETE | `/api/v1/cells/{cell}/documents/{id}` | **person** | purge the document and its passages, and collect the blob if unreferenced across every documents cell |
 | PUT | `/api/v1/cells/{cell}/documents/{id}/passages/{pid}` | **person** | correct a passage's extracted text (`{"body":"…"}`) as a new version signed `user@app` with `x-corrected: true` (same id, anchor, section, and `part_of`), reindexing and scheduling background embedding, returning `{unchanged, passage, note}` |
 
-The twenty **person** routes are the nine memory/grants writes plus the eleven
-document routes (no tool access on documents routes in this stage). Every path
+Tools have no access to the **person** routes, document routes included. Every path
 parameter `{cell}` addresses either the primary `--cell` or any `Documents`
 cell of the root (any other name — including other memory cells — is `404`);
 `POST /api/v1/cells/docs/documents` creates the default `docs` documents cell

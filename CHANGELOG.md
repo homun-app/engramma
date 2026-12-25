@@ -6,6 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.7] - 2026-12-25
+
+### Local app
+
+- Show the results closest to the best match first when search uses the
+  built-in Granite 97M model. A result also found by its text may be
+  further away. The test only compares scores, so it treats every language
+  the same and can show related content that does not hold the answer.
+  Other candidates stay available under "Show other results".
+- Keep search at hand, open numbered results from the graph and follow a
+  citation to the saved passage or the full document. The complete graph
+  and the activity summary remain available.
+- Save a personal note or drop files and choose their documents cell.
+  Creating a note requires the person session and uses the active memory.
+- Group pending work, assistant access, cell and model status, and
+  preferences under Management. Existing grant and review rules still apply.
+- Download a pinned built-in model from Health after confirmation. Its
+  files are verified before use. Select it to index the archive in the
+  running app, new cells included.
+- Show how much of each cell is indexed. With a local model selected, the
+  app only returns notes that are up to date and documents whose passages
+  are all ready, and says when a search is partial.
+- Check a cell's integrity and vector coverage from Health, without repair.
+- Limit an assistant's permissions to 24 hours or 7 days. The previous
+  permissions do not resume at expiry.
+- Connect an assistant to a cell separately from its permissions.
+  Disconnecting revokes its permissions and removes the local connection.
+- Say why a result was found and flag weak evidence. Reduce the graph's
+  motion in Preferences.
+
+### Assistants and command line
+
+- Rank results from several cells by closeness in meaning when a local
+  model is ready. Each cell's first result used to count as a perfect
+  match, so unrelated cells could push the right note out of the list.
+  The order within a single cell and text-only searches are unchanged.
+- Tell assistants to look in memory before answering a question that may
+  concern something the user saved, to search with the whole question
+  instead of keywords, and to say when memory has no answer.
+
+sync-rules: 14
+
 ## [0.8.0-beta.6] - 2026-12-22
 
 ### Local assistants

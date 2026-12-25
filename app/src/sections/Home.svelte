@@ -50,6 +50,7 @@
 </script>
 
 <script lang="ts">
+  import { folderLabels } from '../lib/folderVersions';
   import { onDestroy, onMount, tick } from 'svelte';
   // the component under another name: `Map` here would shadow the map of the language, and the page builds one
   import MemoryMap from '../components/Map.svelte';
@@ -59,7 +60,11 @@
   import QueueList from '../components/QueueList.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import { api } from '../api/client';
-  import { cellPath } from '../api/cell';
+  import Orbit from '../components/six/Orbit.svelte';
+  import Icon from '../components/Icon.svelte';
+  import { notePoint, tagPoint, type Point } from '../lib/scene';
+  import { documentAddress } from '../lib/address';
+  import { cellPath, docsCellPath } from '../api/cell';
   import { apiPath, paths, withQuery } from '../api/paths';
   import type { components } from '../api/schema';
   import { agoInWords, t, tCount } from '../i18n';
@@ -257,6 +262,41 @@
     }
   }
 
+  // Use only cells advertised by this session. Keep document sources out of the memory graph.
+  let lists = $state<Out['DocumentsOut'][]>([]);
+  let ready = $state(false);
+  const docCells = $derived(session.capabilities?.sections.includes('documents') ? session.capabilities.documents_cells ?? [] : []);
+  $effect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    lists = [];
+    void Promise.allSettled(docCells.slice(0,7).map(cell =>
+      api.get(docsCellPath(cell,paths.documents),{signal,unreachable:false})
+    )).then(results => {
+      if (!signal.aborted) lists = results.flatMap(r=>r.status==='fulfilled' ? [r.value] : []);
+    });
+    return ()=>controller.abort();
+  });
+  const topics = $derived((islands?.by_tag ?? []).slice(0,5).map(g=>tagPoint(g.key)));
+  const cells = $derived.by<Point[]>(()=>{
+    const active:Point = {label:session.capabilities?.cell ?? t('nav.notes'),kind:t('six.active'),icon:'cell',href:'/notes',
+      reason:overview ? tCount(overview.notes_total,'home.sky.notes') : undefined,children:topics};
+    return [active,...docCells.map((cell):Point=>{
+      const list=lists.find(l=>l.cell===cell);
+      const href=address('/documents',{cell});
+      const labels = list && folderLabels(list);
+      const children:Point[]=(list?.folders ?? []).map(f=>({
+        label:labels?.get(f.source) || t('six.folder'),
+        href:address('/documents',{cell,folder:f.generation}),icon:'folder',kind:t('six.folder')
+      }));
+      if (!children.length) for(const doc of list?.documents.slice(0,4) ?? []) {
+        children.push({label:doc.title,href:documentAddress(doc.id,{cell}),kind:t('nav.document'),icon:'documents'});
+      }
+      return {label:cell,href,kind:t('nav.documents'),icon:'cell',children,reason:list ? tCount(list.documents.length,'six.documents'):undefined};
+    })];
+  });
+
   let reviewDue = $state(false);
   onMount(() => {
     if (session.capabilities?.sections.includes('grants')) {
@@ -270,6 +310,7 @@
     void readDrawn();
     void readUpdate();
     readCounts();
+    ready = true;
   });
 
   /** A memory with no living note: nothing to draw. */
@@ -368,6 +409,58 @@
   </aside>
 {/if}
 
+<SearchBox id={boxId} onAsk={search} />
+<div class="six-split">
+  <div class="intro">
+    <h2>{t('six.question')}</h2>
+    <p>{t('six.try')}</p>
+    <div class="suggestions topics">
+      {#each topics as topic (topic.href)}
+        <a href={topic.href} onclick={navigate}># {topic.label}</a>
+      {/each}
+    </div>
+    {#if recent.length > 0}
+  <section class="recent" aria-labelledby="recent-title">
+    <h2 id="recent-title">{t('home.recent')}</h2>
+    <ul>
+      {#each recent as note (note.id)}
+        <li>
+          <a href={noteAddress(note.id)} onclick={navigate}>
+            <Icon name={notePoint(note).icon} size="sm"/>
+            <span class="title" dir="auto">{note.title || note.body}
+              <small>{notePoint(note).kind}</small>
+            </span>
+            <span class="tags">
+              {#each note.tags.slice(0, 3) as tag (tag)}
+                <span class="chip" dir="auto">{tag}</span>
+              {/each}
+            </span>
+            <time datetime={note.created_at}>{agoInWords(note.created_at)}</time>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
+
+    {#if empty}<p>{t('home.empty.title')} {t('home.empty.body')}</p>{/if}
+    <details class="collections">
+      <summary>{t('six.cells')} · {cells.length}</summary>
+      <div class="suggestions">
+      {#each cells as cell (cell.href)}
+        <a href={cell.href} onclick={navigate}>{cell.kind} · {cell.label}</a>
+      {/each}
+      </div>
+    </details>
+    <a class="review" href="/queue?tab=overview" onclick={navigate}>{t('six.pending')}{#if reads.proposals.answered && !reads.proposals.failed} · {proposals.length}{/if} <span>{t('six.manage')} →</span></a>
+  </div>
+  <div class="orbit-box">
+    <Orbit label={t('six.home')} kind={t('six.all')} points={cells}/>
+  </div>
+</div>
+<details class="archive">
+  <summary>{t('six.summary')} · {t('six.map')}</summary>
 <div class="home">
   <section class="hero">
     {#if !empty && overview}
@@ -407,7 +500,7 @@
         </div>
       {/if}
     {/if}
-    <SearchBox id={boxId} onAsk={search} />
+
   </section>
 
   <div class="aside">
@@ -456,28 +549,26 @@
   </div>
 </div>
 
-{#if recent.length > 0}
-  <section class="recent" aria-labelledby="recent-title">
-    <h2 id="recent-title">{t('home.recent')}</h2>
-    <ul>
-      {#each recent as note (note.id)}
-        <li>
-          <a href={noteAddress(note.id)} onclick={navigate}>
-            <span class="title" dir="auto">{note.title || note.body}</span>
-            <span class="tags">
-              {#each note.tags.slice(0, 3) as tag (tag)}
-                <span class="chip" dir="auto">{tag}</span>
-              {/each}
-            </span>
-            <time datetime={note.created_at}>{agoInWords(note.created_at)}</time>
-          </a>
-        </li>
-      {/each}
-    </ul>
-  </section>
-{/if}
-
+</details>
 <style>
+  .intro .topics{flex-direction:column;align-items:start}
+  .intro .topics a{padding:5px 13px}
+  .collections{margin:18px 0;color:var(--muted);font-size:13px}
+  .collections summary{cursor:pointer}
+
+  .intro{padding:clamp(18px,3vw,48px);min-width:0;background:var(--surface);overflow-wrap:anywhere}
+  .intro>h2{font-size:clamp(23px,2.1vw,34px);letter-spacing:-.9px;line-height:1.2;margin:0}
+  .intro>p{font-size:15px;color:var(--muted);max-width:48ch}
+  .suggestions{display:flex;flex-wrap:wrap;gap:7px;margin:18px 0}
+  .suggestions a,.review{padding:7px 12px;border:1px solid var(--line);border-radius:24px;color:var(--ink);font-weight:550;text-decoration:none}
+  .suggestions a:hover,.review:hover{background:var(--accent-soft)}
+  .review{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--panel);border-radius:14px;padding:14px}
+  .review span{color:var(--link);white-space:nowrap}
+  .intro .recent{margin-top:32px}
+  .intro .recent h2{color:var(--muted);font-size:12px;letter-spacing:1.35px;text-transform:uppercase}
+  .archive{padding:12px 3vw;background:var(--surface)}
+  .archive summary{cursor:pointer;color:var(--link);font-weight:550;padding:8px 0}
+
   /* the Home is one surface in two parts: the sky of the memory — the
      map, the big search over its foot — and beside it what waits and the
      numbers, parted by hairlines, never boxed one by one */
@@ -679,7 +770,7 @@
   }
   .recent a {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto 72px;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0,auto) 72px;
     align-items: center;
     gap: 12px;
     padding: 9px 10px;
@@ -699,7 +790,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .recent .title small{display:block;color:var(--muted);font-weight:400;margin-top:3px}
   .recent .tags {
+    overflow:hidden;
     display: flex;
     gap: 5px;
   }

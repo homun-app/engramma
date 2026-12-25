@@ -959,6 +959,70 @@ mod tests {
     }
 
     #[test]
+    fn switch_excludes_old_model_and_can_replace_an_unfinished_build() {
+        let (_d, cell, _) = cell_with_notes();
+        let sem = |id: &str| {
+            crate::Semantic::new(std::sync::Arc::new(FakeEmbedder {
+                id: id.to_owned(),
+                dim: 8,
+            }))
+        };
+        let a = sem("first@1");
+        let b = sem("second@1");
+        let q = crate::Query::text("corpo");
+        cell.align_local_model("first@1",8).unwrap(/* test-only */);
+        cell.embed_pending(a.embedder.as_ref(),10).unwrap(/* test-only */);
+        cell.align_local_model("second@1",8).unwrap(/* test-only */);
+        cell.embed_pending(b.embedder.as_ref(),1).unwrap(/* test-only */);
+        assert_eq!(
+            cell.search_indexed(&q,&b).unwrap(/* test-only */).hits.len(),
+            1
+        );
+        assert!(cell.search_indexed(&q,&a).unwrap(/* test-only */).hits.is_empty());
+        cell.align_local_model("first@1",8).unwrap(/* test-only */);
+        assert_eq!(
+            cell.search_indexed(&q,&a).unwrap(/* test-only */).hits.len(),
+            5
+        );
+        assert!(cell.search_indexed(&q,&b).unwrap(/* test-only */).hits.is_empty());
+    }
+
+    #[test]
+    fn indexed_search_excludes_unfinished_and_stale_text_matches() {
+        let (_d, cell, notes) = cell_with_notes();
+        let sem = crate::Semantic::new(std::sync::Arc::new(FakeEmbedder {
+            id: "fake@1".into(),
+            dim: 8,
+        }));
+        let q = crate::Query::text("corpo");
+        cell.add_model("fake@1", 8).unwrap(/* test-only */);
+        assert!(cell.search_indexed(&q,&sem).unwrap(/* test-only */).hits.is_empty());
+        cell.embed_pending(sem.embedder.as_ref(), 2).unwrap(/* test-only */);
+        assert_eq!(
+            cell.index_progress("fake@1").unwrap(/* test-only */).pending.len(),
+            3
+        );
+        assert_eq!(
+            cell.search_indexed(&q,&sem).unwrap(/* test-only */).hits.len(),
+            2
+        );
+        cell.embed_pending(sem.embedder.as_ref(), 100).unwrap(/* test-only */);
+        cell.patch_note(&notes[0].id,&crate::cell::NotePatch { body:Some("corpo aggiornato".into()), ..Default::default() },"t").unwrap(/* test-only */);
+        assert_eq!(
+            cell.index_progress("fake@1").unwrap(/* test-only */).pending.len(),
+            1
+        );
+        assert!(
+            !cell.search_indexed(&q,&sem).unwrap(/* test-only */).hits.iter().any(|h|h.note.id==notes[0].id)
+        );
+        cell.embed_pending(sem.embedder.as_ref(), 100).unwrap(/* test-only */);
+        assert_eq!(
+            cell.search_indexed(&q,&sem).unwrap(/* test-only */).hits.len(),
+            5
+        );
+    }
+
+    #[test]
     fn pending_embeddings_counts_missing_and_stale_without_an_embedder() {
         let (_d, cell, notes) = cell_with_notes();
         // No target model yet → 0 pending.

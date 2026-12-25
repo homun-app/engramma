@@ -51,6 +51,7 @@
   import { DECIDE_AND_EDIT, queueItems, queueName, type QueueItem, type QueuePayload } from '../lib/queue';
   import { Read } from '../lib/read.svelte';
   import { Requests, load } from '../lib/requests';
+  import Overview from '../components/six/Overview.svelte';
   import { router } from '../router.svelte';
   import type { PageProps } from '../sections';
   import { waiting } from '../waiting.svelte';
@@ -225,7 +226,10 @@
   }
 </script>
 
-<h1 tabindex="-1" bind:this={title}>{t('queue.title')}</h1>
+<h1 tabindex="-1" bind:this={title}>
+  {router.query.tab!=='overview'?t('queue.title'):!read.answered || read.failed?t('six.todo'):items.length?t('six.reviewCount',{n:items.length}):t('six.empty')}
+</h1>
+{#if router.path==='/queue'}<Overview/>{/if}
 
 <DecisionsTabs {section} />
 
@@ -239,7 +243,7 @@
     {#if items.length > 0}<span class="keys">{t('queue.keys')}</span>{/if}
   </div>
   {#if items.length > 0}
-    <div class="sheet">
+    <div class="sheet" class:overview={router.query.tab==='overview'}>
       <!-- the inbox: every proposal a line — who asks and what — and the one chosen read whole beside it. Choosing one is what j and k do -->
       <nav class="index" aria-label={t('queue.index')}>
         {#each items as item, index (item.id)}
@@ -265,7 +269,6 @@
 <svelte:window onkeydown={keys} />
 
 <style>
-  /* how many wait, and the keys that act on them */
   .said {
     margin: 0;
     display: flex;
@@ -285,7 +288,7 @@
   /* the inbox: the index on the left, the proposal chosen read whole on the right */
   .sheet {
     display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-columns: min(32%,260px) minmax(0, 1fr);
     min-height: 480px;
     border-radius: var(--radius-lg);
     background: var(--bg);
@@ -394,4 +397,11 @@
       display: none;
     }
   }
+
+  .sheet.overview{display:block;min-height:0;border:0;background:transparent}
+  .overview .index{display:none}
+  .overview .rows{display:grid;gap:12px}
+  .overview .rows > :global(li),.overview .rows > :global(li:not([aria-current='true'])){display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:18px;border:1px solid var(--line);border-radius:18px;background:var(--surface)}
+  .overview .rows > :global(li[aria-current='true']){border-color:var(--thread)}
+
 </style>

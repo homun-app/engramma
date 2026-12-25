@@ -1,26 +1,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-<!-- The Embedding model, READ-ONLY in this version: where the models are
-      kept, each one as `model list --json` says of it — its id, the full
-      identifier every vector is stamped with, its dimensions, its size,
-      whether it is on this computer, and the state the served cell gives
-      it —, and the commands of the CLI to download one and to use it. The
-      «download and use» of the design stays with the terminal: the page
-      offers the command, and writes nothing. What the API does not
-      answer, the page does not invent: how many notes carry the vector
-      of a model — the engine says it in the report of `verify` alone.
-      The warnings of a folder of the model root that cannot be read are
-      said, in the server's words. A part of Impostazioni
-      (`sections/Settings.svelte`), which reads the models and hands them
-      here. The ids and the paths are the machine's: they are text. -->
-
 <script lang="ts">
   import type { components } from '../../api/schema';
   import { lang, t, tCount } from '../../i18n';
 
+  import { onDestroy } from 'svelte';
+  import { api } from '../../api/client';
+  import { apiPath, paths } from '../../api/paths';
   type Out = components['schemas'];
 
   interface Props {
+    refresh: () => Promise<void>;
     /** Whether the server serves this part: it is read, and drawn, only then. */
     served: boolean;
     /** The models — null until an answer is held. */
@@ -29,7 +19,25 @@
     answered: boolean;
   }
 
-  let { served, models, answered }: Props = $props();
+  let { served, models, answered, refresh }: Props = $props();
+  let selected = $state('');
+  let activating = $state(false);
+  let busy = $state(false);
+  let success = $state('');
+  let error = $state('');
+  const controller = new AbortController();
+  onDestroy(() => controller.abort());
+  async function run(id: string) {
+    if (busy || selected !== id) return;
+    busy = true;
+    try {
+      if (activating) await api.send('POST', apiPath(paths.useModel), {id}, {signal: controller.signal, timeoutMs: 180000});
+      else await api.send('POST', apiPath(paths.pullModel), {id}, {signal: controller.signal, timeoutMs: 1800000});
+      success = id;
+      await refresh();
+    } catch { error = id; }
+    finally { busy = false; selected = ''; }
+  }
 
   /** The size of a model in words — megabytes, or gigabytes from a thousand million —, in the figures of the language. */
   function sizeInWords(bytes: number): string {
@@ -43,8 +51,10 @@
 {#if !served}
   <p class="muted">{t('settings.notServed')}</p>
 {:else if answered && models}
-  <p class="muted">{t('settings.models.readOnly')}</p>
+  <details><summary>{t('six.technical')}</summary>
+  <p class="muted">{t('six.modelHelp')}</p>
   <p class="where"><span>{t('settings.models.root')}</span> <code dir="auto">{models.model_root}</code></p>
+  </details>
 
   {#if models.warnings.length > 0}
     <div class="warnings">
@@ -67,14 +77,6 @@
           <p class="who"><b dir="auto">{model.id}</b></p>
           <dl class="facts">
             <div>
-              <dt>{t('settings.models.identifier')}</dt>
-              <dd><code dir="auto">{model.model_id}</code></dd>
-            </div>
-            <div>
-              <dt>{t('settings.models.vectors')}</dt>
-              <dd dir="auto">{tCount(model.dim, 'settings.models.dimensions')}</dd>
-            </div>
-            <div>
               <dt>{t('settings.models.bytes')}</dt>
               <dd dir="auto">{sizeInWords(model.bytes)}</dd>
             </div>
@@ -89,6 +91,32 @@
               </dd>
             </div>
           </dl>
+          {#if models.builtin?.includes(model.id)}
+            {#if selected===model.id}
+              <p>{t(activating?'six.useInfo':'six.pullInfo')}</p>
+              <button class="button" disabled={busy} onclick={()=>run(model.id)}>{t(activating?(busy?'six.using':'six.useConfirm'):(busy?'six.pulling':'six.pullConfirm'))}</button>
+              <button class="button-quiet" disabled={busy} onclick={()=>selected=''}>{t('profile.cancel')}</button>
+            {:else}
+              <button class="button-quiet" class:pull={!model.downloaded} class:activate={model.downloaded} disabled={busy} onclick={()=>{activating=model.downloaded;selected=model.id;error=success='';}}>{t(model.downloaded?'six.use':'six.pull')}</button>
+            {/if}
+          {/if}
+          {#if success===model.id}<p role="status">{t(activating?'six.scheduled':'six.pulled')}</p>{/if}
+          {#if error===model.id}<p role="alert">{t(activating?'six.useFailure':'six.pullFailure')}</p>{/if}
+          {#if model.state==='building'}
+            <button class="button-quiet" disabled={busy} onclick={()=>refresh()}>{t('six.refreshModels')}</button>
+          {/if}
+          <details>
+            <summary>{t('six.technical')}</summary>
+            <dl class="facts">
+            <div>
+              <dt>{t('settings.models.identifier')}</dt>
+              <dd><code dir="auto">{model.model_id}</code></dd>
+            </div>
+            <div>
+              <dt>{t('settings.models.vectors')}</dt>
+              <dd dir="auto">{tCount(model.dim, 'settings.models.dimensions')}</dd>
+            </div>
+            </dl>
           <!-- the CLI's own commands: to download it, when it is not there; to use it -->
           <p class="commands">
             {#if !model.downloaded}
@@ -96,6 +124,7 @@
             {/if}
             <span><span class="label">{t('settings.models.use')}</span> <code>engramma model use {model.id}</code></span>
           </p>
+          </details>
         </li>
       {/each}
     </ul>
@@ -182,4 +211,9 @@
     font-size: 12.5px;
     overflow-wrap: anywhere;
   }
+
+  ul.models{width:100%;gap:0}
+  ul.models li{padding:14px 0;border-radius:0;border-top:1px solid var(--line);background:transparent}
+  .models .facts{gap:16px}
+
 </style>

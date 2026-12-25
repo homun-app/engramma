@@ -309,6 +309,50 @@ pub struct Hit {
     pub explain: Explain,
 }
 
+/// Merge the results of several cells, best first, and keep `k`. Each hit
+/// travels with its cell name and whatever the caller attached.
+///
+/// [`Hit::score`] is relative to its own cell, whose first result is always
+/// 1, so it cannot rank one cell against another. The cosine can, as long
+/// as every search used the same embedding model: the caller must ensure
+/// it. A cell's best text match outside the vector shortlist has no cosine
+/// (often an exact code or name) and takes the best one of its cell. If a
+/// cell with results was searched by text only, nothing is comparable and
+/// the relative scores decide. The results of a single cell are not
+/// reordered.
+pub fn merge_cells<T>(hits: &mut Vec<(String, Hit, T)>, k: usize) {
+    let mut best: BTreeMap<String, Option<f64>> = BTreeMap::new();
+    for (cell, hit, _) in hits.iter() {
+        let top = best.entry(cell.clone()).or_default();
+        if let Some(c) = hit.explain.cosine {
+            *top = Some(top.map_or(c, |t| t.max(c)));
+        }
+    }
+    if best.len() > 1 {
+        let comparable = best.values().all(Option::is_some);
+        let closeness = |cell: &str, hit: &Hit| {
+            if !comparable {
+                return 0.0;
+            }
+            let fallback = || {
+                (hit.explain.bm25_rank == Some(1))
+                    .then(|| best.get(cell).copied().flatten())
+                    .flatten()
+            };
+            hit.explain.cosine.or_else(fallback).unwrap_or(-1.0)
+        };
+        hits.sort_by(|a, b| {
+            closeness(&b.0, &b.1)
+                .total_cmp(&closeness(&a.0, &a.1))
+                .then_with(|| b.1.score.total_cmp(&a.1.score))
+                .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| a.1.note.id.cmp(&b.1.note.id))
+        });
+    }
+    hits.truncate(k);
+}
+
 /// A hand-written LRU for embedded queries (256 per model, §4 v0.2): a
 /// VecDeque of keys plus a map; `get` refreshes, `put` evicts the front.
 #[derive(Debug)]
@@ -1861,14 +1905,28 @@ pub(crate) fn ensure_lang_hist(inner: &mut Inner) -> Result<Vec<crate::format::L
 /// degrades to text-only). A `data_version` change (another process wrote)
 /// triggers a rebuild; this cell's own writes update the index in place.
 pub(crate) fn ensure_index(inner: &mut Inner) -> Result<Option<(String, usize)>, SearchError> {
-    let Some(ready) = VectorTx { conn: &inner.conn }
-        .ready_model()
-        .map_err(|e| SearchError::Db(e.to_string()))?
+    ensure_selected_index(inner, None)
+}
+
+fn ensure_selected_index(
+    inner: &mut Inner,
+    selected: Option<&str>,
+) -> Result<Option<(String, usize)>, SearchError> {
+    let vx = VectorTx { conn: &inner.conn };
+    let Some(ready) = (if selected.is_some() {
+        vx.embed_target()
+    } else {
+        vx.ready_model()
+    })
+    .map_err(|e| SearchError::Db(e.to_string()))?
     else {
         // no ready model: drop any stale index and go textual
         inner.index = None;
         return Ok(None);
     };
+    if selected.is_some_and(|id| id != ready.model) {
+        return Ok(None);
+    }
     let dim = usize::try_from(ready.dim).unwrap_or(0);
     let data_version: i64 = inner
         .conn
@@ -2518,6 +2576,24 @@ impl Cell {
         now: OffsetDateTime,
         sem: &Semantic,
     ) -> Result<SearchOutcome, SearchError> {
+        self.semantic_search_inner(q, now, sem, false)
+    }
+
+    /// App search: require current vectors for every returned source,
+    /// including text and graph matches. Permit a partially built index.
+    /// # Errors
+    /// As for search_semantic.
+    pub fn search_indexed(&self, q: &Query, sem: &Semantic) -> Result<SearchOutcome, SearchError> {
+        self.semantic_search_inner(q, OffsetDateTime::now_utc(), sem, true)
+    }
+
+    fn semantic_search_inner(
+        &self,
+        q: &Query,
+        now: OffsetDateTime,
+        sem: &Semantic,
+        strict: bool,
+    ) -> Result<SearchOutcome, SearchError> {
         if q.text.trim().is_empty() {
             return Err(SearchError::Invalid("empty query text".into()));
         }
@@ -2567,7 +2643,7 @@ impl Cell {
                 .inner
                 .lock()
                 .map_err(|_| SearchError::Db("cell mutex poisoned".into()))?;
-            semantic_pipeline(&mut inner, q, now, sem, &qv, &model)?
+            semantic_pipeline(&mut inner, q, now, sem, &qv, &model, strict)?
         };
         Ok(SearchOutcome {
             hits,
@@ -2611,8 +2687,24 @@ fn semantic_pipeline(
     sem: &Semantic,
     qv: &[f32],
     model: &str,
+    strict: bool,
 ) -> Result<(Vec<Hit>, usize), SearchError> {
-    let dim = ensure_index(inner)?;
+    let dim = if strict {
+        ensure_selected_index(inner, Some(model))?
+    } else {
+        ensure_index(inner)?
+    };
+    let coverage = if strict {
+        if dim.as_ref().is_none_or(|(_, d)| *d != qv.len()) {
+            return Ok((Vec::new(), 0));
+        }
+        Some(
+            crate::cell::progress::progress(inner, model)
+                .map_err(|e| SearchError::Db(e.to_string()))?,
+        )
+    } else {
+        None
+    };
     // The graph index joins the walk lazily, before `conn` is borrowed for
     // the rest of the pipeline (own writes patch into it here).
     if q.graph_hops > 0 && q.weights.graph_weight > 0.0 {
@@ -2668,7 +2760,9 @@ fn semantic_pipeline(
         let Some(row) = cand_rows.get(id) else {
             continue;
         };
-        if !passes_filters(&row.note, &q.filters, now) {
+        if coverage.as_ref().is_some_and(|c| !c.accepts(&row.note))
+            || !passes_filters(&row.note, &q.filters, now)
+        {
             continue;
         }
         text_cov.insert(
@@ -2679,13 +2773,16 @@ fn semantic_pipeline(
     }
 
     // --- vector list
-    let vec_list: Vec<VecCand> = match (&dim, qv.len()) {
+    let mut vec_list: Vec<VecCand> = match (&dim, qv.len()) {
         (Some((m, d)), n) if m == model && n == *d => {
             vector_candidates(conn, inner, qv, q.k, &q.filters, now, m)?
         }
         _ => Vec::new(),
     };
 
+    if let Some(c) = &coverage {
+        vec_list.retain(|v| c.accepts(&v.note));
+    }
     // --- fusion over the filtered lists, then scaled to [0, 1] like the
     // bm25_norm of the text path: RRF scores are rank reciprocals (~1/61)
     // and the graph floor (0.05) is calibrated for normalised seeds —
@@ -2966,6 +3063,25 @@ fn semantic_pipeline(
         });
     }
 
+    if let Some(c) = &coverage {
+        let mut hashes = conn.prepare_cached(
+            "SELECT 1 FROM note_vectors WHERE model=?1 AND note_id=?2 AND chunk=0 AND note_hash=?3",
+        )?;
+        let mut current = Vec::new();
+        for hit in hits {
+            let n = &hit.note;
+            if c.accepts(n)
+                && hashes.exists(rusqlite::params![
+                    model,
+                    n.id.to_string(),
+                    crate::embed::note_hash(model, n.title.as_deref(), &n.body)
+                ])?
+            {
+                current.push(hit);
+            }
+        }
+        hits = current;
+    }
     prefer_current(conn, &mut hits)?;
     hits.retain(|h| h.raw_score > 0.0);
     hits.sort_by(|a, b| {
@@ -3244,6 +3360,71 @@ mod tests {
             updated_at: crate::format::At(at(1)),
             extensions: vec![],
         }
+    }
+
+    fn cell_hit(id: u16, score: f64, cosine: Option<f64>, rank: Option<usize>) -> Hit {
+        Hit {
+            note: note(id, "t", "b", NoteType::Fact),
+            score,
+            raw_score: score,
+            explain: Explain {
+                cosine,
+                bm25_rank: rank,
+                ..Explain::default()
+            },
+        }
+    }
+
+    fn merged_ids(hits: Vec<(&str, Hit)>, k: usize) -> Vec<u16> {
+        let mut hits: Vec<_> = hits
+            .into_iter()
+            .map(|(cell, hit)| (cell.to_string(), hit, ()))
+            .collect();
+        merge_cells(&mut hits, k);
+        hits.iter()
+            .map(|(_, h, ())| h.note.id.to_string()[2..].parse().unwrap(/* test-only */))
+            .collect()
+    }
+
+    #[test]
+    fn merging_cells_compares_meaning_not_each_cells_own_best() {
+        // the first of an unrelated cell scores 1 as well
+        let hits = vec![
+            ("boiler", cell_hit(1, 1.0, Some(0.79), Some(1))),
+            ("trips", cell_hit(2, 1.0, Some(0.80), None)),
+            ("trips", cell_hit(3, 0.6, Some(0.88), None)),
+        ];
+        assert_eq!(merged_ids(hits.clone(), 10), [3, 2, 1]);
+        assert_eq!(merged_ids(hits, 1), [3]);
+    }
+
+    #[test]
+    fn merging_cells_keeps_an_exact_match_without_a_cosine() {
+        let hits = vec![
+            ("a", cell_hit(1, 1.0, None, Some(1))),
+            ("a", cell_hit(2, 0.5, Some(0.84), None)),
+            ("a", cell_hit(3, 0.4, None, Some(2))),
+            ("b", cell_hit(4, 1.0, Some(0.81), None)),
+        ];
+        assert_eq!(merged_ids(hits, 10), [1, 2, 4, 3]);
+    }
+
+    #[test]
+    fn merging_cells_falls_back_when_one_was_searched_by_text() {
+        let hits = vec![
+            ("a", cell_hit(1, 0.5, Some(0.9), None)),
+            ("b", cell_hit(2, 1.0, None, Some(1))),
+        ];
+        assert_eq!(merged_ids(hits, 10), [2, 1]);
+    }
+
+    #[test]
+    fn merging_a_single_cell_keeps_the_engines_order() {
+        let hits = vec![
+            ("a", cell_hit(1, 1.0, Some(0.80), Some(1))),
+            ("a", cell_hit(2, 0.9, Some(0.90), None)),
+        ];
+        assert_eq!(merged_ids(hits, 10), [1, 2]);
     }
 
     fn setup() -> (tempfile::TempDir, Cell) {

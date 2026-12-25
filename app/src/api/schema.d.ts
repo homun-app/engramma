@@ -64,6 +64,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assistants/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review a local connection or disconnect and revoke */
+        post: operations["link_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistants/repair": {
         parameters: {
             query?: never;
@@ -369,7 +386,8 @@ export interface paths {
          */
         get: operations["notes"];
         put?: never;
-        post?: never;
+        /** Save a note written by the person in the active memory */
+        post: operations["createNote"];
         delete?: never;
         options?: never;
         head?: never;
@@ -671,6 +689,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local model and current search coverage of the served cells */
+        get: operations["indexing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/models": {
         parameters: {
             query?: never;
@@ -685,6 +720,40 @@ export interface paths {
         get: operations["models"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/models/pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download and verify a pinned model without selecting it */
+        post: operations["pull_model"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/models/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Select a verified model and schedule vector indexing */
+        post: operations["select_model"];
         delete?: never;
         options?: never;
         head?: never;
@@ -796,6 +865,23 @@ export interface paths {
         get: operations["updates"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Audit a served cell without repair */
+        post: operations["verify_cell"];
         delete?: never;
         options?: never;
         head?: never;
@@ -983,6 +1069,17 @@ export interface components {
              */
             clients: components["schemas"]["StatusRow"][];
         };
+        AuditOut: {
+            awaits_catch_up: boolean;
+            coverage: components["schemas"]["CoverageOut"][];
+            fts_ok: boolean;
+            hash_chain_ok: boolean;
+            ok: boolean;
+            ops: number;
+            replay: string;
+            replay_ok: boolean;
+            snapshot_ok: boolean;
+        };
         BTreeMap: {
             [key: string]: string[];
         };
@@ -1042,6 +1139,14 @@ export interface components {
             limits: string[];
             registry: string[];
         };
+        CellIndex: {
+            active: boolean;
+            failed: boolean;
+            missing: number;
+            name: string;
+            pending: components["schemas"]["WaitingContent"][];
+            total: number;
+        };
         /** @description Structured citation attached to a `passage` search hit. */
         CiteOut: {
             /** @description Normalised bounding box `[x0, y0, x1, y1]` in `0.0..=1.0`, rounded to 4 decimal places. */
@@ -1083,6 +1188,20 @@ export interface components {
              * @example The agreement takes effect on 27 April 2018.
              */
             body: string;
+        };
+        CoverageOut: {
+            covered: number;
+            living: number;
+            model: string;
+            state: string;
+        };
+        /** @description A personal note. Identity, status, source and timestamps always come from the server. */
+        CreateNoteBody: {
+            body: string;
+            title?: string | null;
+        };
+        CreatedNoteOut: {
+            id: string;
         };
         /** @description One day of the queue. */
         DayOut: {
@@ -1424,10 +1543,14 @@ export interface components {
         /** @enum {string} */
         GroupProfile: "consultation" | "collaborative" | "autonomous" | "readonce" | "deny";
         GroupRequest: {
+            /** Format: int32 */
+            hours?: number | null;
             on: string[];
             profile: components["schemas"]["GroupProfile"];
             review?: string | null;
             targets: components["schemas"]["AssistantTarget"][];
+            /** Format: int64 */
+            until_ms?: number | null;
         };
         GroupResult: {
             applied: boolean;
@@ -1435,6 +1558,8 @@ export interface components {
             tools: {
                 [key: string]: components["schemas"]["ProfileResult"];
             };
+            /** Format: int64 */
+            until_ms?: number | null;
         };
         /**
          * @description A result of a search: its kind, cell, score, note, and (for passages)
@@ -1466,6 +1591,19 @@ export interface components {
              * @example 1
              */
             score: number;
+            /**
+             * @description Hidden by default in the app: "related" is too far from the best
+             *     result of this search.
+             */
+            secondary?: string | null;
+            /** @description Candidate lists contributing to this result: text, vector, graph. */
+            signals?: string[];
+            /** @description A weak match should be checked against its source. */
+            weak?: boolean | null;
+        };
+        IndexingOut: {
+            cells: components["schemas"]["CellIndex"][];
+            model?: string | null;
         };
         Inspection: {
             agents: components["schemas"]["AgentAccess"][];
@@ -1498,6 +1636,18 @@ export interface components {
             source?: string | null;
             write: string[];
         };
+        LinkRequest: {
+            client: string;
+            disconnect: boolean;
+            review?: string | null;
+        };
+        LinkResult: {
+            affected: string[];
+            applied: boolean;
+            backup?: string | null;
+            cell: string;
+            review: string;
+        };
         /** @description What `POST /mint` answers: the way in, good once. */
         MintedOut: {
             /**
@@ -1506,6 +1656,9 @@ export interface components {
              * @example http://127.0.0.1:43110/enter?token=<64 hex characters>
              */
             url: string;
+        };
+        ModelChoice: {
+            id: string;
         };
         /**
          * @description v0.7.1: one embedding model as `model list --json` prints it. The
@@ -1533,8 +1686,12 @@ export interface components {
              */
             state?: string | null;
         };
+        ModelResult: {
+            model: string;
+        };
         /** @description What `GET /models` answers. */
         ModelsOut: {
+            builtin: string[];
             /** @description Where the models are kept on this computer. */
             model_root: string;
             /**
@@ -2281,6 +2438,9 @@ export interface components {
              */
             state: string;
         };
+        VerifyCell: {
+            cell: string;
+        };
         /** @description One version of a note's story. */
         VersionOut: {
             note: components["schemas"]["NoteOut"];
@@ -2291,6 +2451,10 @@ export interface components {
              * @description The version: from 1, one more per change.
              */
             version: number;
+        };
+        WaitingContent: {
+            modified: boolean;
+            title: string;
         };
         /**
          * @description Who may propose: `off`, no proposal enters; `propose`, every proposal
@@ -2483,6 +2647,67 @@ export interface operations {
                 };
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    link_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Review token omitted for preview. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Reviewed launch settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkResult"];
+                };
+            };
+            /** @description Invalid or stale plan. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3985,6 +4210,78 @@ export interface operations {
             };
         };
     };
+    createNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The cell to address: the primary cell this server serves (`--cell`) or any documents cell in the root. Any other name is 404. */
+                cell: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNoteBody"];
+            };
+        };
+        responses: {
+            /** @description The new note. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedNoteOut"];
+                };
+            };
+            /** @description Invalid or empty note. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
     note: {
         parameters: {
             query?: never;
@@ -5044,6 +5341,62 @@ export interface operations {
             };
         };
     };
+    indexing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Availability by cell */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingOut"];
+                };
+            };
+            /** @description Unreadable model configuration */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
     models: {
         parameters: {
             query?: never;
@@ -5072,6 +5425,126 @@ export interface operations {
                 };
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    pull_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelChoice"];
+            };
+        };
+        responses: {
+            /** @description Verified local model */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelResult"];
+                };
+            };
+            /** @description Unknown model or busy */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    select_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelChoice"];
+            };
+        };
+        responses: {
+            /** @description Verified local model */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelResult"];
+                };
+            };
+            /** @description Unknown model or busy */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5390,6 +5863,75 @@ export interface operations {
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    verify_cell: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyCell"];
+            };
+        };
+        responses: {
+            /** @description Integrity and separate vector coverage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditOut"];
+                };
+            };
+            /** @description Invalid cell request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another cell: this server serves its primary cell and every documents cell of the root (`no such cell`). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

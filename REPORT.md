@@ -3,6 +3,18 @@
 Una pagina per fase (docs/fasi.md). La storia fino alla v0.6.14, fase per
 fase, sta in [docs/storia/REPORT-fino-alla-v0.6.14.md](docs/storia/REPORT-fino-alla-v0.6.14.md).
 
+## Sviluppo locale 0.8.0-beta.7 · 23 dicembre 2026
+
+Interfaccia basata sulla sesta proposta. Grafo a livelli e ricerca condividono
+i collegamenti reali. La vista completa resta raggiungibile. Le origini
+documentali sono riferimenti di navigazione e non creano archi in memoria.
+La lettura per cella in Gestione mostra la disponibilità e i conteggi della
+sessione. Le impostazioni distinguono salute e preferenze.
+
+Il nuovo POST delle note è riservato alla persona sulla memoria attiva.
+L’identità è assegnata dal server. Nessuna variazione al protocollo MCP,
+alle autorizzazioni, allo schema dell’archivio o al contratto Node.
+
 ## Sviluppo locale 0.8.0-beta.4 · 18 dicembre 2026
 
 Il controllo Node manca nella beta.3. Il modulo in sviluppo riconosce

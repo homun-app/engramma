@@ -76,6 +76,10 @@ pub(super) fn routes() -> OpenApiRouter<Arc<State>> {
         .routes(routes!(assistants))
         .routes(routes!(reviewers))
         .routes(routes!(models))
+        .routes(routes!(indexing))
+        .routes(routes!(select_model))
+        .routes(routes!(pull_model))
+        .routes(routes!(verify_cell))
         .routes(routes!(updates))
         .routes(routes!(policy_show, policy_put))
 }
@@ -464,9 +468,78 @@ fn reviewers_of(root: &Path) -> Result<ReviewersOut, ApiError> {
 // the models
 // ---------------------------------------------------------------------------
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct WaitingContent {
+    title: String,
+    modified: bool,
+}
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CellIndex {
+    name: String,
+    total: usize,
+    missing: usize,
+    pending: Vec<WaitingContent>,
+    active: bool,
+    failed: bool,
+}
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct IndexingOut {
+    model: Option<String>,
+    cells: Vec<CellIndex>,
+}
+
+/// Only the person's served cells. Never expose a different memory or a
+/// quarantined title. The summary and search share the same freshness check.
+#[utoipa::path(get,path="/api/v1/indexing",operation_id="indexing",
+    summary="Local model and current search coverage of the served cells",
+    responses((status=OK,body=IndexingOut,description="Availability by cell"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=FOREIGN_HOST,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Unreadable model configuration",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn indexing(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+) -> Result<Response, ApiError> {
+    let out = blocking(move || {
+        let model = state.embed.configured()?;
+        let mut cells = Vec::new();
+        if let Some(id) = &model {
+            let mut names = state.documents_cells();
+            names.retain(|n| n != &state.cell_name);
+            names.insert(0, state.cell_name.clone());
+            for name in names {
+                let cell = state.open_served_cell(&name)?;
+                let progress = cell.index_progress(id)?;
+                let (active, failed) = state.embed.status(&name);
+                let pending = progress
+                    .pending
+                    .iter()
+                    .map(|(title, modified)| WaitingContent {
+                        title: title.chars().take(180).collect(),
+                        modified: *modified,
+                    })
+                    .collect();
+                cells.push(CellIndex {
+                    name,
+                    total: progress.total,
+                    missing: progress.pending.len(),
+                    pending,
+                    active,
+                    failed,
+                });
+            }
+        }
+        Ok::<_, ApiError>(IndexingOut { model, cells })
+    })
+    .await?;
+    ok(&out)
+}
+
 /// What `GET /models` answers.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct ModelsOut {
+    builtin: Vec<String>,
     /// Where the models are kept on this computer.
     model_root: String,
     /// As `model list --json`: the models this binary knows, each with
@@ -515,6 +588,10 @@ async fn models(
         let model_root = engramma_embed::spec::model_root();
         let (models, warnings) = model_rows(&model_root, &states);
         Ok::<_, ApiError>(ModelsOut {
+            builtin: engramma_embed::spec::ModelSpec::builtin_models()
+                .into_iter()
+                .map(|m| m.id)
+                .collect(),
             model_root: model_root.display().to_string(),
             models,
             warnings,
@@ -525,6 +602,173 @@ async fn models(
 }
 
 // ---------------------------------------------------------------------------
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct VerifyCell {
+    cell: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CoverageOut {
+    model: String,
+    state: String,
+    covered: usize,
+    living: usize,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct AuditOut {
+    ok: bool,
+    ops: usize,
+    replay: String,
+    hash_chain_ok: bool,
+    replay_ok: bool,
+    fts_ok: bool,
+    snapshot_ok: bool,
+    awaits_catch_up: bool,
+    coverage: Vec<CoverageOut>,
+}
+
+#[utoipa::path(post,path="/api/v1/verify",operation_id="verify_cell",
+    summary="Audit a served cell without repair",request_body=VerifyCell,
+    responses((status=OK,body=AuditOut,description="Integrity and separate vector coverage"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Invalid cell request",body=ApiErrorOut),
+    (status=NOT_FOUND,description=ANOTHER_CELL,body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn verify_cell(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(body): Json<VerifyCell>,
+) -> Result<Response, ApiError> {
+    let report = blocking(move || {
+        use engramma_core::{Cell, CellKind, cell::Replay};
+        let name = body.cell;
+        if !engramma_core::grants::is_cell_name(&name)
+            || engramma_core::snapshot_of(&format!("{name}.sqlite")).is_some()
+        {
+            return Err(ApiError::no_such("cell"));
+        }
+        let path = state.root.join("cells").join(format!("{name}.sqlite"));
+        if !path.is_file() {
+            return Err(ApiError::no_such("cell"));
+        }
+        let cell = Cell::open_as_is(&path).map_err(|_| ApiError::no_such("cell"))?;
+        if name != state.cell_name && cell.kind()? != CellKind::Documents {
+            return Err(ApiError::no_such("cell"));
+        }
+        let r = cell.verify()?;
+        Ok(AuditOut {
+            ok: r.ok(),
+            ops: r.ops,
+            hash_chain_ok: r.hash_chain_ok,
+            replay_ok: r.replay_ok,
+            fts_ok: r.fts_ok,
+            snapshot_ok: r.snapshot_ok,
+            awaits_catch_up: r.awaits_catch_up(),
+            replay: match r.replay {
+                Replay::Full => "full",
+                Replay::FromSnapshot { .. } => "snapshot",
+                Replay::ChainOnly { .. } => "chain",
+            }
+            .into(),
+            coverage: r
+                .coverage
+                .into_iter()
+                .map(|c| CoverageOut {
+                    model: c.model,
+                    state: c.state.as_str().into(),
+                    covered: c.covered,
+                    living: c.living,
+                })
+                .collect(),
+        })
+    })
+    .await?;
+    ok(&report)
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ModelChoice {
+    id: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct ModelResult {
+    model: String,
+}
+
+static MODEL_ACTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn builtin(id: &str) -> Result<engramma_embed::spec::ModelSpec, ApiError> {
+    engramma_embed::spec::ModelSpec::builtin_models()
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| ApiError::bad_request("Unknown built-in model"))
+}
+
+#[utoipa::path(post,path="/api/v1/models/pull",operation_id="pull_model",
+    summary="Download and verify a pinned model without selecting it",request_body=ModelChoice,
+    responses((status=OK,body=ModelResult,description="Verified local model"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Unknown model or busy",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn pull_model(_person: Person, Json(body): Json<ModelChoice>) -> Result<Response, ApiError> {
+    let spec = builtin(&body.id)?;
+    let result = blocking(move || {
+        let _guard = MODEL_ACTION
+            .try_lock()
+            .map_err(|_| ApiError::bad_request("Model operation in progress"))?;
+        engramma_embed::pull::pull(
+            &engramma_embed::spec::model_root(),
+            &spec,
+            crate::model_base().as_deref(),
+            std::time::Duration::from_secs(600),
+        )
+        .map_err(|_| {
+            ApiError::from(crate::output::CliError::internal(
+                "Download or verification failed",
+            ))
+        })?;
+        Ok::<_, ApiError>(ModelResult {
+            model: spec.model_id(),
+        })
+    })
+    .await?;
+    ok(&result)
+}
+
+#[utoipa::path(post,path="/api/v1/models/use",operation_id="select_model",
+    summary="Select a verified model and schedule vector indexing",request_body=ModelChoice,
+    responses((status=OK,body=ModelResult,description="Verified local model"),
+    (status=UNAUTHORIZED,description=NO_SESSION,body=ApiErrorOut),
+    (status=FORBIDDEN,description=A_WRITE_WITHOUT_GUARDS,body=ApiErrorOut),
+    (status=BAD_REQUEST,description="Unknown model or busy",body=ApiErrorOut),
+    (status=INTERNAL_SERVER_ERROR,description=INTERNAL,body=ApiErrorOut)),tag=Class::Person.as_str())]
+async fn select_model(
+    AxumState(state): AxumState<Arc<State>>,
+    _person: Person,
+    Json(body): Json<ModelChoice>,
+) -> Result<Response, ApiError> {
+    let spec = builtin(&body.id)?;
+    let result = blocking(move || {
+        let _guard = MODEL_ACTION
+            .try_lock()
+            .map_err(|_| ApiError::bad_request("Model operation in progress"))?;
+        let loaded = engramma_embed::Builtin::load(&engramma_embed::model_root(), &spec)
+            .map_err(|_| ApiError::bad_request("Missing or unusable model files"))?;
+        crate::use_model_at(&state.root, &state.cell, &spec.id).map_err(ApiError::from)?;
+        state.embed.select(Arc::new(loaded));
+        Ok::<_, ApiError>(ModelResult {
+            model: spec.model_id(),
+        })
+    })
+    .await?;
+    ok(&result)
+}
+
 // the updates
 // ---------------------------------------------------------------------------
 

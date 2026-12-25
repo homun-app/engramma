@@ -48,6 +48,8 @@
   <p role="status"><strong>{t(status.mode === 'latin' ? latin && status.poppler ? 'ocr.latinActive' : 'ocr.latinMissing' : status.mode === 'invalid' ? 'ocr.error' : status.mode === 'off' ? 'ocr.off' : status.mode === 'browser'
     ? complete && supported ? 'ocr.active' : 'ocr.incomplete'
     : native ? 'ocr.system' : 'ocr.unavailable')}</strong></p>
+  <details>
+    <summary>{t('six.technical')}</summary>
   <div class="grid">
     <div>
       <h3>Fast · PDF.js</h3>
@@ -119,6 +121,7 @@
   <p>{t('ocr.hardware', { cpu: status.threads, ram: status.ram_mib ?? '—', disk: status.free_mib ?? '—' })}</p>
   <p>{t(status.pressure == null ? 'ocr.unknown' : status.pressure ? 'ocr.pressure' : 'ocr.normal')}
     {t(status.free_mib != null && status.free_mib < 13 ? 'ocr.disk' : status.pressure || status.threads < 3 ? 'ocr.wait' : 'ocr.try')}</p>
+  </details>
   {#if status.mode !== 'off'}
     <button type="button" class="button-quiet" disabled={!!busy} onclick={() => manage('disable')}>{t('ocr.disable')}</button>
   {/if}

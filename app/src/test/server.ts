@@ -191,6 +191,7 @@ async function answer(reply: Reply, call: Call): Promise<Response> {
 
 /** What the server says when no handler does: the way in always, the rest a 404. */
 function ofTheServer(call: Call): Response {
+  if (call.path === apiPath(paths.indexing)) return json(200, { model:null, cells:[] });
   if (call.path === SESSION_PATH) return json(200, { csrf: CSRF, actor: 'user@app' });
   if (call.path === apiPath(paths.capabilities)) return json(200, CAPABILITIES);
   return refused(404, 'NOT_FOUND', 'no such route');

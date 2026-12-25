@@ -306,7 +306,12 @@ fn stage_with_bin_copy(tag: &str) -> (Kept, Ulid, Ulid, Ulid) {
     let copy = list[0].copy_id;
     // the copy lives: vectors too, so the semantic arm has something to
     // leak before the fix
-    b.embed_pending(&FakeEmbedder, 64).unwrap(/* t */);
+    b.add_model("fake-16", DIM).unwrap(/* t */);
+    let report = b.embed_pending(&FakeEmbedder, 64).unwrap(/* t */);
+    assert!(
+        report.done > 0 && report.remaining == 0,
+        "vectors are there"
+    );
     // the bin: the original goes, the copy follows the lapide
     wb.store(K + 9, Ordering::SeqCst);
     b.delete_note(&original, "homun:user").unwrap(/* t */);
@@ -392,7 +397,12 @@ fn stage_with_taken_copy(tag: &str) -> (Kept, Ulid, Ulid, Ulid) {
 window bit goes with it)"
     );
     // the vectors of the taken note: the semantic arm has something to say
-    b.embed_pending(&FakeEmbedder, 64).unwrap(/* t */);
+    b.add_model("fake-16", DIM).unwrap(/* t */);
+    let report = b.embed_pending(&FakeEmbedder, 64).unwrap(/* t */);
+    assert!(
+        report.done > 0 && report.remaining == 0,
+        "vectors are there"
+    );
     // the original goes to the bin all the same
     wb.store(K + 9, Ordering::SeqCst);
     b.delete_note(&original, "homun:user").unwrap(/* t */);
@@ -422,6 +432,8 @@ const READS_THE_NOTES: &[&str] = &[
     "search_with_now",
     "search_semantic",
     "search_semantic_with_now",
+    // v0.8: the app's search, the same path over current vectors only
+    "search_indexed",
     "neighbors",
     "path",
     "tags",
@@ -561,6 +573,18 @@ fn the_bin_copy_appears_in_no_public_read() {
     assert!(
         outcome.hits.iter().all(|h| h.note.id != copy),
         "the semantic arm answers the bin's copy"
+    );
+    walked.push("search_indexed");
+    let found = |text: &str| b.search_indexed(&Query::text(text).k(10), &sem).unwrap(/* t */).hits;
+    assert!(
+        found(ALIVE_BODY).iter().any(|h| h.note.id == alive),
+        "the app's search has vectors to answer with"
+    );
+    assert!(
+        found("occhiello turchino")
+            .iter()
+            .all(|h| h.note.id != copy),
+        "the app's search answers the bin's copy"
     );
 
     // neighbors: the copy is not a node to walk to, nor a declaring note
@@ -891,6 +915,14 @@ fn the_taken_copy_answers_every_read_like_a_living_note() {
     assert!(
         outcome.hits.iter().any(|h| h.note.id == copy),
         "the semantic arm does not answer the taken copy"
+    );
+    walked.push("search_indexed");
+    let outcome = b
+        .search_indexed(&Query::text("occhiello turchino").k(10), &sem)
+        .unwrap(/* t */);
+    assert!(
+        outcome.hits.iter().any(|h| h.note.id == copy),
+        "the app's search does not answer the taken copy"
     );
 
     // neighbors: the copy is a node again
