@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.7] - 2026-12-25
+
 ### Local app
 
 - Show the results closest to the best match first when search uses the
@@ -43,6 +45,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tell assistants to look in memory before answering a question that may
   concern something the user saved, to search with the whole question
   instead of keywords, and to say when memory has no answer.
+
+sync-rules: 14
 
 ## [0.8.0-beta.6] - 2026-12-22
 
