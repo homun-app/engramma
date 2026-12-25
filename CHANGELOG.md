@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An interrupted permission write, for example a process killed while
+  saving grants, no longer leaves `preflight` and `Engine.open` answering
+  `ARCHIVE_BLOCKED` for good: SQLite undoes that write during preflight.
+  Anything else uncertain still stops the archive.
+
 ## [0.8.0-beta.7] - 2026-12-25
 
 ### Local app
