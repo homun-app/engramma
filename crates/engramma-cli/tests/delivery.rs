@@ -295,17 +295,12 @@ mod windows {
         // on the folder alone: the file inherits it. Given to the file too,
         // the flags of a folder would leave it with no right at all
         run("icacls.exe", &[path, "/inheritance:r", "/grant:r", &grant]);
-        for (program, args) in [
-            ("icacls.exe", vec![path, "/T"]),
-            ("whoami.exe", vec!["/priv"]),
-        ] {
-            let out = Command::new(program).args(args).output().expect(program);
-            println!("{}", String::from_utf8_lossy(&out.stdout));
-        }
-        println!("granted: {grant}");
+        // Administrators and SYSTEM, by their numbers: the account of a
+        // runner is an administrator, and would have everything
+        let others = ["*S-1-5-32-544", "*S-1-5-18"];
+        run("icacls.exe", &[path, "/remove:g", others[0], others[1]]);
         let any_program = fs::read_to_string(at.join("a.txt"));
         let written = fs::write(at.join("b.txt"), "two");
-        println!("read: {any_program:?} written: {written:?}");
         let folder = Folder::open(&at).map(|f| f.file("a.txt").map(|_| ()));
         run("icacls.exe", &[path, "/reset", "/T"]);
         assert_eq!(any_program.expect("any program reads it"), "one");
