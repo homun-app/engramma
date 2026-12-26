@@ -141,7 +141,8 @@ const MRTR_CAP: usize = 1000;
 /// v0.5.3 (P3.3): record a pending round, expiring the stale ones and
 /// keeping the map bounded.
 fn mrtr_insert(map: &mut HashMap<String, MrtrPending>, state: String, pending: MrtrPending) {
-    map.retain(|_, p| p.born.elapsed() < MRTR_TTL);
+    // the new round is born now
+    map.retain(|_, p| pending.born.duration_since(p.born) < MRTR_TTL);
     if map.len() >= MRTR_CAP {
         let mut by_birth: Vec<(std::time::Instant, String)> =
             map.iter().map(|(k, p)| (p.born, k.clone())).collect();
@@ -161,10 +162,11 @@ fn mrtr_take(
     map: &mut HashMap<String, MrtrPending>,
     state: &str,
     grant: Option<&str>,
+    now: std::time::Instant,
 ) -> Option<MrtrPending> {
     let owned = map
         .get(state)
-        .is_some_and(|p| p.grant.as_deref() == grant && p.born.elapsed() < MRTR_TTL);
+        .is_some_and(|p| p.grant.as_deref() == grant && now.duration_since(p.born) < MRTR_TTL);
     if owned { map.remove(state) } else { None }
 }
 
@@ -2508,7 +2510,12 @@ impl MemoryServer {
                 .mrtr
                 .lock()
                 .map_err(|_| McpError::internal_error("mrtr state poisoned".to_string(), None))?;
-            mrtr_take(&mut rounds, state, grant.map(|g| g.id.as_str()))
+            mrtr_take(
+                &mut rounds,
+                state,
+                grant.map(|g| g.id.as_str()),
+                std::time::Instant::now(),
+            )
         };
         let Some(pending) = pending else {
             return Err(McpError::invalid_request(
@@ -3425,28 +3432,27 @@ mod mrtr_tests {
     /// state dies with its ten minutes.
     #[test]
     fn an_expired_request_state_answers_like_an_unknown_one() {
+        // the clock goes forward from here: before it there may be nothing,
+        // on Windows it starts with the computer
+        let born = std::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
         let mut m: HashMap<String, MrtrPending> = HashMap::new();
-        mrtr_insert(
-            &mut m,
-            "s-fresco".into(),
-            pending(Some("g1"), std::time::Instant::now()),
-        );
-        let old = std::time::Instant::now() - MRTR_TTL - std::time::Duration::from_secs(1);
-        mrtr_insert(&mut m, "s-vecchio".into(), pending(Some("g1"), old));
-        assert!(mrtr_take(&mut m, "s-fresco", Some("g1")).is_some());
+        mrtr_insert(&mut m, "s-uno".into(), pending(Some("g1"), born));
+        mrtr_insert(&mut m, "s-due".into(), pending(Some("g1"), born));
+        let last = born + MRTR_TTL - second;
+        assert!(mrtr_take(&mut m, "s-uno", Some("g1"), last).is_some());
+        let late = born + MRTR_TTL;
         assert!(
-            mrtr_take(&mut m, "s-vecchio", Some("g1")).is_none(),
+            mrtr_take(&mut m, "s-due", Some("g1"), late).is_none(),
             "expired: unknown"
         );
-        assert!(mrtr_take(&mut m, "s-mai-esistito", Some("g1")).is_none());
-        // and the owner rule stays: another grant finds nothing
-        mrtr_insert(
-            &mut m,
-            "s-altro".into(),
-            pending(Some("g1"), std::time::Instant::now()),
-        );
-        assert!(mrtr_take(&mut m, "s-altro", Some("g2")).is_none());
-        assert!(mrtr_take(&mut m, "s-altro", Some("g1")).is_some());
+        assert!(mrtr_take(&mut m, "s-mai-esistito", Some("g1"), born).is_none());
+        // a new round sweeps the expired ones; and the owner rule stays:
+        // another grant finds nothing
+        mrtr_insert(&mut m, "s-altro".into(), pending(Some("g1"), late));
+        assert_eq!(m.len(), 1, "the expired round is gone");
+        assert!(mrtr_take(&mut m, "s-altro", Some("g2"), late).is_none());
+        assert!(mrtr_take(&mut m, "s-altro", Some("g1"), late).is_some());
     }
 
     /// v0.5.3 (P3.3): the map is bounded — the oldest rounds leave first.

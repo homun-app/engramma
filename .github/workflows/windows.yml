@@ -77,8 +77,9 @@ jobs:
   # rest does not wait for them.
   #
   # A part that passed is not run again on the same libraries: it leaves a
-  # mark whose name is made of what it reads — every crate but the CLI, the
-  # golden files, the lock, this workflow — and of the week, so each part
+  # mark whose name is made of what it reads — the core for the long ones,
+  # every crate but the CLI for the rest, and the golden files, the lock,
+  # this workflow — and of the week, so each part
   # runs at least once in a week of work. The mark is of the CONTENT, not of
   # what the last push changed: a run that was cancelled or failed leaves
   # none. Run by hand, or run again whole, everything runs: do that before a
@@ -100,10 +101,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: mark
         env:
+# the core leans on no other crate of ours
+          CORE: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/windows.yml', 'spec/**', 'tests/**', 'crates/engramma-core/**') }}
           LIBRARIES: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/windows.yml', 'spec/**', 'tests/**', 'crates/**', '!crates/engramma-cli/**') }}
         run: |
-          [ -n "$LIBRARIES" ] || { echo "nothing was hashed" >&2; exit 1; }
-          echo "key=windows-passed-${{ matrix.part }}-$(date -u +%G-%V)-$LIBRARIES" >>"$GITHUB_OUTPUT"
+          reads=$CORE
+          [ "${{ matrix.part }}" != rest ] || reads=$LIBRARIES
+          [ -n "$reads" ] || { echo "nothing was hashed" >&2; exit 1; }
+          echo "key=windows-passed-${{ matrix.part }}-$(date -u +%G-%V)-$reads" >>"$GITHUB_OUTPUT"
           mkdir -p .passed && date -u >.passed/at
       - id: passed
         if: github.event_name == 'push' && github.run_attempt == '1'
