@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use super::entry::Entry;
-use super::jsonfile::{Shape, mode_of, real_target, sibling, sync_dir, write_whole};
+use super::jsonfile::{Shape, write_beside};
 
 /// A TOML file as read, and the document to write back.
 pub struct TomlFile {
@@ -96,49 +96,20 @@ impl TomlFile {
         self.shape.apply(&self.doc.to_string())
     }
 
-    /// Whether the file was there when read.
-    pub fn exists(&self) -> bool {
-        self.original.is_some()
-    }
-
     /// Write it: the copy first, when the file was there, then the whole
     /// file at once. Back comes the copy's path.
     pub fn write(&self) -> io::Result<Option<PathBuf>> {
-        let backup = self.exists().then(|| sibling(&self.path, ".bak"));
-        if let Some(b) = &backup {
-            std::fs::copy(&self.path, b)?;
-        }
-        // a client found by its folder has one; a file of its own may not
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let target = real_target(&self.path)?;
-        let dir = target
-            .parent()
-            .ok_or_else(|| io::Error::other("a file without a folder"))?;
-        let tmp = dir.join(format!(
-            ".{}.{}.tmp",
-            target
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            std::process::id()
-        ));
-        if let Err(e) = write_whole(&tmp, self.render().as_bytes(), mode_of(&self.path)) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = std::fs::rename(&tmp, &target) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        sync_dir(dir);
-        Ok(backup)
+        write_beside(
+            &self.path,
+            self.original.as_deref(),
+            self.render().as_bytes(),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::jsonfile::sibling;
     use super::*;
 
     fn entry(actor: &str) -> Entry {
@@ -206,7 +177,7 @@ mod tests {
         let d = dir();
         let path = d.path().join(".grok").join("config.toml");
         let mut f = TomlFile::load(&path).unwrap(/* t */);
-        assert!(!f.exists());
+        assert!(f.original.is_none());
         f.set("mcp_servers", "engramma", &entry("grok")).unwrap(/* t */);
         assert_eq!(f.write().unwrap(/* t */), None, "no copy of nothing");
         let after = std::fs::read_to_string(&path).unwrap(/* t */);

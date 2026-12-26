@@ -63,51 +63,75 @@ pub fn file(m: &Machine) -> Option<PathBuf> {
     m.under_home(".claude/settings.json")
 }
 
-/// The command of a hook: the binary and the root of the entry, then the
-/// hook with the cells of the entry — a hook and the entry always point
-/// at the same memory. It ends with `|| true`: a binary older than the
-/// hooks refuses `hook` with an exit 2, and on a prompt a 2 blocks.
-pub fn command(wanted: &Wanted, event: &Event) -> String {
-    let mut words = vec![shell_word(wanted.bin.as_os_str())];
+/// The arguments of a hook: the root of the entry, then the hook with the
+/// cells of the entry — a hook and the entry always point at the same
+/// memory.
+fn arguments(wanted: &Wanted, event: &Event) -> Vec<String> {
     // what follows `mcp` in the entry: `--root <path>`, for a root that is not the default one
-    words.extend(
-        wanted
-            .head
-            .iter()
-            .skip(1)
-            .map(|word| shell_word(OsStr::new(word))),
-    );
-    words.extend(
-        ["hook", CLIENT, event.word, "--cells"]
-            .map(String::from)
-            .into_iter()
-            .chain(std::iter::once(wanted.cells.join(","))),
-    );
+    let mut args: Vec<String> = wanted.head.iter().skip(1).cloned().collect();
+    args.extend(["hook", CLIENT, event.word, "--cells"].map(String::from));
+    args.push(wanted.cells.join(","));
     if let Some(key) = wanted.key_path(CLIENT) {
-        words.extend(["--agent-key".into(), shell_word(key.as_os_str())]);
+        args.extend(["--agent-key".to_string(), key.display().to_string()]);
     }
+    args
+}
+
+/// The command line of a hook, for the shell Claude Code hands it to on
+/// Unix. It ends with `|| true`: a binary older than the hooks refuses
+/// `hook` with an exit 2, and on a prompt a 2 blocks.
+fn command(wanted: &Wanted, event: &Event) -> String {
+    let words: Vec<String> = std::iter::once(shell_word(wanted.bin.as_os_str()))
+        .chain(
+            arguments(wanted, event)
+                .iter()
+                .map(|word| shell_word(OsStr::new(word))),
+        )
+        .collect();
     format!("{} || true", words.join(" "))
 }
 
 /// Whether a handler is a hook of Engramma's: its `command` runs
-/// ` hook claude-code <event>` with one of the events of Engramma. The
+/// ` hook claude-code <event>` with one of the events of Engramma — or, when
+/// it names its arguments apart, they are those three words, one each. The
 /// words ` hook claude-code ` alone are not enough: another tool may have a
 /// subcommand of that name (`atuin hook claude-code`), and its hook is not
 /// Engramma's to replace or to take away.
 pub fn is_ours(handler: &Value) -> bool {
-    handler
-        .get("command")
-        .and_then(Value::as_str)
-        .is_some_and(|command| {
-            EVENTS.iter().any(|event| {
-                command.contains(&format!(" hook {CLIENT} {} ", event.word))
-                    || command.ends_with(&format!(" hook {CLIENT} {}", event.word))
-            })
-        })
+    let Some(command) = handler.get("command").and_then(Value::as_str) else {
+        return false;
+    };
+    if let Some(args) = handler.get("args").and_then(Value::as_array) {
+        return EVENTS.iter().any(|event| {
+            args.windows(3)
+                .any(|words| words == ["hook", CLIENT, event.word])
+        });
+    }
+    EVENTS.iter().any(|event| {
+        command.contains(&format!(" hook {CLIENT} {} ", event.word))
+            || command.ends_with(&format!(" hook {CLIENT} {}", event.word))
+    })
 }
 
 /// The handler of an event, as the settings hold it.
 fn handler(wanted: &Wanted, event: &Event) -> Value {
+    handler_on(cfg!(windows), wanted, event)
+}
+
+/// On Windows the shell of a hook is Git Bash or PowerShell, as the computer
+/// has them, and no one line is read alike by both: there the program and
+/// its arguments are named apart and Claude Code starts it with no shell in
+/// between (its "exec form", from 2.1.139). No `|| true` is needed: every
+/// binary for Windows knows the hooks.
+fn handler_on(windows: bool, wanted: &Wanted, event: &Event) -> Value {
+    if windows {
+        return json!({
+            "type": "command",
+            "command": wanted.bin.display().to_string(),
+            "args": arguments(wanted, event),
+            "timeout": event.timeout,
+        });
+    }
     json!({
         "type": "command",
         "command": command(wanted, event),
@@ -253,8 +277,8 @@ fn load(m: &Machine) -> Result<(JsonFile, PathBuf), String> {
     Ok((doc, file))
 }
 
-/// The commands of the hooks of Engramma's the settings hold, by event.
-fn ours_in(doc: &JsonFile) -> [Vec<String>; EVENTS.len()] {
+/// What the hooks of Engramma's the settings hold run, by event.
+fn ours_in(doc: &JsonFile) -> [Vec<Runs>; EVENTS.len()] {
     EVENTS.map(|event| {
         doc.get(&["hooks", event.name])
             .and_then(Value::as_array)
@@ -264,10 +288,19 @@ fn ours_in(doc: &JsonFile) -> [Vec<String>; EVENTS.len()] {
             .filter_map(Value::as_array)
             .flatten()
             .filter(|handler| is_ours(handler))
-            .filter_map(|handler| handler.get("command").and_then(Value::as_str))
-            .map(str::to_string)
+            .map(runs)
             .collect()
     })
+}
+
+/// What a handler runs: its command and its arguments, as they are written.
+type Runs = (Option<Value>, Option<Value>);
+
+fn runs(handler: &Value) -> Runs {
+    (
+        handler.get("command").cloned(),
+        handler.get("args").cloned(),
+    )
 }
 
 /// Compare the generated commands as data. Never parse or execute shell
@@ -275,8 +308,8 @@ fn ours_in(doc: &JsonFile) -> [Vec<String>; EVENTS.len()] {
 pub fn incompatible(m: &Machine, wanted: &Wanted) -> Result<bool, String> {
     let (doc, _) = load(m)?;
     Ok(EVENTS.iter().zip(ours_in(&doc)).any(|(event, saved)| {
-        let expected = command(wanted, event);
-        saved.iter().any(|line| line != &expected)
+        let expected = runs(&handler(wanted, event));
+        saved.iter().any(|saved| saved != &expected)
     }))
 }
 
@@ -355,9 +388,6 @@ pub fn write(m: &Machine, wanted: &Wanted) -> Result<Written, Failure> {
             changed: false,
         });
     }
-    if cfg!(windows) {
-        return Err(fail(super::plan::not_on_windows("Claude Code")));
-    }
     // Claude Code may never have run: its folder is born with the settings
     if let Some(dir) = file.parent() {
         make_dir(dir).map_err(|e| {
@@ -372,12 +402,10 @@ pub fn write(m: &Machine, wanted: &Wanted) -> Result<Written, Failure> {
         .write()
         .map_err(|e| fail(format!("{shown} could not be written: {e}")))?;
     // the proof: the hooks read back as they should
-    let today = hooks_of(wanted);
     let (back, _) = load(m).map_err(|e| fail(format!("{shown} was written, but {e}")))?;
     let read = ours_in(&back);
     for (event, read) in EVENTS.iter().zip(read) {
-        let wanted_command = &today[event.name][0]["hooks"][0]["command"];
-        if read.len() != 1 || read[0] != wanted_command.as_str().unwrap_or_default() {
+        if read != [runs(&handler(wanted, event))] {
             return Err(fail(format!(
                 "{shown} was written, but its {} hook does not read back as it should",
                 event.name
@@ -420,7 +448,7 @@ pub fn remove(m: &Machine) -> Result<Option<Removed>, Failure> {
     })?;
     let shown = tilde(&file, m);
     let by_hand =
-        format!("remove by hand, from {shown}, the hooks whose command contains ` hook {CLIENT} `");
+        format!("remove by hand, from {shown}, the hooks that run `engramma … hook {CLIENT} …`");
     let fail = |why: String| Failure {
         why,
         by_hand: Some(by_hand.clone()),
@@ -434,9 +462,6 @@ pub fn remove(m: &Machine) -> Result<Option<Removed>, Failure> {
     };
     if !take(&mut hooks).map_err(&fail)? {
         return Ok(None);
-    }
-    if cfg!(windows) {
-        return Err(fail(super::plan::not_on_windows("Claude Code")));
     }
     if hooks.as_object().is_some_and(Map::is_empty) {
         doc.remove(&[], "hooks");
@@ -565,6 +590,37 @@ mod tests {
             "/bin/engramma --root '/mem with space' hook claude-code user-prompt-submit \
              --cells default || true"
         );
+    }
+
+    /// On Windows no shell reads the hook: a space in the path needs no
+    /// quotes, and the hook is known as Engramma's by its arguments.
+    #[test]
+    fn on_windows_a_hook_names_its_program_and_its_arguments_apart() {
+        let mut wanted = wanted(Some(r"D:\my memory"));
+        wanted.bin = PathBuf::from(r"C:\My Apps\engramma.exe");
+        let handler = handler_on(true, &wanted, &EVENTS[1]);
+        assert_eq!(
+            handler,
+            json!({
+                "type": "command",
+                "command": r"C:\My Apps\engramma.exe",
+                "args": ["--root", r"D:\my memory", "hook", "claude-code",
+                         "user-prompt-submit", "--cells", "default"],
+                "timeout": 5,
+            })
+        );
+        assert!(is_ours(&handler));
+        assert!(!is_ours(
+            &json!({"command": "atuin", "args": ["hook", "claude-code", "--shell"]})
+        ));
+        // the words inside ONE argument of another program are not a hook
+        assert!(!is_ours(&json!({
+            "command": "logger",
+            "args": ["received hook claude-code session-start "]
+        })));
+        let mut hooks = json!({"UserPromptSubmit": [{"hooks": [handler]}]});
+        assert_eq!(take(&mut hooks), Ok(true));
+        assert_eq!(hooks, json!({}));
     }
 
     #[test]

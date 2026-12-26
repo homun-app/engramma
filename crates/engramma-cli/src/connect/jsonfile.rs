@@ -237,40 +237,14 @@ impl JsonFile {
         self.shape.apply(&text)
     }
 
-    /// The copy: `<file>.bak`.
-    pub fn backup(&self) -> PathBuf {
-        sibling(&self.path, ".bak")
-    }
-
     /// Write the document. The copy first, when the file was there; then
     /// the whole file at once. Back comes the copy's path.
     pub fn write(&self) -> io::Result<Option<PathBuf>> {
-        let backup = self.exists().then(|| self.backup());
-        if let Some(b) = &backup {
-            std::fs::copy(&self.path, b)?;
-        }
-        let target = real_target(&self.path)?;
-        let dir = target
-            .parent()
-            .ok_or_else(|| io::Error::other("a file without a folder"))?;
-        let tmp = dir.join(format!(
-            ".{}.{}.tmp",
-            target
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            std::process::id()
-        ));
-        if let Err(e) = write_whole(&tmp, self.render().as_bytes(), mode_of(&self.path)) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = std::fs::rename(&tmp, &target) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        sync_dir(dir);
-        Ok(backup)
+        write_beside(
+            &self.path,
+            self.original.as_deref(),
+            self.render().as_bytes(),
+        )
     }
 }
 
@@ -294,6 +268,106 @@ pub fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut s = path.as_os_str().to_os_string();
     s.push(suffix);
     PathBuf::from(s)
+}
+
+/// The copy of a client's file before it changes: `<file>.bak`. On Windows
+/// a copy would take the access list of the folder, wider perhaps than the
+/// one of the file: it is born for the owner alone, whole, and only then
+/// takes the place of the copy of before. A file that IS its own `.bak`,
+/// through a link, has no room for a copy: refused.
+pub(crate) fn copy_beside(path: &Path) -> io::Result<PathBuf> {
+    let backup = sibling(path, ".bak");
+    if std::fs::canonicalize(&backup).is_ok_and(|b| real_target(path).is_ok_and(|p| p == b)) {
+        return Err(io::Error::other(format!(
+            "its copy would be the file itself ({})",
+            backup.display()
+        )));
+    }
+    #[cfg(not(windows))]
+    std::fs::copy(path, &backup)?;
+    #[cfg(windows)]
+    {
+        let bytes = std::fs::read(path)?;
+        let tmp = sibling(path, &format!(".bak.{}.tmp", std::process::id()));
+        born(&tmp, &bytes, Some(0o600))?;
+        std::fs::rename(&tmp, &backup).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+    }
+    Ok(backup)
+}
+
+/// A temporary file written whole; what a failure leaves goes — unless the
+/// file was there before, and is somebody else's.
+fn born(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+    write_whole(tmp, bytes, mode).inspect_err(|e| {
+        if e.kind() != io::ErrorKind::AlreadyExists {
+            let _ = std::fs::remove_file(tmp);
+        }
+    })
+}
+
+/// The write of a client's file, read before as `original`: the copy first,
+/// when it was there; then the whole file at once, through a temporary one
+/// in its real folder. The new file keeps who may read the old one — its
+/// mode on Unix, its access list on Windows. A file the client changed in
+/// the meantime is left as the client wrote it. Back comes the copy's path.
+pub(crate) fn write_beside(
+    path: &Path,
+    original: Option<&str>,
+    bytes: &[u8],
+) -> io::Result<Option<PathBuf>> {
+    let backup = original.map(|_| copy_beside(path)).transpose()?;
+    // a client found by its folder has one; a file of its own may not
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let target = real_target(path)?;
+    let dir = target
+        .parent()
+        .ok_or_else(|| io::Error::other("a file without a folder"))?;
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    // on Windows what will take the access list of the old file is for the
+    // owner alone until it does
+    let mode = if cfg!(windows) {
+        original.map(|_| 0o600)
+    } else {
+        mode_of(path)
+    };
+    born(&tmp, bytes, mode)?;
+    let now = match std::fs::read(&target) {
+        Ok(now) => Ok(Some(now)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    let put = now.and_then(|now| {
+        if now.as_deref() != original.map(str::as_bytes) {
+            return Err(io::Error::other(
+                "it changed while connect was writing it: run the command again",
+            ));
+        }
+        #[cfg(windows)]
+        if original.is_some() {
+            return super::replace::over(&target, &tmp);
+        }
+        std::fs::rename(&tmp, &target)
+    });
+    if let Err(e) = put {
+        // with no file in its place, the temporary one is the only whole one
+        if original.is_none() || target.exists() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return Err(e);
+    }
+    sync_dir(dir);
+    Ok(backup)
 }
 
 /// Where the bytes of `path` really go: through the symlinks (a dangling
@@ -450,6 +524,48 @@ mod tests {
             "{\n  \"mcpServers\": \"nope\"\n}",
             "nothing moved"
         );
+    }
+
+    /// The client wrote its file after connect had read it — or made it: what
+    /// the client wrote stays, and no temporary does.
+    #[test]
+    fn what_the_client_wrote_in_the_meantime_stays() {
+        let d = dir();
+        let file = d.path().join("mcp.json");
+        for before in [None, Some("{}")] {
+            if let Some(text) = before {
+                std::fs::write(&file, text).unwrap(/* t */);
+            }
+            let mut doc = JsonFile::load(&file).unwrap(/* t */);
+            doc.set(&["mcpServers"], "engramma", json!({})).unwrap(/* t */);
+            std::fs::write(&file, "{\"theirs\": 1}").unwrap(/* t */);
+            let e = doc.write().expect_err(/* t */ "a file that changed");
+            assert!(e.to_string().contains("run the command again"), "{e}");
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(/* t */),
+                "{\"theirs\": 1}"
+            );
+            assert!(
+                std::fs::read_dir(d.path())
+                    .unwrap(/* t */)
+                    .all(|f| !f.unwrap(/* t */).path().display().to_string().ends_with(".tmp"))
+            );
+            std::fs::remove_file(&file).unwrap(/* t */);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_its_own_copy_is_refused() {
+        let d = dir();
+        let file = d.path().join("mcp.json");
+        let real = d.path().join("mcp.json.bak");
+        std::fs::write(&real, "{}").unwrap(/* t */);
+        std::os::unix::fs::symlink(&real, &file).unwrap(/* t */);
+        let mut doc = JsonFile::load(&file).unwrap(/* t */);
+        doc.set(&["mcpServers"], "engramma", json!({})).unwrap(/* t */);
+        assert!(doc.write().is_err());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(/* t */), "{}");
     }
 
     #[test]

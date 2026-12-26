@@ -39,6 +39,8 @@ pub(crate) mod identity;
 // use`, main.rs)
 pub(crate) mod jsonfile;
 mod plan;
+#[cfg(windows)]
+mod replace;
 mod report;
 mod tomlfile;
 

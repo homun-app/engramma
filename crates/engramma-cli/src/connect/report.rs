@@ -905,6 +905,7 @@ mod tests {
             copilot: None,
             path: Vec::new(),
             windows: None,
+            native: None,
         }
     }
 

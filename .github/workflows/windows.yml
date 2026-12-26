@@ -47,6 +47,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build -p engramma-cli --bin engramma --locked
       - run: scripts/windows-smoke.sh target/debug/engramma.exe
+      # the assistants themselves, as npm installs them: their own CLIs write
+      # the entry, and Claude Code starts Engramma from it
+      - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @google/gemini-cli@0.74.1 opencode-ai@1.19.6
+      - run: scripts/windows-clients.sh target/debug/engramma.exe
       - run: scripts/windows-other-account.sh target/debug/engramma.exe
       # a program Engramma starts is stopped whole, and has a ceiling
       - run: cargo test -p engramma-cli --locked --test contained

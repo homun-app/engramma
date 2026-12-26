@@ -151,6 +151,9 @@ pub fn on_windows(client: &str) -> bool {
 /// or a character a shell reads (the `Application Support` of a path).
 pub fn shell_word(a: &OsStr) -> String {
     let s = a.to_string_lossy();
+    if cfg!(windows) {
+        return windows_word(&s);
+    }
     let plain = !s.is_empty()
         && s.chars().all(|c| {
             c.is_alphanumeric()
@@ -160,6 +163,22 @@ pub fn shell_word(a: &OsStr) -> String {
         s.into_owned()
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// The same for the shells of Windows. Double quotes are read alike by
+/// PowerShell and `cmd.exe`; what PowerShell would still read inside them
+/// goes in single ones. A comma alone makes a list in PowerShell: quoted.
+fn windows_word(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '\\' | '/' | '.' | '-' | '_' | ':' | '='));
+    if plain {
+        s.to_string()
+    } else if s.contains(['"', '$', '`']) {
+        format!("'{}'", s.replace('\'', "''"))
+    } else {
+        format!("\"{s}\"")
     }
 }
 
@@ -408,6 +427,18 @@ mod tests {
             args: vec!["engramma".into(), "mcp".into()],
         };
         assert_eq!(shell.program(), "wsl.exe");
+    }
+
+    #[test]
+    fn a_word_of_windows_is_one_both_its_shells_read() {
+        assert_eq!(
+            windows_word(r"C:\Apps\engramma.exe"),
+            r"C:\Apps\engramma.exe"
+        );
+        assert_eq!(windows_word(r"C:\My Apps\e.exe"), r#""C:\My Apps\e.exe""#);
+        assert_eq!(windows_word("default,work"), "\"default,work\"");
+        assert_eq!(windows_word("it's $5"), "'it''s $5'");
+        assert_eq!(windows_word(""), "\"\"");
     }
 
     #[test]

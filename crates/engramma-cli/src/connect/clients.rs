@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::detect::{Machine, WindowsDir, tilde};
+use super::detect::{CLAUDE_DESKTOP_MAC, Machine, WindowsDir, tilde};
 use super::entry::{Entry, NAME, Wanted, shell_word};
 
 /// How a client is found on the computer.
@@ -33,6 +33,9 @@ pub enum Detect {
         folder: &'static str,
         program: &'static str,
     },
+    /// Claude Desktop: its folder, which on Windows is one of several
+    /// ([`Machine::claude_desktop`]).
+    ClaudeDesktop,
     /// v0.7.2: an app on Windows, seen from WSL: its folder on the
     /// Windows side.
     Windows {
@@ -47,6 +50,10 @@ impl Detect {
         match self {
             Detect::Program(p) => format!("no `{p}` in the PATH"),
             Detect::Folder(f) => format!("no ~/{f}"),
+            Detect::ClaudeDesktop if cfg!(windows) => {
+                r"no Claude folder in %LOCALAPPDATA% or %APPDATA%".to_string()
+            }
+            Detect::ClaudeDesktop => format!("no ~/{CLAUDE_DESKTOP_MAC}"),
             Detect::FolderOrProgram { folder, program } => {
                 format!("no ~/{folder} and no `{program}` in the PATH")
             }
@@ -162,7 +169,7 @@ pub const CLIENTS: [Client; 14] = [
     Client {
         id: "claude-desktop",
         name: "Claude Desktop",
-        detect: Detect::Folder("Library/Application Support/Claude"),
+        detect: Detect::ClaudeDesktop,
         writer: Writer::File,
         restart: true,
         chat: Chat::Queue,
@@ -298,7 +305,9 @@ const OPENCODE: &[&str] = &["mcp", "servers"];
 
 /// VS Code's user profile, where `code --add-mcp` writes.
 fn vscode_profile(m: &Machine) -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
+    if let Some(native) = &m.native {
+        Some(native.roaming.join("Code").join("User").join("mcp.json"))
+    } else if cfg!(target_os = "macos") {
         m.under_home("Library/Application Support/Code/User/mcp.json")
     } else {
         m.config.as_ref().map(|c| c.join("Code/User/mcp.json"))
@@ -330,7 +339,7 @@ impl Client {
         match self.detect {
             Detect::Program(p) => Some(p),
             Detect::FolderOrProgram { program, .. } => Some(program),
-            Detect::Folder(_) | Detect::Windows { .. } => None,
+            Detect::Folder(_) | Detect::ClaudeDesktop | Detect::Windows { .. } => None,
         }
     }
 
@@ -347,7 +356,18 @@ impl Client {
 
     /// A new entry goes through the client's CLI.
     pub fn uses_cli(&self) -> bool {
-        !matches!(self.writer, Writer::File)
+        self.uses_cli_on(cfg!(windows))
+    }
+
+    /// The rule. VS Code's CLI on Windows is a `.cmd`, and takes the entry
+    /// as one JSON argument: its quotes would be read twice by `cmd.exe` on
+    /// the way. There connect writes the file that CLI writes.
+    fn uses_cli_on(&self, windows: bool) -> bool {
+        match self.writer {
+            Writer::File => false,
+            Writer::VsCode => !windows,
+            _ => true,
+        }
     }
 
     /// Where its entry is read, in the order to look: the first that holds
@@ -360,7 +380,12 @@ impl Client {
         match self.id {
             "claude-code" => vec![json(m.under_home(".claude.json"), MCP_SERVERS)],
             "claude-desktop" => vec![json(
-                m.under_home("Library/Application Support/Claude/claude_desktop_config.json"),
+                m.claude_desktop()
+                    .or_else(|| match &m.native {
+                        Some(native) => Some(native.roaming.join("Claude")),
+                        None => m.under_home(CLAUDE_DESKTOP_MAC),
+                    })
+                    .map(|folder| folder.join("claude_desktop_config.json")),
                 MCP_SERVERS,
             )],
             "cursor" => vec![json(m.under_home(".cursor/mcp.json"), MCP_SERVERS)],
@@ -524,7 +549,7 @@ impl Client {
     /// The command line that does what connect would, to run by hand:
     /// `None` for a client whose file connect writes itself.
     pub fn command_by_hand(&self, wanted: &Wanted) -> Option<String> {
-        if let Writer::File = self.writer {
+        if !self.uses_cli() {
             return None;
         }
         let mut words: Vec<String> = vec![self.program_name()?.to_string()];
@@ -652,6 +677,7 @@ mod tests {
             copilot: Some(PathBuf::from("/h/.copilot")),
             path: Vec::new(),
             windows: None,
+            native: None,
         }
     }
 
@@ -757,6 +783,24 @@ mod tests {
     }
 
     #[test]
+    fn on_windows_vs_code_alone_loses_its_cli() {
+        for c in &CLIENTS {
+            let windows = c.uses_cli_on(true);
+            if c.id == "vscode" {
+                assert!(!windows && c.uses_cli_on(false));
+            } else {
+                assert_eq!(windows, c.uses_cli_on(false), "{}", c.id);
+            }
+        }
+        let mut m = machine();
+        m.native = Some(super::super::detect::NativeWindows {
+            roaming: PathBuf::from("/r"),
+            local: PathBuf::from("/l"),
+        });
+        assert_eq!(vscode_profile(&m), Some("/r/Code/User/mcp.json".into()));
+    }
+
+    #[test]
     fn a_code_of_cursors_is_not_vs_codes() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::Builder::new()
@@ -781,6 +825,7 @@ mod tests {
             copilot: None,
             path: vec![bin.clone()],
             windows: None,
+            native: None,
         };
         assert_eq!(
             Client::with_id("vscode").unwrap(/* t */).program(&m),
