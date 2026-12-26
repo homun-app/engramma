@@ -109,6 +109,7 @@ pub fn on_an_empty_computer(command: &mut Command) {
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("COPILOT_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
         .env_remove("ENGRAMMA_MODEL_DIR");
 }
 

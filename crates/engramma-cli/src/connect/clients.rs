@@ -378,7 +378,7 @@ impl Client {
             container: Container::Json(keys),
         };
         match self.id {
-            "claude-code" => vec![json(m.under_home(".claude.json"), MCP_SERVERS)],
+            "claude-code" => vec![json(m.claude_json(), MCP_SERVERS)],
             "claude-desktop" => vec![json(
                 m.claude_desktop()
                     .or_else(|| match &m.native {
@@ -400,7 +400,7 @@ impl Client {
                 ),
             ],
             "codex" => vec![Location {
-                path: m.under_home(".codex/config.toml"),
+                path: m.codex_folder().map(|dir| dir.join("config.toml")),
                 container: Container::Toml("mcp_servers"),
             }],
             "gemini" => vec![json(m.under_home(".gemini/settings.json"), MCP_SERVERS)],
@@ -622,12 +622,14 @@ impl Client {
     }
 
     /// The words for a client that is not on this computer.
-    pub fn not_here(&self) -> String {
-        format!(
-            "{} is not on this computer ({})",
-            self.id,
-            self.detect.missing()
-        )
+    pub fn not_here(&self, m: &Machine) -> String {
+        let missing = match &m.codex {
+            Some(dir) if self.id == "codex" => {
+                format!("no {} and no `codex` in the PATH", tilde(dir, m))
+            }
+            _ => self.detect.missing(),
+        };
+        format!("{} is not on this computer ({missing})", self.id)
     }
 
     /// The name, padded, for a column of them.
@@ -675,6 +677,8 @@ mod tests {
             home: Some(PathBuf::from("/h")),
             config: Some(PathBuf::from("/h/.config")),
             copilot: Some(PathBuf::from("/h/.copilot")),
+            claude: None,
+            codex: None,
             path: Vec::new(),
             windows: None,
             native: None,
@@ -823,6 +827,8 @@ mod tests {
             home: None,
             config: None,
             copilot: None,
+            claude: None,
+            codex: None,
             path: vec![bin.clone()],
             windows: None,
             native: None,
@@ -912,9 +918,11 @@ mod tests {
         assert_eq!(doc["command"], "wsl.exe");
         assert_eq!(doc["args"][0], "-d");
         assert!(
-            cursor.not_here().contains("%USERPROFILE%\\.cursor"),
+            cursor
+                .not_here(&machine())
+                .contains("%USERPROFILE%\\.cursor"),
             "{}",
-            cursor.not_here()
+            cursor.not_here(&machine())
         );
     }
 

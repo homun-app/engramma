@@ -247,7 +247,9 @@ pub fn run(cli: &crate::Cli, a: &ConnectArgs) -> Result<(), CliError> {
     for id in &named {
         if !seen.iter().any(|s| s.client.id == *id) {
             return Err(CliError::usage(
-                Client::with_id(id).unwrap_or(&CLIENTS[0]).not_here(),
+                Client::with_id(id)
+                    .unwrap_or(&CLIENTS[0])
+                    .not_here(&machine),
             ));
         }
     }
@@ -678,7 +680,11 @@ pub(crate) fn assistants(
             let previous = s
                 .current
                 .entry()
-                .filter(|e| e.root() == root && e.actor() == Some(format!("mcp:{}", s.client.id)))
+                .filter(|e| {
+                    // the same memory, however this run spells its root
+                    points_at(e, &root) == EntryRoot::Served
+                        && e.actor() == Some(format!("mcp:{}", s.client.id))
+                })
                 .and_then(|e| e.value_of("--cells"))
                 .map(|v| list(&[v]))
                 .unwrap_or_default();
@@ -794,9 +800,29 @@ pub(crate) fn assistants(
         }
         report.rows[i].selected = selected;
         report.rows[i].outcome = outcome;
-        if let Some((g, pending)) = pending
-            && matches!(report.rows[i].outcome, Outcome::Done(_) | Outcome::UpToDate)
-        {
+        // rights follow the proof: on the CLI's word alone nothing is given
+        let pending = pending.and_then(|(g, pending)| match &mut report.rows[i].outcome {
+            Outcome::Done(w) if !w.verified => {
+                let (pending, held) = pending.without_giving();
+                if !held.is_empty() {
+                    let note = w.note.get_or_insert_default();
+                    note.push_str("; no access given: check the entry, then run");
+                    for (cell, actions) in held {
+                        let actions: Vec<&str> = actions.iter().map(|a| a.english()).collect();
+                        note.push_str(&format!(
+                            " `{} grants concede --tool {} --on {cell} --actions {}`",
+                            plan::engramma_by_hand(wanted),
+                            s.client.id,
+                            actions.join(",")
+                        ));
+                    }
+                }
+                Some((g, pending))
+            }
+            Outcome::Done(_) | Outcome::UpToDate => Some((g, pending)),
+            _ => None,
+        });
+        if let Some((g, pending)) = pending {
             report.rows[i].identity = Some(pending.finish(g).map_err(|e| {
                 CliError::internal(format!(
                     "{} entry configured, check permissions: {}",
@@ -1497,7 +1523,9 @@ pub fn disconnect_into(
     } else {
         None
     };
-    let Some(seen) = plan::see(c, &machine) else {
+    // a client that left the computer may have left its files
+    let seen = plan::see(c, &machine).or_else(|| plan::left_behind(c, &machine));
+    let Some(seen) = seen else {
         if revoked == Some(identity::Revoked::Yes) {
             if cli.json {
                 crate::print_json(&json!({"client":client,"entry":"absent","grants":"revoked"}));
@@ -1508,7 +1536,7 @@ pub fn disconnect_into(
             }
             return Ok(());
         }
-        return Err(CliError::not_found(c.not_here()));
+        return Err(CliError::not_found(c.not_here(&machine)));
     };
     // Revoke first. Even a hung or missing client cannot extend access.
     let removed = plan::remove(&seen, &machine);

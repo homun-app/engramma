@@ -60,7 +60,7 @@ pub const EVENTS: [Event; 2] = [
 
 /// The settings of Claude Code.
 pub fn file(m: &Machine) -> Option<PathBuf> {
-    m.under_home(".claude/settings.json")
+    m.claude_settings()
 }
 
 /// The arguments of a hook: the root of the entry, then the hook with the
@@ -227,15 +227,22 @@ fn groups_of<'a>(hooks: &'a mut Value, event: &str) -> Result<&'a mut Vec<Value>
 }
 
 /// Whether an event holds ONE hook of Engramma's, alone in its group, and
-/// it is the one of today — wherever the group sits.
+/// it is the one of today — wherever the group sits. Under another matcher
+/// it would not fire when it should: that is not the one of today.
 fn is_current(groups: &[Value], wanted: &Wanted, event: &Event) -> bool {
-    let ours: Vec<&Vec<Value>> = groups
+    let ours: Vec<(&Value, &Vec<Value>)> = groups
         .iter()
-        .filter_map(|group| group.get("hooks"))
-        .filter_map(Value::as_array)
-        .filter(|handlers| handlers.iter().any(is_ours))
+        .filter_map(|group| Some((group, group.get("hooks")?.as_array()?)))
+        .filter(|(_, handlers)| handlers.iter().any(is_ours))
         .collect();
-    ours.len() == 1 && ours[0].len() == 1 && ours[0][0] == handler(wanted, event)
+    let [(group, handlers)] = ours.as_slice() else {
+        return false;
+    };
+    // an event that matches nothing fires whatever its group says
+    let fires = event
+        .matcher
+        .is_none_or(|matcher| group.get("matcher").and_then(Value::as_str) == Some(matcher));
+    fires && handlers.len() == 1 && handlers[0] == handler(wanted, event)
 }
 
 /// Take the hooks of Engramma's out of the groups of an event; a group

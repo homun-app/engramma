@@ -20,6 +20,11 @@ pub struct Machine {
     /// `$COPILOT_HOME` or `~/.copilot`: the native destination of VS Code's
     /// Copilot harness.
     pub copilot: Option<PathBuf>,
+    /// `$CLAUDE_CONFIG_DIR`, when it is set: Claude Code then keeps its
+    /// configuration and its settings in it, and none under HOME.
+    pub claude: Option<PathBuf>,
+    /// `$CODEX_HOME`, when it is set: Codex's folder, in place of `~/.codex`.
+    pub codex: Option<PathBuf>,
     /// The directories of the `PATH`, in order.
     pub path: Vec<PathBuf>,
     /// v0.7.2: inside WSL, the Windows side — where the apps installed on
@@ -134,6 +139,14 @@ impl Machine {
             .map(PathBuf::from)
             .filter(|c| c.is_absolute())
             .or_else(|| home.as_ref().map(|h| h.join(".copilot")));
+        // the CLIs of the two inherit these, and take a relative one from
+        // the current folder: read otherwise, the file copied and proven
+        // would not be the one they write
+        let told = |variable: &str| {
+            std::env::var_os(variable)
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| absolute(Path::new(&dir)))
+        };
         let path = std::env::var_os("PATH")
             .map(|p| {
                 std::env::split_paths(&p)
@@ -147,10 +160,33 @@ impl Machine {
             home,
             config,
             copilot,
+            claude: told("CLAUDE_CONFIG_DIR"),
+            codex: told("CODEX_HOME"),
             path,
             windows: None,
             native: NativeWindows::from_env(),
         }
+    }
+
+    /// Claude Code's configuration, where its MCP servers are.
+    pub fn claude_json(&self) -> Option<PathBuf> {
+        match &self.claude {
+            Some(dir) => Some(dir.join(".claude.json")),
+            None => self.under_home(".claude.json"),
+        }
+    }
+
+    /// Claude Code's settings, where its hooks are.
+    pub fn claude_settings(&self) -> Option<PathBuf> {
+        match &self.claude {
+            Some(dir) => Some(dir.join("settings.json")),
+            None => self.under_home(".claude/settings.json"),
+        }
+    }
+
+    /// The folder of Codex, whether it is there or not.
+    pub fn codex_folder(&self) -> Option<PathBuf> {
+        self.codex.clone().or_else(|| self.under_home(".codex"))
     }
 
     /// The folder Claude Desktop keeps its configuration in, when the app is
@@ -351,6 +387,8 @@ mod tests {
             home: Some(PathBuf::from("/home/you")),
             config: Some(PathBuf::from("/home/you/.config")),
             copilot: Some(PathBuf::from("/home/you/.copilot")),
+            claude: None,
+            codex: None,
             path: Vec::new(),
             windows: None,
             native: None,

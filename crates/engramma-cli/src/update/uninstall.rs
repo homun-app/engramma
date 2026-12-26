@@ -173,7 +173,7 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     // their lines are gathered, then told as one step on the stream of the
     // prompts — not printed between them by disconnect itself
     let mut told = Vec::new();
-    let mut failed = Vec::new();
+    let mut failed: Vec<(&str, String)> = Vec::new();
     for id in connect::client_ids() {
         match connect::disconnect_into(cli, id, &mut told) {
             Ok(()) => {}
@@ -188,14 +188,17 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         } else {
             ui::step("Disconnected", &lines);
         }
-        for (id, why) in failed {
-            ui::warning(&format!("{id} was not disconnected"), &[why]);
+        for (id, why) in &failed {
+            ui::warning(
+                &format!("{id} was not disconnected"),
+                std::slice::from_ref(why),
+            );
         }
     } else {
         for line in &told {
             println!("{line}");
         }
-        for (id, why) in failed {
+        for (id, why) in &failed {
             eprintln!("{id} was not disconnected: {why}");
         }
     }
@@ -234,7 +237,13 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     let binary = remove_binary_and_receipt();
 
     // 8. the outro: what went, as it went
-    let done = outro_line(service_removed, remove_model, memory_gone, binary.is_ok());
+    let done = outro_line(
+        service_removed,
+        &failed.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        remove_model,
+        memory_gone,
+        binary.is_ok(),
+    );
     if interactive {
         ui::outro(&done);
     } else {
@@ -277,15 +286,21 @@ fn remove_service_with(
 /// The final summary line: what was removed, in order.
 fn outro_line(
     service_removed: bool,
+    stayed: &[&str],
     remove_model: bool,
     memory_gone: bool,
     binary_removed: bool,
 ) -> String {
+    let assistants = if stayed.is_empty() {
+        "the assistants and their hooks".to_string()
+    } else {
+        format!("the assistants and their hooks (not {})", stayed.join(", "))
+    };
     let mut gone = Vec::new();
     if service_removed {
         gone.push("the background service");
     }
-    gone.push("the assistants and their hooks");
+    gone.push(assistants.as_str());
     if remove_model {
         gone.push("the model");
     }
@@ -828,11 +843,11 @@ mod tests {
         assert!(!without_svc.iter().any(|l| l.contains("background service")));
 
         assert_eq!(
-            super::outro_line(true, true, false, true),
+            super::outro_line(true, &[], true, false, true),
             "Removed: the background service, the assistants and their hooks, the model, the binary"
         );
         assert_eq!(
-            super::outro_line(false, true, false, true),
+            super::outro_line(false, &[], true, false, true),
             "Removed: the assistants and their hooks, the model, the binary"
         );
     }

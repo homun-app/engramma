@@ -170,6 +170,9 @@ impl Machine {
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("COPILOT_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            // `self uninstall` removes the models: never the real ones
+            .env_remove("ENGRAMMA_MODEL_DIR")
             // v0.7.2: no Windows side, even when the suite runs inside WSL
             .env("ENGRAMMA_WINDOWS_PROFILE", "")
             .env_remove("ENGRAMMA_WINDOWS_APPDATA")
@@ -344,9 +347,9 @@ printf '\n' >> "$LOG"
                 r#"case "$1" in
   --add-mcp)
     name=$(printf '%s' "$2" | /usr/bin/sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
-    entry=$(printf '%s' "$2" | /usr/bin/sed "s/\"name\":/\"$name\":/")
+    entry=$(printf '%s' "$2" | /usr/bin/sed 's/"name":"[^"]*",//')
     /bin/mkdir -p @DIR@
-    printf '{"servers":{%s}}\n' "$entry" > @FILE@
+    printf '{"servers":{"%s":%s}}\n' "$name" "$entry" > @FILE@
     ;;
 esac
 exit 0

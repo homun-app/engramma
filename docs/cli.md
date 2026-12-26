@@ -749,6 +749,10 @@ See [local stdio writes](mcp.md) for the separate connection flags.
 | `gemini` | `~/.gemini/`, or `gemini` in the `PATH` | `gemini mcp add --scope user engramma <engramma> -- mcp …`, or by connect in the file when the CLI is not there | `~/.gemini/settings.json` → `mcpServers` |
 | `opencode` | `opencode` in the `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
 
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are followed when they are set: the
+files of Claude Code (its hooks included) and of Codex are then read, copied
+and written there. Run `disconnect` with the same variable.
+
 The entry is
 `<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --agent-key <file> --actor <id>`:
 the binary is this one, canonical and absolute. `--root` is there when the
@@ -779,9 +783,15 @@ What happens, in order:
    rewritten**: `connect` says which file and why, and shows the block to
    paste by hand. Use --hooks to add the two Claude Code hooks.
 5. **Prove.** Activate initial rights only after verifying the entry.
+   An entry the CLI says it wrote and `connect` cannot read back
+   (`"verified": false`) gets no new right: the line gives the command to
+   run once you have checked it. The comments of OpenCode's configuration
+   are read past, so they do not prevent the proof. A replacement whose
+   `add` fails puts the entry of before back.
    A CLI that fails, that exits 0 without writing what was expected, or
    that does not end within 120 s is said with its own words, and the
-   others go on.
+   others go on. What counts is the file: when the entry is there as it
+   should be, the client is connected and the failure is a note.
 
 Reconnecting may narrow permissions. Include the intended cells and
 --propose each time. Reconnecting does not restore withdrawn grants.
@@ -900,8 +910,10 @@ could not be taken (a file that is not plain JSON): said, with the way.
 For Claude Code the hooks of Engramma's go with the entry, and only those,
 with a copy of `~/.claude/settings.json`: a group left with no hook goes,
 and so does a `hooks` key left empty; when they stay, the line says why.
+A client removed from the computer before Engramma is looked for in its
+files too.
 Exit `2` an id `connect` does not know, `3` a client that is not on this
-computer, `4` the entry stays — or the hooks of Claude Code do. Connecting
+computer and left nothing of Engramma's in its files, `4` the entry stays — or the hooks of Claude Code do. Connecting
 the client again links its tool again, and writes its hooks again.
 
 ### JSON

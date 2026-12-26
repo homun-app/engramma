@@ -366,6 +366,10 @@ fn cli(root: &Path, args: &[&str], stdin: Option<&str>, env: &[(&str, &str)]) ->
         .arg(root)
         .args(args)
         .env_remove("CI")
+        .env_remove("CODEX_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env("ENGRAMMA_WINDOWS_PROFILE", "")
+        .env_remove("ENGRAMMA_WINDOWS_APPDATA")
         .env(
             "ENGRAMMA_SERVICE_DIR",
             root.parent().unwrap_or(root).join("service-dir"),

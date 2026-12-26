@@ -51,6 +51,8 @@ pub struct JsonFile {
     indent: String,
     newline: bool,
     shape: Shape,
+    /// Read past its comments: to look at, never to write back.
+    commented: bool,
 }
 
 /// v0.7.2: how a file ends its lines and whether it opens with a BOM — as
@@ -111,6 +113,17 @@ impl JsonFile {
     /// Read the file at `path`. A missing file is an empty document (the
     /// caller tells a missing file from an empty one by `original`).
     pub fn load(path: &Path) -> Result<Self, ReadError> {
+        Self::read(path, false)
+    }
+
+    /// The same for a client whose configuration may hold comments and
+    /// trailing commas (JSONC): what it says is read. It is to look at — a
+    /// write would lose the comments, and [`Self::write`] refuses.
+    pub fn look(path: &Path) -> Result<Self, ReadError> {
+        Self::read(path, true)
+    }
+
+    fn read(path: &Path, commented: bool) -> Result<Self, ReadError> {
         match std::fs::read(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::fresh(path)),
             Err(e) => Err(ReadError::Io(e)),
@@ -118,8 +131,12 @@ impl JsonFile {
                 let text = String::from_utf8(bytes)
                     .map_err(|_| ReadError::NotJson("not UTF-8".to_string()))?;
                 let (shape, body) = Shape::of(&text);
-                let value =
-                    serde_json::from_str(body).map_err(|e| ReadError::NotJson(e.to_string()))?;
+                let value = if commented {
+                    serde_json::from_str(&without_comments(body))
+                } else {
+                    serde_json::from_str(body)
+                }
+                .map_err(|e| ReadError::NotJson(e.to_string()))?;
                 let indent = indent_of(body);
                 let newline = body.ends_with('\n');
                 Ok(Self {
@@ -129,6 +146,7 @@ impl JsonFile {
                     indent,
                     newline,
                     shape,
+                    commented,
                 })
             }
         }
@@ -142,6 +160,7 @@ impl JsonFile {
             indent: "  ".to_string(),
             newline: true,
             shape: Shape::default(),
+            commented: false,
         }
     }
 
@@ -240,12 +259,100 @@ impl JsonFile {
     /// Write the document. The copy first, when the file was there; then
     /// the whole file at once. Back comes the copy's path.
     pub fn write(&self) -> io::Result<Option<PathBuf>> {
+        self.may_write()?;
         write_beside(
             &self.path,
             self.original.as_deref(),
             self.render().as_bytes(),
         )
     }
+
+    /// Write the document and leave the copy as it is: there is one of an
+    /// earlier moment of this run, and it is the one to keep. `before` is the
+    /// mode the file had then: what goes back in it is read by no more
+    /// people than it was.
+    pub fn write_again(&self, before: Option<u32>) -> io::Result<()> {
+        self.may_write()?;
+        put_beside(
+            &self.path,
+            self.original.as_deref(),
+            self.render().as_bytes(),
+            Some(before.unwrap_or(0o600)),
+        )
+    }
+
+    fn may_write(&self) -> io::Result<()> {
+        if self.commented {
+            return Err(io::Error::other("it may hold comments, and stays"));
+        }
+        Ok(())
+    }
+}
+
+/// A JSONC text as plain JSON: spaces in place of the comments and of the
+/// commas before a closing bracket, so an error still names the right line
+/// and column. What is inside a string stays; a comment that does not end
+/// stays too, and the parser refuses it.
+fn without_comments(text: &str) -> String {
+    let mut out: Vec<char> = text.chars().collect();
+    // where the last comma is, while only blanks and comments follow it —
+    // one that comes after a value: `[,]` is an error in JSONC too
+    let mut comma = None;
+    let mut value = false;
+    let mut at = 0;
+    while at < out.len() {
+        let end = match (out[at], out.get(at + 1)) {
+            ('"', _) => {
+                comma = None;
+                value = true;
+                at += 1;
+                while at < out.len() && out[at] != '"' {
+                    at += if out[at] == '\\' { 2 } else { 1 };
+                }
+                at += 1;
+                continue;
+            }
+            ('/', Some('/')) => (at..out.len())
+                .find(|&i| matches!(out[i], '\n' | '\r'))
+                .unwrap_or(out.len()),
+            ('/', Some('*')) => {
+                let Some(close) =
+                    (at + 2..out.len()).find(|&i| out[i] == '*' && out.get(i + 1) == Some(&'/'))
+                else {
+                    break;
+                };
+                close + 2
+            }
+            (c, _) => {
+                match c {
+                    ',' => {
+                        comma = value.then_some(at);
+                        value = false;
+                    }
+                    '}' | ']' => {
+                        if let Some(comma) = comma.take() {
+                            out[comma] = ' ';
+                        }
+                        value = true;
+                    }
+                    c if c.is_whitespace() => {}
+                    c => {
+                        comma = None;
+                        value = !matches!(c, '[' | '{' | ':');
+                    }
+                }
+                at += 1;
+                continue;
+            }
+        };
+        for c in &mut out[at..end] {
+            if !matches!(*c, '\n' | '\r') {
+                *c = ' ';
+            }
+        }
+        at = end;
+    }
+    out.into_iter().collect()
 }
 
 /// The indentation of a text: that of its first indented line; two spaces
@@ -318,6 +425,18 @@ pub(crate) fn write_beside(
     bytes: &[u8],
 ) -> io::Result<Option<PathBuf>> {
     let backup = original.map(|_| copy_beside(path)).transpose()?;
+    put_beside(path, original, bytes, None)?;
+    Ok(backup)
+}
+
+/// The write alone, with no copy; `most` is the widest mode the file may
+/// take (`None`: the one it has, or the usual one when it is not there).
+pub(crate) fn put_beside(
+    path: &Path,
+    original: Option<&str>,
+    bytes: &[u8],
+    most: Option<u32>,
+) -> io::Result<()> {
     // a client found by its folder has one; a file of its own may not
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -340,6 +459,10 @@ pub(crate) fn write_beside(
         original.map(|_| 0o600)
     } else {
         mode_of(path)
+    };
+    let mode = match (mode, most) {
+        (Some(mode), Some(most)) => Some(mode & most),
+        (mode, most) => mode.or(most),
     };
     born(&tmp, bytes, mode)?;
     let now = match std::fs::read(&target) {
@@ -367,7 +490,7 @@ pub(crate) fn write_beside(
         return Err(e);
     }
     sync_dir(dir);
-    Ok(backup)
+    Ok(())
 }
 
 /// Where the bytes of `path` really go: through the symlinks (a dangling
@@ -469,6 +592,59 @@ mod tests {
             .prefix("engramma-test-")
             .tempdir()
             .expect(/* t */ "a folder")
+    }
+
+    #[test]
+    fn comments_are_read_past_and_strings_are_not() {
+        let read = |text: &str| serde_json::from_str::<Value>(&without_comments(text)).ok();
+        for (text, value) in [
+            (
+                "// à la main\n{\"a\": \"x // y /* z */ \\\" // \", /* , */ }",
+                serde_json::json!({"a": "x // y /* z */ \" // "}),
+            ),
+            (
+                "{\"a\": [1, 2, // two\n ], \"b\": \",}\",}",
+                serde_json::json!({"a": [1, 2], "b": ",}"}),
+            ),
+            ("{ // old Mac\r\"a\": 1}", serde_json::json!({"a": 1})),
+            ("{\"a\": \"\\\\\"} // end", serde_json::json!({"a": "\\"})),
+        ] {
+            assert_eq!(read(text), Some(value), "{text}");
+        }
+        // what is not JSONC is still refused, and never a panic
+        for text in [
+            "{\"a\": 1 /* open",
+            "{\"a\": \"open",
+            "{\"a\": \"\\",
+            "{\"a\" / 1}",
+            "[,]",
+            "{,}",
+            "[1,,]",
+            "{\"a\":,}",
+            "/",
+            "",
+        ] {
+            assert_eq!(read(text), None, "{text}");
+        }
+        assert_eq!(without_comments("{} // é\n").chars().count(), 8);
+    }
+
+    /// Looked at past its comments, a file is not one to write.
+    #[test]
+    fn a_file_looked_at_is_never_written() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let path = dir.path().join("a.jsonc");
+        std::fs::write(&path, "{ // mine\n}").unwrap(/* t */);
+        assert!(JsonFile::load(&path).is_err());
+        let doc = JsonFile::look(&path).unwrap(/* t */);
+        assert!(doc.write().is_err() && doc.write_again(None).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(/* t */),
+            "{ // mine\n}"
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use super::entry::Entry;
-use super::jsonfile::{Shape, write_beside};
+use super::jsonfile::{Shape, put_beside, write_beside};
 
 /// A TOML file as read, and the document to write back.
 pub struct TomlFile {
@@ -74,6 +74,23 @@ impl TomlFile {
             .is_some()
     }
 
+    /// Whether there is a `[<table>.<name>]`, whatever is in it.
+    pub fn holds(&self, table: &str, name: &str) -> bool {
+        self.doc.get(table).and_then(|t| t.get(name)).is_some()
+    }
+
+    /// Put back `[<table>.<name>]` as `before` held it, whatever is in it.
+    pub fn put_back(&mut self, before: &Self, table: &str, name: &str) -> Result<(), String> {
+        let item = before
+            .doc
+            .get(table)
+            .and_then(|t| t.get(name))
+            .cloned()
+            .ok_or_else(|| format!("`{table}.{name}` was not there"))?;
+        self.servers(table)?.insert(name, item);
+        Ok(())
+    }
+
     /// The servers' table, made when it is not there; an error when the
     /// name holds something that is not a table.
     fn servers(&mut self, table: &str) -> Result<&mut Table, String> {
@@ -103,6 +120,16 @@ impl TomlFile {
             &self.path,
             self.original.as_deref(),
             self.render().as_bytes(),
+        )
+    }
+
+    /// Write it and leave the copy as it is ([`super::jsonfile::JsonFile::write_again`]).
+    pub fn write_again(&self, before: Option<u32>) -> io::Result<()> {
+        put_beside(
+            &self.path,
+            self.original.as_deref(),
+            self.render().as_bytes(),
+            Some(before.unwrap_or(0o600)),
         )
     }
 }

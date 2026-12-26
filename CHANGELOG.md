@@ -24,6 +24,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `connect` no longer waits for ever when a client's command ends and
   leaves something running that holds its output open. The document reader
   and the page recognition stop what their program left behind.
+- `connect` gives new rights only for an entry it could read back. The
+  comments of OpenCode's configuration are read past, so its entry is
+  proven too; when the proof fails, the line gives the command to run.
+- Reconnecting with fewer cells takes the rights on the others away also
+  when the root is written as a relative path or reached through a link.
+- `disconnect` says an entry is gone only when its file says so, and finds
+  the entry and the hooks of a client already removed from the computer.
+  `self uninstall` names the assistants it could not disconnect.
+- `connect` follows `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, as Claude Code
+  and Codex do.
+- When a client's command removes the old entry and then fails to add the
+  new one, the old entry is put back.
+- A Claude Code hook left under another matcher is written again.
 
 ## [0.8.0-beta.7] - 2026-12-25
 

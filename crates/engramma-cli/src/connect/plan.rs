@@ -18,7 +18,8 @@ use serde_json::Value;
 use super::clients::{Client, Container, Detect, Location, Writer, command_words};
 use super::detect::{Machine, tilde};
 use super::entry::{Entry, NAME, Wanted, shell_word};
-use super::jsonfile::{JsonFile, ReadError, copy_beside, kind};
+use super::hooks;
+use super::jsonfile::{JsonFile, ReadError, copy_beside, kind, mode_of};
 use super::tomlfile::TomlFile;
 use crate::contained::{Contained, Limits};
 
@@ -116,9 +117,8 @@ impl Seen {
             }
             Current::Found { .. } => Action::Replace,
             Current::Missing => Action::Connect,
-            // the CLI of a client writes a file connect cannot read (the
-            // configuration of OpenCode is often JSONC): it is asked to,
-            // and what it answers is said
+            // the CLI of a client may write a file connect cannot read: it
+            // is asked to, and what it answers is said
             Current::Broken { .. } if self.client.uses_cli() => Action::Connect,
             Current::Broken { .. } => Action::Refuse,
         }
@@ -141,29 +141,63 @@ impl Seen {
 
 /// The client, if it is on this computer, with what it holds.
 pub fn see(client: &'static Client, m: &Machine) -> Option<Seen> {
-    let program = client.program(m);
     let there = match client.detect {
         // VS Code on Windows may be off the PATH: its installer asks, and
         // connect writes its file there without its program
         Detect::Program("code") if m.native.is_some() => {
             let folder = m.native.as_ref().map(|native| native.roaming.join("Code"));
-            program.is_some() || folder.is_some_and(|folder| folder.is_dir())
+            client.program(m).is_some() || folder.is_some_and(|folder| folder.is_dir())
         }
-        Detect::Program(_) => program.is_some(),
+        Detect::Program(_) => client.program(m).is_some(),
         Detect::Folder(folder) => m.folder(folder).is_some(),
-        Detect::FolderOrProgram { folder, .. } => program.is_some() || m.folder(folder).is_some(),
+        // the folder of Codex is where `CODEX_HOME` says
+        Detect::FolderOrProgram {
+            program: "codex", ..
+        } => client.program(m).is_some() || m.codex_folder().is_some_and(|dir| dir.is_dir()),
+        Detect::FolderOrProgram { folder, .. } => {
+            client.program(m).is_some() || m.folder(folder).is_some()
+        }
         Detect::ClaudeDesktop => m.claude_desktop().is_some(),
         Detect::Windows { under, folder } => m.windows_folder(under, folder).is_some(),
     };
-    if !there {
-        return None;
-    }
-    Some(Seen {
+    there.then(|| look(client, m))
+}
+
+/// What a client that is no longer on this computer left of Engramma's in
+/// its files: an entry, or the hooks of Claude Code. A file that cannot be
+/// read counts only when it names Engramma, or cannot be opened to know.
+pub fn left_behind(client: &'static Client, m: &Machine) -> Option<Seen> {
+    let names_it = |file: &Path| match std::fs::read(file) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).contains(NAME),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    };
+    let seen = look(client, m);
+    let entry = match &seen.current {
+        Current::Missing => false,
+        Current::Found { .. } => true,
+        // the first that cannot be read is the one told of: any may name it
+        Current::Broken { .. } => client
+            .locations(m)
+            .iter()
+            .filter_map(|loc| loc.path.as_deref())
+            .any(names_it),
+    };
+    let hooks = client.id == hooks::CLIENT
+        && match hooks::held(m) {
+            hooks::Held::None => false,
+            hooks::Held::Events(_) => true,
+            hooks::Held::Broken(_) => hooks::file(m).as_deref().is_some_and(names_it),
+        };
+    (entry || hooks).then_some(seen)
+}
+
+fn look(client: &'static Client, m: &Machine) -> Seen {
+    Seen {
         client,
-        program,
+        program: client.program(m),
         current: read_current(client, m),
         shadows: shadows(client, m),
-    })
+    }
 }
 
 /// Where else an `engramma` entry hides and wins: Claude Code keeps the
@@ -174,7 +208,7 @@ fn shadows(client: &Client, m: &Machine) -> Vec<String> {
     if client.id != "claude-code" {
         return Vec::new();
     }
-    let Some(path) = m.under_home(".claude.json") else {
+    let Some(path) = m.claude_json() else {
         return Vec::new();
     };
     let Ok(doc) = JsonFile::load(&path) else {
@@ -201,7 +235,9 @@ pub fn read_current(client: &Client, m: &Machine) -> Current {
         let Some(path) = &loc.path else {
             continue;
         };
-        match read_location(&loc, &tilde(path, m)) {
+        // the configuration of OpenCode is often JSONC, and its CLI writes it
+        let commented = client.writer == Writer::OpenCode;
+        match read_location(&loc, &tilde(path, m), commented) {
             Ok(None) => {}
             Ok(Some((entry, raw))) => {
                 return Current::Found {
@@ -225,12 +261,21 @@ pub fn read_current(client: &Client, m: &Machine) -> Current {
 }
 
 /// `Ok(None)`: the file is there and holds no entry. `shown` is the path as
-/// a person writes it.
-fn read_location(loc: &Location, shown: &str) -> Result<Option<(Option<Entry>, Value)>, String> {
+/// a person writes it; `commented`, that comments are read past.
+fn read_location(
+    loc: &Location,
+    shown: &str,
+    commented: bool,
+) -> Result<Option<(Option<Entry>, Value)>, String> {
     let path = loc.path.as_deref().unwrap_or(Path::new(""));
     match &loc.container {
         Container::Json(keys) => {
-            let doc = JsonFile::load(path).map_err(|e| match e {
+            let doc = if commented {
+                JsonFile::look(path)
+            } else {
+                JsonFile::load(path)
+            }
+            .map_err(|e| match e {
                 ReadError::Io(e) => format!("{shown} cannot be read: {e}"),
                 other => format!("{shown} is {other}"),
             })?;
@@ -353,11 +398,33 @@ fn via_cli(
     // the copy comes first, also when the client's CLI is the one writing
     let backup = copy_before(client, m).map_err(&fail)?;
     let removing = replacing.then(|| client.remove_argv()).flatten();
+    let before = removing
+        .as_ref()
+        .map(|_| Before::of(seen, m))
+        .transpose()
+        .map_err(&fail)?;
+    // from here to the proof the client may hold no entry at all
+    let or_back = |mut failure: Failure| {
+        match before
+            .as_ref()
+            .map(|before| before.put_back(client, m, backup.as_deref()))
+        {
+            None | Some(Back::NotNeeded) => {}
+            // over an entry the client's own `add` may refuse: connect does
+            // the two steps
+            Some(Back::Done) => {
+                failure.why.push_str(" · the entry of before is back");
+                failure.by_hand = Some(again_by_hand(client, wanted));
+            }
+            Some(Back::Lost(said)) => failure.why.push_str(&format!(" · {said}")),
+        }
+        failure
+    };
     if let Some(argv) = &removing {
-        run(program, argv, by_hand.as_deref())?;
+        run(program, argv, by_hand.as_deref()).map_err(&or_back)?;
     }
     let argv = client.add_argv(wanted);
-    run(program, &argv, by_hand.as_deref())?;
+    let ran = run(program, &argv, by_hand.as_deref());
     let file = client
         .home_file(m)
         .ok_or_else(|| fail("no HOME to write in".to_string()))?;
@@ -365,19 +432,26 @@ fn via_cli(
     // the proof: the entry reads back as it should
     let back = read_current(client, m);
     let wanted_entry = wanted.entry_for(client.id);
-    let (verified, note) = if matches!(&back, Current::Found { entry: Some(e), .. } if *e == wanted_entry)
-    {
-        (true, None)
+    let (verified, note) = if back.entry() == Some(&wanted_entry) {
+        // a CLI may write and then fail, or hang: what counts is the file,
+        // and there the entry is the one of today, rights and all
+        (
+            true,
+            ran.err()
+                .map(|f| format!("the entry is in place, but {}", f.why)),
+        )
+    } else if let Err(failure) = ran {
+        return Err(or_back(failure));
     } else if let Current::Broken { why, .. } = &back {
         // the CLI said it wrote; the file is one connect cannot read, to
-        // prove it — said, not hidden
+        // prove it — said, not hidden, and the caller gives no right on it
         (
             false,
             Some(format!("written by its CLI; not verified: {why}")),
         )
     } else {
         let words = command_words(program, &argv);
-        return Err(fail(if back.is_there() {
+        return Err(or_back(fail(if back.is_there() {
             format!(
                 "`{words}` exited well, but the entry reads back different: {}",
                 back.show().unwrap_or_default()
@@ -387,7 +461,7 @@ fn via_cli(
                 "`{words}` exited well, but no `engramma` entry is in {}",
                 tilde(&file, m)
             )
-        }));
+        })));
     };
     Ok(Written {
         how,
@@ -397,6 +471,137 @@ fn via_cli(
         verified,
         note,
     })
+}
+
+/// The command that connects this one client again, with what this run
+/// asked for it.
+fn again_by_hand(client: &Client, wanted: &Wanted) -> String {
+    format!(
+        "{} connect --client {} --cells {}{}",
+        engramma_by_hand(wanted),
+        client.id,
+        wanted.all_cells().join(","),
+        if wanted.propose { " --propose" } else { "" }
+    )
+}
+
+/// `engramma`, on the root of this run.
+pub(super) fn engramma_by_hand(wanted: &Wanted) -> String {
+    std::iter::once("engramma".to_string())
+        .chain(
+            wanted
+                .head
+                .iter()
+                .skip(1)
+                .map(|word| shell_word(word.as_ref())),
+        )
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The entry a client's CLI is about to remove, to put back if what follows
+/// fails: all of it, with what Engramma does not write (an `env`).
+struct Before {
+    held: Held,
+    /// Who could read the file.
+    mode: Option<u32>,
+}
+
+enum Held {
+    Json {
+        at: PathBuf,
+        keys: &'static [&'static str],
+        raw: Value,
+    },
+    Toml {
+        table: &'static str,
+        file: TomlFile,
+    },
+}
+
+impl Before {
+    /// Read now, after the copy: the entry must still be the one the plan
+    /// showed, and the person said yes to.
+    fn of(seen: &Seen, m: &Machine) -> Result<Self, String> {
+        let (
+            Current::Found { raw: shown, .. },
+            Current::Found {
+                raw, at, container, ..
+            },
+        ) = (&seen.current, read_current(seen.client, m))
+        else {
+            return Err("the entry to replace is no longer there: run it again".to_string());
+        };
+        if *shown != raw {
+            return Err("the entry changed in the meantime: run it again".to_string());
+        }
+        Ok(Self {
+            mode: mode_of(&at),
+            held: match container {
+                Container::Json(keys) => Held::Json { at, keys, raw },
+                Container::Toml(table) => Held::Toml {
+                    table,
+                    file: TomlFile::load(&at)?,
+                },
+            },
+        })
+    }
+
+    /// Put it back, in the file as the client has it now, when the client
+    /// holds none.
+    fn put_back(&self, client: &Client, m: &Machine, backup: Option<&Path>) -> Back {
+        let kept = backup
+            .map(|b| format!(": the file of before is {}", tilde(b, m)))
+            .unwrap_or_default();
+        match read_current(client, m) {
+            Current::Found { .. } => Back::NotNeeded,
+            Current::Broken { why, .. } => Back::Lost(format!(
+                "the entry of before cannot be checked ({why}){kept}"
+            )),
+            Current::Missing => match self.write() {
+                Ok(true) => Back::Done,
+                Ok(false) => Back::NotNeeded,
+                Err(why) => Back::Lost(format!(
+                    "the entry of before is gone and could not be put back ({why}){kept}"
+                )),
+            },
+        }
+    }
+
+    /// `Ok(false)`: the client wrote one in the meantime, and it stays. The
+    /// copy made before the CLI ran stays too: it is the file of before.
+    fn write(&self) -> Result<bool, String> {
+        match &self.held {
+            Held::Json { at, keys, raw } => {
+                let mut doc = JsonFile::load(at).map_err(|e| e.to_string())?;
+                if doc.get(keys).is_some_and(|held| held.get(NAME).is_some()) {
+                    return Ok(false);
+                }
+                doc.set(keys, NAME, raw.clone())?;
+                doc.write_again(self.mode)
+            }
+            Held::Toml { table, file } => {
+                let mut doc = TomlFile::load(&file.path)?;
+                if doc.holds(table, NAME) {
+                    return Ok(false);
+                }
+                doc.put_back(file, table, NAME)?;
+                doc.write_again(self.mode)
+            }
+        }
+        .map(|()| true)
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// What became of the entry a failed replacement had removed.
+enum Back {
+    /// The client holds one: it stays.
+    NotNeeded,
+    /// It is back.
+    Done,
+    /// It is not, or nobody can tell: the words.
+    Lost(String),
 }
 
 fn via_file(
@@ -442,13 +647,31 @@ fn via_file(
         }
     }
     .map_err(|e| fail(format!("{shown} could not be written: {e}")))?;
+    // the proof here too: an app that is open may write its file back at
+    // any moment, and rights follow what is in it
+    let back = read_current(client, m);
+    let note = match &back {
+        Current::Found { entry: Some(e), .. } if e == entry => None,
+        // written, and nobody can tell: what is taken away must still go
+        Current::Broken { why, .. } => Some(format!("written; not verified: {why}")),
+        other => {
+            return Err(fail(format!(
+                "{shown} was written, but {}: is {} open?",
+                match other.show() {
+                    Some(other) => format!("the entry reads back different ({other})"),
+                    None => "the entry is no longer there".to_string(),
+                },
+                client.name
+            )));
+        }
+    };
     Ok(Written {
         how: shown,
         file: path,
         backup,
         replaced: seen.current.is_there(),
-        verified: true,
-        note: None,
+        verified: note.is_none(),
+        note,
     })
 }
 
@@ -586,6 +809,17 @@ fn run(program: &Path, argv: &[OsString], by_hand: Option<&str>) -> Result<(), F
     Err(fail(format!("`{words}` exited with {code}: {said}")))
 }
 
+/// Why the client cannot be said to hold no entry; `None` when it holds
+/// none. Gone is what the files say: one that cannot be read, or that holds
+/// something else under the name, does not say it.
+fn still_there(client: &Client, m: &Machine) -> Option<String> {
+    match read_current(client, m) {
+        Current::Missing => None,
+        Current::Found { at, .. } => Some(format!("an entry is still in {}", tilde(&at, m))),
+        Current::Broken { why, .. } => Some(format!("it cannot be verified: {why}")),
+    }
+}
+
 /// An entry taken away: how, where, the copy.
 #[derive(Clone, Debug)]
 pub struct Removed {
@@ -621,9 +855,9 @@ pub fn remove(seen: &Seen, m: &Machine) -> Result<Option<Removed>, Failure> {
                 };
                 let backup = copy_before(client, m).map_err(&fail)?;
                 run(program, &argv, by_hand.as_deref())?;
-                if read_current(client, m).entry().is_some() {
+                if let Some(still) = still_there(client, m) {
                     return Err(fail(format!(
-                        "`{}` exited well, but the entry is still there",
+                        "`{}` exited well, but {still}",
                         command_words(program, &argv)
                     )));
                 }
@@ -653,6 +887,15 @@ pub fn remove(seen: &Seen, m: &Machine) -> Result<Option<Removed>, Failure> {
                 }
             }
             .map_err(|e| fail(format!("{shown} could not be written: {e}")))?;
+            // a client with more than one file may hold another entry
+            if let Some(still) = still_there(client, m) {
+                return Err(Failure {
+                    why: format!("the entry of {shown} is gone, but {still}"),
+                    by_hand: read_current(client, m)
+                        .at()
+                        .map(|at| client.remove_by_hand(m, at, None)),
+                });
+            }
             Ok(Some(Removed {
                 how: shown,
                 file: at.clone(),
