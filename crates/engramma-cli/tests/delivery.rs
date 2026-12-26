@@ -292,12 +292,15 @@ mod windows {
         let who = String::from_utf8(who).expect("utf-8");
         let path = at.to_str().expect("utf-8");
         let grant = format!("{}:(OI)(CI)(R)", who.trim());
-        run(
-            "icacls.exe",
-            &[path, "/inheritance:r", "/grant:r", &grant, "/T"],
-        );
+        // on the folder alone: the file inherits it. Given to the file too,
+        // the flags of a folder would leave it with no right at all
+        run("icacls.exe", &[path, "/inheritance:r", "/grant:r", &grant]);
+        let any_program = fs::read_to_string(at.join("a.txt"));
+        let written = fs::write(at.join("b.txt"), "two");
         let folder = Folder::open(&at).map(|f| f.file("a.txt").map(|_| ()));
         run("icacls.exe", &[path, "/reset", "/T"]);
+        assert_eq!(any_program.expect("any program reads it"), "one");
+        assert!(written.is_err(), "the folder is not read-only");
         assert_eq!(folder.expect("the folder"), Ok(()));
     }
 
