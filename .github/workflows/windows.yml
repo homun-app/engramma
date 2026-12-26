@@ -1,0 +1,60 @@
+# v0.8.0-beta.8: Engramma as a NATIVE Windows binary, while it is being
+# made. Exploratory: no release leans on it, and it packages nothing. It
+# runs where a development branch is pushed, so the gate (ci.yml) stays
+# what it is. The rest of the CLI's tests use Unix APIs and do not compile
+# on Windows yet: here only the suites that do.
+
+name: windows
+
+on:
+  push:
+    branches: ["fabio/**"]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  ENGRAMMA_SKIP_MODEL_TESTS: "1"
+  PROPTEST_CASES: "128"
+  # as in ci.yml, and for its reasons
+  PROPTEST_RNG_SEED: "20261124"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  smoke:
+    name: native binary
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build -p engramma-cli --bin engramma --locked
+      - run: scripts/windows-smoke.sh target/debug/engramma.exe
+
+  tests:
+    name: library tests
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test -p engramma-core -p engramma-embed -p engramma-mcp -p engramma-sync --locked --no-fail-fast
