@@ -265,6 +265,7 @@ fn stage(dest: &Path) -> Result<tempfile::TempDir, CliError> {
         dest.parent()
             .ok_or_else(|| CliError::usage("invalid destination"))?,
     )?;
+    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

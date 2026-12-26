@@ -4,11 +4,12 @@
 //! — the one way a server says it is there, and `engramma app` finds it.
 //! Three things it has to be:
 //!
-//! - **private from birth** — `0600` the moment it exists. It holds the
-//!   mint secret, the key of `POST /mint`: a temporary file IN the root,
-//!   created new under that mode, is written and then renamed over the
-//!   old one. Never a `chmod` after the fact — the file is never readable
-//!   by others, not even for an instant;
+//! - **private from birth** — `0600` the moment it exists, on Unix. It
+//!   holds the mint secret, the key of `POST /mint`: a temporary file IN
+//!   the root, created new under that mode, is written and then renamed
+//!   over the old one. Never a `chmod` after the fact — the file is never
+//!   readable by others, not even for an instant. On Windows no mode is
+//!   set in this stage: the file inherits the access list of the root;
 //! - **true, or ignored** — [`live`] believes a file only when its
 //!   `listen` is one of the two loopbacks a server binds, its `pid` is
 //!   alive AND its port answers on that address. A server that was
@@ -26,7 +27,6 @@
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -98,7 +98,7 @@ impl Discovery {
     }
 }
 
-/// Write the file: private from birth, and all at once.
+/// Write the file: private from birth on Unix, and all at once.
 ///
 /// `about` is serialized first — a failure there creates nothing. Then a
 /// temporary file IN the root — its name carries the pid, so two servers
@@ -116,11 +116,15 @@ pub(crate) fn write(root: &Path, about: &Discovery) -> std::io::Result<()> {
     let file = root.join(FILE);
     let temporary = root.join(format!(".{FILE}.{}.tmp", std::process::id()));
     let open = || {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        options.open(&temporary)
     };
     let mut held = match open() {
         Ok(held) => held,
@@ -189,21 +193,52 @@ fn read(root: &Path) -> Option<Discovery> {
     serde_json::from_slice(&std::fs::read(root.join(FILE)).ok()?).ok()
 }
 
-/// Whether a process is there: `kill(pid, 0)` sends nothing, and says
-/// so. A process we may not signal (`EPERM`) is there all the same.
+/// Whether a process is there. On Unix `kill(pid, 0)` sends nothing, and
+/// says so: a process we may not signal (`EPERM`) is there all the same.
+/// On Windows the process is opened to be waited on (`PROCESS_SYNCHRONIZE`
+/// alone) and asked whether it has ended: `WAIT_TIMEOUT` says it has not.
+/// One we may not open (`ERROR_ACCESS_DENIED`: another user's, a
+/// protected one) is there all the same; any other refusal says it is not.
 ///
 /// `0` and the numbers beyond a pid's are not pids: `kill` would read the
-/// first as "the process group of the caller" and the second as a
-/// negative one — a whole group.
+/// first as "the process group of the caller" and the second as a negative
+/// one — a whole group.
 fn alive(pid: u32) -> bool {
-    let Some(pid) = i32::try_from(pid).ok().filter(|pid| *pid > 0) else {
+    if pid == 0 {
         return false;
-    };
-    // SAFETY: signal 0 is not sent — `kill` only checks whether the
-    // process is there.
-    unsafe {
-        libc::kill(pid, 0) == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(unix)]
+    {
+        // a pid is positive and fits an `int`: the rest are no pids
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 is not sent — `kill` only checks whether the
+        // process is there.
+        unsafe {
+            libc::kill(pid, 0) == 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+        // SAFETY: plain Win32 calls with no precondition: only a handle
+        // `OpenProcess` gave is waited on, and that one is closed.
+        unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if process.is_null() {
+                return std::io::Error::last_os_error().raw_os_error()
+                    == Some(ERROR_ACCESS_DENIED as i32);
+            }
+            // zero is no wait at all: the question is asked, not waited for
+            let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+            CloseHandle(process);
+            running
+        }
     }
 }
 

@@ -8,7 +8,6 @@
 
 use std::ffi::OsString;
 use std::io::Read;
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -290,6 +289,9 @@ pub struct Failure {
 
 /// Write the entry for a client: through its CLI when there is one to run,
 /// else in the file. A client is «done» only if the entry reads back.
+///
+/// On Windows nothing is written, and no client's CLI is run: the way by
+/// hand is the whole answer.
 pub fn write(seen: &Seen, m: &Machine, wanted: &Wanted) -> Result<Written, Failure> {
     let client = seen.client;
     let entry = wanted.entry_for(client.id);
@@ -300,6 +302,9 @@ pub fn write(seen: &Seen, m: &Machine, wanted: &Wanted) -> Result<Written, Failu
         }),
         _ => None,
     };
+    if cfg!(windows) {
+        return Err(refused_on_windows(seen, m, wanted, found));
+    }
     let cli = if client.uses_cli() {
         seen.program.as_deref()
     } else {
@@ -327,6 +332,40 @@ pub fn write(seen: &Seen, m: &Machine, wanted: &Wanted) -> Result<Written, Failu
             via_file(seen, m, wanted, &entry, loc)
         }
     }
+}
+
+/// Windows: the configuration of a client is not written yet — not in the
+/// file by connect, not through the client's CLI. No CLI of the client is
+/// run, and none of its files is written or copied; the entry is the whole
+/// answer: the command of its CLI when it has one, and what to paste by
+/// hand where the entry goes.
+fn refused_on_windows(
+    seen: &Seen,
+    m: &Machine,
+    wanted: &Wanted,
+    found: Option<Location>,
+) -> Failure {
+    let client = seen.client;
+    let where_ = found.or_else(|| client.locations(m).first().cloned());
+    let paste = client.paste_by_hand(m, wanted, where_.as_ref());
+    let by_hand = match client.command_by_hand(wanted) {
+        Some(command) => format!("run `{command}` by hand — or {paste}"),
+        None => paste,
+    };
+    Failure {
+        why: not_on_windows(client.name),
+        by_hand: Some(by_hand),
+    }
+}
+
+/// Why nothing of a client is written on Windows: the words of every door
+/// that would — the entry put in ([`write`]), the entry taken away
+/// ([`remove`]), and the hooks of Claude Code, both ways.
+pub(super) fn not_on_windows(client: &str) -> String {
+    format!(
+        "connect does not write the configuration of {client} on Windows yet — no file of the \
+         client was touched"
+    )
 }
 
 fn via_cli(
@@ -482,10 +521,14 @@ fn run(program: &Path, argv: &[OsString], by_hand: Option<&str>) -> Result<(), F
         .args(argv)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // a group of its own: a CLI that hangs is stopped together with
-        // whatever it started
-        .process_group(0);
+        .stderr(Stdio::piped());
+    // a group of its own: a CLI that hangs is stopped together with
+    // whatever it started — on Unix, where the group is killed below
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
     let mut child = command
         .spawn()
         .map_err(|e| fail(format!("cannot run `{words}`: {e}")))?;
@@ -519,14 +562,19 @@ fn run(program: &Path, argv: &[OsString], by_hand: Option<&str>) -> Result<(), F
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    // the CLI and its group: nothing of it stays behind
+                    // the CLI itself, everywhere
                     let _ = child.kill();
-                    let group = i32::try_from(child.id()).unwrap_or(i32::MAX);
-                    // SAFETY: a negative pid is a process group — the one
-                    // this child leads — and SIGKILL to a dead group is nothing
-                    unsafe {
-                        libc::kill(-group, libc::SIGKILL);
+                    // …and its group, on Unix: nothing of it stays behind
+                    #[cfg(unix)]
+                    {
+                        let group = i32::try_from(child.id()).unwrap_or(i32::MAX);
+                        // SAFETY: a negative pid is a process group — the one
+                        // this child leads — and SIGKILL to a dead group is nothing
+                        unsafe {
+                            libc::kill(-group, libc::SIGKILL);
+                        }
                     }
+                    // WINDOWS-JOB: no group kill yet; stage 2 uses a job object.
                     let _ = child.wait();
                     let _ = out.join();
                     let _ = err.join();
@@ -585,6 +633,9 @@ pub struct Removed {
 
 /// Take the entry of a client away — by its CLI when it has a remove, else
 /// from the file. `Ok(None)`: there was no entry.
+///
+/// On Windows nothing is taken away, as nothing is written ([`write`]):
+/// the way by hand is the whole answer.
 pub fn remove(seen: &Seen, m: &Machine) -> Result<Option<Removed>, Failure> {
     let client = seen.client;
     match &seen.current {
@@ -608,6 +659,9 @@ pub fn remove(seen: &Seen, m: &Machine) -> Result<Option<Removed>, Failure> {
                     why,
                     by_hand: by_hand.clone(),
                 };
+                if cfg!(windows) {
+                    return Err(fail(not_on_windows(client.name)));
+                }
                 let backup = copy_before(client, m).map_err(&fail)?;
                 run(program, &argv, by_hand.as_deref())?;
                 if read_current(client, m).entry().is_some() {
@@ -629,6 +683,9 @@ pub fn remove(seen: &Seen, m: &Machine) -> Result<Option<Removed>, Failure> {
                 why,
                 by_hand: Some(by_hand.clone()),
             };
+            if cfg!(windows) {
+                return Err(fail(not_on_windows(client.name)));
+            }
             let backup = match container {
                 Container::Json(keys) => {
                     let mut doc = JsonFile::load(at).map_err(|e| fail(format!("{shown} {e}")))?;
@@ -751,6 +808,68 @@ pub fn unified(before: &str, after: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows writes nothing: the refusal carries the WHOLE way by hand —
+    /// the command of the client's CLI when it has one, and the block to
+    /// paste where the entry goes. Proven here for the shape of the answer.
+    #[test]
+    fn the_refusal_of_windows_carries_the_way_by_hand_whole() {
+        let m = Machine {
+            home: Some(PathBuf::from("/home/you")),
+            config: Some(PathBuf::from("/home/you/.config")),
+            copilot: Some(PathBuf::from("/home/you/.copilot")),
+            path: Vec::new(),
+            windows: None,
+        };
+        let wanted = Wanted {
+            credential_root: None,
+            bin: PathBuf::from("/usr/local/bin/engramma"),
+            head: vec!["mcp".into()],
+            cells: vec!["default".into()],
+            docs_cells: vec![],
+            propose: false,
+            distro: None,
+        };
+        let seen = |client: &'static Client| Seen {
+            client,
+            program: None,
+            current: Current::Missing,
+            shadows: Vec::new(),
+        };
+
+        // written through its CLI: the command, then the block
+        let claude = refused_on_windows(
+            &seen(Client::with_id("claude-code").expect(/* t */ "claude-code")),
+            &m,
+            &wanted,
+            None,
+        );
+        assert!(claude.why.contains("Windows"), "{}", claude.why);
+        let by_hand = claude.by_hand.expect(/* whole */ "the way by hand");
+        assert!(
+            by_hand.starts_with("run `claude mcp add --scope user engramma"),
+            "{by_hand}"
+        );
+        assert!(
+            by_hand.contains("paste this by hand under \"mcpServers\" in ~/.claude.json"),
+            "{by_hand}"
+        );
+
+        // written in its file: the block alone, the entry in it
+        let cursor = refused_on_windows(
+            &seen(Client::with_id("cursor").expect(/* t */ "cursor")),
+            &m,
+            &wanted,
+            None,
+        );
+        let by_hand = cursor.by_hand.expect(/* whole */ "the way by hand");
+        assert!(
+            by_hand.starts_with("paste this by hand under \"mcpServers\" in ~/.cursor/mcp.json"),
+            "{by_hand}"
+        );
+        assert!(by_hand.contains("\"engramma\""), "{by_hand}");
+        assert!(by_hand.contains("/usr/local/bin/engramma"), "{by_hand}");
+    }
 
     #[test]
     fn the_diff_shows_what_moves_with_two_lines_of_context() {

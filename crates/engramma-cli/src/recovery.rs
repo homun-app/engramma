@@ -336,6 +336,7 @@ pub fn run(cli: &Cli, backup: &Path, apply: bool) -> Result<(), CliError> {
         let stage = tempfile::Builder::new()
             .prefix(".recover-")
             .tempdir_in(&parent)?;
+        // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

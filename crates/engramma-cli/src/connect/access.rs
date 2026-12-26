@@ -408,12 +408,20 @@ fn availability(
     }
     if read
         && !memory
-        && let Some(id) = &s.source
+        && let Some(source) = &s.source
     {
-        match crate::local_source::availability(root, p, actor, &cell, name, id) {
+        // The import from a folder is not on Windows: its limit is
+        // "unknown" there — said as unknown, never taken for a permission.
+        #[cfg(unix)]
+        match crate::local_source::availability(root, p, actor, &cell, name, source) {
             None => row.limits.push("unknown".into()),
             Some("blocked") => row.limits.push("blocked".into()),
             Some(a) => row.actions.push(a.into()),
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = source;
+            row.limits.push("unknown".into());
         }
     }
     Some(row)

@@ -123,6 +123,7 @@ pub(crate) fn offer(cli: &Cli) -> Result<bool, CliError> {
     let work = tempfile::Builder::new()
         .prefix(".engramma-upgrade-")
         .tempdir_in(parent)?;
+    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

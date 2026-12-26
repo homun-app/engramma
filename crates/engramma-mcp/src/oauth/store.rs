@@ -253,6 +253,7 @@ impl OAuthStore {
             opts.insert(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE);
             opts.insert(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
             let conn = rusqlite::Connection::open_with_flags(path, opts).map_err(db)?;
+            // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;

@@ -1125,9 +1125,7 @@ pub(crate) fn default_root() -> PathBuf {
 }
 
 fn home_root() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(|h| Path::new(&h).join(".engramma"))
+    platform::home_dir().map(|home| home.join(".engramma"))
 }
 
 /// Create the data root and the `default` cell — what `engramma init`
@@ -2739,10 +2737,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 )
                 .map_err(|e| CliError::internal(e.to_string()));
             }
+            // the import from a folder is Unix's alone; elsewhere the flag
+            // is refused before anything is opened
+            #[cfg(unix)]
             if let Some(id) = import_source {
-                #[cfg(unix)]
                 return local_source::run(root(cli), id, &names, actor.as_deref(), key);
-                #[cfg(not(unix))]
+            }
+            #[cfg(not(unix))]
+            if import_source.is_some() {
                 return Err(CliError::usage("local import unsupported"));
             }
             engramma_mcp::run_local(root(cli), &names, &writable, actor.as_deref(), key, options)

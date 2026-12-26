@@ -4,8 +4,12 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+/// The body of the folder route: the same on every system, so its contract
+/// is one. The fields are read by the import from a folder, which is Unix's
+/// alone — elsewhere the route answers that it is not supported.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(unix), expect(dead_code))]
 pub struct FolderBody {
     #[serde(default)]
     pub all_formats: bool,

@@ -60,6 +60,7 @@ impl DeviceKey {
         let mut f = std::fs::File::create(&path)?;
         f.write_all(&seed)?;
         f.sync_all()?;
+        // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

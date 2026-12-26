@@ -24,9 +24,10 @@
 //!   out of one channel: the CLI ignores them, the binding hands them to
 //!   JS.
 //!
-//! ONE `serve` per root: an exclusive OS lock (`<root>/sync.lock`, flock)
-//! covers the continuous service and each single pass — a second service
-//! on the same root, in this or in ANOTHER process, answers `SYNC_BUSY`.
+//! ONE `serve` per root: an exclusive OS lock (`<root>/sync.lock`: a flock
+//! on Unix, `LockFileEx` on Windows) covers the continuous service and each
+//! single pass — a second service on the same root, in this or in ANOTHER
+//! process, answers `SYNC_BUSY`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -717,7 +718,8 @@ pub struct RootLockGuard {
 
 impl Drop for RootLockGuard {
     fn drop(&mut self) {
-        // flock leaves with the descriptor: closing is releasing
+        // the lock leaves with the descriptor: closing is releasing (a
+        // flock on Unix, a `LockFileEx` range on Windows)
         self.file.take();
     }
 }
@@ -730,14 +732,24 @@ impl RootLockGuard {
     }
 }
 
-/// Try to take `<root>/sync.lock` exclusively (flock: released even if the
-/// process dies). `Err(Busy)` when someone else — this process or another
-/// — already serves this root.
+/// Try to take `<root>/sync.lock` exclusively, with the lock of the system
+/// it runs on (`std::fs::File::try_lock`): released even if the process
+/// dies. `Err(Busy)` when someone else — this process or another — already
+/// serves this root.
+///
+/// On Unix it is a `flock` over the whole file, advisory: the pid in the
+/// file can be read while the lock is held. On Windows it is `LockFileEx`
+/// over the whole file, and there the lock is MANDATORY: nobody else can
+/// read the file — the pid — while it is held, and the winner writes it
+/// through the handle that holds the lock.
 ///
 /// # Errors
 /// [`ServiceError::Busy`] when the lock is held; [`ServiceError::Io`] on
-/// filesystem failure.
+/// filesystem failure — the file that cannot be opened, or a lock the
+/// system refuses for a reason other than "already taken": a real error is
+/// never reported as "occupied".
 pub fn try_lock_root(root: &Path) -> SResult<RootLockGuard> {
+    use std::fs::TryLockError;
     use std::io::Write;
     let path = root.join(LOCK_NAME);
     let mut file = std::fs::OpenOptions::new()
@@ -746,25 +758,22 @@ pub fn try_lock_root(root: &Path) -> SResult<RootLockGuard> {
         .truncate(false)
         .open(&path)
         .map_err(|e| ServiceError::io(format!("{}: {e}", path.display())))?;
-    #[cfg(unix)]
-    {
-        let fd = std::os::unix::io::AsRawFd::as_raw_fd(&file);
-        let taken = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
-        if taken != 0 {
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
             // v0.6.3 (C5.2): who finds the lock busy writes NOTHING — the
-            // pid in the file stays the holder's, whoever asks
+            // pid in the file stays the holder's, whoever asks. The handle
+            // goes with the function: it holds no lock.
             return Err(ServiceError::Busy);
+        }
+        Err(TryLockError::Error(e)) => {
+            return Err(ServiceError::io(format!("{}: {e}", path.display())));
         }
     }
     // the winner alone writes its pid, truncating what an earlier holder
     // left (a shorter pid after a longer one must not keep the tail)
     let _ = file.set_len(0);
     let _ = writeln!(file, "{}", std::process::id());
-    #[cfg(not(unix))]
-    {
-        // no flock off unix: the lock is the file's existence, best effort
-        // (the shipped targets — macOS, Linux — are unix)
-    }
     Ok(RootLockGuard { file: Some(file) })
 }
 

@@ -300,11 +300,15 @@ fn fail<'a>(m: &'a Machine, wanted: &'a Wanted) -> impl Fn(String) -> Failure + 
 /// The folder of Claude Code, when it is not there: private, as the
 /// folders of a home are.
 fn make_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
 }
 
 /// The settings with the hooks of today put in: what a write holds.
@@ -358,6 +362,9 @@ pub fn write(m: &Machine, wanted: &Wanted) -> Result<Written, Failure> {
             backup: None,
             changed: false,
         });
+    }
+    if cfg!(windows) {
+        return Err(fail(super::plan::not_on_windows("Claude Code")));
     }
     // Claude Code may never have run: its folder is born with the settings
     if let Some(dir) = file.parent() {
@@ -435,6 +442,9 @@ pub fn remove(m: &Machine) -> Result<Option<Removed>, Failure> {
     };
     if !take(&mut hooks).map_err(&fail)? {
         return Ok(None);
+    }
+    if cfg!(windows) {
+        return Err(fail(super::plan::not_on_windows("Claude Code")));
     }
     if hooks.as_object().is_some_and(Map::is_empty) {
         doc.remove(&[], "hooks");

@@ -90,7 +90,7 @@ const NO_PROJECT: [&str; 17] = [
 /// nor is a folder — or a repository — whose name says none: then the
 /// index is the one of the most recent notes.
 pub fn project_names(cwd: &Path) -> Vec<String> {
-    project_names_in(cwd, std::env::var_os("HOME").as_deref().map(Path::new))
+    project_names_in(cwd, crate::platform::home_dir().as_deref())
 }
 
 /// [`project_names`] with the home given.

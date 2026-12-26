@@ -4,6 +4,7 @@
 //! folder, and everything `engramma model` needs to download and verify one
 //! (DESIGN §7).
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use engramma_core::EmbedError;
@@ -173,6 +174,41 @@ impl ModelSpec {
     }
 }
 
+/// The home the default cache hangs from, read from the environment by
+/// the rule of the system ([`home_from`]).
+fn home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        home_from(true, std::env::var_os("USERPROFILE").as_deref(), |home| {
+            home.is_absolute()
+        })
+    } else {
+        home_from(false, std::env::var_os("HOME").as_deref(), |_| true)
+    }
+}
+
+/// The rule of each system on the variable that names the home there.
+///
+/// Unix: `$HOME` when it is set — as it is, empty or relative too, as it
+/// always was (an empty one names `.cache/engramma/models` where the
+/// command runs; requiring more would move the models already there).
+///
+/// Windows: `%USERPROFILE%` when it is set, not empty and absolute. The
+/// `$HOME` of Git Bash and the like (`/c/Users/…`) is never handed in: a
+/// Windows program takes it for a folder of the current drive. Whether a
+/// path is absolute is the system's own answer, handed in, so the rule can
+/// be proven on any machine.
+fn home_from(
+    windows: bool,
+    value: Option<&OsStr>,
+    absolute: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let home = value.map(PathBuf::from)?;
+    if windows && (home.as_os_str().is_empty() || !absolute(&home)) {
+        return None;
+    }
+    Some(home)
+}
+
 /// Resolve the model root: `$ENGRAMMA_MODEL_DIR` when set, otherwise the
 /// default cache (`~/.cache/engramma/models`).
 #[must_use]
@@ -180,9 +216,9 @@ pub fn model_root() -> PathBuf {
     if let Ok(dir) = std::env::var("ENGRAMMA_MODEL_DIR") {
         return PathBuf::from(dir);
     }
-    std::env::var("HOME")
-        .map(|h| Path::new(&h).join(".cache").join("engramma").join("models"))
-        .unwrap_or_else(|_| PathBuf::from(".engramma-models"))
+    home()
+        .map(|h| h.join(".cache").join("engramma").join("models"))
+        .unwrap_or_else(|| PathBuf::from(".engramma-models"))
 }
 
 /// A one-character directory-name check for model folders.
@@ -316,5 +352,55 @@ mod tests {
         assert_eq!(got.model_id(), "mymodel@rev1");
         assert!(path.ends_with("rev1"));
         assert_eq!(got.query_prefix.as_deref(), Some("q: "));
+    }
+
+    /// The rule of the home is proven for BOTH systems wherever the test
+    /// runs: nothing here reads the environment, the answer of "is it
+    /// absolute" is the caller's.
+    #[test]
+    fn the_home_follows_the_rule_of_its_system() {
+        let never = |_: &Path| false;
+        // Unix: `$HOME` as it is — not resolved, not required to be
+        // absolute, empty included (`.cache/engramma/models` from where
+        // the command runs, as it always was)
+        assert_eq!(
+            home_from(false, Some(OsStr::new("/home/you")), never),
+            Some(PathBuf::from("/home/you"))
+        );
+        assert_eq!(
+            home_from(false, Some(OsStr::new("elsewhere")), never),
+            Some(PathBuf::from("elsewhere"))
+        );
+        assert_eq!(
+            home_from(false, Some(OsStr::new("")), never),
+            Some(PathBuf::new()),
+            "an empty HOME keeps naming the cache it always named"
+        );
+        assert_eq!(home_from(false, None, never), None);
+
+        // A stand-in for the system's own answer, on a machine that is
+        // not Windows: absolute is from the root of a drive, or of a share.
+        let windows = |path: &Path| {
+            let text = path.as_os_str().to_string_lossy();
+            let bytes = text.as_bytes();
+            (bytes.len() >= 3 && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/'))
+                || text.starts_with(r"\\")
+        };
+        assert_eq!(
+            home_from(true, Some(OsStr::new(r"C:\Users\you")), windows),
+            Some(PathBuf::from(r"C:\Users\you"))
+        );
+        assert_eq!(
+            home_from(true, Some(OsStr::new(r"\\nas\you")), windows),
+            Some(PathBuf::from(r"\\nas\you"))
+        );
+        assert_eq!(
+            home_from(true, Some(OsStr::new("/c/Users/you")), windows),
+            None,
+            "the HOME of Git Bash is absolute nowhere on Windows"
+        );
+        assert_eq!(home_from(true, Some(OsStr::new(r".\you")), windows), None);
+        assert_eq!(home_from(true, Some(OsStr::new("")), windows), None);
+        assert_eq!(home_from(true, None, windows), None);
     }
 }

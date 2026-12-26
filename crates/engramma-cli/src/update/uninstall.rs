@@ -415,29 +415,25 @@ fn cell_names(root: &Path) -> Vec<String> {
     names
 }
 
-/// Whether another process holds `<root>/sync.lock`.
+/// Whether another process holds `<root>/sync.lock`: asked of the lock
+/// itself, on every system (`std::fs::File::try_lock`), and taken for an
+/// instant when nobody does. No file: nobody. Any other failure to open it
+/// or to take it is "occupied" — in doubt the memory stays.
 fn sync_running(root: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd as _;
-        let path = root.join("sync.lock");
-        let Ok(file) = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-        else {
-            return false;
-        };
-        let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if taken != 0 {
-            return true;
-        }
-        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        false
-    }
-    #[cfg(not(unix))]
-    {
-        root.join("sync.lock").exists()
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join("sync.lock"));
+    match file {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(file) => match file.try_lock() {
+            // free: the lock goes with the handle, at the end of the arm
+            Ok(()) => false,
+            // on Windows the lock is mandatory — the pid cannot be read
+            // while it is held, and nobody needs it to know it is
+            Err(_) => true,
+        },
     }
 }
 
@@ -481,15 +477,20 @@ fn remove_binary_and_receipt() -> Result<(), CliError> {
     Ok(())
 }
 
-/// Where the release installer leaves its receipt, as axoupdater reads it.
+/// Where the release installer leaves its receipt, as axoupdater reads it
+/// (0.10, `receipt.rs`): under `$XDG_CONFIG_HOME` when it is set, else
+/// under the home's `.config` on Unix — and under `%LOCALAPPDATA%` on
+/// Windows, where neither `$HOME` nor `.config` is looked at.
 fn receipt_path() -> Option<PathBuf> {
     let dir = std::env::var("XDG_CONFIG_HOME")
         .ok()
         .map(PathBuf::from)
         .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| Path::new(&h).join(".config"))
+            if cfg!(windows) {
+                std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)
+            } else {
+                crate::platform::home_dir().map(|home| home.join(".config"))
+            }
         })?;
     Some(dir.join("engramma-cli").join("engramma-cli-receipt.json"))
 }

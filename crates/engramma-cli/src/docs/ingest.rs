@@ -1033,6 +1033,9 @@ pub(crate) fn reserve_blobs(root: &Path) -> Result<File, CliError> {
 }
 
 /// Prepare an isolated snapshot without making its bytes visible in the store.
+/// The import from a folder is Unix's alone, and so is the one caller of
+/// this: elsewhere nothing reads it.
+#[cfg(unix)]
 pub(crate) fn prepare_local_document(
     path: &Path,
     name: &str,

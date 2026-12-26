@@ -110,6 +110,15 @@ tempfile.workspace = true
 mimalloc.workspace = true
 libmimalloc-sys = "0.1.49"
 
+# What the Windows binary asks of the system, through windows-sys (0.61,
+# already in the lock): whether the process `serve.json` names is still
+# running (`OpenProcess`, `WaitForSingleObject`, `CloseHandle`), and how
+# the process the update check leaves behind is started
+# (`CREATE_NEW_PROCESS_GROUP`, `CREATE_NO_WINDOW`). The two features those
+# live under, and nothing more.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [dev-dependencies]
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode
 # the ticket — the binary variant that trusts it is built by the test

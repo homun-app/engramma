@@ -9,6 +9,10 @@
 //! process group, caps virtual memory via `RLIMIT_AS` on Linux (2 GiB default;
 //! not applied on macOS where `RLIMIT_AS` is unreliable), and kills the entire
 //! process group if the time budget (120 s default) expires.
+//!
+//! On Windows the child has none of that yet: no priority, no memory ceiling,
+//! no group of its own — the time budget kills the child alone, and whatever
+//! it started may stay. The places are marked `WINDOWS-JOB`.
 
 pub(crate) mod cli;
 pub(crate) mod ingest;
@@ -327,7 +331,9 @@ fn configure_child_limits(command: &mut Command, max_memory_bytes: u64) {
 }
 
 #[cfg(not(unix))]
-fn configure_child_limits(_command: &mut Command, _max_memory_bytes: u64) {}
+fn configure_child_limits(_command: &mut Command, _max_memory_bytes: u64) {
+    // WINDOWS-JOB: no memory ceiling and no group kill yet; stage 2 uses a job object.
+}
 
 fn kill_child_group(child: &mut std::process::Child, pid: u32) {
     let _ = child.kill();
@@ -342,7 +348,10 @@ fn kill_child_group(child: &mut std::process::Child, pid: u32) {
         }
     }
     #[cfg(not(unix))]
-    let _ = pid;
+    {
+        // WINDOWS-JOB: no memory ceiling and no group kill yet; stage 2 uses a job object.
+        let _ = pid;
+    }
     let _ = child.wait();
 }
 

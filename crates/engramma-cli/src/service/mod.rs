@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Background user service for `engramma serve` (macOS launchd, Linux systemd).
+//! Windows has none yet: [`manager`] refuses there, and `engramma app`
+//! serves in the foreground.
 //!
 //! This module is the only place in the codebase that knows about launchd and
 //! systemd. Tests substitute [`Fake`] behind [`Manager`], and integration tests
@@ -8,6 +10,9 @@
 //! [`Systemd`] only read, write, and delete unit files without ever invoking
 //! `launchctl` or `systemctl`.
 
+// launchd is macOS's, and asks the system for a uid: it has no reason to
+// be in a binary that does not run there.
+#[cfg(unix)]
 pub mod launchd;
 pub mod systemd;
 
@@ -54,6 +59,11 @@ pub const SERVICE_DIR_ENV: &str = "ENGRAMMA_SERVICE_DIR";
 /// Error returned on systems without a user service manager (e.g. WSL without
 /// systemd).
 pub const NO_MANAGER_MSG: &str = "no service manager here: keep Engramma open with engramma app";
+
+/// Error returned on Windows: the background service is not there yet. What
+/// exists is the server of `engramma app`, in the foreground.
+pub const NO_WINDOWS_SERVICE_MSG: &str =
+    "no background service on Windows yet: keep Engramma open with engramma app";
 
 /// Warning printed when the service points to a binary inside a `target/` build
 /// directory.
@@ -111,14 +121,13 @@ pub trait Manager {
 /// writes and removes files in that directory and never invokes `launchctl` or
 /// `systemctl`. On Linux without systemd (`/run/systemd/system` missing, such
 /// as WSL without systemd) and without `ENGRAMMA_SERVICE_DIR`, returns a usage
-/// error pointing to `engramma app`.
+/// error pointing to `engramma app`. On Windows always a usage error: there is
+/// no background service there yet.
 pub fn manager() -> Result<Box<dyn Manager>, CliError> {
     let env_dir = std::env::var_os(SERVICE_DIR_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    let home = std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
+    let home = crate::platform::home_dir();
     let xdg_config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
@@ -140,6 +149,8 @@ fn manager_for(
     xdg_config: Option<&Path>,
 ) -> Result<Box<dyn Manager>, CliError> {
     match os {
+        // macOS's manager; off Unix nobody asks for it
+        #[cfg(unix)]
         "macos" => {
             let (dir, run_ctl) = match service_dir {
                 Some(dir) => (dir, false),
@@ -172,6 +183,7 @@ fn manager_for(
             };
             Ok(Box::new(systemd::Systemd::new(dir, run_ctl)))
         }
+        "windows" => Err(CliError::usage(NO_WINDOWS_SERVICE_MSG)),
         _ => Err(CliError::usage(NO_MANAGER_MSG)),
     }
 }
@@ -187,9 +199,7 @@ pub fn label(root: &Path) -> String {
 /// on other platforms (Linux logs live in the systemd journal).
 pub(crate) fn log_dir() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|h| PathBuf::from(h).join("Library/Logs/Engramma"))
+        crate::platform::home_dir().map(|home| home.join("Library/Logs/Engramma"))
     } else {
         None
     }
@@ -693,9 +703,7 @@ pub fn cmd_status(cli: &crate::Cli) -> Result<(), CliError> {
 }
 
 pub(crate) fn home_default_root() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(|h| PathBuf::from(h).join(".engramma"))
+    crate::platform::home_dir().map(|home| home.join(".engramma"))
 }
 
 pub(crate) fn label_with_default(root: &Path, default_root: Option<&Path>) -> String {
@@ -721,9 +729,13 @@ pub(crate) fn canonical_or_abs(path: &Path) -> PathBuf {
         .unwrap_or_else(|| crate::connect::absolute(path))
 }
 
+/// The first four bytes of the SHA-256 of a path, as eight hex characters.
+/// Hashed are the bytes of the path as the system encodes it — on Unix the
+/// very ones `OsStrExt::as_bytes` gave before (`as_encoded_bytes` is that
+/// encoding there), so the name of a service already installed does not
+/// move; on Windows the WTF-8 bytes of the path.
 fn short_sha256(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-    let digest = ring::digest::digest(&ring::digest::SHA256, path.as_os_str().as_bytes());
+    let digest = ring::digest::digest(&ring::digest::SHA256, path.as_os_str().as_encoded_bytes());
     let b = digest.as_ref();
     format!("{:02x}{:02x}{:02x}{:02x}", b[0], b[1], b[2], b[3])
 }
@@ -792,8 +804,12 @@ pub(crate) struct Where {
 impl Where {
     /// Probe the current process environment once.
     pub(crate) fn probe() -> Self {
+        // Windows has no uid 0 to be: there the service is not offered at all
+        #[cfg(unix)]
         // SAFETY: `geteuid` has no preconditions and cannot fail.
         let is_root = unsafe { libc::geteuid() == 0 };
+        #[cfg(not(unix))]
+        let is_root = false;
         let in_ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty());
         let in_container =
             Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists();
@@ -1299,6 +1315,16 @@ mod tests {
             .expect(/* t */ "linux with systemd");
         assert!(lin.manages_processes());
 
+        // Windows: no background service yet, and ENGRAMMA_SERVICE_DIR does
+        // not lend one — its own words, and a usage error
+        for dir in [None, Some(dir.path().to_path_buf())] {
+            let err = manager_for("windows", dir, false, Some(&home), None)
+                .err()
+                .expect(/* t */ "windows has no service yet");
+            assert_eq!(err.code, 2, "usage error");
+            assert_eq!(err.message, NO_WINDOWS_SERVICE_MSG);
+        }
+
         // Unknown OS: same usage error
         let other = manager_for("freebsd", None, false, Some(&home), None)
             .err()
@@ -1393,6 +1419,23 @@ mod tests {
         assert!(!is_build_binary(Path::new(
             "/home/claudio/my-target/bin/engramma"
         )));
+    }
+
+    /// The suffix of a label is the SHA-256 of the path's own bytes — the
+    /// ones the services already installed were named by. The values are
+    /// the digest of those bytes, computed apart from this code.
+    #[test]
+    fn the_short_hash_is_of_the_path_bytes() {
+        assert_eq!(
+            short_sha256(Path::new("/home/claudio/.engramma")),
+            "6e326b81"
+        );
+        assert_eq!(
+            short_sha256(Path::new("/home/claudio/memorie/lavoro")),
+            "f0675a5c"
+        );
+        // a name outside ASCII: its bytes, not its characters
+        assert_eq!(short_sha256(Path::new("/tmp/à")), "5428ce48");
     }
 
     /// Write a live `serve.json` pointing at `listener`'s port and this process.

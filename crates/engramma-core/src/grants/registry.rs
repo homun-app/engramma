@@ -284,6 +284,7 @@ impl GrantRegistry {
         // gives its journal the database file's mode) — not only by the
         // opener that creates the tables, after its commit, where a kill or
         // a failed chmod left it loose for good
+        // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;

@@ -104,6 +104,7 @@ pub fn issue(root: &Path, label: &str, reg: &GrantRegistry) -> Result<PathBuf> {
     }
     let dir = directory(root);
     let mut builder = fs::DirBuilder::new();
+    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -122,6 +123,7 @@ pub fn issue(root: &Path, label: &str, reg: &GrantRegistry) -> Result<PathBuf> {
     let file = dir.join(&hash);
     let mut key = fs::OpenOptions::new();
     key.write(true).create_new(true);
+    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -237,6 +239,7 @@ impl Session {
         let path = directory(&self.root).join(format!("session-{instance}"));
         let mut options = fs::OpenOptions::new();
         options.create_new(true).write(true);
+        // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -279,6 +282,7 @@ pub fn observed(root: &Path, reg: &GrantRegistry) -> Vec<(Launch, bool)> {
         if !matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)) {
             continue;
         }
+        // WINDOWS-SESSION: a held lock forbids the read; stage 2 moves the lock off the data.
         let Ok((launch, tag)) = serde_json::from_reader::<_, (Launch, String)>((&file).take(65536))
         else {
             continue;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! v0.7.0.1: the machine `connect` looks at — `HOME`, the `PATH`, the
-//! terminal — read from the environment, so a proof can lend a fake one
-//! (`tests/common/connect_machine.rs`). Nothing here writes.
+//! v0.7.0.1: the machine `connect` looks at — the home ([`crate::platform::home_dir`]),
+//! the `PATH`, the terminal — read from the environment, so a proof can
+//! lend a fake one (`tests/common/connect_machine.rs`). Nothing here writes.
 
 use std::io::IsTerminal as _;
 use std::path::{Component, Path, PathBuf};
@@ -10,7 +10,9 @@ use std::path::{Component, Path, PathBuf};
 /// Where the clients live on this computer.
 #[derive(Clone, Debug)]
 pub struct Machine {
-    /// `$HOME`, when there is one: the folders of the clients hang from it.
+    /// The home, when there is one (`$HOME` on Unix, `%USERPROFILE%` on
+    /// Windows — [`crate::platform::home_dir`]): the folders of the
+    /// clients hang from it.
     pub home: Option<PathBuf>,
     /// `$XDG_CONFIG_HOME` or `~/.config`: where OpenCode, and VS Code on
     /// Linux, keep their configuration.
@@ -116,9 +118,7 @@ impl Machine {
 
     /// Reading permissions must not run WSL helpers or client programs.
     pub(super) fn local_files() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|h| !h.as_os_str().is_empty());
+        let home = crate::platform::home_dir();
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|c| c.is_absolute())
@@ -185,9 +185,20 @@ pub fn executable_in(path: &[PathBuf], name: &str) -> Option<PathBuf> {
         .find(|p| is_executable(p))
 }
 
+/// Whether a path is a program one can run. On Unix: a file with a run
+/// bit. On Windows every file counts — what makes one runnable there is
+/// its extension and its access list, and the search for `<name>.exe` and
+/// `<name>.cmd` is not here yet.
 fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        p.is_file()
+    }
 }
 
 /// Is stdin a terminal? Only then does connect ask; without one it prints

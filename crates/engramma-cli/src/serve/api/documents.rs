@@ -1762,6 +1762,6 @@ async fn document_folder(
     #[cfg(not(unix))]
     {
         let _ = (state, the_cell, body);
-        Err(ApiError::bad_request("unsupported".into()))
+        Err(ApiError::bad_request("unsupported".to_string()))
     }
 }

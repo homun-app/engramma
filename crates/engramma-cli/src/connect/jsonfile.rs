@@ -323,11 +323,21 @@ pub(crate) fn real_target(path: &Path) -> io::Result<PathBuf> {
         .join(cur.file_name().ok_or_else(|| io::Error::other("no name"))?))
 }
 
+/// The permissions of `path` when it is there: the file that replaces it
+/// keeps them. On Windows there are none to read this way.
 pub(crate) fn mode_of(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path)
-        .ok()
-        .map(|m| m.permissions().mode() & 0o777)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path)
+            .ok()
+            .map(|m| m.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 /// A file written whole: created, filled, flushed to the disk, with the
@@ -335,15 +345,21 @@ pub(crate) fn mode_of(path: &Path) -> Option<u32> {
 /// Also the write of the root's own files (v0.7.0.1: the cache of the
 /// update check, with a mode of its own).
 pub(crate) fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode.unwrap_or(0o644))
-        .open(tmp)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(mode.unwrap_or(0o644));
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut file = options.open(tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
+    #[cfg(unix)]
     if let Some(mode) = mode {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(tmp, std::fs::Permissions::from_mode(mode))?;
@@ -352,8 +368,13 @@ pub(crate) fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Re
 }
 
 /// What a rename leaves for the folder to remember: said when it cannot.
+/// On Windows a folder is not opened as a file — nothing is asked of it
+/// there, and the rename stays what it was.
 pub(crate) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
     let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 #[cfg(test)]

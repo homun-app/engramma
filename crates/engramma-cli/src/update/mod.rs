@@ -40,7 +40,6 @@ pub mod releases;
 pub mod uninstall;
 
 use std::io::IsTerminal as _;
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -248,11 +247,12 @@ impl Notice {
 
 /// Leave a check behind: `engramma self update --check` — the same check,
 /// on the same root — in a process of its own, heard by nobody, in a group
-/// of its own. It outlives the command that left it and ends by itself
-/// within [`TIMEOUT`], writing the file; so a network that hangs makes no
-/// command slow, and a slow one does not lose the check. `false` when it
-/// could not be started: nothing is asked then, and the attempt on record
-/// holds for the hour as any other would.
+/// of its own (on Windows: a group of its own too, and no window). It
+/// outlives the command that left it and ends by itself within
+/// [`TIMEOUT`], writing the file; so a network that hangs makes no command
+/// slow, and a slow one does not lose the check. `false` when it could not
+/// be started: nothing is asked then, and the attempt on record holds for
+/// the hour as any other would.
 fn leave_a_check_behind(root: &Path) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
@@ -263,8 +263,20 @@ fn leave_a_check_behind(root: &Path) -> bool {
         .env("ENGRAMMA_ROOT", root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
+        .stderr(Stdio::null());
+    // a group of its own: a Ctrl-C meant for the command that left it
+    // does not reach the check
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    }
     match command.spawn() {
         Ok(mut child) => {
             // a thread of the command waits for it, so a command that lives

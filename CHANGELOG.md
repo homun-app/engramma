@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A real failure of the sync lock file, such as a lock the filesystem
+  refuses, is no longer reported as `SYNC_BUSY`: only a lock held by
+  another service on the same root is "busy".
 - An interrupted permission write, for example a process killed while
   saving grants, no longer leaves `preflight` and `Engine.open` answering
   `ARCHIVE_BLOCKED` for good: SQLite undoes that write during preflight.
