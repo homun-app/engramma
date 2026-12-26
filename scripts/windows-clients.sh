@@ -70,12 +70,22 @@ for (const id of ids) {
 JS
 
 echo "--- Claude Code starts Engramma from it"
-(cd "$work" && claude mcp list) >"$work/list.out" 2>&1 || {
+# it starts nothing in a folder nobody trusted: an empty one is trusted here,
+# in the profile of the runner, the way its guide gives for no dialog
+mkdir "$work/project"
+node - "$profile/.claude.json" "$(cygpath -m "$work/project")" <<'JS'
+const fs = require("fs");
+const [, , file, folder] = process.argv;
+const said = JSON.parse(fs.readFileSync(file, "utf8"));
+said.projects = { ...said.projects, [folder]: { hasTrustDialogAccepted: true } };
+fs.writeFileSync(file, JSON.stringify(said, null, 2));
+JS
+(cd "$work/project" && claude mcp list) >"$work/list.out" 2>&1 || {
 	cat "$work/list.out" >&2
 	fail "claude mcp list"
 }
 cat "$work/list.out"
-grep -E '^engramma:.*[^a-z]Connected *$' "$work/list.out" || fail "Claude Code did not reach Engramma"
+tr -d '\r' <"$work/list.out" | grep -E '^engramma:.*[^a-z]Connected *$' || fail "Claude Code did not reach Engramma"
 
 echo "--- the hooks run as they are written, with no shell"
 node - "$profile/.claude/settings.json" <<'JS'
