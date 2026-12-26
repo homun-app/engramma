@@ -73,9 +73,12 @@ echo "--- Claude Code starts Engramma from it"
 # it starts nothing in a folder nobody trusted: an empty one is trusted here,
 # in the profile of the runner, the way its guide gives for no dialog
 mkdir "$work/project"
-node - "$profile/.claude.json" "$(cygpath -m "$work/project")" <<'JS'
+node - "$profile/.claude.json" "$(cygpath -w "$work/project")" <<'JS'
 const fs = require("fs");
-const [, , file, folder] = process.argv;
+const [, , file, short] = process.argv;
+// by its long name: the runner's temporary folder comes as RUNNER~1
+const folder = fs.realpathSync.native(short).replaceAll("\\", "/");
+console.log("trusted for this run:", folder);
 const said = JSON.parse(fs.readFileSync(file, "utf8"));
 said.projects = { ...said.projects, [folder]: { hasTrustDialogAccepted: true } };
 fs.writeFileSync(file, JSON.stringify(said, null, 2));
