@@ -48,8 +48,18 @@ jobs:
       - run: cargo build -p engramma-cli --bin engramma --locked
       - run: scripts/windows-smoke.sh target/debug/engramma.exe
 
+  # the three long property suites of the core apart, so an answer on the
+  # rest does not wait for them
   tests:
-    name: library tests
+    name: library tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: rest
+          - part: convergence
+          - part: grants_props
+          - part: props
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -57,4 +67,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test -p engramma-core -p engramma-embed -p engramma-mcp -p engramma-sync --locked --no-fail-fast
+      - name: the long suite
+        if: matrix.part != 'rest'
+        run: cargo test -p engramma-core --locked --test ${{ matrix.part }}
+      - name: every other suite
+        if: matrix.part == 'rest'
+        run: |
+          suites=()
+          for file in crates/engramma-core/tests/*.rs; do
+            name=$(basename "$file" .rs)
+            case "$name" in convergence | grants_props | props) ;; *) suites+=(--test "$name") ;; esac
+          done
+          code=0
+          cargo test -p engramma-core --locked --no-fail-fast --lib "${suites[@]}" || code=1
+          cargo test -p engramma-embed -p engramma-mcp -p engramma-sync --locked --no-fail-fast || code=1
+          exit $code

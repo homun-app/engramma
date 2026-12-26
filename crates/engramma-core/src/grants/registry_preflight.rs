@@ -16,18 +16,35 @@ fn metadata(p: &Path) -> Result<Option<std::fs::Metadata>, GrantsError> {
     }
 }
 
+fn uri_escaped(path: &str) -> String {
+    path.replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23")
+}
+
+/// A canonical Windows path as the path of a `file:` URI: `/C:/…` for a
+/// drive, `////server/share/…` for a share (an empty authority, then the
+/// two slashes of the share). The `\\?\` that `canonicalize` puts in front
+/// goes BEFORE the escape: its question mark is not the file's.
+fn windows_uri_path(path: &str) -> String {
+    let (head, rest) = if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        ("////", share)
+    } else {
+        ("/", path.strip_prefix(r"\\?\").unwrap_or(path))
+    };
+    format!("{head}{}", uri_escaped(&rest.replace('\\', "/")))
+}
+
 fn immutable(path: &Path) -> Result<Connection, GrantsError> {
     // SQLite immutable mode cannot create sidecars. Use an absolute,
     // escaped URI so a filename cannot inject query parameters.
     let absolute = path.canonicalize().map_err(|_| blocked())?;
-    let name = absolute
-        .to_str()
-        .ok_or_else(blocked)?
-        .replace('%', "%25")
-        .replace('?', "%3F")
-        .replace('#', "%23");
-    #[cfg(windows)]
-    let name = format!("/{}", name.trim_start_matches(r"\\?\").replace('\\', "/"));
+    let name = absolute.to_str().ok_or_else(blocked)?;
+    let name = if cfg!(windows) {
+        windows_uri_path(name)
+    } else {
+        uri_escaped(name)
+    };
     Connection::open_with_flags(
         format!("file:{name}?immutable=1"),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
@@ -250,5 +267,21 @@ impl GrantRegistry {
             .map_err(|_| blocked())?;
         let version = version(&conn)?;
         Ok(RegistryWatch { conn, version })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Seen on a Windows runner: the `?` of the long form was escaped
+    /// first, so the prefix never went and every archive read as blocked.
+    #[test]
+    fn a_windows_path_becomes_a_uri_sqlite_opens() {
+        let uri = windows_uri_path;
+        assert_eq!(uri(r"\\?\C:\memory\grants.db"), "/C:/memory/grants.db");
+        assert_eq!(uri(r"C:\memory\grants.db"), "/C:/memory/grants.db");
+        assert_eq!(uri(r"\\?\UNC\nas\you\grants.db"), "////nas/you/grants.db");
+        assert_eq!(uri(r"\\?\C:\50% #1\g.db"), "/C:/50%25 %231/g.db");
     }
 }

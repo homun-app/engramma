@@ -48,6 +48,33 @@ fn windows_home(profile: Option<&OsStr>, absolute: impl Fn(&Path) -> bool) -> Op
     unix_home(profile).filter(|home| absolute(home))
 }
 
+/// The real path of a file, written as other programs take it. On Windows
+/// `canonicalize` answers in the long form (`\\?\C:\…`), which many programs
+/// a client starts its servers with (`cmd.exe` first) refuse: it is given
+/// back in the everyday form when that names the very same file. Elsewhere
+/// it is `canonicalize`, unchanged.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    if cfg!(windows) {
+        let same = |plain: &Path| std::fs::canonicalize(plain).is_ok_and(|again| again == real);
+        if let Some(plain) = real.to_str().and_then(everyday).filter(|plain| same(plain)) {
+            return Ok(plain);
+        }
+    }
+    Ok(real)
+}
+
+/// The everyday form of a long Windows path: of a drive, or of a share.
+fn everyday(long: &str) -> Option<PathBuf> {
+    let rest = long.strip_prefix(r"\\?\")?;
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(PathBuf::from(format!(r"\\{share}")));
+    }
+    let bytes = rest.as_bytes();
+    (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == br":\")
+        .then(|| PathBuf::from(rest))
+}
+
 /// Inside WSL: the distribution, when WSL names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wsl {
@@ -280,6 +307,22 @@ none /mnt/c/memories/claudio/linux\\040disk ext4 rw 0 0
         assert_eq!(unescape("/mnt/a\\040b\\011c"), "/mnt/a b\tc");
         assert_eq!(unescape("/plain"), "/plain");
         assert_eq!(unescape("/odd\\9"), "/odd\\9");
+    }
+
+    #[test]
+    fn a_long_windows_path_has_an_everyday_form() {
+        let plain = |long: &str| everyday(long).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(
+            plain(r"\\?\C:\Users\you\engramma.exe").as_deref(),
+            Some(r"C:\Users\you\engramma.exe")
+        );
+        assert_eq!(
+            plain(r"\\?\UNC\nas\tools\engramma.exe").as_deref(),
+            Some(r"\\nas\tools\engramma.exe")
+        );
+        assert_eq!(plain(r"\\?\Volume{b75e2c83}\engramma.exe"), None);
+        assert_eq!(plain(r"C:\Users\you"), None, "already everyday");
+        assert_eq!(plain("/usr/local/bin/engramma"), None);
     }
 
     // The home is a pure function of what the environment holds: nothing

@@ -201,7 +201,7 @@ impl Wanted {
     ) -> Result<Self, CliError> {
         let exe = std::env::current_exe()
             .map_err(|e| CliError::internal(format!("where the binary is: {e}")))?;
-        let bin = std::fs::canonicalize(&exe)
+        let bin = crate::platform::real_path(&exe)
             .map_err(|e| CliError::internal(format!("{}: {e}", exe.display())))?;
         let mut head = vec!["mcp".to_string()];
         if cli.root.is_some() || std::env::var_os("ENGRAMMA_ROOT").is_some() {

@@ -210,7 +210,7 @@ fn properties_inventory() {
             .strip_prefix(root)
             .expect(/* test-only */ "sources live under the workspace root")
             .to_string_lossy()
-            .into_owned();
+            .replace(std::path::MAIN_SEPARATOR, "/");
         let text = std::fs::read_to_string(&file).unwrap_or_else(|e| {
             panic!("lettura di {rel} fallita: {e}");
         });

@@ -117,7 +117,8 @@ pub fn put_blob(root: &Path, bytes_from: &Path) -> Result<BlobRef, BlobError> {
     set_blob_readonly(tmp.as_file())?;
 
     match tmp.persist_noclobber(&dest) {
-        Ok(_) => {
+        Ok(kept) => {
+            keep_readonly(&kept)?;
             sync_dir(&blobs_dir);
             Ok(BlobRef { hash, size })
         }
@@ -136,9 +137,11 @@ pub fn put_blob(root: &Path, bytes_from: &Path) -> Result<BlobRef, BlobError> {
             if fs::metadata(&dest).is_ok() {
                 return Ok(BlobRef { hash, size });
             }
-            e.file
+            let kept = e
+                .file
                 .persist(&dest)
                 .map_err(|pe| BlobError::Io(pe.error))?;
+            keep_readonly(&kept)?;
             sync_dir(&blobs_dir);
             Ok(BlobRef { hash, size })
         }
@@ -243,6 +246,16 @@ fn set_blob_readonly(file: &File) -> io::Result<()> {
         perms.set_readonly(true);
         file.set_permissions(perms)
     }
+}
+
+/// On Windows `tempfile` clears every attribute of a file as it gives it
+/// its name, the read-only one too: it is set again. On Unix the mode
+/// travels with the file, and nothing is done.
+fn keep_readonly(kept: &File) -> io::Result<()> {
+    if cfg!(windows) {
+        set_blob_readonly(kept)?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::permissions_set_readonly_false)]

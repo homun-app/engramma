@@ -115,6 +115,9 @@ if [ -n "$windows" ]; then
 	"$bin" connect --yes --client cursor --cells default >"$work/connect.out" 2>&1 || true
 	cat "$work/connect.out"
 	grep -q "on Windows yet" "$work/connect.out" || fail "connect did not refuse"
+	if grep -qF '\\?\' "$work/connect.out"; then
+		fail "the entry to paste names the binary in a form other programs refuse"
+	fi
 	cmp "$work/cursor.before" "$profile/.cursor/mcp.json" || fail "connect wrote the client's file"
 	[ "$(find "$profile/.cursor" -type f | wc -l)" -eq 1 ] || fail "connect left a file beside the client's"
 fi
