@@ -191,6 +191,12 @@ mod windows {
         assert!(Folder::open(&junction).is_err());
         let above = Folder::open(dir.path()).expect("the folder");
         denied(&above, "junction");
+        // a file that is a link is refused for being one, even to a file of
+        // the same folder
+        fs::write(dir.path().join("a.txt"), "x").expect("file");
+        link(&dir.path().join("a.txt"), &dir.path().join("link.txt"));
+        assert!(above.file("a.txt").is_ok());
+        denied(&above, "link.txt");
     }
 
     #[test]
