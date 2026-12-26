@@ -304,7 +304,7 @@ un’etichetta. Due bot che condividono la stessa identità condividono i diritt
 
 Su stdio, `memory_search` senza `cell` cerca fra tutte le celle esposte e leggibili. Con più celle di note la ricerca unificata usa il testo locale. Per aprire il risultato, passa a `memory_get` sia la cella sia l’ID completo. I criteri di selezione del dettaglio e del trasporto HTTP restano quelli precedenti.
 
-Il profilo sperimentale di importazione richiede un archivio di prova isolato su Unix, un assistente già registrato con `read` e `importpdf` sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. La sola concessione `write` non abilita più questo profilo. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico macOS [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo con rete negata.
+Il profilo sperimentale di importazione richiede un archivio di prova isolato, un assistente già registrato con `read` e `importpdf` sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. La sola concessione `write` non abilita più questo profilo. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo; gira su macOS (con rete negata), Linux e Windows.
 
 Esempio per il proprietario nell'archivio isolato, con `ROOT` e `CONSEGNE` impostati su cartelle distinte. Il primo comando autorizza fino a revoca l'indicizzazione senza altre richieste di conferma. Non concede lettura o scrittura.
 
@@ -321,7 +321,7 @@ Solo questo secondo profilo espone `memory_import`. Non combina import con `--wr
 {"cell":"fatture","input":{"kind":"local_file","source_id":"consegne","relative_path":"marzo.pdf"},"request_id":"r1"}
 ```
 
-Per riprovare la stessa richiesta riusa l'identificatore. Per rileggere il file usa un nuovo identificatore. La ricevuta distingue `stored`, `already_present` e `origin_added`. Il campo `text` può indicare testo assente o parziale. Un solo file alla volta, massimo 20 MiB o il limite inferiore del lettore. Percorsi assoluti, sottocartelle, link, nomi nascosti e file speciali sono esclusi.
+Per riprovare la stessa richiesta riusa l'identificatore. Per rileggere il file usa un nuovo identificatore. La ricevuta distingue `stored`, `already_present` e `origin_added`. Il campo `text` può indicare testo assente o parziale. Un solo file alla volta, massimo 20 MiB o il limite inferiore del lettore. Percorsi assoluti, sottocartelle, link, nomi nascosti e file speciali sono esclusi. Il permesso vale per quella cartella, non per il suo percorso: se viene sostituita con un’altra, l’importazione si ferma. Su Windows sono esclusi anche i file con l’attributo nascosto o di sistema e il nome va scritto com’è, maiuscole comprese. Un file che un altro programma tiene aperto in scrittura risponde `busy`: chiudilo e riprova.
 
 ```sh
 engramma --root "$ROOT" local-source origins fatture
@@ -364,7 +364,7 @@ e la richiesta `memory_import` restano quelli descritti sopra.
 
 
 Nella sezione Documenti scegli una cella documentale esistente e **Aggiungi cartella**.
-Su macOS puoi usare il selettore locale. Su Unix puoi inserire un percorso assoluto.
+Su macOS puoi usare il selettore locale. Su Linux e Windows inserisci il percorso assoluto; su Windows va bene anche quello di **Copia come percorso**, con le virgolette.
 Verifica la lista prima di importare. Fino a 1.000 file diretti, ciascuno entro 20 MiB.
 Una sottocartella o un link resta escluso. Una singola importazione non salva il
 permesso di riaprire la cartella. Con **Consenti sempre fino a revoca** puoi premere

@@ -204,7 +204,7 @@
   {:else}
     <p>{t('documents.cell')} · <strong>{cell}</strong></p>
     <label class="field">{t('folders.path')}
-      <input bind:value={directory} disabled={busy} oninput={()=>preview=undefined} placeholder="/Users/…/Acquisti" />
+      <input bind:value={directory} disabled={busy} oninput={()=>preview=undefined} placeholder={navigator.userAgent.includes('Windows')?'C:\\Users\\…\\Acquisti':'/Users/…/Acquisti'} />
     </label>
     {#if picker}<button class="button-quiet" disabled={busy} onclick={()=>run('choose')}>{t('folders.choose')}</button>{/if}
     <label class="field">{t('folders.formats')}

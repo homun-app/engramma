@@ -6,12 +6,12 @@
 mod alloc;
 mod connect;
 mod contained;
+mod delivery;
 mod docs;
 mod embedding;
 mod folders;
 mod grantscli;
 mod hook;
-#[cfg(unix)]
 mod local_source;
 mod mailboxcli;
 mod output;
@@ -580,7 +580,6 @@ enum Command {
         action: OauthAction,
     },
     /// Manage local document import permissions and inspect origins (owner only)
-    #[cfg(unix)]
     LocalSource {
         #[command(subcommand)]
         action: local_source::Action,
@@ -2669,7 +2668,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         },
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
-        #[cfg(unix)]
         Command::LocalSource { action } => local_source::manage(&root(cli), action),
         Command::Mcp {
             agent_key,
@@ -2745,7 +2743,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             let writable: Vec<String> = write.clone();
             let options = engramma_mcp::LocalOptions {
                 direct: *direct,
-                #[cfg(unix)]
                 folder_lookup: Some(local_source::folder_lookup(root(cli))),
                 ..Default::default()
             };
@@ -2760,15 +2757,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 )
                 .map_err(|e| CliError::internal(e.to_string()));
             }
-            // the import from a folder is Unix's alone; elsewhere the flag
-            // is refused before anything is opened
-            #[cfg(unix)]
             if let Some(id) = import_source {
                 return local_source::run(root(cli), id, &names, actor.as_deref(), key);
-            }
-            #[cfg(not(unix))]
-            if import_source.is_some() {
-                return Err(CliError::usage("local import unsupported"));
             }
             engramma_mcp::run_local(root(cli), &names, &writable, actor.as_deref(), key, options)
                 .map_err(|e| CliError::internal(format!("mcp: {e}")))

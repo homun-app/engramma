@@ -118,7 +118,10 @@ fn scan(root: &Path, locked: Option<&Inventory>) -> Result<Inventory, CliError> 
                 dirs.push(path);
             } else if meta.is_file() {
                 #[cfg(unix)]
-                if meta.nlink() != 1 {
+                let links = meta.nlink();
+                #[cfg(windows)]
+                let links = crate::delivery::facts(&fs::File::open(&path)?)?.links;
+                if links != 1 {
                     return Err(CliError::usage("hard links cannot be migrated"));
                 }
                 let empty_pair = matches!(
@@ -335,18 +338,16 @@ pub(super) fn migrate(
     if apply {
         let copy = stage(&bak)?;
         let new = stage(&dest)?;
-        #[cfg(unix)]
-        {
-            let same = copy.path().metadata()?.dev() == new.path().metadata()?.dev();
-            let needed = u128::from(bytes);
-            let capacity = |root: &Path, size| {
-                crate::local_source::check_capacity(root, size)
-                    .map_err(|e| CliError::usage(format!("migration capacity check failed: {e}")))
-            };
-            capacity(copy.path(), if same { 2 * needed } else { needed })?;
-            if !same {
-                capacity(new.path(), needed)?;
-            }
+        let volume = |root: &Path| crate::delivery::Folder::open(root).map(|f| f.identity());
+        let same = volume(copy.path())?.same_volume(&volume(new.path())?);
+        let needed = u128::from(bytes);
+        let capacity = |root: &Path, size| {
+            crate::local_source::check_capacity(root, size)
+                .map_err(|e| CliError::usage(format!("migration capacity check failed: {e}")))
+        };
+        capacity(copy.path(), if same { 2 * needed } else { needed })?;
+        if !same {
+            capacity(new.path(), needed)?;
         }
         backup(&src, copy.path(), &files)?;
         let review = super::restore(copy.path(), PREFIX, new.path(), &cells)?;

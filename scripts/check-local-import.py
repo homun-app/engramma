@@ -1,20 +1,28 @@
-"""Prova di due client MCP stdio sintetici su macOS. Nessun servizio esterno."""
+"""Prova di due client MCP stdio sintetici e dell'app locale. Nessun servizio
+esterno. Su macOS la rete e' negata (resta il loopback della prova dell'app);
+gira anche su Linux e su Windows, senza quel divieto."""
 
 import hashlib
 import json
 import os
 import signal
 import sqlite3
+import stat
 import subprocess as sp
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
 binary = Path(sys.argv[1]).resolve(strict=True)
-cmd = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", str(binary)]
+windows = sys.platform == "win32"
+cmd = [str(binary)]
+if sys.platform == "darwin":
+    cmd = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", *cmd]
 
 
 @contextmanager
@@ -28,6 +36,15 @@ def archive():
             "PATH": "/usr/bin:/bin",
             "ENGRAMMA_NO_UPDATE_CHECK": "1",
         }
+        if windows:
+            env = {
+                "USERPROFILE": str(home),
+                "TEMP": str(home),
+                "TMP": str(home),
+                "SYSTEMROOT": os.environ["SYSTEMROOT"],
+                "PATH": os.environ["PATH"],
+                "ENGRAMMA_NO_UPDATE_CHECK": "1",
+            }
         cli("init")
         cli("cell", "create", "docs", "--documents")
         yield
@@ -39,14 +56,19 @@ def cli(*args, body=""):
         cwd=home,
         env=env,
         input=body,
-        text=True,
-        timeout=10,
+        encoding="utf-8",
+        timeout=60 if windows else 10,
     )
+
+
+def leaks(text):
+    """The path of the archive, plain or as JSON writes it."""
+    return str(home) in text or json.dumps(str(home))[1:-1] in text
 
 
 @contextmanager
 def client(args):
-    with tempfile.TemporaryFile("w+t") as log, Client(args, log) as session:
+    with tempfile.TemporaryFile("w+t", encoding="utf-8") as log, Client(args, log) as session:
         yield session
 
 
@@ -60,7 +82,7 @@ class Client:
             stdin=-1,
             stdout=-1,
             stderr=self.log,
-            text=True,
+            encoding="utf-8",
         )
         self.n = 0
         self.rpc(
@@ -86,7 +108,7 @@ class Client:
                 s = self.p.stdout.readline()
                 if not s:
                     raise EOFError("stdio closed")
-                assert "Segreto499" not in s and str(home) not in s
+                assert "Segreto499" not in s and not leaks(s)
                 r = json.loads(s)
                 if r.get("id") == self.n:
                     return r.get("result", r)
@@ -101,19 +123,19 @@ class Client:
     def close(self):
         self.p.stdin.close()
         try:
-            self.p.wait(4)
+            self.p.wait(30 if windows else 4)
         finally:
             if self.p.poll() is None:
                 self.p.kill()
                 self.p.wait()
             self.log.seek(0)
             log = self.log.read()
+            assert not leaks(log)
             assert all(
                 x not in log
                 for x in [
                     "Segreto499",
                     "Larice",
-                    str(home),
                     "Consegne",
                     "marzo.pdf",
                     "copia.pdf",
@@ -201,7 +223,7 @@ with archive():
             request_id=request,
             **extra,
         )
-        assert str(home) not in str(r)
+        assert not leaks(r if isinstance(r, str) else str(r))
         return r if isinstance(r, dict) else json.loads(r)
 
     def hits(b):
@@ -247,7 +269,8 @@ with archive():
             "importpdf",
         )
         (folder / "link.pdf").symlink_to(first)
-        os.mkfifo(folder / "pipe.pdf")
+        if not windows:
+            os.mkfifo(folder / "pipe.pdf")
         os.link(second, folder / "hard.pdf")
         for path in (
             "../marzo.pdf",
@@ -338,60 +361,61 @@ with archive():
         print(cell, cli("--cell", cell, "verify").strip())
 
 # Freeze only our synthetic sender while its private copy is incomplete.
-
-with archive():
-    cli("cell", "create", "fatture", "--documents")
-    folder = home / "Consegne"
-    folder.mkdir()
-    with client(args("mittente", "fatture")):
-        pass
-    cli(
-        "grants",
-        "concede",
-        "--tool",
-        "mittente",
-        "--on",
-        "fatture",
-        "--actions",
-        "importpdf",
-    )
-    cli(
-        "local-source",
-        "allow",
-        "consegne",
-        "mittente",
-        "fatture",
-        str(folder),
-        "--approve-indexing",
-    )
-    large = folder / "marzo.pdf"
-    large.write_bytes(pdf + b" " * (18 * 1024 * 1024))
-    sender = args("mittente", "fatture") + ["--import-source", "consegne"]
-    with client(sender) as a, ThreadPoolExecutor(1) as pool:
-        future = pool.submit(send, a)
-        start = time.monotonic()
-        while not future.done() and time.monotonic() - start < 5:
-            files = list((home / "db").glob(".tmp*"))
-            if files and files[0].stat().st_size > 0:
-                a.p.send_signal(signal.SIGSTOP)
-                try:
-                    time.sleep(0.02)
-                    size = files[0].stat().st_size
-                    assert 0 < size < large.stat().st_size, size
-                    print("revoca durante copia", size)
-                    cli("local-source", "revoke", "consegne")
-                finally:
-                    a.p.send_signal(signal.SIGCONT)
-                break
-        else:
-            raise AssertionError("no snapshot")
-        outcome = future.result(timeout=10)
-        print(outcome)
-        assert "access_denied" in str(outcome)
-        assert not a.found("Larice")
-    assert not list((home / "db/blobs").glob("*"))
-    assert not list((home / "db").glob(".tmp*"))
-    assert json.loads(cli("local-source", "origins", "fatture")) == []
+# Windows has no signal that freezes a process.
+for _ in range(0 if windows else 1):
+  with archive():
+      cli("cell", "create", "fatture", "--documents")
+      folder = home / "Consegne"
+      folder.mkdir()
+      with client(args("mittente", "fatture")):
+          pass
+      cli(
+          "grants",
+          "concede",
+          "--tool",
+          "mittente",
+          "--on",
+          "fatture",
+          "--actions",
+          "importpdf",
+      )
+      cli(
+          "local-source",
+          "allow",
+          "consegne",
+          "mittente",
+          "fatture",
+          str(folder),
+          "--approve-indexing",
+      )
+      large = folder / "marzo.pdf"
+      large.write_bytes(pdf + b" " * (18 * 1024 * 1024))
+      sender = args("mittente", "fatture") + ["--import-source", "consegne"]
+      with client(sender) as a, ThreadPoolExecutor(1) as pool:
+          future = pool.submit(send, a)
+          start = time.monotonic()
+          while not future.done() and time.monotonic() - start < 5:
+              files = list((home / "db").glob(".tmp*"))
+              if files and files[0].stat().st_size > 0:
+                  a.p.send_signal(signal.SIGSTOP)
+                  try:
+                      time.sleep(0.02)
+                      size = files[0].stat().st_size
+                      assert 0 < size < large.stat().st_size, size
+                      print("revoca durante copia", size)
+                      cli("local-source", "revoke", "consegne")
+                  finally:
+                      a.p.send_signal(signal.SIGCONT)
+                  break
+          else:
+              raise AssertionError("no snapshot")
+          outcome = future.result(timeout=10)
+          print(outcome)
+          assert "access_denied" in str(outcome)
+          assert not a.found("Larice")
+      assert not list((home / "db/blobs").glob("*"))
+      assert not list((home / "db").glob(".tmp*"))
+      assert json.loads(cli("local-source", "origins", "fatture")) == []
 
 # A receipt must not make an unavailable or forgotten original reappear.
 with archive():
@@ -436,6 +460,7 @@ with archive():
     with client(sender) as a:
         receipt = send(a)
         (blob,) = (home / "db/blobs").iterdir()
+        blob.chmod(stat.S_IWRITE | stat.S_IREAD)
         blob.unlink()
         assert "original_missing" in str(send(a))
         assert send(a, request="fresh")["status"] == "already_present"
@@ -641,3 +666,127 @@ with archive():
         assert "error" in upload(writer, "Piano.md")
         assert writer.found("Libeccio")
     print("PASS importdocs, PDF-only source/profile, replay, revocation")
+
+
+# What the source remembers is WHICH folder it is, not where it was.
+with archive():
+    folder = home / "Consegne"
+    folder.mkdir()
+    (folder / "marzo.pdf").write_bytes(pdf)
+    sender = args("mittente", "docs") + ["--import-source", "consegne"]
+    cli("grants", "concede", "--tool", "mittente", "--on", "docs", "--actions", "importpdf")
+    cli("local-source", "allow", "consegne", "mittente", "docs", str(folder), "--approve-indexing")
+
+    def take(writer, name="marzo.pdf", request="r1"):
+        return str(writer.call(
+            "import", cell="docs", request_id=request,
+            input={"kind": "local_file", "source_id": "consegne", "relative_path": name},
+        ))
+
+    with client(sender) as writer:
+        folder.rename(home / "Spostata")
+        folder.mkdir()
+        (folder / "marzo.pdf").write_bytes(pdf)
+        assert "access_denied" in take(writer)
+        (folder / "marzo.pdf").unlink()
+        folder.rmdir()
+        folder.symlink_to(home / "Spostata", target_is_directory=True)
+        assert "access_denied" in take(writer)
+        folder.rmdir() if windows else folder.unlink()
+        if windows:
+            sp.check_call(["cmd.exe", "/c", "mklink", "/J", str(folder), str(home / "Spostata")])
+            assert "access_denied" in take(writer)
+            folder.rmdir()
+        (home / "Spostata").rename(folder)
+        if windows:
+            with open(folder / "marzo.pdf", "ab"):
+                assert "busy" in take(writer)
+        assert "stored" in take(writer)
+    cli("local-source", "revoke", "consegne")
+    cli("local-source", "allow", "consegne", "mittente", "docs", str(folder), "--approve-indexing", "--once", "aprile.pdf")
+    (folder / "aprile.pdf").write_bytes(pdf + b"\n% april\n")
+    with client(sender) as writer:
+        assert "access_denied" in take(writer, request="other")
+        receipt = take(writer, "aprile.pdf", "once")
+        assert "stored" in receipt and take(writer, "aprile.pdf", "once") == receipt
+        assert "access_denied" in take(writer, "aprile.pdf", "twice")
+    print("PASS cartella scambiata, collegamento, uso singolo")
+
+
+# The person's own folder, from the app: the list, one import, the link,
+# what changed since, and the end of it.
+with archive():
+    folder = home / "Perché così"
+    folder.mkdir()
+    (folder / "marzo.pdf").write_bytes(pdf)
+    (folder / "note.txt").write_text("Brezza", encoding="utf-8")
+    (folder / "altro.exe").write_bytes(b"no")
+    (folder / "dentro.pdf").mkdir()
+    os.link(folder / "note.txt", home / "note-bis.txt")
+    (folder / "libero.txt").write_text("Libeccio", encoding="utf-8")
+    server = sp.Popen(
+        [str(binary), "--root", str(home / "db"), "serve"],
+        cwd=home, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL, encoding="utf-8",
+    )
+    try:
+        for line in server.stdout:
+            if "/enter?token=" in line:
+                entry = next(word for word in line.split() if "/enter?token=" in word)
+                break
+        else:
+            raise AssertionError("no way in")
+        base = entry.split("/enter")[0]
+
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_):
+                return None
+
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Stay)
+        try:
+            opener.open(entry, timeout=30)
+            raise AssertionError("no session")
+        except urllib.error.HTTPError as e:
+            assert e.code == 303, e.code
+            cookie = e.headers["Set-Cookie"].split(";")[0]
+
+        def api(path, body=None, **headers):
+            request = urllib.request.Request(
+                base + "/api/v1" + path,
+                None if body is None else json.dumps(body).encode(),
+                {"Cookie": cookie, "Origin": base, "Content-Type": "application/json", **headers},
+            )
+            try:
+                with opener.open(request, timeout=60) as answer:
+                    return json.loads(answer.read())
+            except urllib.error.HTTPError as e:
+                return {"refused": e.code, "body": e.read().decode()}
+
+        csrf = {"X-Engramma-CSRF": api("/session")["csrf"]}
+
+        def do(action, **body):
+            return api("/cells/docs/documents/folders", {"action": action, **body}, **csrf)
+
+        typed = '"' + str(folder) + '"' if windows else str(folder)
+        for wrong in (str(home / "db"), str(home), str(home / "manca"), "relativa", str(folder / "marzo.pdf")):
+            assert do("preview", directory=wrong)["refused"] == 400, wrong
+        seen = do("preview", directory=typed)
+        assert seen["files"] == ["marzo.pdf"] and seen["skipped"] == 4, seen
+        seen = do("preview", directory=typed, all_formats=True)
+        assert seen["files"] == ["libero.txt", "marzo.pdf"], seen
+        assert do("link", directory=typed, all_formats=True, preview="0" * 64)["refused"] == 400
+        done = do("link", directory=typed, all_formats=True, preview=seen["preview"])
+        assert done["stored"] == 2 and not done["errors"], done
+        (link,) = api("/cells/docs/documents")["folders"]
+        assert Path(link["directory"]).samefile(folder) and not link["directory"].startswith("\\\\?"), link
+        (folder / "libero.txt").write_text("Libeccio forte", encoding="utf-8")
+        (folder / "marzo.pdf").unlink()
+        again = do("refresh", source=link["source"], preview=link["generation"])
+        assert again["stored"] == 1 and again["missing"] == ["marzo.pdf"], again
+        do("revoke", source=link["source"], preview=link["generation"])
+        assert api("/cells/docs/documents")["folders"] == []
+    finally:
+        server.kill()
+        server.wait()
+        server.stdout.close()
+    print("PASS cartella dall'app: elenco, collegamento, aggiornamento, scollegamento")
+print("local import: ok")

@@ -417,14 +417,8 @@ fn project_sources(
     ApiError,
 > {
     let mut versions = cell.local_versions().map_err(ApiError::from)?;
-    #[cfg(unix)]
     let mut folders =
         crate::local_source::links(root, cell, Some(memory)).map_err(ApiError::bad_request)?;
-    #[cfg(not(unix))]
-    let mut folders: Vec<FolderLinkOut> = {
-        let _ = root;
-        vec![]
-    };
     if let Some(project) = project {
         let missing = || ApiError::no_such("project source");
         let id = Ulid::from_string(project).map_err(|_| missing())?;
@@ -1742,26 +1736,18 @@ async fn document_folder(
     the_cell: TheCell,
     Json(body): Json<FolderBody>,
 ) -> Result<Response, ApiError> {
-    #[cfg(unix)]
-    {
-        let root = state.root.clone();
-        let name = the_cell.name.clone();
-        let cell = the_cell.cell.clone();
-        let memory = state.cell.clone();
-        let out = blocking(move || {
-            ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
-            crate::local_source::folder(&root, &cell, &name, body, &memory)
-                .map_err(ApiError::bad_request)
-        })
-        .await?;
-        if out.stored > 0 {
-            state.embed.schedule_cell(the_cell.name, the_cell.cell);
-        }
-        ok(&out)
+    let root = state.root.clone();
+    let name = the_cell.name.clone();
+    let cell = the_cell.cell.clone();
+    let memory = state.cell.clone();
+    let out = blocking(move || {
+        ingest::ensure_documents_kind(&cell, &name).map_err(ApiError::from)?;
+        crate::local_source::folder(&root, &cell, &name, body, &memory)
+            .map_err(ApiError::bad_request)
+    })
+    .await?;
+    if out.stored > 0 {
+        state.embed.schedule_cell(the_cell.name, the_cell.cell);
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (state, the_cell, body);
-        Err(ApiError::bad_request("unsupported".to_string()))
-    }
+    ok(&out)
 }

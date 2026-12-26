@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- The native Windows build, still in the making, imports documents from an
+  authorised folder: from an assistant (`local-source`, `memory_import`)
+  and from the app. The permission is on that folder, not on its path. A
+  link, a junction, a hidden file, a file with a second name and a file
+  another program is writing are not taken.
+
 ### Fixed
 
 - A real failure of the sync lock file, such as a lock the filesystem

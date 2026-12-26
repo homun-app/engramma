@@ -52,8 +52,23 @@ jobs:
       - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @google/gemini-cli@0.74.1 @opencode/cli@2.6.7
       - run: scripts/windows-clients.sh target/debug/engramma.exe
       - run: scripts/windows-other-account.sh target/debug/engramma.exe
-      # a program Engramma starts is stopped whole, and has a ceiling
-      - run: cargo test -p engramma-cli --locked --test contained
+      # the import from a folder: from an assistant, and from the app
+      - run: python scripts/check-local-import.py target/debug/engramma.exe
+        env:
+          PYTHONUTF8: "1"
+      - name: a small FAT32 drive, as a USB stick is
+        shell: pwsh
+        run: |
+          $lines = "create vdisk file=$env:RUNNER_TEMP\stick.vhd maximum=128", "attach vdisk",
+            "create partition primary", "format fs=fat32 quick", "assign letter=V"
+          $lines | Set-Content -Encoding ascii "$env:RUNNER_TEMP\stick.txt"
+          diskpart /s "$env:RUNNER_TEMP\stick.txt"
+          if ((Get-Volume V).FileSystem -ne "FAT32") { throw "no FAT32 drive" }
+      # a program Engramma starts is stopped whole, and has a ceiling; a
+      # folder handed over is that folder, and a file of it that file
+      - run: cargo test -p engramma-cli --locked --test contained --test delivery
+        env:
+          ENGRAMMA_TEST_FAT: 'V:\'
 
   # the three long property suites of the core apart, so an answer on the
   # rest does not wait for them
