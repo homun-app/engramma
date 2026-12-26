@@ -206,17 +206,14 @@ mod on_windows {
             );
             let bytes = std::fs::read(&self.saved).expect(/* t */ "the saved list");
             std::fs::remove_file(&self.saved).expect(/* t */ "the saved list goes");
-            // the file comes in UTF-16 when it starts with its mark, else
-            // in the code page of the console; an SDDL is ASCII either way
-            let text = if bytes.starts_with(&[0xFF, 0xFE]) {
-                let units: Vec<u16> = bytes[2..]
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                    .collect();
-                String::from_utf16_lossy(&units)
-            } else {
-                String::from_utf8_lossy(&bytes).into_owned()
-            };
+            // UTF-16, with or without its mark, or the code page of the
+            // console: an SDDL is ASCII, so what is left without the zeros
+            // is its text
+            let text: String = bytes
+                .iter()
+                .filter(|byte| byte.is_ascii() && **byte != 0)
+                .map(|byte| char::from(*byte))
+                .collect();
             assert!(
                 text.contains("D:") && text.contains('('),
                 "icacls saved no list this reader understands: {text:?}"
@@ -357,11 +354,16 @@ mod on_windows {
         let lists = Lists::in_folder(dir.path());
         let root = dir.path().join("memory");
         private::prepare_root(&root).expect(/* t */ "prepared");
+        for inside in [".agent-keys", "cells"] {
+            std::fs::create_dir(root.join(inside)).expect(/* t */ "the folder");
+        }
         let names = [
             "device.key",
             "grants.db-journal",
             "oauth.db-wal",
             "devices.db",
+            ".agent-keys/one",
+            "cells/personal.sqlite",
         ];
         for name in names {
             let path = root.join(name);

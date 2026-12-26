@@ -569,19 +569,19 @@ fn empty(folder: &Path) -> io::Result<bool> {
 /// folder may hold something called `cells`, and restricting a folder
 /// reaches everything in it. A link is not followed.
 fn holds_a_memory(root: &Path) -> bool {
-    let file = |name| {
-        root.join(name)
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_file())
-    };
+    // somebody else's file, put there, says nothing about the folder
+    let ours = |path: &Path| look(path).is_ok_and(|look| look.ours);
+    let file = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()) && ours(path);
     let cells = root.join("cells");
-    file("grants.db")
-        || file("device.key")
+    file(&root.join("grants.db"))
+        || file(&root.join("device.key"))
         || (cells.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            && ours(&cells)
             && std::fs::read_dir(&cells).is_ok_and(|entries| {
-                entries
-                    .flatten()
-                    .any(|entry| entry.path().extension().is_some_and(|e| e == "sqlite"))
+                entries.flatten().any(|entry| {
+                    let path = entry.path();
+                    path.extension().is_some_and(|e| e == "sqlite") && file(&path)
+                })
             }))
 }
 
@@ -605,22 +605,43 @@ const KEPT: [&str; 14] = [
     "mailbox.db-journal",
 ];
 
-/// Those of [`KEPT`] that are there, and the folder of the agents' keys. A
-/// file that went away meanwhile — a journal does — is nobody's problem.
+/// Those of [`KEPT`] that are there, and the folders of a memory: the
+/// agents' keys and the cells with every file in them, the originals as a
+/// folder. A file that went away meanwhile — a journal does — is nobody's
+/// problem; a folder that is a link is refused, for what is behind it is
+/// not in this root.
 fn tighten_what_is_kept(root: &Path) -> io::Result<()> {
     let gone_is_fine = |done: io::Result<()>| match done {
         Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
         done => done,
     };
+    let file = |path: &Path| match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => gone_is_fine(tighten_file(path)),
+        _ => Ok(()),
+    };
     for name in KEPT {
-        let path = root.join(name);
-        if path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
-            gone_is_fine(tighten_file(&path))?;
-        }
+        file(&root.join(name))?;
     }
-    let keys = root.join(".agent-keys");
-    if keys.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-        gone_is_fine(tighten_dir(&keys))?;
+    for (name, each) in [(".agent-keys", true), ("cells", true), ("blobs", false)] {
+        let folder = root.join(name);
+        let Ok(meta) = folder.symlink_metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{}: not a folder of this memory, but a link or a file",
+                    folder.display()
+                ),
+            ));
+        }
+        tighten_dir(&folder)?;
+        if each {
+            for entry in std::fs::read_dir(&folder)? {
+                file(&entry?.path())?;
+            }
+        }
     }
     Ok(())
 }

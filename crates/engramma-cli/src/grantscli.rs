@@ -1641,4 +1641,24 @@ mod tests {
         cell.put_note(&note("dalla persona"), "user@cli")
             .expect(/* t */ "the person writes");
     }
+
+    /// v0.8.0-beta.8: a device key that cannot be read is no way past the
+    /// judge. The cell stays shut and the key is named.
+    #[test]
+    fn a_device_key_that_cannot_be_read_never_opens_the_cell_unjudged() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .expect(/* t */ "a fresh folder");
+        let root = dir.path();
+        let path = root.join("cells").join("mem.sqlite");
+        std::fs::create_dir_all(root.join("cells")).unwrap(/* t */);
+        drop(Cell::create_unjudged(&path, "mem", "user@cli").expect(/* t */ "the cell"));
+        // a folder where the key goes: it is there, and nobody reads it
+        std::fs::create_dir(root.join("device.key")).unwrap(/* t */);
+        let why = crate::open_cell_armed(&path)
+            .err()
+            .expect(/* t */ "refused");
+        assert!(why.message.contains("device key"), "{}", why.message);
+    }
 }

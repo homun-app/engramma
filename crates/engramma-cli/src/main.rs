@@ -1232,6 +1232,20 @@ pub(crate) fn open_cell_armed(path: &std::path::Path) -> Result<Cell, CliError> 
         Err(engramma_sync::Error::Io(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
             return Err(CliError::from(e));
         }
+        // a root with a registry or a key is ours, and its cells have a
+        // judge: a key that cannot be read is said, not a way past it. What
+        // cannot be looked at counts as there
+        Err(e)
+            if ["grants.db", "device.key"].iter().any(|name| {
+                !matches!(root.join(name).symlink_metadata(),
+                    Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+            }) =>
+        {
+            return Err(CliError::internal(format!(
+                "the device key of {} cannot be used: {e}",
+                root.display()
+            )));
+        }
         // a root without a device key is no root of ours: the cell as it is
         Err(_) => return Cell::open_unjudged(path).map_err(|e| open_cell_error(path, e)),
     };
