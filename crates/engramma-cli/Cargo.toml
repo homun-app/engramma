@@ -114,10 +114,17 @@ libmimalloc-sys = "0.1.49"
 # already in the lock): whether the process `serve.json` names is still
 # running (`OpenProcess`, `WaitForSingleObject`, `CloseHandle`), and how
 # the process the update check leaves behind is started
-# (`CREATE_NEW_PROCESS_GROUP`, `CREATE_NO_WINDOW`). The two features those
-# live under, and nothing more.
+# (`CREATE_NEW_PROCESS_GROUP`, `CREATE_NO_WINDOW`); and the job a program it
+# starts is contained in (`CreateJobObjectW` and its kin, the list of the
+# threads to wake it). The features those live under, and nothing more.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode

@@ -48,6 +48,8 @@ jobs:
       - run: cargo build -p engramma-cli --bin engramma --locked
       - run: scripts/windows-smoke.sh target/debug/engramma.exe
       - run: scripts/windows-other-account.sh target/debug/engramma.exe
+      # a program Engramma starts is stopped whole, and has a ceiling
+      - run: cargo test -p engramma-cli --locked --test contained
 
   # the three long property suites of the core apart, so an answer on the
   # rest does not wait for them

@@ -21,6 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and tightened right after, and an `oauth.db` left loose stayed so.
   `devices.db`, which holds the keys of the shared cells, had the usual
   permissions and is now tightened at every open as well.
+- `connect` no longer waits for ever when a client's command ends and
+  leaves something running that holds its output open. The document reader
+  and the page recognition stop what their program left behind.
 
 ## [0.8.0-beta.7] - 2026-12-25
 

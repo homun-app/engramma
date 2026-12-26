@@ -1314,6 +1314,28 @@ fn connect_gives_up_on_a_cli_that_does_not_end() {
     assert!(read_json(&cursor_file)["mcpServers"]["engramma"]["command"] == bin());
 }
 
+/// v0.8.0-beta.8: a CLI that ends and leaves something running behind it —
+/// an updater, holding the CLI's own output open — is not waited for: what
+/// counts is that the CLI ended, and what it said.
+#[test]
+fn connect_does_not_wait_for_what_a_cli_leaves_running() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let m = Machine::new();
+    m.fake("codex", Fake::Hanging);
+    let codex = m.bin.join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\n/bin/sleep 40 &\necho 'no room left' >&2\nexit 3\n",
+    )
+    .unwrap(/* t */);
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap(/* t */);
+    let start = std::time::Instant::now();
+    let out = m.run(&["connect", "--yes"]);
+    assert!(start.elapsed() < Duration::from_secs(20), "it did not wait");
+    let said = words(&out);
+    assert!(said.contains("exited with code 3: no room left"), "{said}");
+}
+
 /// Cursor installs a `code` of its own: it is not VS Code's. Cursor is
 /// found by its folder, and its CLI is never asked a flag of another.
 #[test]

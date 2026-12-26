@@ -10,6 +10,7 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -19,6 +20,7 @@ use super::detect::{Machine, tilde};
 use super::entry::{Entry, NAME, Wanted, shell_word};
 use super::jsonfile::{JsonFile, ReadError, kind, sibling};
 use super::tomlfile::TomlFile;
+use crate::contained::{Contained, Limits};
 
 /// What a client holds today.
 #[derive(Clone, Debug)]
@@ -508,6 +510,47 @@ fn cli_timeout() -> Duration {
         .unwrap_or(Duration::from_secs(120))
 }
 
+/// What a CLI says on one of its pipes: the beginning is kept, the rest is
+/// read and let go. What it left running may hold the pipe open for as long
+/// as it lives, so the end of the pipe is never waited for without a limit.
+struct Said {
+    kept: Arc<Mutex<Vec<u8>>>,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl Said {
+    const KEPT: usize = 64 * 1024;
+
+    fn by(pipe: Option<impl Read + Send + 'static>) -> Self {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&kept);
+        let reader = std::thread::spawn(move || {
+            let Some(mut pipe) = pipe else { return };
+            let mut chunk = [0_u8; 4096];
+            while let Ok(n) = pipe.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                let mut into = into.lock().unwrap_or_else(PoisonError::into_inner);
+                let room = Self::KEPT.saturating_sub(into.len()).min(n);
+                into.extend_from_slice(&chunk[..room]);
+            }
+        });
+        Self { kept, reader }
+    }
+
+    /// Its words, once the CLI has ended: all of them, or those of the
+    /// first two seconds.
+    fn text(&self) -> String {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.reader.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&kept).into_owned()
+    }
+}
+
 /// Run the CLI of a client with an argv — never a string for a shell —
 /// and never forever: past the timeout it is killed and said.
 fn run(program: &Path, argv: &[OsString], by_hand: Option<&str>) -> Result<(), Failure> {
@@ -522,62 +565,21 @@ fn run(program: &Path, argv: &[OsString], by_hand: Option<&str>) -> Result<(), F
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // a group of its own: a CLI that hangs is stopped together with
-    // whatever it started — on Unix, where the group is killed below
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
+    // contained: a CLI that hangs is stopped with whatever it started
+    let mut held = Contained::spawn(&mut command, Limits::default())
         .map_err(|e| fail(format!("cannot run `{words}`: {e}")))?;
     // the pipes are drained as they fill, or a CLI that talks a lot would
     // wait for a reader that only comes when it ends
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut buf);
-            }
-            buf
-        })
-    };
-    let out = drain(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let err = drain(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
+    let out = Said::by(held.child().stdout.take());
+    let err = Said::by(held.child().stderr.take());
     let timeout = cli_timeout();
     let deadline = Instant::now() + timeout;
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+        match held.child().try_wait() {
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    // the CLI itself, everywhere
-                    let _ = child.kill();
-                    // …and its group, on Unix: nothing of it stays behind
-                    #[cfg(unix)]
-                    {
-                        let group = i32::try_from(child.id()).unwrap_or(i32::MAX);
-                        // SAFETY: a negative pid is a process group — the one
-                        // this child leads — and SIGKILL to a dead group is nothing
-                        unsafe {
-                            libc::kill(-group, libc::SIGKILL);
-                        }
-                    }
-                    // WINDOWS-JOB: no group kill yet; stage 2 uses a job object.
-                    let _ = child.wait();
-                    let _ = out.join();
-                    let _ = err.join();
+                    held.stop();
                     let shown = if timeout.as_secs() > 0 {
                         format!("{} s", timeout.as_secs())
                     } else {
@@ -593,13 +595,8 @@ fn run(program: &Path, argv: &[OsString], by_hand: Option<&str>) -> Result<(), F
             Err(e) => return Err(fail(format!("`{words}`: {e}"))),
         }
     };
-    let read = |thread: std::thread::JoinHandle<Vec<u8>>| {
-        String::from_utf8_lossy(&thread.join().unwrap_or_default()).into_owned()
-    };
-    let (stdout, stderr) = (read(out), read(err));
-    let Some(status) = status else {
-        return Err(fail(format!("`{words}` did not end")));
-    };
+    // it ended by itself: what it left running is its own
+    held.release();
     if status.success() {
         return Ok(());
     }
@@ -607,9 +604,9 @@ fn run(program: &Path, argv: &[OsString], by_hand: Option<&str>) -> Result<(), F
         .code()
         .map(|c| format!("code {c}"))
         .unwrap_or_else(|| "a signal".to_string());
-    let mut said = stderr;
+    let mut said = err.text();
     if said.trim().is_empty() {
-        said = stdout;
+        said = out.text();
     }
     let said: String = said
         .lines()

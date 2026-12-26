@@ -5,14 +5,10 @@
 //! User files are treated as untrusted input: only the hidden subcommand
 //! `engramma docs read-child <path> <mime>` opens and parses them. Callers go
 //! through [`read_isolated`], which enforces the file-size ceiling before
-//! spawning, runs the child at the lowest CPU priority (`nice` 19) in its own
-//! process group, caps virtual memory via `RLIMIT_AS` on Linux (2 GiB default;
-//! not applied on macOS where `RLIMIT_AS` is unreliable), and kills the entire
-//! process group if the time budget (120 s default) expires.
-//!
-//! On Windows the child has none of that yet: no priority, no memory ceiling,
-//! no group of its own — the time budget kills the child alone, and whatever
-//! it started may stay. The places are marked `WINDOWS-JOB`.
+//! spawning, runs the child contained ([`crate::contained`]) at the lowest CPU
+//! priority, caps its memory (2 GiB default; `RLIMIT_AS` on Linux, the job on
+//! Windows, not applied on macOS where `RLIMIT_AS` is unreliable), and stops
+//! it with whatever it started if the time budget (120 s default) expires.
 
 pub(crate) mod cli;
 pub(crate) mod ingest;
@@ -28,11 +24,12 @@ use engramma_docs::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::contained::{Contained, Limits};
 use crate::output::CliError;
 
 /// Default wall-clock timeout for one isolated reader child (120 s).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
-/// Default virtual address-space limit (`RLIMIT_AS`) on Linux (2 GiB).
+/// Default memory limit on Linux (`RLIMIT_AS`) and Windows (2 GiB).
 pub const DEFAULT_MAX_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Maximum bytes drained from the child's stdout (256 MiB) and stderr (64 KiB)
@@ -53,7 +50,7 @@ pub(crate) const TEST_SLEEP_ENV: &str = "ENGRAMMA_TEST_DOCS_SLEEP_MS";
 pub struct ReadLimits {
     /// Maximum wall-clock duration before killing the child process group.
     pub timeout: Duration,
-    /// Virtual memory ceiling (`RLIMIT_AS`) in bytes, enforced on Linux only.
+    /// Memory ceiling in bytes, enforced on Linux and Windows.
     pub max_memory_bytes: u64,
     /// Maximum input file size in bytes (checked before spawning the child).
     pub max_file_bytes: u64,
@@ -225,23 +222,24 @@ fn read_isolated_with_exe(
         command.env(k, v);
     }
 
-    configure_child_limits(&mut command, limits.max_memory_bytes);
+    let mut held = Contained::spawn(
+        &mut command,
+        Limits {
+            memory: limits.max_memory_bytes,
+            lowest: true,
+        },
+    )?;
 
-    let mut child = command.spawn()?;
-    let pid = child.id();
-
-    let stdout_handle = spawn_bounded_drain(child.stdout.take(), MAX_CHILD_STDOUT_BYTES);
-    let stderr_handle = spawn_bounded_drain(child.stderr.take(), MAX_CHILD_STDERR_BYTES);
+    let stdout_handle = spawn_bounded_drain(held.child().stdout.take(), MAX_CHILD_STDOUT_BYTES);
+    let stderr_handle = spawn_bounded_drain(held.child().stderr.take(), MAX_CHILD_STDERR_BYTES);
 
     let deadline = Instant::now() + limits.timeout;
     let status = loop {
-        match child.try_wait() {
+        match held.child().try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    kill_child_group(&mut child, pid);
-                    let _ = stdout_handle.join();
-                    let _ = stderr_handle.join();
+                    held.stop();
                     return Err(ReadError::Timeout {
                         secs: limits.timeout.as_secs().max(1),
                     });
@@ -249,14 +247,15 @@ fn read_isolated_with_exe(
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(e) => {
-                kill_child_group(&mut child, pid);
-                let _ = stdout_handle.join();
-                let _ = stderr_handle.join();
+                held.stop();
                 return Err(ReadError::Io(e));
             }
         }
     };
 
+    // whatever it left behind goes too: it would hold the pipes open, and
+    // their end is waited for here
+    held.stop();
     let (stdout, stdout_truncated) = stdout_handle.join().unwrap_or_default();
     let (stderr, _) = stderr_handle.join().unwrap_or_default();
 
@@ -279,80 +278,6 @@ fn read_isolated_with_exe(
 
     let detail = describe_failure(status, trimmed);
     Err(ReadError::ChildFailed(detail))
-}
-
-#[cfg(unix)]
-fn configure_child_limits(command: &mut Command, max_memory_bytes: u64) {
-    use std::os::unix::process::CommandExt;
-
-    // SAFETY: `pre_exec` runs between `fork` and `exec` in the child process.
-    // Every call (`setpgid`, `setpriority`, `getrlimit`, `setrlimit`) is
-    // async-signal-safe POSIX and only affects the child process.
-    unsafe {
-        command.pre_exec(move || {
-            // Own process group so timeout termination stops the child and any
-            // descendants it may spawn.
-            let _ = libc::setpgid(0, 0);
-            // Lowest CPU scheduling priority (equivalent to `nice -n 19`).
-            let _ = libc::setpriority(libc::PRIO_PROCESS, 0, 19);
-
-            // Enforce virtual address-space ceiling on Linux (`RLIMIT_AS`).
-            // On macOS `RLIMIT_AS` is unreliable (breaks dyld/allocator mappings),
-            // so only the time ceiling is enforced there.
-            #[cfg(target_os = "linux")]
-            if max_memory_bytes > 0 {
-                let mut current = libc::rlimit {
-                    rlim_cur: 0,
-                    rlim_max: 0,
-                };
-                if libc::getrlimit(libc::RLIMIT_AS, &mut current) == 0 {
-                    let wanted =
-                        libc::rlim_t::try_from(max_memory_bytes).unwrap_or(libc::RLIM_INFINITY);
-                    let capped = if current.rlim_max == libc::RLIM_INFINITY {
-                        wanted
-                    } else {
-                        wanted.min(current.rlim_max)
-                    };
-                    let lim = libc::rlimit {
-                        rlim_cur: capped,
-                        rlim_max: capped,
-                    };
-                    if libc::setrlimit(libc::RLIMIT_AS, &lim) != 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = max_memory_bytes;
-
-            Ok(())
-        });
-    }
-}
-
-#[cfg(not(unix))]
-fn configure_child_limits(_command: &mut Command, _max_memory_bytes: u64) {
-    // WINDOWS-JOB: no memory ceiling and no group kill yet; stage 2 uses a job object.
-}
-
-fn kill_child_group(child: &mut std::process::Child, pid: u32) {
-    let _ = child.kill();
-    #[cfg(unix)]
-    if let Ok(pgid) = i32::try_from(pid)
-        && pgid > 0
-    {
-        // SAFETY: negative pid targets the child's own process group created
-        // via `setpgid(0, 0)` in `pre_exec`.
-        unsafe {
-            libc::kill(-pgid, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        // WINDOWS-JOB: no memory ceiling and no group kill yet; stage 2 uses a job object.
-        let _ = pid;
-    }
-    let _ = child.wait();
 }
 
 fn spawn_bounded_drain<R: Read + Send + 'static>(

@@ -7,9 +7,8 @@ use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
 
-use super::{
-    DEFAULT_MAX_MEMORY_BYTES, configure_child_limits, kill_child_group, spawn_bounded_drain,
-};
+use super::{DEFAULT_MAX_MEMORY_BYTES, spawn_bounded_drain};
+use crate::contained::{Contained, Limits};
 use crate::output::CliError;
 
 pub(super) const MAX_TEXT: usize = 128 * 1024;
@@ -113,25 +112,32 @@ fn run(mut cmd: Command, cancel: &CancellationToken) -> Result<String, CliError>
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    configure_child_limits(&mut cmd, DEFAULT_MAX_MEMORY_BYTES);
     if cancel.is_cancelled() {
         return Err(CliError::usage("OCR cancelled"));
     }
-    let mut child = cmd
-        .spawn()
+    let limits = Limits {
+        memory: DEFAULT_MAX_MEMORY_BYTES,
+        lowest: true,
+    };
+    let mut held = Contained::spawn(&mut cmd, limits)
         .map_err(|_| CliError::usage(format!("Cannot start {name}")))?;
-    let pid = child.id();
-    let output = spawn_bounded_drain(child.stdout.take(), MAX_TEXT);
+    let output = spawn_bounded_drain(held.child().stdout.take(), MAX_TEXT);
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err(CliError::usage(format!("OCR failed in {name}"))),
+        match held.child().try_wait() {
+            // whatever it left behind goes too: it would hold the pipe open
+            Ok(Some(status)) => {
+                held.stop();
+                if status.success() {
+                    break;
+                }
+                return Err(CliError::usage(format!("OCR failed in {name}")));
+            }
             Ok(None) if !cancel.is_cancelled() && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(40))
             }
             _ => {
-                kill_child_group(&mut child, pid);
+                held.stop();
                 return Err(CliError::usage("OCR cancelled or timed out"));
             }
         }
@@ -316,7 +322,8 @@ mod tests {
         });
         let mut child = Command::new("sleep");
         child.arg("20");
-        assert!(run(child, &cancel).is_err());
+        let why = run(child, &cancel).unwrap_err();
+        assert!(why.message.contains("cancelled"), "{}", why.message);
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

@@ -5,6 +5,7 @@
 
 mod alloc;
 mod connect;
+mod contained;
 mod docs;
 mod embedding;
 mod folders;

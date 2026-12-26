@@ -54,6 +54,14 @@ printf 'Gaia drinks green tea, never coffee.\n' >"$work/tea.md"
 cat "$work/search.out"
 grep -q "Gaia's tea" "$work/search.out" || fail "the note was not found"
 
+echo "--- a document is read by a program apart, and found"
+printf '<html><body><h1>Boiler</h1><p>The boiler warranty ends in March 2031.</p></body></html>\n' >"$work/boiler.html"
+"$bin" docs add "$work/boiler.html"
+"$bin" docs list >"$work/docs.out"
+cat "$work/docs.out"
+"$bin" docs show "$(awk '{print $1; exit}' "$work/docs.out")" >"$work/doc.out"
+grep -q "ends in March 2031" "$work/doc.out" || fail "the document was not read"
+
 echo "--- serve"
 "$bin" serve >"$work/serve.out" 2>"$work/serve.err" &
 server=$!
