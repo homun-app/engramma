@@ -709,6 +709,7 @@ fn stage_with_snapshot(tag: &str) -> (Kept, ulid::Ulid, String) {
 /// open, and the caller compared `> 0`: `-1` passed for clean. Every
 /// answer but zero — `-1` included — must make `scrubbed: false`, with
 /// `pending` NAMING the file.
+#[cfg(unix)] // the file is made unreadable by its mode
 #[test]
 fn an_unreadable_snapshot_is_not_clean() {
     let _guard = PURGE_LOCK.lock().unwrap(/* test-only lock */);

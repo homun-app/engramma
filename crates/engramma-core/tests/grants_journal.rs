@@ -318,6 +318,7 @@ fn an_uncertain_journal_stops_the_archive_untouched() {
     #[cfg(unix)]
     let kept = pristine.path().join("grants.db-journal");
 
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut cases: Vec<(&str, Damage)> = vec![
         (
             "garbage",
