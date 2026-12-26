@@ -4,12 +4,13 @@
 //! — the one way a server says it is there, and `engramma app` finds it.
 //! Three things it has to be:
 //!
-//! - **private from birth** — `0600` the moment it exists, on Unix. It
-//!   holds the mint secret, the key of `POST /mint`: a temporary file IN
-//!   the root, created new under that mode, is written and then renamed
-//!   over the old one. Never a `chmod` after the fact — the file is never
-//!   readable by others, not even for an instant. On Windows no mode is
-//!   set in this stage: the file inherits the access list of the root;
+//! - **private from birth** — `0600` the moment it exists, on Unix; on
+//!   Windows an access list of its own, where nobody but the user and
+//!   SYSTEM are named. It holds the mint secret, the key of `POST /mint`:
+//!   a temporary file IN the root is created new private
+//!   (`engramma_core::private::create_new`), written and then renamed over
+//!   the old one. Never a `chmod` after the fact — the file is never
+//!   readable by others, not even for an instant;
 //! - **true, or ignored** — [`live`] believes a file only when its
 //!   `listen` is one of the two loopbacks a server binds, its `pid` is
 //!   alive AND its port answers on that address. A server that was
@@ -24,7 +25,6 @@
 //! The file goes with the server on a clean stop ([`remove`]) — and only
 //! by the process that wrote it.
 
-use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::Path;
@@ -98,13 +98,13 @@ impl Discovery {
     }
 }
 
-/// Write the file: private from birth on Unix, and all at once.
+/// Write the file: private from birth, and all at once.
 ///
 /// `about` is serialized first — a failure there creates nothing. Then a
 /// temporary file IN the root — its name carries the pid, so two servers
-/// never share one — is created new under `0600`, written, synced, and
-/// renamed over `<root>/serve.json`: a reader sees the older file or the
-/// newer one, never a half of either.
+/// never share one — is created new private, written, synced, and renamed
+/// over `<root>/serve.json`: a reader sees the older file or the newer
+/// one, never a half of either.
 ///
 /// # Errors
 ///
@@ -115,17 +115,7 @@ pub(crate) fn write(root: &Path, about: &Discovery) -> std::io::Result<()> {
     let body = serde_json::to_vec(about).map_err(std::io::Error::other)?;
     let file = root.join(FILE);
     let temporary = root.join(format!(".{FILE}.{}.tmp", std::process::id()));
-    let open = || {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        options.open(&temporary)
-    };
+    let open = || engramma_core::private::create_new(&temporary);
     let mut held = match open() {
         Ok(held) => held,
         // a leftover of a process that had this pid and died before its

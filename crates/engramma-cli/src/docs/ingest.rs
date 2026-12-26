@@ -180,6 +180,9 @@ pub fn open_or_create_docs_cell(
         return Ok((cell, false));
     }
 
+    // the root is the owner's folder before anything is born in it; `cells`
+    // inherits
+    engramma_core::private::prepare_root(root)?;
     fs::create_dir_all(root.join("cells"))?;
     let key = engramma_sync::device::DeviceKey::load_or_create(root)
         .map_err(|e| CliError::internal(e.to_string()))?;

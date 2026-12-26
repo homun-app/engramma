@@ -300,15 +300,7 @@ fn fail<'a>(m: &'a Machine, wanted: &'a Wanted) -> impl Fn(String) -> Failure + 
 /// The folder of Claude Code, when it is not there: private, as the
 /// folders of a home are.
 fn make_dir(dir: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder.create(dir)
+    engramma_core::private::create_dir_all(dir)
 }
 
 /// The settings with the hooks of today put in: what a write holds.

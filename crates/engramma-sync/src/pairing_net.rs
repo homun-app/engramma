@@ -493,7 +493,9 @@ pub async fn join<C: SasConfirm>(
                 }
                 // the bare cell of this copy — through the root's factory
                 // (v0.7.0, tappa 3): the judge comes with the open, and the
-                // grants arrived above, before the operations
+                // grants arrived above, before the operations. The root is
+                // the owner's folder first; `cells` inherits
+                engramma_core::private::prepare_root(root)?;
                 std::fs::create_dir_all(root.join("cells"))?;
                 let cell = crate::sharedcell::cells_of(root)?
                     .open_bare(&root.join("cells").join(format!("{cell_name}.sqlite")))

@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   saving grants, no longer leaves `preflight` and `Engine.open` answering
   `ARCHIVE_BLOCKED` for good: SQLite undoes that write during preflight.
   Anything else uncertain still stops the archive.
+- `device.key` and `oauth.db` are private to their owner from the first
+  byte on macOS and Linux, and `oauth.db` is tightened at every open as
+  `grants.db` is: until now both were created with the usual permissions
+  and tightened right after, and an `oauth.db` left loose stayed so.
+  `devices.db`, which holds the keys of the shared cells, had the usual
+  permissions and is now tightened at every open as well.
 
 ## [0.8.0-beta.7] - 2026-12-25
 

@@ -920,8 +920,11 @@ impl SyncService {
     /// # Errors
     /// [`ServiceError::Io`] when the root cannot be opened.
     pub fn start(root: &Path) -> SResult<Arc<Self>> {
-        std::fs::create_dir_all(root.join("cells"))
-            .map_err(|e| ServiceError::io(format!("{}: {e}", root.display())))?;
+        // the root is the owner's folder before anything is born in it;
+        // `cells` inherits
+        let prepared = engramma_core::private::prepare_root(root)
+            .and_then(|()| std::fs::create_dir_all(root.join("cells")));
+        prepared.map_err(|e| ServiceError::io(format!("{}: {e}", root.display())))?;
         let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let root_owned = root.to_path_buf();

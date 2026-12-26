@@ -1225,6 +1225,10 @@ impl EngineHandle {
             if path.exists() {
                 cells.open(&path).map_err(cell_error)?
             } else {
+                // the root is the owner's folder before anything is born
+                // in it; `cells` inherits
+                engramma_core::private::prepare_root(&self.root)
+                    .map_err(|e| transport_err("IO", e))?;
                 std::fs::create_dir_all(path.parent().unwrap_or(&self.root))
                     .map_err(|e| transport_err("IO", e))?;
                 // v0.7.0: `init` asks `scrivi` on the cell — a host actor
@@ -1405,6 +1409,10 @@ impl Task for OpenTask {
                 "close clients and upgrade the archive offline",
             ));
         }
+        // the root is the owner's folder before anything is born in it;
+        // `cells` inherits
+        engramma_core::private::prepare_root(&root)
+            .map_err(|e| transport_err("IO", format!("{}: {e}", root.display())))?;
         std::fs::create_dir_all(root.join("cells"))
             .map_err(|e| transport_err("IO", format!("{}: {e}", root.display())))?;
         if self.opts.actor.trim().is_empty() {

@@ -344,18 +344,26 @@ pub(crate) fn mode_of(path: &Path) -> Option<u32> {
 /// permissions of the one it replaces (a new file gets the usual ones).
 /// Also the write of the root's own files (v0.7.0.1: the cache of the
 /// update check, with a mode of its own).
+///
+/// A mode for the owner alone (`Some`, without a bit for group or others)
+/// names a secret: that file is private from its birth on every system —
+/// through `engramma_core::private::create_new`, which on Windows gives it
+/// an access list of its own — and on Unix it then takes exactly that
+/// mode. Anything else is created as it always was.
 pub(crate) fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(mode.unwrap_or(0o644));
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    let mut file = options.open(tmp)?;
+    let owner_alone = mode.is_some_and(|mode| mode & 0o077 == 0);
+    let mut file = if owner_alone {
+        engramma_core::private::create_new(tmp)?
+    } else {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(mode.unwrap_or(0o644));
+        }
+        options.open(tmp)?
+    };
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);

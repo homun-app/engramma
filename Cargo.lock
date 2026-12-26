@@ -1835,6 +1835,7 @@ dependencies = [
  "ulid",
  "ureq",
  "whatlang",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1895,6 +1896,7 @@ dependencies = [
  "tokio-util",
  "ulid",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

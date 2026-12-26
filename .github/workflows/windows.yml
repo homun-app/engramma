@@ -47,6 +47,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build -p engramma-cli --bin engramma --locked
       - run: scripts/windows-smoke.sh target/debug/engramma.exe
+      - run: scripts/windows-other-account.sh target/debug/engramma.exe
 
   # the three long property suites of the core apart, so an answer on the
   # rest does not wait for them

@@ -15,6 +15,7 @@ pub mod graph;
 pub mod hlc;
 pub mod id;
 pub mod port;
+pub mod private;
 pub mod review;
 pub mod root;
 pub mod search;

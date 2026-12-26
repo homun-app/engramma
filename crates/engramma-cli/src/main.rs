@@ -1133,6 +1133,9 @@ fn home_root() -> Option<PathBuf> {
 /// Idempotent: what is there stays. Back comes the root.
 pub(crate) fn init_root(cli: &Cli) -> Result<PathBuf, CliError> {
     let r = root(cli);
+    // the root is the owner's folder before anything is born in it: on
+    // Windows a new file inherits ITS access list
+    engramma_core::private::prepare_root(&r)?;
     std::fs::create_dir_all(cells_dir(&r))?;
     // v0.7.0: the grants registry is born with the root — the first
     // act is the basic concession of «personale libero», which
@@ -1224,6 +1227,11 @@ pub(crate) fn open_cell_armed(path: &std::path::Path) -> Result<Cell, CliError> 
     };
     let key = match engramma_sync::device::DeviceKey::load_or_create(root) {
         Ok(key) => key,
+        // the drive cannot keep the key private: that is said, never got
+        // round by opening the cell without its judge
+        Err(engramma_sync::Error::Io(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
+            return Err(CliError::from(e));
+        }
         // a root without a device key is no root of ours: the cell as it is
         Err(_) => return Cell::open_unjudged(path).map_err(|e| open_cell_error(path, e)),
     };

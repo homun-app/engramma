@@ -267,7 +267,9 @@ impl GrantRegistry {
                 "migration incomplete; keep clients stopped and verify source status".into(),
             ));
         }
-        std::fs::create_dir_all(root).map_err(|e| GrantsError::Db(e.to_string()))?;
+        // the folder of a memory is the owner's before anything is written
+        // in it: on Windows a new file inherits ITS access list
+        crate::private::prepare_root(root).map_err(|e| GrantsError::Db(e.to_string()))?;
         let path = root.join("grants.db");
         if !path
             .try_exists()
@@ -280,23 +282,14 @@ impl GrantRegistry {
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| GrantsError::Db(e.to_string()))?;
         // the tool seeds live here (v0.7.1 hands them to the tools): the
-        // file is 0600, tightened at EVERY open and before any write (SQLite
-        // gives its journal the database file's mode) — not only by the
-        // opener that creates the tables, after its commit, where a kill or
-        // a failed chmod left it loose for good
-        // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(&path)
-                .map_err(|e| GrantsError::Db(e.to_string()))?
-                .permissions()
-                .mode();
-            if mode & 0o077 != 0 {
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                    .map_err(|e| GrantsError::Db(e.to_string()))?;
-            }
-        }
+        // file is the owner's alone, tightened at EVERY open and before any
+        // write (SQLite gives its journal the database file's mode on Unix,
+        // the folder's access list on Windows) — not only by the opener
+        // that creates the tables, after its commit, where a kill or a
+        // failed chmod left it loose for good. Never through a descriptor
+        // of ours: on POSIX, closing one would drop the locks the process
+        // holds on the file
+        crate::private::tighten_file(&path).map_err(|e| GrantsError::Db(e.to_string()))?;
         // the journal stays the rollback one (never WAL): every commit
         // moves the file's stamp, and the cells' judge reloads on that.
         // Freshness is decided INSIDE the write transaction, never from

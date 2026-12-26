@@ -87,6 +87,9 @@ pub fn put_blob(root: &Path, bytes_from: &Path) -> Result<BlobRef, BlobError> {
         });
     }
 
+    // the root is the owner's folder first — the originals are the memory
+    // too; `blobs` inherits
+    crate::private::prepare_root(root)?;
     let blobs_dir = root.join("blobs");
     fs::create_dir_all(&blobs_dir)?;
 

@@ -265,12 +265,9 @@ fn stage(dest: &Path) -> Result<tempfile::TempDir, CliError> {
         dest.parent()
             .ok_or_else(|| CliError::usage("invalid destination"))?,
     )?;
-    // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
-    }
+    // the stage holds a whole memory, keys included: it is the owner's
+    // alone before anything is written in it
+    engramma_core::private::tighten_dir(tmp.path())?;
     Ok(tmp)
 }
 

@@ -240,47 +240,61 @@ pub struct OAuthStore {
 }
 
 impl OAuthStore {
-    /// Open (or create) `<root>/oauth.db`. New files are created with 0600
-    /// permissions: this is a credentials file.
+    /// Open (or create) `<root>/oauth.db`. A new file is born private — on
+    /// Unix `0600`, on Windows with an access list of its own — and at
+    /// every open the file is tightened: this is a credentials file.
     ///
     /// # Errors
     /// [`StoreError::SchemaTooNew`] when the file speaks a newer schema.
     pub fn open(path: &Path) -> Result<Self> {
-        let fresh = !path.exists();
-        let conn = if fresh {
-            // create with 0600 from the very first byte
-            let mut opts = rusqlite::OpenFlags::default();
-            opts.insert(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE);
-            opts.insert(rusqlite::OpenFlags::SQLITE_OPEN_CREATE);
-            let conn = rusqlite::Connection::open_with_flags(path, opts).map_err(db)?;
-            // WINDOWS-ACL: inherits the folder's access list; stage 2 sets an explicit one.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-                    .map_err(db)?;
+        // WAL keeps its files beside the database, and on Windows they take
+        // the access list of the FOLDER: the root is the owner's first
+        if let Some(root) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            engramma_core::private::prepare_root(root).map_err(db)?;
+        }
+        if !path.exists() {
+            // created here, BEFORE SQLite opens it: SQLite would give the
+            // new file the umask on Unix and the folder's access list on
+            // Windows. Another process that created it in the meantime is
+            // left its file
+            match engramma_core::private::create_new(path) {
+                Ok(_born) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(db(e)),
             }
-            conn
-        } else {
-            rusqlite::Connection::open(path).map_err(db)?
-        };
-        let mut conn = conn;
+        }
+        // never CREATE: the file is there, private, or the open fails
+        let flags = rusqlite::OpenFlags::default() - rusqlite::OpenFlags::SQLITE_OPEN_CREATE;
+        let mut conn = rusqlite::Connection::open_with_flags(path, flags).map_err(db)?;
+        engramma_core::private::tighten_file(path).map_err(db)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(db)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(db)?;
-        if fresh {
+        // decided on what the file holds, and again inside the write
+        // transaction: two that open it together create the tables once
+        let bare = |conn: &rusqlite::Connection| {
+            conn.query_row(
+                "SELECT NOT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'meta')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(db)
+        };
+        if bare(&conn)? {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(db)?;
-            tx.execute_batch(SCHEMA).map_err(db)?;
-            tx.execute(
-                "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
-                [SCHEMA_VERSION.to_string()],
-            )
-            .map_err(db)?;
+            if bare(&tx)? {
+                tx.execute_batch(SCHEMA).map_err(db)?;
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+                    [SCHEMA_VERSION.to_string()],
+                )
+                .map_err(db)?;
+            }
             tx.commit().map_err(db)?;
         }
         // v0.5.3 (P3.1): the negative CIMD cache — additive and idempotent,

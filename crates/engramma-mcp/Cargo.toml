@@ -32,6 +32,18 @@ base64 = "0.23.1"
 # rmcp's CancellationToken (same crate the lock already carries)
 tokio-util = "0.7"
 
+# v0.8.0-beta.8: on Windows the presence of a session is held with
+# `LockFileEx` on ONE byte past the data (`observed` reads the file while
+# it is held, and there a lock is mandatory). windows-sys 0.61 is already
+# in the lock (the core and the CLI declared it first): the three features
+# that call lives under, and nothing more.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
+
 [dev-dependencies]
 tempfile.workspace = true
 proptest.workspace = true
