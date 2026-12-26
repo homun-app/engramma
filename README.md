@@ -521,6 +521,8 @@ The details, the limits, and the test behind each line:
 - `crates/engramma-vault` — the two-way Markdown view (`engramma vault`)
 - `crates/engramma-node` — the Node.js (N-API) binding, for in-process hosts
 - `crates/engramma-cli` — the `engramma` binary
+- `crates/engramma-background` — what keeps it running in the background on
+  Windows, without a window
 - `crates/engramma-mcp` — the MCP server
 - `crates/engramma-sync` — the end-to-end encrypted sync
 - `app/` — the interface of the app (Svelte 5, Vite, TypeScript), baked

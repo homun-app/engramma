@@ -45,11 +45,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build -p engramma-cli --bin engramma --locked
+      # with it, the program that keeps Engramma in the background
+      - run: cargo build -p engramma-cli -p engramma-background --locked
       # the two checks of the core that read the sources of EVERY crate, the
       # CLI's too: here, where every push meets them
       - run: cargo test -p engramma-core --locked --test properties_inventory --test test_folder_names
       - run: scripts/windows-smoke.sh target/debug/engramma.exe
+      - run: scripts/windows-background.sh target/debug/engramma.exe
       # the assistants themselves, as npm installs them: their own CLIs write
       # the entry, and Claude Code starts Engramma from it
       - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @google/gemini-cli@0.74.1 @opencode/cli@2.6.7

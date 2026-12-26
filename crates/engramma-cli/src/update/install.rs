@@ -597,6 +597,7 @@ mod tests {
         // Installed -> stdout confirmation line, returns true.
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let report = InstallReport {
+            off_at_login: false,
             label: DEFAULT_LABEL.into(),
             root: PathBuf::from("/home/claudio/.engramma"),
             binary: PathBuf::from("/home/claudio/.cargo/bin/engramma"),

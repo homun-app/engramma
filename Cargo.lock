@@ -1751,6 +1751,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "engramma-background"
+version = "0.8.0-beta.7"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "engramma-bench"
 version = "0.8.0-beta.7"
 dependencies = [
@@ -1777,6 +1784,7 @@ dependencies = [
  "clap",
  "cliclack",
  "console",
+ "engramma-background",
  "engramma-core",
  "engramma-docs",
  "engramma-embed",

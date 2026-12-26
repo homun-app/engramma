@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Background user service for `engramma serve` (macOS launchd, Linux systemd).
-//! Windows has none yet: [`manager`] refuses there, and `engramma app`
-//! serves in the foreground.
+//! Background user service for `engramma serve` (macOS launchd, Linux systemd,
+//! the `Run` key of the person on Windows).
 //!
-//! This module is the only place in the codebase that knows about launchd and
-//! systemd. Tests substitute [`Fake`] behind [`Manager`], and integration tests
-//! point `ENGRAMMA_SERVICE_DIR` at a temporary folder so that [`Launchd`] and
-//! [`Systemd`] only read, write, and delete unit files without ever invoking
-//! `launchctl` or `systemctl`.
+//! This module is the only place in the codebase that knows about launchd,
+//! systemd and the `Run` key. Tests substitute [`Fake`] behind [`Manager`], and integration tests
+//! point `ENGRAMMA_SERVICE_DIR` at a temporary folder so that they
+//! only read, write, and delete unit files without ever invoking `launchctl`
+//! or `systemctl`, or touching the registry.
 
 // launchd is macOS's, and asks the system for a uid: it has no reason to
 // be in a binary that does not run there.
 #[cfg(unix)]
 pub mod launchd;
+// Windows's; elsewhere its pure half is compiled for its proofs
+#[cfg(any(windows, test))]
+pub mod logon;
 pub mod systemd;
 
 use std::path::{Component, Path, PathBuf};
@@ -60,10 +62,8 @@ pub const SERVICE_DIR_ENV: &str = "ENGRAMMA_SERVICE_DIR";
 /// systemd).
 pub const NO_MANAGER_MSG: &str = "no service manager here: keep Engramma open with engramma app";
 
-/// Error returned on Windows: the background service is not there yet. What
-/// exists is the server of `engramma app`, in the foreground.
-pub const NO_WINDOWS_SERVICE_MSG: &str =
-    "no background service on Windows yet: keep Engramma open with engramma app";
+/// Said where Windows itself was told not to start the service.
+const OFF_AT_LOGIN: &str = "warning: Windows does not start it when you sign in: turn engramma-background on in Settings > Apps > Startup";
 
 /// Warning printed when the service points to a binary inside a `target/` build
 /// directory.
@@ -71,8 +71,9 @@ pub const BUILD_BINARY_WARNING: &str =
     "this binary is a build: the service stops working if it moves";
 
 /// How long `service install` and `app` wait for `serve.json` to become live
-/// after starting or restarting the service.
-pub(crate) const INSTALL_WAIT: Duration = Duration::from_secs(5);
+/// after starting or restarting the service. Longer on Windows, where the
+/// antivirus reads a program whole the first time it starts.
+pub(crate) const INSTALL_WAIT: Duration = Duration::from_secs(if cfg!(windows) { 15 } else { 5 });
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Description of the background service unit to install.
@@ -92,7 +93,8 @@ pub enum State {
     Running { pid: u32 },
 }
 
-/// Platform-neutral interface over launchd, systemd, and the test fake.
+/// Platform-neutral interface over launchd, systemd, the `Run` key, and the
+/// test fake.
 pub trait Manager {
     /// Write the service unit file, enable it, and start it.
     fn install(&self, unit: &Unit) -> Result<(), CliError>;
@@ -113,6 +115,13 @@ pub trait Manager {
     fn manages_processes(&self) -> bool {
         true
     }
+
+    /// Whether the person told the system, in its own settings, not to start
+    /// the service when they log in. Only Windows keeps such a choice apart
+    /// from the service itself.
+    fn off_at_login(&self, _label: &str) -> bool {
+        false
+    }
 }
 
 /// Choose the service manager for this operating system.
@@ -121,8 +130,7 @@ pub trait Manager {
 /// writes and removes files in that directory and never invokes `launchctl` or
 /// `systemctl`. On Linux without systemd (`/run/systemd/system` missing, such
 /// as WSL without systemd) and without `ENGRAMMA_SERVICE_DIR`, returns a usage
-/// error pointing to `engramma app`. On Windows always a usage error: there is
-/// no background service there yet.
+/// error pointing to `engramma app`.
 pub fn manager() -> Result<Box<dyn Manager>, CliError> {
     let env_dir = std::env::var_os(SERVICE_DIR_ENV)
         .filter(|v| !v.is_empty())
@@ -183,7 +191,8 @@ fn manager_for(
             };
             Ok(Box::new(systemd::Systemd::new(dir, run_ctl)))
         }
-        "windows" => Err(CliError::usage(NO_WINDOWS_SERVICE_MSG)),
+        #[cfg(any(windows, test))]
+        "windows" => Ok(Box::new(logon::Logon::new(service_dir))),
         _ => Err(CliError::usage(NO_MANAGER_MSG)),
     }
 }
@@ -195,9 +204,13 @@ pub fn label(root: &Path) -> String {
     label_with_default(root, home_default_root().as_deref())
 }
 
-/// Default macOS launchd log directory (`~/Library/Logs/Engramma`), or `None`
-/// on other platforms (Linux logs live in the systemd journal).
+/// Default log directory of the service: `~/Library/Logs/Engramma` on macOS,
+/// `%LOCALAPPDATA%\Engramma\Logs` on Windows, `None` on Linux (its logs live
+/// in the systemd journal).
 pub(crate) fn log_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return engramma_background::log_dir();
+    #[cfg(not(windows))]
     if cfg!(target_os = "macos") {
         crate::platform::home_dir().map(|home| home.join("Library/Logs/Engramma"))
     } else {
@@ -205,8 +218,7 @@ pub(crate) fn log_dir() -> Option<PathBuf> {
     }
 }
 
-/// Default macOS launchd log file path (`~/Library/Logs/Engramma/serve.log`),
-/// or `None` on non-macOS platforms.
+/// `serve.log` in [`log_dir`], where there is one.
 pub(crate) fn default_log_path() -> Option<PathBuf> {
     log_dir().map(|d| d.join("serve.log"))
 }
@@ -221,10 +233,15 @@ pub(crate) fn remove_dir_if_exists(dir: &Path) -> Result<bool, CliError> {
     Ok(true)
 }
 
-/// Canonical path of the currently running `engramma` binary.
+/// Canonical path of the currently running `engramma` binary (on Windows see
+/// `logon::steady_binary`).
 pub(crate) fn current_binary() -> Result<PathBuf, CliError> {
     let exe = std::env::current_exe()
         .map_err(|e| CliError::internal(format!("where the binary is: {e}")))?;
+    #[cfg(windows)]
+    return logon::steady_binary(&exe)
+        .map_err(|e| CliError::internal(format!("{}: {e}", exe.display())));
+    #[cfg(not(windows))]
     std::fs::canonicalize(&exe).map_err(|e| CliError::internal(format!("{}: {e}", exe.display())))
 }
 
@@ -237,6 +254,8 @@ pub(crate) fn is_installed(mgr: &dyn Manager, label: &str) -> Result<bool, CliEr
 pub(crate) fn log_hint(label: &str) -> String {
     if cfg!(target_os = "macos") {
         "check ~/Library/Logs/Engramma/serve.log".to_string()
+    } else if cfg!(windows) {
+        r"check %LOCALAPPDATA%\Engramma\Logs\serve.log".to_string()
     } else {
         format!("check `journalctl --user -u {label}.service`")
     }
@@ -265,6 +284,7 @@ pub struct InstallReport {
     pub port: Option<u16>,
     pub held_by: Option<u32>,
     pub build_binary: bool,
+    pub off_at_login: bool,
 }
 
 impl InstallReport {
@@ -283,11 +303,14 @@ impl InstallReport {
         if self.build_binary {
             lines.push(format!("warning: {BUILD_BINARY_WARNING}"));
         }
+        if self.off_at_login {
+            lines.push(OFF_AT_LOGIN.to_string());
+        }
         lines
     }
 
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut json = serde_json::json!({
             "label": self.label,
             "root": self.root.display().to_string(),
             "binary": self.binary.display().to_string(),
@@ -297,7 +320,16 @@ impl InstallReport {
             "port": self.port,
             "held_by": self.held_by,
             "build_binary": self.build_binary,
-        })
+        });
+        say_off_at_login(&mut json, self.off_at_login);
+        json
+    }
+}
+
+/// The key is there on Windows alone, and there always.
+fn say_off_at_login(json: &mut serde_json::Value, off: bool) {
+    if cfg!(windows) {
+        json["off_at_login"] = off.into();
     }
 }
 
@@ -345,6 +377,7 @@ pub struct StatusReport {
     pub running_version: Option<String>,
     pub binary_version: String,
     pub version_mismatch: bool,
+    pub off_at_login: bool,
 }
 
 impl StatusReport {
@@ -394,6 +427,9 @@ impl StatusReport {
         if self.build_binary {
             lines.push(format!("warning: {BUILD_BINARY_WARNING}"));
         }
+        if self.off_at_login {
+            lines.push(OFF_AT_LOGIN.to_string());
+        }
         if matches!(self.state, State::Running { .. }) {
             let running = self.running_version.as_deref().unwrap_or("unknown");
             lines.push(format!(
@@ -416,7 +452,7 @@ impl StatusReport {
     }
 
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut json = serde_json::json!({
             "label": self.label,
             "root": self.root.display().to_string(),
             "installed": self.installed,
@@ -430,7 +466,9 @@ impl StatusReport {
             "running_version": self.running_version,
             "binary_version": self.binary_version,
             "version_mismatch": self.version_mismatch,
-        })
+        });
+        say_off_at_login(&mut json, self.off_at_login);
+        json
     }
 }
 
@@ -483,6 +521,7 @@ pub fn install_with(
     let _ = clear_declined(root);
 
     Ok(InstallReport {
+        off_at_login: mgr.off_at_login(&label),
         label,
         root: root.to_path_buf(),
         binary: binary.to_path_buf(),
@@ -584,6 +623,7 @@ pub fn status_with(
     let version_mismatch = has_live_discovery && running_version.as_deref() != Some(binary_version);
 
     Ok(StatusReport {
+        off_at_login: installed && mgr.off_at_login(&label),
         label,
         root: root.to_path_buf(),
         installed,
@@ -804,7 +844,7 @@ pub(crate) struct Where {
 impl Where {
     /// Probe the current process environment once.
     pub(crate) fn probe() -> Self {
-        // Windows has no uid 0 to be: there the service is not offered at all
+        // Windows has no uid 0 to be
         #[cfg(unix)]
         // SAFETY: `geteuid` has no preconditions and cannot fail.
         let is_root = unsafe { libc::geteuid() == 0 };
@@ -1315,14 +1355,12 @@ mod tests {
             .expect(/* t */ "linux with systemd");
         assert!(lin.manages_processes());
 
-        // Windows: no background service yet, and ENGRAMMA_SERVICE_DIR does
-        // not lend one — its own words, and a usage error
+        // Windows: the person's own Run key, or files with ENGRAMMA_SERVICE_DIR
         for dir in [None, Some(dir.path().to_path_buf())] {
-            let err = manager_for("windows", dir, false, Some(&home), None)
-                .err()
-                .expect(/* t */ "windows has no service yet");
-            assert_eq!(err.code, 2, "usage error");
-            assert_eq!(err.message, NO_WINDOWS_SERVICE_MSG);
+            let real = dir.is_none();
+            let win = manager_for("windows", dir, false, Some(&home), None)
+                .expect(/* t */ "windows has a service");
+            assert_eq!(win.manages_processes(), real);
         }
 
         // Unknown OS: same usage error

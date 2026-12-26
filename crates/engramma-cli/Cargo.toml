@@ -118,8 +118,12 @@ libmimalloc-sys = "0.1.49"
 # starts is contained in (`CreateJobObjectW` and its kin, the list of the
 # threads to wake it); and a client's file replaced with its access list
 # kept (`ReplaceFileW`); and a file opened by its name inside a folder held
-# open (`NtCreateFile`, what `openat` is on Unix). The features those live under, and nothing more.
+# open (`NtCreateFile`, what `openat` is on Unix); and the line of the
+# registry that starts Engramma when the person signs in, with the program it
+# names. The features those live under, and nothing more.
 [target.'cfg(windows)'.dependencies]
+# what the CLI and the program Windows starts at sign-in must agree on
+engramma-background = { path = "../engramma-background" }
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
@@ -129,10 +133,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_JobObjects",
+    "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
+# the startup line of Windows is proven on every system
+engramma-background = { path = "../engramma-background" }
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode
 # the ticket — the binary variant that trusts it is built by the test
 # itself with the `test-relay` feature (never default)

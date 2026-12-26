@@ -29,7 +29,7 @@ debug = false
 
 [workspace]
 resolver = "2"
-members = ["crates/engramma-core", "crates/engramma-docs", "crates/engramma-embed", "crates/engramma-vault", "crates/engramma-cli", "crates/engramma-mcp", "crates/engramma-node", "crates/engramma-sync", "bench"]
+members = ["crates/engramma-core", "crates/engramma-docs", "crates/engramma-embed", "crates/engramma-vault", "crates/engramma-cli", "crates/engramma-mcp", "crates/engramma-node", "crates/engramma-sync", "crates/engramma-background", "bench"]
 
 [workspace.package]
 version = "0.8.0-beta.7"

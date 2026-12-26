@@ -35,8 +35,9 @@ use super::ui;
 ///
 /// On Unix they are SIGINT and SIGTERM, as always. On Windows they are
 /// Ctrl-C and the console closing (`CTRL_CLOSE_EVENT`, tokio's
-/// `ctrl_close`): a server there runs in a terminal of its own — there is
-/// no background service yet. What a close really does, in tokio's source
+/// `ctrl_close`), and for the background service, which has no console of
+/// its own to be told on, the event `engramma-background` names
+/// ([`asked`]). What a close really does, in tokio's source
 /// (`signal/windows/sys.rs`, 1.54): its console handler never returns for
 /// that event — "returning from the handler function of those events
 /// immediately terminates the process", says the `HandlerRoutine` page it
@@ -53,6 +54,8 @@ struct Stop {
     interrupt: tokio::signal::windows::CtrlC,
     #[cfg(windows)]
     terminate: tokio::signal::windows::CtrlClose,
+    #[cfg(windows)]
+    asked: tokio::sync::mpsc::Receiver<()>,
 }
 
 #[cfg(unix)]
@@ -81,6 +84,7 @@ impl Stop {
         Ok(Self {
             interrupt: ctrl_c()?,
             terminate: ctrl_close()?,
+            asked: asked()?,
         })
     }
 
@@ -90,8 +94,46 @@ impl Stop {
         tokio::select! {
             _ = self.interrupt.recv() => 130,
             _ = self.terminate.recv() => 143,
+            // told once; after that, or with nobody to tell it, never
+            Some(()) = self.asked.recv() => 143,
         }
     }
+}
+
+/// The event the background program asks its server to stop with, listened
+/// to by a thread of its own. Without one the channel is closed, and says
+/// nothing.
+#[cfg(windows)]
+fn asked() -> std::io::Result<tokio::sync::mpsc::Receiver<()>> {
+    use engramma_background as shared;
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{
+        INFINITE, OpenEventW, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    let (tell, told) = tokio::sync::mpsc::channel(1);
+    let Ok(name) = std::env::var(shared::STOP_ENV) else {
+        return Ok(told);
+    };
+    let name = shared::wide(&name);
+    // SAFETY: the name is closed by a zero. The right to wait (SYNCHRONIZE)
+    // is the same number for every object.
+    let raw = unsafe { OpenEventW(PROCESS_SYNCHRONIZE, 0, name.as_ptr()) };
+    if raw.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is an open handle nobody else holds.
+    let event = unsafe { OwnedHandle::from_raw_handle(raw) };
+    std::thread::Builder::new()
+        .name("stop-event".into())
+        .spawn(move || {
+            // SAFETY: an open handle, held by this thread through the call.
+            if unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
+                let _ = tell.blocking_send(());
+            }
+        })?;
+    Ok(told)
 }
 
 /// What a server is asked to be: the root it serves, the cell it serves,

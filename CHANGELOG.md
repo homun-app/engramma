@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and from the app. The permission is on that folder, not on its path. A
   link, a junction, a hidden file, a file with a second name and a file
   another program is writing are not taken.
+- On Windows Engramma can stay on in the background: `engramma service
+  install` starts it at every sign-in, with no administrator and no black
+  window, and starts it again if it falls. `service status` says how it is,
+  also when it was turned off in Windows's own settings, and `service
+  uninstall` and `self uninstall` take it away.
 
 ### Fixed
 

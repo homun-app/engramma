@@ -157,7 +157,7 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         ui::step(&line, &[]);
     }
 
-    // 3b. the background service (and on macOS, its log folder): first act after export
+    // 3b. the background service (and on macOS and Windows, its log folder): first act after export
     let service_removed = remove_service_with(
         service_mgr.as_deref(),
         &service_label,
@@ -263,8 +263,8 @@ fn foreign_serve_pid(root: &Path, service_state: service::State) -> Option<u32> 
     }
 }
 
-/// Stop/uninstall the background service when installed, and remove the macOS
-/// service log directory (`~/Library/Logs/Engramma`) if present. Returns
+/// Stop/uninstall the background service when installed, and remove the
+/// log directory of the service (`service::log_dir`) if present. Returns
 /// whether a service unit was uninstalled.
 fn remove_service_with(
     mgr: Option<&dyn service::Manager>,

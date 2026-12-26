@@ -3,10 +3,10 @@
 # under Git Bash on a Windows runner. It proves the binary starts, keeps
 # the memory in the profile and not where Git Bash's HOME points, writes
 # and finds a note, serves on 127.0.0.1, speaks MCP on stdio, connects the
-# assistants whose file it writes — and refuses, in words, what is not
-# there yet: the background service. Synthetic notes, no model: text search.
+# assistants whose file it writes. The background service has a script of its
+# own (windows-background.sh). Synthetic notes, no model: text search.
 #
-# On a Unix machine it runs too, without the refusals: the script itself
+# On a Unix machine it runs too, without the assistants: the script itself
 # can be tried before a runner is asked.
 #
 #   scripts/windows-smoke.sh <path to the engramma binary>
@@ -110,13 +110,6 @@ if ! grep -q "Gaia's tea" "$work/mcp.out"; then
 fi
 
 if [ -n "$windows" ]; then
-	echo "--- what is not there yet is refused in words"
-	if "$bin" service install >"$work/service.out" 2>&1; then
-		fail "the service was installed"
-	fi
-	cat "$work/service.out"
-	grep -q "no background service on Windows yet" "$work/service.out" || fail "the service was refused in other words"
-
 	echo "--- the assistants are connected in their own files"
 	export APPDATA LOCALAPPDATA
 	APPDATA=$(cygpath -w "$profile/AppData/Roaming")

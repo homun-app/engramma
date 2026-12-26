@@ -1198,7 +1198,7 @@ stays):
    and runs the same operation as `engramma model use`. No says the command
    to run later.
 6. **The background service.** If a user service manager is available
-   (macOS launchd or Linux systemd user) and the service is not already
+   (macOS launchd, Linux systemd user, or Windows) and the service is not already
    installed or previously declined in `<root>/service.json`, `setup` asks
    `Keep Engramma running in the background?`
    (`It starts when you log in, so the app is always one click away.`,
@@ -1240,7 +1240,8 @@ Then, in order:
 2. **The background service**, when installed (shown in the plan and in the
    outro as `the background service`), stopped and uninstalled as the first
    act after any memory export. On macOS, `self uninstall` also removes
-   `~/Library/Logs/Engramma` (whereas `engramma service uninstall` leaves
+   `~/Library/Logs/Engramma`, and on Windows
+   `%LOCALAPPDATA%\Engramma\Logs` (whereas `engramma service uninstall` leaves
    the log folder); on Linux logs live in the systemd journal.
 3. **Every assistant** that `connect --status` sees connected is
    disconnected, whatever root its entry points at, and the hooks of Claude
@@ -1438,6 +1439,18 @@ flags.
   (`journalctl --user -u <label>.service`). Managed with
   `systemctl --user daemon-reload`, `enable --now`, `disable --now`, and
   `show -p MainPID -p ActiveState`.
+- **Windows (the `Run` key).** Writes one value, named as the service, under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: no administrator is
+  needed. It starts `engramma-background.exe`, which must be beside
+  `engramma.exe`: a program without a console, so no black window opens. It
+  runs `engramma serve --service [--root …]` and starts it again when it
+  falls, after 1 s, then 2, 4… up to a minute. The log is
+  `%LOCALAPPDATA%\Engramma\Logs\serve.log`. The entry is listed in Settings >
+  Apps > Startup; turned off there, `status` and `install` say so
+  (`off_at_login` in the JSON, on Windows alone) and do not turn it back on.
+  If `engramma-background.exe` itself is killed, its server ends with it, and
+  both are back at the next sign-in or with `engramma app`. Windows takes a
+  startup line of 260 characters at most: a longer one is refused.
 - **WSL / systems without systemd.** On Linux when `/run/systemd/system` is
   absent, `service` exits `2` with
   `no service manager here: keep Engramma open with engramma app`.
@@ -1453,7 +1466,7 @@ Subcommands:
 - **`engramma service install`**: resolves the canonical path of the
   running binary (`current_exe()`), reinstalls if a service with the same
   label already exists (`uninstall` then `install`), starts it, clears any
-  saved decline in `<root>/service.json`, waits up to 5 s for
+  saved decline in `<root>/service.json`, waits up to 5 s (15 on Windows) for
   `<root>/serve.json` to answer with a pid matching the service's own
   state, and prints `service: running · <label> · pid N`. If another
   `serve` already holds the root (so the pid in `serve.json` does not
@@ -1480,8 +1493,8 @@ Subcommands:
   `the service runs <v1>, the binary is <v2>: engramma app restarts it`.
 
 `ENGRAMMA_SERVICE_DIR` redirects unit files to another folder and disables
-calling `launchctl` or `systemctl` (for tests: only unit files are read,
-written, or removed).
+calling `launchctl` or `systemctl`, or touching the registry (for tests: only
+unit files are read, written, or removed).
 
 ### JSON
 
