@@ -11,8 +11,8 @@
 //! is on a prerelease, and the prereleases are followed (choice 8 of the
 //! spec); the day a stable one lands, nobody is dragged on to the next beta.
 //!
-//! **The installer.** A release counts only when it carries the shell
-//! installer cargo-dist builds for it (`engramma-cli-installer.sh`): the
+//! **The installer.** A release counts only when it carries the installer
+//! cargo-dist builds for this system ([`INSTALLER`]): the
 //! notice never announces what `engramma self update` could not install —
 //! the rule axoupdater keeps on its own side.
 //!
@@ -30,8 +30,13 @@ pub const APP: &str = "engramma-cli";
 pub const OWNER: &str = "homun-app";
 /// The repository the releases belong to.
 pub const REPO: &str = "engramma";
-/// The shell installer cargo-dist builds for every release.
-pub const INSTALLER: &str = "engramma-cli-installer.sh";
+/// The installer cargo-dist builds for this system in every release: the
+/// shell one, the PowerShell one on Windows.
+pub const INSTALLER: &str = if cfg!(windows) {
+    "engramma-cli-installer.ps1"
+} else {
+    "engramma-cli-installer.sh"
+};
 /// The page of a release, for a person.
 pub const RELEASES: &str = "https://github.com/homun-app/engramma/releases";
 
@@ -54,7 +59,7 @@ pub struct Release {
     /// the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// Where the shell installer of this release downloads from, when the
+    /// Where the installer of this release downloads from, when the
     /// release has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installer: Option<String>,

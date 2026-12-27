@@ -23,6 +23,10 @@
 //! (`checksum = "sha256"`). Engramma verifies no hash of its own — one
 //! check, in one place, the one cargo-dist generates for every release.
 //!
+//! **On Windows** the last step is Engramma's own (`super::swap`, which says
+//! why): it takes the archive, compares its sha256 and changes both
+//! programs, or neither.
+//!
 //! The client of the updater is Engramma's: `ring` and Mozilla's roots,
 //! the trust of every other request the binary makes, and a limit on its
 //! patience.
@@ -31,14 +35,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axoupdater::{AxoUpdater, AxoupdateError, UpdateRequest};
+use axoupdater::{AxoUpdater, AxoupdateError};
 use serde_json::{Value, json};
 
 use crate::output::CliError;
 use crate::print_json;
 
-use super::releases::{APP, RELEASES};
-use super::{VERSION, Words, ask_now, current_version, exit_code};
+use super::releases::APP;
+use super::{VERSION, Words, ask_now, exit_code};
 
 /// How long a request of the updater may take, and to connect.
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -211,7 +215,11 @@ fn by_hand(words: &Words) -> Vec<String> {
         .clone()
         .unwrap_or_else(|| words.latest.page());
     vec![
-        format!("curl --proto '=https' --tlsv1.2 -LsSf {installer} | sh"),
+        if cfg!(windows) {
+            format!("powershell -ExecutionPolicy ByPass -c \"irm {installer} | iex\"")
+        } else {
+            format!("curl --proto '=https' --tlsv1.2 -LsSf {installer} | sh")
+        },
         CARGO.to_string(),
     ]
 }
@@ -262,26 +270,28 @@ fn not_this_binary(cli: &crate::Cli, words: &Words, said: &Said, updater: &AxoUp
     ))
 }
 
-/// The install: the release chosen above, by its tag, in the place of the
-/// receipt. The installer speaks for itself on the terminal; with `--json`
-/// its output stays out of the answer, and comes back in the error.
-fn install(
-    cli: &crate::Cli,
-    mut updater: AxoUpdater,
-    words: &Words,
-    said: &Said,
-    upgraded: bool,
-) -> Result<(), CliError> {
+/// What was put, and where.
+struct Put {
+    version: String,
+    tag: String,
+    prefix: String,
+    /// Held until the service runs the new programs: only then the old ones
+    /// can go.
+    #[cfg(windows)]
+    old: Old,
+}
+
+/// The release chosen above, by its tag, in the place of the receipt. The
+/// installer speaks for itself on the terminal; with `--json` its output
+/// stays out of the answer, and comes back in the error.
+#[cfg(not(windows))]
+fn put(cli: &crate::Cli, mut updater: AxoUpdater, words: &Words) -> Result<Put, CliError> {
     let tag = words.latest.tag.clone();
-    let went_wrong = |e: AxoupdateError| {
-        let error = said_by_axo(e, &tag);
-        answer(cli, &said.json(Some(words), Some((&error.message, &[]))));
-        error
-    };
+    let went_wrong = |e: AxoupdateError| said_by_axo(e, &tag);
     updater
-        .set_current_version(current_version())
+        .set_current_version(super::current_version())
         .map_err(went_wrong)?;
-    updater.configure_version_specifier(UpdateRequest::SpecificTag(tag.clone()));
+    updater.configure_version_specifier(axoupdater::UpdateRequest::SpecificTag(tag.clone()));
     if cli.json {
         updater.disable_installer_output();
     } else {
@@ -294,28 +304,121 @@ fn install(
         .enable_all()
         .build()
         .map_err(|e| CliError::internal(format!("tokio: {e}")))?;
-    let result = runtime.block_on(updater.run()).map_err(went_wrong)?;
-    let Some(result) = result else {
-        let error = CliError::internal(format!(
-            "`{tag}` is not newer than {VERSION}: nothing was done"
-        ));
-        answer(cli, &said.json(Some(words), Some((&error.message, &[]))));
-        return Err(error);
+    let result = runtime
+        .block_on(updater.run())
+        .map_err(went_wrong)?
+        .ok_or_else(|| {
+            CliError::internal(format!(
+                "`{tag}` is not newer than {VERSION}: nothing was done"
+            ))
+        })?;
+    Ok(Put {
+        version: result.new_version.to_string(),
+        tag: result.new_version_tag,
+        prefix: result.install_prefix.to_string(),
+    })
+}
+
+/// On Windows: both programs, or neither (`super::swap`).
+#[cfg(windows)]
+fn put(cli: &crate::Cli, updater: AxoUpdater, words: &Words) -> Result<Put, CliError> {
+    use super::swap;
+    let version = &words.latest.version;
+    let tag = &words.latest.tag;
+    let untouched = |why: String| {
+        CliError::internal(format!(
+            "the update to `{tag}` did not go: {why}\n  engramma {VERSION} is still there"
+        ))
     };
+    let prefix = updater
+        .install_prefix_root()
+        .map_err(|e| untouched(e.to_string()))?
+        .to_string();
+    // the receipt is for this binary: its folder is the one of the programs
+    let exe = std::env::current_exe().map_err(|e| untouched(e.to_string()))?;
+    let bin = exe
+        .parent()
+        .ok_or_else(|| untouched(format!("{}: no folder", exe.display())))?;
+    let archive = words
+        .latest
+        .installer
+        .as_deref()
+        .and_then(swap::archive_of)
+        .ok_or_else(|| untouched("the release has nothing for this computer".into()))?;
+    if !cli.json {
+        println!("updating {VERSION} → {version}: downloading {archive}");
+    }
+    let stage = swap::Stage::open(bin).map_err(untouched)?;
+    let sum = swap::fetch(&format!("{archive}.sha256")).map_err(untouched)?;
+    let bytes = swap::fetch(&archive).map_err(untouched)?;
+    swap::verify(&bytes, &sum).map_err(|why| untouched(format!("{archive}: {why}")))?;
+    stage.unpack(&bytes).map_err(untouched)?;
+    stage.answers(version).map_err(untouched)?;
+    let old = stage
+        .swap(bin)
+        .map_err(|why| CliError::internal(format!("the update to `{tag}` did not go: {why}")))?;
+    // the programs are the new ones: a receipt that stays behind is said,
+    // and is no failure of the update
+    if let Some(receipt) = super::uninstall::receipt_path()
+        && let Err(why) = swap::note_version(&receipt, version)
+    {
+        eprintln!("the install receipt still says {VERSION} ({why})");
+    }
+    Ok(Put {
+        version: version.clone(),
+        tag: tag.clone(),
+        prefix,
+        old: Old { old, _stage: stage },
+    })
+}
+
+/// The programs that were replaced. Dropped, they go: this one, which is
+/// still running, when it ends.
+#[cfg(windows)]
+struct Old {
+    old: Vec<PathBuf>,
+    // after `drop` below: it takes away what is left
+    _stage: super::swap::Stage,
+}
+
+#[cfg(windows)]
+impl Drop for Old {
+    fn drop(&mut self) {
+        // the last one is `engramma.exe`, this process
+        if let Some(this) = self.old.last() {
+            let _ = self_replace::self_delete_at(this);
+        }
+    }
+}
+
+/// The install, and what follows it.
+fn install(
+    cli: &crate::Cli,
+    updater: AxoUpdater,
+    words: &Words,
+    said: &Said,
+    upgraded: bool,
+) -> Result<(), CliError> {
+    let put = put(cli, updater, words).inspect_err(|error| {
+        answer(cli, &said.json(Some(words), Some((&error.message, &[]))));
+    })?;
     let root = crate::root(cli);
     if upgraded {
         println!(
             "Updated to {}. Service left stopped after memory upgrade. Review permissions before restarting.",
-            result.new_version
+            put.version
         );
         return Ok(());
     }
     let restarted = restart_service_if_installed(&root);
+    // the background program runs the new one: the old ones can go
+    #[cfg(windows)]
+    drop(put.old);
     let mut v = said.json(Some(words), None);
-    v["latest"] = json!(result.new_version.to_string());
-    v["tag"] = json!(result.new_version_tag);
+    v["latest"] = json!(put.version);
+    v["tag"] = json!(put.tag);
     v["updated"] = json!(true);
-    v["install_prefix"] = json!(result.install_prefix.to_string());
+    v["install_prefix"] = json!(put.prefix);
     v["service_restarted"] = json!(matches!(restarted, ServiceRestart::Restarted(_)));
     if cli.json {
         let service_installed = match &restarted {
@@ -329,8 +432,14 @@ fn install(
         print_json(&v);
     } else {
         println!(
-            "updated: engramma {} (was {VERSION}) — the release installer put it in {}",
-            result.new_version, result.install_prefix
+            "updated: engramma {} (was {VERSION}) — {} it in {}",
+            put.version,
+            if cfg!(windows) {
+                "put"
+            } else {
+                "the release installer put"
+            },
+            put.prefix
         );
         match &restarted {
             ServiceRestart::Restarted(label) => {
@@ -480,15 +589,33 @@ fn restart_service_with(
             why: e.message,
         };
     }
+    // the background program is there before its server is: only the server
+    // answering is a service that runs
+    if cfg!(windows) && mgr.manages_processes() {
+        use crate::service::WaitOutcome;
+        let why =
+            match crate::service::wait_for_service(mgr, &label, root, crate::service::INSTALL_WAIT)
+            {
+                Ok(WaitOutcome::Running(_)) => None,
+                Ok(WaitOutcome::HeldBy(pid)) => Some(format!("pid {pid} holds this memory")),
+                Ok(WaitOutcome::TimedOut) => Some(crate::service::log_hint(&label)),
+                Err(e) => Some(e.message),
+            };
+        if let Some(why) = why {
+            return ServiceRestart::Failed { label, why };
+        }
+    }
     ServiceRestart::Restarted(label)
 }
 
 /// The updater's words, in the CLI's: what went wrong and where to look.
+#[cfg(not(windows))]
 fn said_by_axo(e: AxoupdateError, tag: &str) -> CliError {
     match e {
         AxoupdateError::NoInstallerForPackage {} => CliError::internal(format!(
             "the release `{tag}` has no installer for this computer: take what there is for \
-             it from {RELEASES}"
+             it from {}",
+            super::releases::RELEASES
         )),
         AxoupdateError::VersionNotFound { version, .. } => {
             CliError::internal(format!("GitHub has no release `{version}` any more"))

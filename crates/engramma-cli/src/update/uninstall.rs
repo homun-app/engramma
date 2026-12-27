@@ -168,6 +168,19 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         say(interactive, "Removed the background service");
     }
 
+    // 3c. a memory somebody is using is found out now, while the assistants
+    // still have their entries and their keys
+    if delete_memory && cfg!(windows) {
+        let aside = put_aside(&root)?;
+        std::fs::rename(&aside, &root).map_err(|e| {
+            CliError::internal(format!(
+                "the memory is whole, at {}: it could not go back to {} ({e})",
+                aside.display(),
+                root.display()
+            ))
+        })?;
+    }
+
     // 4. disconnect every assistant, whatever root its entry points at
     let other_roots = connect::other_roots(&machine, &root);
     // their lines are gathered, then told as one step on the stream of the
@@ -207,16 +220,14 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     if remove_model {
         let model_root = engramma_embed::spec::model_root();
         if model_root.exists() {
-            std::fs::remove_dir_all(&model_root)
-                .map_err(|e| CliError::internal(format!("{}: {e}", model_root.display())))?;
+            remove_tree(&model_root)?;
         }
     }
 
     // 6. the memory — this root alone
     let mut memory_gone = false;
     if delete_memory {
-        std::fs::remove_dir_all(&root)
-            .map_err(|e| CliError::internal(format!("{}: {e}", root.display())))?;
+        remove_tree(&root)?;
         memory_gone = true;
     } else {
         let line = format!(
@@ -281,6 +292,39 @@ fn remove_service_with(
         service::remove_dir_if_exists(dir)?;
     }
     Ok(removed)
+}
+
+/// Remove a folder, whole. On Windows a file another program holds cannot be
+/// removed, and stopping there would leave half a memory: the folder is put
+/// aside first.
+fn remove_tree(dir: &Path) -> Result<(), CliError> {
+    if !cfg!(windows) {
+        return std::fs::remove_dir_all(dir)
+            .map_err(|e| CliError::internal(format!("{}: {e}", dir.display())));
+    }
+    let aside = put_aside(dir)?;
+    std::fs::remove_dir_all(&aside).map_err(|e| {
+        CliError::internal(format!(
+            "{} is removed in part only ({e}): remove what is left by hand",
+            aside.display()
+        ))
+    })
+}
+
+/// Rename a folder beside itself, which Windows refuses while anything in it
+/// is open: either nobody is using it, or nothing of it was touched.
+fn put_aside(dir: &Path) -> Result<PathBuf, CliError> {
+    let mut name = dir.as_os_str().to_os_string();
+    name.push(format!(".removing-{}", std::process::id()));
+    let aside = PathBuf::from(name);
+    std::fs::rename(dir, &aside).map_err(|e| {
+        CliError::internal(format!(
+            "{} is in use, nothing in it was removed ({e}): close the assistants, then run \
+             `engramma self uninstall` again",
+            dir.display()
+        ))
+    })?;
+    Ok(aside)
 }
 
 /// The final summary line: what was removed, in order.
@@ -485,29 +529,65 @@ fn remove_binary_and_receipt() -> Result<(), CliError> {
     }
     // the receipt is for this binary: remove both
     let exe = std::env::current_exe().map_err(|e| CliError::internal(e.to_string()))?;
-    let _ = std::fs::remove_file(&exe);
+    remove_programs(&exe)?;
     if let Some(receipt) = receipt_path() {
         let _ = std::fs::remove_file(&receipt);
     }
     Ok(())
 }
 
+/// The program, or why it stays: the receipt stays with it then.
+#[cfg(not(windows))]
+fn remove_programs(exe: &Path) -> Result<(), CliError> {
+    match std::fs::remove_file(exe) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CliError::internal(format!(
+            "the binary stays: {}: {e}",
+            exe.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// On Windows the two programs, and what an update may have left. This one
+/// is running: it is put aside now, and goes when it ends.
+#[cfg(windows)]
+fn remove_programs(exe: &Path) -> Result<(), CliError> {
+    let stays = |path: &Path, e: std::io::Error| {
+        CliError::internal(format!("the binary stays: {}: {e}", path.display()))
+    };
+    let background = exe.with_file_name(super::swap::PROGRAMS[0]);
+    match std::fs::remove_file(&background) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(stays(&background, e));
+        }
+        _ => {}
+    }
+    let _ = std::fs::remove_dir_all(exe.with_file_name(super::swap::STAGE));
+    // out of its name first: an assistant that still runs it would keep it
+    let aside = exe.with_file_name(".engramma-removed.exe");
+    let _ = std::fs::remove_file(&aside);
+    std::fs::rename(exe, &aside).map_err(|e| stays(exe, e))?;
+    let _ = self_replace::self_delete_at(&aside);
+    Ok(())
+}
+
 /// Where the release installer leaves its receipt, as axoupdater reads it
 /// (0.10, `receipt.rs`): under `$XDG_CONFIG_HOME` when it is set, else
 /// under the home's `.config` on Unix — and under `%LOCALAPPDATA%` on
-/// Windows, where neither `$HOME` nor `.config` is looked at.
-fn receipt_path() -> Option<PathBuf> {
-    let dir = std::env::var("XDG_CONFIG_HOME")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| {
-            if cfg!(windows) {
-                std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)
-            } else {
-                crate::platform::home_dir().map(|home| home.join(".config"))
-            }
-        })?;
-    Some(dir.join("engramma-cli").join("engramma-cli-receipt.json"))
+/// Windows, where neither `$HOME` nor `.config` is looked at. The first of
+/// the two that is there.
+pub(super) fn receipt_path() -> Option<PathBuf> {
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok().map(PathBuf::from);
+    let own = if cfg!(windows) {
+        std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)
+    } else {
+        crate::platform::home_dir().map(|home| home.join(".config"))
+    };
+    [xdg, own]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join("engramma-cli").join("engramma-cli-receipt.json"))
+        .find(|receipt| receipt.is_file())
 }
 
 /// The lines of a memory summary: one cell a line, then the size.

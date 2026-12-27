@@ -18,9 +18,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   window, and starts it again if it falls. `service status` says how it is,
   also when it was turned off in Windows's own settings, and `service
   uninstall` and `self uninstall` take it away.
+- On Windows `self update` changes both programs, or neither: the archive
+  is downloaded, its sha256 compared and the new program started once
+  before anything is touched, and the assistants may stay connected. `self
+  uninstall` takes both programs away, and does not begin to delete a
+  memory another program is using.
 
 ### Fixed
 
+- `self uninstall` said the binary was removed also when it could not be: it
+  now says why it stays, and keeps the install receipt.
 - A real failure of the sync lock file, such as a lock the filesystem
   refuses, is no longer reported as `SYNC_BUSY`: only a lock held by
   another service on the same root is "busy".

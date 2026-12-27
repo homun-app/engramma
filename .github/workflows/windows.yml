@@ -77,6 +77,19 @@ jobs:
       - run: cargo test -p engramma-cli --locked --test contained --test delivery
         env:
           ENGRAMMA_TEST_FAT: 'V:\'
+      # last: it builds the programs again, as a version of before
+      - name: an older version, to update from
+        run: |
+          now=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          mkdir "$RUNNER_TEMP/new" "$RUNNER_TEMP/old"
+          cargo build -p engramma-cli -p engramma-background --locked
+          cp target/debug/engramma.exe target/debug/engramma-background.exe "$RUNNER_TEMP/new"
+          sed -i "s/\"$now\"/\"0.0.1-beta.1\"/" Cargo.toml Cargo.lock crates/engramma-cli/Cargo.toml
+          cargo build -p engramma-cli -p engramma-background --locked
+          cp target/debug/engramma.exe target/debug/engramma-background.exe "$RUNNER_TEMP/old"
+          git checkout Cargo.toml Cargo.lock crates/engramma-cli/Cargo.toml
+      - run: scripts/windows-update.sh "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+        timeout-minutes: 10
 
   # The three long property suites of the core apart, so an answer on the
   # rest does not wait for them.

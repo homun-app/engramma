@@ -124,6 +124,11 @@ libmimalloc-sys = "0.1.49"
 [target.'cfg(windows)'.dependencies]
 # what the CLI and the program Windows starts at sign-in must agree on
 engramma-background = { path = "../engramma-background" }
+# `self update` and `self uninstall` there (update/swap.rs): the archive of a
+# release, and a program that goes away while it runs. Both in the lock
+# already, of the documents and of axoupdater.
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+self-replace = "1.5"
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
@@ -138,6 +143,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# the update of Windows, proven on every system
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # the startup line of Windows is proven on every system
 engramma-background = { path = "../engramma-background" }
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode

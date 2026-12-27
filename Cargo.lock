@@ -1801,6 +1801,7 @@ dependencies = [
  "rten-tensor",
  "rusqlite",
  "rustls",
+ "self-replace",
  "semver",
  "serde",
  "serde_json",
@@ -1818,6 +1819,7 @@ dependencies = [
  "utoipa-axum",
  "webpki-roots",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

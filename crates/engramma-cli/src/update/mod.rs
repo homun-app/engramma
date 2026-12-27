@@ -37,6 +37,8 @@ pub mod cache;
 pub mod github;
 mod install;
 pub mod releases;
+#[cfg(any(windows, test))]
+mod swap;
 pub mod uninstall;
 
 use std::io::IsTerminal as _;

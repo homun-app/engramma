@@ -1035,7 +1035,14 @@ Updates the binary with the release installer — the one of cargo-dist that
    downloads the archive and refuses it unless its hash is the one
    cargo-dist wrote into it for that release (`checksum = "sha256"` in
    `dist-workspace.toml`). Engramma verifies no hash of its own — one
-   check, in one place.
+   check, in one place. **On Windows** Engramma does this step itself:
+   it takes `engramma-cli-<arch>-pc-windows-msvc.zip` and its `.sha256`
+   from the same release, compares them, starts the new program once to
+   read its version, and only then renames the old programs away and the
+   new ones into their place, `engramma.exe` last. If a rename fails, those
+   done are undone. An update that is stopped is run again. Assistants
+   that are connected go on with the version they started, until they
+   are restarted.
 4. **The background service.** After the binary is replaced, if a
    background service is installed for this data root (`engramma service`),
    `self update` restarts it (`stop` + `start`) so it runs the new version
@@ -1259,9 +1266,14 @@ Then, in order:
    when that folder is there), as `engramma export` writes it; if it fails,
    the command stops and nothing is stopped, disconnected or deleted. Entries
    that pointed at other roots leave them untouched, named as `not touched`.
+   On Windows a memory another program has open is not deleted, not even in
+   part: the command stops before the assistants are disconnected, and says to
+   close them.
 6. **The binary and its receipt**, last. Without a receipt (exit 3) or with
    another binary's (exit 2) the binary stays — the rest is done, and the
-   words say how to take it (`cargo uninstall engramma-cli`).
+   words say how to take it (`cargo uninstall engramma-cli`). On Windows
+   `engramma-background.exe` goes too, and `engramma.exe` as soon as the
+   command ends; the folder stays on the `PATH`, as cargo's own does.
 
 `engramma update` and `engramma uninstall` are hidden aliases of
 `engramma self update` and `engramma self uninstall`; the plan and the
