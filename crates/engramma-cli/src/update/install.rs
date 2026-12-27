@@ -428,12 +428,12 @@ fn install(
         print_json(&v);
     } else {
         println!(
-            "updated: engramma {} (was {VERSION}) — {} it in {}",
+            "updated: engramma {} (was {VERSION}) — {} {}",
             put.version,
             if cfg!(windows) {
-                "put"
+                "both programs are in"
             } else {
-                "the release installer put"
+                "the release installer put it in"
             },
             put.prefix
         );

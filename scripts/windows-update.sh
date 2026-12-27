@@ -193,12 +193,13 @@ echo "--- the memory in use is not deleted by half"
 py hold "$(cygpath -w "$memory/cells/default.sqlite")" "$(cygpath -w "$work/held")" "$(cygpath -w "$work/end2")" &
 hold=$!
 until_there "$work/held"
-(cd "$memory" && find . -type f | sort) >"$work/files.before"
+(cd "$memory" && find . -type f | LC_ALL=C sort) >"$work/files.before"
 if "$exe" self uninstall --yes --delete-memory >"$work/gone.out" 2>&1; then fail "a memory in use was deleted"; fi
 cat "$work/gone.out"
 grep -q "nothing in it was removed" "$work/gone.out" || fail "refused in other words"
-(cd "$memory" && find . -type f | sort) >"$work/files.after"
-diff "$work/files.before" "$work/files.after" || fail "a file of the memory is gone"
+(cd "$memory" && find . -type f | LC_ALL=C sort) >"$work/files.after"
+# counting the other devices may have made a file: none may be missing
+[ -z "$(LC_ALL=C comm -23 "$work/files.before" "$work/files.after")" ] || fail "a file of the memory is gone"
 only "$new"
 touch "$work/end2"
 wait "$hold"
