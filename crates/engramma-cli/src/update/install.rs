@@ -339,11 +339,7 @@ fn put(cli: &crate::Cli, updater: AxoUpdater, words: &Words) -> Result<Put, CliE
     let bin = exe
         .parent()
         .ok_or_else(|| untouched(format!("{}: no folder", exe.display())))?;
-    let archive = words
-        .latest
-        .installer
-        .as_deref()
-        .and_then(swap::archive_of)
+    let archive = swap::archive_of(tag, super::github::test_api().as_deref())
         .ok_or_else(|| untouched("the release has nothing for this computer".into()))?;
     if !cli.json {
         println!("updating {VERSION} → {version}: downloading {archive}");

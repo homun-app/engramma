@@ -127,7 +127,7 @@ put_old
 printf 'the boiler is serviced in March' >"$work/note.md"
 note=$("$exe" add --source me --confidence stated "$(cygpath -w "$work/note.md")" | awk '{print $NF}' | tr -d '\r')
 mkdir "$work/profile/.cursor"
-"$exe" connect --propose --yes
+"$exe" connect --client cursor --propose --yes
 grep -q engramma "$work/profile/.cursor/mcp.json" || fail "Cursor is not connected"
 cp "$work/profile/.cursor/mcp.json" "$work/cursor.before"
 "$exe" grants concede --tool cursor --actions read --on default
@@ -204,7 +204,7 @@ touch "$work/end2"
 wait "$hold"
 
 echo "--- uninstall keeps the memory"
-"$exe" connect --propose --yes
+"$exe" connect --client cursor --propose --yes
 "$exe" service install
 running
 "$exe" self uninstall --yes >"$work/gone.out" 2>&1 || fail "uninstall did not go"

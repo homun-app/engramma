@@ -38,12 +38,17 @@ const OLD: &str = "old-";
 /// More than a program of ours will ever be.
 const LARGEST: u64 = 512 * 1024 * 1024;
 
-/// The archive of a release for this computer, beside its installer.
-pub(super) fn archive_of(installer: &str) -> Option<String> {
-    let (base, _) = installer.rsplit_once('/')?;
+/// The archive of a release for this computer. Its address is made of what
+/// this binary knows and of a tag that spells a version: never of an address
+/// read in the list, which may come from a file of the cache. `api` is the
+/// tests' base, when they set theirs.
+pub(super) fn archive_of(tag: &str, api: Option<&str>) -> Option<String> {
+    use super::releases::{APP, RELEASES};
+    let tag = tag.trim();
+    super::releases::version_of_tag(tag)?;
+    let base = api.unwrap_or(RELEASES);
     Some(format!(
-        "{base}/{}-{}-pc-windows-msvc.zip",
-        super::releases::APP,
+        "{base}/download/{tag}/{APP}-{}-pc-windows-msvc.zip",
         std::env::consts::ARCH
     ))
 }
@@ -53,6 +58,8 @@ pub(super) fn archive_of(installer: &str) -> Option<String> {
 pub(super) fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let mut response = ureq::get(url)
         .config()
+        // the redirects too; the tests alone speak with the loopback
+        .https_only(super::github::test_api().is_none())
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         // a slow line is let finish; one that stopped is not waited for ever
@@ -456,14 +463,23 @@ mod tests {
     }
 
     #[test]
-    fn the_archive_is_beside_the_installer() {
+    fn the_archive_is_at_github_and_its_tag_spells_a_version() {
         assert_eq!(
-            archive_of("https://x/download/v1/engramma-cli-installer.ps1").unwrap(/* t */),
+            archive_of("v0.8.0-beta.8", None).unwrap(/* t */),
             format!(
-                "https://x/download/v1/engramma-cli-{}-pc-windows-msvc.zip",
+                "https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.8/engramma-cli-{}-pc-windows-msvc.zip",
                 std::env::consts::ARCH
             )
         );
+        for tag in [
+            "",
+            "latest",
+            "v1.0.0/../../../../evil",
+            "v1.0.0?x",
+            "@evil.example",
+        ] {
+            assert_eq!(archive_of(tag, None), None, "{tag}");
+        }
     }
 
     #[test]

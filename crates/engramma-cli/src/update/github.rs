@@ -67,11 +67,15 @@ impl std::fmt::Display for Failure {
 /// The base of the API: the tests' when they set their variable, GitHub's
 /// otherwise.
 pub fn api_base() -> String {
+    test_api().unwrap_or_else(|| API.to_string())
+}
+
+/// The base the tests set, when they did.
+pub fn test_api() -> Option<String> {
     std::env::var(TEST_API)
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| API.to_string())
 }
 
 /// The one request's address: a page of the releases, newest first.
