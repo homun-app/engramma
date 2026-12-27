@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- The two Windows programs are signed, by the maintainer's Certum
+  certificate for open source developers.
+
 ## [0.8.0-beta.8] - 2026-12-27
 
 ### Added

@@ -55,7 +55,12 @@ The first release command builds, signs, submits to Apple and verifies. The seco
 signed bundle in `target/mac-releases/<tag>/<commit>/`, checks the remote
 and CI, uploads five files to a draft, checks their digests and pushes one
 annotated tag. Linux and Windows jobs run in parallel with verification.
-Publication requires all four targets. The final job adds missing assets, compares
+The two Windows programs are then signed in a job apart, by the Certum
+certificate: its login is in the `windows-signing` environment, which main
+and `v*` tags alone reach. If that login fails nothing is published: run the
+failed jobs again. Before a release try it with the `windows signature check`
+workflow, from main, on the last published tag. The certificate expires on
+2027-07-09. Publication requires all four targets. The final job adds missing assets, compares
 all uploaded digests and publishes that same draft.
 
 If a run fails, inspect the tag and draft first. Retry the failed jobs for

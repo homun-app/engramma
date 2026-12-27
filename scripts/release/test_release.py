@@ -2,10 +2,12 @@
 """Offline verification with a disposable signing key and a fake draft."""
 import json
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +15,7 @@ sys.dont_write_bytecode = True
 import apple
 import mac
 import publish
+import windows
 
 TAG = "v1.2.3-beta.1"
 SHA = "a" * 40
@@ -158,6 +161,72 @@ class ReleaseTest(unittest.TestCase):
                     items[name] = gone
             publish.complete(self.root, TAG, SHA, manifest)
             self.assertEqual(len(calls), 2)
+
+
+class WindowsTest(unittest.TestCase):
+    """The archive opened for signing and closed again."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "distrib"
+        self.programs = Path(tmp.name) / "programs"
+        self.folder.mkdir()
+        archive = self.folder / windows.ARCHIVE
+        with zipfile.ZipFile(archive, "w") as z:
+            for name in windows.PROGRAMS:
+                z.writestr(name, self.program(name))
+            z.writestr("LICENSE", "text")
+        h = mac.digest(archive)
+        (self.folder / windows.CHECKSUM).write_text(f"{h} *{windows.ARCHIVE}\n\n")
+        (self.folder / windows.MANIFEST).write_text(json.dumps(
+            {"artifacts": {windows.ARCHIVE: {"checksums": {"sha256": h}}}}))
+        windows.unpack(self.folder, self.programs)
+
+    @staticmethod
+    def program(name):
+        p = bytearray(512)
+        p[:2] = b"MZ"
+        struct.pack_into("<I", p, 0x3C, 64)
+        p[64:68] = b"PE\0\0"
+        struct.pack_into("<H", p, 64 + 24, 0x20B)
+        return bytes(p) + name.encode().ljust(32, b".")
+
+    def sign(self, name, change=b""):
+        path = self.programs / name
+        p = bytearray(path.read_bytes())
+        struct.pack_into("<I", p, 64 + 24 + 64, 7)
+        struct.pack_into("<II", p, 64 + 24 + 112 + 32, len(p), 16)
+        p[300:300 + len(change)] = change
+        path.write_bytes(bytes(p) + b"s" * 16)
+
+    def test_signed_programs_go_back_and_the_rest_stays(self):
+        before = mac.digest(self.folder / windows.ARCHIVE)
+        for name in windows.PROGRAMS:
+            self.sign(name)
+        windows.repack(self.folder, self.programs)
+        self.assertNotEqual(mac.digest(self.folder / windows.ARCHIVE), before)
+        with zipfile.ZipFile(self.folder / windows.ARCHIVE) as z:
+            self.assertEqual(z.namelist(), [*windows.PROGRAMS, "LICENSE"])
+            self.assertEqual(z.read("LICENSE"), b"text")
+            for name in windows.PROGRAMS:
+                self.assertTrue(windows.signed(z.read(name)))
+
+    def test_one_program_without_signature_stops(self):
+        self.sign(windows.PROGRAMS[0])
+        with self.assertRaises(SystemExit):
+            windows.repack(self.folder, self.programs)
+
+    def test_another_program_with_a_signature_stops(self):
+        self.sign(windows.PROGRAMS[0], b"changed")
+        self.sign(windows.PROGRAMS[1])
+        with self.assertRaises(SystemExit):
+            windows.repack(self.folder, self.programs)
+
+    def test_an_archive_that_is_not_the_built_one_stops(self):
+        (self.folder / windows.CHECKSUM).write_text("0" * 64 + f" *{windows.ARCHIVE}\n")
+        with self.assertRaises(SystemExit):
+            windows.check(self.folder)
 
 
 if __name__ == "__main__":

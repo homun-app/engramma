@@ -27,11 +27,13 @@ The installer puts two programs in `%USERPROFILE%\.cargo\bin` (or in the
 `engramma.exe`, and `engramma-background.exe`, which keeps it on without a
 black window. Leave them together.
 
-### They are not signed yet
+### Who made them
 
-Windows does not know who made them. If you download the archive with the
-browser, SmartScreen may stop it the first time. Where Smart App Control is
-on, Windows may refuse the programs: use WSL2 there.
+After 0.8.0-beta.8 both programs carry the signature of the maintainer, by a
+Certum certificate for open source developers: Properties > Digital
+Signatures shows it. SmartScreen may still warn about a new version until
+enough people have run it. 0.8.0-beta.8 is not signed: where Smart App Control
+is on, Windows may refuse it.
 
 Every archive has its sha256 beside it on the
 [releases page](https://github.com/homun-app/engramma/releases), and says

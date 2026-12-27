@@ -1,0 +1,72 @@
+# Signs the programs of a published release again, to try the login to Certum
+# before a release needs it. Nothing is published: the signed archive is
+# installed on another runner and thrown away. By hand and from main alone:
+# the login to Certum is in the windows-signing environment.
+name: windows signature check
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to try
+        required: true
+permissions:
+  contents: read
+concurrency: certum
+env:
+  TAG: ${{ inputs.tag }}
+jobs:
+  sign:
+    runs-on: windows-2022
+    environment: windows-signing
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The published archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" -D distrib -p '*windows*' -p '*installer.ps1' -p dist-manifest.json
+          mv distrib/dist-manifest.json distrib/x86_64-pc-windows-msvc-dist-manifest.json
+          python scripts/release/windows.py unpack distrib programs
+      - name: Sign
+        shell: pwsh
+        env:
+          SIMPLYSIGN_LOGIN: ${{ secrets.SIMPLYSIGN_LOGIN }}
+          SIMPLYSIGN_TOTP_SEED: ${{ secrets.SIMPLYSIGN_TOTP_SEED }}
+        run: scripts/release/windows-sign.ps1 programs/engramma.exe programs/engramma-background.exe
+      - run: python scripts/release/windows.py repack distrib programs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-check
+          path: distrib/*
+          retention-days: 1
+          if-no-files-found: error
+  install:
+    needs: sign
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-check
+          path: public
+      - name: A computer that never saw SimplySign trusts both programs
+        shell: pwsh
+        run: |
+          Expand-Archive public/engramma-cli-x86_64-pc-windows-msvc.zip opened
+          foreach ($name in 'engramma.exe', 'engramma-background.exe') {
+            $s = Get-AuthenticodeSignature "opened/$name"
+            "$name  $($s.Status)  $($s.SignerCertificate.Subject)  until $($s.SignerCertificate.NotAfter)"
+            if ($s.Status -ne 'Valid' -or -not $s.TimeStamperCertificate) { throw "$name is not signed" }
+          }
+      - shell: bash
+        run: scripts/windows-installer.sh public
