@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLIENTS, GRANT_IN_FORCE } from '../lib/fixtures';
-import { assistantRow } from '../lib/assistantAccess';
+import { assistantRow, proposesOn } from '../lib/assistantAccess';
 import { api } from '../api/client';
 import { apiPath, paths } from '../api/paths';
 import { comeIn, memory, stubServer } from '../test/server';
@@ -11,7 +11,7 @@ import AssistantBoard from './AssistantBoard.svelte';
 
 const clients = CLIENTS.slice(0, 2).map((c) => ({ ...c, also_in: [] }));
 const tools = clients.map((c) => ({ id: 'tool:' + c.id, label: c.id, actor: c.identity, source: 'stdio' }));
-const settings = { cells: ['studio', 'docs'], direct: false, write: [] };
+const settings = { cells: ['studio', 'docs'], direct: false, follow_grants: false, write: [] };
 const agents = tools.map((tool, i) => ({
   tool: tool.id,
   unverified: false,
@@ -126,6 +126,41 @@ it('shows actual reads when proposals are disabled and avoids green until verifi
   expect(assistantRow(client, { ...view, grants: [{ ...grants[0]!, actions: ['read'] }] }).state).toBe('check');
 });
 
+it('takes a memory given after the launch as served when the entry follows the grants', () => {
+  const a = agents[0]!,
+    client = clients[0]!;
+  const given = ['read', 'propose'];
+  const grants = ['studio', 'later'].map((cell) => ({ ...GRANT_IN_FORCE, subject: a.tool, cell, actions: given }));
+  const row = (follow_grants: boolean, direct = false, gone = '') => {
+    const saved = { cells: ['studio'], direct, write: [], follow_grants };
+    const launch = {
+      settings: saved,
+      instance: 'A',
+      started: 1,
+      version: '1',
+      matches_saved: true,
+      create: [],
+      wildcard_create: false,
+      available: grants
+        .filter((g) => g.cell !== gone)
+        .map((g) => ({ cell: g.cell, actions: given, limits: [], registry: given })),
+    };
+    const agent = { ...a, saved: [{ ...a.saved[0]!, settings: saved }], sessions: [launch] };
+    return assistantRow(client, { ...view, grants, access: { ...view.access, agents: [agent] } });
+  };
+  expect(row(true).state).toBe('ready');
+  expect(row(true).effective?.map((c) => c.cell)).toEqual(['studio', 'later']);
+  // an entry of before is still limited to its cells, and a direct one never proposes
+  expect(row(false).detail).toBe('batch.missing');
+  expect(row(true, true).detail).toBe('access.noProposals');
+  // a granted memory that is not there is never «verified»
+  expect(row(true, false, 'later').state).toBe('limited');
+  const entry = { cells: ['studio'], direct: false, write: [], follow_grants: true };
+  expect(proposesOn(entry, 'later')).toBe(true);
+  expect(proposesOn({ ...entry, follow_grants: false }, 'later')).toBe(false);
+  expect(proposesOn({ ...entry, direct: true }, 'later')).toBe(false);
+});
+
 it('stops the batch if a launcher changes after review', async () => {
   comeIn();
   const changed = clients.map((c) => ({ ...c, identity: null }));
@@ -159,7 +194,7 @@ it('requires a separate launch review and never posts a grant to repair the clie
   stubServer(memory({ assistants: { clients }, grants: { ...view, grants } }, [
     apiPath(paths.repair), ({ body }) => {
       sent.push(body);
-      return { before: settings, after: { ...settings, write: ['studio'] }, review: 'launch', applied: sent.length === 3, backup: 'original.bak' };
+      return { before: settings, after: { ...settings, write: ['studio'] }, reaches: ['studio', 'docs'], review: 'launch', applied: sent.length === 3, backup: 'original.bak' };
     },
   ]));
   await api.start();

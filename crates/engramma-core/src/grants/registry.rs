@@ -1209,18 +1209,18 @@ impl PolicyHandle {
     /// [`GrantsError::Judge`] when the new version does not build: the old
     /// one stays in force and the error reaches the write, which refuses —
     /// a judge that cannot build must never look like a door that opened.
+    /// The stamp is kept only AFTER its version is in force: a failed load
+    /// is tried again by the next call, and a call that arrives during a
+    /// load never takes the old version for the new one.
     pub fn refresh(&self) -> Result<(), GrantsError> {
-        let now = stamp_of(&self.path);
-        let moved = {
-            let mut last = self
-                .last_stamp
+        let stamp = || {
+            self.last_stamp
                 .lock()
-                .map_err(|_| GrantsError::Judge("stamp lock poisoned".into()))?;
-            let moved = *last != now;
-            *last = now;
-            moved
+                .map_err(|_| GrantsError::Judge("stamp lock poisoned".into()))
         };
-        if !moved {
+        let now = stamp_of(&self.path);
+        let before = *stamp()?;
+        if before == now {
             return Ok(());
         }
         let fresh = (self.load)()?;
@@ -1230,6 +1230,11 @@ impl PolicyHandle {
             .current
             .write()
             .map_err(|_| GrantsError::Judge("policy lock poisoned".into()))? = fresh;
+        // moved again, or marked, during the load: the next call reloads
+        let mut last = stamp()?;
+        if *last == before {
+            *last = now;
+        }
         Ok(())
     }
 

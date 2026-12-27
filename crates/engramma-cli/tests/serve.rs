@@ -5955,8 +5955,15 @@ fn launch_repair_is_reviewed_without_grant_or_identity_changes() {
     ]);
     let key = cli_json(&stage, &["grants", "tools", "--json"])["tools"][0]["id"].clone();
     let file = dir.join("mcp.json");
-    let original = std::fs::read_to_string(&file).unwrap();
-    let before = acts(&stage.root).len();
+    // an entry of before: its cells were a limit, and the repair is the
+    // last one it needs
+    let mut entry: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    entry["mcpServers"]["engramma"]["args"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|a| a != "--follow-grants");
+    let original = serde_json::to_string_pretty(&entry).unwrap();
+    std::fs::write(&file, &original).unwrap();
     let server = Server::start(&stage, "serve", &[]);
     server.printed("serve", "127.0.0.1");
     let app = App::enter(&server);
@@ -5967,10 +5974,23 @@ fn launch_repair_is_reviewed_without_grant_or_identity_changes() {
     assert_eq!(preview.status, 200, "{}", preview.body);
     let result = preview.json();
     assert_eq!(result["after"]["direct"], true);
+    assert_eq!(result["before"]["follow_grants"], false);
+    assert_eq!(result["after"]["follow_grants"], true);
     assert_eq!(result["after"]["cells"], json!(["default", "studio"]));
+    assert_eq!(result["reaches"], json!(["default", "studio"]));
     assert!(!preview.body.contains("agent-key"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    // a memory the grants open in the meantime: the review is not this one
     body["review"] = result["review"].clone();
+    run(&["cell", "create", "terza"]);
+    run(&["grants", "concede", "--tool", "cursor", "--actions", "read"]);
+    assert_eq!(send(&body).status, 400);
+    body["review"] = Value::Null;
+    let wide = send(&body).json();
+    assert_eq!(wide["after"]["cells"], json!(["default", "studio"]));
+    assert_eq!(wide["reaches"], json!(["default", "studio", "terza"]));
+    let before = acts(&stage.root).len();
+    body["review"] = wide["review"].clone();
     body["direct"] = json!(false);
     assert_eq!(send(&body).status, 400);
     body["direct"] = json!(true);
@@ -6140,4 +6160,79 @@ fn model_commands_limit_inputs() {
     );
     assert!(!stage.root.join("config.json").exists());
     assert_eq!(server.stop(libc::SIGINT).code(), Some(0));
+}
+
+/// The page tells of a following session what it serves NOW: a memory
+/// given after its launch is in, one taken back is out.
+#[test]
+fn a_following_session_is_shown_with_the_memories_of_now() {
+    use std::io::{BufRead as _, Write as _};
+    let stage = Stage::new();
+    cli_json(&stage, &["cell", "create", "studio", "--json"]);
+    cli_json(&stage, &["cell", "create", "segreta", "--json"]);
+    let key = common::provision(&stage.root, "cursor", "default", "");
+    let mut mcp = std::process::Command::new(env!("CARGO_BIN_EXE_engramma"))
+        .arg("--root")
+        .arg(&stage.root)
+        .args(["mcp", "--cells", "default", "--follow-grants"])
+        .args(["--actor", "cursor", "--agent-key"])
+        .arg(key)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = mcp.stdin.take().unwrap();
+    let mut out = std::io::BufReader::new(mcp.stdout.take().unwrap());
+    let mut say = |line: &str| writeln!(stdin, "{line}").unwrap();
+    let mut answer = String::new();
+    say(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+    );
+    out.read_line(&mut answer).unwrap();
+    say(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+
+    let server = Server::start(&stage, "serve", &[]);
+    server.printed("serve", "127.0.0.1");
+    let app = App::enter(&server);
+    let session = || {
+        // the presence is announced right after the handshake, on its own
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let view = app.get(&format!("{ACCESS}/grants")).json();
+            let session = view["access"]["agents"][0]["sessions"][0].clone();
+            if !session.is_null() {
+                return session;
+            }
+            assert!(std::time::Instant::now() < until, "no session: {view}");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    let served = |s: &Value| -> Vec<String> {
+        s["available"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["cell"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let now = session();
+    assert_eq!(now["settings"]["follow_grants"], true, "{now}");
+    assert_eq!(served(&now), ["default"], "{now}");
+    let on = ["--tool", "cursor", "--on", "studio"];
+    let give = [
+        &["grants", "concede"][..],
+        &on,
+        &["--actions", "read", "--json"],
+    ]
+    .concat();
+    cli_json(&stage, &give);
+    let now = session();
+    assert_eq!(served(&now), ["default", "studio"], "{now}");
+    assert_eq!(now["available"][1]["actions"], serde_json::json!(["read"]));
+    let take = stage.run(&[&["grants", "revoke"][..], &on].concat());
+    assert!(take.status.success(), "{}", said(&take));
+    assert_eq!(served(&session()), ["default"]);
+    let _ = mcp.kill();
+    let _ = mcp.wait();
 }

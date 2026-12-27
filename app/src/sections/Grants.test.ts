@@ -97,7 +97,7 @@ describe('Grants', () => {
 
   it.each(['same', 'changed', 'shared', 'obsolete', 'unverified'])('local session comparison · %s', async mode => {
     comeIn();
-    const settings = { cells: ['default'], direct: false, write: [] };
+    const settings = { cells: ['default'], direct: false, follow_grants: false, write: [] };
     const saved = { client: 'Cursor', state: mode === 'obsolete' ? 'obsolete' : 'current', settings };
     const session = {
       settings, instance: 'A', version: '1', started: 100, matches_saved: mode !== 'changed',

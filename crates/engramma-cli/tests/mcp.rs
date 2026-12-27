@@ -1676,3 +1676,375 @@ fn in_gestisci_the_owner_fixture_requests_and_receives_nothing() {
     assert_eq!(tool_payload(&res)["status"], "pending", "{res}");
     drop(mcp);
 }
+
+/// The owner's CLI on a synthetic root: it must succeed.
+fn owner(root: &std::path::Path, args: &[&str]) {
+    let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap(/* t */);
+    assert!(
+        out.status.success(),
+        "`{args:?}`: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The server as `connect` starts it: `--cells` to begin with, and every
+/// memory the person gives its identity from then on.
+fn spawn_following(root: &std::path::Path, cells: &str, write: &str) -> Mcp {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_engramma"));
+    command
+        .args(["mcp", "--root"])
+        .arg(root)
+        .args(["--cells", cells, "--follow-grants", "--actor", "reader"])
+        .arg("--agent-key")
+        .arg(common::provision(root, "reader", cells, write));
+    if !write.is_empty() {
+        command.args(["--write", write]);
+    }
+    let child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(/* test-only */);
+    Mcp { child }
+}
+
+/// `memory_search`, on a cell or on all of them (`""`).
+fn search(mcp: &mut Mcp, id: i64, cell: &str, query: &str) -> serde_json::Value {
+    let mut arguments = serde_json::json!({ "query": query });
+    if !cell.is_empty() {
+        arguments["cell"] = serde_json::json!(cell);
+    }
+    mcp.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": "memory_search", "arguments": arguments }
+        })
+        .to_string(),
+    );
+    mcp.read_response(id)
+}
+
+/// Whether a search that ANSWERED holds the note: an error is no absence.
+fn finds(res: &serde_json::Value, note: &Note) -> bool {
+    let payload = tool_payload(res);
+    let hits = payload["hits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the search did not answer: {res}"));
+    hits.iter().any(|h| h["note"]["id"] == note.id.to_string())
+}
+
+/// The person gives a connected assistant a memory: it reads it, and
+/// proposes to it, in the SAME process. A revocation closes it as fast.
+#[test]
+fn a_memory_given_while_connected_needs_no_restart() {
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    let home = make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    let work = make_cell(&cells, "lavoro", "Il progetto Orione usa Rust.");
+    make_cell(&cells, "segreta", "Nota riservata su Torino.");
+    open_with_policy(&cells, "lavoro", serde_json::json!({ "write": "propose" }));
+    let mut mcp = spawn_following(dir.path(), "famiglia", "");
+    let said = init(&mut mcp, 1, "2025-06-18", false);
+    let words = said["result"]["instructions"].as_str().unwrap_or_default();
+    assert!(words.contains("memory_grants"), "{words}");
+    assert!(
+        !words.contains("lavoro") && !words.contains("segreta"),
+        "{words}"
+    );
+
+    // not given yet: the answer of a cell that does not exist
+    let closed = search(&mut mcp, 2, "lavoro", "Orione");
+    let unknown = search(&mut mcp, 3, "inventata", "Orione");
+    let message = |v: &serde_json::Value| {
+        v["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(!message(&closed).is_empty(), "{closed}");
+    assert_eq!(
+        message(&closed).replace("lavoro", "inventata"),
+        message(&unknown)
+    );
+    assert!(!message(&closed).contains("segreta"), "{closed}");
+
+    // reading, given now
+    let give = [
+        "grants",
+        "concede",
+        "--tool",
+        "reader",
+        "--on",
+        "lavoro",
+        "--actions",
+    ];
+    owner(dir.path(), &[&give[..], &["read"]].concat());
+    let res = search(&mut mcp, 4, "lavoro", "Orione");
+    assert!(finds(&res, &work), "{res}");
+    // and it joins the search over everything
+    let res = search(&mut mcp, 5, "", "Orione");
+    assert!(finds(&res, &work), "{res}");
+    let res = search(&mut mcp, 6, "segreta", "Torino");
+    assert!(!message(&res).is_empty(), "never given: {res}");
+
+    // proposing is another permission, and follows as well
+    mcp.send(&propose_call(7, "lavoro", "Orione esce a marzo.").to_string());
+    let res = mcp.read_response(7);
+    assert!(!message(&res).is_empty(), "reading is not proposing: {res}");
+    owner(dir.path(), &[&give[..], &["propose"]].concat());
+    mcp.send(&propose_call(8, "lavoro", "Orione esce a marzo.").to_string());
+    let res = mcp.read_response(8);
+    assert_eq!(tool_payload(&res)["status"], "pending", "{res}");
+
+    // taken back: closed at the next call, the rest untouched
+    owner(
+        dir.path(),
+        &["grants", "revoke", "--tool", "reader", "--on", "lavoro"],
+    );
+    let res = search(&mut mcp, 9, "lavoro", "Orione");
+    assert!(!message(&res).is_empty(), "revoked: {res}");
+    mcp.send(&propose_call(10, "lavoro", "Orione esce ad aprile.").to_string());
+    let res = mcp.read_response(10);
+    assert!(!message(&res).is_empty(), "revoked: {res}");
+    let res = search(&mut mcp, 11, "", "Orione");
+    assert!(!finds(&res, &work), "{res}");
+    let res = search(&mut mcp, 12, "famiglia", "inglese");
+    assert!(finds(&res, &home), "{res}");
+}
+
+/// Without `--follow-grants` the list of `--cells` stays a limit: an entry
+/// a person wrote by hand does not grow with the grants.
+#[test]
+fn a_server_that_does_not_follow_stays_inside_its_cells() {
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    make_cell(&cells, "lavoro", "Il progetto Orione usa Rust.");
+    let mut mcp = spawn(dir.path(), "famiglia");
+    init(&mut mcp, 1, "2025-06-18", false);
+    owner(
+        dir.path(),
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "reader",
+            "--on",
+            "lavoro",
+            "--actions",
+            "read",
+        ],
+    );
+    let res = search(&mut mcp, 2, "lavoro", "Orione");
+    assert!(
+        res["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("not exposed")),
+        "{res}"
+    );
+}
+
+/// A memory born after the start is reached too, and one made again under
+/// the same name is read as it is now, never from the file of before.
+#[test]
+fn a_memory_born_or_made_again_after_the_start_is_the_one_read() {
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    let mut mcp = spawn_following(dir.path(), "famiglia", "");
+    init(&mut mcp, 1, "2025-06-18", false);
+    // the permission may come before the memory
+    owner(
+        dir.path(),
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "reader",
+            "--on",
+            "nuova",
+            "--actions",
+            "read",
+        ],
+    );
+    let res = search(&mut mcp, 2, "nuova", "Orione");
+    assert!(res.get("error").is_some(), "{res}");
+    let first = make_cell(&cells, "nuova", "Il progetto Orione usa Rust.");
+    let res = search(&mut mcp, 3, "nuova", "Orione");
+    assert!(finds(&res, &first), "{res}");
+    // Windows does not let go of a file somebody holds
+    #[cfg(unix)]
+    {
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(cells.join(format!("nuova.sqlite{end}")));
+        }
+        let second = make_cell(&cells, "nuova", "Il progetto Orione ora usa Zig.");
+        let res = search(&mut mcp, 4, "nuova", "Orione");
+        assert!(finds(&res, &second) && !finds(&res, &first), "{res}");
+        // the cell of the start is no exception, gone or made again
+        let remove = || {
+            for end in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(cells.join(format!("famiglia.sqlite{end}")));
+            }
+        };
+        remove();
+        let res = search(&mut mcp, 5, "famiglia", "inglese");
+        assert!(res.get("error").is_some(), "{res}");
+        let again = make_cell(&cells, "famiglia", "Fabio parla anche inglese antico.");
+        let res = search(&mut mcp, 6, "famiglia", "inglese");
+        assert!(finds(&res, &again), "{res}");
+        remove();
+        let last = make_cell(&cells, "famiglia", "Fabio studia inglese.");
+        let res = search(&mut mcp, 7, "famiglia", "inglese");
+        assert!(finds(&res, &last) && !finds(&res, &again), "{res}");
+    }
+}
+
+/// `user` is the person, whom no grant limits: its key must not open the
+/// whole root through a server that follows.
+#[test]
+fn a_following_server_is_never_the_person() {
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    let out = Command::new(env!("CARGO_BIN_EXE_engramma"))
+        .args(["mcp", "--root"])
+        .arg(dir.path())
+        .args([
+            "--cells",
+            "famiglia",
+            "--follow-grants",
+            "--actor",
+            "user",
+            "--agent-key",
+        ])
+        .arg(common::provision(dir.path(), "user", "famiglia", ""))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap(/* t */);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("--follow-grants needs"), "{said}");
+}
+
+/// A direct connection follows as well: it writes where it is allowed to
+/// now, never proposes, and a cell left out of «all of them» stays closed.
+#[test]
+fn a_direct_connection_follows_and_never_proposes() {
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "famiglia", "Fabio parla inglese.");
+    make_cell(&cells, "lavoro", "Il progetto Orione usa Rust.");
+    let key = common::provision(dir.path(), "reader", "famiglia", "");
+    let child = Command::new(env!("CARGO_BIN_EXE_engramma"))
+        .args(["mcp", "--root"])
+        .arg(dir.path())
+        .args(["--cells", "famiglia", "--follow-grants", "--direct"])
+        .args(["--actor", "reader", "--agent-key"])
+        .arg(key)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(/* t */);
+    let mut mcp = Mcp { child };
+    init(&mut mcp, 1, "2025-06-18", false);
+    mcp.send(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+    let tools = mcp.read_response(2).to_string();
+    assert!(!tools.contains(r#""name":"memory_propose""#), "{tools}");
+    let write = |mcp: &mut Mcp, id: i64| {
+        mcp.send(
+            &serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": { "name": "memory_write", "arguments": {
+                    "cell": "lavoro", "body": "Orione esce a marzo." } }
+            })
+            .to_string(),
+        );
+        mcp.read_response(id)
+    };
+    assert!(write(&mut mcp, 3).get("error").is_some());
+    owner(
+        dir.path(),
+        &[
+            "grants",
+            "concede",
+            "--tool",
+            "reader",
+            "--on",
+            "lavoro",
+            "--actions",
+            "read,add",
+        ],
+    );
+    let res = write(&mut mcp, 4);
+    assert!(res.get("error").is_none(), "{res}");
+    let res = search(&mut mcp, 5, "lavoro", "marzo");
+    assert_eq!(
+        tool_payload(&res)["hits"].as_array().map(Vec::len),
+        Some(1),
+        "{res}"
+    );
+    owner(
+        dir.path(),
+        &["grants", "revoke", "--tool", "reader", "--on", "lavoro"],
+    );
+    assert!(write(&mut mcp, 6).get("error").is_some());
+}
+
+/// The answer of a confirmation form comes back through the assistant: a
+/// permission taken back between the two rounds refuses it, and the
+/// proposal waits for the person.
+#[test]
+fn a_confirmation_after_the_revocation_is_refused() {
+    let dir = common::test_dir();
+    let cells = cell_root(dir.path());
+    make_cell(&cells, "mem", "Fabio nuota in piscina.");
+    open_with_policy(&cells, "mem", serde_json::json!({ "write": "confirm" }));
+    let mut mcp = spawn_writing(dir.path(), "mem", "mem", "claude");
+    let round = |id: i64, more: serde_json::Value| {
+        let mut call = propose_call(id, "mem", "Fabio va in barca.");
+        call["params"]["_meta"] = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": { "elicitation": {} }
+        });
+        for (k, v) in more.as_object().unwrap(/* t */) {
+            call["params"][k] = v.clone();
+        }
+        call.to_string()
+    };
+    mcp.send(&round(2, serde_json::json!({})));
+    let res = mcp.read_response(2);
+    let state = res["result"]["requestState"].clone();
+    assert!(state.is_string(), "{res}");
+    owner(
+        dir.path(),
+        &["grants", "revoke", "--tool", "claude", "--on", "mem"],
+    );
+    mcp.send(&round(
+        3,
+        serde_json::json!({
+            "inputResponses": { "confirm": {
+                "action": "accept", "content": { "text": "Fabio va in barca." } } },
+            "requestState": state
+        }),
+    ));
+    let res = mcp.read_response(3);
+    assert!(
+        res["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("NOT_GRANTED:")),
+        "{res}"
+    );
+    let cell = Cell::open_unjudged(&cells.join("mem.sqlite")).unwrap(/* t */);
+    let queue = cell
+        .proposals(&engramma_core::cell::proposals::ProposalsFilter::default())
+        .unwrap(/* t */);
+    assert_eq!(queue.len(), 1, "it waits for the person");
+}

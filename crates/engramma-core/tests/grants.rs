@@ -1484,3 +1484,32 @@ fn pending_migration_and_missing_registry_do_not_bootstrap_existing_cells() {
         Err(GrantsError::Refused(_))
     ));
 }
+
+/// A version that does not load is asked again: the old one never passes
+/// for the new one after the first refusal.
+#[test]
+fn a_failed_reload_is_tried_again_and_never_forgotten() {
+    let w = Root::new();
+    let broken = Arc::new(AtomicU64::new(0));
+    let handle = PolicyHandle::with_clock(
+        &w.dir.path().join("grants.db"),
+        {
+            let (registry, broken) = (Arc::clone(&w.registry), Arc::clone(&broken));
+            move || {
+                if broken.load(Ordering::SeqCst) == 1 {
+                    return Err(engramma_core::GrantsError::Judge("broken".into()));
+                }
+                registry.lock().unwrap(/* t */).policy()
+            }
+        },
+        || T0,
+    )
+    .unwrap(/* t */);
+    handle.current().unwrap(/* t */);
+    broken.store(1, Ordering::SeqCst);
+    handle.mark_dirty();
+    assert!(handle.current().is_err());
+    assert!(handle.current().is_err(), "the second call refuses as well");
+    broken.store(0, Ordering::SeqCst);
+    handle.current().unwrap(/* t */);
+}

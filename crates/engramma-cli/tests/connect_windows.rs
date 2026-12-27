@@ -90,6 +90,7 @@ fn wsl_entry(m: &Machine, actor: &str) -> Vec<String> {
             "mcp",
             "--cells",
             "default",
+            "--follow-grants",
             "--agent-key",
             &m.key(actor),
             "--actor",

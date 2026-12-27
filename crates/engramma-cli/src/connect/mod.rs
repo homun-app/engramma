@@ -613,7 +613,7 @@ pub(crate) fn assistants(
         } else {
             for &i in &chosen {
                 if seen[i].action(wanted) == Action::Replace {
-                    let help = vec![
+                    let mut help = vec![
                         format!(
                             "now: {}",
                             seen[i]
@@ -623,6 +623,13 @@ pub(crate) fn assistants(
                         ),
                         format!("new: {}", wanted.entry_for(seen[i].client.id).show()),
                     ];
+                    if seen[i].current.entry().is_some_and(|e| !e.follows()) {
+                        help.push(
+                            "From now on it uses every memory you give it, with no restart: \
+                             review with `engramma grants list`."
+                                .to_string(),
+                        );
+                    }
                     if !ask(
                         &format!("Replace the `{NAME}` entry of {}?", seen[i].client.name),
                         &help,
@@ -829,8 +836,11 @@ pub(crate) fn assistants(
                     s.client.id, e.message
                 ))
             })?);
-        } else if let Some(actor) = s.current.entry().and_then(|e| e.actor())
-            && let Some(holds) = identity::read_holds(&root, &actor, &all_cells)?
+        } else if let Some((actor, follows)) = s
+            .current
+            .entry()
+            .and_then(|e| Some((e.actor()?, e.follows())))
+            && let Some(holds) = identity::read_holds(&root, &actor, &all_cells, follows)?
         {
             report.rows[i].identity = Some(identity::Identity {
                 actor,
@@ -1309,7 +1319,9 @@ fn status_of(
         let actor = entry.and_then(|e| e.actor());
         let anonymous = entry.is_some() && actor.is_none();
         let holds = match &actor {
-            Some(actor) => identity::read_holds(root, actor, cells)?,
+            Some(actor) => {
+                identity::read_holds(root, actor, cells, entry.is_some_and(|e| e.follows()))?
+            }
             None => None,
         };
         let gone = entry

@@ -185,7 +185,7 @@ pub(super) fn trash_route() -> ToolRoute<MemoryServer> {
 pub(super) fn create_route(root: PathBuf) -> ToolRoute<MemoryServer> {
     let tool = Tool::new(
         "memory_create_cell",
-        "Create an empty memory cell with the exact name preapproved by the owner. Does not expose it in this session.",
+        "Create an empty memory cell with the exact name preapproved by the owner. This session serves it only if it follows the grants and you may read it.",
         rmcp::model::object(
             serde_json::json!({"type":"object","additionalProperties":false,"required":["cell"],"properties":{"cell":{"type":"string","maxLength":64}}}),
         ),

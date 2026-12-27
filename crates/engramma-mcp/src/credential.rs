@@ -159,6 +159,10 @@ pub struct Launch {
     pub cells: Vec<String>,
     pub write: Vec<String>,
     pub direct: bool,
+    /// Whether it also serves the cells given while it runs. Absent when it
+    /// does not: the record of such a session is the one of before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_grants: bool,
     pub source: Option<String>,
     pub version: String,
     pub started: i64,
@@ -306,6 +310,7 @@ impl Session {
         cells: Vec<String>,
         write: &[String],
         direct: bool,
+        follow_grants: bool,
         source: Option<String>,
     ) -> Option<Presence> {
         use std::io::Write;
@@ -318,6 +323,7 @@ impl Session {
             cells,
             write: write.to_vec(),
             direct,
+            follow_grants,
             source,
             version: env!("CARGO_PKG_VERSION").into(),
             started: time::OffsetDateTime::now_utc().unix_timestamp(),
@@ -423,7 +429,7 @@ mod tests {
         let session =
             Session::authenticate(&root, &label, &key, &registry).expect(/* t */ "the key");
         let _presence = session
-            .announce(vec![], &[], false, None)
+            .announce(vec![], &[], false, false, None)
             .expect(/* t */ "announced");
         println!("{SAID}");
         std::thread::sleep(PATIENCE);

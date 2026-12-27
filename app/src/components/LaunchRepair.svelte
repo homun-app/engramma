@@ -61,12 +61,14 @@
       {#each [preview.before, preview.after] as launch, i (i)}
         <article>
           <strong>{t(i ? 'repair.after' : 'repair.before')}</strong>
-          <p>{t('repair.cells')} · {launch.cells.join(', ')}</p>
+          <p>{t('repair.cells')} · {launch.cells.join(', ')} {launch.follow_grants ? t('access.follows') : ''}</p>
           <p>{t('profile.propose')} · {launch.write.join(', ') || '—'}</p>
           <p>{t('access.direct')} · {launch.direct ? launch.cells.join(', ') : '—'}</p>
         </article>
       {/each}
     </div>
+    {#if preview.after.follow_grants && !preview.before.follow_grants}<p>{t('repair.follows')}</p>{/if}
+    <p>{t('repair.reaches')} · {preview.reaches.join(', ') || '—'}</p>
     {#if preview.after.direct}<p>{t('repair.direct')}</p>{/if}
     {#if preview.after.write.length}<p>{t('repair.policy')}</p>{/if}
     <p>{t('repair.backup')}</p>

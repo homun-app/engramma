@@ -383,7 +383,10 @@ impl Report {
                     .to_string(),
             );
         } else {
-            out.push("Assistants may read it; they cannot propose or write.".to_string());
+            out.push(
+                "Assistants may read it; they cannot propose or write unless you allow it later."
+                    .to_string(),
+            );
         }
         out.push("An existing identity keeps its restrictions. Review effective grants in Permissions or with engramma grants list.".into());
         if self.propose {

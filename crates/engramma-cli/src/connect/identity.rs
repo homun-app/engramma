@@ -39,9 +39,22 @@ pub const AGENT_ACTIONS: [Action; 11] = [
     Action::Importadocumenti,
 ];
 
-/// What `actor` holds on `cells`.
-pub fn holds(set: &Set, actor: &str, cells: &[String]) -> Holds {
+/// What `actor` holds on `cells`. For an entry that `follows` the grants,
+/// also on every other cell a grant names (`*`: a grant on all of them):
+/// it serves those too, and the words must not hide them.
+pub fn holds(set: &Set, actor: &str, cells: &[String], follows: bool) -> Holds {
     let now = now_ms();
+    let given = follows
+        .then(|| set.tool_of(actor, now))
+        .flatten()
+        .and_then(|b| Subject::parse(&b.tool))
+        .map(|who| set.in_force_at(&who, None, now))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| g.cell.clone().unwrap_or_else(|| "*".to_string()));
+    let mut cells: Vec<String> = cells.iter().cloned().chain(given).collect();
+    cells.sort();
+    cells.dedup();
     cells
         .iter()
         .map(|cell| {
@@ -68,12 +81,17 @@ fn registry_of(root: &Path) -> Result<Option<GrantRegistry>, CliError> {
 
 /// What a tool holds, for the words: `None` when there is no registry to
 /// ask.
-pub fn read_holds(root: &Path, actor: &str, cells: &[String]) -> Result<Option<Holds>, CliError> {
+pub fn read_holds(
+    root: &Path,
+    actor: &str,
+    cells: &[String],
+    follows: bool,
+) -> Result<Option<Holds>, CliError> {
     let Some(registry) = registry_of(root)? else {
         return Ok(None);
     };
     let set = registry.set().map_err(CliError::from_registry)?;
-    Ok(Some(holds(&set, actor, cells)))
+    Ok(Some(holds(&set, actor, cells, follows)))
 }
 
 /// A client linked, with what its tool holds now.
@@ -299,7 +317,7 @@ impl Pending {
             .collect();
         let set = reg.set().map_err(CliError::from_registry)?;
         Ok(Identity {
-            holds: holds(&set, &self.actor, &self.cells),
+            holds: holds(&set, &self.actor, &self.cells, true),
             actor: self.actor,
             asked,
         })

@@ -34,10 +34,17 @@ const OLD_ENTRY: &str =
 
 /// The arguments of the server `connect` writes, before the `--actor`.
 fn server_args() -> Vec<String> {
-    ["mcp", "--cells", "default", "--write", "default"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+    [
+        "mcp",
+        "--cells",
+        "default",
+        "--write",
+        "default",
+        "--follow-grants",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 /// The binary as `connect` writes it.
@@ -273,6 +280,7 @@ fn connect_merges_without_touching_other_servers() {
             "default",
             "--write",
             "default",
+            "--follow-grants",
             "--agent-key",
             &m.key("cursor"),
             "--actor",
@@ -550,6 +558,7 @@ fn connect_never_grants_write() {
             "mcp",
             "--cells",
             "default",
+            "--follow-grants",
             "--agent-key",
             &m.key("cursor"),
             "--actor",
@@ -843,6 +852,7 @@ fn connect_takes_the_cells_and_the_root_it_is_given() {
             "default,lavoro",
             "--write",
             "default,lavoro",
+            "--follow-grants",
             "--agent-key",
             &common::key_path(std::path::Path::new(root), "cursor"),
             "--actor",

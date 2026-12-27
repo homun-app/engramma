@@ -6513,7 +6513,8 @@
         "required": [
           "cells",
           "write",
-          "direct"
+          "direct",
+          "follow_grants"
         ],
         "properties": {
           "cells": {
@@ -6524,6 +6525,10 @@
           },
           "direct": {
             "type": "boolean"
+          },
+          "follow_grants": {
+            "type": "boolean",
+            "description": "The cells are where it begins: it also serves the ones given later."
           },
           "source": {
             "type": [
@@ -7902,6 +7907,7 @@
         "required": [
           "before",
           "after",
+          "reaches",
           "review",
           "applied"
         ],
@@ -7920,6 +7926,13 @@
           },
           "before": {
             "$ref": "#/components/schemas/LaunchSettings"
+          },
+          "reaches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The cells it reaches right after the restart, with the permissions of\nnow: a grant on every cell opens more than the launch names."
           },
           "review": {
             "type": "string"

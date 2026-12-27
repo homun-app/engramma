@@ -77,6 +77,31 @@ impl RootGrants {
     }
 }
 
+/// The names of the cells a root holds: the `cells/` folder's `*.sqlite`
+/// that are cells — a compaction snapshot (`x-snap-7`) is not one.
+///
+/// # Errors
+/// [`CellError::Io`] when the folder cannot be read.
+pub fn cell_names(root: &Path) -> Result<Vec<String>, CellError> {
+    let entries = match std::fs::read_dir(root.join("cells")) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            let stem = file_name.strip_suffix(".sqlite")?;
+            crate::cell::snapshot_of(&file_name)
+                .is_none()
+                .then(|| stem.to_string())
+        })
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 /// The factory of a root's cells (v0.7.0): every cell it opens comes with
 /// the root's judge, and every cell it creates asks `init` of it.
 pub struct RootCells {
@@ -198,31 +223,12 @@ impl RootCells {
         self.create_documents(&self.path(name), name, actor)
     }
 
-    /// The names of the cells the root holds: the `cells/` folder's
-    /// `*.sqlite` that are cells — a compaction snapshot (`x-snap-7`) is
-    /// not one.
+    /// [`cell_names`] of this root.
     ///
     /// # Errors
     /// [`CellError::Io`] when the folder cannot be read.
     pub fn names(&self) -> Result<Vec<String>, CellError> {
-        let dir = self.root.join("cells");
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e.into()),
-        };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let file_name = entry.file_name().to_string_lossy().into_owned();
-                let stem = file_name.strip_suffix(".sqlite")?;
-                crate::cell::snapshot_of(&file_name)
-                    .is_none()
-                    .then(|| stem.to_string())
-            })
-            .collect();
-        names.sort();
-        Ok(names)
+        cell_names(&self.root)
     }
 
     /// The union of valid blake3 blob hashes referenced by living `document`

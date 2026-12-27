@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owner-only correction of existing, authenticated local launches. No command,
 //! path, cell, arbitrary argument or permission is accepted from the browser.
+use super::super::entry::FOLLOW;
 use super::{CLIENTS, Container, Entry, LaunchSettings, Machine, inspect, saved};
 use crate::{grantscli, output::CliError};
 use engramma_core::GrantRegistry;
@@ -20,6 +21,9 @@ pub(crate) struct RepairRequest {
 pub(crate) struct RepairResult {
     before: LaunchSettings,
     after: LaunchSettings,
+    /// The cells it reaches right after the restart, with the permissions of
+    /// now: a grant on every cell opens more than the launch names.
+    reaches: Vec<String>,
     review: String,
     applied: bool,
     backup: Option<String>,
@@ -237,7 +241,11 @@ impl RepairRequest {
             .iter()
             .filter(|g| g.in_force && g.subject == self.tool)
         {
-            let Some(cell) = &g.cell else { continue };
+            let Some(cell) = &g.cell else {
+                // on every cell: what it opens is in `reaches`
+                hash.update(serde_json::to_string(g).map_err(|_| refused())?.as_bytes());
+                continue;
+            };
             if g.actions.iter().all(|a| a == "createcell") {
                 continue;
             }
@@ -279,12 +287,14 @@ impl RepairRequest {
                 "--cells" | "--write" => {
                     iter.next().ok_or_else(refused)?;
                 }
-                "--direct" => {}
+                "--direct" | FOLLOW => {}
                 _ if arg.starts_with("--cells=") || arg.starts_with("--write=") => {}
                 _ => args.push(arg.clone()),
             }
         }
         args.extend(["--cells".into(), cells.join(",")]);
+        // the last restart it needs: what is given from now on is followed
+        args.push(FOLLOW.into());
         if self.direct {
             args.push("--direct".into())
         } else if !write.is_empty() {
@@ -296,8 +306,10 @@ impl RepairRequest {
         if after == before {
             return Err(refused());
         }
+        let policy = reg.policy().map_err(CliError::from_registry)?;
+        let reaches = engramma_mcp::reachable(&root, &policy, &actor, grantscli::now_ms());
         hash.update(
-            serde_json::to_string(&(&self.tool, &path, &text, &output))
+            serde_json::to_string(&(&self.tool, &path, &text, &output, &reaches))
                 .map_err(|_| refused())?
                 .as_bytes(),
         );
@@ -313,6 +325,7 @@ impl RepairRequest {
         Ok(RepairResult {
             before,
             after,
+            reaches,
             review,
             applied: backup.is_some(),
             backup,

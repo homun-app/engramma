@@ -595,6 +595,10 @@ enum Command {
         /// Enable versioned note writes on a dedicated local stdio connection
         #[arg(long, requires="actor", conflicts_with_all=["http","write","import_source"])]
         direct: bool,
+        /// Serve also the cells you give this --actor while it is connected,
+        /// with no restart. Without it --cells is the limit (stdio only)
+        #[arg(long, requires="actor", conflicts_with_all=["http","import_source"])]
+        follow_grants: bool,
         /// Exposed cells (comma-separated; without this flag no cell is exposed)
         #[arg(long, value_delimiter = ',')]
         cells: Vec<String>,
@@ -2673,6 +2677,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             agent_key,
             import_source,
             direct,
+            follow_grants,
             cells,
             write,
             actor,
@@ -2743,6 +2748,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             let writable: Vec<String> = write.clone();
             let options = engramma_mcp::LocalOptions {
                 direct: *direct,
+                follow_grants: *follow_grants,
                 folder_lookup: Some(local_source::folder_lookup(root(cli))),
                 ..Default::default()
             };
