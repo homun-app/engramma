@@ -125,6 +125,8 @@ class ReleaseTest(unittest.TestCase):
         for name in ["engramma-cli-installer.sh", "engramma-cli-installer.ps1", "sha256.sum",
                      *(name for name in publish.ARCHIVES if name != mac.ARCHIVE)]:
             (self.root / name).write_bytes(b"fixture")
+            if name == windows.ARCHIVE:
+                self.windows_archive(size=16)
             items[name] = {"checksums": {"sha256": mac.digest(self.root / name)}}
             if name in publish.ARCHIVES:
                 (self.root / (name + ".sha256")).write_text(f"{mac.digest(self.root / name)} *{name}\n")
@@ -159,8 +161,28 @@ class ReleaseTest(unittest.TestCase):
                         publish.complete(self.root, TAG, SHA, manifest)
                     self.assertFalse(calls)
                     items[name] = gone
+            signed = (self.root / windows.ARCHIVE).read_bytes()
+            self.windows_archive(size=0)
+            h = mac.digest(self.root / windows.ARCHIVE)
+            items[windows.ARCHIVE]["checksums"]["sha256"] = h
+            (self.root / windows.CHECKSUM).write_text(f"{h} *{windows.ARCHIVE}\n")
+            with self.assertRaisesRegex(SystemExit, "engramma.exe is not signed"):
+                publish.complete(self.root, TAG, SHA, manifest)
+            self.assertFalse(calls)
+            (self.root / windows.ARCHIVE).write_bytes(signed)
+            h = mac.digest(self.root / windows.ARCHIVE)
+            items[windows.ARCHIVE]["checksums"]["sha256"] = h
+            (self.root / windows.CHECKSUM).write_text(f"{h} *{windows.ARCHIVE}\n")
             publish.complete(self.root, TAG, SHA, manifest)
             self.assertEqual(len(calls), 2)
+
+    def windows_archive(self, size):
+        """An archive whose programs carry a certificate table of that size."""
+        with zipfile.ZipFile(self.root / windows.ARCHIVE, "w") as z:
+            for name in windows.PROGRAMS:
+                program = bytearray(WindowsTest.program(name))
+                struct.pack_into("<II", program, 64 + 24 + 112 + 32, 400, size)
+                z.writestr(name, bytes(program))
 
 
 class WindowsTest(unittest.TestCase):

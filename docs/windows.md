@@ -9,7 +9,7 @@ also runs inside WSL2, as before: see [the end of this page](#inside-wsl2).
 In PowerShell, not as administrator:
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.8/engramma-cli-installer.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.9/engramma-cli-installer.ps1 | iex"
 ```
 
 Then open a **new** terminal, so it finds the program, and set it up:
@@ -29,7 +29,7 @@ black window. Leave them together.
 
 ### Who made them
 
-After 0.8.0-beta.8 both programs carry the signature of the maintainer, by a
+From 0.8.0-beta.9 both programs carry the signature of the maintainer, by a
 Certum certificate for open source developers: Properties > Digital
 Signatures shows it. SmartScreen may still warn about a new version until
 enough people have run it. 0.8.0-beta.8 is not signed: where Smart App Control

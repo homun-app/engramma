@@ -44,6 +44,13 @@ def check(folder):
     return data
 
 
+def require_signed(archive):
+    """The last look before publishing: no unsigned program leaves."""
+    with zipfile.ZipFile(archive) as z:
+        for name in PROGRAMS:
+            require(signed(z.read(name)), f"{name} is not signed")
+
+
 def unpack(folder, programs):
     check(folder)
     programs.mkdir()
