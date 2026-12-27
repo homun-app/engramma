@@ -1122,7 +1122,10 @@ fn stamp_of(path: &Path) -> Option<(std::time::SystemTime, u64)> {
 /// segnaposto that never goes back.
 pub struct PolicyHandle {
     path: PathBuf,
-    last_stamp: Mutex<Option<(std::time::SystemTime, u64)>>,
+    /// The stamp of the version in force, and how many times it changed: two
+    /// marks of [`PolicyHandle::mark_dirty`] are the same stamp, not the
+    /// same moment.
+    last_stamp: Mutex<(u64, Option<(std::time::SystemTime, u64)>)>,
     current: RwLock<Arc<Policy>>,
     load: Box<dyn Fn() -> Result<Arc<Policy>, GrantsError> + Send + Sync>,
     watermark: AtomicU64,
@@ -1168,7 +1171,7 @@ impl PolicyHandle {
         let watermark = AtomicU64::new(first.watermark_ms());
         Ok(Self {
             path: path.to_path_buf(),
-            last_stamp: Mutex::new(None),
+            last_stamp: Mutex::new((0, None)),
             current: RwLock::new(first),
             watermark,
             load: Box::new(load),
@@ -1199,7 +1202,7 @@ impl PolicyHandle {
     /// judgment reloads.
     pub fn mark_dirty(&self) {
         if let Ok(mut s) = self.last_stamp.lock() {
-            *s = None;
+            *s = (s.0 + 1, None);
         }
     }
 
@@ -1209,33 +1212,39 @@ impl PolicyHandle {
     /// [`GrantsError::Judge`] when the new version does not build: the old
     /// one stays in force and the error reaches the write, which refuses —
     /// a judge that cannot build must never look like a door that opened.
-    /// The stamp is kept only AFTER its version is in force: a failed load
-    /// is tried again by the next call, and a call that arrives during a
-    /// load never takes the old version for the new one.
+    /// The version and its stamp change together: a failed load is tried
+    /// again by the next call, a call that arrives during a load never takes
+    /// the old version for the new one, and a load that ends late never
+    /// puts an older version back. The registry is not asked under a lock
+    /// of this handle.
     pub fn refresh(&self) -> Result<(), GrantsError> {
         let stamp = || {
             self.last_stamp
                 .lock()
                 .map_err(|_| GrantsError::Judge("stamp lock poisoned".into()))
         };
-        let now = stamp_of(&self.path);
-        let before = *stamp()?;
-        if before == now {
+        loop {
+            let before = *stamp()?;
+            let now = stamp_of(&self.path);
+            if before.1 == now {
+                return Ok(());
+            }
+            let fresh = (self.load)()?;
+            let mut last = stamp()?;
+            if last.0 != before.0 {
+                // another call was faster, or an act marked the set: what
+                // was loaded here may be the older one
+                continue;
+            }
+            self.watermark
+                .fetch_max(fresh.watermark_ms(), Ordering::Relaxed);
+            *self
+                .current
+                .write()
+                .map_err(|_| GrantsError::Judge("policy lock poisoned".into()))? = fresh;
+            *last = (before.0 + 1, now);
             return Ok(());
         }
-        let fresh = (self.load)()?;
-        self.watermark
-            .fetch_max(fresh.watermark_ms(), Ordering::Relaxed);
-        *self
-            .current
-            .write()
-            .map_err(|_| GrantsError::Judge("policy lock poisoned".into()))? = fresh;
-        // moved again, or marked, during the load: the next call reloads
-        let mut last = stamp()?;
-        if *last == before {
-            *last = now;
-        }
-        Ok(())
     }
 
     /// The current version of the set.

@@ -1513,3 +1513,68 @@ fn a_failed_reload_is_tried_again_and_never_forgotten() {
     broken.store(0, Ordering::SeqCst);
     handle.current().unwrap(/* t */);
 }
+
+/// Two calls reload at once and the older version arrives last: the newer
+/// one, with its revocation, stays in force.
+#[test]
+fn a_slow_reload_never_puts_an_older_version_back() {
+    let w = Root::new();
+    let (started, wait_start) = std::sync::mpsc::channel::<()>();
+    let (go, wait_go) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(Some((started, wait_go)));
+    let armed = Arc::new(AtomicU64::new(0));
+    let handle = Arc::new(
+        PolicyHandle::with_clock(
+            &w.dir.path().join("grants.db"),
+            {
+                let (registry, armed) = (Arc::clone(&w.registry), Arc::clone(&armed));
+                move || {
+                    let policy = registry.lock().unwrap(/* t */).policy();
+                    if armed.load(Ordering::SeqCst) == 1 {
+                        // out of the lock before waiting: the other call
+                        // passes by here too
+                        let first = gate.lock().unwrap(/* t */).take();
+                        if let Some((started, wait_go)) = first {
+                            started.send(()).unwrap(/* t */);
+                            wait_go
+                                .recv_timeout(std::time::Duration::from_secs(30))
+                                .unwrap(/* t */);
+                        }
+                    }
+                    policy
+                }
+            },
+            || T0,
+        )
+        .unwrap(/* t */),
+    );
+    handle.current().unwrap(/* t */);
+    let old = handle.current().unwrap(/* t */).set().grants.len();
+    armed.store(1, Ordering::SeqCst);
+    handle.mark_dirty();
+    let slow = {
+        let handle = Arc::clone(&handle);
+        std::thread::spawn(move || handle.current().unwrap(/* t */).set().grants.len())
+    };
+    wait_start.recv().unwrap(/* t */);
+    let key = link(&w, "reader");
+    w.with_registry(|r| {
+        r.append(
+            concedi(&key.id, Some("lavoro"), &[Action::Leggi], None),
+            &w.device,
+        )
+        .unwrap(/* t */)
+    });
+    handle.mark_dirty();
+    let new = handle.current().unwrap(/* t */).set().grants.len();
+    assert_ne!(new, old);
+    // marked again: the stamp is the one the slow call saw at its start
+    handle.mark_dirty();
+    go.send(()).unwrap(/* t */);
+    assert_eq!(
+        slow.join().unwrap(/* t */),
+        new,
+        "the slow call answers with the new one"
+    );
+    assert_eq!(handle.current().unwrap(/* t */).set().grants.len(), new);
+}

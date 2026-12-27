@@ -68,6 +68,18 @@ pub fn holds(set: &Set, actor: &str, cells: &[String], follows: bool) -> Holds {
         .collect()
 }
 
+/// The cells `actor` may use beyond `cells`: what an entry that did not
+/// follow the grants starts to serve when it is replaced by one that does.
+pub fn beyond(set: &Set, actor: &str, cells: &[String]) -> Vec<String> {
+    holds(set, actor, &[], true)
+        .into_iter()
+        .filter(|(cell, actions)| {
+            !cells.contains(cell) && actions.iter().any(|a| *a != Action::Creacella.english())
+        })
+        .map(|(cell, _)| cell)
+        .collect()
+}
+
 /// The registry of a root, read: `None` when the root has none yet (no
 /// registry is born from a look).
 fn registry_of(root: &Path) -> Result<Option<GrantRegistry>, CliError> {
@@ -92,6 +104,15 @@ pub fn read_holds(
     };
     let set = registry.set().map_err(CliError::from_registry)?;
     Ok(Some(holds(&set, actor, cells, follows)))
+}
+
+/// [`beyond`] on the registry of a root; nothing when there is none.
+pub fn read_beyond(root: &Path, actor: &str, cells: &[String]) -> Result<Vec<String>, CliError> {
+    let Some(registry) = registry_of(root)? else {
+        return Ok(Vec::new());
+    };
+    let set = registry.set().map_err(CliError::from_registry)?;
+    Ok(beyond(&set, actor, cells))
 }
 
 /// A client linked, with what its tool holds now.

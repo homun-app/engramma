@@ -630,6 +630,14 @@ pub(crate) fn assistants(
                                 .to_string(),
                         );
                     }
+                    let actor = format!("mcp:{}", seen[i].client.id);
+                    let more = identity::read_beyond(&root, &actor, &wanted.all_cells())?;
+                    if !more.is_empty() {
+                        help.push(format!(
+                            "It already has permissions on, and uses: {}",
+                            more.join(", ")
+                        ));
+                    }
                     if !ask(
                         &format!("Replace the `{NAME}` entry of {}?", seen[i].client.name),
                         &help,
@@ -724,6 +732,23 @@ pub(crate) fn assistants(
                     return Err(CliError::usage(format!(
                         "Review existing permissions for {}. Run connect with explicit --client and --cells to replace its launcher.",
                         s.client.id
+                    )));
+                }
+            }
+            // nor is it consent for the other memories of an entry that was
+            // limited to its cells: the new one serves them too
+            if !explicit && s.current.entry().is_some_and(|e| !e.follows()) {
+                let reg = g
+                    .registry
+                    .lock()
+                    .map_err(|_| CliError::internal("registry locked"))?;
+                let set = reg.set().map_err(CliError::from_registry)?;
+                let more = identity::beyond(&set, &format!("mcp:{}", s.client.id), &previous);
+                if !more.is_empty() {
+                    return Err(CliError::usage(format!(
+                        "{} would start to use other memories it has permissions on: {}. Review them, then run connect with explicit --client and --cells.",
+                        s.client.id,
+                        more.join(", ")
                     )));
                 }
             }
