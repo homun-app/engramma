@@ -213,7 +213,9 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      # the Windows archive changes once more: sign-windows attests it
       - name: Attest
+        if: ${{ !contains(join(matrix.targets, ' '), 'windows') }}
         uses: actions/attest@v4
         with:
           subject-path: "target/distrib/*${{ join(matrix.targets, ', ') }}*"
@@ -233,16 +235,63 @@ jobs:
       - name: "Upload artifacts"
         uses: actions/upload-artifact@v7
         with:
-          name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          name: ${{ contains(join(matrix.targets, ' '), 'windows') && 'unsigned-windows' || format('artifacts-build-local-{0}', join(matrix.targets, '_')) }}
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
+
+  # Apart from the build, so no dependency of ours runs beside the login to
+  # Certum. It fails closed: without a signature there is no release. A login
+  # that did not go through is tried again with "re-run failed jobs".
+  sign-windows:
+    needs:
+      - plan
+      - build-local-artifacts
+    if: github.event_name == 'push'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    concurrency: certum
+    permissions:
+      "attestations": "write"
+      "contents": "read"
+      "id-token": "write"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-windows
+          path: unsigned
+      - name: Gather the files of the archive
+        shell: bash
+        run: |
+          mkdir distrib
+          find unsigned -type f -exec mv {} distrib/ \;
+          python scripts/release/windows.py unpack distrib programs
+      - name: Sign
+        shell: pwsh
+        env:
+          SIMPLYSIGN_LOGIN: ${{ secrets.SIMPLYSIGN_LOGIN }}
+          SIMPLYSIGN_TOTP_SEED: ${{ secrets.SIMPLYSIGN_TOTP_SEED }}
+        run: scripts/release/windows-sign.ps1 programs/engramma.exe programs/engramma-background.exe
+      - run: python scripts/release/windows.py repack distrib programs
+      - uses: actions/attest@v4
+        with:
+          subject-path: "distrib/*windows*"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-build-local-x86_64-pc-windows-msvc
+          path: distrib/*
+          if-no-files-found: error
 
   # Build and package all the platform-agnostic(ish) things
   build-global-artifacts:
     needs:
       - plan
       - build-local-artifacts
+      - sign-windows
       - verify-mac
     runs-on: "ubuntu-22.04"
     env:
@@ -290,6 +339,7 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
+      - sign-windows
       - verify-mac
       - build-global-artifacts
     if: github.event_name == 'push' && success()
