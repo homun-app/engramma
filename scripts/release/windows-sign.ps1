@@ -90,7 +90,6 @@ foreach ($attempt in 1..3) {
     if ($left -lt 10) { Start-Sleep -Seconds ($left + 1) }
     $code = Get-Code $seed ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     Write-Host "::add-mask::$code"
-    Show-Window 'before the login'
     if (-not $shell.AppActivate('SimplySign Desktop')) { Write-Host "Login ${attempt}: the window went away"; continue }
     Start-Sleep -Milliseconds 500
     $shell.SendKeys(($login -replace '[+^%~(){}\[\]]', '{$0}'))

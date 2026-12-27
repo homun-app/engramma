@@ -250,6 +250,8 @@ jobs:
     if: github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 25
+    # the login to Certum: main and v* tags alone reach it
+    environment: windows-signing
     concurrency: certum
     permissions:
       "attestations": "write"

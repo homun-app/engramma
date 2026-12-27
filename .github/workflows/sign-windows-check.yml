@@ -1,6 +1,7 @@
 # Signs the programs of a published release again, to try the login to Certum
 # before a release needs it. Nothing is published: the signed archive is
-# installed on another runner and thrown away.
+# installed on another runner and thrown away. By hand and from main alone:
+# the login to Certum is in the windows-signing environment.
 name: windows signature check
 on:
   workflow_dispatch:
@@ -8,16 +9,15 @@ on:
       tag:
         description: Published release to try
         required: true
-  push:
-    branches: ["check/windows-signing*"]
 permissions:
   contents: read
 concurrency: certum
 env:
-  TAG: ${{ inputs.tag || 'v0.8.0-beta.8' }}
+  TAG: ${{ inputs.tag }}
 jobs:
   sign:
     runs-on: windows-2022
+    environment: windows-signing
     timeout-minutes: 25
     steps:
       - run: git config --global core.autocrlf false
