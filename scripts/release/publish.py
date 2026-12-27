@@ -10,6 +10,10 @@ sys.dont_write_bytecode = True
 from mac import FILES, REPO, digest, require, verify
 
 
+ARCHIVES = ("engramma-cli-aarch64-apple-darwin.tar.xz", "engramma-cli-aarch64-unknown-linux-gnu.tar.xz",
+            "engramma-cli-x86_64-unknown-linux-gnu.tar.xz", "engramma-cli-x86_64-pc-windows-msvc.zip")
+
+
 def gh(*args, **kwargs):
     return subprocess.check_output(["gh", *args], **kwargs)
 
@@ -44,13 +48,17 @@ def complete(folder, tag, sha, manifest):
     verify(folder, tag, sha)
     require(manifest["announcement_tag"] == tag, "Unexpected announcement")
     expected = set(manifest["artifacts"]) | set(FILES) | {"dist-manifest.json"}
-    require("engramma-cli-installer.sh" in expected and "sha256.sum" in expected, "Missing installer or checksums")
+    require({"engramma-cli-installer.sh", "engramma-cli-installer.ps1", "sha256.sum"} <= expected,
+            "Missing installer or checksums")
     require(all(Path(name).name == name and name not in ("", ".", "..") for name in expected),
             "Invalid asset name")
-    for triple in ("aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"):
-        archive = f"engramma-cli-{triple}.tar.xz"
+    for archive in ARCHIVES:
         require(manifest["artifacts"][archive]["checksums"]["sha256"] == digest(folder / archive),
                 f"Bad distribution checksum for {archive}")
+        # `self update` on Windows reads this file
+        require(archive + ".sha256" in expected
+                and (folder / (archive + ".sha256")).read_text().split()[:1] == [digest(folder / archive)],
+                f"Missing or wrong checksum file for {archive}")
     local = {name: "sha256:" + digest(folder / name) for name in expected}
     release = draft(tag, sha)
     existing = remote_files(release)
@@ -61,7 +69,8 @@ def complete(folder, tag, sha, manifest):
     final = draft(tag, sha)
     require(final["id"] == release["id"] and remote_files(final) == local, "Final asset check failed")
     body = manifest["announcement_github_body"].split("## Verifying GitHub Artifact Attestations")[0].rstrip()
-    body += ("\n\n## Verification\n\nLinux archives carry GitHub artifact attestations. "
+    body += ("\n\n## Verification\n\nLinux and Windows archives carry GitHub artifact attestations. "
+             "The Windows programs are not signed. "
              "The Apple Silicon archive was built locally and signed by the release maintainer. "
              f"[Verify the Mac signature](https://github.com/{REPO}/blob/{sha}/docs/macos-release.md).\n")
     require("\nsync-rules: " in "\n" + body, "Missing sync protocol in release notes")

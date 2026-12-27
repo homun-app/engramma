@@ -161,6 +161,11 @@ retrieve the ticket on first launch.
 See [verification instructions](docs/macos-release.md) before installing.
 Both Linux archives carry GitHub build attestations.
 
+### Windows
+
+A PowerShell installer, from 0.8.0-beta.8: see
+[docs/windows.md](docs/windows.md).
+
 ### Updates
 
 When a newer version is out, Engramma says so at the end of a command on
@@ -171,7 +176,7 @@ engramma 0.8.1 is out (you have 0.8.0-beta.4) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
-place; `engramma self update --check` only says whether there is one. The
+place (on Windows it takes the archive itself, and compares its sha256); `engramma self update --check` only says whether there is one. The
 check is one request a day to GitHub, and it can be turned off — see
 [what Engramma sends over the network](#what-engramma-sends-over-the-network).
 
@@ -227,7 +232,7 @@ cargo build --release --locked -p engramma-cli
 | Linux x86_64 (glibc) | **shipped** — test suite in CI; exercised in Docker |
 | macOS Intel | not shipped — its CI job is exploratory (non-blocking) |
 | Windows (WSL2) | **runs the Linux binary inside WSL2** — smoke test in CI inside WSL (weekly, non-blocking); the app and the assistants tried by hand; see [docs/windows.md](docs/windows.md) |
-| Windows (native) | not shipped — the engine does not compile there yet (Unix-only APIs in the sync and MCP layers) |
+| Windows (x86_64) | prebuilt binary, from 0.8.0-beta.8 — new, and not signed yet; see [docs/windows.md](docs/windows.md) |
 
 The Linux binaries need **glibc ≥ 2.35** (Ubuntu 22.04+, Debian 12+,
 Fedora 36+). RHEL 9 and its rebuilds ship 2.34: build from source there.
@@ -478,7 +483,7 @@ once; `engramma embed` talks to the Ollama or OpenAI-compatible endpoint you
 configured, if you did; `engramma sync` talks to your devices — and, to find
 them, to n0's public relays unless you set your own (`--relay`) or none
 (`--no-relay`); `engramma self update` downloads the release installer from
-GitHub.
+GitHub (on Windows, the archive and its sha256).
 
 ## The data promise
 
@@ -549,4 +554,4 @@ Apache-2.0 (see [`LICENSE`](LICENSE)).
 ---
 
 *Not in this release, on purpose: a Homebrew tap, crates.io
-publishing, Windows and macOS Intel builds.*
+publishing, macOS Intel builds.*

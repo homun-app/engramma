@@ -1,7 +1,8 @@
 # Apple Silicon releases
 
 The Mac builds the archive. Linux runners verify its signed statement, build
-both Linux archives and generate the installer. No GitHub runner is installed
+both Linux archives and generate the installers; a Windows runner builds the
+Windows one. No GitHub runner is installed
 on the maintainer's computer. The public key lives in
 `scripts/release/macos.pem`. The P-256 signature covers the repository, tag,
 40-character commit and SHA-256 digests of the Mac archive, checksum file and
@@ -53,8 +54,8 @@ scripts/release-macos.sh "$TAG" --publish
 The first release command builds, signs, submits to Apple and verifies. The second reuses the
 signed bundle in `target/mac-releases/<tag>/<commit>/`, checks the remote
 and CI, uploads five files to a draft, checks their digests and pushes one
-annotated tag. Linux jobs run in parallel with verification. Publication
-requires all three targets. The final job adds missing assets, compares
+annotated tag. Linux and Windows jobs run in parallel with verification.
+Publication requires all four targets. The final job adds missing assets, compares
 all uploaded digests and publishes that same draft.
 
 If a run fails, inspect the tag and draft first. Retry the failed jobs for
@@ -72,8 +73,8 @@ to create or find a dedicated key. Review the public key change separately
 before tagging. Keep historical public keys available through their tags.
 Never run signing commands on untrusted checkouts.
 
-When upgrading cargo-dist preserve the Linux allowlist, verification job,
+When upgrading cargo-dist preserve the allowlist of runners, verification job,
 dependencies and draft publication in the customized release workflow.
 Run `python3 scripts/release/test_release.py` and check that the plan still
-lists all three targets. Keep the global checksum file and the Mac checksum
+lists all four targets. Keep the global checksum file and the Mac checksum
 in the installer aligned with the signed archive.

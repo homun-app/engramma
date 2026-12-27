@@ -1,9 +1,81 @@
-# Engramma on Windows — inside WSL2
+# Engramma on Windows
 
-Engramma does not build on Windows yet: parts of the sync and MCP layers
-use APIs only Unix has. On Windows it runs as the **Linux binary inside
-WSL2**, the Linux that Windows ships. The memory stays on your computer,
-in the Linux home.
+From 0.8.0-beta.8 Engramma runs on Windows itself, x86_64 (Windows 11 on
+ARM runs the same program). It is new there: tell us what does not work. It
+also runs inside WSL2, as before: see [the end of this page](#inside-wsl2).
+
+## Install
+
+In PowerShell, not as administrator:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.8/engramma-cli-installer.ps1 | iex"
+```
+
+Then open a **new** terminal, so it finds the program, and set it up:
+
+```powershell
+engramma setup
+```
+
+It makes the memory in `%USERPROFILE%\.engramma`, connects the assistants
+it finds, offers the search model (~420 MB) and to stay on in the
+background.
+
+The installer puts two programs in `%USERPROFILE%\.cargo\bin` (or in the
+`bin` of `CARGO_HOME`, when you set it):
+`engramma.exe`, and `engramma-background.exe`, which keeps it on without a
+black window. Leave them together.
+
+### They are not signed yet
+
+Windows does not know who made them. If you download the archive with the
+browser, SmartScreen may stop it the first time. Where Smart App Control is
+on, Windows may refuse the programs: use WSL2 there.
+
+Every archive has its sha256 beside it on the
+[releases page](https://github.com/homun-app/engramma/releases), and says
+which build of ours made it, for who has the GitHub CLI:
+
+```powershell
+gh attestation verify engramma-cli-x86_64-pc-windows-msvc.zip --repo homun-app/engramma
+```
+
+The PowerShell installer does not compare the sha256. `engramma self
+update` does. Use the installer rather than the archive by hand: `self
+update` and `self uninstall` change only the programs it installed.
+
+## Every day
+
+```powershell
+engramma app                 # the app, in the browser
+engramma connect --status    # which assistants are connected
+engramma service status      # whether it is on in the background
+engramma self update         # the next version
+```
+
+- **In the background.** `engramma service install` starts it when you sign
+  in, with no administrator. It is listed in Settings > Apps > Startup. A
+  terminal opened with "Run as administrator" is refused.
+- **Updates** change both programs. If one cannot be changed, the old ones
+  are put back; if the update is interrupted, run it again. The assistants may stay
+  open: they go on with the version they started until you restart them. Do
+  not run the installer again over an Engramma that is on: Windows does not
+  let it write there.
+- **Away.** `engramma self uninstall` takes away the programs, the startup
+  entry and the connections. Your memory stays, unless you say otherwise.
+
+## What it does not do there
+
+- Text recognition in scanned PDFs and pictures.
+- A memory on a FAT or exFAT drive, or on a share that does not keep who may
+  read a file: Engramma refuses to make it there.
+
+## Inside WSL2
+
+The **Linux binary** runs inside WSL2, the Linux that Windows ships. The
+memory stays on your computer, in the Linux home, apart from the one of
+Engramma on Windows: use one of the two.
 
 What is proved, and how:
 
@@ -15,7 +87,7 @@ What is proved, and how:
 - the rest — the app in the Windows browser, the assistants — is tried by
   hand. Tell us what does not work.
 
-## 1. Install WSL2
+### 1. Install WSL2
 
 In PowerShell, as administrator:
 
@@ -27,7 +99,7 @@ It installs WSL2 with Ubuntu. Restart when it asks, then open **Ubuntu**
 from the Start menu. Any distribution with glibc 2.35 or newer works
 (Ubuntu 22.04+, Debian 12+).
 
-## 2. Install Engramma inside WSL
+### 2. Install Engramma inside WSL
 
 In the Ubuntu terminal, the same line as on Linux — it installs the
 binary and ends in the guided setup (the memory, the assistants, the
@@ -44,7 +116,7 @@ setup yourself:
 engramma setup
 ```
 
-## 3. Keep the memory in the Linux home
+### 3. Keep the memory in the Linux home
 
 The memory lives in `~/.engramma`, the Linux home: leave it there. A
 memory under `/mnt/c` (the Windows drive, as WSL shows it) works, but
@@ -57,7 +129,7 @@ warning: the memory is on a Windows drive (/mnt/c/memories/claudio/.engramma): f
 
 To back the memory up to Windows, copy it — do not work on it there.
 
-## 4. The app
+### 4. The app
 
 ```sh
 engramma app
@@ -84,7 +156,7 @@ Ubuntu again:
 networkingMode=mirrored
 ```
 
-## 5. The assistants
+### 5. The assistants
 
 The setup of step 2 connects them. To connect one installed later, or to
 see what is connected:
@@ -140,8 +212,3 @@ engramma connect
 
 Another app on Windows connects by hand, with the entry above in its
 configuration file.
-
-## Native Windows
-
-A Windows build is not planned for the next releases: it needs the sync
-and MCP layers rewritten where they use Unix-only APIs.

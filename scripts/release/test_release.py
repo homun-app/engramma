@@ -119,11 +119,13 @@ class ReleaseTest(unittest.TestCase):
         manifest = dict(self.data, announcement_github_body="sync-rules: 14",
                         announcement_title="Test", announcement_is_prerelease=True)
         items = dict(self.data["artifacts"])
-        for name in ["engramma-cli-installer.sh", "sha256.sum",
-                     "engramma-cli-aarch64-unknown-linux-gnu.tar.xz",
-                     "engramma-cli-x86_64-unknown-linux-gnu.tar.xz"]:
+        for name in ["engramma-cli-installer.sh", "engramma-cli-installer.ps1", "sha256.sum",
+                     *(name for name in publish.ARCHIVES if name != mac.ARCHIVE)]:
             (self.root / name).write_bytes(b"fixture")
             items[name] = {"checksums": {"sha256": mac.digest(self.root / name)}}
+            if name in publish.ARCHIVES:
+                (self.root / (name + ".sha256")).write_text(f"{mac.digest(self.root / name)} *{name}\n")
+                items[name + ".sha256"] = {}
         manifest["artifacts"] = items
         (self.root / "dist-manifest.json").write_text(json.dumps(manifest))
         def asset(name):
@@ -147,6 +149,13 @@ class ReleaseTest(unittest.TestCase):
                 publish.complete(self.root, TAG, SHA, manifest)
             self.assertFalse(calls)
             assets.pop()
+            for name in ("engramma-cli-x86_64-pc-windows-msvc.zip", "engramma-cli-x86_64-pc-windows-msvc.zip.sha256"):
+                with self.subTest(missing=name):
+                    gone = items.pop(name)
+                    with self.assertRaises((KeyError, SystemExit)):
+                        publish.complete(self.root, TAG, SHA, manifest)
+                    self.assertFalse(calls)
+                    items[name] = gone
             publish.complete(self.root, TAG, SHA, manifest)
             self.assertEqual(len(calls), 2)
 

@@ -8,7 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- The native Windows build, still in the making, imports documents from an
+- Engramma for Windows x86_64 in the release: an archive with its two
+  programs and a PowerShell installer. They are not signed yet. See
+  [docs/windows.md](docs/windows.md).
+- The native Windows build imports documents from an
   authorised folder: from an assistant (`local-source`, `memory_import`)
   and from the app. The permission is on that folder, not on its path. A
   link, a junction, a hidden file, a file with a second name and a file
@@ -18,7 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   window, and starts it again if it falls. `service status` says how it is,
   also when it was turned off in Windows's own settings, and `service
   uninstall` and `self uninstall` take it away.
-- On Windows `self update` changes both programs, or neither: the archive
+- On Windows `self update` changes both programs, and puts the old ones
+  back if one cannot be changed: the archive
   is downloaded, its sha256 compared and the new program started once
   before anything is touched, and the assistants may stay connected. `self
   uninstall` takes both programs away, and does not begin to delete a

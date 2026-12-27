@@ -6,10 +6,27 @@ license.workspace = true
 rust-version.workspace = true
 # v0.6.17 (F2): dist wants the repository URL on the distributed package
 repository.workspace = true
+default-run = "engramma"
 
 [[bin]]
 name = "engramma"
 path = "src/main.rs"
+
+# v0.8.0-beta.8: the program of `crates/engramma-background`, once more, for
+# the release alone. dist puts in one archive the programs of one package, and
+# on Windows the two must arrive together. Every other build makes it from its
+# own package.
+[[bin]]
+name = "engramma-background"
+path = "../engramma-background/src/main.rs"
+required-features = ["dist-background"]
+
+[package.metadata.dist]
+features = ["dist-background"]
+
+[package.metadata.dist.binaries]
+"*" = ["engramma"]
+x86_64-pc-windows-msvc = ["engramma", "engramma-background"]
 
 [dependencies]
 rusqlite.workspace = true
@@ -166,3 +183,5 @@ test-relay = ["engramma-sync/test-utils"]
 # v0.7.7b (A.5): ONLY test builds enable the `ENGRAMMA_TEST_DOCS_SLEEP_MS`
 # sleep hook in `engramma docs read-child`. Never default, never in release.
 test-docs-sleep = []
+# v0.8.0-beta.8: ONLY dist enables it, see the second [[bin]].
+dist-background = []

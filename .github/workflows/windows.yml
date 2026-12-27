@@ -1,5 +1,5 @@
 # v0.8.0-beta.8: Engramma as a NATIVE Windows binary, while it is being
-# made. Exploratory: no release leans on it, and it packages nothing. It
+# made. It publishes nothing. It
 # runs where a development branch is pushed, so the gate (ci.yml) stays
 # what it is. The rest of the CLI's tests use Unix APIs and do not compile
 # on Windows yet: here only the suites that do.
@@ -89,6 +89,29 @@ jobs:
           cp target/debug/engramma.exe target/debug/engramma-background.exe "$RUNNER_TEMP/old"
           git checkout Cargo.toml Cargo.lock crates/engramma-cli/Cargo.toml
       - run: scripts/windows-update.sh "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+        timeout-minutes: 10
+
+  # What a release gives to Windows, made as release.yml makes it, and
+  # installed as a person does.
+  package:
+    name: release package
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: cd app && npm ci && npm run build && test -f dist/index.html
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - shell: pwsh
+        run: irm https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.ps1 | iex
+      - run: dist build --artifacts=all --target=x86_64-pc-windows-msvc --print=linkage
+      - run: scripts/windows-installer.sh target/distrib
         timeout-minutes: 10
 
   # The three long property suites of the core apart, so an answer on the
