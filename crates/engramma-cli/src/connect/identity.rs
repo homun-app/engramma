@@ -43,7 +43,9 @@ pub const AGENT_ACTIONS: [Action; 11] = [
 /// also on every other cell a grant names (`*`: a grant on all of them):
 /// it serves those too, and the words must not hide them.
 pub fn holds(set: &Set, actor: &str, cells: &[String], follows: bool) -> Holds {
-    let now = now_ms();
+    // the instant of the judge: never before the last act, or a clock left
+    // behind would hide what the server already allows
+    let now = now_ms().max(set.last_ms.unwrap_or_default());
     let given = follows
         .then(|| set.tool_of(actor, now))
         .flatten()
@@ -407,4 +409,42 @@ pub(super) fn revoke_reviewed(
     } else {
         Revoked::Nothing
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engramma_sync::{arrival::DeviceSigner, device::DeviceKey};
+
+    /// The act was written a day ahead of this clock: the server allows it
+    /// already, and the words of `connect` must say so.
+    #[test]
+    fn a_clock_left_behind_hides_no_permission() {
+        let root = tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* t */);
+        let signer = DeviceSigner::new(&DeviceKey::from_seed([7; 32]));
+        let mut reg =
+            GrantRegistry::open_with_clock(root.path(), || now_ms() + 86_400_000).unwrap(/* t */);
+        let tool = reg
+            .link_tool("cursor", "stdio", None, None, &signer)
+            .unwrap(/* t */);
+        reg.append(
+            ActBody::Concedi {
+                subject: tool.id,
+                cell: Some("lavoro".into()),
+                actions: vec![Action::Leggi],
+                until_ms: None,
+                seen: vec![],
+                answers: None,
+                note: String::new(),
+            },
+            &signer,
+        )
+        .unwrap(/* t */);
+        let set = reg.set().unwrap(/* t */);
+        assert_eq!(
+            beyond(&set, "mcp:cursor", &["default".into()]),
+            vec!["lavoro".to_string()]
+        );
+        assert_eq!(holds(&set, "mcp:cursor", &[], true)["lavoro"], ["read"]);
+    }
 }

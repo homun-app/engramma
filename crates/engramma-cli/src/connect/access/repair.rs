@@ -307,7 +307,8 @@ impl RepairRequest {
             return Err(refused());
         }
         let policy = reg.policy().map_err(CliError::from_registry)?;
-        let reaches = engramma_mcp::reachable(&root, &policy, &actor, grantscli::now_ms());
+        let now = grantscli::now_ms().max(policy.watermark_ms());
+        let reaches = engramma_mcp::reachable(&root, &policy, &actor, now);
         hash.update(
             serde_json::to_string(&(&self.tool, &path, &text, &output, &reaches))
                 .map_err(|_| refused())?
