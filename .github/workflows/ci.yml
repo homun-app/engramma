@@ -33,7 +33,9 @@
 #
 # Linux is the hosted release gate. The release commit must also pass
 # scripts/check-macos.sh on Apple Silicon. Mac checks run locally only.
-# Windows checks stay exploratory.
+# Windows has its own workflow, windows.yml, on the development branches:
+# it must be green on the commit released. The Windows jobs here stay
+# exploratory.
 #
 # workflow_dispatch takes a `cold` input: with it, every job SKIPS
 # rust-cache and builds from an empty target — the rehearsal of a first
