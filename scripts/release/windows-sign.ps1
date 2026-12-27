@@ -30,23 +30,38 @@ $desktop = 'C:\Program Files\Certum\SimplySign Desktop\SimplySignDesktop.exe'
 if (-not (Test-Path $desktop)) { throw 'SimplySign Desktop is not where it was' }
 
 # RFC 6238 with Certum's parameters: SHA-256, 6 digits, 30 seconds
-function Get-Code {
-    $bits = -join ($seed.Trim().TrimEnd('=').ToUpper().ToCharArray() | ForEach-Object {
+function Get-Code([string]$secret, [long]$seconds) {
+    $bits = -join ($secret.Trim().TrimEnd('=').ToUpper().ToCharArray() | ForEach-Object {
         $value = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.IndexOf($_)
         if ($value -lt 0) { throw 'SIMPLYSIGN_TOTP_SEED is not Base32' }
         [Convert]::ToString($value, 2).PadLeft(5, '0')
     })
     [byte[]]$key = for ($i = 0; $i + 8 -le $bits.Length; $i += 8) { [Convert]::ToByte($bits.Substring($i, 8), 2) }
-    # a code about to expire could be refused: wait for the next
-    $left = 30 - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() % 30
-    if ($left -lt 10) { Start-Sleep -Seconds ($left + 1) }
-    $counter = [BitConverter]::GetBytes([long][Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 30))
+    $counter = [BitConverter]::GetBytes([long][Math]::Floor($seconds / 30))
     [Array]::Reverse($counter)
     $hash = [Security.Cryptography.HMACSHA256]::new($key).ComputeHash($counter)
     $at = $hash[-1] -band 15
-    $number = (($hash[$at] -band 127) -shl 24) -bor ($hash[$at + 1] -shl 16) -bor ($hash[$at + 2] -shl 8) -bor $hash[$at + 3]
+    $number = (([int]$hash[$at] -band 127) -shl 24) -bor ([int]$hash[$at + 1] -shl 16) -bor ([int]$hash[$at + 2] -shl 8) -bor [int]$hash[$at + 3]
     ($number % 1000000).ToString('D6')
 }
+# the example of RFC 6238, appendix B
+if ((Get-Code 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====' 59) -ne '119246') { throw 'The one-time code is computed wrong' }
+# What the window says, never what was typed in it
+function Show-Window([string]$when) {
+    Write-Host "Window ${when}:"
+    foreach ($process in Get-Process SimplySignDesktop -ErrorAction SilentlyContinue) {
+        $of = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+        foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $of)) {
+            Write-Host "  [$($window.Current.Name)] $($window.Current.ClassName)"
+            foreach ($part in $window.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
+                $now = $part.Current
+                $name = if ($now.ControlType.ProgrammaticName -match 'Edit|Document|ComboBox') { '(a field)' } else { $now.Name }
+                Write-Host "    $($now.ControlType.ProgrammaticName) '$name' focus=$($now.HasKeyboardFocus) enabled=$($now.IsEnabled)"
+            }
+        }
+    }
+}
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Get-Certificate {
     Get-ChildItem Cert:\CurrentUser\My | Where-Object {
         $_.HasPrivateKey -and $_.Subject -match 'O=Open Source Developer' -and $_.Issuer -match 'Certum' -and $_.NotAfter -gt (Get-Date)
@@ -70,8 +85,12 @@ foreach ($attempt in 1..3) {
     }
     if (-not $front) { Write-Host "Login ${attempt}: the window did not open"; continue }
     Start-Sleep -Seconds 6
-    $code = Get-Code
+    # a code about to expire could be refused: wait for the next
+    $left = 30 - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() % 30
+    if ($left -lt 10) { Start-Sleep -Seconds ($left + 1) }
+    $code = Get-Code $seed ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     Write-Host "::add-mask::$code"
+    Show-Window 'before the login'
     if (-not $shell.AppActivate('SimplySign Desktop')) { Write-Host "Login ${attempt}: the window went away"; continue }
     Start-Sleep -Milliseconds 500
     $shell.SendKeys(($login -replace '[+^%~(){}\[\]]', '{$0}'))
@@ -88,6 +107,8 @@ foreach ($attempt in 1..3) {
     }
     if ($certificate) { Write-Host "Login ${attempt}: the certificate is here"; break }
     Write-Host "Login ${attempt}: no certificate"
+    Show-Window 'after the login'
+    Get-ChildItem Cert:\CurrentUser\My | ForEach-Object { Write-Host "  in the store: issued by $($_.Issuer), key $($_.HasPrivateKey), until $($_.NotAfter)" }
 }
 if (-not $certificate) { throw 'SimplySign Desktop did not give the certificate' }
 Write-Host "Certificate $($certificate.Thumbprint), valid until $($certificate.NotAfter.ToString('yyyy-MM-dd'))"
