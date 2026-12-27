@@ -556,7 +556,7 @@ fn remove_programs(exe: &Path) -> Result<(), CliError> {
         CliError::internal(format!("the binary stays: {}: {e}", path.display()))
     };
     let background = exe.with_file_name(super::swap::PROGRAMS[0]);
-    match std::fs::remove_file(&background) {
+    match super::swap::patiently(|| std::fs::remove_file(&background)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             return Err(stays(&background, e));
         }
@@ -566,7 +566,7 @@ fn remove_programs(exe: &Path) -> Result<(), CliError> {
     // out of its name first: an assistant that still runs it would keep it
     let aside = exe.with_file_name(".engramma-removed.exe");
     let _ = std::fs::remove_file(&aside);
-    std::fs::rename(exe, &aside).map_err(|e| stays(exe, e))?;
+    super::swap::rename(exe, &aside).map_err(|e| stays(exe, e))?;
     let _ = self_replace::self_delete_at(&aside);
     Ok(())
 }

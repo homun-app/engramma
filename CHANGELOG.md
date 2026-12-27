@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   answer: the proposal waits in the queue for you.
 - A change of the grants that cannot be read refuses every call until it
   can, not only the first one.
+- On Windows, `self update` and `self uninstall` wait a moment for a program
+  that another one, such as an antivirus, has open, instead of stopping.
 
 ## [0.8.0-beta.8] - 2026-12-27
 
