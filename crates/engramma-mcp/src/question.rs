@@ -11,7 +11,7 @@ use engramma_core::embed::{Embedder, TextKind};
 
 pub(crate) struct Question {
     embedder: Arc<dyn Embedder>,
-    answer: Mutex<Option<Result<Vec<Vec<f32>>, String>>>,
+    answer: Mutex<Option<Result<Vec<Vec<f32>>, ()>>>,
 }
 
 impl Question {
@@ -50,13 +50,15 @@ impl Embedder for Question {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get_or_insert_with(|| {
-                self.embedder.embed(texts, kind).map_err(|e| {
-                    eprintln!("engramma: searching by words alone, the embedder failed: {e}");
-                    e.to_string()
+                self.embedder.embed(texts, kind).map_err(|_| {
+                    // Not the error: it may carry what the endpoint
+                    // answered, the question with it, and the assistants
+                    // keep what is written here in their logs.
+                    eprintln!("engramma: searching by words alone, the embedder failed");
                 })
             })
             .clone()
-            .map_err(EmbedError::Remote)
+            .map_err(|()| EmbedError::Remote("the embedder failed".into()))
     }
 
     fn approx_tokens(&self, text: &str) -> usize {
