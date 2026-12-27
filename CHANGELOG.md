@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.8] - 2026-12-27
+
 ### Added
 
 - Engramma for Windows x86_64 in the release: an archive with its two
@@ -65,6 +67,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - When a client's command removes the old entry and then fails to add the
   new one, the old entry is put back.
 - A Claude Code hook left under another matcher is written again.
+
+### Known limits
+
+- On Windows the text of scanned PDFs and pictures is not recognised yet:
+  see [docs/windows.md](docs/windows.md).
+
+sync-rules: 14
 
 ## [0.8.0-beta.7] - 2026-12-25
 
