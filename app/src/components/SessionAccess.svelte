@@ -34,8 +34,9 @@
     return Object.hasOwn(labels,code) ? t(labels[code]!) : t('access.unknown');
   }
   function settings(s:Out['LaunchSettings']) {
-    return [t('profile.scope')+' · '+s.cells.join(', '), s.direct ? t('access.direct') :
+    return [t('profile.scope')+' · '+s.cells.join(', ')+(s.follow_grants ? ' '+t('access.follows') : ''), s.direct ? t('access.direct') :
       s.source ? t('access.source')+' · '+s.source :
+      s.follow_grants ? t('access.proposes') :
       s.write.length ? t('profile.propose')+' · '+s.write.join(', ') : t('access.only')].join(' — ');
   }
   function rights(c:Out['CellAccess']) {

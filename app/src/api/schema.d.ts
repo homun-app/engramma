@@ -1633,6 +1633,8 @@ export interface components {
         LaunchSettings: {
             cells: string[];
             direct: boolean;
+            /** @description The cells are where it begins: it also serves the ones given later. */
+            follow_grants: boolean;
             source?: string | null;
             write: string[];
         };
@@ -2147,6 +2149,11 @@ export interface components {
             applied: boolean;
             backup?: string | null;
             before: components["schemas"]["LaunchSettings"];
+            /**
+             * @description The cells it reaches right after the restart, with the permissions of
+             *     now: a grant on every cell opens more than the launch names.
+             */
+            reaches: string[];
             review: string;
         };
         ReprocessBody: Record<string, never>;

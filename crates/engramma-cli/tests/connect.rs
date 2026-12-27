@@ -34,10 +34,17 @@ const OLD_ENTRY: &str =
 
 /// The arguments of the server `connect` writes, before the `--actor`.
 fn server_args() -> Vec<String> {
-    ["mcp", "--cells", "default", "--write", "default"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+    [
+        "mcp",
+        "--cells",
+        "default",
+        "--write",
+        "default",
+        "--follow-grants",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 /// The binary as `connect` writes it.
@@ -273,6 +280,7 @@ fn connect_merges_without_touching_other_servers() {
             "default",
             "--write",
             "default",
+            "--follow-grants",
             "--agent-key",
             &m.key("cursor"),
             "--actor",
@@ -457,6 +465,56 @@ fn connect_is_idempotent() {
     );
 }
 
+/// An entry of before was limited to its cells. The new one follows the
+/// grants: on its own `--yes` replaces it only when nothing more opens.
+#[test]
+fn an_unattended_connect_does_not_open_more_memories() {
+    let m = Machine::new();
+    let file = cursor(&m);
+    std::fs::write(&file, "{\"mcpServers\": {}}\n").unwrap(/* t */);
+    m.ok(&["connect", "--yes"]);
+    let limited = || {
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap(/* t */)).unwrap(/* t */);
+        doc["mcpServers"]["engramma"]["args"]
+            .as_array_mut()
+            .unwrap(/* t */)
+            .retain(|a| a != "--follow-grants");
+        std::fs::write(&file, doc.to_string()).unwrap(/* t */);
+    };
+    let follows = || {
+        std::fs::read_to_string(&file)
+            .unwrap(/* t */)
+            .contains("--follow-grants")
+    };
+    limited();
+    m.ok(&["connect", "--yes"]);
+    assert!(follows(), "nothing more to open: replaced");
+
+    limited();
+    m.ok(&["cell", "create", "lavoro"]);
+    m.ok(&[
+        "grants",
+        "concede",
+        "--tool",
+        "cursor",
+        "--on",
+        "lavoro",
+        "--actions",
+        "read",
+    ]);
+    let out = m.run(&["connect", "--yes"]);
+    assert!(!out.status.success(), "{}", words(&out));
+    let said = String::from_utf8_lossy(&out.stderr).into_owned() + &words(&out);
+    assert!(said.contains("lavoro"), "{said}");
+    assert!(!follows(), "the entry is the one of before");
+    // named, with its cells: the person decided
+    m.ok(&[
+        "connect", "--client", "cursor", "--cells", "default", "--yes",
+    ]);
+    assert!(follows());
+}
+
 /// No terminal and no `--yes`: connect lists what it found and what it
 /// would do, writes nothing — no file, no root — and exits with 2.
 #[test]
@@ -550,6 +608,7 @@ fn connect_never_grants_write() {
             "mcp",
             "--cells",
             "default",
+            "--follow-grants",
             "--agent-key",
             &m.key("cursor"),
             "--actor",
@@ -843,6 +902,7 @@ fn connect_takes_the_cells_and_the_root_it_is_given() {
             "default,lavoro",
             "--write",
             "default,lavoro",
+            "--follow-grants",
             "--agent-key",
             &common::key_path(std::path::Path::new(root), "cursor"),
             "--actor",

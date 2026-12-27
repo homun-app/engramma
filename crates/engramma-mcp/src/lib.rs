@@ -19,6 +19,8 @@
 //! your shell is you, and that boundary is declared in the DESIGN.
 
 pub mod credential;
+mod follow;
+pub use follow::reachable;
 pub mod grants;
 pub mod http;
 pub mod local;
@@ -89,6 +91,9 @@ pub struct MemoryServer {
     /// still has a name to be granted to, and to ask with). Over HTTP the
     /// identity is the grant of each request.
     identity: Option<String>,
+    /// `--follow-grants`: beyond `cells`, the ones the person gives this
+    /// identity while the server runs. `None`: `cells` is the limit.
+    follow: Option<Arc<follow::Follow>>,
 }
 
 /// v0.5.3 (P2): the Client ID Metadata Document URL that means «this grant
@@ -115,6 +120,26 @@ pub struct WriteSurface {
     /// request-state handle → what the retry will decide. Shared by every
     /// clone: one map per process.
     mrtr: std::sync::Arc<Mutex<HashMap<String, MrtrPending>>>,
+}
+
+impl WriteSurface {
+    fn new(root: &Path, actor: Option<String>, cells: Vec<String>) -> Self {
+        let reviewers = match Reviewers::load(root) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                // a broken reviewers.yaml must not take the server down:
+                // write:auto fails safe (proposal marked, human decides)
+                eprintln!("engramma-mcp: reviewers.yaml: {e}");
+                None
+            }
+        };
+        Self {
+            actor,
+            cells,
+            reviewers,
+            mrtr: std::sync::Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
 }
 
 /// One waiting MRTR confirmation: the proposal, its cell, and (over HTTP,
@@ -402,21 +427,11 @@ impl MemoryServer {
             return Self::open_readonly(Some(root), cells, grants, identity);
         }
         let mut server = Self::open_readonly(Some(root), cells, grants, identity)?;
-        let reviewers = match Reviewers::load(root) {
-            Ok(r) => Some(r),
-            Err(e) => {
-                // a broken reviewers.yaml must not take the server down:
-                // write:auto fails safe (proposal marked, human decides)
-                eprintln!("engramma-mcp: reviewers.yaml: {e}");
-                None
-            }
-        };
-        server.write = Some(WriteSurface {
-            actor: actor.map(str::to_string),
-            cells: write.to_vec(),
-            reviewers,
-            mrtr: std::sync::Arc::new(Mutex::new(HashMap::new())),
-        });
+        server.write = Some(WriteSurface::new(
+            root,
+            actor.map(str::to_string),
+            write.to_vec(),
+        ));
         Ok(server)
     }
 
@@ -454,7 +469,53 @@ impl MemoryServer {
             chatgpt_client_id: None,
             grants,
             identity,
+            follow: None,
         })
+    }
+
+    /// From now on the cells are also the ones the grants give this
+    /// identity, call by call. Proposals too, unless the server writes
+    /// directly: the two never live in one connection.
+    fn follow_grants(&mut self, root: &Path, direct: bool) {
+        let Some(actor) = self.identity.clone() else {
+            return;
+        };
+        let signer = direct.then(|| {
+            let signer: Arc<dyn engramma_core::cell::ops::Signer> = self.grants.signer.clone();
+            signer
+        });
+        if !direct && self.write.is_none() {
+            let label = actor
+                .strip_prefix(engramma_core::grants::MCP_PREFIX)
+                .unwrap_or(&actor)
+                .to_string();
+            self.write = Some(WriteSurface::new(root, Some(label), Vec::new()));
+            self.tool_router.add_route(propose_route());
+        }
+        self.follow = Some(Arc::new(follow::Follow::new(
+            root,
+            &self.grants,
+            actor,
+            signer,
+            self.names(),
+        )));
+    }
+
+    /// This server as the grants of this moment make it. One view for a
+    /// whole call: a tool never sees the cells change under it.
+    async fn as_granted_now(&self) -> Result<std::borrow::Cow<'_, Self>, McpError> {
+        let Some(follow) = self.follow.clone() else {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        };
+        let mut now = self.clone();
+        // opening a cell may take a while: never on the async runtime
+        tokio::task::spawn_blocking(move || {
+            follow.extend(&mut now.cells, now.write.as_mut().map(|w| &mut w.cells));
+            now
+        })
+        .await
+        .map(std::borrow::Cow::Owned)
+        .map_err(|e| McpError::internal_error(format!("join: {e}"), None))
     }
 
     fn accepts_grant(&self, grant: Option<&RequestGrant>) -> bool {
@@ -2384,6 +2445,10 @@ impl MemoryServer {
         let decision_actor = format!("user@{actor}");
         match answer.action {
             ElicitationAction::Accept => {
+                // the form comes back through the assistant: what the person
+                // took back in the meantime closes this door as well, and
+                // the proposal waits for them in the queue
+                self.still_proposes(cell, actor)?;
                 let edited = answer
                     .content
                     .as_ref()
@@ -2407,6 +2472,30 @@ impl MemoryServer {
             }))?
             .into()),
         }
+    }
+
+    /// Whether `actor` may still propose on `cell`, asked at the answer of
+    /// a form. It costs no ticket: the proposal already paid its own.
+    fn still_proposes(&self, cell: &Cell, actor: &str) -> Result<(), McpError> {
+        let judge = &self.grants.handle;
+        let allowed = judge.current().is_ok_and(|p| {
+            p.judge_cached(
+                actor,
+                &cell.cell_name(),
+                engramma_core::Action::Proponi,
+                judge.now_ms(),
+            )
+            .is_ok_and(|v| v.permits())
+        });
+        if allowed {
+            return Ok(());
+        }
+        Err(McpError::invalid_request(
+            "NOT_GRANTED: the permission to propose was taken back or expired. The proposal \
+             stays in the queue: the person decides it with `engramma proposals`"
+                .to_string(),
+            None,
+        ))
     }
 
     /// v0.6.18 (F4): the vector of the notes that just became ACTIVE — the
@@ -3237,18 +3326,30 @@ impl ServerHandler for MemoryServer {
                 }
             }
         }
-        let tcc = ToolCallContext::new(self, request, context);
-        self.tool_router.call(tcc).await
+        let server = self.as_granted_now().await?;
+        let tcc = ToolCallContext::new(server.as_ref(), request, context);
+        server.tool_router.call(tcc).await
     }
 
     fn get_info(&self) -> ServerConfig {
+        // a following server says what is given at this moment, and that
+        // it may change while the assistant is connected
+        let (readable, proposing, changes) = match &self.follow {
+            Some(follow) => (
+                follow.readable(),
+                self.write.is_some() && follow.may_propose(),
+                " The person may give or take back cells while you are connected: \
+                 `memory_grants` lists yours at that moment.",
+            ),
+            None => (self.visible_cells(None), self.write.is_some(), ""),
+        };
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(rmcp::model::Implementation::new(
                 "engramma",
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(format!(
-                "{}{} access to the engramma memory engine. Exposed cells: {}. \
+                "{}{} access to the engramma memory engine. Exposed cells: {}.{} \
              Quarantined notes never appear: they wait for human confirmation.\n\
              This is the user's own memory, shared by their assistants. Before you answer \
              a question that may concern them or something they saved, even a short one that \
@@ -3257,10 +3358,12 @@ impl ServerHandler for MemoryServer {
              Try other words once if nothing fits. Keep what memory says apart from what you \
              know yourself, and say so when memory has no answer.{}",
                 if self.tool_router.has_route("memory_write") {"Read and authorised versioned note writes"}else if self.importer.is_some() {"Read and authorised local PDF import"}else{"Read-only"},
-                if self.write.is_some() { " with proposals" } else { "" },
-                self.visible_cells(None).join(", "),
+                if proposing { " with proposals" } else { "" },
+                readable.join(", "),
+                changes,
                 self.write
                     .as_ref()
+                    .filter(|_| proposing)
                     .map(|w| {
                         format!(
                             "\nWhen you propose a memory:\n\
@@ -3372,6 +3475,9 @@ pub fn run_direct(
 #[derive(Default)]
 pub struct LocalOptions {
     pub direct: bool,
+    /// Serve also the cells the person gives this identity while the
+    /// server runs. Without it `cells` is the limit.
+    pub follow_grants: bool,
     pub importer: Option<Arc<dyn local::Importer>>,
     pub folder_lookup: Option<FolderLookup>,
 }
@@ -3387,10 +3493,20 @@ pub fn run_local(
 ) -> anyhow::Result<()> {
     let LocalOptions {
         direct,
+        follow_grants,
         importer,
         folder_lookup,
     } = options;
-    anyhow::ensure!(!direct || importer.is_none(), "incompatible stdio profiles");
+    anyhow::ensure!(
+        importer.is_none() || !(direct || follow_grants),
+        "incompatible stdio profiles"
+    );
+    // `user` names the person, whom no grant limits: following would open
+    // the whole root to whoever holds that key
+    anyhow::ensure!(
+        !follow_grants || actor.is_some_and(|a| a != "user"),
+        "--follow-grants needs the --actor of an assistant"
+    );
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -3428,11 +3544,15 @@ pub fn run_local(
             MemoryServer::open(&root, cells, write, actor, key)?
         };
         server.folder_lookup = folder_lookup;
+        if follow_grants {
+            server.follow_grants(&root, direct);
+        }
         let session = server.session.clone();
         let names = server.names();
         let source = server.importer.as_ref().map(|i| i.source_id().to_owned());
         let running = serve_server(server, (tokio::io::stdin(), tokio::io::stdout())).await?;
-        let _presence = session.and_then(|s| s.announce(names, write, direct, source));
+        let _presence =
+            session.and_then(|s| s.announce(names, write, direct, follow_grants, source));
         let _quit_reason = running.waiting().await?;
         Ok(())
     })

@@ -15,6 +15,9 @@ use crate::output::CliError;
 /// The key of the entry in every client.
 pub const NAME: &str = "engramma";
 
+/// The flag of an entry whose server serves the cells given while it runs.
+pub const FOLLOW: &str = "--follow-grants";
+
 /// The server, as a client is told to start it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -92,6 +95,11 @@ impl Entry {
             }
         }
         None
+    }
+
+    /// Whether its server follows the grants of its identity.
+    pub fn follows(&self) -> bool {
+        self.args.iter().any(|a| a == FOLLOW)
     }
 
     /// v0.7.1: the root this entry points at — the one its `--root`
@@ -276,6 +284,9 @@ impl Wanted {
         if !write.is_empty() {
             args.extend(["--write".to_string(), write.join(",")]);
         }
+        // the memories the person gives this assistant later are there with
+        // no restart: what it may do is the registry's word
+        args.push(FOLLOW.to_string());
         let key = self
             .key_path(client)
             .map(|p| p.display().to_string())
@@ -396,6 +407,7 @@ mod tests {
                 "default",
                 "--write",
                 "default",
+                "--follow-grants",
                 "--agent-key",
                 "<issued-on-connect>",
                 "--actor",

@@ -291,13 +291,26 @@ impl Drop for Stage {
     }
 }
 
-/// A rename that waits a moment for who looks at a program just written, as
-/// an antivirus does.
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+/// `ERROR_SHARING_VIOLATION`: another process has the file open. It is not
+/// [`std::io::ErrorKind::PermissionDenied`].
+const IN_USE: i32 = 32;
+
+/// A rename that waits a moment, as [`patiently`].
+pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    patiently(|| std::fs::rename(from, to))
+}
+
+/// Try again for a moment while someone looks at a program just written or
+/// just run, as an antivirus does: two seconds at most, then its error.
+pub(super) fn patiently(mut act: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
-        match std::fs::rename(from, to) {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && tries < 20 => {
+        match act() {
+            Err(e)
+                if (e.kind() == std::io::ErrorKind::PermissionDenied
+                    || e.raw_os_error() == Some(IN_USE))
+                    && tries < 20 =>
+            {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -335,6 +348,29 @@ mod tests {
         let stage = Stage::open(&bin).unwrap(/* t */);
         stage.unpack(&archive(&PROGRAMS)).unwrap(/* t */);
         (tmp, bin, stage)
+    }
+
+    /// A program open elsewhere for an instant is waited for; an error that
+    /// no wait can mend comes back at once.
+    #[test]
+    fn a_program_someone_looks_at_is_waited_for() {
+        for passing in [
+            std::io::Error::from_raw_os_error(IN_USE),
+            std::io::ErrorKind::PermissionDenied.into(),
+        ] {
+            let mut refusals = vec![passing];
+            patiently(|| refusals.pop().map_or(Ok(()), Err)).unwrap(/* t */);
+        }
+        let mut calls = 0;
+        let gone = patiently(|| {
+            calls += 1;
+            Err(std::io::ErrorKind::NotFound.into())
+        });
+        assert_eq!(
+            gone.unwrap_err(/* t */).kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert_eq!(calls, 1);
     }
 
     fn archive(names: &[&str]) -> Vec<u8> {

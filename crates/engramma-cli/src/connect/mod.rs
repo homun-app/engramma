@@ -613,7 +613,7 @@ pub(crate) fn assistants(
         } else {
             for &i in &chosen {
                 if seen[i].action(wanted) == Action::Replace {
-                    let help = vec![
+                    let mut help = vec![
                         format!(
                             "now: {}",
                             seen[i]
@@ -623,6 +623,21 @@ pub(crate) fn assistants(
                         ),
                         format!("new: {}", wanted.entry_for(seen[i].client.id).show()),
                     ];
+                    if seen[i].current.entry().is_some_and(|e| !e.follows()) {
+                        help.push(
+                            "From now on it uses every memory you give it, with no restart: \
+                             review with `engramma grants list`."
+                                .to_string(),
+                        );
+                    }
+                    let actor = format!("mcp:{}", seen[i].client.id);
+                    let more = identity::read_beyond(&root, &actor, &wanted.all_cells())?;
+                    if !more.is_empty() {
+                        help.push(format!(
+                            "It already has permissions on, and uses: {}",
+                            more.join(", ")
+                        ));
+                    }
                     if !ask(
                         &format!("Replace the `{NAME}` entry of {}?", seen[i].client.name),
                         &help,
@@ -717,6 +732,23 @@ pub(crate) fn assistants(
                     return Err(CliError::usage(format!(
                         "Review existing permissions for {}. Run connect with explicit --client and --cells to replace its launcher.",
                         s.client.id
+                    )));
+                }
+            }
+            // nor is it consent for the other memories of an entry that was
+            // limited to its cells: the new one serves them too
+            if !explicit && s.current.entry().is_some_and(|e| !e.follows()) {
+                let reg = g
+                    .registry
+                    .lock()
+                    .map_err(|_| CliError::internal("registry locked"))?;
+                let set = reg.set().map_err(CliError::from_registry)?;
+                let more = identity::beyond(&set, &format!("mcp:{}", s.client.id), &previous);
+                if !more.is_empty() {
+                    return Err(CliError::usage(format!(
+                        "{} would start to use other memories it has permissions on: {}. Review them, then run connect with explicit --client and --cells.",
+                        s.client.id,
+                        more.join(", ")
                     )));
                 }
             }
@@ -829,8 +861,11 @@ pub(crate) fn assistants(
                     s.client.id, e.message
                 ))
             })?);
-        } else if let Some(actor) = s.current.entry().and_then(|e| e.actor())
-            && let Some(holds) = identity::read_holds(&root, &actor, &all_cells)?
+        } else if let Some((actor, follows)) = s
+            .current
+            .entry()
+            .and_then(|e| Some((e.actor()?, e.follows())))
+            && let Some(holds) = identity::read_holds(&root, &actor, &all_cells, follows)?
         {
             report.rows[i].identity = Some(identity::Identity {
                 actor,
@@ -1309,7 +1344,9 @@ fn status_of(
         let actor = entry.and_then(|e| e.actor());
         let anonymous = entry.is_some() && actor.is_none();
         let holds = match &actor {
-            Some(actor) => identity::read_holds(root, actor, cells)?,
+            Some(actor) => {
+                identity::read_holds(root, actor, cells, entry.is_some_and(|e| e.follows()))?
+            }
             None => None,
         };
         let gone = entry

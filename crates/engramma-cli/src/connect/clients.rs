@@ -758,6 +758,7 @@ mod tests {
                 "default",
                 "--write",
                 "default",
+                "--follow-grants",
                 "--agent-key",
                 "<issued-on-connect>",
                 "--actor",

@@ -287,7 +287,8 @@ client's entry and revokes what it held.
 ### By hand, or another MCP client
 
 `engramma mcp` speaks MCP over stdio and exposes **only the cells you
-name**:
+name** (add `--follow-grants`, as `connect` does, to serve the ones you
+grant later too, with no restart):
 
 ```sh
 engramma grants tool add reader
@@ -299,7 +300,8 @@ Each local agent needs its own credential. Old entries without a key
 must be updated. See [local access and offline recovery](docs/mcp.md).
 
 Five read tools — `memory_search`, `memory_get`, `memory_neighbors`,
-`memory_tags`, `memory_timeline` — and, with `--write`, `memory_propose`.
+`memory_tags`, `memory_timeline` — and, with `--write` or
+`--follow-grants`, `memory_propose`.
 Every result carries its explanation and its `source`; quarantined notes
 never appear. No tool ever confirms, deletes or changes a policy. Over HTTP
 with OAuth 2.1 (for ChatGPT and claude.ai): [`docs/mcp.md`](docs/mcp.md).

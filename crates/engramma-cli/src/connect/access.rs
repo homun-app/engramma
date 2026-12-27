@@ -40,6 +40,8 @@ struct LaunchSettings {
     cells: Vec<String>,
     write: Vec<String>,
     direct: bool,
+    /// The cells are where it begins: it also serves the ones given later.
+    follow_grants: bool,
     source: Option<String>,
 }
 
@@ -86,6 +88,7 @@ fn saved(
         cells,
         write,
         direct,
+        follow_grants,
         import_source,
         compat: None,
         http: None,
@@ -127,6 +130,7 @@ fn saved(
                 cells,
                 write,
                 direct,
+                follow_grants,
                 source: import_source,
             }
             .normalized(),
@@ -256,6 +260,7 @@ fn observe(
         cells: l.cells.clone(),
         write: l.write.clone(),
         direct: l.direct,
+        follow_grants: l.follow_grants,
         source: l.source.clone(),
     }
     .normalized();
@@ -264,8 +269,14 @@ fn observe(
             && s.settings == settings
             && l.same_program(&s.program)
     });
-    let available = settings
-        .cells
+    // where a following session is now, not only where it began
+    let mut served = settings.cells.clone();
+    if settings.follow_grants {
+        served.extend(engramma_mcp::reachable(root, p, actor, now));
+        served.sort();
+        served.dedup();
+    }
+    let available = served
         .iter()
         .map(|name| {
             availability(root, p, actor, &settings, name, now).unwrap_or_else(|| CellAccess {
@@ -352,7 +363,9 @@ fn availability(
         }
     }
     let read = p.may_read(actor, name, now).ok()?;
-    if memory && allowed(Proponi)? && !s.write.iter().any(|c| c == name) {
+    // a following session proposes wherever it may, unless it writes directly
+    let proposes = s.write.iter().any(|c| c == name) || (s.follow_grants && !s.direct);
+    if memory && allowed(Proponi)? && !proposes {
         row.limits.push("noProposals".into());
     }
     if memory && !s.direct && (allowed(Aggiungi)? || allowed(Aggiorna)? || allowed(Cestina)?) {
@@ -370,7 +383,7 @@ fn availability(
             row.actions.push("readonce".into())
         }
     }
-    if s.write.iter().any(|w| w == name) && memory && allowed(Proponi)? {
+    if proposes && memory && allowed(Proponi)? {
         let mode = cell.policy_of().ok()?.write;
         let ticket = set.proposal_ticket(actor, name, now);
         if mode.as_str() == "off" {

@@ -223,6 +223,7 @@ fn the_hooks_speak_of_the_same_memory_as_the_entry() {
             "default,lavoro",
             "--write",
             "default,lavoro",
+            "--follow-grants",
             "--agent-key",
             &common::key_path(Path::new(root), "claude-code"),
             "--actor",

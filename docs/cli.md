@@ -380,6 +380,11 @@ automatically when the cell has a `ready` model matching the embedder in
 `<root>/config.json`; without a configuration every search is the v0.1
 text+graph one.
 
+With `--follow-grants` (stdio only) `--cells` is where the server begins,
+not its limit: a cell you grant to the `--actor` later, for reading or for
+proposals, is served from the next call, with no restart of the assistant.
+A revocation closes a cell at the next call either way.
+
 ### Models: where they live, and licences
 
 `ENGRAMMA_MODEL_DIR` overrides the model root (default
@@ -754,7 +759,7 @@ files of Claude Code (its hooks included) and of Codex are then read, copied
 and written there. Run `disconnect` with the same variable.
 
 The entry is
-`<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --agent-key <file> --actor <id>`:
+`<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --follow-grants --agent-key <file> --actor <id>`:
 the binary is this one, canonical and absolute. `--root` is there when the
 root is not the default one (`--root` or `ENGRAMMA_ROOT`): a client does
 not inherit this shell's variables.
@@ -793,8 +798,14 @@ What happens, in order:
    others go on. What counts is the file: when the entry is there as it
    should be, the client is connected and the failure is a note.
 
+The entry follows the grants: a memory you give this assistant later is
+there with no restart. An entry of an earlier version stays within its
+`--cells` until you run `connect` again and restart the assistant once.
+
 Reconnecting may narrow permissions. Include the intended cells and
---propose each time. Reconnecting does not restore withdrawn grants.
+--propose each time. A cell granted apart from `connect` is not taken back
+by leaving it out: use `grants revoke`. Reconnecting does not restore
+withdrawn grants.
 A new root with proposals enabled uses confirm. Existing policies are preserved.
 
 The summary says, for each client, whether it is connected, how (the CLI,

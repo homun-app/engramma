@@ -8,7 +8,7 @@
   import { t } from '../i18n';
   import { session } from '../session.svelte';
   import { write } from '../lib/write';
-  import { assistantRow, describe, type Target } from '../lib/assistantAccess';
+  import { assistantRow, describe, proposesOn, type Target } from '../lib/assistantAccess';
 
   type Out = components['schemas'];
   let { targets, cancel, done }: { targets: Target[]; cancel: () => void; done: () => Promise<void> } = $props();
@@ -45,9 +45,9 @@
     for (const cell of on) {
       const after = result.planned[cell];
       if (after === 'deny') continue;
-      if (!saved.cells.includes(cell)) warnings.push(t('batch.missing') + ' · ' + cell);
+      if (!saved.follow_grants && !saved.cells.includes(cell)) warnings.push(t('batch.missing') + ' · ' + cell);
       if (after === 'collaborative' || after === 'autonomous') {
-        if (!saved.write.includes(cell)) warnings.push(t('access.noProposals') + ' · ' + cell);
+        if (!proposesOn(saved, cell)) warnings.push(t('access.noProposals') + ' · ' + cell);
         if (result.current.policies[cell] === 'off') warnings.push(t('access.off') + ' · ' + cell);
         if (result.current.policies[cell] === 'auto') warnings.push(t('access.auto') + ' · ' + cell);
       }

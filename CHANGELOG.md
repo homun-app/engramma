@@ -8,8 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A memory you give an assistant that is already connected is there at its
+  next call, to read or to propose to, with no restart, as a revocation
+  already was. `connect` writes the new `--follow-grants` in the entry. An
+  entry of before, or one written by hand without it, stays within its
+  `--cells`: run `connect` again, or use "Fix launch" in the app, and
+  restart that assistant one last time.
 - The two Windows programs are signed, by the maintainer's Certum
   certificate for open source developers.
+
+### Fixed
+
+- A permission taken back while a confirmation form is open refuses its
+  answer: the proposal waits in the queue for you.
+- A change of the grants that cannot be read refuses every call until it
+  can, not only the first one.
+- On Windows, `self update` and `self uninstall` wait a moment for a program
+  that another one, such as an antivirus, has open, instead of stopping.
 
 ## [0.8.0-beta.8] - 2026-12-27
 

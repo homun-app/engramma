@@ -39,9 +39,24 @@ pub const AGENT_ACTIONS: [Action; 11] = [
     Action::Importadocumenti,
 ];
 
-/// What `actor` holds on `cells`.
-pub fn holds(set: &Set, actor: &str, cells: &[String]) -> Holds {
-    let now = now_ms();
+/// What `actor` holds on `cells`. For an entry that `follows` the grants,
+/// also on every other cell a grant names (`*`: a grant on all of them):
+/// it serves those too, and the words must not hide them.
+pub fn holds(set: &Set, actor: &str, cells: &[String], follows: bool) -> Holds {
+    // the instant of the judge: never before the last act, or a clock left
+    // behind would hide what the server already allows
+    let now = now_ms().max(set.last_ms.unwrap_or_default());
+    let given = follows
+        .then(|| set.tool_of(actor, now))
+        .flatten()
+        .and_then(|b| Subject::parse(&b.tool))
+        .map(|who| set.in_force_at(&who, None, now))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| g.cell.clone().unwrap_or_else(|| "*".to_string()));
+    let mut cells: Vec<String> = cells.iter().cloned().chain(given).collect();
+    cells.sort();
+    cells.dedup();
     cells
         .iter()
         .map(|cell| {
@@ -52,6 +67,18 @@ pub fn holds(set: &Set, actor: &str, cells: &[String]) -> Holds {
                 .collect();
             (cell.clone(), actions)
         })
+        .collect()
+}
+
+/// The cells `actor` may use beyond `cells`: what an entry that did not
+/// follow the grants starts to serve when it is replaced by one that does.
+pub fn beyond(set: &Set, actor: &str, cells: &[String]) -> Vec<String> {
+    holds(set, actor, &[], true)
+        .into_iter()
+        .filter(|(cell, actions)| {
+            !cells.contains(cell) && actions.iter().any(|a| *a != Action::Creacella.english())
+        })
+        .map(|(cell, _)| cell)
         .collect()
 }
 
@@ -68,12 +95,26 @@ fn registry_of(root: &Path) -> Result<Option<GrantRegistry>, CliError> {
 
 /// What a tool holds, for the words: `None` when there is no registry to
 /// ask.
-pub fn read_holds(root: &Path, actor: &str, cells: &[String]) -> Result<Option<Holds>, CliError> {
+pub fn read_holds(
+    root: &Path,
+    actor: &str,
+    cells: &[String],
+    follows: bool,
+) -> Result<Option<Holds>, CliError> {
     let Some(registry) = registry_of(root)? else {
         return Ok(None);
     };
     let set = registry.set().map_err(CliError::from_registry)?;
-    Ok(Some(holds(&set, actor, cells)))
+    Ok(Some(holds(&set, actor, cells, follows)))
+}
+
+/// [`beyond`] on the registry of a root; nothing when there is none.
+pub fn read_beyond(root: &Path, actor: &str, cells: &[String]) -> Result<Vec<String>, CliError> {
+    let Some(registry) = registry_of(root)? else {
+        return Ok(Vec::new());
+    };
+    let set = registry.set().map_err(CliError::from_registry)?;
+    Ok(beyond(&set, actor, cells))
 }
 
 /// A client linked, with what its tool holds now.
@@ -299,7 +340,7 @@ impl Pending {
             .collect();
         let set = reg.set().map_err(CliError::from_registry)?;
         Ok(Identity {
-            holds: holds(&set, &self.actor, &self.cells),
+            holds: holds(&set, &self.actor, &self.cells, true),
             actor: self.actor,
             asked,
         })
@@ -368,4 +409,42 @@ pub(super) fn revoke_reviewed(
     } else {
         Revoked::Nothing
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engramma_sync::{arrival::DeviceSigner, device::DeviceKey};
+
+    /// The act was written a day ahead of this clock: the server allows it
+    /// already, and the words of `connect` must say so.
+    #[test]
+    fn a_clock_left_behind_hides_no_permission() {
+        let root = tempfile::Builder::new().prefix("engramma-test-").tempdir().unwrap(/* t */);
+        let signer = DeviceSigner::new(&DeviceKey::from_seed([7; 32]));
+        let mut reg =
+            GrantRegistry::open_with_clock(root.path(), || now_ms() + 86_400_000).unwrap(/* t */);
+        let tool = reg
+            .link_tool("cursor", "stdio", None, None, &signer)
+            .unwrap(/* t */);
+        reg.append(
+            ActBody::Concedi {
+                subject: tool.id,
+                cell: Some("lavoro".into()),
+                actions: vec![Action::Leggi],
+                until_ms: None,
+                seen: vec![],
+                answers: None,
+                note: String::new(),
+            },
+            &signer,
+        )
+        .unwrap(/* t */);
+        let set = reg.set().unwrap(/* t */);
+        assert_eq!(
+            beyond(&set, "mcp:cursor", &["default".into()]),
+            vec!["lavoro".to_string()]
+        );
+        assert_eq!(holds(&set, "mcp:cursor", &[], true)["lavoro"], ["read"]);
+    }
 }

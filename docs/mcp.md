@@ -233,7 +233,7 @@ per riprendere la replica. Conserva l'originale separatamente.
 | comando | `engramma mcp --cells a [--write a] --actor x --agent-key FILE` | `engramma mcp --cells a --http 127.0.0.1:8787 --public-url https://… [--write a]` |
 | chi è il proponente | `--actor` dalla riga di comando | l'etichetta del grant (`mcp:<etichetta>`, scelta con `engramma oauth approve`) |
 | accesso | chi ha la tua shell è te | solo con un token OAuth approvato da te, per grant |
-| celle visibili | `--cells` e diritti effettivi | `--cells` ∩ grant (il token vede solo le sue) |
+| celle visibili | `--cells` e diritti effettivi; con `--follow-grants` tutte quelle concesse | `--cells` ∩ grant (il token vede solo le sue) |
 | strumenti extra | — | `search`/`fetch` con `--compat chatgpt` |
 
 ## Permessi locali B1.3
@@ -261,7 +261,9 @@ e ripeti con `--apply` dopo la verifica.
 - **Creazione** solo da CLI per nome esatto. Il proprietario autorizza
   `grants concede --tool prova --on ricerca --actions createcell`.
   Con `--direct`, `memory_create_cell` con `{"cell":"ricerca"}` crea una
-  cella di note vuota. Nessuna modifica alle celle esposte dal processo.
+  cella di note vuota. Un processo con `--follow-grants` la serve dalla
+  chiamata successiva, se l'identità ha il diritto di leggerla; senza,
+  le celle esposte non cambiano.
   Valgono gli eventuali diritti preesistenti sulle celle future. Revoca con
   `grants revoke --tool prova --on ricerca` per togliere tutti i diritti
   su quel nome, anche se la cella viene rimossa e ricreata.
@@ -438,6 +440,24 @@ concede, revoca o decide: quelle sono operazioni tue.
 Negli esempi seguenti sostituisci FILE con il percorso generato per il
 nome indicato. Configura prima i diritti nel registro.
 
+### Le memorie concesse mentre l'assistente è collegato
+
+`--cells` e `--write` sono un **limite** fissato all'avvio: una revoca vale
+alla chiamata successiva, una memoria nuova fuori dall'elenco no. Con
+`--follow-grants` l'elenco è solo il punto di partenza. Il server legge il
+registro a ogni chiamata e serve anche le celle che concedi in seguito a
+quell'`--actor`, per leggere o per proporre, senza riavviare l'assistente.
+Anche la risposta a una richiesta fatta con `memory_request_grant` vale
+subito.
+
+`engramma connect` scrive questa opzione. Le voci dei collegamenti fatti
+prima e quelle scritte a mano restano limitate alle loro celle: per
+aggiornarle ripeti `engramma connect` e riavvia l'assistente un'ultima
+volta. Una concessione su tutte le celle, presenti e future, con questa
+opzione vale davvero per tutte: controlla con `engramma grants list`.
+L'opzione è solo per stdio e non va con `--import-source`. Gli hook di
+Claude Code leggono ancora soltanto le celle della loro riga.
+
 ### Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`)
 
 ```json
@@ -463,6 +483,9 @@ claude mcp add engramma -- /percorso/di/engramma mcp --cells famiglia --actor cl
 engramma mcp --cells famiglia --write famiglia --actor claude-desktop --agent-key FILE
 ```
 
+- Con `--follow-grants` (lo scrive `connect`) le proposte arrivano ovunque
+  l'identità ha il diritto di proporre, anche senza `--write`. Senza,
+  valgono i limiti qui sotto.
 - `--write` nomina le celle che accettano proposte (un sottoinsieme di
   `--cells`) e **richiede `--actor`**: è l'identità con cui le proposte
   firmano (`mcp:claude-desktop`). Viene dalla configurazione, non da ciò
@@ -481,7 +504,8 @@ engramma mcp --cells famiglia --write famiglia --actor claude-desktop --agent-ke
   una politica diversa da `off` non viene mai modificata da `connect` o
   `setup`.
 
-- La lista delle celle e `--write` limitano il processo. La persona
+- Senza `--follow-grants` la lista delle celle e `--write` limitano il
+  processo. La persona
   assegna separatamente i diritti nel registro.
 
 Configurazione di Claude Desktop in scrittura:
