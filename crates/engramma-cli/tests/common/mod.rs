@@ -62,6 +62,8 @@ pub fn sweep_stale_test_dirs() -> usize {
 /// map onto `lavora`.
 pub struct FakeEmbedder {
     pub port: u16,
+    /// How many requests it got.
+    pub asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -77,6 +79,8 @@ pub fn fake_embedder_server() -> FakeEmbedder {
     let port = listener.local_addr().unwrap(/* test-only */).port();
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let asked2 = asked.clone();
     std::thread::spawn(move || {
         listener.set_nonblocking(true).ok();
         while !stop2.load(Ordering::Relaxed) {
@@ -91,13 +95,14 @@ pub fn fake_embedder_server() -> FakeEmbedder {
                     stream
                         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
                         .ok();
+                    asked2.fetch_add(1, Ordering::Relaxed);
                     answer_one(&mut stream);
                 }
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
             }
         }
     });
-    FakeEmbedder { port, stop }
+    FakeEmbedder { port, asked, stop }
 }
 
 fn answer_one(stream: &mut std::net::TcpStream) {

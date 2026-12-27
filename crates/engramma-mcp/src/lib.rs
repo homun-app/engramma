@@ -23,6 +23,7 @@ pub mod grants;
 pub mod http;
 pub mod local;
 pub mod oauth;
+mod question;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -496,19 +497,18 @@ impl MemoryServer {
         }
     }
 
-    /// The semantic context for `cell`, when its ready model matches the
-    /// configured embedder.
-    fn semantic_for(&self, cell: &Cell) -> Option<Semantic> {
-        let embedder = self.embedder.as_ref()?;
-        let ready = cell
-            .models()
-            .ok()?
-            .into_iter()
-            .find(|m| m.state == ModelState::Ready)?;
-        if ready.model != embedder.model_id() {
-            return None;
-        }
-        Some(Semantic::new(Arc::clone(embedder)))
+    /// Whether the ready model of `cell` is the one of the configured
+    /// embedder: only then the two speak of the same vectors.
+    fn model_ready(&self, cell: &Cell) -> bool {
+        let Some(embedder) = self.embedder.as_ref() else {
+            return false;
+        };
+        cell.models().is_ok_and(|models| {
+            models
+                .iter()
+                .find(|m| m.state == ModelState::Ready)
+                .is_some_and(|m| m.model == embedder.model_id())
+        })
     }
 
     fn names(&self) -> Vec<String> {
@@ -1702,10 +1702,6 @@ impl MemoryServer {
         } else {
             self.search_cells(&p.cell, grant.as_ref())?
         };
-        // The newly supported stdio case used to reject the request before
-        // embedding. Never start sending these queries to a configured endpoint.
-        let text_only =
-            !self.http && p.cell.is_none() && self.partition_visible(&cell_names).0.len() > 1;
         let limit = p.limit.unwrap_or(10);
         let mut q = Query::text(&query).k(limit);
         if let Some(h) = p.graph_hops {
@@ -1717,27 +1713,50 @@ impl MemoryServer {
             q.filters.as_of = Some(v.start());
         }
 
-        // One search per cell, then merge and keep `limit`.
-        let mut any_hybrid = false;
-        let mut states = HashMap::new();
-        let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        // One search per cell, then merge and keep `limit`. The question is
+        // turned into a vector once for all of them, by an embedder that is
+        // in this process or on the loopback address the person approved for
+        // the questions of every cell (`engramma_embed::config`).
+        let question = self
+            .embedder
+            .as_ref()
+            .map(|e| Arc::new(question::Question::new(Arc::clone(e))));
         let tickets = self.claim_reads(&cell_names)?;
-        for cell_name in &cell_names {
-            let cell = self.cell(cell_name)?;
+        let mut any_hybrid = false;
+        let mut words_alone = false;
+        let mut found: Vec<Vec<Hit>> = Vec::new();
+        while found.len() < cell_names.len() {
+            let cell = self.cell(&cell_names[found.len()])?;
             if p.graph_hops.is_none() {
                 q.graph_hops = u8::from(cell.kind().map_err(err)? == CellKind::Memory);
             }
-            let hits = match if text_only {
-                None
-            } else {
-                self.semantic_for(cell)
-            } {
-                Some(sem) => {
-                    any_hybrid = true;
-                    cell.search_semantic(&q, &sem).map_err(err)?.hits
-                }
-                None => cell.search(&q).map_err(err)?,
+            let Some(asked) = question
+                .as_ref()
+                .filter(|_| !words_alone && self.model_ready(cell))
+            else {
+                found.push(cell.search(&q).map_err(err)?);
+                continue;
             };
+            match cell.search_semantic(&q, &Semantic::new(asked.clone())) {
+                Ok(outcome) => {
+                    any_hybrid = true;
+                    found.push(outcome.hits);
+                }
+                // The embedder does not answer: the words still do. For every
+                // cell, those that had this question's vector already too, so
+                // the answer does not depend on their order.
+                Err(_) if asked.failed() => {
+                    words_alone = true;
+                    any_hybrid = false;
+                    found.clear();
+                }
+                Err(e) => return Err(err(e)),
+            }
+        }
+        let mut states = HashMap::new();
+        let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        for (cell_name, hits) in cell_names.iter().zip(found) {
+            let cell = self.cell(cell_name)?;
             if hits
                 .iter()
                 .any(|h| matches!(h.note.note_type, NoteType::Passage | NoteType::Document))
@@ -1754,6 +1773,10 @@ impl MemoryServer {
         }
         // One embedder serves every cell here, so their cosines compare.
         engramma_core::search::merge_cells(&mut merged, limit);
+        // The embedder may have taken its time: the key may be another by now.
+        if !self.accepts_grant(grant.as_ref()) {
+            return Err(no_grant_error());
+        }
         let visible = self.still_readable(grant.as_ref(), &tickets);
         // A dropped cell could otherwise affect truncation, mode and order.
         if cell_names.iter().any(|name| !visible.contains(name)) {

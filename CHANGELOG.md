@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   window, and starts it again if it falls. `service status` says how it is,
   also when it was turned off in Windows's own settings, and `service
   uninstall` and `self uninstall` take it away.
+- Over stdio a `memory_search` without `cell` over several memories finds
+  by meaning too, as it did with one: until now it compared words alone.
+  When the embedder does not answer, the search goes on by words and says
+  so in `mode`.
 - On Windows `self update` changes both programs, and puts the old ones
   back if one cannot be changed: the archive
   is downloaded, its sha256 compared and the new program started once

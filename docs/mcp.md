@@ -302,7 +302,7 @@ un’etichetta. Due bot che condividono la stessa identità condividono i diritt
 
 ## Collaudo locale M1 e M2
 
-Su stdio, `memory_search` senza `cell` cerca fra tutte le celle esposte e leggibili. Con più celle di note la ricerca unificata usa il testo locale. Per aprire il risultato, passa a `memory_get` sia la cella sia l’ID completo. I criteri di selezione del dettaglio e del trasporto HTTP restano quelli precedenti.
+Su stdio, `memory_search` senza `cell` cerca fra tutte le celle esposte e leggibili. Cerca per significato e per parole nelle celle il cui modello pronto è quello configurato, solo per parole nelle altre e nei profili di importazione. Se il modello non risponde, cerca per parole e lo dice in `mode`. Per aprire il risultato, passa a `memory_get` sia la cella sia l’ID completo. I criteri di selezione del dettaglio e del trasporto HTTP restano quelli precedenti.
 
 Il profilo sperimentale di importazione richiede un archivio di prova isolato, un assistente già registrato con `read` e `importpdf` sulla cella documentale esistente e una cartella dedicata. L'autorizzazione vale per **ogni PDF direttamente nella cartella**, anche aggiunto in seguito. Usa solo dati sintetici per il collaudo. La sola concessione `write` non abilita più questo profilo. Mantieni disattivati servizi, replica, hook e destinazioni esterne. Il test automatico [check-local-import.py](../scripts/check-local-import.py) crea e rimuove un archivio temporaneo; gira su macOS (con rete negata), Linux e Windows.
 
