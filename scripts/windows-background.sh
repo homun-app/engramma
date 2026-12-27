@@ -105,7 +105,8 @@ none_left
 [ "$(field state)" = stopped ] || fail "not said to be stopped"
 
 echo "--- the line of the registry, started as at sign-in"
-powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$here/windows-background.ps1")" signin "$label"
+# with a variable that names another memory, where there is none: the line wins
+ENGRAMMA_ROOT=$(cygpath -w "$work/another") powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$here/windows-background.ps1")" signin "$label"
 running
 again=$pid
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$here/windows-background.ps1")" signin "$label"

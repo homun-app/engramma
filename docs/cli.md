@@ -1450,7 +1450,8 @@ flags.
   (`off_at_login` in the JSON, on Windows alone) and do not turn it back on.
   If `engramma-background.exe` itself is killed, its server ends with it, and
   both are back at the next sign-in or with `engramma app`. Windows takes a
-  startup line of 260 characters at most: a longer one is refused.
+  startup line of 260 characters at most: a longer one is refused. So is a
+  terminal opened as administrator: Engramma would stay on with those rights.
 - **WSL / systems without systemd.** On Linux when `/run/systemd/system` is
   absent, `service` exits `2` with
   `no service manager here: keep Engramma open with engramma app`.

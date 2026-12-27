@@ -96,6 +96,11 @@ pub enum State {
 /// Platform-neutral interface over launchd, systemd, the `Run` key, and the
 /// test fake.
 pub trait Manager {
+    /// Whether `unit` can be installed, asked before the one of before is
+    /// taken away: a refusal leaves that one as it was.
+    fn check(&self, _unit: &Unit) -> Result<(), CliError> {
+        Ok(())
+    }
     /// Write the service unit file, enable it, and start it.
     fn install(&self, unit: &Unit) -> Result<(), CliError>;
     /// Stop the service, disable it, and remove its unit file.
@@ -491,6 +496,7 @@ pub fn install_with(
         log,
     };
 
+    mgr.check(&unit)?;
     if is_installed(mgr, &label)? {
         mgr.uninstall(&label)?;
     }

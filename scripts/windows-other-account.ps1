@@ -27,8 +27,9 @@ function Try-Read($path) {
 foreach ($file in Get-Content "$open\answers\files.txt") { "$(Try-Read $file) $file" | Add-Content $out }
 'END' | Add-Content $out
 '@ | Set-Content $probe
-    Start-Process powershell -Credential $who -WorkingDirectory $env:OPEN -Wait `
+    $p = Start-Process powershell -Credential $who -WorkingDirectory $env:OPEN -PassThru `
         -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $probe, $env:OPEN
+    if (-not $p.WaitForExit(120000)) { throw 'the other account did not finish in two minutes' }
     $said = Get-Content (Join-Path $answers 'said.txt')
     $said
     if ($said -notcontains 'CONTROL READ') { throw 'the other account cannot read even an ordinary file: nothing is proven' }

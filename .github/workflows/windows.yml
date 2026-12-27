@@ -51,12 +51,15 @@ jobs:
       # CLI's too: here, where every push meets them
       - run: cargo test -p engramma-core --locked --test properties_inventory --test test_folder_names
       - run: scripts/windows-smoke.sh target/debug/engramma.exe
+      # a limit of its own on each: one that hangs leaves its log
       - run: scripts/windows-background.sh target/debug/engramma.exe
+        timeout-minutes: 5
       # the assistants themselves, as npm installs them: their own CLIs write
       # the entry, and Claude Code starts Engramma from it
       - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @google/gemini-cli@0.74.1 @opencode/cli@2.6.7
       - run: scripts/windows-clients.sh target/debug/engramma.exe
       - run: scripts/windows-other-account.sh target/debug/engramma.exe
+        timeout-minutes: 5
       # the import from a folder: from an assistant, and from the app
       - run: python scripts/check-local-import.py target/debug/engramma.exe
         env:

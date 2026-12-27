@@ -106,6 +106,9 @@ mod windows {
             if let Some(root) = &root {
                 command.arg("--root").arg(root);
             }
+            // the line says which memory: a variable left in the environment
+            // would have another one served under this one's name
+            command.env_remove("ENGRAMMA_ROOT");
             command.env(shared::STOP_ENV, &event);
             let born = Instant::now();
             let fell = match start(&mut command, &job) {

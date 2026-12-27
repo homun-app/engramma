@@ -63,31 +63,30 @@ impl Logon {
 }
 
 impl Manager for Logon {
+    fn check(&self, unit: &Unit) -> Result<(), CliError> {
+        if self.dir.is_none() {
+            not_raised()?;
+            let program = unit.binary.with_file_name(BACKGROUND_EXE);
+            if !program.is_file() {
+                return Err(CliError::not_found(format!(
+                    "{BACKGROUND_EXE} is not beside engramma ({}): it is what keeps Engramma \
+                     running in the background",
+                    program.display()
+                )));
+            }
+        }
+        Line::of(unit)?.render().map(|_| ())
+    }
+
     fn install(&self, unit: &Unit) -> Result<(), CliError> {
-        let program = unit.binary.with_file_name(BACKGROUND_EXE);
-        if self.dir.is_none() && !program.is_file() {
-            return Err(CliError::not_found(format!(
-                "{BACKGROUND_EXE} is not beside engramma ({}): it is what keeps Engramma \
-                 running in the background",
-                program.display()
-            )));
-        }
-        let name = name_of(unit.root.as_deref())?;
-        let line = Line {
-            program,
-            name: name.clone(),
-            root: unit
-                .root
-                .as_ref()
-                .map(|root| crate::platform::real_path(root).unwrap_or_else(|_| root.clone())),
-        }
-        .render()?;
+        let line = Line::of(unit)?;
+        let text = line.render()?;
         if let Some(dir) = &self.dir {
-            return write_atomic(&Self::file(dir, &unit.label), &line);
+            return write_atomic(&Self::file(dir, &unit.label), &text);
         }
-        system::write_line(&unit.label, &line)
+        system::write_line(&unit.label, &text)
             .map_err(|e| failed("write the startup entry", &e))?;
-        system::launch(&line, &name).map_err(|e| failed("start engramma-background", &e))
+        system::launch(&text, &line.name).map_err(|e| failed("start engramma-background", &e))
     }
 
     fn uninstall(&self, label: &str) -> Result<(), CliError> {
@@ -111,6 +110,7 @@ impl Manager for Logon {
         if self.dir.is_some() || matches!(self.state(label)?, State::Running { .. }) {
             return Ok(());
         }
+        not_raised()?;
         // it may be there without a server, waiting to start one that fell:
         // the person asked now
         system::stop(&parsed.name).map_err(|e| failed("stop engramma-background", &e))?;
@@ -122,6 +122,8 @@ impl Manager for Logon {
             return Ok(());
         }
         let (_, parsed) = self.installed(label)?;
+        // a stop is half of a restart, whose other half would be refused
+        not_raised()?;
         system::stop(&parsed.name).map_err(|e| failed("stop engramma-background", &e))
     }
 
@@ -196,6 +198,17 @@ struct Line {
 }
 
 impl Line {
+    fn of(unit: &Unit) -> Result<Self, CliError> {
+        Ok(Self {
+            program: unit.binary.with_file_name(BACKGROUND_EXE),
+            name: name_of(unit.root.as_deref())?,
+            root: unit
+                .root
+                .as_ref()
+                .map(|root| crate::platform::real_path(root).unwrap_or_else(|_| root.clone())),
+        })
+    }
+
     fn render(&self) -> Result<String, CliError> {
         let mut line = format!("{} {}", quoted(self.program.as_os_str())?, self.name);
         if let Some(root) = &self.root {
@@ -258,6 +271,19 @@ fn unquoted(line: &str) -> Option<(String, &str)> {
     Some((inside[..inside.len() - slashes / 2].to_string(), rest))
 }
 
+/// Refused from a terminal opened as administrator: the background program
+/// would keep those rights, for a line any program of the person can write,
+/// and an ordinary terminal could not stop it.
+fn not_raised() -> Result<(), CliError> {
+    if system::raised().map_err(|e| failed("ask the rights of this terminal", &e))? {
+        return Err(CliError::usage(
+            "this terminal was opened as administrator, and Engramma would stay on with those \
+             rights: run this again from an ordinary one",
+        ));
+    }
+    Ok(())
+}
+
 fn not_ours(label: &str) -> CliError {
     CliError::usage(format!(
         "the startup entry `{label}` is not one Engramma wrote: run engramma service install"
@@ -304,6 +330,9 @@ mod system {
     pub fn server(_: &str) -> Result<Option<u32>> {
         none()
     }
+    pub fn raised() -> Result<bool> {
+        none()
+    }
 }
 
 /// What is asked of Windows itself.
@@ -317,6 +346,10 @@ mod system {
     use windows_sys::Win32::Foundation::{
         ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, WAIT_OBJECT_0, WIN32_ERROR,
     };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevationType,
+        TokenElevationTypeFull,
+    };
     use windows_sys::Win32::System::JobObjects::{
         JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList, OpenJobObjectW,
         QueryInformationJobObject, TerminateJobObject,
@@ -327,7 +360,8 @@ mod system {
     };
     use windows_sys::Win32::System::Threading::{
         CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CreateProcessW, EVENT_MODIFY_STATE,
-        OpenEventW, PROCESS_INFORMATION, STARTUPINFOW, SetEvent, WaitForSingleObject,
+        GetCurrentProcess, GetExitCodeProcess, OpenEventW, OpenProcessToken, PROCESS_INFORMATION,
+        STARTUPINFOW, SetEvent, TerminateProcess, WaitForSingleObject,
     };
 
     use engramma_background::{self as shared, wide};
@@ -345,6 +379,35 @@ mod system {
     const LEAVE: Duration = Duration::from_secs(10);
     /// How long it has once its server was ended by force.
     const FORCED: Duration = Duration::from_secs(3);
+
+    /// Whether this process has rights the person's other programs do not:
+    /// UAC gave it the full half of a split account. Where there is no other
+    /// half — UAC off, an ordinary account — it does not.
+    pub fn raised() -> io::Result<bool> {
+        let mut raw = ptr::null_mut();
+        // SAFETY: the pseudo-handle of this process; `raw` is written to.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is an open handle nobody else holds.
+        let token = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut kind: TOKEN_ELEVATION_TYPE = 0;
+        let mut size = size_of_val(&kind) as u32;
+        // SAFETY: the value is of the class named, and its size is said.
+        if unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenElevationType,
+                ptr::from_mut(&mut kind).cast(),
+                size,
+                &mut size,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(kind == TokenElevationTypeFull)
+    }
 
     /// The answer of a registry call: `None` when the value is not there.
     fn there(code: WIN32_ERROR) -> io::Result<Option<()>> {
@@ -479,10 +542,30 @@ mod system {
         // lets nobody out keeps it, and the next sign-in frees it
         let process = again(CREATE_BREAKAWAY_FROM_JOB).or_else(|_| again(0))?;
         let end = Instant::now() + LEAVE;
-        while event(name)?.is_none() && Instant::now() < end {
+        while event(name)?.is_none() {
             // SAFETY: an open handle; the wait is the pause of the loop.
             if unsafe { WaitForSingleObject(process.as_raw_handle(), 50) } == WAIT_OBJECT_0 {
-                break; // it ended already: the log says why
+                let mut code = 0;
+                // SAFETY: an open handle of a process that ended.
+                if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // well: its server had nothing to do, or it was there already
+                return match code {
+                    0 => Ok(()),
+                    code => Err(io::Error::other(format!(
+                        "it ended at once with {code}; its log says why"
+                    ))),
+                };
+            }
+            if Instant::now() >= end {
+                // left to itself it could start after somebody said no
+                // SAFETY: an open handle, with every right: we made it.
+                unsafe { TerminateProcess(process.as_raw_handle(), 1) };
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "it did not begin in time",
+                ));
             }
         }
         Ok(())
@@ -667,6 +750,14 @@ mod tests {
         // of the two programs, the one that is gone is the one named
         std::fs::write(&bin, "").unwrap(/* t */);
         assert_eq!(binary(), Some(bin.with_file_name(BACKGROUND_EXE)));
+
+        // a reinstall that is refused leaves the entry of before
+        let long = Unit {
+            root: Some(dir.path().join("r".repeat(260))),
+            ..unit.clone()
+        };
+        assert_eq!(mgr.check(&long).unwrap_err().code, 2);
+        assert_eq!(state(), State::Stopped);
 
         mgr.start(&unit.label).unwrap(/* t */);
         mgr.stop(&unit.label).unwrap(/* t */);
