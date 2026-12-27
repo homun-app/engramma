@@ -318,8 +318,9 @@ pub struct Hit {
 /// it. A cell's best text match outside the vector shortlist has no cosine
 /// (often an exact code or name) and takes the best one of its cell. If a
 /// cell with results was searched by text only, nothing is comparable and
-/// the relative scores decide. The results of a single cell are not
-/// reordered.
+/// the relative scores decide, and between equal ones the words: a note that
+/// is only close in meaning does not pass before one that has them. The
+/// results of a single cell are not reordered.
 pub fn merge_cells<T>(hits: &mut Vec<(String, Hit, T)>, k: usize) {
     let mut best: BTreeMap<String, Option<f64>> = BTreeMap::new();
     for (cell, hit, _) in hits.iter() {
@@ -341,10 +342,12 @@ pub fn merge_cells<T>(hits: &mut Vec<(String, Hit, T)>, k: usize) {
             };
             hit.explain.cosine.or_else(fallback).unwrap_or(-1.0)
         };
+        let has_words = |hit: &Hit| !comparable && hit.explain.bm25_rank.is_some();
         hits.sort_by(|a, b| {
             closeness(&b.0, &b.1)
                 .total_cmp(&closeness(&a.0, &a.1))
                 .then_with(|| b.1.score.total_cmp(&a.1.score))
+                .then_with(|| has_words(&b.1).cmp(&has_words(&a.1)))
                 .then_with(|| b.1.raw_score.total_cmp(&a.1.raw_score))
                 .then_with(|| a.0.cmp(&b.0))
                 .then_with(|| a.1.note.id.cmp(&b.1.note.id))
@@ -3416,6 +3419,11 @@ mod tests {
             ("b", cell_hit(2, 1.0, None, Some(1))),
         ];
         assert_eq!(merged_ids(hits, 10), [2, 1]);
+        // each the best of its cell: the one that has the words
+        let mut close = cell_hit(1, 1.0, Some(0.4), None);
+        close.raw_score = 9.0;
+        let hits = vec![("a", close), ("b", cell_hit(2, 1.0, None, Some(1)))];
+        assert_eq!(merged_ids(hits, 1), [2]);
     }
 
     #[test]

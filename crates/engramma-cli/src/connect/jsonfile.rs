@@ -51,6 +51,8 @@ pub struct JsonFile {
     indent: String,
     newline: bool,
     shape: Shape,
+    /// Read past its comments: to look at, never to write back.
+    commented: bool,
 }
 
 /// v0.7.2: how a file ends its lines and whether it opens with a BOM — as
@@ -111,6 +113,17 @@ impl JsonFile {
     /// Read the file at `path`. A missing file is an empty document (the
     /// caller tells a missing file from an empty one by `original`).
     pub fn load(path: &Path) -> Result<Self, ReadError> {
+        Self::read(path, false)
+    }
+
+    /// The same for a client whose configuration may hold comments and
+    /// trailing commas (JSONC): what it says is read. It is to look at — a
+    /// write would lose the comments, and [`Self::write`] refuses.
+    pub fn look(path: &Path) -> Result<Self, ReadError> {
+        Self::read(path, true)
+    }
+
+    fn read(path: &Path, commented: bool) -> Result<Self, ReadError> {
         match std::fs::read(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::fresh(path)),
             Err(e) => Err(ReadError::Io(e)),
@@ -118,8 +131,12 @@ impl JsonFile {
                 let text = String::from_utf8(bytes)
                     .map_err(|_| ReadError::NotJson("not UTF-8".to_string()))?;
                 let (shape, body) = Shape::of(&text);
-                let value =
-                    serde_json::from_str(body).map_err(|e| ReadError::NotJson(e.to_string()))?;
+                let value = if commented {
+                    serde_json::from_str(&without_comments(body))
+                } else {
+                    serde_json::from_str(body)
+                }
+                .map_err(|e| ReadError::NotJson(e.to_string()))?;
                 let indent = indent_of(body);
                 let newline = body.ends_with('\n');
                 Ok(Self {
@@ -129,6 +146,7 @@ impl JsonFile {
                     indent,
                     newline,
                     shape,
+                    commented,
                 })
             }
         }
@@ -142,6 +160,7 @@ impl JsonFile {
             indent: "  ".to_string(),
             newline: true,
             shape: Shape::default(),
+            commented: false,
         }
     }
 
@@ -237,41 +256,103 @@ impl JsonFile {
         self.shape.apply(&text)
     }
 
-    /// The copy: `<file>.bak`.
-    pub fn backup(&self) -> PathBuf {
-        sibling(&self.path, ".bak")
-    }
-
     /// Write the document. The copy first, when the file was there; then
     /// the whole file at once. Back comes the copy's path.
     pub fn write(&self) -> io::Result<Option<PathBuf>> {
-        let backup = self.exists().then(|| self.backup());
-        if let Some(b) = &backup {
-            std::fs::copy(&self.path, b)?;
-        }
-        let target = real_target(&self.path)?;
-        let dir = target
-            .parent()
-            .ok_or_else(|| io::Error::other("a file without a folder"))?;
-        let tmp = dir.join(format!(
-            ".{}.{}.tmp",
-            target
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            std::process::id()
-        ));
-        if let Err(e) = write_whole(&tmp, self.render().as_bytes(), mode_of(&self.path)) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = std::fs::rename(&tmp, &target) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        sync_dir(dir);
-        Ok(backup)
+        self.may_write()?;
+        write_beside(
+            &self.path,
+            self.original.as_deref(),
+            self.render().as_bytes(),
+        )
     }
+
+    /// Write the document and leave the copy as it is: there is one of an
+    /// earlier moment of this run, and it is the one to keep. `before` is the
+    /// mode the file had then: what goes back in it is read by no more
+    /// people than it was.
+    pub fn write_again(&self, before: Option<u32>) -> io::Result<()> {
+        self.may_write()?;
+        put_beside(
+            &self.path,
+            self.original.as_deref(),
+            self.render().as_bytes(),
+            Some(before.unwrap_or(0o600)),
+        )
+    }
+
+    fn may_write(&self) -> io::Result<()> {
+        if self.commented {
+            return Err(io::Error::other("it may hold comments, and stays"));
+        }
+        Ok(())
+    }
+}
+
+/// A JSONC text as plain JSON: spaces in place of the comments and of the
+/// commas before a closing bracket, so an error still names the right line
+/// and column. What is inside a string stays; a comment that does not end
+/// stays too, and the parser refuses it.
+fn without_comments(text: &str) -> String {
+    let mut out: Vec<char> = text.chars().collect();
+    // where the last comma is, while only blanks and comments follow it —
+    // one that comes after a value: `[,]` is an error in JSONC too
+    let mut comma = None;
+    let mut value = false;
+    let mut at = 0;
+    while at < out.len() {
+        let end = match (out[at], out.get(at + 1)) {
+            ('"', _) => {
+                comma = None;
+                value = true;
+                at += 1;
+                while at < out.len() && out[at] != '"' {
+                    at += if out[at] == '\\' { 2 } else { 1 };
+                }
+                at += 1;
+                continue;
+            }
+            ('/', Some('/')) => (at..out.len())
+                .find(|&i| matches!(out[i], '\n' | '\r'))
+                .unwrap_or(out.len()),
+            ('/', Some('*')) => {
+                let Some(close) =
+                    (at + 2..out.len()).find(|&i| out[i] == '*' && out.get(i + 1) == Some(&'/'))
+                else {
+                    break;
+                };
+                close + 2
+            }
+            (c, _) => {
+                match c {
+                    ',' => {
+                        comma = value.then_some(at);
+                        value = false;
+                    }
+                    '}' | ']' => {
+                        if let Some(comma) = comma.take() {
+                            out[comma] = ' ';
+                        }
+                        value = true;
+                    }
+                    c if c.is_whitespace() => {}
+                    c => {
+                        comma = None;
+                        value = !matches!(c, '[' | '{' | ':');
+                    }
+                }
+                at += 1;
+                continue;
+            }
+        };
+        for c in &mut out[at..end] {
+            if !matches!(*c, '\n' | '\r') {
+                *c = ' ';
+            }
+        }
+        at = end;
+    }
+    out.into_iter().collect()
 }
 
 /// The indentation of a text: that of its first indented line; two spaces
@@ -294,6 +375,122 @@ pub fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut s = path.as_os_str().to_os_string();
     s.push(suffix);
     PathBuf::from(s)
+}
+
+/// The copy of a client's file before it changes: `<file>.bak`. On Windows
+/// a copy would take the access list of the folder, wider perhaps than the
+/// one of the file: it is born for the owner alone, whole, and only then
+/// takes the place of the copy of before. A file that IS its own `.bak`,
+/// through a link, has no room for a copy: refused.
+pub(crate) fn copy_beside(path: &Path) -> io::Result<PathBuf> {
+    let backup = sibling(path, ".bak");
+    if std::fs::canonicalize(&backup).is_ok_and(|b| real_target(path).is_ok_and(|p| p == b)) {
+        return Err(io::Error::other(format!(
+            "its copy would be the file itself ({})",
+            backup.display()
+        )));
+    }
+    #[cfg(not(windows))]
+    std::fs::copy(path, &backup)?;
+    #[cfg(windows)]
+    {
+        let bytes = std::fs::read(path)?;
+        let tmp = sibling(path, &format!(".bak.{}.tmp", std::process::id()));
+        born(&tmp, &bytes, Some(0o600))?;
+        std::fs::rename(&tmp, &backup).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+    }
+    Ok(backup)
+}
+
+/// A temporary file written whole; what a failure leaves goes — unless the
+/// file was there before, and is somebody else's.
+fn born(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+    write_whole(tmp, bytes, mode).inspect_err(|e| {
+        if e.kind() != io::ErrorKind::AlreadyExists {
+            let _ = std::fs::remove_file(tmp);
+        }
+    })
+}
+
+/// The write of a client's file, read before as `original`: the copy first,
+/// when it was there; then the whole file at once, through a temporary one
+/// in its real folder. The new file keeps who may read the old one — its
+/// mode on Unix, its access list on Windows. A file the client changed in
+/// the meantime is left as the client wrote it. Back comes the copy's path.
+pub(crate) fn write_beside(
+    path: &Path,
+    original: Option<&str>,
+    bytes: &[u8],
+) -> io::Result<Option<PathBuf>> {
+    let backup = original.map(|_| copy_beside(path)).transpose()?;
+    put_beside(path, original, bytes, None)?;
+    Ok(backup)
+}
+
+/// The write alone, with no copy; `most` is the widest mode the file may
+/// take (`None`: the one it has, or the usual one when it is not there).
+pub(crate) fn put_beside(
+    path: &Path,
+    original: Option<&str>,
+    bytes: &[u8],
+    most: Option<u32>,
+) -> io::Result<()> {
+    // a client found by its folder has one; a file of its own may not
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let target = real_target(path)?;
+    let dir = target
+        .parent()
+        .ok_or_else(|| io::Error::other("a file without a folder"))?;
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    // on Windows what will take the access list of the old file is for the
+    // owner alone until it does
+    let mode = if cfg!(windows) {
+        original.map(|_| 0o600)
+    } else {
+        mode_of(path)
+    };
+    let mode = match (mode, most) {
+        (Some(mode), Some(most)) => Some(mode & most),
+        (mode, most) => mode.or(most),
+    };
+    born(&tmp, bytes, mode)?;
+    let now = match std::fs::read(&target) {
+        Ok(now) => Ok(Some(now)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    let put = now.and_then(|now| {
+        if now.as_deref() != original.map(str::as_bytes) {
+            return Err(io::Error::other(
+                "it changed while connect was writing it: run the command again",
+            ));
+        }
+        #[cfg(windows)]
+        if original.is_some() {
+            return super::replace::over(&target, &tmp);
+        }
+        std::fs::rename(&tmp, &target)
+    });
+    if let Err(e) = put {
+        // with no file in its place, the temporary one is the only whole one
+        if original.is_none() || target.exists() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return Err(e);
+    }
+    sync_dir(dir);
+    Ok(())
 }
 
 /// Where the bytes of `path` really go: through the symlinks (a dangling
@@ -323,27 +520,51 @@ pub(crate) fn real_target(path: &Path) -> io::Result<PathBuf> {
         .join(cur.file_name().ok_or_else(|| io::Error::other("no name"))?))
 }
 
+/// The permissions of `path` when it is there: the file that replaces it
+/// keeps them. On Windows there are none to read this way.
 pub(crate) fn mode_of(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path)
-        .ok()
-        .map(|m| m.permissions().mode() & 0o777)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path)
+            .ok()
+            .map(|m| m.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 /// A file written whole: created, filled, flushed to the disk, with the
 /// permissions of the one it replaces (a new file gets the usual ones).
 /// Also the write of the root's own files (v0.7.0.1: the cache of the
 /// update check, with a mode of its own).
+///
+/// A mode for the owner alone (`Some`, without a bit for group or others)
+/// names a secret: that file is private from its birth on every system —
+/// through `engramma_core::private::create_new`, which on Windows gives it
+/// an access list of its own — and on Unix it then takes exactly that
+/// mode. Anything else is created as it always was.
 pub(crate) fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode.unwrap_or(0o644))
-        .open(tmp)?;
+    let owner_alone = mode.is_some_and(|mode| mode & 0o077 == 0);
+    let mut file = if owner_alone {
+        engramma_core::private::create_new(tmp)?
+    } else {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(mode.unwrap_or(0o644));
+        }
+        options.open(tmp)?
+    };
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
+    #[cfg(unix)]
     if let Some(mode) = mode {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(tmp, std::fs::Permissions::from_mode(mode))?;
@@ -352,8 +573,13 @@ pub(crate) fn write_whole(tmp: &Path, bytes: &[u8], mode: Option<u32>) -> io::Re
 }
 
 /// What a rename leaves for the folder to remember: said when it cannot.
+/// On Windows a folder is not opened as a file — nothing is asked of it
+/// there, and the rename stays what it was.
 pub(crate) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
     let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 #[cfg(test)]
@@ -366,6 +592,59 @@ mod tests {
             .prefix("engramma-test-")
             .tempdir()
             .expect(/* t */ "a folder")
+    }
+
+    #[test]
+    fn comments_are_read_past_and_strings_are_not() {
+        let read = |text: &str| serde_json::from_str::<Value>(&without_comments(text)).ok();
+        for (text, value) in [
+            (
+                "// à la main\n{\"a\": \"x // y /* z */ \\\" // \", /* , */ }",
+                serde_json::json!({"a": "x // y /* z */ \" // "}),
+            ),
+            (
+                "{\"a\": [1, 2, // two\n ], \"b\": \",}\",}",
+                serde_json::json!({"a": [1, 2], "b": ",}"}),
+            ),
+            ("{ // old Mac\r\"a\": 1}", serde_json::json!({"a": 1})),
+            ("{\"a\": \"\\\\\"} // end", serde_json::json!({"a": "\\"})),
+        ] {
+            assert_eq!(read(text), Some(value), "{text}");
+        }
+        // what is not JSONC is still refused, and never a panic
+        for text in [
+            "{\"a\": 1 /* open",
+            "{\"a\": \"open",
+            "{\"a\": \"\\",
+            "{\"a\" / 1}",
+            "[,]",
+            "{,}",
+            "[1,,]",
+            "{\"a\":,}",
+            "/",
+            "",
+        ] {
+            assert_eq!(read(text), None, "{text}");
+        }
+        assert_eq!(without_comments("{} // é\n").chars().count(), 8);
+    }
+
+    /// Looked at past its comments, a file is not one to write.
+    #[test]
+    fn a_file_looked_at_is_never_written() {
+        let dir = tempfile::Builder::new()
+            .prefix("engramma-test-")
+            .tempdir()
+            .unwrap(/* t */);
+        let path = dir.path().join("a.jsonc");
+        std::fs::write(&path, "{ // mine\n}").unwrap(/* t */);
+        assert!(JsonFile::load(&path).is_err());
+        let doc = JsonFile::look(&path).unwrap(/* t */);
+        assert!(doc.write().is_err() && doc.write_again(None).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(/* t */),
+            "{ // mine\n}"
+        );
     }
 
     #[test]
@@ -421,6 +700,48 @@ mod tests {
             "{\n  \"mcpServers\": \"nope\"\n}",
             "nothing moved"
         );
+    }
+
+    /// The client wrote its file after connect had read it — or made it: what
+    /// the client wrote stays, and no temporary does.
+    #[test]
+    fn what_the_client_wrote_in_the_meantime_stays() {
+        let d = dir();
+        let file = d.path().join("mcp.json");
+        for before in [None, Some("{}")] {
+            if let Some(text) = before {
+                std::fs::write(&file, text).unwrap(/* t */);
+            }
+            let mut doc = JsonFile::load(&file).unwrap(/* t */);
+            doc.set(&["mcpServers"], "engramma", json!({})).unwrap(/* t */);
+            std::fs::write(&file, "{\"theirs\": 1}").unwrap(/* t */);
+            let e = doc.write().expect_err(/* t */ "a file that changed");
+            assert!(e.to_string().contains("run the command again"), "{e}");
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(/* t */),
+                "{\"theirs\": 1}"
+            );
+            assert!(
+                std::fs::read_dir(d.path())
+                    .unwrap(/* t */)
+                    .all(|f| !f.unwrap(/* t */).path().display().to_string().ends_with(".tmp"))
+            );
+            std::fs::remove_file(&file).unwrap(/* t */);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_its_own_copy_is_refused() {
+        let d = dir();
+        let file = d.path().join("mcp.json");
+        let real = d.path().join("mcp.json.bak");
+        std::fs::write(&real, "{}").unwrap(/* t */);
+        std::os::unix::fs::symlink(&real, &file).unwrap(/* t */);
+        let mut doc = JsonFile::load(&file).unwrap(/* t */);
+        doc.set(&["mcpServers"], "engramma", json!({})).unwrap(/* t */);
+        assert!(doc.write().is_err());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(/* t */), "{}");
     }
 
     #[test]

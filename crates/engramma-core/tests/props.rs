@@ -1188,6 +1188,21 @@ fn quarantine_defect_seed_of_v0613_runs_clean() {
     quarantine_exits_body(11558843446952054066);
 }
 
+/// A folder opened so its times can be set. Windows opens one only when
+/// asked to (`FILE_FLAG_BACKUP_SEMANTICS`), and for its attributes alone
+/// (`FILE_WRITE_ATTRIBUTES`).
+fn folder_clock(dir: &std::path::Path) -> std::fs::File {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.access_mode(0x0100).custom_flags(0x0200_0000);
+    }
+    #[cfg(not(windows))]
+    options.read(true);
+    options.open(dir).unwrap(/* t */)
+}
+
 /// v0.6.12 (L3): the sweeper. A run KILLED mid-flight (a Ctrl-C on a
 /// long hunt) leaves behind whatever test folders were in flight — the
 /// three `.tmp*` of the 21st of November were exactly that, with
@@ -1204,8 +1219,7 @@ fn stale_test_dirs_are_swept_and_foreign_ones_untouched() {
     let stale = common::test_dir();
     std::fs::write(stale.path().join("a.sqlite"), b"leftover").unwrap(/* t */);
     let week_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 24 * 3600);
-    std::fs::File::open(stale.path())
-        .unwrap(/* t */)
+    folder_clock(stale.path())
         .set_times(
             std::fs::FileTimes::new()
                 .set_modified(week_ago)
@@ -1220,8 +1234,7 @@ fn stale_test_dirs_are_swept_and_foreign_ones_untouched() {
         .prefix(".tmp")
         .tempdir()
         .unwrap(/* t */);
-    std::fs::File::open(foreign.path())
-        .unwrap(/* t */)
+    folder_clock(foreign.path())
         .set_times(
             std::fs::FileTimes::new()
                 .set_modified(week_ago)

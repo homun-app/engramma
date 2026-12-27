@@ -908,6 +908,7 @@ fn the_hlc_is_born_from_the_watermark() {
 /// them is refused as a usage error (never `NOT_GRANTED`), and the
 /// reviewer's own decision still lands under `write: auto`.
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn reserved_actors_are_refused_at_every_surface() {
     let root = Root::new();
     let cell = root.cell("p");
@@ -957,6 +958,7 @@ fn reserved_actors_are_refused_at_every_surface() {
         "#!/bin/sh\ncat > /dev/null\necho '{\"decision\":\"accept\",\"reason\":\"detto\",\"confidence\":0.95}'\n",
     )
     .unwrap(/* t */);
+    #[cfg(unix)]
     #[allow(clippy::permissions_set_readonly_false)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -28,6 +28,16 @@ use std::process::Command;
 mod mime;
 
 fn main() {
+    // The stack of the main thread is decided by the linker on Windows, and
+    // is 1 MiB by default: the command line overflowed it before its first
+    // word (seen on a runner). Unix gives 8 MiB; so does this.
+    if std::env::var("CARGO_CFG_WINDOWS").is_ok() {
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+        } else {
+            println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608");
+        }
+    }
     // rebuild when the commit moves: HEAD covers checkouts, the ref file
     // covers new commits on the same branch (a path that does not exist
     // — a tarball build — simply never triggers, and the env falls back

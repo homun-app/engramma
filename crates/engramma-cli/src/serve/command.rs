@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal};
 
 use crate::output::CliError;
 use crate::review::random_hex;
@@ -28,6 +27,114 @@ use super::ui;
 // ---------------------------------------------------------------------------
 // the server
 // ---------------------------------------------------------------------------
+
+/// The two ways a server is asked to stop, as [`run`] hears them: the first
+/// begins the drain, a second during it ends the process with the code of
+/// a signal that stopped it — 130 for an interrupt, 143 for a termination,
+/// as a shell reports them.
+///
+/// On Unix they are SIGINT and SIGTERM, as always. On Windows they are
+/// Ctrl-C and the console closing (`CTRL_CLOSE_EVENT`, tokio's
+/// `ctrl_close`), and for the background service, which has no console of
+/// its own to be told on, the event `engramma-background` names
+/// ([`asked`]). What a close really does, in tokio's source
+/// (`signal/windows/sys.rs`, 1.54): its console handler never returns for
+/// that event — "returning from the handler function of those events
+/// immediately terminates the process", says the `HandlerRoutine` page it
+/// cites — so THIS listener does hear it, and the drain begins. The system
+/// still does not wait for good: by that page it ends a process whose
+/// console is closing after a time of its own (five seconds), which would
+/// cut the drain short. Not verified here: no Windows run in this stage.
+struct Stop {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    interrupt: tokio::signal::windows::CtrlC,
+    #[cfg(windows)]
+    terminate: tokio::signal::windows::CtrlClose,
+    #[cfg(windows)]
+    asked: tokio::sync::mpsc::Receiver<()>,
+}
+
+#[cfg(unix)]
+impl Stop {
+    fn new() -> std::io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    /// Wait for the next of the two; back comes the code it stands for.
+    async fn recv(&mut self) -> i32 {
+        tokio::select! {
+            _ = self.interrupt.recv() => 128 + libc::SIGINT,
+            _ = self.terminate.recv() => 128 + libc::SIGTERM,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Stop {
+    fn new() -> std::io::Result<Self> {
+        use tokio::signal::windows::{ctrl_c, ctrl_close};
+        Ok(Self {
+            interrupt: ctrl_c()?,
+            terminate: ctrl_close()?,
+            asked: asked()?,
+        })
+    }
+
+    /// Wait for the next of the two; back comes the code it stands for —
+    /// the interrupt as SIGINT, the close as SIGTERM.
+    async fn recv(&mut self) -> i32 {
+        tokio::select! {
+            _ = self.interrupt.recv() => 130,
+            _ = self.terminate.recv() => 143,
+            // told once; after that, or with nobody to tell it, never
+            Some(()) = self.asked.recv() => 143,
+        }
+    }
+}
+
+/// The event the background program asks its server to stop with, listened
+/// to by a thread of its own. Without one the channel is closed, and says
+/// nothing.
+#[cfg(windows)]
+fn asked() -> std::io::Result<tokio::sync::mpsc::Receiver<()>> {
+    use engramma_background as shared;
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{
+        INFINITE, OpenEventW, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    let (tell, told) = tokio::sync::mpsc::channel(1);
+    let Ok(name) = std::env::var(shared::STOP_ENV) else {
+        return Ok(told);
+    };
+    let name = shared::wide(&name);
+    // SAFETY: the name is closed by a zero. The right to wait (SYNCHRONIZE)
+    // is the same number for every object.
+    let raw = unsafe { OpenEventW(PROCESS_SYNCHRONIZE, 0, name.as_ptr()) };
+    if raw.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is an open handle nobody else holds.
+    let event = unsafe { OwnedHandle::from_raw_handle(raw) };
+    std::thread::Builder::new()
+        .name("stop-event".into())
+        .spawn(move || {
+            // SAFETY: an open handle, held by this thread through the call.
+            if unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
+                let _ = tell.blocking_send(());
+            }
+        })?;
+    Ok(told)
+}
 
 /// What a server is asked to be: the root it serves, the cell it serves,
 /// and where it listens.
@@ -46,7 +153,8 @@ pub(crate) struct Opts<'a> {
     pub cell_name: String,
 }
 
-/// Start the server of a data root, and serve until Ctrl-C or SIGTERM.
+/// Start the server of a data root, and serve until Ctrl-C or SIGTERM (on
+/// Windows: Ctrl-C, or the console closing — see [`Stop`]).
 ///
 /// In this order: the label of this computer — first, before anything is
 /// bound and before the first `await`: a read that can block belongs
@@ -96,23 +204,15 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         root: root_path,
         embed,
     });
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
+    let mut stop = Stop::new()?;
     let root = opts.root.to_path_buf();
     let shutdown = async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
+        stop.recv().await;
         discovery::remove(&root);
         // the streams are kept: a second signal during the drain ends the
         // process — the file is already gone, so nothing is left behind
         tokio::spawn(async move {
-            let code = tokio::select! {
-                _ = interrupt.recv() => 128 + libc::SIGINT,
-                _ = terminate.recv() => 128 + libc::SIGTERM,
-            };
-            std::process::exit(code);
+            std::process::exit(stop.recv().await);
         });
     };
     discovery::write(

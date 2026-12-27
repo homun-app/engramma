@@ -192,3 +192,47 @@ test('a later Node cut cannot erase an acknowledged write in the same policy mil
     } finally {await e.close();}
   }
 });
+
+// A journal is on disk only while a permission write is open. A child is
+// killed at a random instant of its loop until one is left; a machine may
+// never oblige in 40 attempts, and the case then says so instead of
+// passing unproven.
+test('an interrupted permission write is resolved by the next preflight', async t => {
+  const root = path.join(base, 'journal');
+  const journal = path.join(root, 'grants.db-journal');
+  const addon = require.resolve(process.env.ENGRAMMA_TEST_ADDON || '..');
+  let e = await Engine.open(options(root));
+  await e.cell('c');
+  await e.close();
+  let left = false;
+  for (let attempt = 0; attempt < 40 && !left; attempt++) {
+    const child = require('node:child_process').spawn(process.execPath, ['-e', `
+      const {Engine}=require(process.argv[1]);
+      (async()=>{
+        const engine=await Engine.open({root:process.argv[2],actor:'homun',embedder:'none'});
+        await engine.addTool('killed');
+        console.log('loop');
+        for(;;){
+          const grant=await engine.grants.concede({tool:'killed',on:'c',actions:['read']});
+          await engine.grants.revoke(grant.id,{note:'killed'});
+        }
+      })().catch(e=>{console.error(e);process.exitCode=1});
+    `, addon, root], {stdio:['ignore','pipe','pipe']});
+    let stderr = '';
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    await new Promise((ok, ko) => {
+      child.stdout.once('data', ok);
+      child.once('exit', () => ko(new Error(`the writer never reached its loop: ${stderr}`)));
+    });
+    await new Promise(resolve => setTimeout(resolve, crypto.randomInt(0, 80)));
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    child.kill('SIGKILL');
+    await exited;
+    left = fs.existsSync(journal);
+  }
+  if (!left) return t.skip('no journal was left in 40 attempts');
+  assert.deepEqual(await preflight({root}), {code:'READY'});
+  e = await Engine.open(options(root));
+  t.after(() => e.close());
+  assert.equal(fs.existsSync(journal), false);
+});

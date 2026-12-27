@@ -123,11 +123,9 @@ pub(crate) fn offer(cli: &Cli) -> Result<bool, CliError> {
     let work = tempfile::Builder::new()
         .prefix(".engramma-upgrade-")
         .tempdir_in(parent)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(work.path(), fs::Permissions::from_mode(0o700))?;
-    }
+    // the work folder holds the memory and its backup, keys included: it
+    // is the owner's alone before anything is written in it
+    engramma_core::private::tighten_dir(work.path())?;
     // Probe the same filesystem and directory layout before any retirement.
     let a = tempfile::tempdir_in(parent)?;
     let b = tempfile::tempdir_in(work.path())?;

@@ -47,4 +47,6 @@
   run: cd app && npm run build
 
 - name: The interface is there (app/dist/index.html)
+  # bash on Windows too
+  shell: bash
   run: test -f app/dist/index.html

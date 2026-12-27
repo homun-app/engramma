@@ -185,8 +185,10 @@ pub(crate) struct OcrStatus {
     pressure: Option<bool>,
 }
 
+/// What this machine has, for the status (`OcrStatus`): the RAM, the free
+/// space under `root`, and the memory pressure. Read on Unix alone.
+#[cfg(unix)]
 fn resources(root: &Path) -> (Option<u64>, Option<u64>, Option<bool>) {
-    #[cfg(unix)]
     let free = std::ffi::CString::new(root.as_os_str().as_encoded_bytes())
         .ok()
         .and_then(|path| {
@@ -200,8 +202,6 @@ fn resources(root: &Path) -> (Option<u64>, Option<u64>, Option<bool>) {
                 Some((u128::from(s.f_bavail) * u128::from(s.f_frsize) / 1048576) as u64)
             }
         });
-    #[cfg(not(unix))]
-    let free = None;
     #[cfg(target_os = "macos")]
     {
         fn sys(name: &std::ffi::CStr) -> Option<u64> {
@@ -250,6 +250,13 @@ fn resources(root: &Path) -> (Option<u64>, Option<u64>, Option<bool>) {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     (None, free, None)
+}
+
+/// Off Unix nothing is read: the three are unknown there. They are the
+/// words of the status alone — no check leans on them.
+#[cfg(not(unix))]
+fn resources(_root: &Path) -> (Option<u64>, Option<u64>, Option<bool>) {
+    (None, None, None)
 }
 
 fn available(name: &str) -> bool {

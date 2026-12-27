@@ -56,6 +56,7 @@ fn cell() -> (tempfile::TempDir, Cell) {
 fn script_reviewer(dir: &Path, name: &str, script: &str) -> String {
     let path = dir.join(format!("{name}.sh"));
     std::fs::write(&path, format!("#!/bin/sh\ncat > /dev/null\n{script}\n")).unwrap(/* t */);
+    #[cfg(unix)]
     #[allow(clippy::permissions_set_readonly_false)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -196,6 +197,7 @@ fn command_yaml(path: &str, timeout_secs: u64) -> String {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn the_three_decisions_of_a_command_reviewer() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({}));
@@ -264,6 +266,7 @@ fn the_three_decisions_of_a_command_reviewer() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn an_unreadable_answer_fails_safe() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({}));
@@ -283,6 +286,7 @@ fn an_unreadable_answer_fails_safe() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_timed_out_reviewer_fails_safe() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({}));
@@ -304,6 +308,7 @@ fn a_timed_out_reviewer_fails_safe() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_crashing_reviewer_fails_safe() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({}));
@@ -323,6 +328,7 @@ fn a_crashing_reviewer_fails_safe() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_missing_reviewer_configuration_fails_safe() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({ "reviewer": "inesistente" }));
@@ -350,6 +356,7 @@ fn a_missing_reviewer_configuration_fails_safe() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_confidence_under_the_threshold_goes_to_the_human() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({ "min_confidence": 0.8 }));
@@ -378,6 +385,7 @@ fn a_confidence_under_the_threshold_goes_to_the_human() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn the_breaker_stops_the_machine_after_the_cap() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({ "max_auto_per_hour": 2 }));
@@ -405,6 +413,7 @@ fn the_breaker_stops_the_machine_after_the_cap() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn the_breaker_holds_under_parallel_proposes_in_one_process() {
     // v0.5.2 (P0): over HTTP many proposes arrive CONCURRENTLY in the same
     // process. The breaker's count and the decision it gates must share one
@@ -474,6 +483,7 @@ fn the_breaker_holds_under_parallel_proposes_in_one_process() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn external_never_passes_automatically() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({}));
@@ -498,6 +508,7 @@ fn external_never_passes_automatically() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn supersede_limits_follow_the_policy() {
     let (d, cell) = cell();
     let target = note("Fabio lavora a Milano.");
@@ -571,6 +582,7 @@ fn supersede_limits_follow_the_policy() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_tombstoned_target_never_passes_automatically() {
     let (d, cell) = cell();
     let target = note("Fabio vendeva auto.");
@@ -606,6 +618,7 @@ fn a_tombstoned_target_never_passes_automatically() {
 // When the first correction is reverted, the target is active again and
 // the machine may decide as always.
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_superseded_target_never_passes_automatically_until_its_closer_is_reverted() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({ "allow_supersede": "any" }));
@@ -707,6 +720,7 @@ fn a_superseded_target_never_passes_automatically_until_its_closer_is_reverted()
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn only_the_allowed_kinds_pass_automatically() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({ "kinds": ["fact"] }));
@@ -738,6 +752,7 @@ fn only_the_allowed_kinds_pass_automatically() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_failed_review_can_be_retried_and_then_decides() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({}));
@@ -1033,6 +1048,7 @@ fn the_prompt_travels_with_the_request_and_the_delimiters_hold() {
 /// guarded by a RE-CHECK under the lock — the second one answers
 /// `duplicate` (found by the hand-proof session of the v0.5 REPORT).
 #[test]
+#[cfg_attr(windows, ignore = "the reviewer of this case is a shell script")]
 fn a_duplicate_cannot_slip_through_the_review_window() {
     let (d, cell) = cell();
     auto_policy(&cell, json!({}));

@@ -1077,6 +1077,74 @@ fn compat_chatgpt_over_stdio_is_a_usage_error() {
     assert!(err.contains("--compat chatgpt` goes with `--http"), "{err}");
 }
 
+// v0.8.0-beta.8: a question without `cell` is answered by meaning over every
+// memory the assistant reads, and by words when the embedder is off.
+#[test]
+fn a_question_to_every_memory_is_answered_by_meaning() {
+    let fake = common::fake_embedder_server();
+    let dir = common::test_dir();
+    let root = dir.path();
+    let cells = cell_root(root);
+    std::fs::write(
+        root.join("config.json"),
+        format!(
+            r#"{{"allow_local_embedding_for_all_cells_queries_drafts_and_backlog":"http://127.0.0.1:{0}","embedder": {{"kind": "http", "model": "fake", "url": "http://127.0.0.1:{0}", "dim": 8}}}}"#,
+            fake.port
+        ),
+    )
+    .unwrap(/* t */);
+    let embedder = engramma_embed::config::load_embedder(root)
+        .unwrap(/* t */)
+        .unwrap(/* t */);
+    for (name, text) in [
+        // (the fake vectors have 8 buckets: none of these words shares one
+        // with `lavora`)
+        ("casa", "gatto beve latte"),
+        ("lavoro", "Fabio lavora a Torino."),
+    ] {
+        make_cell(&cells, name, text);
+        let cell = Cell::open_unjudged(&cells.join(format!("{name}.sqlite"))).unwrap(/* t */);
+        cell.add_model("http:fake", 8).unwrap(/* t */);
+        cell.embed_all(embedder.as_ref(), 16).unwrap(/* t */);
+    }
+
+    let mut mcp = spawn(root, "casa,lavoro");
+    mcp.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0.0"}}}"#);
+    mcp.read_response(1);
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    let mut ask = |id: u64, query: &str| -> serde_json::Value {
+        let call = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": "memory_search", "arguments": { "query": query } }
+        });
+        mcp.send(&call.to_string());
+        let res = mcp.read_response(id as i64);
+        let text = res["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{res}"));
+        serde_json::from_str(text).unwrap(/* t */)
+    };
+
+    // no word in common with the note
+    let asked = fake.asked.clone();
+    let before = asked.load(std::sync::atomic::Ordering::Relaxed);
+    let found = ask(2, "impiegato");
+    assert_eq!(found["mode"], "hybrid", "{found}");
+    assert_eq!(found["hits"][0]["cell"], "lavoro", "{found}");
+    let once = asked.load(std::sync::atomic::Ordering::Relaxed) - before;
+    assert_eq!(once, 1, "one vector for the two memories");
+
+    // the embedder goes away: a new question is answered by its words
+    let port = fake.port;
+    drop(fake);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let found = ask(3, "dove beve il gatto");
+    assert_eq!(found["mode"], "text", "{found}");
+    assert_eq!(found["hits"][0]["cell"], "casa", "{found}");
+}
+
 // v0.6.18 (F4): after the automatic reviewer accepts, `memory_search` finds
 // the note by MEANING, with no word in common — the vector is computed in
 // the same process, after the decision and outside the write lock. Before

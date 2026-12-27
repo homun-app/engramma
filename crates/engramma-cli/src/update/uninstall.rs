@@ -157,7 +157,7 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         ui::step(&line, &[]);
     }
 
-    // 3b. the background service (and on macOS, its log folder): first act after export
+    // 3b. the background service (and on macOS and Windows, its log folder): first act after export
     let service_removed = remove_service_with(
         service_mgr.as_deref(),
         &service_label,
@@ -168,12 +168,25 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         say(interactive, "Removed the background service");
     }
 
+    // 3c. a memory somebody is using is found out now, while the assistants
+    // still have their entries and their keys
+    if delete_memory && cfg!(windows) {
+        let aside = put_aside(&root)?;
+        std::fs::rename(&aside, &root).map_err(|e| {
+            CliError::internal(format!(
+                "the memory is whole, at {}: it could not go back to {} ({e})",
+                aside.display(),
+                root.display()
+            ))
+        })?;
+    }
+
     // 4. disconnect every assistant, whatever root its entry points at
     let other_roots = connect::other_roots(&machine, &root);
     // their lines are gathered, then told as one step on the stream of the
     // prompts — not printed between them by disconnect itself
     let mut told = Vec::new();
-    let mut failed = Vec::new();
+    let mut failed: Vec<(&str, String)> = Vec::new();
     for id in connect::client_ids() {
         match connect::disconnect_into(cli, id, &mut told) {
             Ok(()) => {}
@@ -188,14 +201,17 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
         } else {
             ui::step("Disconnected", &lines);
         }
-        for (id, why) in failed {
-            ui::warning(&format!("{id} was not disconnected"), &[why]);
+        for (id, why) in &failed {
+            ui::warning(
+                &format!("{id} was not disconnected"),
+                std::slice::from_ref(why),
+            );
         }
     } else {
         for line in &told {
             println!("{line}");
         }
-        for (id, why) in failed {
+        for (id, why) in &failed {
             eprintln!("{id} was not disconnected: {why}");
         }
     }
@@ -204,16 +220,14 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     if remove_model {
         let model_root = engramma_embed::spec::model_root();
         if model_root.exists() {
-            std::fs::remove_dir_all(&model_root)
-                .map_err(|e| CliError::internal(format!("{}: {e}", model_root.display())))?;
+            remove_tree(&model_root)?;
         }
     }
 
     // 6. the memory — this root alone
     let mut memory_gone = false;
     if delete_memory {
-        std::fs::remove_dir_all(&root)
-            .map_err(|e| CliError::internal(format!("{}: {e}", root.display())))?;
+        remove_tree(&root)?;
         memory_gone = true;
     } else {
         let line = format!(
@@ -234,7 +248,13 @@ pub fn self_uninstall(cli: &crate::Cli, a: &UninstallArgs) -> Result<(), CliErro
     let binary = remove_binary_and_receipt();
 
     // 8. the outro: what went, as it went
-    let done = outro_line(service_removed, remove_model, memory_gone, binary.is_ok());
+    let done = outro_line(
+        service_removed,
+        &failed.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        remove_model,
+        memory_gone,
+        binary.is_ok(),
+    );
     if interactive {
         ui::outro(&done);
     } else {
@@ -254,8 +274,8 @@ fn foreign_serve_pid(root: &Path, service_state: service::State) -> Option<u32> 
     }
 }
 
-/// Stop/uninstall the background service when installed, and remove the macOS
-/// service log directory (`~/Library/Logs/Engramma`) if present. Returns
+/// Stop/uninstall the background service when installed, and remove the
+/// log directory of the service (`service::log_dir`) if present. Returns
 /// whether a service unit was uninstalled.
 fn remove_service_with(
     mgr: Option<&dyn service::Manager>,
@@ -274,18 +294,57 @@ fn remove_service_with(
     Ok(removed)
 }
 
+/// Remove a folder, whole. On Windows a file another program holds cannot be
+/// removed, and stopping there would leave half a memory: the folder is put
+/// aside first.
+fn remove_tree(dir: &Path) -> Result<(), CliError> {
+    if !cfg!(windows) {
+        return std::fs::remove_dir_all(dir)
+            .map_err(|e| CliError::internal(format!("{}: {e}", dir.display())));
+    }
+    let aside = put_aside(dir)?;
+    std::fs::remove_dir_all(&aside).map_err(|e| {
+        CliError::internal(format!(
+            "{} is removed in part only ({e}): remove what is left by hand",
+            aside.display()
+        ))
+    })
+}
+
+/// Rename a folder beside itself, which Windows refuses while anything in it
+/// is open: either nobody is using it, or nothing of it was touched.
+fn put_aside(dir: &Path) -> Result<PathBuf, CliError> {
+    let mut name = dir.as_os_str().to_os_string();
+    name.push(format!(".removing-{}", std::process::id()));
+    let aside = PathBuf::from(name);
+    std::fs::rename(dir, &aside).map_err(|e| {
+        CliError::internal(format!(
+            "{} is in use, nothing in it was removed ({e}): close the assistants, then run \
+             `engramma self uninstall` again",
+            dir.display()
+        ))
+    })?;
+    Ok(aside)
+}
+
 /// The final summary line: what was removed, in order.
 fn outro_line(
     service_removed: bool,
+    stayed: &[&str],
     remove_model: bool,
     memory_gone: bool,
     binary_removed: bool,
 ) -> String {
+    let assistants = if stayed.is_empty() {
+        "the assistants and their hooks".to_string()
+    } else {
+        format!("the assistants and their hooks (not {})", stayed.join(", "))
+    };
     let mut gone = Vec::new();
     if service_removed {
         gone.push("the background service");
     }
-    gone.push("the assistants and their hooks");
+    gone.push(assistants.as_str());
     if remove_model {
         gone.push("the model");
     }
@@ -415,29 +474,25 @@ fn cell_names(root: &Path) -> Vec<String> {
     names
 }
 
-/// Whether another process holds `<root>/sync.lock`.
+/// Whether another process holds `<root>/sync.lock`: asked of the lock
+/// itself, on every system (`std::fs::File::try_lock`), and taken for an
+/// instant when nobody does. No file: nobody. Any other failure to open it
+/// or to take it is "occupied" — in doubt the memory stays.
 fn sync_running(root: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd as _;
-        let path = root.join("sync.lock");
-        let Ok(file) = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-        else {
-            return false;
-        };
-        let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if taken != 0 {
-            return true;
-        }
-        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        false
-    }
-    #[cfg(not(unix))]
-    {
-        root.join("sync.lock").exists()
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join("sync.lock"));
+    match file {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(file) => match file.try_lock() {
+            // free: the lock goes with the handle, at the end of the arm
+            Ok(()) => false,
+            // on Windows the lock is mandatory — the pid cannot be read
+            // while it is held, and nobody needs it to know it is
+            Err(_) => true,
+        },
     }
 }
 
@@ -474,24 +529,65 @@ fn remove_binary_and_receipt() -> Result<(), CliError> {
     }
     // the receipt is for this binary: remove both
     let exe = std::env::current_exe().map_err(|e| CliError::internal(e.to_string()))?;
-    let _ = std::fs::remove_file(&exe);
+    remove_programs(&exe)?;
     if let Some(receipt) = receipt_path() {
         let _ = std::fs::remove_file(&receipt);
     }
     Ok(())
 }
 
-/// Where the release installer leaves its receipt, as axoupdater reads it.
-fn receipt_path() -> Option<PathBuf> {
-    let dir = std::env::var("XDG_CONFIG_HOME")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| Path::new(&h).join(".config"))
-        })?;
-    Some(dir.join("engramma-cli").join("engramma-cli-receipt.json"))
+/// The program, or why it stays: the receipt stays with it then.
+#[cfg(not(windows))]
+fn remove_programs(exe: &Path) -> Result<(), CliError> {
+    match std::fs::remove_file(exe) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CliError::internal(format!(
+            "the binary stays: {}: {e}",
+            exe.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// On Windows the two programs, and what an update may have left. This one
+/// is running: it is put aside now, and goes when it ends.
+#[cfg(windows)]
+fn remove_programs(exe: &Path) -> Result<(), CliError> {
+    let stays = |path: &Path, e: std::io::Error| {
+        CliError::internal(format!("the binary stays: {}: {e}", path.display()))
+    };
+    let background = exe.with_file_name(super::swap::PROGRAMS[0]);
+    match std::fs::remove_file(&background) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(stays(&background, e));
+        }
+        _ => {}
+    }
+    let _ = std::fs::remove_dir_all(exe.with_file_name(super::swap::STAGE));
+    // out of its name first: an assistant that still runs it would keep it
+    let aside = exe.with_file_name(".engramma-removed.exe");
+    let _ = std::fs::remove_file(&aside);
+    std::fs::rename(exe, &aside).map_err(|e| stays(exe, e))?;
+    let _ = self_replace::self_delete_at(&aside);
+    Ok(())
+}
+
+/// Where the release installer leaves its receipt, as axoupdater reads it
+/// (0.10, `receipt.rs`): under `$XDG_CONFIG_HOME` when it is set, else
+/// under the home's `.config` on Unix — and under `%LOCALAPPDATA%` on
+/// Windows, where neither `$HOME` nor `.config` is looked at. The first of
+/// the two that is there.
+pub(super) fn receipt_path() -> Option<PathBuf> {
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok().map(PathBuf::from);
+    let own = if cfg!(windows) {
+        std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)
+    } else {
+        crate::platform::home_dir().map(|home| home.join(".config"))
+    };
+    [xdg, own]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join("engramma-cli").join("engramma-cli-receipt.json"))
+        .find(|receipt| receipt.is_file())
 }
 
 /// The lines of a memory summary: one cell a line, then the size.
@@ -827,11 +923,11 @@ mod tests {
         assert!(!without_svc.iter().any(|l| l.contains("background service")));
 
         assert_eq!(
-            super::outro_line(true, true, false, true),
+            super::outro_line(true, &[], true, false, true),
             "Removed: the background service, the assistants and their hooks, the model, the binary"
         );
         assert_eq!(
-            super::outro_line(false, true, false, true),
+            super::outro_line(false, &[], true, false, true),
             "Removed: the assistants and their hooks, the model, the binary"
         );
     }

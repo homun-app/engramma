@@ -154,12 +154,15 @@ impl DeviceRegistry {
     /// # Errors
     /// [`Error::Db`] on SQL failure.
     pub fn open(root: &std::path::Path) -> Result<Self> {
-        std::fs::create_dir_all(root)?;
+        engramma_core::private::prepare_root(root)?;
         let path = root.join("devices.db");
         let conn = Connection::open(&path)?;
         // several handles share one devices.db (the registry, every
         // SharedCell adapter, the keystore): a write must wait, not fail
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // the epoch keys of the shared cells are in here, in the clear: the
+        // owner's alone, as `grants.db`, before anything is written
+        engramma_core::private::tighten_file(&path)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS registry (
                 seq INTEGER PRIMARY KEY, op_id TEXT UNIQUE, hlc TEXT, kind TEXT,

@@ -2,6 +2,7 @@
 //! Local owner commands and the stdio document adapter. The MCP client supplies
 //! neither the directory nor the actor. Source changes share the grants gate.
 use crate::{
+    delivery::{self, Folder, Identity, Refusal},
     docs::{ReadLimits, ingest},
     output::CliError,
 };
@@ -15,8 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -61,8 +60,8 @@ struct Source {
     cell: String,
     cell_id: String,
     directory: PathBuf,
-    dev: u64,
-    ino: u64,
+    #[serde(flatten)]
+    identity: Identity,
     expires: u64,
     #[serde(default)]
     once: Option<String>,
@@ -125,14 +124,8 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                 .meta()?
                 .remove("cell_id")
                 .ok_or_else(|| CliError::internal("missing cell identity"))?;
-            let directory = directory.canonicalize()?;
-            let meta = directory.metadata()?;
-            if !meta.is_dir()
-                || directory.starts_with(root.canonicalize()?)
-                || root.canonicalize()?.starts_with(&directory)
-            {
-                return Err(CliError::usage("choose a separate delivery folder"));
-            }
+            let (directory, identity) = delivery_folder(root, directory)?
+                .ok_or_else(|| CliError::usage("choose a separate delivery folder"))?;
             let actor = format!("mcp:{actor}");
             registry
                 .with_stable_policy(|p| {
@@ -152,8 +145,7 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                         cell: cell.clone(),
                         cell_id,
                         directory,
-                        dev: meta.dev(),
-                        ino: meta.ino(),
+                        identity,
                         expires: ttl.map_or(u64::MAX, |secs| now() + u64::from(secs) * 1000),
                         approve_indexing: *approve_indexing,
                         generation: engramma_core::id::new_ulid()?.to_string(),
@@ -171,6 +163,29 @@ pub fn manage(root: &Path, action: &Action) -> Result<(), CliError> {
                 })
                 .map_err(|_| CliError::internal("registry unavailable"))?
         }
+    }
+}
+
+/// The folder a person names: its real path, as people write it, and which
+/// one it is. `None` when it is no folder, or holds the archive or is in it.
+fn delivery_folder(root: &Path, named: &Path) -> std::io::Result<Option<(PathBuf, Identity)>> {
+    let real = named.canonicalize()?;
+    let base = root.canonicalize()?;
+    if !real.is_dir() || real.starts_with(&base) || base.starts_with(&real) {
+        return Ok(None);
+    }
+    let identity = Folder::open(&real)?.identity();
+    Ok(Some((crate::platform::real_path(&real)?, identity)))
+}
+
+/// A permission written over the one of before. Windows can refuse the
+/// first way while another process reads the old file; the second does not
+/// mind it.
+fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+    match tmp.persist(path) {
+        Ok(_) => Ok(()),
+        Err(e) if cfg!(windows) => fs::rename(e.file.into_temp_path(), path),
+        Err(e) => Err(e.error),
     }
 }
 
@@ -265,16 +280,7 @@ fn require_space(root: &Path, bytes: u64) -> Outcome<()> {
 }
 
 pub(crate) fn check_capacity(root: &Path, bytes: u128) -> Outcome<()> {
-    let dir = File::open(root).map_err(storage)?;
-    let mut stats = std::mem::MaybeUninit::uninit();
-    // SAFETY: dir stays open and fstatvfs initializes stats on success.
-    let available = unsafe {
-        if libc::fstatvfs(dir.as_raw_fd(), stats.as_mut_ptr()) != 0 {
-            return Err(FAILED);
-        }
-        let s = stats.assume_init();
-        u128::from(s.f_bavail) * u128::from(s.f_frsize)
-    };
+    let available = delivery::available(root).map_err(storage)?;
     if available < bytes + 64 * 1024 * 1024 {
         return Err("no_space");
     }
@@ -283,34 +289,14 @@ pub(crate) fn check_capacity(root: &Path, bytes: u128) -> Outcome<()> {
 
 impl Source {
     fn open(&self, name: &str) -> Outcome<File> {
-        let dir = File::options()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(&self.directory)
-            .map_err(|_| DENIED)?;
-        let m = dir.metadata().map_err(|_| DENIED)?;
-        if (m.dev(), m.ino()) != (self.dev, self.ino) {
+        let folder = Folder::open(&self.directory).map_err(|_| DENIED)?;
+        if folder.identity() != self.identity {
             return Err(DENIED);
         }
-        let filename = std::ffi::CString::new(name).map_err(|_| DENIED)?;
-        // SAFETY: the live directory descriptor and NUL-terminated single
-        // component outlive openat. Only take ownership of a successful fd.
-        let fd = unsafe {
-            libc::openat(
-                dir.as_raw_fd(),
-                filename.as_ptr(),
-                libc::O_RDONLY
-                    | libc::O_CLOEXEC
-                    | libc::O_NOFOLLOW
-                    | libc::O_NONBLOCK
-                    | libc::O_NOCTTY,
-            )
-        };
-        if fd < 0 {
-            return Err(DENIED);
-        }
-        // SAFETY: the fresh descriptor has no other owner.
-        Ok(unsafe { File::from_raw_fd(fd) })
+        folder.file(name).map_err(|e| match e {
+            Refusal::Denied => DENIED,
+            Refusal::Busy => "busy",
+        })
     }
 
     fn snapshot(
@@ -321,11 +307,12 @@ impl Source {
         limits: ReadLimits,
         cancelled: &dyn Fn() -> bool,
     ) -> Outcome<tempfile::NamedTempFile> {
-        let before = file.metadata().map_err(|_| DENIED)?;
-        if !before.is_file() || before.nlink() != 1 || before.dev() != self.dev {
+        let before = delivery::facts(&file).map_err(|_| DENIED)?;
+        // deleted, or given a second name, since it was opened
+        if !before.regular || before.links != 1 {
             return Err(DENIED);
         }
-        if before.len() > limits.max_file_bytes {
+        if before.len > limits.max_file_bytes {
             return Err("limit");
         }
         require_space(root, limits.max_file_bytes)?;
@@ -349,12 +336,9 @@ impl Source {
             }
             tmp.write_all(&buf[..n]).map_err(storage)?;
         }
-        let after = file.metadata().map_err(|_| "changed")?;
-        if total != before.len()
-            || total != after.len()
-            || after.nlink() != 1
-            || (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec())
-        {
+        // the same file, one name, as long as what was read, not written
+        let after = delivery::facts(&file).map_err(|_| "changed")?;
+        if total != before.len || before != after {
             return Err("changed");
         }
         Ok(tmp)
@@ -471,7 +455,7 @@ impl Adapter {
                                 tempfile::NamedTempFile::new_in(&self.root).map_err(storage)?;
                             serde_json::to_writer(&mut tmp, &source).map_err(|_| FAILED)?;
                             tmp.as_file().sync_all().map_err(storage)?;
-                            tmp.persist(&self.path).map_err(|e| storage(e.error))?;
+                            replace(tmp, &self.path).map_err(storage)?;
                         }
                         Ok(Start::Copy(file))
                     }
@@ -769,7 +753,7 @@ pub(crate) fn folder(
                     let mut tmp = tempfile::NamedTempFile::new_in(root).map_err(storage)?;
                     serde_json::to_writer(&mut tmp, &updated).map_err(|_| FAILED)?;
                     tmp.as_file().sync_all().map_err(storage)?;
-                    tmp.persist(&path).map_err(|e| storage(e.error))?;
+                    replace(tmp, &path).map_err(storage)?;
                     Ok(())
                 })
                 .map_err(|_| FAILED)??;
@@ -791,7 +775,15 @@ pub(crate) fn folder(
         if !matches!(action, "preview" | "once" | "link") {
             return Err(DENIED);
         }
-        let directory = PathBuf::from(body.directory.ok_or(DENIED)?);
+        let typed = body.directory.ok_or(DENIED)?;
+        // "Copy as path" of the Windows Explorer puts the path in quotes,
+        // which no path there can hold
+        let typed = if cfg!(windows) {
+            typed.trim().trim_matches('"')
+        } else {
+            &typed
+        };
+        let directory = PathBuf::from(typed);
         if !directory.is_absolute()
             || directory
                 .symlink_metadata()
@@ -800,15 +792,9 @@ pub(crate) fn folder(
         {
             return Err(DENIED);
         }
-        let directory = directory.canonicalize().map_err(|_| DENIED)?;
-        let base = root.canonicalize().map_err(storage)?;
-        if directory.starts_with(&base) || base.starts_with(&directory) {
-            return Err(DENIED);
-        }
-        let m = directory.metadata().map_err(|_| DENIED)?;
-        if !m.is_dir() {
-            return Err(DENIED);
-        }
+        let (directory, identity) = delivery_folder(root, &directory)
+            .map_err(|_| DENIED)?
+            .ok_or(DENIED)?;
         Source {
             all_formats: body.all_formats,
             projects: Default::default(),
@@ -822,8 +808,7 @@ pub(crate) fn folder(
             cell: name.into(),
             cell_id,
             directory,
-            dev: m.dev(),
-            ino: m.ino(),
+            identity,
             expires: u64::MAX,
             once: None,
             consumed: false,
@@ -832,22 +817,21 @@ pub(crate) fn folder(
             approve_indexing: true,
         }
     };
-    let check = || -> Outcome<()> {
-        let m = s.directory.symlink_metadata().map_err(|_| DENIED)?;
-        if !m.is_dir() || (m.dev(), m.ino()) != (s.dev, s.ino) {
+    let check = || -> Outcome<Folder> {
+        let folder = Folder::open(&s.directory).map_err(|_| DENIED)?;
+        if folder.identity() != s.identity {
             return Err("changed");
         }
-        Ok(())
+        Ok(folder)
     };
-    check()?;
+    let folder = check()?;
     for entry in fs::read_dir(&s.directory).map_err(|_| DENIED)? {
         let entry = entry.map_err(storage)?;
         if let Ok(file) = entry.file_name().into_string()
             && valid_name(&file, s.all_formats)
-            && entry.file_type().map_err(storage)?.is_file()
-            && entry
-                .metadata()
-                .is_ok_and(|m| m.nlink() == 1 && m.dev() == s.dev && m.len() <= 20 * 1024 * 1024)
+            && folder
+                .look(&file)
+                .is_some_and(|len| len <= 20 * 1024 * 1024)
         {
             out.files.push(file);
             if out.files.len() > 1000 {
@@ -862,8 +846,7 @@ pub(crate) fn folder(
     let identity = serde_json::to_vec(&(
         &s.cell_id,
         &s.directory,
-        s.dev,
-        s.ino,
+        &s.identity,
         s.all_formats,
         &out.files,
     ))

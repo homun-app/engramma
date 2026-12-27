@@ -749,6 +749,10 @@ See [local stdio writes](mcp.md) for the separate connection flags.
 | `gemini` | `~/.gemini/`, or `gemini` in the `PATH` | `gemini mcp add --scope user engramma <engramma> -- mcp …`, or by connect in the file when the CLI is not there | `~/.gemini/settings.json` → `mcpServers` |
 | `opencode` | `opencode` in the `PATH` | `opencode mcp add --global engramma -- …` | `~/.config/opencode/opencode.json(c)` → `mcp.servers` |
 
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are followed when they are set: the
+files of Claude Code (its hooks included) and of Codex are then read, copied
+and written there. Run `disconnect` with the same variable.
+
 The entry is
 `<binary> mcp [--root <root>] --cells <cells> [--write <cells>] --agent-key <file> --actor <id>`:
 the binary is this one, canonical and absolute. `--root` is there when the
@@ -779,9 +783,15 @@ What happens, in order:
    rewritten**: `connect` says which file and why, and shows the block to
    paste by hand. Use --hooks to add the two Claude Code hooks.
 5. **Prove.** Activate initial rights only after verifying the entry.
+   An entry the CLI says it wrote and `connect` cannot read back
+   (`"verified": false`) gets no new right: the line gives the command to
+   run once you have checked it. The comments of OpenCode's configuration
+   are read past, so they do not prevent the proof. A replacement whose
+   `add` fails puts the entry of before back.
    A CLI that fails, that exits 0 without writing what was expected, or
    that does not end within 120 s is said with its own words, and the
-   others go on.
+   others go on. What counts is the file: when the entry is there as it
+   should be, the client is connected and the failure is a note.
 
 Reconnecting may narrow permissions. Include the intended cells and
 --propose each time. Reconnecting does not restore withdrawn grants.
@@ -900,8 +910,10 @@ could not be taken (a file that is not plain JSON): said, with the way.
 For Claude Code the hooks of Engramma's go with the entry, and only those,
 with a copy of `~/.claude/settings.json`: a group left with no hook goes,
 and so does a `hooks` key left empty; when they stay, the line says why.
+A client removed from the computer before Engramma is looked for in its
+files too.
 Exit `2` an id `connect` does not know, `3` a client that is not on this
-computer, `4` the entry stays — or the hooks of Claude Code do. Connecting
+computer and left nothing of Engramma's in its files, `4` the entry stays — or the hooks of Claude Code do. Connecting
 the client again links its tool again, and writes its hooks again.
 
 ### JSON
@@ -1023,7 +1035,14 @@ Updates the binary with the release installer — the one of cargo-dist that
    downloads the archive and refuses it unless its hash is the one
    cargo-dist wrote into it for that release (`checksum = "sha256"` in
    `dist-workspace.toml`). Engramma verifies no hash of its own — one
-   check, in one place.
+   check, in one place. **On Windows** Engramma does this step itself:
+   it takes `engramma-cli-<arch>-pc-windows-msvc.zip` and its `.sha256`
+   from the same release, compares them, starts the new program once to
+   read its version, and only then renames the old programs away and the
+   new ones into their place, `engramma.exe` last. If a rename fails, those
+   done are undone. An update that is stopped is run again. Assistants
+   that are connected go on with the version they started, until they
+   are restarted.
 4. **The background service.** After the binary is replaced, if a
    background service is installed for this data root (`engramma service`),
    `self update` restarts it (`stop` + `start`) so it runs the new version
@@ -1186,7 +1205,7 @@ stays):
    and runs the same operation as `engramma model use`. No says the command
    to run later.
 6. **The background service.** If a user service manager is available
-   (macOS launchd or Linux systemd user) and the service is not already
+   (macOS launchd, Linux systemd user, or Windows) and the service is not already
    installed or previously declined in `<root>/service.json`, `setup` asks
    `Keep Engramma running in the background?`
    (`It starts when you log in, so the app is always one click away.`,
@@ -1228,7 +1247,8 @@ Then, in order:
 2. **The background service**, when installed (shown in the plan and in the
    outro as `the background service`), stopped and uninstalled as the first
    act after any memory export. On macOS, `self uninstall` also removes
-   `~/Library/Logs/Engramma` (whereas `engramma service uninstall` leaves
+   `~/Library/Logs/Engramma`, and on Windows
+   `%LOCALAPPDATA%\Engramma\Logs` (whereas `engramma service uninstall` leaves
    the log folder); on Linux logs live in the systemd journal.
 3. **Every assistant** that `connect --status` sees connected is
    disconnected, whatever root its entry points at, and the hooks of Claude
@@ -1246,9 +1266,14 @@ Then, in order:
    when that folder is there), as `engramma export` writes it; if it fails,
    the command stops and nothing is stopped, disconnected or deleted. Entries
    that pointed at other roots leave them untouched, named as `not touched`.
+   On Windows a memory another program has open is not deleted, not even in
+   part: the command stops before the assistants are disconnected, and says to
+   close them.
 6. **The binary and its receipt**, last. Without a receipt (exit 3) or with
    another binary's (exit 2) the binary stays — the rest is done, and the
-   words say how to take it (`cargo uninstall engramma-cli`).
+   words say how to take it (`cargo uninstall engramma-cli`). On Windows
+   `engramma-background.exe` goes too, and `engramma.exe` as soon as the
+   command ends; the folder stays on the `PATH`, as cargo's own does.
 
 `engramma update` and `engramma uninstall` are hidden aliases of
 `engramma self update` and `engramma self uninstall`; the plan and the
@@ -1426,6 +1451,19 @@ flags.
   (`journalctl --user -u <label>.service`). Managed with
   `systemctl --user daemon-reload`, `enable --now`, `disable --now`, and
   `show -p MainPID -p ActiveState`.
+- **Windows (the `Run` key).** Writes one value, named as the service, under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: no administrator is
+  needed. It starts `engramma-background.exe`, which must be beside
+  `engramma.exe`: a program without a console, so no black window opens. It
+  runs `engramma serve --service [--root …]` and starts it again when it
+  falls, after 1 s, then 2, 4… up to a minute. The log is
+  `%LOCALAPPDATA%\Engramma\Logs\serve.log`. The entry is listed in Settings >
+  Apps > Startup; turned off there, `status` and `install` say so
+  (`off_at_login` in the JSON, on Windows alone) and do not turn it back on.
+  If `engramma-background.exe` itself is killed, its server ends with it, and
+  both are back at the next sign-in or with `engramma app`. Windows takes a
+  startup line of 260 characters at most: a longer one is refused. So is a
+  terminal opened as administrator: Engramma would stay on with those rights.
 - **WSL / systems without systemd.** On Linux when `/run/systemd/system` is
   absent, `service` exits `2` with
   `no service manager here: keep Engramma open with engramma app`.
@@ -1441,7 +1479,7 @@ Subcommands:
 - **`engramma service install`**: resolves the canonical path of the
   running binary (`current_exe()`), reinstalls if a service with the same
   label already exists (`uninstall` then `install`), starts it, clears any
-  saved decline in `<root>/service.json`, waits up to 5 s for
+  saved decline in `<root>/service.json`, waits up to 5 s (15 on Windows) for
   `<root>/serve.json` to answer with a pid matching the service's own
   state, and prints `service: running · <label> · pid N`. If another
   `serve` already holds the root (so the pid in `serve.json` does not
@@ -1468,8 +1506,8 @@ Subcommands:
   `the service runs <v1>, the binary is <v2>: engramma app restarts it`.
 
 `ENGRAMMA_SERVICE_DIR` redirects unit files to another folder and disables
-calling `launchctl` or `systemctl` (for tests: only unit files are read,
-written, or removed).
+calling `launchctl` or `systemctl`, or touching the registry (for tests: only
+unit files are read, written, or removed).
 
 ### JSON
 

@@ -260,6 +260,27 @@ pub fn prepare(
 }
 
 impl Pending {
+    /// The same without what it would give, for an entry that was written
+    /// and could not be read back: what it takes away stays, and so does
+    /// what it asks, which a person answers. Back too, cell by cell, what
+    /// was held.
+    pub fn without_giving(mut self) -> (Self, Vec<(String, Vec<Action>)>) {
+        let mut held = Vec::new();
+        self.changes.retain(|act| match act {
+            ActBody::Concedi {
+                cell: Some(cell),
+                actions,
+                ..
+            } => {
+                held.push((cell.clone(), actions.clone()));
+                false
+            }
+            ActBody::Concedi { .. } => false,
+            _ => true,
+        });
+        (self, held)
+    }
+
     pub fn finish(self, grants: &RootGrants) -> Result<Identity, CliError> {
         let mut reg = grants
             .registry

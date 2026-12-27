@@ -14,6 +14,13 @@ Il controllo riguarda la compatibilità del registro. Non tiene un blocco
 sull’archivio e non verifica il contenuto delle celle. La migrazione
 lascia sospesi gli accessi precedenti.
 
+Una scrittura dei permessi interrotta, per esempio da un processo ucciso,
+lascia accanto al registro un file journal. Quella scrittura non viene
+mai portata a termine: al `preflight` successivo è SQLite ad annullarla.
+È l’unico caso in cui il controllo scrive nell’archivio. Ogni altra
+situazione incerta continua a bloccare l’apertura. Eseguire `preflight`
+prima di copiare i file per un backup.
+
 Il processo fidato conserva Engine, Cell e grants per il proprietario.
 Le letture di queste API restano amministrative, anche usando cell con
 un attore di scrittura. Il processo autentica la sessione e costruisce

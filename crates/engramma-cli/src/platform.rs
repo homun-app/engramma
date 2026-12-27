@@ -2,16 +2,78 @@
 
 //! v0.7.2: where the binary runs, when it matters — inside WSL, whose
 //! browser is Windows's, and on a Windows drive (`/mnt/c`), where the file
-//! locks the memory leans on are not reliable. Engramma does not build on
-//! Windows: under WSL it is the Linux binary. Every choice is a pure
-//! function of what was read, so the proofs need no WSL; the reading is
-//! the thin part around them.
+//! locks the memory leans on are not reliable. Under WSL it is the Linux
+//! binary. Every choice is a pure function of what was read, so the proofs
+//! need no WSL; the reading is the thin part around them.
+//!
+//! The home of the person is read in one place, [`home_dir`]: each system
+//! names it with its own variable, and the Windows binary does not follow
+//! the one Git Bash leaves behind.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 
 /// The page that says how Engramma runs on Windows.
 pub const WINDOWS_DOC: &str = "docs/windows.md";
+
+/// The home of the person — where the clients, the services and the memory
+/// hang from — as this system names it; `None` when it names none.
+///
+/// Unix: `$HOME`, when it is set and not empty, as the shell hands it.
+/// Windows: `%USERPROFILE%`, when it is set, not empty and absolute. `$HOME`
+/// is not read there: Git Bash and the like set it to a path of their own
+/// (`/c/Users/…`), which a Windows program takes for a folder of the
+/// current drive.
+pub fn home_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        windows_home(std::env::var_os("USERPROFILE").as_deref(), |home| {
+            home.is_absolute()
+        })
+    } else {
+        unix_home(std::env::var_os("HOME").as_deref())
+    }
+}
+
+/// The Unix rule: `$HOME`, when it is set and not empty.
+fn unix_home(home: Option<&OsStr>) -> Option<PathBuf> {
+    home.filter(|home| !home.is_empty()).map(PathBuf::from)
+}
+
+/// The Windows rule: `%USERPROFILE%` under the same "set and not empty",
+/// and absolute — a relative one would spread the memory over whatever
+/// folder the command runs in. Whether it is is the system's own answer,
+/// handed in, so the rule can be proven on any machine.
+fn windows_home(profile: Option<&OsStr>, absolute: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    unix_home(profile).filter(|home| absolute(home))
+}
+
+/// The real path of a file, written as other programs take it. On Windows
+/// `canonicalize` answers in the long form (`\\?\C:\…`), which many programs
+/// a client starts its servers with (`cmd.exe` first) refuse: it is given
+/// back in the everyday form when that names the very same file. Elsewhere
+/// it is `canonicalize`, unchanged.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    if cfg!(windows) {
+        let same = |plain: &Path| std::fs::canonicalize(plain).is_ok_and(|again| again == real);
+        if let Some(plain) = real.to_str().and_then(everyday).filter(|plain| same(plain)) {
+            return Ok(plain);
+        }
+    }
+    Ok(real)
+}
+
+/// The everyday form of a long Windows path: of a drive, or of a share.
+fn everyday(long: &str) -> Option<PathBuf> {
+    let rest = long.strip_prefix(r"\\?\")?;
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(PathBuf::from(format!(r"\\{share}")));
+    }
+    let bytes = rest.as_bytes();
+    (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == br":\")
+        .then(|| PathBuf::from(rest))
+}
 
 /// Inside WSL: the distribution, when WSL names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,5 +307,60 @@ none /mnt/c/memories/claudio/linux\\040disk ext4 rw 0 0
         assert_eq!(unescape("/mnt/a\\040b\\011c"), "/mnt/a b\tc");
         assert_eq!(unescape("/plain"), "/plain");
         assert_eq!(unescape("/odd\\9"), "/odd\\9");
+    }
+
+    #[test]
+    fn a_long_windows_path_has_an_everyday_form() {
+        let plain = |long: &str| everyday(long).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(
+            plain(r"\\?\C:\Users\you\engramma.exe").as_deref(),
+            Some(r"C:\Users\you\engramma.exe")
+        );
+        assert_eq!(
+            plain(r"\\?\UNC\nas\tools\engramma.exe").as_deref(),
+            Some(r"\\nas\tools\engramma.exe")
+        );
+        assert_eq!(plain(r"\\?\Volume{b75e2c83}\engramma.exe"), None);
+        assert_eq!(plain(r"C:\Users\you"), None, "already everyday");
+        assert_eq!(plain("/usr/local/bin/engramma"), None);
+    }
+
+    // The home is a pure function of what the environment holds: nothing
+    // here reads or sets a variable of the process.
+
+    #[test]
+    fn on_unix_the_home_is_home_set_and_not_empty() {
+        let home = |value: &str| unix_home(Some(OsStr::new(value)));
+        assert_eq!(home("/home/you"), Some(PathBuf::from("/home/you")));
+        // as the shell hands it: neither resolved nor required to be absolute
+        assert_eq!(home("elsewhere/you"), Some(PathBuf::from("elsewhere/you")));
+        assert_eq!(home(""), None, "set and empty names no home");
+        assert_eq!(unix_home(None), None, "unset names no home");
+    }
+
+    #[test]
+    fn on_windows_the_home_is_the_profile_absolute_or_nothing() {
+        // A stand-in for the system's own answer, on a machine that is not
+        // Windows: absolute is from the root of a drive, or of a share.
+        let windows = |path: &Path| {
+            let text = path.as_os_str().to_string_lossy();
+            let bytes = text.as_bytes();
+            (bytes.len() >= 3 && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/'))
+                || text.starts_with(r"\\")
+        };
+        let profile = |value: &str| windows_home(Some(OsStr::new(value)), windows);
+        assert_eq!(
+            profile(r"C:\Users\you"),
+            Some(PathBuf::from(r"C:\Users\you"))
+        );
+        assert_eq!(profile(r"\\nas\you"), Some(PathBuf::from(r"\\nas\you")));
+        assert_eq!(profile(r".\you"), None, "relative: no home");
+        assert_eq!(
+            profile("/c/Users/you"),
+            None,
+            "the path Git Bash writes is absolute nowhere on Windows"
+        );
+        assert_eq!(profile(""), None, "set and empty names no home");
+        assert_eq!(windows_home(None, windows), None, "unset names no home");
     }
 }

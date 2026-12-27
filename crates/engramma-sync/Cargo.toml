@@ -32,10 +32,10 @@ ulid.workspace = true
 blake3.workspace = true
 rusqlite.workspace = true
 
-# v0.6.2 (S1): the exclusive root lock (`<root>/sync.lock`) is flock, via
-# libc — already in the lock (iroh, tokio): no new crate.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+# v0.8.0-beta.8: the exclusive root lock (`<root>/sync.lock`) is
+# `std::fs::File::try_lock` on every system — a flock on Unix, `LockFileEx`
+# on Windows — so the `libc` it took on Unix (already in the lock: iroh,
+# tokio) is gone. No crate enters or leaves the lock.
 
 [dev-dependencies]
 # a local iroh relay server for the tests (offline, loopback only)

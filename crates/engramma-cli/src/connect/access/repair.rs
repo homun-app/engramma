@@ -5,11 +5,7 @@ use super::{CLIENTS, Container, Entry, LaunchSettings, Machine, inspect, saved};
 use crate::{grantscli, output::CliError};
 use engramma_core::GrantRegistry;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{fs, io::Read, path::Path};
 use utoipa::ToSchema;
 
 #[derive(Deserialize, ToSchema)]
@@ -112,37 +108,50 @@ fn read(path: &Path) -> Option<String> {
     (s.len() <= 4194304).then_some(s)
 }
 
+/// The file replaced whole, with a copy beside it: `None` when nothing
+/// was replaced. What makes the replacement safe — one link to the file,
+/// its owner, its mode kept — is read with POSIX calls: on Windows none of
+/// it is, and nothing is replaced, before any file is made.
 fn replace(path: &Path, old: &str, new: &str) -> Option<String> {
-    let dir = path.parent()?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).ok()?;
-    tmp.write_all(new.as_bytes()).ok()?;
-    let original = fs::symlink_metadata(path).ok()?;
-    if !original.is_file() || original.permissions().readonly() {
-        return None;
+    #[cfg(not(unix))]
+    {
+        let _ = (path, old, new);
+        None
     }
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    if original.nlink() != 1 || original.uid() != tmp.as_file().metadata().ok()?.uid() {
-        return None;
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = path.parent()?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir).ok()?;
+        tmp.write_all(new.as_bytes()).ok()?;
+        let original = fs::symlink_metadata(path).ok()?;
+        if !original.is_file() || original.permissions().readonly() {
+            return None;
+        }
+        if original.nlink() != 1 || original.uid() != tmp.as_file().metadata().ok()?.uid() {
+            return None;
+        }
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(original.mode() & 0o777))
+            .ok()?;
+        tmp.as_file().sync_all().ok()?;
+        let mut backup = tempfile::Builder::new()
+            .prefix("engramma-")
+            .suffix(".bak")
+            .tempfile_in(dir)
+            .ok()?;
+        backup.write_all(old.as_bytes()).ok()?;
+        backup.as_file().sync_all().ok()?;
+        let name = backup.path().file_name()?.to_str()?.to_owned();
+        if read(path)?.as_str() != old {
+            return None;
+        }
+        backup.keep().ok()?;
+        tmp.persist(path).ok()?;
+        super::super::jsonfile::sync_dir(dir);
+        Some(name)
     }
-    tmp.as_file()
-        .set_permissions(fs::Permissions::from_mode(original.mode() & 0o777))
-        .ok()?;
-    tmp.as_file().sync_all().ok()?;
-    let mut backup = tempfile::Builder::new()
-        .prefix("engramma-")
-        .suffix(".bak")
-        .tempfile_in(dir)
-        .ok()?;
-    backup.write_all(old.as_bytes()).ok()?;
-    backup.as_file().sync_all().ok()?;
-    let name = backup.path().file_name()?.to_str()?.to_owned();
-    if read(path)?.as_str() != old {
-        return None;
-    }
-    backup.keep().ok()?;
-    tmp.persist(path).ok()?;
-    super::super::jsonfile::sync_dir(dir);
-    Some(name)
 }
 
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

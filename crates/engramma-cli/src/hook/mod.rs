@@ -252,20 +252,19 @@ fn user_prompt_submit(input: Result<&Input, &str>) -> (Option<String>, Vec<Strin
     }
 }
 
-/// The cells of `--cells`, the `default` one when none is named.
+/// The cells of `--cells`, the `default` one without the flag. A list named
+/// empty is one of no cell — an entry of documents alone — and opens nothing.
 fn cells_of(cells: &[String]) -> Vec<String> {
-    let named: Vec<String> = cells
+    if cells.is_empty() {
+        return vec!["default".to_string()];
+    }
+    cells
         .iter()
         .flat_map(|cells| cells.split(','))
         .map(str::trim)
         .filter(|cell| !cell.is_empty())
         .map(str::to_string)
-        .collect();
-    if named.is_empty() {
-        vec!["default".to_string()]
-    } else {
-        named
-    }
+        .collect()
 }
 
 /// The cells the actor may read, opened as the MCP server opens them.
@@ -555,7 +554,9 @@ mod tests {
         let cells =
             |names: &[&str]| cells_of(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
         assert_eq!(cells(&[]), ["default"]);
-        assert_eq!(cells(&[""]), ["default"]);
+        // what `connect` writes when the assistant was given documents alone:
+        // the memory it was not given stays closed
+        assert!(cells(&[""]).is_empty());
         assert_eq!(cells(&["default", "lavoro"]), ["default", "lavoro"]);
         assert_eq!(cells(&["default,lavoro"]), ["default", "lavoro"]);
     }

@@ -336,11 +336,9 @@ pub fn run(cli: &Cli, backup: &Path, apply: bool) -> Result<(), CliError> {
         let stage = tempfile::Builder::new()
             .prefix(".recover-")
             .tempdir_in(&parent)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o700))?;
-        }
+        // the restored memory holds keys: the stage is the owner's alone
+        // before anything is written in it
+        engramma_core::private::tighten_dir(stage.path())?;
         review = restore(&src, prefix, stage.path(), &cells)?;
         if dest.try_exists()? || dest.is_symlink() {
             return Err(CliError::usage("destination already exists"));

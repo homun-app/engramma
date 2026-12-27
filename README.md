@@ -82,16 +82,16 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
   answer accuracy. The method, the split and the other metrics are in
   [`docs/DESIGN.md`](docs/DESIGN.md) § 11 (in Italian); the run is
   `bench/examples/longmemeval.rs`.
-- **700+ tests**, property tests included, and a
+- **1,600+ tests**, property tests included, and a
   [data promise](#the-data-promise) where every line has the test that
   proves it.
 
 ## Status — a developer preview
 
-**[Version `0.8.0-beta.4`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.4) is a public beta.** Test it with a
+**[Version `0.8.0-beta.8`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.8) is a public beta.** Test it with a
 separate archive and synthetic data. Keep sync and external connections
 off. Before upgrading a v1 permissions registry, stop clients, services,
-automatic restarts and sync. After installing beta.4, run `engramma app`
+automatic restarts and sync. After installing, run `engramma app`
 in a terminal for the [guided offline upgrade](docs/mcp.md). Confirming
 permanently retires v1 after backup verification. The new memory opens
 at the same path with assistant access suspended. Review permissions
@@ -128,7 +128,7 @@ that downloads the versioned release installer, runs it, then starts
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.8/engramma-cli-installer.sh | sh
 engramma setup
 ```
 
@@ -141,7 +141,7 @@ require separate permissions. See [local access](docs/mcp.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.4/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.8/engramma-cli-installer.sh | sh
 ```
 
 This command installs **only** the `engramma` binary; run `engramma setup`
@@ -161,17 +161,22 @@ retrieve the ticket on first launch.
 See [verification instructions](docs/macos-release.md) before installing.
 Both Linux archives carry GitHub build attestations.
 
+### Windows
+
+A PowerShell installer, from 0.8.0-beta.8: see
+[docs/windows.md](docs/windows.md).
+
 ### Updates
 
 When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.8.1 is out (you have 0.8.0-beta.4) — run: engramma self update
+engramma 0.8.1 is out (you have 0.8.0-beta.8) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
-place; `engramma self update --check` only says whether there is one. The
+place (on Windows it takes the archive itself, and compares its sha256); `engramma self update --check` only says whether there is one. The
 check is one request a day to GitHub, and it can be turned off — see
 [what Engramma sends over the network](#what-engramma-sends-over-the-network).
 
@@ -192,13 +197,13 @@ say so: then it shows what would go, offers an export to
 
 **`engramma app` opens the app** — the interface of your memory, inside
 the binary: nothing to install, nothing downloaded, and it speaks only to
-the local API. Ten sections to see what the memory knows and to decide
-what it proposed: the Home with its map, the Search, the Queue, the
-Notes, the Decisions, the Assistants, the Grants, the Devices, the
-Settings and the Updates — in English and in Italian, light and dark.
-What it does not do yet — connecting an assistant, downloading the
-model, the cells — is done from the terminal: the first two with the
-command the page shows. How to open it and what it answers:
+the local API. It opens on the search: results are numbered, linked in a
+graph, and open on the saved passage or the whole document. From there you
+save a note, add documents, decide what the assistants proposed, connect
+an assistant and set what it may do, for a day, a week or until you revoke
+it. Under Management are the assistants, the cells, the search model
+(download and indexing) and the preferences. In English and in Italian,
+light and dark. How to open it and what it answers:
 [`docs/serve.md`](docs/serve.md#the-app). How it is built and how to work
 on it: [`app/README.md`](app/README.md).
 
@@ -227,7 +232,7 @@ cargo build --release --locked -p engramma-cli
 | Linux x86_64 (glibc) | **shipped** — test suite in CI; exercised in Docker |
 | macOS Intel | not shipped — its CI job is exploratory (non-blocking) |
 | Windows (WSL2) | **runs the Linux binary inside WSL2** — smoke test in CI inside WSL (weekly, non-blocking); the app and the assistants tried by hand; see [docs/windows.md](docs/windows.md) |
-| Windows (native) | not shipped — the engine does not compile there yet (Unix-only APIs in the sync and MCP layers) |
+| Windows (x86_64) | prebuilt binary, from 0.8.0-beta.8 — new, and not signed yet; see [docs/windows.md](docs/windows.md) |
 
 The Linux binaries need **glibc ≥ 2.35** (Ubuntu 22.04+, Debian 12+,
 Fedora 36+). RHEL 9 and its rebuilds ship 2.34: build from source there.
@@ -478,7 +483,7 @@ once; `engramma embed` talks to the Ollama or OpenAI-compatible endpoint you
 configured, if you did; `engramma sync` talks to your devices — and, to find
 them, to n0's public relays unless you set your own (`--relay`) or none
 (`--no-relay`); `engramma self update` downloads the release installer from
-GitHub.
+GitHub (on Windows, the archive and its sha256).
 
 ## The data promise
 
@@ -521,6 +526,8 @@ The details, the limits, and the test behind each line:
 - `crates/engramma-vault` — the two-way Markdown view (`engramma vault`)
 - `crates/engramma-node` — the Node.js (N-API) binding, for in-process hosts
 - `crates/engramma-cli` — the `engramma` binary
+- `crates/engramma-background` — what keeps it running in the background on
+  Windows, without a window
 - `crates/engramma-mcp` — the MCP server
 - `crates/engramma-sync` — the end-to-end encrypted sync
 - `app/` — the interface of the app (Svelte 5, Vite, TypeScript), baked
@@ -547,4 +554,4 @@ Apache-2.0 (see [`LICENSE`](LICENSE)).
 ---
 
 *Not in this release, on purpose: a Homebrew tap, crates.io
-publishing, Windows and macOS Intel builds.*
+publishing, macOS Intel builds.*

@@ -59,6 +59,7 @@ fn run_installed(m: &Machine, copied: &Path, args: &[&str]) -> std::process::Out
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("COPILOT_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
         .env_remove("ENGRAMMA_MODEL_DIR")
         .env("ENGRAMMA_WINDOWS_PROFILE", "")
         .env_remove("ENGRAMMA_WINDOWS_APPDATA")

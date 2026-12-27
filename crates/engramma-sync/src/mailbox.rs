@@ -46,7 +46,7 @@ impl MailboxStore {
     /// # Errors
     /// [`Error::Db`] on SQL failure.
     pub fn open(root: &std::path::Path) -> Result<Self> {
-        std::fs::create_dir_all(root)?;
+        engramma_core::private::prepare_root(root)?;
         let conn = Connection::open(root.join("mailbox.db"))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS envelopes (

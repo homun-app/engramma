@@ -23,6 +23,7 @@ pub mod grants;
 pub mod http;
 pub mod local;
 pub mod oauth;
+mod question;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -141,7 +142,8 @@ const MRTR_CAP: usize = 1000;
 /// v0.5.3 (P3.3): record a pending round, expiring the stale ones and
 /// keeping the map bounded.
 fn mrtr_insert(map: &mut HashMap<String, MrtrPending>, state: String, pending: MrtrPending) {
-    map.retain(|_, p| p.born.elapsed() < MRTR_TTL);
+    // the new round is born now
+    map.retain(|_, p| pending.born.duration_since(p.born) < MRTR_TTL);
     if map.len() >= MRTR_CAP {
         let mut by_birth: Vec<(std::time::Instant, String)> =
             map.iter().map(|(k, p)| (p.born, k.clone())).collect();
@@ -161,10 +163,11 @@ fn mrtr_take(
     map: &mut HashMap<String, MrtrPending>,
     state: &str,
     grant: Option<&str>,
+    now: std::time::Instant,
 ) -> Option<MrtrPending> {
     let owned = map
         .get(state)
-        .is_some_and(|p| p.grant.as_deref() == grant && p.born.elapsed() < MRTR_TTL);
+        .is_some_and(|p| p.grant.as_deref() == grant && now.duration_since(p.born) < MRTR_TTL);
     if owned { map.remove(state) } else { None }
 }
 
@@ -494,19 +497,18 @@ impl MemoryServer {
         }
     }
 
-    /// The semantic context for `cell`, when its ready model matches the
-    /// configured embedder.
-    fn semantic_for(&self, cell: &Cell) -> Option<Semantic> {
-        let embedder = self.embedder.as_ref()?;
-        let ready = cell
-            .models()
-            .ok()?
-            .into_iter()
-            .find(|m| m.state == ModelState::Ready)?;
-        if ready.model != embedder.model_id() {
-            return None;
-        }
-        Some(Semantic::new(Arc::clone(embedder)))
+    /// Whether the ready model of `cell` is the one of the configured
+    /// embedder: only then the two speak of the same vectors.
+    fn model_ready(&self, cell: &Cell) -> bool {
+        let Some(embedder) = self.embedder.as_ref() else {
+            return false;
+        };
+        cell.models().is_ok_and(|models| {
+            models
+                .iter()
+                .find(|m| m.state == ModelState::Ready)
+                .is_some_and(|m| m.model == embedder.model_id())
+        })
     }
 
     fn names(&self) -> Vec<String> {
@@ -1700,10 +1702,6 @@ impl MemoryServer {
         } else {
             self.search_cells(&p.cell, grant.as_ref())?
         };
-        // The newly supported stdio case used to reject the request before
-        // embedding. Never start sending these queries to a configured endpoint.
-        let text_only =
-            !self.http && p.cell.is_none() && self.partition_visible(&cell_names).0.len() > 1;
         let limit = p.limit.unwrap_or(10);
         let mut q = Query::text(&query).k(limit);
         if let Some(h) = p.graph_hops {
@@ -1715,27 +1713,50 @@ impl MemoryServer {
             q.filters.as_of = Some(v.start());
         }
 
-        // One search per cell, then merge and keep `limit`.
-        let mut any_hybrid = false;
-        let mut states = HashMap::new();
-        let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        // One search per cell, then merge and keep `limit`. The question is
+        // turned into a vector once for all of them, by an embedder that is
+        // in this process or on the loopback address the person approved for
+        // the questions of every cell (`engramma_embed::config`).
+        let question = self
+            .embedder
+            .as_ref()
+            .map(|e| Arc::new(question::Question::new(Arc::clone(e))));
         let tickets = self.claim_reads(&cell_names)?;
-        for cell_name in &cell_names {
-            let cell = self.cell(cell_name)?;
+        let mut any_hybrid = false;
+        let mut words_alone = false;
+        let mut found: Vec<Vec<Hit>> = Vec::new();
+        while found.len() < cell_names.len() {
+            let cell = self.cell(&cell_names[found.len()])?;
             if p.graph_hops.is_none() {
                 q.graph_hops = u8::from(cell.kind().map_err(err)? == CellKind::Memory);
             }
-            let hits = match if text_only {
-                None
-            } else {
-                self.semantic_for(cell)
-            } {
-                Some(sem) => {
-                    any_hybrid = true;
-                    cell.search_semantic(&q, &sem).map_err(err)?.hits
-                }
-                None => cell.search(&q).map_err(err)?,
+            let Some(asked) = question
+                .as_ref()
+                .filter(|_| !words_alone && self.model_ready(cell))
+            else {
+                found.push(cell.search(&q).map_err(err)?);
+                continue;
             };
+            match cell.search_semantic(&q, &Semantic::new(asked.clone())) {
+                Ok(outcome) => {
+                    any_hybrid = true;
+                    found.push(outcome.hits);
+                }
+                // The embedder does not answer: the words still do. For every
+                // cell, those that had this question's vector already too, so
+                // the answer does not depend on their order.
+                Err(_) if asked.failed() => {
+                    words_alone = true;
+                    any_hybrid = false;
+                    found.clear();
+                }
+                Err(e) => return Err(err(e)),
+            }
+        }
+        let mut states = HashMap::new();
+        let mut merged: Vec<(String, Hit, Option<PassageCite>)> = Vec::new();
+        for (cell_name, hits) in cell_names.iter().zip(found) {
+            let cell = self.cell(cell_name)?;
             if hits
                 .iter()
                 .any(|h| matches!(h.note.note_type, NoteType::Passage | NoteType::Document))
@@ -1752,6 +1773,10 @@ impl MemoryServer {
         }
         // One embedder serves every cell here, so their cosines compare.
         engramma_core::search::merge_cells(&mut merged, limit);
+        // The embedder may have taken its time: the key may be another by now.
+        if !self.accepts_grant(grant.as_ref()) {
+            return Err(no_grant_error());
+        }
         let visible = self.still_readable(grant.as_ref(), &tickets);
         // A dropped cell could otherwise affect truncation, mode and order.
         if cell_names.iter().any(|name| !visible.contains(name)) {
@@ -2508,7 +2533,12 @@ impl MemoryServer {
                 .mrtr
                 .lock()
                 .map_err(|_| McpError::internal_error("mrtr state poisoned".to_string(), None))?;
-            mrtr_take(&mut rounds, state, grant.map(|g| g.id.as_str()))
+            mrtr_take(
+                &mut rounds,
+                state,
+                grant.map(|g| g.id.as_str()),
+                std::time::Instant::now(),
+            )
         };
         let Some(pending) = pending else {
             return Err(McpError::invalid_request(
@@ -3425,28 +3455,27 @@ mod mrtr_tests {
     /// state dies with its ten minutes.
     #[test]
     fn an_expired_request_state_answers_like_an_unknown_one() {
+        // the clock goes forward from here: before it there may be nothing,
+        // on Windows it starts with the computer
+        let born = std::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
         let mut m: HashMap<String, MrtrPending> = HashMap::new();
-        mrtr_insert(
-            &mut m,
-            "s-fresco".into(),
-            pending(Some("g1"), std::time::Instant::now()),
-        );
-        let old = std::time::Instant::now() - MRTR_TTL - std::time::Duration::from_secs(1);
-        mrtr_insert(&mut m, "s-vecchio".into(), pending(Some("g1"), old));
-        assert!(mrtr_take(&mut m, "s-fresco", Some("g1")).is_some());
+        mrtr_insert(&mut m, "s-uno".into(), pending(Some("g1"), born));
+        mrtr_insert(&mut m, "s-due".into(), pending(Some("g1"), born));
+        let last = born + MRTR_TTL - second;
+        assert!(mrtr_take(&mut m, "s-uno", Some("g1"), last).is_some());
+        let late = born + MRTR_TTL;
         assert!(
-            mrtr_take(&mut m, "s-vecchio", Some("g1")).is_none(),
+            mrtr_take(&mut m, "s-due", Some("g1"), late).is_none(),
             "expired: unknown"
         );
-        assert!(mrtr_take(&mut m, "s-mai-esistito", Some("g1")).is_none());
-        // and the owner rule stays: another grant finds nothing
-        mrtr_insert(
-            &mut m,
-            "s-altro".into(),
-            pending(Some("g1"), std::time::Instant::now()),
-        );
-        assert!(mrtr_take(&mut m, "s-altro", Some("g2")).is_none());
-        assert!(mrtr_take(&mut m, "s-altro", Some("g1")).is_some());
+        assert!(mrtr_take(&mut m, "s-mai-esistito", Some("g1"), born).is_none());
+        // a new round sweeps the expired ones; and the owner rule stays:
+        // another grant finds nothing
+        mrtr_insert(&mut m, "s-altro".into(), pending(Some("g1"), late));
+        assert_eq!(m.len(), 1, "the expired round is gone");
+        assert!(mrtr_take(&mut m, "s-altro", Some("g2"), late).is_none());
+        assert!(mrtr_take(&mut m, "s-altro", Some("g1"), late).is_some());
     }
 
     /// v0.5.3 (P3.3): the map is bounded — the oldest rounds leave first.

@@ -903,8 +903,11 @@ mod tests {
             home: Some(PathBuf::from("/h")),
             config: None,
             copilot: None,
+            claude: None,
+            codex: None,
             path: Vec::new(),
             windows: None,
+            native: None,
         }
     }
 

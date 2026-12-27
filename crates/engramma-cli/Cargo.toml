@@ -6,10 +6,27 @@ license.workspace = true
 rust-version.workspace = true
 # v0.6.17 (F2): dist wants the repository URL on the distributed package
 repository.workspace = true
+default-run = "engramma"
 
 [[bin]]
 name = "engramma"
 path = "src/main.rs"
+
+# v0.8.0-beta.8: the program of `crates/engramma-background`, once more, for
+# the release alone. dist puts in one archive the programs of one package, and
+# on Windows the two must arrive together. Every other build makes it from its
+# own package.
+[[bin]]
+name = "engramma-background"
+path = "../engramma-background/src/main.rs"
+required-features = ["dist-background"]
+
+[package.metadata.dist]
+features = ["dist-background"]
+
+[package.metadata.dist.binaries]
+"*" = ["engramma"]
+x86_64-pc-windows-msvc = ["engramma", "engramma-background"]
 
 [dependencies]
 rusqlite.workspace = true
@@ -21,7 +38,7 @@ engramma-core.workspace = true
 engramma-docs.workspace = true
 engramma-sync.workspace = true
 engramma-vault.workspace = true
-engramma-mcp = { path = "../engramma-mcp", version = "0.8.0-beta.7" }
+engramma-mcp = { path = "../engramma-mcp", version = "0.8.0-beta.8" }
 clap.workspace = true
 anyhow.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -110,7 +127,43 @@ tempfile.workspace = true
 mimalloc.workspace = true
 libmimalloc-sys = "0.1.49"
 
+# What the Windows binary asks of the system, through windows-sys (0.61,
+# already in the lock): whether the process `serve.json` names is still
+# running (`OpenProcess`, `WaitForSingleObject`, `CloseHandle`), and how
+# the process the update check leaves behind is started
+# (`CREATE_NEW_PROCESS_GROUP`, `CREATE_NO_WINDOW`); and the job a program it
+# starts is contained in (`CreateJobObjectW` and its kin, the list of the
+# threads to wake it); and a client's file replaced with its access list
+# kept (`ReplaceFileW`); and a file opened by its name inside a folder held
+# open (`NtCreateFile`, what `openat` is on Unix); and the line of the
+# registry that starts Engramma when the person signs in, with the program it
+# names. The features those live under, and nothing more.
+[target.'cfg(windows)'.dependencies]
+# what the CLI and the program Windows starts at sign-in must agree on
+engramma-background = { path = "../engramma-background", version = "0.8.0-beta.8" }
+# `self update` and `self uninstall` there (update/swap.rs): the archive of a
+# release, and a program that goes away while it runs. Both in the lock
+# already, of the documents and of axoupdater.
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+self-replace = "1.5"
+windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
+# the update of Windows, proven on every system
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+# the startup line of Windows is proven on every system
+engramma-background = { path = "../engramma-background", version = "0.8.0-beta.8" }
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode
 # the ticket — the binary variant that trusts it is built by the test
 # itself with the `test-relay` feature (never default)
@@ -130,3 +183,5 @@ test-relay = ["engramma-sync/test-utils"]
 # v0.7.7b (A.5): ONLY test builds enable the `ENGRAMMA_TEST_DOCS_SLEEP_MS`
 # sleep hook in `engramma docs read-child`. Never default, never in release.
 test-docs-sleep = []
+# v0.8.0-beta.8: ONLY dist enables it, see the second [[bin]].
+dist-background = []

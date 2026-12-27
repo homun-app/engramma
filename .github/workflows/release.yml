@@ -48,12 +48,12 @@ on:
       - '**[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
-  # A release plan includes all three targets. Only Linux enters the build matrix.
+  # A release plan includes all four targets. The Mac stays out of the matrix.
   plan:
     runs-on: "ubuntu-22.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
-      linux: ${{ steps.plan.outputs.linux }}
+      runners: ${{ steps.plan.outputs.runners }}
       tag: ${{ !github.event.pull_request && github.ref_name || '' }}
       tag-flag: ${{ !github.event.pull_request && format('--tag={0}', github.ref_name) || '' }}
       publishing: ${{ !github.event.pull_request }}
@@ -91,18 +91,19 @@ jobs:
       - id: plan
         run: |
           dist ${{ (!github.event.pull_request && format('host --steps=create --tag={0}', github.ref_name)) || 'plan' }} --output-format=json > plan-dist-manifest.json
-          # Preserve the three-target manifest for installers. Fail closed if
+          # Preserve the four-target manifest for installers. Fail closed if
           # dist changes the expected target list or runner assignments.
-          linux=$(jq -ce '
+          runners=$(jq -ce '
             .ci.github.artifacts_matrix
             | select((.include | map(.targets) | sort) ==
-                [["aarch64-apple-darwin"], ["aarch64-unknown-linux-gnu"], ["x86_64-unknown-linux-gnu"]])
+                [["aarch64-apple-darwin"], ["aarch64-unknown-linux-gnu"], ["x86_64-pc-windows-msvc"], ["x86_64-unknown-linux-gnu"]])
             | {include: [.include[] | select(.targets != ["aarch64-apple-darwin"])]}
             | select((.include | map([.runner, .targets]) | sort) ==
                 [["ubuntu-22.04", ["x86_64-unknown-linux-gnu"]],
-                 ["ubuntu-22.04-arm", ["aarch64-unknown-linux-gnu"]]])
+                 ["ubuntu-22.04-arm", ["aarch64-unknown-linux-gnu"]],
+                 ["windows-2022", ["x86_64-pc-windows-msvc"]]])
           ' plan-dist-manifest.json)
-          echo "linux=$linux" >> "$GITHUB_OUTPUT"
+          echo "runners=$runners" >> "$GITHUB_OUTPUT"
           echo "dist ran successfully"
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
@@ -132,7 +133,7 @@ jobs:
           path: target/verified-mac/*
           if-no-files-found: error
 
-  # Only the two Linux targets are built by Actions.
+  # The two Linux targets and Windows are built by Actions.
   build-local-artifacts:
     name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
     # Let the initial task tell us to not run (currently very blunt)
@@ -151,7 +152,7 @@ jobs:
       # Typically there will be:
       # - 1 "global" task that builds universal installers
       # - N "local" tasks that build each platform's binaries and platform-specific installers
-      matrix: ${{ fromJson(needs.plan.outputs.linux) }}
+      matrix: ${{ fromJson(needs.plan.outputs.runners) }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container && matrix.container.image || null }}
     env:
@@ -165,6 +166,8 @@ jobs:
       - name: enable windows longpaths
         run: |
           git config --global core.longpaths true
+          # what goes inside the binary is the same on every system
+          git config --global core.autocrlf false
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -187,6 +190,7 @@ jobs:
       - name: "Build the interface of the app (app/dist/)"
         run: "cd app && npm run build"
       - name: "The interface is there (app/dist/index.html)"
+        shell: "bash"
         run: "test -f app/dist/index.html"
       - uses: swatinem/rust-cache@v2
         with:

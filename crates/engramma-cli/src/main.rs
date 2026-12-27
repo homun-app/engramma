@@ -5,12 +5,13 @@
 
 mod alloc;
 mod connect;
+mod contained;
+mod delivery;
 mod docs;
 mod embedding;
 mod folders;
 mod grantscli;
 mod hook;
-#[cfg(unix)]
 mod local_source;
 mod mailboxcli;
 mod output;
@@ -579,7 +580,6 @@ enum Command {
         action: OauthAction,
     },
     /// Manage local document import permissions and inspect origins (owner only)
-    #[cfg(unix)]
     LocalSource {
         #[command(subcommand)]
         action: local_source::Action,
@@ -1125,9 +1125,7 @@ pub(crate) fn default_root() -> PathBuf {
 }
 
 fn home_root() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(|h| Path::new(&h).join(".engramma"))
+    platform::home_dir().map(|home| home.join(".engramma"))
 }
 
 /// Create the data root and the `default` cell — what `engramma init`
@@ -1135,6 +1133,9 @@ fn home_root() -> Option<PathBuf> {
 /// Idempotent: what is there stays. Back comes the root.
 pub(crate) fn init_root(cli: &Cli) -> Result<PathBuf, CliError> {
     let r = root(cli);
+    // the root is the owner's folder before anything is born in it: on
+    // Windows a new file inherits ITS access list
+    engramma_core::private::prepare_root(&r)?;
     std::fs::create_dir_all(cells_dir(&r))?;
     // v0.7.0: the grants registry is born with the root — the first
     // act is the basic concession of «personale libero», which
@@ -1226,6 +1227,25 @@ pub(crate) fn open_cell_armed(path: &std::path::Path) -> Result<Cell, CliError> 
     };
     let key = match engramma_sync::device::DeviceKey::load_or_create(root) {
         Ok(key) => key,
+        // the drive cannot keep the key private: that is said, never got
+        // round by opening the cell without its judge
+        Err(engramma_sync::Error::Io(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
+            return Err(CliError::from(e));
+        }
+        // a root with a registry or a key is ours, and its cells have a
+        // judge: a key that cannot be read is said, not a way past it. What
+        // cannot be looked at counts as there
+        Err(e)
+            if ["grants.db", "device.key"].iter().any(|name| {
+                !matches!(root.join(name).symlink_metadata(),
+                    Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+            }) =>
+        {
+            return Err(CliError::internal(format!(
+                "the device key of {} cannot be used: {e}",
+                root.display()
+            )));
+        }
         // a root without a device key is no root of ours: the cell as it is
         Err(_) => return Cell::open_unjudged(path).map_err(|e| open_cell_error(path, e)),
     };
@@ -2648,7 +2668,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         },
         Command::Oauth { action } => run_oauth(cli, action),
         Command::Vault { action } => run_vault(cli, action),
-        #[cfg(unix)]
         Command::LocalSource { action } => local_source::manage(&root(cli), action),
         Command::Mcp {
             agent_key,
@@ -2724,7 +2743,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             let writable: Vec<String> = write.clone();
             let options = engramma_mcp::LocalOptions {
                 direct: *direct,
-                #[cfg(unix)]
                 folder_lookup: Some(local_source::folder_lookup(root(cli))),
                 ..Default::default()
             };
@@ -2740,10 +2758,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 .map_err(|e| CliError::internal(e.to_string()));
             }
             if let Some(id) = import_source {
-                #[cfg(unix)]
                 return local_source::run(root(cli), id, &names, actor.as_deref(), key);
-                #[cfg(not(unix))]
-                return Err(CliError::usage("local import unsupported"));
             }
             engramma_mcp::run_local(root(cli), &names, &writable, actor.as_deref(), key, options)
                 .map_err(|e| CliError::internal(format!("mcp: {e}")))

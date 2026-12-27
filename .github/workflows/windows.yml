@@ -1,0 +1,187 @@
+# v0.8.0-beta.8: Engramma as a NATIVE Windows binary, while it is being
+# made. It publishes nothing. It
+# runs where a development branch is pushed, so the gate (ci.yml) stays
+# what it is. The rest of the CLI's tests use Unix APIs and do not compile
+# on Windows yet: here only the suites that do.
+
+name: windows
+
+on:
+  push:
+    branches: ["fabio/**"]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  ENGRAMMA_SKIP_MODEL_TESTS: "1"
+  PROPTEST_CASES: "128"
+  # as in ci.yml, and for its reasons
+  PROPTEST_RNG_SEED: "20261124"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  smoke:
+    name: native binary
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # with it, the program that keeps Engramma in the background
+      - run: cargo build -p engramma-cli -p engramma-background --locked
+      # the two checks of the core that read the sources of EVERY crate, the
+      # CLI's too: here, where every push meets them
+      - run: cargo test -p engramma-core --locked --test properties_inventory --test test_folder_names
+      - run: scripts/windows-smoke.sh target/debug/engramma.exe
+      # a limit of its own on each: one that hangs leaves its log
+      - run: scripts/windows-background.sh target/debug/engramma.exe
+        timeout-minutes: 5
+      # the assistants themselves, as npm installs them: their own CLIs write
+      # the entry, and Claude Code starts Engramma from it
+      - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0 @google/gemini-cli@0.74.1 @opencode/cli@2.6.7
+      - run: scripts/windows-clients.sh target/debug/engramma.exe
+      - run: scripts/windows-other-account.sh target/debug/engramma.exe
+        timeout-minutes: 5
+      # the import from a folder: from an assistant, and from the app
+      - run: python scripts/check-local-import.py target/debug/engramma.exe
+        env:
+          PYTHONUTF8: "1"
+      - name: a small FAT32 drive, as a USB stick is
+        shell: pwsh
+        run: |
+          $lines = "create vdisk file=$env:RUNNER_TEMP\stick.vhd maximum=128", "attach vdisk",
+            "create partition primary", "format fs=fat32 quick", "assign letter=V"
+          $lines | Set-Content -Encoding ascii "$env:RUNNER_TEMP\stick.txt"
+          diskpart /s "$env:RUNNER_TEMP\stick.txt"
+          if ((Get-Volume V).FileSystem -ne "FAT32") { throw "no FAT32 drive" }
+      # a program Engramma starts is stopped whole, and has a ceiling; a
+      # folder handed over is that folder, and a file of it that file
+      - run: cargo test -p engramma-cli --locked --test contained --test delivery
+        env:
+          ENGRAMMA_TEST_FAT: 'V:\'
+      # last: it builds the programs again, as a version of before
+      - name: an older version, to update from
+        run: |
+          now=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          mkdir "$RUNNER_TEMP/new" "$RUNNER_TEMP/old"
+          cargo build -p engramma-cli -p engramma-background --locked
+          cp target/debug/engramma.exe target/debug/engramma-background.exe "$RUNNER_TEMP/new"
+          sed -i "s/\"$now\"/\"0.0.1-beta.1\"/" Cargo.toml Cargo.lock crates/engramma-cli/Cargo.toml
+          cargo build -p engramma-cli -p engramma-background --locked
+          cp target/debug/engramma.exe target/debug/engramma-background.exe "$RUNNER_TEMP/old"
+          git checkout Cargo.toml Cargo.lock crates/engramma-cli/Cargo.toml
+      - run: scripts/windows-update.sh "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+        timeout-minutes: 10
+
+  # What a release gives to Windows, made as release.yml makes it, and
+  # installed as a person does.
+  package:
+    name: release package
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: cd app && npm ci && npm run build && test -f dist/index.html
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - shell: pwsh
+        run: irm https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.ps1 | iex
+      - run: dist build --artifacts=all --target=x86_64-pc-windows-msvc --print=linkage
+      - run: scripts/windows-installer.sh target/distrib
+        timeout-minutes: 10
+
+  # The three long property suites of the core apart, so an answer on the
+  # rest does not wait for them.
+  #
+  # A part that passed is not run again on the same libraries: it leaves a
+  # mark whose name is made of what it reads — the core for the long ones,
+  # every crate but the CLI for the rest, and the golden files, the lock,
+  # this workflow — and of the week, so each part
+  # runs at least once in a week of work. The mark is of the CONTENT, not of
+  # what the last push changed: a run that was cancelled or failed leaves
+  # none. Run by hand, or run again whole, everything runs: do that before a
+  # release.
+  tests:
+    name: library tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: rest
+          - part: convergence
+          - part: grants_props
+          - part: props
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: mark
+        env:
+# the core leans on no other crate of ours
+          CORE: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/windows.yml', 'spec/**', 'tests/**', 'crates/engramma-core/**') }}
+          LIBRARIES: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.github/workflows/windows.yml', 'spec/**', 'tests/**', 'crates/**', '!crates/engramma-cli/**') }}
+        run: |
+          reads=$CORE
+          [ "${{ matrix.part }}" != rest ] || reads=$LIBRARIES
+          [ -n "$reads" ] || { echo "nothing was hashed" >&2; exit 1; }
+          echo "key=windows-passed-${{ matrix.part }}-$(date -u +%G-%V)-$reads" >>"$GITHUB_OUTPUT"
+          mkdir -p .passed && date -u >.passed/at
+      - id: passed
+        if: github.event_name == 'push' && github.run_attempt == '1'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .passed
+          key: ${{ steps.mark.outputs.key }}
+          lookup-only: true
+      - if: steps.passed.outputs.cache-hit == 'true'
+        run: echo "::notice::${{ matrix.part }} already passed this week on these same libraries, not run again"
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+        if: steps.passed.outputs.cache-hit != 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.passed.outputs.cache-hit != 'true'
+      - name: the long suite
+        if: steps.passed.outputs.cache-hit != 'true' && matrix.part != 'rest'
+        run: cargo test -p engramma-core --locked --test ${{ matrix.part }}
+      - name: every other suite
+        if: steps.passed.outputs.cache-hit != 'true' && matrix.part == 'rest'
+        run: |
+          suites=()
+          for file in crates/engramma-core/tests/*.rs; do
+            name=$(basename "$file" .rs)
+            case "$name" in convergence | grants_props | props) ;; *) suites+=(--test "$name") ;; esac
+          done
+          code=0
+          cargo test -p engramma-core --locked --no-fail-fast --lib "${suites[@]}" || code=1
+          cargo test -p engramma-embed -p engramma-mcp -p engramma-sync --locked --no-fail-fast || code=1
+          exit $code
+      - name: the mark of a part that passed
+        if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .passed
+          key: ${{ steps.mark.outputs.key }}

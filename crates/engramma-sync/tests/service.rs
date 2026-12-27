@@ -576,37 +576,180 @@ fn every_textual_form_of_a_ticket_normalizes() {
 /// v0.6.3 (C5.2): who finds the root lock busy writes NOTHING — the pid
 /// in `sync.lock` stays the holder's — and who TAKES it truncates what an
 /// earlier holder left before writing its own.
+///
+/// The pid is read and staged by hand on Unix alone: there the lock is a
+/// flock, advisory, and the file stays readable while it is held. On
+/// Windows the lock is mandatory — nobody reads the file while it is
+/// held — so only what does not touch its bytes is proven there: the
+/// second taker is `Busy`, and the lock is free again once released.
 #[test]
 fn the_second_lock_taker_leaves_the_holders_pid_alone() {
     use engramma_sync::service::try_lock_root;
 
     let dir = common::test_dir();
     let holder = try_lock_root(dir.path()).unwrap(/* t */);
-    // the holder's pid is in the file (here: staged by hand, so the test
+    // the holder's pid is in the file (on Unix, staged by hand, so the test
     // does not read its own pid back)
+    #[cfg(unix)]
     std::fs::write(dir.path().join("sync.lock"), "424242\n").unwrap(/* t */);
     assert!(
         matches!(try_lock_root(dir.path()), Err(ServiceError::Busy)),
         "the second taker finds it busy"
     );
-    let content = std::fs::read_to_string(dir.path().join("sync.lock")).unwrap(/* t */);
-    assert_eq!(
-        content.trim(),
-        "424242",
-        "who finds the lock busy writes nothing: {content:?}"
-    );
+    #[cfg(unix)]
+    {
+        let content = std::fs::read_to_string(dir.path().join("sync.lock")).unwrap(/* t */);
+        assert_eq!(
+            content.trim(),
+            "424242",
+            "who finds the lock busy writes nothing: {content:?}"
+        );
+    }
     drop(holder);
     // and the next winner TRUNCATES: no leftovers of a shorter pid after
     // a longer one
     std::fs::write(dir.path().join("sync.lock"), "999999999999\n").unwrap(/* t */);
     let winner = try_lock_root(dir.path()).unwrap(/* t */);
+    // released before it is read: on Windows the file cannot be read while
+    // it is held
+    drop(winner);
     let content = std::fs::read_to_string(dir.path().join("sync.lock")).unwrap(/* t */);
     assert_eq!(
         content.trim(),
         format!("{}", std::process::id()),
         "the winner writes its own pid, and only that"
     );
-    drop(winner);
+}
+
+// ---------------------------------------------------------------------------
+// The same lock, BETWEEN PROCESSES: the other taker is a child of this test
+// binary, as `grants_journal.rs` does it — the child runs one helper test
+// alone, told by the environment what to take.
+// ---------------------------------------------------------------------------
+
+/// Set only for the child `a_lock_taker` runs: the root whose lock it
+/// tries. Without it the helper does nothing.
+const TAKER_ROOT: &str = "ENGRAMMA_SERVICE_TEST_LOCK_ROOT";
+
+/// With [`TAKER_ROOT`]: the helper keeps the lock it took until it is
+/// killed — or, an orphan, until [`TAKER_PATIENCE`] has passed.
+const TAKER_HOLD: &str = "ENGRAMMA_SERVICE_TEST_LOCK_HOLD";
+const TAKER_PATIENCE: Duration = Duration::from_secs(120);
+
+/// What the helper says before its word.
+const TAKER_SAID: &str = "LOCK TAKER ";
+
+/// The helper, in the child: it tries the lock of [`TAKER_ROOT`] and says
+/// on the harness's line how that went — `taken`, `busy` or `error: …`.
+#[test]
+fn a_lock_taker() {
+    use engramma_sync::service::try_lock_root;
+
+    let Some(root) = std::env::var_os(TAKER_ROOT) else {
+        return;
+    };
+    let word = match try_lock_root(std::path::Path::new(&root)) {
+        Ok(_guard) => {
+            println!("{TAKER_SAID}taken");
+            if std::env::var_os(TAKER_HOLD).is_some() {
+                std::thread::sleep(TAKER_PATIENCE);
+            }
+            return;
+        }
+        Err(ServiceError::Busy) => "busy".to_string(),
+        Err(e) => format!("error: {e}"),
+    };
+    println!("{TAKER_SAID}{word}");
+}
+
+/// `a_lock_taker` in another process, on `root`; with `hold` it keeps the
+/// lock there until it is killed. Back come the child — ended, unless it
+/// holds — and its word: empty when it said nothing, and the caller fails
+/// on that, so a case cannot pass without an answer.
+fn lock_taker(root: &std::path::Path, hold: bool) -> (std::process::Child, String) {
+    use std::io::BufRead as _;
+
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap(/* t */));
+    command
+        .args(["--exact", "a_lock_taker", "--nocapture"])
+        .env(TAKER_ROOT, root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    if hold {
+        command.env(TAKER_HOLD, "1");
+    }
+    let mut child = command.spawn().unwrap(/* t */);
+    let out = child.stdout.take().expect(/* piped */ "stdout");
+    let mut lines = std::io::BufReader::new(out).lines();
+    let mut said = String::new();
+    loop {
+        match lines.next() {
+            // the harness's line carries the word: after it the holder is
+            // left alone, the other is read to its end
+            Some(Ok(line)) if said.is_empty() => {
+                if let Some(word) = line.split(TAKER_SAID).nth(1) {
+                    said = word.trim().to_string();
+                    if hold {
+                        break;
+                    }
+                }
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    (child, said)
+}
+
+/// The parent holds the lock: a child that tries it is answered `Busy` —
+/// the lock is the system's, not this process's.
+#[test]
+fn a_child_process_is_refused_the_lock_the_parent_holds() {
+    use engramma_sync::service::try_lock_root;
+
+    // the child runs the helper alone, never this case again
+    if std::env::var_os(TAKER_ROOT).is_some() {
+        return;
+    }
+    bounded("lock_refused", 60, || {
+        let dir = common::test_dir();
+        let _holder = try_lock_root(dir.path()).unwrap(/* t */);
+        let (mut child, said) = lock_taker(dir.path(), false);
+        child.wait().unwrap(/* t */);
+        assert_eq!(
+            said, "busy",
+            "what the child said of the lock the parent holds"
+        );
+    });
+}
+
+/// A child holds the lock and is killed: the lock goes with it — the
+/// system takes it back, nobody has to release it — and the parent takes
+/// it.
+#[test]
+fn a_killed_holder_leaves_the_lock_free() {
+    use engramma_sync::service::try_lock_root;
+
+    // the child runs the helper alone, never this case again
+    if std::env::var_os(TAKER_ROOT).is_some() {
+        return;
+    }
+    bounded("lock_killed", 60, || {
+        let dir = common::test_dir();
+        let (mut child, said) = lock_taker(dir.path(), true);
+        assert_eq!(said, "taken", "the child never took the lock: {said:?}");
+        assert!(
+            matches!(try_lock_root(dir.path()), Err(ServiceError::Busy)),
+            "the lock is the child's while it lives"
+        );
+        child.kill().unwrap(/* t */);
+        child.wait().unwrap(/* t */);
+        drop(
+            try_lock_root(dir.path())
+                .expect(/* free */ "a killed holder leaves the lock free"),
+        );
+    });
 }
 
 /// v0.6.8 (H5): the service closes ITSELF when the last handle goes.

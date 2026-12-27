@@ -6,6 +6,75 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.8] - 2026-12-27
+
+### Added
+
+- Engramma for Windows x86_64 in the release: an archive with its two
+  programs and a PowerShell installer. They are not signed yet. See
+  [docs/windows.md](docs/windows.md).
+- The native Windows build imports documents from an
+  authorised folder: from an assistant (`local-source`, `memory_import`)
+  and from the app. The permission is on that folder, not on its path. A
+  link, a junction, a hidden file, a file with a second name and a file
+  another program is writing are not taken.
+- On Windows Engramma can stay on in the background: `engramma service
+  install` starts it at every sign-in, with no administrator and no black
+  window, and starts it again if it falls. `service status` says how it is,
+  also when it was turned off in Windows's own settings, and `service
+  uninstall` and `self uninstall` take it away.
+- Over stdio a `memory_search` without `cell` over several memories finds
+  by meaning too, as it did with one: until now it compared words alone.
+  When the embedder does not answer, the search goes on by words and says
+  so in `mode`.
+- On Windows `self update` changes both programs, and puts the old ones
+  back if one cannot be changed: the archive
+  is downloaded, its sha256 compared and the new program started once
+  before anything is touched, and the assistants may stay connected. `self
+  uninstall` takes both programs away, and does not begin to delete a
+  memory another program is using.
+
+### Fixed
+
+- `self uninstall` said the binary was removed also when it could not be: it
+  now says why it stays, and keeps the install receipt.
+- A real failure of the sync lock file, such as a lock the filesystem
+  refuses, is no longer reported as `SYNC_BUSY`: only a lock held by
+  another service on the same root is "busy".
+- An interrupted permission write, for example a process killed while
+  saving grants, no longer leaves `preflight` and `Engine.open` answering
+  `ARCHIVE_BLOCKED` for good: SQLite undoes that write during preflight.
+  Anything else uncertain still stops the archive.
+- `device.key` and `oauth.db` are private to their owner from the first
+  byte on macOS and Linux, and `oauth.db` is tightened at every open as
+  `grants.db` is: until now both were created with the usual permissions
+  and tightened right after, and an `oauth.db` left loose stayed so.
+  `devices.db`, which holds the keys of the shared cells, had the usual
+  permissions and is now tightened at every open as well.
+- `connect` no longer waits for ever when a client's command ends and
+  leaves something running that holds its output open. The document reader
+  and the page recognition stop what their program left behind.
+- `connect` gives new rights only for an entry it could read back. The
+  comments of OpenCode's configuration are read past, so its entry is
+  proven too; when the proof fails, the line gives the command to run.
+- Reconnecting with fewer cells takes the rights on the others away also
+  when the root is written as a relative path or reached through a link.
+- `disconnect` says an entry is gone only when its file says so, and finds
+  the entry and the hooks of a client already removed from the computer.
+  `self uninstall` names the assistants it could not disconnect.
+- `connect` follows `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, as Claude Code
+  and Codex do.
+- When a client's command removes the old entry and then fails to add the
+  new one, the old entry is put back.
+- A Claude Code hook left under another matcher is written again.
+
+### Known limits
+
+- On Windows the text of scanned PDFs and pictures is not recognised yet:
+  see [docs/windows.md](docs/windows.md).
+
+sync-rules: 14
+
 ## [0.8.0-beta.7] - 2026-12-25
 
 ### Local app

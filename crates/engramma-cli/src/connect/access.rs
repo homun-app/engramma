@@ -408,9 +408,9 @@ fn availability(
     }
     if read
         && !memory
-        && let Some(id) = &s.source
+        && let Some(source) = &s.source
     {
-        match crate::local_source::availability(root, p, actor, &cell, name, id) {
+        match crate::local_source::availability(root, p, actor, &cell, name, source) {
             None => row.limits.push("unknown".into()),
             Some("blocked") => row.limits.push("blocked".into()),
             Some(a) => row.actions.push(a.into()),

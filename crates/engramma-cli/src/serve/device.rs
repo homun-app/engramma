@@ -46,21 +46,32 @@ fn name_in_the_list(root: &Path) -> Option<String> {
         .filter(|name| !name.trim().is_empty())
 }
 
-/// The computer's own name, as `gethostname` says it, trimmed: empty when
-/// it cannot be read.
+/// The computer's own name, as `gethostname` says it on Unix and
+/// `%COMPUTERNAME%` says it on Windows, trimmed: empty when it cannot be
+/// read.
 fn hostname() -> String {
-    // the longest name a system takes (256 on macOS), and its end mark
-    let mut name = [0_u8; 257];
-    // SAFETY: `gethostname` writes at most the length it is given, and
-    // reads nothing else.
-    if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
-        return String::new();
+    #[cfg(unix)]
+    {
+        // the longest name a system takes (256 on macOS), and its end mark
+        let mut name = [0_u8; 257];
+        // SAFETY: `gethostname` writes at most the length it is given, and
+        // reads nothing else.
+        if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+            return String::new();
+        }
+        let end = name
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(name.len());
+        String::from_utf8_lossy(&name[..end]).trim().to_string()
     }
-    let end = name
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(name.len());
-    String::from_utf8_lossy(&name[..end]).trim().to_string()
+    #[cfg(not(unix))]
+    {
+        std::env::var_os("COMPUTERNAME")
+            .and_then(|name| name.into_string().ok())
+            .map(|name| name.trim().to_string())
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

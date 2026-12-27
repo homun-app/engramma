@@ -90,6 +90,9 @@ impl Cache {
             .parent()
             .ok_or_else(|| io::Error::other("a file without a folder"))?;
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| io::Error::other(e.to_string()))?;
+        // this may be the first file of the root, before `init`: on Windows
+        // an open folder with a file in it would no longer count as empty
+        engramma_core::private::prepare_root(root)?;
         let tmp = dir.join(format!(".{FILE}.{}.tmp", std::process::id()));
         let stray = |name: &std::ffi::OsStr| {
             let name = name.to_string_lossy();
