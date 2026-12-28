@@ -6,14 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0-beta.9] - 2026-12-28
+
+**After the update, once:** run `engramma connect` again for the assistants
+already connected, and restart each of them one last time. Until then they
+work as before, within the memories of their old entry. From then on a
+permission given or taken back holds from the next call. In the app, "Fix
+launch" does the same for one assistant: it appears when you give it a
+memory its old entry does not reach.
+
 ### Added
 
 - A memory you give an assistant that is already connected is there at its
   next call, to read or to propose to, with no restart, as a revocation
   already was. `connect` writes the new `--follow-grants` in the entry. An
   entry of before, or one written by hand without it, stays within its
-  `--cells`: run `connect` again, or use "Fix launch" in the app, and
-  restart that assistant one last time.
+  `--cells`.
 - The two Windows programs are signed, by the maintainer's Certum
   certificate for open source developers.
 
@@ -25,6 +33,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   can, not only the first one.
 - On Windows, `self update` and `self uninstall` wait a moment for a program
   that another one, such as an antivirus, has open, instead of stopping.
+
+### Known limits
+
+- Taking a permission back stops the next readings. What the assistant has
+  already read stays in that conversation.
+- On Windows the text of scanned PDFs and pictures is not recognised yet:
+  see [docs/windows.md](docs/windows.md).
+
+sync-rules: 14
 
 ## [0.8.0-beta.8] - 2026-12-27
 

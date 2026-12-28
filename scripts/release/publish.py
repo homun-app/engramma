@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+import windows
 from mac import FILES, REPO, digest, require, verify
 
 
@@ -59,6 +60,7 @@ def complete(folder, tag, sha, manifest):
         require(archive + ".sha256" in expected
                 and (folder / (archive + ".sha256")).read_text().split()[:1] == [digest(folder / archive)],
                 f"Missing or wrong checksum file for {archive}")
+    windows.require_signed(folder / windows.ARCHIVE)
     local = {name: "sha256:" + digest(folder / name) for name in expected}
     release = draft(tag, sha)
     existing = remote_files(release)
@@ -70,7 +72,7 @@ def complete(folder, tag, sha, manifest):
     require(final["id"] == release["id"] and remote_files(final) == local, "Final asset check failed")
     body = manifest["announcement_github_body"].split("## Verifying GitHub Artifact Attestations")[0].rstrip()
     body += ("\n\n## Verification\n\nLinux and Windows archives carry GitHub artifact attestations. "
-             "The Windows programs are not signed. "
+             "The Windows programs are signed with the maintainer's Certum certificate. "
              "The Apple Silicon archive was built locally and signed by the release maintainer. "
              f"[Verify the Mac signature](https://github.com/{REPO}/blob/{sha}/docs/macos-release.md).\n")
     require("\nsync-rules: " in "\n" + body, "Missing sync protocol in release notes")

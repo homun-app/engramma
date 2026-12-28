@@ -88,7 +88,7 @@ curl -LsSf https://homun.app/engramma/install.sh | sh   # installs, then runs `e
 
 ## Status — a developer preview
 
-**[Version `0.8.0-beta.8`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.8) is a public beta.** Test it with a
+**[Version `0.8.0-beta.9`](https://github.com/homun-app/engramma/releases/tag/v0.8.0-beta.9) is a public beta.** Test it with a
 separate archive and synthetic data. Keep sync and external connections
 off. Before upgrading a v1 permissions registry, stop clients, services,
 automatic restarts and sync. After installing, run `engramma app`
@@ -128,7 +128,7 @@ that downloads the versioned release installer, runs it, then starts
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.8/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.9/engramma-cli-installer.sh | sh
 engramma setup
 ```
 
@@ -141,7 +141,7 @@ require separate permissions. See [local access](docs/mcp.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.8/engramma-cli-installer.sh | sh
+  https://github.com/homun-app/engramma/releases/download/v0.8.0-beta.9/engramma-cli-installer.sh | sh
 ```
 
 This command installs **only** the `engramma` binary; run `engramma setup`
@@ -172,7 +172,7 @@ When a newer version is out, Engramma says so at the end of a command on
 the terminal:
 
 ```console
-engramma 0.8.1 is out (you have 0.8.0-beta.8) — run: engramma self update
+engramma 0.8.1 is out (you have 0.8.0-beta.9) — run: engramma self update
 ```
 
 `engramma self update` installs it through the same installer, in the same
@@ -232,7 +232,7 @@ cargo build --release --locked -p engramma-cli
 | Linux x86_64 (glibc) | **shipped** — test suite in CI; exercised in Docker |
 | macOS Intel | not shipped — its CI job is exploratory (non-blocking) |
 | Windows (WSL2) | **runs the Linux binary inside WSL2** — smoke test in CI inside WSL (weekly, non-blocking); the app and the assistants tried by hand; see [docs/windows.md](docs/windows.md) |
-| Windows (x86_64) | prebuilt binary, from 0.8.0-beta.8 — new; signed after that version; see [docs/windows.md](docs/windows.md) |
+| Windows (x86_64) | prebuilt binary, from 0.8.0-beta.8 — new; signed from 0.8.0-beta.9; see [docs/windows.md](docs/windows.md) |
 
 The Linux binaries need **glibc ≥ 2.35** (Ubuntu 22.04+, Debian 12+,
 Fedora 36+). RHEL 9 and its rebuilds ship 2.34: build from source there.
