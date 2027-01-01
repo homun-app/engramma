@@ -191,6 +191,7 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
     let sessions = Sessions::new();
     let serving = Serving::new(&format!("http://{bound}"), &sessions.issue_entry());
     let root_path = opts.root.to_path_buf();
+    crate::transfer::clear_desk(&root_path);
     let embed = super::embed::BackgroundEmbed::new(root_path.clone(), opts.cell.clone());
     let state = Arc::new(State {
         sessions,
@@ -201,6 +202,7 @@ pub(crate) async fn run(opts: Opts<'_>, announce: impl FnOnce(&Serving)) -> std:
         cell: opts.cell,
         cell_name: opts.cell_name,
         docs_cells: std::sync::Mutex::new(std::collections::HashMap::new()),
+        transfer: std::sync::Mutex::default(),
         root: root_path,
         embed,
     });

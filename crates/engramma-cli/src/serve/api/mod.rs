@@ -45,6 +45,7 @@ mod memory;
 mod query;
 mod relevance;
 mod system;
+pub(super) mod transfer;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -183,6 +184,8 @@ pub(super) fn v1() -> OpenApiRouter<Arc<State>> {
         .merge(system::routes())
         // v0.7.7: documents
         .merge(documents::routes())
+        // the whole memory in one file, out and in
+        .merge(transfer::routes())
 }
 
 /// What the app asks first: the CSRF token of its session, and who acts.

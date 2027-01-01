@@ -146,6 +146,7 @@ impl Server {
             cell,
             cell_name: "default".to_string(),
             docs_cells: std::sync::Mutex::new(std::collections::HashMap::new()),
+            transfer: std::sync::Mutex::default(),
             root,
             embed,
         });
@@ -3660,4 +3661,110 @@ async fn incomplete_document_is_one_excluded_source_across_all_branches() {
             "{result}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// the whole memory in one file, out and in
+// ---------------------------------------------------------------------------
+
+/// The memory leaves a server and arrives in another, through the routes:
+/// the download is handed over once, the look touches nothing, and the word
+/// of the person puts it in the cell the server already has open.
+#[tokio::test]
+async fn a_memory_goes_from_one_server_to_another() {
+    let old = Client::enter(Server::fresh()).await;
+    let written = old
+        .send_body(
+            Method::POST,
+            "/api/v1/cells/default/notes",
+            &old.write_headers(),
+            r#"{"body":"La caldaia si controlla a ottobre"}"#,
+        )
+        .await;
+    assert_eq!(written.status, StatusCode::OK, "{}", written.body);
+
+    let made = old
+        .send_body(
+            Method::POST,
+            "/api/v1/transfer/export",
+            &old.write_headers(),
+            "{}",
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(made.json()["cells"][0]["count"], 1);
+    let request = old.server.request(
+        Method::GET,
+        "/api/v1/transfer/file",
+        &[("cookie", old.cookie.clone())],
+    );
+    let response = old.server.router.clone().oneshot(request).await.unwrap(/* t */);
+    assert_eq!(response.status(), StatusCode::OK);
+    let named = response.headers()["content-disposition"].to_str().unwrap(/* t */);
+    assert!(
+        named.starts_with("attachment; filename=\"engramma-"),
+        "{named}"
+    );
+    let file = to_bytes(response.into_body(), usize::MAX).await.unwrap(/* t */);
+    assert_eq!(made.json()["bytes"], file.len());
+    let gone = old.read("/api/v1/transfer/file").await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "once, and it is gone");
+
+    let new = Client::enter(Server::fresh()).await;
+    let mut headers = new.write_headers();
+    headers.retain(|(name, _)| *name != "content-type");
+    headers.push(("content-type", "application/octet-stream".into()));
+    headers.push(("cookie", new.cookie.clone()));
+    let upload = |bytes: axum::body::Bytes| {
+        let mut request = new
+            .server
+            .request(Method::POST, "/api/v1/transfer/import", &headers);
+        *request.body_mut() = Body::from(bytes);
+        new.server.call(request)
+    };
+    let refused = upload(axum::body::Bytes::from_static(b"hello")).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let looked = upload(file.clone()).await;
+    assert_eq!(looked.status, StatusCode::OK, "{}", looked.body);
+    assert_eq!(looked.json()["ready"], true);
+    assert_eq!(looked.json()["device"], LABEL);
+    assert!(new.server.cell().untouched().unwrap(/* t */));
+
+    let apply = || async {
+        new.send_body(
+            Method::POST,
+            "/api/v1/transfer/apply",
+            &new.write_headers(),
+            "{}",
+        )
+        .await
+    };
+    let applied = apply().await;
+    assert_eq!(applied.status, StatusCode::OK, "{}", applied.body);
+    let found = new.read("/api/v1/cells/default/search?q=caldaia").await;
+    assert!(found.body.contains("ottobre"), "{}", found.body);
+    assert_eq!(apply().await.status, StatusCode::NOT_FOUND, "nothing waits");
+
+    // a memory somebody lives in is never written over
+    let busy = Client::enter(Server::fresh()).await;
+    busy.send_body(
+        Method::POST,
+        "/api/v1/cells/default/notes",
+        &busy.write_headers(),
+        r#"{"body":"Un'altra vita"}"#,
+    )
+    .await;
+    let before = busy.server.cell().state_digest().unwrap(/* t */);
+    let mut headers = busy.write_headers();
+    headers.retain(|(name, _)| *name != "content-type");
+    headers.push(("content-type", "application/octet-stream".into()));
+    headers.push(("cookie", busy.cookie.clone()));
+    let mut request = busy
+        .server
+        .request(Method::POST, "/api/v1/transfer/import", &headers);
+    *request.body_mut() = Body::from(file);
+    let looked = busy.server.call(request).await;
+    assert_eq!(looked.json()["ready"], false, "{}", looked.body);
+    assert_eq!(looked.json()["cells"][0]["place"], "taken");
+    assert_eq!(busy.server.cell().state_digest().unwrap(/* t */), before);
 }

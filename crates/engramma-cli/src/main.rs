@@ -23,6 +23,7 @@ mod serve;
 mod service;
 mod setup;
 mod synccli;
+mod transfer;
 mod ui;
 mod update;
 

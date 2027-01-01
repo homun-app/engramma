@@ -161,6 +161,11 @@ export const paths = {
   indexing: '/api/v1/indexing',
   models: '/api/v1/models',
   ocr: '/api/v1/ocr',
+  // the whole memory in one file, out and in
+  transferExport: '/api/v1/transfer/export',
+  transferFile: '/api/v1/transfer/file',
+  transferImport: '/api/v1/transfer/import',
+  transferApply: '/api/v1/transfer/apply',
   ocrAsset: '/api/v1/ocr/assets/{file}',
 } satisfies Record<string, ApiPath>;
 

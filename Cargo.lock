@@ -1791,6 +1791,7 @@ dependencies = [
  "engramma-mcp",
  "engramma-sync",
  "engramma-vault",
+ "http-body",
  "iroh",
  "libc",
  "libmimalloc-sys",

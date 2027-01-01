@@ -456,7 +456,8 @@ vector coverage: granite-embedding-97m-multilingual-r2@835ad140 [ready] 1/1 note
 
 More of the surface: time-aware queries (`--as-of`), the Markdown vault
 view (`engramma vault`), the right to be forgotten (`engramma purge`),
-export and import (`engramma export`), sync between devices
+export and import (`engramma export`, or the whole memory in one file from
+the Settings of the app), sync between devices
 (`engramma sync`). The full reference: [`docs/cli.md`](docs/cli.md).
 
 ## What Engramma sends over the network

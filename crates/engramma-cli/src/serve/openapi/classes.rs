@@ -153,6 +153,11 @@ pub(crate) const CLASSES: &[(Method, &str, Class)] = &[
     (Method::GET, "/api/v1/indexing", Class::Person),
     (Method::GET, "/api/v1/models", Class::PersonOrTool),
     (Method::GET, "/api/v1/updates", Class::PersonOrTool),
+    // the whole memory in one file, out and in
+    (Method::POST, "/api/v1/transfer/export", Class::Person),
+    (Method::GET, "/api/v1/transfer/file", Class::Person),
+    (Method::POST, "/api/v1/transfer/import", Class::Person),
+    (Method::POST, "/api/v1/transfer/apply", Class::Person),
     (
         Method::POST,
         "/api/v1/cells/{cell}/documents/folders",

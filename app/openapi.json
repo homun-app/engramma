@@ -4400,6 +4400,344 @@
         }
       }
     },
+    "/api/v1/transfer/apply": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Put the memory `POST /transfer/import` checked in its place",
+        "description": "Each memory is created, or takes the place of one nobody wrote in. When one of them is not empty any more nothing is imported. The permissions of this Engramma stay as they are.",
+        "operationId": "transfer_apply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The memories that went in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferAppliedOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A memory here is not empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No file is waiting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another export or import is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/transfer/export": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Write the whole memory in one file",
+        "description": "Every cell of this root — notes, versions, queue, decisions — with the original files of its documents, in one file that `GET /transfer/file` hands over. The file is not encrypted. The key of this device, the permissions of the assistants, the shared devices and the configuration are not in it.",
+        "operationId": "transfer_export",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file is ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferExportOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not enough free space, or a memory that does not pass its integrity check.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another export or import is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/transfer/file": {
+      "get": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Download the file `POST /transfer/export` wrote, once",
+        "operationId": "transfer_file",
+        "responses": {
+          "200": {
+            "description": "The file, as an attachment. It is taken away from this computer's folder when the download ends.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A `Host` that is not this server's own loopback address: refused before anything runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No file is waiting: it was never made, or already downloaded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another export or import is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/transfer/import": {
+      "post": {
+        "tags": [
+          "person"
+        ],
+        "summary": "Read and check a file made by the export, touching nothing",
+        "description": "Takes the file as raw bytes. Every part is checked against its digest and every memory passes its whole audit; the answer says what the file holds and where each memory would go. Nothing changes until `POST /transfer/apply`.",
+        "operationId": "transfer_import",
+        "requestBody": {
+          "description": "The file, as `GET /transfer/file` gave it.",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the file holds, and whether it can go in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferImportOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a file of ours, a damaged one, one of a newer Engramma, or not enough free space.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session: open the address `engramma app` prints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another export or import is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server could not answer: the engine, a file, a judge. The message says what.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/updates": {
       "get": {
         "tags": [
@@ -8550,6 +8888,122 @@
               "null"
             ],
             "description": "Until when; `null` for ever."
+          }
+        }
+      },
+      "TransferAppliedOut": {
+        "type": "object",
+        "description": "What `POST /transfer/apply` answers.",
+        "required": [
+          "cells"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferCellOut"
+            },
+            "description": "The memories that went in."
+          }
+        }
+      },
+      "TransferBody": {
+        "type": "object",
+        "description": "The empty object the two acts take.",
+        "additionalProperties": false
+      },
+      "TransferCellOut": {
+        "type": "object",
+        "description": "One memory of the file.",
+        "required": [
+          "name",
+          "kind",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its notes, or its documents.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`memory` or `documents`.",
+            "example": "memory"
+          },
+          "name": {
+            "type": "string"
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On an import: `free` — it goes in —, `same` — already here —, or\n`taken`: this Engramma holds something else there. `null` otherwise."
+          }
+        }
+      },
+      "TransferExportOut": {
+        "type": "object",
+        "description": "What `POST /transfer/export` answers.",
+        "required": [
+          "file",
+          "bytes",
+          "cells",
+          "missing_originals"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferCellOut"
+            }
+          },
+          "file": {
+            "type": "string",
+            "description": "The name the download will have.",
+            "example": "engramma-2027-01-01.engramma"
+          },
+          "missing_originals": {
+            "type": "integer",
+            "description": "Original files the documents name and this computer does not have:\nthey could not go in.",
+            "minimum": 0
+          }
+        }
+      },
+      "TransferImportOut": {
+        "type": "object",
+        "description": "What `POST /transfer/import` answers.",
+        "required": [
+          "made_at",
+          "device",
+          "cells",
+          "ready"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferCellOut"
+            }
+          },
+          "device": {
+            "type": "string",
+            "description": "The computer it comes from."
+          },
+          "made_at": {
+            "type": "string",
+            "description": "When the file was made (RFC 3339)."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Whether `POST /transfer/apply` has something to do, and nothing in\nits way."
           }
         }
       },

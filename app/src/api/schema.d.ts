@@ -851,6 +851,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/transfer/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put the memory `POST /transfer/import` checked in its place
+         * @description Each memory is created, or takes the place of one nobody wrote in. When one of them is not empty any more nothing is imported. The permissions of this Engramma stay as they are.
+         */
+        post: operations["transfer_apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfer/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write the whole memory in one file
+         * @description Every cell of this root — notes, versions, queue, decisions — with the original files of its documents, in one file that `GET /transfer/file` hands over. The file is not encrypted. The key of this device, the permissions of the assistants, the shared devices and the configuration are not in it.
+         */
+        post: operations["transfer_export"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfer/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download the file `POST /transfer/export` wrote, once */
+        get: operations["transfer_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfer/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read and check a file made by the export, touching nothing
+         * @description Takes the file as raw bytes. Every part is checked against its digest and every memory passes its whole audit; the answer says what the file holds and where each memory would go. Nothing changes until `POST /transfer/apply`.
+         */
+        post: operations["transfer_import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/updates": {
         parameters: {
             query?: never;
@@ -2420,6 +2497,61 @@ export interface components {
             from: string;
             /** @description Until when; `null` for ever. */
             until?: string | null;
+        };
+        /** @description What `POST /transfer/apply` answers. */
+        TransferAppliedOut: {
+            /** @description The memories that went in. */
+            cells: components["schemas"]["TransferCellOut"][];
+        };
+        /** @description The empty object the two acts take. */
+        TransferBody: Record<string, never>;
+        /** @description One memory of the file. */
+        TransferCellOut: {
+            /**
+             * Format: int64
+             * @description Its notes, or its documents.
+             */
+            count: number;
+            /**
+             * @description `memory` or `documents`.
+             * @example memory
+             */
+            kind: string;
+            name: string;
+            /**
+             * @description On an import: `free` — it goes in —, `same` — already here —, or
+             *     `taken`: this Engramma holds something else there. `null` otherwise.
+             */
+            place?: string | null;
+        };
+        /** @description What `POST /transfer/export` answers. */
+        TransferExportOut: {
+            /** Format: int64 */
+            bytes: number;
+            cells: components["schemas"]["TransferCellOut"][];
+            /**
+             * @description The name the download will have.
+             * @example engramma-2027-01-01.engramma
+             */
+            file: string;
+            /**
+             * @description Original files the documents name and this computer does not have:
+             *     they could not go in.
+             */
+            missing_originals: number;
+        };
+        /** @description What `POST /transfer/import` answers. */
+        TransferImportOut: {
+            cells: components["schemas"]["TransferCellOut"][];
+            /** @description The computer it comes from. */
+            device: string;
+            /** @description When the file was made (RFC 3339). */
+            made_at: string;
+            /**
+             * @description Whether `POST /transfer/apply` has something to do, and nothing in
+             *     its way.
+             */
+            ready: boolean;
         };
         /** @description What `GET /updates` answers. */
         UpdatesOut: {
@@ -5823,6 +5955,288 @@ export interface operations {
             };
             /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    transfer_apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferBody"];
+            };
+        };
+        responses: {
+            /** @description The memories that went in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferAppliedOut"];
+                };
+            };
+            /** @description A memory here is not empty. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No file is waiting. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another export or import is running. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    transfer_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferBody"];
+            };
+        };
+        responses: {
+            /** @description The file is ready. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferExportOut"];
+                };
+            };
+            /** @description Not enough free space, or a memory that does not pass its integrity check. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another export or import is running. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    transfer_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, as an attachment. It is taken away from this computer's folder when the download ends. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A `Host` that is not this server's own loopback address: refused before anything runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No file is waiting: it was never made, or already downloaded. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another export or import is running. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description The server could not answer: the engine, a file, a judge. The message says what. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+        };
+    };
+    transfer_import: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The file, as `GET /transfer/file` gave it. */
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description What the file holds, and whether it can go in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferImportOut"];
+                };
+            };
+            /** @description Not a file of ours, a damaged one, one of a newer Engramma, or not enough free space. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description No live session: open the address `engramma app` prints. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description A write without its guards — the request's own `Origin`, the CSRF token of the session in `X-Engramma-CSRF`, a JSON body — or a foreign Host. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorOut"];
+                };
+            };
+            /** @description Another export or import is running. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

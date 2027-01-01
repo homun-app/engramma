@@ -510,6 +510,10 @@ operation in the document:
 | GET | `/api/v1/indexing` | **person** | the selected local model and how much of each served cell search can find |
 | POST | `/api/v1/verify` | **person** | check a cell's operation chain, text index and vectors (`{"cell":"…"}`), without repair |
 | GET | `/api/v1/updates` | person-or-tool | what is installed, and the release that is out |
+| POST | `/api/v1/transfer/export` | **person** | write the whole memory in one file (`{}`): every cell, and the originals of the documents |
+| GET | `/api/v1/transfer/file` | **person** | download that file, once: it leaves the root's folder when the download ends |
+| POST | `/api/v1/transfer/import` | **person** | read and check such a file (raw bytes), and say what it holds and where it would go; nothing changes |
+| POST | `/api/v1/transfer/apply` | **person** | put the checked memory in its place (`{}`): only where there is none, or an empty one |
 | GET | `/api/v1/cells/{cell}/documents` | **person** | all living documents in a documents cell, newest first |
 | POST | `/api/v1/cells/{cell}/documents` | **person** | add a file (`application/octet-stream` + `X-Engramma-Filename`, up to 200 MiB) or a URL snapshot (`{"url":"…"}`); parses in the isolated reader child, writes atomically as `user@app`, and embeds in the background |
 | GET | `/api/v1/cells/{cell}/documents/{id}` | **person** | a document with its passages in reading order and whether its blob is shared |
@@ -604,6 +608,39 @@ default one — so, on a computer whose entries all name another memory,
 the app counts none of them as connected to this one.
 `connect --status --json` never carries `root`: the terminal knows its
 own root.
+
+## The memory in one file
+
+Settings → "Move the memory" exports the whole memory in one
+`.engramma` file and imports it in a new Engramma, on this computer or on
+another one.
+
+- **In the file:** every cell of the root as it stands — notes, versions, the
+  queue, the decisions, the policy, the vectors — and the originals of the
+  documents. It is a zip: `cells/`, `blobs/` and `engramma-memory.json`, the
+  list with the length and the BLAKE3 digest of every part.
+- **Not in the file:** the key of the device, the permissions of the
+  assistants and their launch keys, the shared devices, the configuration,
+  the authorised folders, the folders of the Markdown views. On the new
+  computer the assistants are connected again. The name of the assistant that
+  wrote a note stays with the note, as its author.
+- **What was written keeps its effect.** A memory accepted or refused on the
+  old computer is so on the new one, whatever an assistant with the same name
+  may do there. The permissions of the new Engramma speak of what is written
+  from the import on.
+- **It is not encrypted.** Whoever has the file reads the memory. Import only
+  files you made.
+- **An import never mixes two memories.** Each cell is created, or takes the
+  place of one nobody has written in. If one of them holds something else,
+  nothing is imported.
+- **It is a copy, not a sync.** The two memories go on separately from there.
+  A shared cell arrives as a local copy. An imported memory cannot be shared
+  with other devices yet: they would judge its old operations by the new
+  permissions. For two computers in use together, share the memory from the
+  computer where it was born: see [sync.md](sync.md).
+- **Room.** While a transfer runs its files are in `<root>/transfer/`: keep
+  free about twice the size of the memory. What an interrupted one leaves
+  there goes away when the server starts again.
 
 ## The policy changes from a human surface only
 

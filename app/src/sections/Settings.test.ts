@@ -103,6 +103,60 @@ describe('Settings', () => {
     expect(times(server, path)).toBe(1);
   });
 
+  it('the memory is exported in two steps: the file is made, then saved through a link good once', async () => {
+    comeIn();
+    const path = apiPath(paths.transferExport);
+    const server = stubServer([
+      [path, { file: 'engramma-2027-01-01.engramma', bytes: 12_300_000, missing_originals: 1,
+        cells: [{ name: 'studio', kind: 'memory', count: 3, place: null }, { name: 'docs', kind: 'documents', count: 1, place: null }] }],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/settings');
+    render(App);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Export the memory' }));
+    const link = (await screen.findByRole('link', { name: 'Save the file (12.3 MB)' })) as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe(apiPath(paths.transferFile));
+    expect(link.getAttribute('download')).toBe('engramma-2027-01-01.engramma');
+    expect(part('Move the memory').getByText(/1 original file is not on this computer/)).toBeTruthy();
+    expect(times(server, path, 'POST')).toBe(1);
+    link.addEventListener('click', (event) => event.preventDefault());
+    await fireEvent.click(link);
+    expect(await screen.findByText(/The browser is saving the file/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Save the file/ })).toBeNull();
+  });
+
+  it('an import says what the file holds and waits for a word; a memory in the way leaves nothing to press', async () => {
+    comeIn();
+    const look = apiPath(paths.transferImport);
+    const apply = apiPath(paths.transferApply);
+    let place = 'taken';
+    const server = stubServer([
+      [look, () => ({ made_at: '2027-01-01T10:00:00Z', device: 'Old Mac', ready: place === 'free',
+        cells: [{ name: 'studio', kind: 'memory', count: 3, place }] })],
+      [apply, { cells: [{ name: 'studio', kind: 'memory', count: 3, place: null }] }],
+      ...memory(),
+    ]);
+    await api.start();
+    router.go('/settings');
+    render(App);
+    const input = await screen.findByLabelText('Choose the file', { selector: 'input' });
+    const file = new File(['x'], 'engramma.engramma');
+    await fireEvent.change(input, { target: { files: [file] } });
+    expect((await screen.findByText(/Not empty here: studio/)).getAttribute('role')).toBe('alert');
+    expect(screen.queryByRole('button', { name: 'Import this memory' })).toBeNull();
+
+    place = 'free';
+    await fireEvent.change(input, { target: { files: [file] } });
+    const word = await screen.findByRole('button', { name: 'Import this memory' });
+    expect(screen.getByText(/From Old Mac/)).toBeTruthy();
+    expect(times(server, apply)).toBe(0);
+    await fireEvent.click(word);
+    expect(await screen.findByText(/The memory is here/)).toBeTruthy();
+    expect(times(server, apply, 'POST')).toBe(1);
+    expect(screen.queryByRole('button', { name: 'Import this memory' })).toBeNull();
+  });
+
   it('language_switch_persists', async () => {
     comeIn();
     stubServer(memory());

@@ -136,6 +136,9 @@ pub(crate) struct State {
     /// live. The routes of the other sections of the app read it on a
     /// thread that may block ([`api::blocking`]), never on the runtime.
     root: std::path::PathBuf,
+    /// The memory that is leaving or arriving in one file
+    /// ([`api::transfer`]): one at a time.
+    transfer: Mutex<api::transfer::Desk>,
     /// Lazily loaded embedder for computing vectors off the runtime.
     embed: Arc<embed::BackgroundEmbed>,
 }

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Settings → "Move the memory" exports the whole memory in one file — notes,
+  history, decisions and original documents — to keep on an external disk or
+  to take to another computer, and imports it in a new, empty Engramma. No
+  terminal is needed. Every part is checked before anything changes, and a
+  memory that holds something is never written over. The file is not
+  encrypted, and the permissions of the assistants stay behind: see
+  [docs/serve.md](docs/serve.md).
+
 ## [0.8.0-beta.9] - 2026-12-28
 
 **After the update, once:** run `engramma connect` again for the assistants
