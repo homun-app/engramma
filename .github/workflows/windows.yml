@@ -113,6 +113,16 @@ jobs:
       - run: dist build --artifacts=all --target=x86_64-pc-windows-msvc --print=linkage
       - run: scripts/windows-installer.sh target/distrib
         timeout-minutes: 10
+      # only what passed, unsigned, to try it on a real computer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engramma-windows-x86_64-trial
+          path: |
+            target/distrib/engramma-cli-x86_64-pc-windows-msvc.zip
+            target/distrib/engramma-cli-x86_64-pc-windows-msvc.zip.sha256
+            target/distrib/engramma-cli-installer.ps1
+          if-no-files-found: error
+          retention-days: 5
 
   # The three long property suites of the core apart, so an answer on the
   # rest does not wait for them.
