@@ -59,6 +59,7 @@ use super::policy::{Policy as CellPolicy, WritePolicy};
 use crate::error::CellError;
 use crate::grants::registry::decode_act;
 use crate::grants::{self, Act, ActBody, Action, Set, derive};
+use crate::hlc::Hlc;
 
 /// The projection's table: the acts that touch the cell, as they travel
 /// (each row carries the signature it was born with). It is created the
@@ -92,6 +93,18 @@ pub(crate) const OWED_KEY: &str = "grants_owed";
 /// was last derived — and stay out of every comparison of state, like
 /// `derived_rules`.
 pub(crate) const STATE_KEYS: [&str; 3] = [SET_KEY, ERA_KEY, CELL_KEY];
+/// The verdicts of the computer a memory came from (`Cell::copy_to`), when
+/// they were not «as written». An import leaves the acts of that computer
+/// behind, and its operations keep the effect those acts gave them: the
+/// grants of the new root speak only of what is written from there on.
+/// Born with the copy, like [`TABLE`]: a cell that never travelled has none.
+const CARRIED_TABLE: &str = "CREATE TABLE IF NOT EXISTS carried_effects (
+    op_id   TEXT PRIMARY KEY,
+    effect  TEXT NOT NULL);";
+/// `meta.carried_until`: the instant of the last operation that travelled.
+/// At or below it nothing is judged here. Local bookkeeping, like
+/// `grants_set`: out of every comparison of state.
+pub(crate) const CARRIED_KEY: &str = "carried_until";
 const SET_SQL: &str = "SELECT value FROM meta WHERE key = 'grants_set'";
 const ERA_SQL: &str = "SELECT value FROM meta WHERE key = 'grants_era'";
 const CELL_SQL: &str = "SELECT value FROM meta WHERE key = 'grants_cell'";
@@ -231,11 +244,84 @@ pub(crate) fn acts_of(conn: &Connection) -> Result<Vec<Act>, CellError> {
     Ok(acts)
 }
 
+/// The instant the memory travelled at, when it did.
+pub(crate) fn carried_until(conn: &Connection) -> Result<Option<Hlc>, CellError> {
+    let value: Option<String> = conn
+        .prepare_cached("SELECT value FROM meta WHERE key = 'carried_until'")?
+        .query_row([], |r| r.get(0))
+        .optional()?;
+    value
+        .map(|v| Hlc::parse(&v).map_err(|e| CellError::Db(format!("meta.carried_until: {e}"))))
+        .transpose()
+}
+
+/// What an operation that travelled with the memory is worth: the verdict
+/// it left with. `None`: it was written here, and is judged here.
+fn carried_effect(conn: &Connection, hlc: &Hlc, op_id: &str) -> Result<Option<Effect>, CellError> {
+    if carried_until(conn)?.is_none_or(|until| *hlc > until) {
+        return Ok(None);
+    }
+    let effect: Option<String> = conn
+        .prepare_cached("SELECT effect FROM carried_effects WHERE op_id = ?1")?
+        .query_row([op_id], |r| r.get(0))
+        .optional()?;
+    Ok(Some(match effect.as_deref() {
+        None => Effect::AsWritten,
+        Some("proposal") => Effect::AsProposal,
+        Some(_) => Effect::Held,
+    }))
+}
+
+/// Write down what every operation is worth under the acts the cell holds,
+/// and let the acts go: the cell is about to leave this computer.
+pub(crate) fn carry(tx: &rusqlite::Transaction<'_>) -> Result<(), CellError> {
+    tx.execute_batch(CARRIED_TABLE)?;
+    let mut until: Option<Hlc> = None;
+    let mut effects = Vec::new();
+    for op in super::ops::read_ops(tx)? {
+        match effect_of(tx, &op)? {
+            Effect::AsWritten => {}
+            Effect::AsProposal => effects.push((op.op_id.to_string(), "proposal")),
+            Effect::Held => effects.push((op.op_id.to_string(), "held")),
+        }
+        if until.as_ref().is_none_or(|u| op.hlc > *u) {
+            until = Some(op.hlc);
+        }
+    }
+    tx.execute("DELETE FROM carried_effects", [])?;
+    for (op_id, effect) in effects {
+        tx.execute(
+            "INSERT INTO carried_effects (op_id, effect) VALUES (?1, ?2)",
+            [op_id.as_str(), effect],
+        )?;
+    }
+    if let Some(until) = until {
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+            [CARRIED_KEY, until.to_string().as_str()],
+        )?;
+    }
+    forget(tx)
+}
+
+/// Take the acts of this root, and the marks of their use, out of a copy.
+pub(crate) fn forget(tx: &rusqlite::Transaction<'_>) -> Result<(), CellError> {
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS grant_acts;
+         DELETE FROM meta WHERE key IN ('grants_set', 'grants_era', 'grants_cell', 'grants_owed')
+             OR key GLOB 'direct:*';",
+    )?;
+    Ok(())
+}
+
 /// The judgment of an operation that arrives or replays.
 pub(crate) fn effect_of(conn: &Connection, op: &Op) -> Result<Effect, CellError> {
     // the owner never asks, and an operation before the era is never judged
     if classify_actor(&op.actor) == ActorClass::Human {
         return Ok(Effect::AsWritten);
+    }
+    if let Some(effect) = carried_effect(conn, &op.hlc, &op.op_id.to_string())? {
+        return Ok(effect);
     }
     let Some(index) = load(conn)? else {
         return Ok(Effect::AsWritten);
@@ -315,7 +401,12 @@ fn policy_at(conn: &Connection, index: &Index, op: &Op) -> Result<Option<CellPol
         if key > (op.hlc.clone(), op.op_id.to_string()) {
             continue;
         }
-        if hlc.physical_ms >= index.era_ms && classify_actor(&actor) == ActorClass::Agent {
+        let an_agents = classify_actor(&actor) == ActorClass::Agent;
+        let void = match carried_effect(conn, &hlc, &op_id)? {
+            Some(effect) => effect == Effect::Held,
+            None => hlc.physical_ms >= index.era_ms,
+        };
+        if an_agents && void {
             continue;
         }
         let Some(body) = body else {
@@ -542,6 +633,23 @@ pub(crate) fn settled(conn: &mut Connection) -> Result<(), CellError> {
 /// Copy the projection from one connection to another — the replay of
 /// `verify` and of the oracle derive under the acts the live cell holds.
 pub(crate) fn seed(from: &Connection, into: &rusqlite::Transaction<'_>) -> Result<(), CellError> {
+    if let Some(until) = carried_until(from)? {
+        into.execute_batch(CARRIED_TABLE)?;
+        into.execute("DELETE FROM carried_effects", [])?;
+        let mut stmt = from.prepare("SELECT op_id, effect FROM carried_effects")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            into.execute(
+                "INSERT INTO carried_effects (op_id, effect) VALUES (?1, ?2)",
+                [r.get::<_, String>(0)?, r.get::<_, String>(1)?],
+            )?;
+        }
+        into.execute("DELETE FROM meta WHERE key = ?1", [CARRIED_KEY])?;
+        into.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+            [CARRIED_KEY, until.to_string().as_str()],
+        )?;
+    }
     // a cell that was never opened under a judge holds no projection — and
     // no table: nothing to carry
     if fingerprint_of(from)?.is_none() {

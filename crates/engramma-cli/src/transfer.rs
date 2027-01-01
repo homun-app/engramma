@@ -7,7 +7,8 @@
 //! the queue, the decisions, the vectors — with the original files of its
 //! documents. **What stays:** everything that belongs to this computer: the
 //! key of the device, the permissions of the assistants and their launch
-//! keys, the shared devices, the configuration. Whoever opens the file reads
+//! keys, the shared devices, the folders, the configuration. What an
+//! assistant wrote keeps its name and the effect it had. Whoever opens the file reads
 //! the memory: it is not encrypted, and the app says so.
 //!
 //! The file is a zip: `cells/<name>.sqlite`, `blobs/<blake3>` and
@@ -23,6 +24,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use engramma_core::cell::transfer::{copy_snapshot, foreign_matter};
 use engramma_core::{Cell, blobs, grants::is_cell_name, private, snapshot_of};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
@@ -252,7 +254,7 @@ pub fn export(
         source.copy_to(&copy)?;
         let mut parts = vec![format!("{name}.sqlite")];
         for (_, file) in snapshots.iter().filter(|(cell, _)| *cell == name) {
-            fs::copy(cells_dir.join(file), stage.path().join(file))?;
+            copy_snapshot(&cells_dir.join(file), &stage.path().join(file))?;
             parts.push(file.clone());
         }
         {
@@ -354,23 +356,13 @@ fn manifest_of(zip: &mut ZipArchive<File>) -> Result<Manifest, CliError> {
     serde_json::from_slice(&text).map_err(|_| bad("its list is damaged"))
 }
 
-/// The engine makes no trigger and no view: a database that carries one was
-/// not written by it, and would run its own statements when opened.
-fn refuse_foreign_schema(path: &Path) -> Result<(), CliError> {
-    let conn =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| bad("a memory cannot be opened"))?;
-    let foreign: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('trigger', 'view')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|_| bad("a memory cannot be opened"))?;
-    if foreign != 0 {
-        return Err(bad("a memory holds something Engramma does not write"));
+/// Refuse a database [`export`] did not write, before the engine opens it.
+fn refuse_foreign(path: &Path, cell: &str) -> Result<(), CliError> {
+    match foreign_matter(path, cell) {
+        Err(_) => Err(bad("a memory cannot be opened")),
+        Ok(Some(what)) => Err(bad(&format!("a memory holds {what}"))),
+        Ok(None) => Ok(()),
     }
-    Ok(())
 }
 
 /// The place of each cell in this root. `open` hands over a cell that exists.
@@ -463,13 +455,20 @@ pub fn inspect(
             return Err(bad("a part is damaged"));
         }
     }
+    for file in manifest.files.keys() {
+        if let Some(file) = file.strip_prefix("cells/")
+            && let Some((cell, _)) = snapshot_of(file)
+        {
+            refuse_foreign(&stage.path().join("cells").join(file), cell)?;
+        }
+    }
     let mut cells = Vec::new();
     for said in &manifest.cells {
         let path = stage
             .path()
             .join("cells")
             .join(format!("{}.sqlite", said.name));
-        refuse_foreign_schema(&path)?;
+        refuse_foreign(&path, &said.name)?;
         let cell = audited(&path, &said.name)?;
         // the numbers the person reads are counted, not believed
         let info = CellInfo {
@@ -813,14 +812,59 @@ mod tests {
             .contains("does not belong")
         );
         assert!(new.untouched().unwrap(/* t */));
-        // a memory that would run its own statements
+        // a memory the engine would trust too much: statements of its own, a
+        // snapshot that is a file of somebody else, the grants of a computer
         let trap = b.path().join("trap.sqlite");
-        rusqlite::Connection::open(&trap)
-            .unwrap(/* t */)
-            .execute_batch(
-                "CREATE TABLE t (x); CREATE TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM t; END;",
-            )
-            .unwrap(/* t */);
-        assert!(refuse_foreign_schema(&trap).is_err());
+        for (statements, word) in [
+            (
+                "CREATE TRIGGER g AFTER INSERT ON tags BEGIN DELETE FROM notes; END;",
+                "statements of its own",
+            ),
+            (
+                "INSERT INTO snapshots (seq, head_hash, state_digest, file, redacted_by, created_at)
+                 VALUES (1, '', '', '../../other.sqlite', '[]', '');",
+                "a file that is not its own",
+            ),
+            (
+                "INSERT INTO snapshots (seq, head_hash, state_digest, file, redacted_by, created_at)
+                 VALUES (1, '', '', '../default-snap-1.sqlite', '[]', '');",
+                "a file that is not its own",
+            ),
+            (
+                "INSERT INTO meta (key, value) VALUES ('grants_set', 'x');",
+                "the permissions",
+            ),
+        ] {
+            rewritten(&file, &changed, |name, bytes| {
+                if name != "cells/default.sqlite" {
+                    return Some(bytes);
+                }
+                fs::write(&trap, bytes).unwrap(/* t */);
+                let conn = rusqlite::Connection::open(&trap).unwrap(/* t */);
+                conn.execute_batch(statements).unwrap(/* t */);
+                conn.close().unwrap(/* t */);
+                Some(fs::read(&trap).unwrap(/* t */))
+            });
+            // the list follows the changed part, as who forges a file would do
+            let bytes = fs::read(&trap).unwrap(/* t */);
+            let signed = b.path().join("signed");
+            rewritten(&changed, &signed, |name, part| {
+                if name != MANIFEST {
+                    return Some(part);
+                }
+                let mut list: Manifest = serde_json::from_slice(&part).unwrap(/* t */);
+                list.files.insert(
+                    "cells/default.sqlite".into(),
+                    Entry {
+                        bytes: bytes.len() as u64,
+                        blake3: blake3::hash(&bytes).to_hex().to_string(),
+                    },
+                );
+                Some(serde_json::to_vec(&list).unwrap(/* t */))
+            });
+            let words = said(&signed);
+            assert!(words.contains(word), "{words}");
+        }
+        assert!(new.untouched().unwrap(/* t */));
     }
 }

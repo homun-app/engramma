@@ -621,16 +621,23 @@ another one.
   list with the length and the BLAKE3 digest of every part.
 - **Not in the file:** the key of the device, the permissions of the
   assistants and their launch keys, the shared devices, the configuration,
-  the authorised folders. On the new computer the assistants are connected
-  again.
+  the authorised folders, the folders of the Markdown views. On the new
+  computer the assistants are connected again. The name of the assistant that
+  wrote a note stays with the note, as its author.
+- **What was written keeps its effect.** A memory accepted or refused on the
+  old computer is so on the new one, whatever an assistant with the same name
+  may do there. The permissions of the new Engramma speak of what is written
+  from the import on.
 - **It is not encrypted.** Whoever has the file reads the memory. Import only
   files you made.
 - **An import never mixes two memories.** Each cell is created, or takes the
   place of one nobody has written in. If one of them holds something else,
   nothing is imported.
 - **It is a copy, not a sync.** The two memories go on separately from there.
-  A shared cell arrives as a local copy. For two computers in use together
-  see [sync.md](sync.md).
+  A shared cell arrives as a local copy. An imported memory cannot be shared
+  with other devices yet: they would judge its old operations by the new
+  permissions. For two computers in use together, share the memory from the
+  computer where it was born: see [sync.md](sync.md).
 - **Room.** While a transfer runs its files are in `<root>/transfer/`: keep
   free about twice the size of the memory. What an interrupted one leaves
   there goes away when the server starts again.

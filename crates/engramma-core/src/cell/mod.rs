@@ -4318,6 +4318,7 @@ impl Cell {
     /// # Errors
     /// [`CellError::Db`] on SQL failure.
     pub fn mark_shared(&self) -> Result<(), CellError> {
+        self.shareable()?;
         let _guard = self
             .write_lock
             .lock()
@@ -6272,6 +6273,7 @@ fn state_dump_tables(replicated: bool) -> Vec<(&'static str, &'static str)> {
     // when it follows the registry; the state it produced is what a copy
     // must agree on, not the marker. And `grants_owed`: the subjects whose
     // objects still owe the walk of the grants — THIS file's step.
+    // So is `carried_until`: the instant an imported memory travelled at.
     // So is `fts_hidden_dirty` (v0.6.7, G1): it remembers THIS file's physical
     // index history — which deletes reached which segments — and two
     // copies holding the same op set may differ in it without diverging.
@@ -6280,14 +6282,16 @@ fn state_dump_tables(replicated: bool) -> Vec<(&'static str, &'static str)> {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13', 'hlc',
                            'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
-                           'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell')
+                           'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell',
+                           'carried_until')
            AND key NOT GLOB 'direct:*'
          ORDER BY key"
     } else {
         "SELECT key, value FROM meta
          WHERE key NOT IN ('log_v1_head', 'log_v2_from_seq', 'dump_v13',
                            'sync_shared', 'fts_hidden_dirty', 'cut_repair_corner',
-                           'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell')
+                           'derived_rules', 'grants_owed', 'grants_set', 'grants_era', 'grants_cell',
+                           'carried_until')
            AND key NOT GLOB 'direct:*'
          ORDER BY key"
     };

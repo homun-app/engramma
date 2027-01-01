@@ -1492,6 +1492,9 @@ fn share_cell(root: &Path, cell: &str) -> SResult<ShareView> {
         .map_err(ServiceError::io)?
         .open(&path)
         .map_err(ServiceError::io)?;
+    // before the key, the list of the devices and the adopt are written
+    c.shareable()
+        .map_err(|e| ServiceError::io(format!("cell \"{cell}\": {e}")))?;
     let dk = DeviceKey::load_or_create(root).map_err(ServiceError::io)?;
     let reg = DeviceRegistry::open(root).map_err(ServiceError::io)?;
     if reg.live_members().map_err(ServiceError::io)?.is_empty() {

@@ -1216,3 +1216,145 @@ fn the_past_keeps_its_effect() {
     cell.put_note(&note("della persona"), "user@cli").unwrap(/* t */);
     assert!(cell.verify().unwrap(/* t */).ok());
 }
+
+/// A memory is imported in a root that existed before its last operations.
+/// What the tool wrote on the old computer keeps the effect it had there —
+/// granted, turned into a proposal, or held — whatever the new root says of
+/// a tool with the same name; what is written from there on is judged by the
+/// new root. And no act of the old registry is in the file.
+#[test]
+fn an_imported_memory_keeps_the_effect_its_operations_had() {
+    let owner = TestDevice::new();
+    let a = Device::new("a");
+    let b = Device::new("b");
+    // the new root is there first: its era is before everything below
+    b.at(T0);
+    b.open_the_era(&owner);
+    a.at(T0 + 1);
+    a.open_the_era(&owner);
+    a.cell.set_policy(json!({"write": "propose"}), "user@cli").unwrap(/* t */);
+    let tool = a.link("t1", &owner);
+    let write = a.append(
+        concedi(
+            &tool.id,
+            Some("p"),
+            &[Action::Leggi, Action::Scrivi, Action::Cancella],
+        ),
+        &owner,
+    );
+    a.at(T0 + 2);
+    let written = note("scritta dallo strumento");
+    let thrown = note("buttata dallo strumento");
+    a.cell.put_note(&written, &tool.actor).unwrap(/* t */);
+    a.cell.put_note(&thrown, "user@cli").unwrap(/* t */);
+    a.cell.delete_note(&thrown.id, &tool.actor).unwrap(/* t */);
+    // from here the tool may only propose
+    a.at(T0 + 3);
+    a.append(
+        ActBody::Revoca {
+            subject: tool.id.clone(),
+            cell: Some("p".into()),
+            grant: Some(write.id),
+            note: String::new(),
+        },
+        &owner,
+    );
+    a.append(
+        concedi(&tool.id, Some("p"), &[Action::Leggi, Action::Proponi]),
+        &owner,
+    );
+    a.at(T0 + 4);
+    let proposed = a
+        .cell
+        .propose(
+            &ProposalInput {
+                note: note("proposta e accettata"),
+                mode: ProposalMode::New,
+                reason: None,
+                client: None,
+            },
+            &tool.actor,
+            &engramma_core::cell::proposals::ProposeContext::default(),
+        )
+        .unwrap(/* t */)
+        .id
+        .unwrap(/* t */);
+    a.cell.decide(&proposed, &accepted(), "user@cli").unwrap(/* t */);
+    // and two writes of a device that did not know it
+    let waiting = note("finita in coda");
+    let frontmatter = |n: &Note| json!({"note": n.to_json()});
+    a.at(T0 + 6);
+    a.cell
+        .ingest_op(&op_at(&a, T0 + 5, OpKind::PutNote, &tool.actor, Some(waiting.id), frontmatter(&waiting)))
+        .unwrap(/* t */);
+    a.cell
+        .ingest_op(&op_at(
+            &a,
+            T0 + 6,
+            OpKind::DeleteNote,
+            &tool.actor,
+            Some(written.id),
+            json!({"id": written.id.to_string(), "updated_at": "2027-01-15T00:00:00Z"}),
+        ))
+        .unwrap(/* t */);
+    a.is_whole();
+    let seen = |d: &Device| [written.id, thrown.id, proposed, waiting.id].map(|id| d.status(&id));
+    assert_eq!(seen(&a), ["active", "deleted", "active", "quarantined"]);
+
+    let travel = |from: &Cell, name: &str| {
+        let file = a._dir.path().join(name);
+        from.copy_to(&file).unwrap(/* t */);
+        assert_eq!(
+            engramma_core::cell::transfer::foreign_matter(&file, "p").unwrap(/* t */),
+            None
+        );
+        let bytes = std::fs::read(&file).unwrap(/* t */);
+        for act in a.acts() {
+            for secret in [&act.id, &act.sig] {
+                assert!(
+                    !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+                    "an act of the old computer is in the file"
+                );
+            }
+        }
+        file
+    };
+    let file = travel(&a.cell, "one.sqlite");
+    b.at(T0 + 20);
+    b.cell.replace_untouched(&file).unwrap(/* t */);
+    assert_eq!(seen(&b), seen(&a));
+    // a tool with the same name, that here may only read
+    let here = b.link("t1", &owner);
+    assert_eq!(here.actor, tool.actor);
+    b.append(concedi(&here.id, Some("p"), &[Action::Leggi]), &owner);
+    b.at(T0 + 21);
+    b.cell.put_note(&note("dopo"), "user@cli").unwrap(/* t */);
+    assert_eq!(seen(&b), seen(&a));
+    b.is_whole();
+    // the new root judges from there on
+    assert!(matches!(
+        b.cell.put_note(&note("non concessa"), &here.actor),
+        Err(CellError::NotGranted { .. })
+    ));
+    let late = note("arrivata dopo");
+    b.cell
+        .ingest_op(&op_at(&b, T0 + 22, OpKind::PutNote, &here.actor, Some(late.id), frontmatter(&late)))
+        .unwrap(/* t */);
+    assert_eq!(b.status(&late.id), "<no row>");
+    b.is_whole();
+    assert!(
+        b.cell.mark_shared().is_err(),
+        "another device would judge it again"
+    );
+
+    // and once more, from there to a third computer
+    let c = Device::new("c");
+    c.open_the_era(&owner);
+    c.at(T0 + 30);
+    c.cell.replace_untouched(&travel(&b.cell, "two.sqlite")).unwrap(/* t */);
+    c.link("t1", &owner);
+    c.cell.follow_grants().unwrap(/* t */);
+    assert_eq!(c.status(&late.id), "<no row>");
+    assert_eq!(seen(&c), seen(&a));
+    c.is_whole();
+}
