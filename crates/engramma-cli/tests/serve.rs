@@ -5031,7 +5031,11 @@ fn a_broken_model_folder_is_named_in_warnings() {
 // ---------------------------------------------------------------------------
 
 /// Person-only routes, including local configuration and session inspection.
-const ONLY_THE_PERSON: [(&str, &str); 33] = [
+const ONLY_THE_PERSON: [(&str, &str); 37] = [
+    ("POST", "/api/v1/transfer/export"),
+    ("GET", "/api/v1/transfer/file"),
+    ("POST", "/api/v1/transfer/import"),
+    ("POST", "/api/v1/transfer/apply"),
     ("GET", "/api/v1/indexing"),
     ("GET", "/api/v1/grants"),
     ("POST", "/api/v1/grants/profile"),
@@ -5163,6 +5167,11 @@ fn assert_probed(method: &str, path: &str, answer: &Answer) {
             answer.status,
             answer.body
         ),
+        // its body is a file, and that is no file of ours
+        ("POST", "/api/v1/transfer/import") => {
+            let message = answer.refusal(400, "BAD_REQUEST");
+            assert!(message.contains("not a whole Engramma memory"), "{message}");
+        }
         // a write refuses the key that is not its body's: 400, nothing more
         _ => {
             assert_eq!(answer.status, 400, "{method} {path}: {}", answer.body);
@@ -5203,7 +5212,12 @@ fn person_routes_are_exactly_these() {
         let docs_route = path.contains("/documents") || path.starts_with("/api/v1/ocr/");
         assert_eq!(
             matches!(class, Class::Person),
-            write || docs_route || matches!(*path, "/api/v1/grants" | "/api/v1/indexing"),
+            write
+                || docs_route
+                || matches!(
+                    *path,
+                    "/api/v1/grants" | "/api/v1/indexing" | "/api/v1/transfer/file"
+                ),
             "{method} {path}: check the person-only routes including the local inspection"
         );
         assert!(path.starts_with("/api/v1/"), "{path}: under the API");

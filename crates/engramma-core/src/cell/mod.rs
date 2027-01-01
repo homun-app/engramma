@@ -21,6 +21,7 @@ pub mod policy;
 pub(crate) mod progress;
 pub mod proposals;
 pub mod schema;
+pub mod transfer;
 pub mod vectors;
 pub use progress::IndexProgress;
 

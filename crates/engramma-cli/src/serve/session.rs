@@ -454,6 +454,7 @@ mod tests {
             cell,
             cell_name: "default".to_string(),
             docs_cells: std::sync::Mutex::new(std::collections::HashMap::new()),
+            transfer: std::sync::Mutex::default(),
             root,
             embed,
         });

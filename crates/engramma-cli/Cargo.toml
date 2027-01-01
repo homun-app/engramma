@@ -47,6 +47,9 @@ ulid.workspace = true
 tokio.workspace = true
 tokio-util = "0.7"
 axum.workspace = true
+# the frame of a body that is read from a file as it is downloaded: axum
+# gives the trait and not its type. In the lock already (axum's own).
+http-body = "1"
 # v0.5 (P5): the review page — the session/CSRF tokens (blake3, ring: both
 # already in the lock) and the form decoding (serde)
 blake3.workspace = true
@@ -117,6 +120,10 @@ utoipa-axum = "0.3"
 # (already in the lock through engramma-core).
 tempfile.workspace = true
 
+# the memory in one file («Export» and «Import» of the Settings). Already in
+# the lock, of the documents; deflate only.
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+
 # v0.4.4 (P1) → v0.4.5 (P2): the executable chooses the allocator, per
 # platform (see the workspace entry): mimalloc on macOS only — on Linux
 # glibc returns the freed pages and mimalloc does not (REPORT v0.4.5).
@@ -141,10 +148,8 @@ libmimalloc-sys = "0.1.49"
 [target.'cfg(windows)'.dependencies]
 # what the CLI and the program Windows starts at sign-in must agree on
 engramma-background = { path = "../engramma-background", version = "0.8.0-beta.9" }
-# `self update` and `self uninstall` there (update/swap.rs): the archive of a
-# release, and a program that goes away while it runs. Both in the lock
-# already, of the documents and of axoupdater.
-zip = { version = "9.1", default-features = false, features = ["deflate"] }
+# `self uninstall` there (update/swap.rs): a program that goes away while it
+# runs. In the lock already, of axoupdater.
 self-replace = "1.5"
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
@@ -160,8 +165,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-# the update of Windows, proven on every system
-zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # the startup line of Windows is proven on every system
 engramma-background = { path = "../engramma-background", version = "0.8.0-beta.9" }
 # v0.6.1 (C1): the relay-ticket tests run iroh's LOCAL relay and decode

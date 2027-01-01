@@ -36,6 +36,7 @@
   import Ocr from './settings/Ocr.svelte';
   import Policy from './settings/Policy.svelte';
   import Reviewers from './settings/Reviewers.svelte';
+  import Transfer from './settings/Transfer.svelte';
 
   type Out = components['schemas'];
 
@@ -167,6 +168,13 @@
   <h2 id="settings-appearance">{t('settings.appearance')}</h2>
   <Appearance />
 </section>
+
+{#if served}
+  <section class="part" aria-labelledby="settings-transfer">
+    <h2 id="settings-transfer">{t('settings.transfer.title')}</h2>
+    <Transfer />
+  </section>
+{/if}
 
 {/if}
 <Failed title={t('settings.failed.title')} message={failed} {again} onGone={() => title?.focus()} />
